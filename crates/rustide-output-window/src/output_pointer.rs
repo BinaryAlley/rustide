@@ -26,6 +26,7 @@ impl OutputWindow {
     /// that the line names, or selects the word; the third one selects the line.
     pub(crate) fn press_text(&mut self, event: &MouseDownEvent, _: &mut Window, context: &mut Context<'_, Self>) {
         let Some(place) = self.place_at(event.position, context) else { return };
+        self.click_count = self.click_count.saturating_add(1);
         let extends = event.modifiers.shift;
         self.drag = Some(PointerDrag::Text);
         self.change_reading(context, |reading, snapshot| reading.place_caret(place, extends, snapshot));

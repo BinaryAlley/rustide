@@ -15,7 +15,7 @@ use rustide_user_interface::{CommandDispatcher, DocumentEntry, NewText, SharedSe
 
 use crate::{
     box_look::ReplaceLook,
-    document_search::{DocumentSearch, not_found},
+    document_search::{CANNOT_BE_CHANGED, DocumentSearch, not_found},
     last_step::{LastStep, LastStepStatus},
     running_search::RunningSearch,
     search_step::{Replacement, ReplacementScope, SearchStep, StepDirection, StepGoal, StepStart},
@@ -278,9 +278,10 @@ impl DocumentSearch {
     ///
     /// # Errors
     ///
-    /// Returns that it is closed.
+    /// Returns that it is closed, or that the text belongs to no document and cannot be changed.
     pub(crate) fn document(&self, app: &App) -> Result<DocumentEntry, String> {
-        self.documents.read(app).find(&self.path).cloned().ok_or_else(|| "The document was closed.".to_owned())
+        let path = self.text.path().ok_or(CANNOT_BE_CHANGED)?;
+        self.documents.read(app).find(path).cloned().ok_or_else(|| "The document was closed.".to_owned())
     }
 }
 

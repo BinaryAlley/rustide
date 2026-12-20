@@ -11,7 +11,6 @@ use std::{
 
 use rustide_platform::{is_hidden_folder, is_on_another_computer, is_same_path, normalize_lexically};
 use rustide_text::TextSnapshot;
-use rustide_text_search::SearchedParts;
 use rustide_workspace::{NodeId, SolutionTree};
 
 use crate::{
@@ -55,15 +54,8 @@ pub(crate) enum FileListing {
     Folders(Vec<PathBuf>),
     /// They are these.
     Files(Vec<PathBuf>),
-    /// It is a part of an open document.
-    Part {
-        /// The path of the document.
-        path: PathBuf,
-        /// Its text.
-        text: TextSnapshot,
-        /// Where the part is.
-        parts: SearchedParts,
-    },
+    /// It is a part of an open document, or the text of a tool window.
+    Part(FileToSearch),
 }
 
 /// The files that a search goes through, in the order of their paths, each once (FINDFILES-041). Taking the next one can read a folder.
@@ -97,7 +89,7 @@ impl FilesToSearch {
             // That a folder is closed comes before everything else, because it must not tell whether the others are there.
             FileListing::Folders(folders) if folders.iter().any(|folder| access.follow(folder).is_err()) => Err(FOLDER_REFUSAL.to_owned()),
             FileListing::Folders(folders) => folders.iter().try_for_each(|folder| check_is_folder(folder)),
-            FileListing::Tree { .. } | FileListing::Files(_) | FileListing::Part { .. } => Ok(()),
+            FileListing::Tree { .. } | FileListing::Files(_) | FileListing::Part(_) => Ok(()),
         }
     }
 
@@ -128,7 +120,7 @@ impl FilesToSearch {
                 let types = FileTypeFilter::new(&file_types, solution_folder.as_deref().map(folder_key));
                 FileSequence::Known(in_order(files.iter().map(|path| FileToSearch::new(path, TextSource::Disk)).collect(), &types).into_iter())
             }
-            FileListing::Part { path, text, parts } => FileSequence::Known(vec![FileToSearch::new(&path, TextSource::Part(text, parts))].into_iter()),
+            FileListing::Part(part) => FileSequence::Known(vec![part].into_iter()),
         };
         let documents = documents.into_iter().map(|(path, text)| (PathKey::new(&normalize_lexically(&path)), (path, text))).collect();
         OrderedFiles { files, documents }

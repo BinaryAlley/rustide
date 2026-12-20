@@ -58,6 +58,11 @@ impl OutputReading {
         Self { viewport, ..current }
     }
 
+    /// Returns whether this is about the lines of `snapshot`: the output was not emptied between them.
+    pub const fn is_of(&self, snapshot: &OutputSnapshot) -> bool {
+        self.emptied_count == snapshot.emptied_count()
+    }
+
     /// Returns whether lines that arrive scroll into view (OUTPUT-020).
     pub const fn is_following(&self) -> bool {
         self.is_following
@@ -123,6 +128,15 @@ impl OutputReading {
         self.keep_caret(snapshot);
         self.is_following = false;
         self.set_top(row, snapshot);
+    }
+
+    /// Scrolls so that the row and the column of `first` are the first ones, as far as there is text, and stops following the end, also when the last line is
+    /// in view then: something there is to be read (QUICKFIND-036).
+    pub fn show_from(&mut self, first: (f32, f32), snapshot: &OutputSnapshot) {
+        let (row, column) = first;
+        self.stop_following(snapshot);
+        self.set_top(f64::from(row).clamp(0.0, self.scroll_at_end(snapshot).rows_above()), snapshot);
+        self.scroll_to_column(to_count(column), snapshot);
     }
 
     /// Scrolls so that `column` is the first one, as far as any line has text.

@@ -8,14 +8,14 @@ use rustide_editor::place_at_hand;
 use rustide_text::ByteOffset;
 use rustide_text_search::{MAXIMUM_TEXT_LENGTH, TextPattern, TextQuery};
 use rustide_user_interface::{
-    CommandDispatcher, CommandEnablement, CommandHandler, DocumentEntry, MaybeStartingCommandHandler, NewText, SharedSearch, StartingCommandHandler,
+    CommandDispatcher, CommandEnablement, CommandHandler, MaybeStartingCommandHandler, NewText, SharedSearch, StartingCommandHandler,
 };
 
 use crate::{
     box_choice::BoxChoice,
-    box_place::{BoxPlace, FIND_ALL_IN_FILES},
+    box_place::FIND_ALL_IN_FILES,
     document_area::without_line_break,
-    document_search::DocumentSearch,
+    document_search::{CANNOT_BE_CHANGED, DocumentSearch},
     quick_find::QuickFind,
     quick_find_settings::{keep_box_width, limits_to_selection},
     search_step::{Replacement, ReplacementScope, StepDirection, StepGoal, StepStart},
@@ -56,8 +56,9 @@ const SHOW_REPLACE_IN_FILES: CommandId = CommandId::new("edit.replace-in-files")
 /// The command of Find in Files that changes what its window shows.
 const SET_FIND_IN_FILES_CHOICE: CommandId = CommandId::new("find-in-files.set-choice");
 
-/// Where Esc belongs to the box while the text has the focus: after the completion list, and before the carets and the selection (QUICKFIND-004).
-const CLOSE_CONTEXT: &str = "Editor && QuickFindBox && !CompletionList";
+/// Where Esc belongs to the box while the text that it lies over has the focus: after the completion list, and before the carets and the selection
+/// (QUICKFIND-004).
+const CLOSE_CONTEXT: &str = "QuickFindBox && !CompletionList";
 
 /// Why no agent runs [`SET_CHOICE`].
 const CHOICES_ARE_THE_USERS: &str = "It changes what the user has in the box of Quick Find. Find Next and Replace All take texts and options of their own.";
@@ -95,14 +96,14 @@ const REPLACE_PARAMETERS: [CommandParameter; 6] = {
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_find_commands(app: &mut App, quick_find: &Entity<QuickFind>) -> Result<(), CommandError> {
-    let has_document = |this: &QuickFind, enabled_app: &App| this.active_document(enabled_app).is_some();
+    let has_text = |this: &QuickFind, enabled_app: &App| this.text_in_use(enabled_app).is_some();
     let forms =
         [(Command::new(QUICK_FIND, "Quick Find").with_shortcut("Ctrl+F"), false), (Command::new(QUICK_REPLACE, "Quick Replace").with_shortcut("Ctrl+H"), true)];
     for (command, shows_replace) in forms {
         let (id, opened) = (command.id, quick_find.clone());
         let open: CommandHandler = Rc::new(move |_, handler_app| open_box(&opened, shows_replace, handler_app));
         CommandDispatcher::register(app, command, Some(open))?;
-        enable_while(app, id, quick_find, has_document);
+        enable_while(app, id, quick_find, has_text);
     }
     let steps = [
         (Command::new(FIND_NEXT, "Find Next").with_shortcut("F3").with_icon("find-next"), StepDirection::Next),
@@ -112,7 +113,7 @@ pub(crate) fn register_find_commands(app: &mut App, quick_find: &Entity<QuickFin
         let (id, stepped) = (command.id, quick_find.clone());
         let step: StartingCommandHandler = Rc::new(move |arguments, handler_app| find_match(&stepped, direction, arguments, handler_app));
         CommandDispatcher::register_starting(app, command.with_parameters(&SharedSearch::PARAMETERS), step)?;
-        enable_while(app, id, quick_find, has_document);
+        enable_while(app, id, quick_find, has_text);
     }
     let steps_of_selected = [
         (Command::new(FIND_NEXT_SELECTED, "Find Next Selected").with_shortcut("Ctrl+F3"), StepDirection::Next),
@@ -122,7 +123,7 @@ pub(crate) fn register_find_commands(app: &mut App, quick_find: &Entity<QuickFin
         let (id, stepped) = (command.id, quick_find.clone());
         let step: StartingCommandHandler = Rc::new(move |_, handler_app| find_selected(&stepped, direction, handler_app));
         CommandDispatcher::register_starting(app, command, step)?;
-        enable_while(app, id, quick_find, has_document);
+        enable_while(app, id, quick_find, has_text);
     }
     register_replacements(app, quick_find)?;
     register_box_commands(app, quick_find)
@@ -140,7 +141,8 @@ fn register_replacements(app: &mut App, quick_find: &Entity<QuickFind>) -> Resul
         CommandDispatcher::register_starting(app, command.with_parameters(&REPLACE_PARAMETERS), replace)?;
         // A document without a text that can be changed has the buttons disabled (QUICKFIND-022).
         enable_while(app, id, quick_find, |this, enabled_app| {
-            this.active_document(enabled_app).is_some_and(|entry| entry.text_snapshot(enabled_app).is_some())
+            let is_document = this.text_in_use(enabled_app).is_some_and(|text| text.path().is_some());
+            is_document && this.active_document(enabled_app).is_some_and(|entry| entry.text_snapshot(enabled_app).is_some())
         });
     }
     Ok(())
@@ -152,13 +154,13 @@ fn register_box_commands(app: &mut App, quick_find: &Entity<QuickFind>) -> Resul
     let find_all: MaybeStartingCommandHandler = Rc::new(move |_, handler_app| find_all_matches(&listed, handler_app));
     CommandDispatcher::register_maybe_starting(app, Command::new(FIND_ALL, "Find All").with_icon("search"), find_all)?;
     enable_while(app, FIND_ALL, quick_find, |this, enabled_app| {
-        this.active_document(enabled_app).is_some() && CommandDispatcher::is_implemented(enabled_app, FIND_ALL_IN_FILES)
+        this.text_in_use(enabled_app).is_some() && CommandDispatcher::is_implemented(enabled_app, FIND_ALL_IN_FILES)
     });
     let closed = quick_find.clone();
     let close: CommandHandler = Rc::new(move |_, handler_app| close_box(&closed, handler_app));
     let close_command = Command::new(CLOSE, "Close Quick Find").with_shortcut("Esc").with_shortcut_context(CLOSE_CONTEXT).with_icon("close");
     CommandDispatcher::register(app, close_command, Some(close))?;
-    enable_while(app, CLOSE, quick_find, |this, enabled_app| this.active_search(enabled_app).is_some_and(|search| search.box_query().is_some()));
+    enable_while(app, CLOSE, quick_find, |this, enabled_app| this.search_in_use(enabled_app).is_some_and(|search| search.box_query().is_some()));
     let changed = quick_find.clone();
     let set_choice: CommandHandler = Rc::new(move |arguments, handler_app| {
         let (name, value) = (arguments.get("choice").unwrap_or_default(), arguments.get("value").unwrap_or_default());
@@ -198,39 +200,46 @@ fn enable_while(app: &mut App, id: CommandId, quick_find: &Entity<QuickFind>, co
 }
 
 /// Returns whether an agent is behind what happens now.
-fn is_for_an_agent(app: &App) -> bool {
+pub(crate) fn is_for_an_agent(app: &App) -> bool {
     matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_))
 }
 
-/// Returns the text that is selected in the document of `entry` or the word at its caret, and where that begins and ends. Of one whole line it is that without
+/// Returns the text that is selected where `search` looks or the word at the caret there, and where that begins and ends. Of one whole line it is that without
 /// the line break (QUICKFIND-034).
-fn text_at_caret(entry: &DocumentEntry, app: &App) -> Option<(String, (ByteOffset, ByteOffset))> {
-    let (text, selected) = (entry.text_snapshot(app)?, entry.selected_range(app)?);
-    let in_line = without_line_break(&text, &(text.offset_of(selected.start)..text.offset_of(selected.end)));
+fn text_at_caret(search: &DocumentSearch, app: &App) -> Option<(String, (ByteOffset, ByteOffset))> {
+    let (text, selected) = (search.surface.text_snapshot(app)?, search.surface.selected_range(app)?);
+    let in_line = without_line_break(&text, &selected);
     let place = place_at_hand(&text, (text.position_of(in_line.start), text.position_of(in_line.end)), MAXIMUM_TEXT_LENGTH)?;
     let ends = (place.start, place.end);
     Some((text.text_in(place).ok()?.into_owned(), ends))
 }
 
-/// Opens the box of the active document (QUICKFIND-003), in the form that `shows_replace` says (QUICKFIND-023). For an agent it is not filled from the editor
-/// and does not get the focus, and one that is open stays as it is (QUICKFIND-044).
+/// Returns whether the caret is at the end of the text of a tool window, with nothing selected. An output that follows its end has it there without anybody
+/// having put it at the last word, so the search begins behind that word and not at it (QUICKFIND-036).
+fn is_at_end_of_tool_window(search: &DocumentSearch, app: &App) -> bool {
+    let end = search.surface.text_snapshot(app).map(|text| text.length());
+    search.text.tool_window().is_some() && end.is_some() && search.surface.selected_range(app).map(|selected| selected.start) == end
+}
+
+/// Opens the box of the text in use (QUICKFIND-003, QUICKFIND-036), in the form that `shows_replace` says (QUICKFIND-023). For an agent it is not filled from
+/// the editor and does not get the focus, and one that is open stays as it is (QUICKFIND-044).
 fn open_box(quick_find: &Entity<QuickFind>, shows_replace: bool, app: &mut App) -> Result<(), String> {
-    let (entry, search) = QuickFind::search_active_document(quick_find, app)?;
+    let search = QuickFind::search_text_in_use(quick_find, app)?;
     let is_user = !is_for_an_agent(app);
     if !is_user && search.read(app).box_query().is_some() {
         return Ok(());
     }
     let begins_with_selection = is_user && limits_to_selection(app) && search.read(app).has_selected_lines(app);
     let fills = is_user && !begins_with_selection && SharedSearch::fills_from_editor(app);
-    let at_caret = if fills { text_at_caret(&entry, app) } else { None };
+    let at_caret = if fills { text_at_caret(search.read(app), app) } else { None };
     // An open box keeps its own text where the editor has none for it (QUICKFIND-006).
     let last = search.read(app).box_query().cloned().unwrap_or_else(|| SharedSearch::last_query(app));
     let (query, start) = match at_caret {
-        Some((text, (start, _))) => (TextQuery { text, ..last }, Some(start)),
+        Some((text, (start, _))) => (TextQuery { text, ..last }, (!is_at_end_of_tool_window(search.read(app), app)).then_some(start)),
         None => (last, None),
     };
     let place = search.read(app).place_to_open(begins_with_selection, quick_find.read(app).last_place(), app);
-    if begins_with_selection {
+    if begins_with_selection && search.read(app).text.path().is_some() {
         quick_find.update(app, |this, _| this.keep_place(place));
     }
     search.update(app, |this, context| {
@@ -241,9 +250,9 @@ fn open_box(quick_find: &Entity<QuickFind>, shows_replace: bool, app: &mut App) 
     Ok(())
 }
 
-/// Closes the box of the active document. Its text becomes the one that was searched for last (QUICKFIND-005), unless it is an agent that closes it.
+/// Closes the box of the text in use. Its text becomes the one that was searched for last (QUICKFIND-005), unless it is an agent that closes it.
 fn close_box(quick_find: &Entity<QuickFind>, app: &mut App) -> Result<(), String> {
-    let (_, search) = QuickFind::search_active_document(quick_find, app)?;
+    let search = QuickFind::search_text_in_use(quick_find, app)?;
     let text = search.read(app).box_query().map(|query| query.text.clone()).ok_or("The box of Quick Find is not open.")?;
     let is_user = !is_for_an_agent(app);
     if is_user {
@@ -257,7 +266,7 @@ fn close_box(quick_find: &Entity<QuickFind>, app: &mut App) -> Result<(), String
 /// Goes to a match of what `arguments` say, and for the rest of what is in the box or was searched for last. It returns the number of the operation. What an
 /// agent looks for changes nothing that the user has, and stays in the document whatever place the box has (QUICKFIND-035).
 fn find_match(quick_find: &Entity<QuickFind>, direction: StepDirection, arguments: &CommandArguments, app: &mut App) -> Result<u64, String> {
-    let (_, search) = QuickFind::search_active_document(quick_find, app)?;
+    let search = QuickFind::search_text_in_use(quick_find, app)?;
     let in_box = search.read(app).box_query().cloned();
     let query = SharedSearch::query_with(in_box.unwrap_or_else(|| SharedSearch::last_query(app)), arguments)?;
     let pattern = TextPattern::new(&query)?;
@@ -281,9 +290,12 @@ fn find_match(quick_find: &Entity<QuickFind>, direction: StepDirection, argument
 /// Replaces the matches that `scope` says of what `arguments` say, and for the rest of what is in the box, and returns the number of the operation. The user
 /// can only replace with a new text that is on the screen (QUICKFIND-023). An agent has to give one, needs no box, and changes nothing that the user has in it.
 fn replace_matches(quick_find: &Entity<QuickFind>, scope: ReplacementScope, arguments: &CommandArguments, app: &mut App) -> Result<u64, String> {
-    let (_, search) = QuickFind::search_active_document(quick_find, app)?;
+    let search = QuickFind::search_text_in_use(quick_find, app)?;
     let in_box = search.read(app).box_query().cloned();
     let query = SharedSearch::query_with(in_box.unwrap_or_else(|| SharedSearch::last_query(app)), arguments)?;
+    if search.read(app).text.path().is_none() {
+        return Err(CANNOT_BE_CHANGED.to_owned());
+    }
     let is_agent = is_for_an_agent(app);
     let new_text = if is_agent {
         NewText::from_arguments(arguments, app)?
@@ -318,9 +330,9 @@ fn replace_matches(quick_find: &Entity<QuickFind>, scope: ReplacementScope, argu
 /// Goes to the next or previous place with the text that is selected, or the word at the caret, as the options say, but never as an expression (QUICKFIND-012).
 /// It returns the number of the operation.
 fn find_selected(quick_find: &Entity<QuickFind>, direction: StepDirection, app: &mut App) -> Result<u64, String> {
-    let (entry, search) = QuickFind::search_active_document(quick_find, app)?;
-    let version = entry.text_snapshot(app).map_or_default(|text| text.version());
-    let (text, (start, end)) = text_at_caret(&entry, app).ok_or("Nothing in a single line is selected, and there is no word at the caret.")?;
+    let search = QuickFind::search_text_in_use(quick_find, app)?;
+    let version = search.read(app).surface.text_snapshot(app).map_or_default(|text| text.version());
+    let (text, (start, end)) = text_at_caret(search.read(app), app).ok_or("Nothing in a single line is selected, and there is no word at the caret.")?;
     let chosen = TextQuery { text, ..SharedSearch::last_query(app) };
     let query = TextQuery { should_use_expressions: false, ..chosen.clone() };
     let pattern = TextPattern::new(&query)?;
@@ -354,14 +366,14 @@ fn start_step(
 /// Lists the matches in the place of the box in the results of Find in Files (QUICKFIND-017), and returns the number of that operation if there is one. For an
 /// agent it is always the document.
 fn find_all_matches(quick_find: &Entity<QuickFind>, app: &mut App) -> Result<Option<u64>, String> {
-    let (_, search) = QuickFind::search_active_document(quick_find, app)?;
+    let search = QuickFind::search_text_in_use(quick_find, app)?;
     let query = search.read(app).box_query().cloned().unwrap_or_else(|| SharedSearch::last_query(app));
     TextPattern::new(&query)?;
     if !is_for_an_agent(app) {
         search.update(app, DocumentSearch::renew_lost_block);
     }
     let of_box = if is_for_an_agent(app) { None } else { search.read(app).place() };
-    let operation = list_in_place(quick_find, &search, (query.clone(), of_box.unwrap_or(BoxPlace::CurrentDocument)), app)?;
+    let operation = list_in_place(quick_find, &search, (query.clone(), of_box.unwrap_or_else(|| search.read(app).text.whole())), app)?;
     if !is_for_an_agent(app) {
         SharedSearch::keep_text(app, &query.text);
     }
@@ -370,14 +382,14 @@ fn find_all_matches(quick_find: &Entity<QuickFind>, app: &mut App) -> Result<Opt
 
 /// Opens Find in Files with the text of the box, whatever the caret is at. The options are the same in both (QUICKFIND-055).
 fn open_find_in_files(quick_find: &Entity<QuickFind>, app: &mut App) -> Result<(), String> {
-    let in_box = quick_find.read(app).active_search(app).and_then(DocumentSearch::box_query).map(|query| query.text.clone());
+    let in_box = quick_find.read(app).search_in_use(app).and_then(DocumentSearch::box_query).map(|query| query.text.clone());
     let text = in_box.unwrap_or_else(|| SharedSearch::last_query(app).text);
     show_in_find_in_files(SHOW_FIND_IN_FILES, [(BoxChoice::TEXT, text)], app)
 }
 
 /// Opens the page for replacing of Find in Files with both texts of the box (QUICKFIND-055).
 fn open_replace_in_files(quick_find: &Entity<QuickFind>, app: &mut App) -> Result<(), String> {
-    let search = quick_find.read(app).active_search(app);
+    let search = quick_find.read(app).search_in_use(app);
     let in_box = search.and_then(|open_search| Some((open_search.box_query()?.text.clone(), open_search.replace_look(app)?.new_text.text)));
     let (text, new_text) = in_box.unwrap_or_else(|| (SharedSearch::last_query(app).text, NewText::chosen_last(app).text));
     show_in_find_in_files(SHOW_REPLACE_IN_FILES, [(BoxChoice::TEXT, text), (BoxChoice::NEW_TEXT, new_text)], app)
@@ -400,14 +412,17 @@ fn show_in_find_in_files(show: CommandId, texts: impl IntoIterator<Item = (&'sta
     Ok(())
 }
 
-/// Changes `choice` in the open box of the active document.
+/// Changes `choice` in the open box of the text in use.
 ///
 /// # Errors
 ///
-/// Returns that there is no such box, or that the place is not offered.
+/// Returns that there is no such box, that the place is not offered, or that nothing can be replaced there.
 fn change_choice(quick_find: &Entity<QuickFind>, choice: BoxChoice, app: &mut App) -> Result<(), String> {
-    let (_, search) = QuickFind::search_active_document(quick_find, app)?;
+    let search = QuickFind::search_text_in_use(quick_find, app)?;
     let query = search.read(app).box_query().cloned().ok_or("The box of Quick Find is not open.")?;
+    if search.read(app).text.path().is_none() && matches!(choice, BoxChoice::NewText(_) | BoxChoice::PreserveCase(_)) {
+        return Err(CANNOT_BE_CHANGED.to_owned());
+    }
     match choice {
         BoxChoice::Text(text) => search.update(app, |this, context| this.look_for(TextQuery { text, ..query }, true, context)),
         // Every open box follows the settings that keep the options.
@@ -419,7 +434,9 @@ fn change_choice(quick_find: &Entity<QuickFind>, choice: BoxChoice, app: &mut Ap
             if !search.read(app).offered_places(app).contains(&place) {
                 return Err(format!("\"{}\" is not there to search in.", place.label()));
             }
-            quick_find.update(app, |this, _| this.keep_place(place));
+            if search.read(app).text.path().is_some() {
+                quick_find.update(app, |this, _| this.keep_place(place));
+            }
             search.update(app, |this, context| this.set_place(place, context));
         }
         BoxChoice::Width(width) => keep_box_width(app, width),

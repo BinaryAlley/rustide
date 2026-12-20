@@ -105,9 +105,17 @@ impl ResultSet {
         self.grouping
     }
 
-    /// Returns which groups the results stand in: those that the user chose, or none in List View (FINDFILES-036).
-    pub(crate) const fn shown_grouping(&self) -> Grouping {
-        if self.is_list_view { Grouping::None } else { self.grouping }
+    /// Returns which groups the results stand in: those that the user chose, or none in List View (FINDFILES-036) and while some are from a tool window, which
+    /// lie in no file (QUICKFIND-036).
+    pub(crate) fn shown_grouping(&self) -> Grouping {
+        if self.is_list_view || self.searched_tool_windows().next().is_some() { Grouping::None } else { self.grouping }
+    }
+
+    /// Puts the results in the groups that are right for the places that are searched now.
+    pub(crate) fn follow_places(&mut self, context: &mut Context<'_, Self>) {
+        if self.results.rows().grouping() != self.shown_grouping() {
+            self.show_anew(context);
+        }
     }
 
     /// Returns whether the rows that are shown are plain text. While very many results are taken out of their groups, the list stays as it was.

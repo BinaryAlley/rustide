@@ -4,7 +4,6 @@ use std::{
     collections::VecDeque,
     mem,
     ops::Range,
-    path::PathBuf,
     rc::Rc,
     sync::{Arc, atomic::AtomicBool},
     time::Duration,
@@ -15,8 +14,8 @@ use rustide_editor::{TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextVersion};
 use rustide_text_search::{SnapshotSearch, TextPattern, TextQuery};
 use rustide_user_interface::{
-    CommandDispatcher, CornerBox, DocumentEntry, DocumentWell, EditTarget, ExpressionTarget, NewText, SettingsRegistry, SharedSearch, TextMarkKind,
-    TextSurfaceFocus, TextSurfaceHandle, drop_in_background,
+    CommandDispatcher, CornerBox, DocumentWell, EditTarget, ExpressionTarget, NewText, SettingsRegistry, SharedSearch, TextSurfaceFocus, TextSurfaceHandle,
+    drop_in_background,
 };
 
 use crate::{
@@ -32,14 +31,8 @@ use crate::{
     running_search::RunningSearch,
     search_step::{SearchStep, StepDirection, StepGoal, StepStart},
     searched_area::SearchedArea,
+    searched_text::SearchedText,
 };
-
-/// The marks of all matches (QUICKFIND-014).
-static MATCHES: TextMarkKind =
-    TextMarkKind { id: "quick-find.match", order: 1, fill: |colors| colors.find_match, scroll_bar: Some(|colors| colors.find_match_scroll_bar) };
-
-/// The mark of the match that is selected. In the scroll bar it looks as the others do, which have a mark there already.
-static SELECTED_MATCH: TextMarkKind = TextMarkKind { id: "quick-find.selected-match", order: 2, fill: |colors| colors.find_match_selected, scroll_bar: None };
 
 /// The word that the key context of the text has while the box is open.
 pub(crate) const TEXT_KEY_CONTEXT: &str = "QuickFindBox";
@@ -47,18 +40,19 @@ pub(crate) const TEXT_KEY_CONTEXT: &str = "QuickFindBox";
 /// How long edits are collected before the text is searched again. The marks move with them at once.
 const SEARCH_AGAIN_DELAY: Duration = Duration::from_millis(100);
 
-/// The search in one open document: its box while that is open, the steps from match to match and the replacements, and the one search that runs.
+/// The search in one text, an open document or what a tool window shows: its box while that is open, the steps from match to match and the replacements, and
+/// the one search that runs.
 ///
 /// Whatever is needed is asked for by changing what the box looks for or by adding a step. [`Self::go_on`] then compares that with what was found, and starts a
 /// search for what is missing only when none runs. So never more than one runs, and nothing waits but the newest need, however fast somebody types
 /// (QUICKFIND-016).
 #[derive(Debug)]
 pub(crate) struct DocumentSearch {
-    /// The path of the document.
-    pub(crate) path: PathBuf,
+    /// Which text it is.
+    pub(crate) text: SearchedText,
     /// The open documents.
     pub(crate) documents: Entity<DocumentWell>,
-    /// The text, as the user may use it.
+    /// What shows it, as the user may use it.
     pub(crate) surface: TextSurfaceHandle,
     /// The box, while it is open.
     pub(crate) open: Option<OpenBox>,
@@ -102,8 +96,8 @@ enum StepAnswer {
 }
 
 impl DocumentSearch {
-    /// Creates the search in the document of `entry`, whose text is `surface`.
-    pub(crate) fn new(entry: &DocumentEntry, surface: TextSurfaceHandle, documents: &Entity<DocumentWell>, context: &mut Context<'_, Self>) -> Self {
+    /// Creates the search in `text`, which `surface` shows.
+    pub(crate) fn new(text: impl Into<SearchedText>, surface: TextSurfaceHandle, documents: &Entity<DocumentWell>, context: &mut Context<'_, Self>) -> Self {
         let followed = context.weak_entity();
         let follow: Rc<dyn Fn(&mut App)> = Rc::new(move |app| {
             if followed.update(app, Self::follow_text).is_err() {
@@ -112,7 +106,7 @@ impl DocumentSearch {
         });
         let subscriptions = surface.observe(context, follow).into_iter().chain([context.observe_global::<SettingsRegistry>(Self::follow_options)]).collect();
         let mut search = Self {
-            path: entry.path().to_path_buf(),
+            text: text.into(),
             documents: documents.clone(),
             surface,
             open: None,
@@ -199,7 +193,7 @@ impl DocumentSearch {
     /// Opens the box, or begins anew with the one that is open: it looks for `query` from `start` on, or from the caret without one (QUICKFIND-003). The focus
     /// goes to it with all its text selected when it `takes_focus`.
     pub(crate) fn open(&mut self, query: TextQuery, start: Option<ByteOffset>, takes_focus: bool, context: &mut Context<'_, Self>) {
-        let place = self.place().unwrap_or(BoxPlace::CurrentDocument);
+        let place = self.place().unwrap_or_else(|| self.text.whole());
         self.open_in(place, (query, start), takes_focus, context);
     }
 
@@ -222,7 +216,7 @@ impl DocumentSearch {
                 query: nothing,
                 new_text,
                 is_replace_shown: false,
-                place: BoxPlace::CurrentDocument,
+                place: self.text.whole(),
                 area: None,
                 blocks: None,
                 finding_blocks: None,
@@ -326,8 +320,11 @@ impl DocumentSearch {
     }
 
     /// Takes note of what changed in the text: edits, after which it is searched again in a moment, and movements of the caret, which is then where the search
-    /// begins (QUICKFIND-018).
+    /// begins (QUICKFIND-018). The box closes when the text is gone.
     pub(crate) fn follow_text(&mut self, context: &mut Context<'_, Self>) {
+        if self.open.is_some() && self.text.is_gone(context) {
+            self.close(false, context);
+        }
         let now = self.text_now(context);
         if now == self.seen {
             return;
@@ -381,7 +378,7 @@ impl DocumentSearch {
     fn follow_options(&mut self, context: &mut Context<'_, Self>) {
         let Some(open) = &self.open else { return };
         let query = TextQuery { text: open.query.text.clone(), ..SharedSearch::last_query(context) };
-        let is_active = self.documents.read(context).active().is_some_and(|entry| entry.path() == self.path);
+        let is_active = self.text.is_in_front(self.documents.read(context), context);
         self.look_for(query, is_active, context);
         context.notify();
     }
@@ -517,7 +514,8 @@ impl DocumentSearch {
     /// Marks what was found on the screen for `query` in the area with the number `area`, before all of it is searched.
     fn mark_near(&self, (query, area): (&TextQuery, u64), marks: Option<TextMarks>, context: &mut Context<'_, Self>) {
         if marks.is_some() && self.is_in_box(query, area) {
-            self.surface.set_marks(&MATCHES, marks, context);
+            let [matches, _] = self.text.mark_kinds();
+            self.surface.set_marks(matches, marks, context);
         }
     }
 
@@ -541,7 +539,8 @@ impl DocumentSearch {
         let Some(open) = &mut self.open else { return };
         let marks = found.as_ref().and_then(|new| new.matches.as_ref().ok()).map(|matches| matches.marks().clone());
         let earlier = mem::replace(&mut open.found, found);
-        self.surface.set_marks(&MATCHES, marks, context);
+        let [kind, _] = self.text.mark_kinds();
+        self.surface.set_marks(kind, marks, context);
         self.mark_selected_match(context);
         drop_in_background(earlier, context);
     }
@@ -553,7 +552,8 @@ impl DocumentSearch {
             open.matches_at(seen.version)?.index_of(&seen.selected)?;
             TextMarks::new([seen.selected.clone()].into(), seen.version).ok()
         });
-        self.surface.set_marks(&SELECTED_MATCH, mark, context);
+        let [_, kind] = self.text.mark_kinds();
+        self.surface.set_marks(kind, mark, context);
     }
 
     /// Returns what was found for `step` in the text at `version`, if it was looked for.
@@ -662,6 +662,7 @@ impl DocumentSearch {
                     let searched = match self.place() {
                         Some(BoxPlace::CurrentBlock) => "block",
                         Some(BoxPlace::Selection) => "selection",
+                        Some(BoxPlace::CurrentWindow) => "window",
                         Some(_) | None => "document",
                     };
                     SharedSearch::inform(context, format!("The search began again at the {end} of the {searched}."));
@@ -693,8 +694,7 @@ impl DocumentSearch {
     ///
     /// Returns why they may not do that.
     fn select(&self, place: Range<ByteOffset>, app: &mut App) -> Result<(), String> {
-        let entry = self.document(app)?;
-        let surface = entry.text_surface(app)?.ok_or("The document shows no text.")?;
+        let surface = self.text.surface(self.documents.read(app), app)?;
         surface.select_range(place, app);
         Ok(())
     }
@@ -712,8 +712,7 @@ impl DocumentSearch {
 
     /// Returns where the caret is.
     pub(crate) fn caret(&self, app: &App) -> Option<ByteOffset> {
-        let position = self.documents.read(app).find(&self.path)?.caret_position(app)?;
-        Some(self.surface.text_snapshot(app)?.offset_of(position))
+        self.surface.caret(app)
     }
 
     /// Returns the version of the text and what is selected, or `None` while there is no text.
@@ -725,6 +724,9 @@ impl DocumentSearch {
         })
     }
 }
+
+/// Why nothing is replaced in the text of a tool window.
+pub(crate) const CANNOT_BE_CHANGED: &str = "This text can be searched, but not changed.";
 
 /// Returns the sentence that says that nothing was found for `query`.
 pub(crate) fn not_found(query: &TextQuery) -> String {

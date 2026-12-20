@@ -1,7 +1,12 @@
 //! What the user selects among the results, and going to them (FINDFILES-034, FINDFILES-035).
 
 use gpui::{App, ClipboardItem, Entity};
-use rustide_user_interface::{DocumentFocus, FileAccess, ListRows as _, SelectionChange, drop_in_background, go_to_place};
+use rustide_commands::{CommandArguments, CommandOutcome};
+use rustide_text::ByteOffset;
+use rustide_user_interface::{
+    CommandDispatcher, DocumentFocus, FileAccess, ListRows as _, SHOW_TOOL_WINDOW, SelectionChange, TextSurfaceFocus, TextSurfaceHandle, ToolWindowId,
+    drop_in_background, go_to_place,
+};
 
 use crate::{result_columns::result_line, result_row_key::ResultRowKey, result_set::ResultSet, search_access::SearchAccess};
 
@@ -131,6 +136,9 @@ impl ResultSet {
     /// Returns why not, or that there is no such result.
     fn check_result(&self, position: usize, app: &App) -> Result<(), String> {
         let listed = self.results.at(position).ok_or_else(|| NO_RESULT.to_owned())?;
+        if listed.file.is_of_tool_window() {
+            return Ok(());
+        }
         SearchAccess::check_for(&FileAccess::now(app), &listed.file.path, &listed.file.destination)
     }
 
@@ -139,6 +147,13 @@ impl ResultSet {
         let this = service.read(app);
         let listed = this.results.at(position).ok_or_else(|| NO_RESULT.to_owned())?;
         let (id, place) = (listed.id, listed.place(&this.edits));
+        if listed.file.is_of_tool_window() {
+            let found = this.searched_tool_windows().find_map(|part| Some((part.tool_window()?, part.surface().clone(), part.place_of(listed.result, app)?)));
+            let (tool_window, surface, offset) = found.ok_or("This line is not there any more.")?;
+            show_in_tool_window(tool_window, &surface, offset, focus, app)?;
+            Self::select(service, ResultRowKey::Result(id), SelectionChange::Only, app);
+            return Ok(());
+        }
         // The file may have been opened since, by another way to write its path.
         let path = this.places.open_path(&listed.file.path, app).unwrap_or_else(|| listed.file.path.clone());
         let documents = this.places.documents().clone();
@@ -146,4 +161,22 @@ impl ResultSet {
         Self::select(service, ResultRowKey::Result(id), SelectionChange::Only, app);
         Ok(())
     }
+}
+
+/// Selects `offset` in the text of `tool_window`. When the focus moves there, as `focus` says, the tool window is shown too. Otherwise it stays as it is,
+/// because it can lie in the same place as the results.
+///
+/// # Errors
+///
+/// Returns why the tool window cannot be shown.
+fn show_in_tool_window(tool_window: ToolWindowId, surface: &TextSurfaceHandle, offset: ByteOffset, focus: DocumentFocus, app: &mut App) -> Result<(), String> {
+    if focus == DocumentFocus::Moves {
+        let arguments = CommandArguments::default().with("toolWindow", tool_window.as_str());
+        if let CommandOutcome::Failed { message } = CommandDispatcher::run(SHOW_TOOL_WINDOW, &arguments, app) {
+            return Err(message);
+        }
+        surface.focus(TextSurfaceFocus::Text, app);
+    }
+    surface.select_range(offset..offset, app);
+    Ok(())
 }

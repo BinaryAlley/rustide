@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::{
     DefaultPlace, DockLayout, DockTarget, DockingError, FloatingBounds, GroupId, MonitorId, SavableCheck, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
-    ToolWindowSaving, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
+    ToolWindowSaving, ToolWindowText, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
 };
 
 /// A tool window a feature registered, with the place it has when first shown.
@@ -27,6 +27,8 @@ pub struct RegisteredToolWindow {
     pub savable_check: Option<SavableCheck>,
     /// Its own command for each Edit menu command that it answers while the user works in it (MENUBAR-030).
     pub edit_commands: &'static [(CommandId, CommandId)],
+    /// The text that it shows and that features can search, if there is one.
+    pub text: Option<ToolWindowText>,
     /// Whether it is closed until something shows it for the first time, and again after Reset Window Layout, also when its default place is docked.
     pub is_closed_at_first: bool,
     /// What its command does before it shows the window, if anything.
@@ -69,6 +71,13 @@ impl RegisteredToolWindow {
         self
     }
 
+    /// Returns the registration with the tool window showing `text`, which features can search. [`ToolWindowText`] has the contract.
+    #[must_use]
+    pub fn with_text(mut self, text: ToolWindowText) -> Self {
+        self.text = Some(text);
+        self
+    }
+
     /// Returns the registration with the tool window closed until something shows it, such as a search that has results, and after Reset Window Layout
     /// (FINDFILES-034).
     #[must_use]
@@ -96,6 +105,7 @@ impl fmt::Debug for RegisteredToolWindow {
             .field("navigation", &self.navigation)
             .field("saving", &self.saving)
             .field("edit_commands", &self.edit_commands)
+            .field("text", &self.text)
             .field("is_closed_at_first", &self.is_closed_at_first)
             .finish_non_exhaustive()
     }

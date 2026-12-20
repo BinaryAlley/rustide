@@ -15,7 +15,6 @@ use serde_json::{Value, json};
 
 use crate::{
     chosen_folders::ChosenFolders,
-    document_part::DocumentPart,
     file_types::FileTypes,
     files_to_search::{FileListing, FilesToSearch},
     find_step::StepStart,
@@ -24,6 +23,7 @@ use crate::{
     search_access::{FOLDER_REFUSAL, SearchAccess},
     search_choices::SearchChoices,
     search_place::SearchPlace,
+    searched_text_part::SearchedTextPart,
 };
 
 /// The places to look in as they are now: which project, folder and document the current ones are, and which files belong to them (FINDFILES-010).
@@ -89,7 +89,17 @@ impl PlacesToLookIn {
     /// Returns why there is none.
     pub(crate) fn part_of_document(&self, parts: SearchedParts, label: &str, app: &App) -> Result<SearchPlace, String> {
         let entry = self.documents.read(app).active().ok_or("No document is open.")?;
-        DocumentPart::new(entry, parts, label, app).map(SearchPlace::Part)
+        SearchedTextPart::of_document(entry, parts, label, app).map(SearchPlace::Part)
+    }
+
+    /// Returns the place for the text of the tool window with the identifier `id`, or for the parts of it that come with what the results call them.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it shows no text.
+    pub(crate) fn text_of_tool_window(id: &str, part: Option<(SearchedParts, String)>, app: &App) -> Result<SearchPlace, String> {
+        let (parts, label) = part.map_or_else(|| (None, LookIn::CurrentDocument.label().to_owned()), |(parts, name)| (Some(parts), name));
+        SearchedTextPart::of_tool_window(id, parts, &label, app).map(SearchPlace::Part)
     }
 
     /// Returns where `place` is now: a part of a document has moved with the edits there (QUICKFIND-017).
@@ -124,10 +134,7 @@ impl PlacesToLookIn {
             SearchPlace::Folders(folders) => FileListing::Folders(folders.clone()),
             SearchPlace::OpenDocuments => FileListing::Files(well.documents().into_iter().map(|entry| entry.path().to_path_buf()).collect()),
             SearchPlace::Document(path) => FileListing::Files(vec![path.clone()]),
-            SearchPlace::Part(part) => {
-                let (text, parts) = part.text(app)?;
-                FileListing::Part { path: part.path().to_path_buf(), text, parts }
-            }
+            SearchPlace::Part(part) => FileListing::Part(part.to_search(app)?),
         };
         let documents = well.documents().into_iter().map(|entry| (entry.path().to_path_buf(), entry.text_snapshot(app))).collect();
         // Whoever searches the document in front of them means it, whatever its type is.

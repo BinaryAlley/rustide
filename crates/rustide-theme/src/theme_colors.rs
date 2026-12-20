@@ -212,6 +212,10 @@ pub struct ThemeColors {
     pub find_match_scroll_bar: ThemeColor,
     /// The mark behind the match that is selected, in place of [`Self::find_match`] (THEMEDARK-326).
     pub find_match_selected: ThemeColor,
+    /// The mark behind a match of a search in the Output window (QUICKFIND-036).
+    pub output_find_match: ThemeColor,
+    /// The mark behind the match there that is selected, in place of [`Self::output_find_match`] (QUICKFIND-036).
+    pub output_find_match_selected: ThemeColor,
     /// The fill behind the part of a text that a search is limited to (THEMEDARK-328).
     pub searched_area: ThemeColor,
     /// The border around each line of it (THEMEDARK-328).

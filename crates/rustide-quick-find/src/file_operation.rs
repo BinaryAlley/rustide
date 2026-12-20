@@ -1,18 +1,16 @@
 //! The [`FileOperation`] type.
 
-use std::path::PathBuf;
-
 use rustide_text_search::TextQuery;
 
-use crate::box_place::BoxPlace;
+use crate::{box_place::BoxPlace, searched_text::SearchedText};
 
 /// Something that Find in Files does for a box which searches more than its document (QUICKFIND-035), until it has ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FileOperation {
     /// The number of the operation in Find in Files.
     pub(crate) operation: u64,
-    /// The path of the document whose box it is.
-    pub(crate) path: PathBuf,
+    /// The text whose box it is.
+    pub(crate) text: SearchedText,
     /// What it looks for.
     pub(crate) query: TextQuery,
     /// Where.
@@ -45,7 +43,7 @@ pub(crate) enum FileGoal {
 /// Where the keyboard focus is, as far as a step from file to file has to know it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FocusPlace {
-    /// In the text of the document.
+    /// In the text of a document.
     Document,
     /// In the search text of the box.
     SearchText,

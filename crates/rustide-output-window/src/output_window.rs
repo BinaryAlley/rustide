@@ -4,13 +4,15 @@ use std::rc::Rc;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
-    Render, Styled as _, Subscription, Window, canvas, div, point, px,
+    Render, SharedString, Styled as _, Subscription, Task, Window, canvas, div, point, px,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_text::TextVersion;
 use rustide_user_interface::{
     ActiveTheme, COPY_OUTPUT, CaretBlink, CommandDispatcher, DefaultPlace, DockingService, GO_TO_MESSAGE, GroupPlace, MenuChoice, MenuPopup, MenuPopupEvent,
-    OUTPUT_KEY_CONTEXT, OutputPlace, OutputReading, OutputService, RegistrationError, SELECT_ALL_OUTPUT, SELECT_OUTPUT, SettingsRegistry, ToolWindowEntry,
-    ToolWindowId, ToolWindowNavigation, ToolbarButtonBounds, menu_rows_state, register_tool_window, to_count, tool_window, tool_window_toolbar, toolbar_state,
+    OUTPUT_KEY_CONTEXT, OutputPlace, OutputReading, OutputService, RegistrationError, SELECT_ALL_OUTPUT, SELECT_OUTPUT, SettingsRegistry, SurfaceCorner,
+    SurfaceMarks, TextSurfaceFocus, TextSurfaceHandle, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowText, ToolbarButtonBounds,
+    menu_rows_state, register_tool_window, to_count, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::OutputSnapshot;
 use serde_json::{Value, json};
@@ -19,7 +21,9 @@ use crate::{
     caret_keys::{TextKey, VisibleRows, text_key},
     line_color::COLORS_LINES,
     output_pointer::PointerDrag,
+    output_surface::WaitingRange,
     output_toolbar::toolbar_items,
+    searchable_text::SearchableText,
     text_geometry::TextGeometry,
     window_commands::{context_menu, placeholder_commands, show_command},
 };
@@ -47,6 +51,8 @@ pub struct OutputWindow {
     pub(crate) drag: Option<PointerDrag>,
     /// The part of a column that the wheel has turned and that is not scrolled yet.
     pub(crate) wheel_columns: f32,
+    /// How often a button of the pointer was pressed in the text.
+    pub(crate) click_count: u64,
     /// The blinking of the caret.
     pub(crate) caret_blink: CaretBlink,
     /// Where a context menu was asked for by a right-click. It is opened at the next render, once the press has given the window the focus.
@@ -59,6 +65,26 @@ pub struct OutputWindow {
     source_box: ToolbarButtonBounds,
     /// Whether the lines have colors, as the setting says now.
     colors_lines: bool,
+    /// The name of the chosen output.
+    pub(crate) chosen: Option<&'static str>,
+    /// How the user reads it now.
+    pub(crate) reading: OutputReading,
+    /// Whether the text had the focus when it was drawn last.
+    pub(crate) has_focus: bool,
+    /// The text that features search, while somebody could.
+    pub(crate) searchable: Option<SearchableText>,
+    /// The version of the last such text that is gone.
+    pub(crate) last_version: TextVersion,
+    /// Works out what that text becomes, while it does not have the lines that the output has.
+    pub(crate) following: Option<Task<()>>,
+    /// What features have put on the text.
+    pub(crate) marks: SurfaceMarks,
+    /// The upper right corner, with the box that a feature puts there.
+    pub(crate) corner: SurfaceCorner,
+    /// What gets the focus with the next drawing.
+    pub(crate) wanted_focus: Option<TextSurfaceFocus>,
+    /// The range to show once the text or the box was drawn.
+    pub(crate) waiting_range: Option<WaitingRange>,
     /// The subscriptions to the outputs, the settings and the theme.
     _subscriptions: Vec<Subscription>,
 }
@@ -90,7 +116,9 @@ impl OutputWindow {
     /// Returns a [`RegistrationError`] when it was added before.
     pub fn register_tool_window(window: &Entity<Self>, docking: &Entity<DockingService>, app: &mut App) -> Result<(), RegistrationError> {
         let entry = ToolWindowEntry::new("Output", window, app);
-        let registered = tool_window(entry, PLACE).with_navigation(navigation(window)).with_edit_commands(EDIT_COMMANDS);
+        let service = window.read(app).service.clone();
+        let text = ToolWindowText::new(TextSurfaceHandle::new(window), move |reader_app| service.read(reader_app).chosen_name().map(SharedString::new_static));
+        let registered = tool_window(entry, PLACE).with_navigation(navigation(window)).with_edit_commands(EDIT_COMMANDS).with_text(text);
         register_tool_window(app, docking, OUTPUT_WINDOW, registered, show_command())?;
         Ok(())
     }
@@ -98,7 +126,11 @@ impl OutputWindow {
     /// Creates the window that shows the outputs of `service`.
     fn new(service: Entity<OutputService>, context: &mut Context<'_, Self>) -> Self {
         let subscriptions = vec![
-            context.observe(&service, |_, _, observer_context| observer_context.notify()),
+            context.observe(&service, |this, _, observer_context| {
+                this.take_over_reading(observer_context);
+                this.follow_output(observer_context);
+                observer_context.notify();
+            }),
             context.observe_global::<ActiveTheme>(|_, observer_context| observer_context.notify()),
             context.observe_global::<SettingsRegistry>(|this, observer_context| {
                 let colors_lines = SettingsRegistry::get(observer_context, &COLORS_LINES);
@@ -108,18 +140,30 @@ impl OutputWindow {
                 }
             }),
         ];
+        let (chosen, reading) = (service.read(context).chosen_name(), service.read(context).chosen_text().1);
         Self {
             service,
             focus_handle: context.focus_handle(),
             geometry: None,
             drag: None,
             wheel_columns: 0.0,
+            click_count: 0,
             caret_blink: CaretBlink::default(),
             pending_context_menu: None,
             context_menu: None,
             source_list: None,
             source_box: ToolbarButtonBounds::default(),
             colors_lines: SettingsRegistry::get(context, &COLORS_LINES),
+            chosen,
+            reading,
+            has_focus: false,
+            searchable: None,
+            last_version: TextVersion::default(),
+            following: None,
+            marks: SurfaceMarks::default(),
+            corner: SurfaceCorner::default(),
+            wanted_focus: None,
+            waiting_range: None,
             _subscriptions: subscriptions,
         }
     }
@@ -127,7 +171,15 @@ impl OutputWindow {
     /// Changes how the user reads the chosen output, and shows the caret at once.
     pub(crate) fn change_reading(&mut self, context: &mut Context<'_, Self>, change: impl FnOnce(&mut OutputReading, &OutputSnapshot)) {
         self.service.update(context, |service, service_context| service.change_reading(change, service_context));
+        self.take_over_reading(context);
         self.caret_blink.restart(|this| &mut this.caret_blink, context);
+    }
+
+    /// Takes over which output is chosen and how the user reads it, which the window and others change.
+    fn take_over_reading(&mut self, app: &App) {
+        let service = self.service.read(app);
+        self.chosen = service.chosen_name();
+        self.reading = service.chosen_text().1;
     }
 
     /// Handles a key pressed in the window, but not in a control of its toolbar.
@@ -215,7 +267,10 @@ impl Render for OutputWindow {
         if let Some(position) = self.pending_context_menu.take() {
             self.open_context_menu(position, window, context);
         }
-        self.caret_blink.follow_focus(self.focus_handle.is_focused(window), |this| &mut this.caret_blink, context);
+        self.has_focus = self.focus_handle.is_focused(window);
+        self.caret_blink.follow_focus(self.has_focus, |this| &mut this.caret_blink, context);
+        self.follow_output(context);
+        self.take_wanted_focus(window, context);
         let (view, opening) = (context.entity(), context.weak_entity());
         let open_list = move |click_window: &mut Window, click_app: &mut App| {
             if let Some(opened) = opening.upgrade() {
@@ -232,9 +287,11 @@ impl Render for OutputWindow {
             },
             |_, mut drawn, text_window, app| drawn.paint(text_window, app),
         );
+        // The shortcuts of the window are for its text. In the box over it the same keys belong to what is typed there.
+        let key_context = if self.has_focus { self.corner.key_context(OUTPUT_KEY_CONTEXT) } else { SharedString::default() };
         div()
             .id("output-window")
-            .key_context(OUTPUT_KEY_CONTEXT)
+            .key_context(key_context.as_str())
             .track_focus(&self.focus_handle)
             .flex()
             .flex_col()

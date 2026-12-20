@@ -276,10 +276,12 @@ impl FindInFiles {
     fn checked(&self, request: &SearchRequest, app: &App) -> Result<(TextPattern, SearchPlace), String> {
         let pattern = TextPattern::new(&request.choices.query)?;
         request.choices.file_types.check()?;
-        let place = match &request.part {
-            Some((parts, label)) if request.choices.look_in == LookIn::CurrentDocument => self.places.part_of_document(parts.clone(), label, app)?,
-            Some(_) => return Err("Only the current document can be searched in parts.".to_owned()),
-            None => self.places.place(&request.choices.look_in, app)?,
+        let is_current = request.choices.look_in == LookIn::CurrentDocument;
+        let place = match (&request.tool_window, &request.part) {
+            (Some(id), part) if is_current => PlacesToLookIn::text_of_tool_window(id, part.clone(), app)?,
+            (None, Some((parts, label))) if is_current => self.places.part_of_document(parts.clone(), label, app)?,
+            (None, None) => self.places.place(&request.choices.look_in, app)?,
+            _ => return Err("Only the current document can be searched in parts or in a tool window.".to_owned()),
         };
         Ok((pattern, place))
     }

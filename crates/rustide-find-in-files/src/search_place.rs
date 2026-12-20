@@ -4,7 +4,7 @@ use std::{path::PathBuf, slice};
 
 use rustide_workspace::NodeKey;
 
-use crate::document_part::DocumentPart;
+use crate::searched_text_part::SearchedTextPart;
 
 /// Where a search looks, once it is known which project, folder or document the current one is. Searching again looks in the same place, whatever is active by
 /// then (FINDFILES-041).
@@ -22,8 +22,8 @@ pub(crate) enum SearchPlace {
     OpenDocuments,
     /// The document of this file, or the file when it is closed.
     Document(PathBuf),
-    /// This part of an open document.
-    Part(DocumentPart),
+    /// This part of an open document, or the text of a tool window.
+    Part(SearchedTextPart),
 }
 
 impl SearchPlace {

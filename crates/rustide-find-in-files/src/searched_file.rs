@@ -47,7 +47,7 @@ pub(crate) enum SearchedFile {
 pub(crate) struct FoundFile {
     /// The file's place among the others.
     pub(crate) key: PathKey,
-    /// Its path.
+    /// Its path, which is empty for the text of a tool window.
     pub(crate) path: PathBuf,
     /// Where the path leads, which decides whether an AI agent may open the file.
     pub(crate) destination: PathDestination,
@@ -67,6 +67,11 @@ pub(crate) struct UnreadFile {
 }
 
 impl FoundFile {
+    /// Returns whether it is the text of a tool window, which is in no file.
+    pub(crate) fn is_of_tool_window(&self) -> bool {
+        self.path.as_os_str().is_empty()
+    }
+
     /// Returns the name of the file without its folder, or the whole path when it does not end in a name.
     pub(crate) fn name(&self) -> String {
         self.path.file_name().map_or_else(|| self.path.display().to_string(), |name| name.to_string_lossy().into_owned())
@@ -142,6 +147,10 @@ pub(crate) fn text_of(file: &FileToSearch, access: &SearchAccess, edited_files: 
     let unread = |reason| CurrentText { text: FileText::Unread(reason), first_edit: None, destination: None };
     if let TextSource::Closed(reason) = &file.source {
         return unread(reason.clone());
+    }
+    // What a tool window shows is in no file, and everybody can read it there.
+    if let (true, TextSource::Document(text) | TextSource::Part(text, _)) = (file.is_of_tool_window(), &file.source) {
+        return CurrentText { text: FileText::Text(text.to_text()), first_edit: None, destination: Some(PathDestination::by_name(&file.path)) };
     }
     let destination = match access.follow(&file.path) {
         Ok(destination) => destination,

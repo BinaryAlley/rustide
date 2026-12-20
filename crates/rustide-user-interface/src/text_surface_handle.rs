@@ -58,6 +58,11 @@ impl TextSurfaceHandle {
         self.surface.selected_range(app)
     }
 
+    /// Returns where the main caret is ([`TextSurface::caret`]).
+    pub fn caret(&self, app: &App) -> Option<ByteOffset> {
+        self.surface.caret(app)
+    }
+
     /// Returns what is selected in each line of a selected rectangle ([`TextSurface::selected_rectangle`]).
     pub fn selected_rectangle(&self, app: &App) -> Option<Vec<Range<ByteOffset>>> {
         self.surface.selected_rectangle(app)
@@ -149,6 +154,9 @@ trait AnySurface {
     /// [`TextSurface::selected_range`].
     fn selected_range(&self, app: &App) -> Option<Range<ByteOffset>>;
 
+    /// [`TextSurface::caret`].
+    fn caret(&self, app: &App) -> Option<ByteOffset>;
+
     /// [`TextSurface::selected_rectangle`].
     fn selected_rectangle(&self, app: &App) -> Option<Vec<Range<ByteOffset>>>;
 
@@ -215,6 +223,10 @@ impl<V: TextSurface> AnySurface for WeakEntity<V> {
 
     fn selected_range(&self, app: &App) -> Option<Range<ByteOffset>> {
         self.upgrade()?.read(app).selected_range()
+    }
+
+    fn caret(&self, app: &App) -> Option<ByteOffset> {
+        self.upgrade()?.read(app).caret()
     }
 
     fn selected_rectangle(&self, app: &App) -> Option<Vec<Range<ByteOffset>>> {

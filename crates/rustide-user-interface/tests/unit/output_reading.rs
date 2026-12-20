@@ -336,3 +336,39 @@ fn last_column_when_the_widest_line_is_not_visible_should_go_by_it_all_the_same(
     assert_eq!((seen, furthest), (vec![131; 6], 131), "the end of the line of 150 columns is at the right of 20 columns, after one for the caret");
     assert!(after < 131, "the line is gone, but {after} is the last column");
 }
+
+/// Covers QUICKFIND-036: what is shown on purpose ends following, also when it is the end of the text, and lines that come then move nothing.
+#[test]
+fn show_from_when_the_end_was_followed_should_stay_at_the_place() {
+    for (row, expected) in [(5.0, 5), (500.0, 89)] {
+        // Arrange
+        let output = output_with(100, 1_000);
+        let snapshot = output.snapshot();
+        let mut reading = reading_of(&snapshot);
+
+        // Act
+        reading.show_from((row, 0.0), &snapshot);
+
+        // Assert
+        add_lines(&output, 10);
+        let later = output.snapshot();
+        assert!(!reading.is_following(), "row {row}");
+        assert_eq!(reading.caught_up(&later, VIEWPORT).scroll(&later).line, expected, "row {row}");
+    }
+}
+
+/// Covers QUICKFIND-036: a reading is about the lines of an output until that is emptied.
+#[test]
+fn is_of_when_the_output_is_emptied_should_end() {
+    // Arrange
+    let output = output_with(3, 1_000);
+    let reading = reading_of(&output.snapshot());
+    add_lines(&output, 1);
+    let later = output.snapshot();
+
+    // Act
+    output.clear();
+
+    // Assert
+    assert_eq!([&later, &output.snapshot()].map(|snapshot| reading.is_of(snapshot)), [true, false]);
+}

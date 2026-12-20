@@ -65,6 +65,11 @@ impl SearchResult {
         }
     }
 
+    /// Returns the offset of the first match in the text of the file, as far as it is in the part that is shown.
+    pub(crate) fn first_match(&self) -> usize {
+        self.start.saturating_add(self.highlights.first().map_or(0, |highlight| highlight.start))
+    }
+
     /// Returns about how many bytes of memory the result takes.
     pub(crate) fn size(&self) -> usize {
         self.text.len().saturating_add(self.highlights.len().saturating_mul(SIZE_OF_A_HIGHLIGHT)).saturating_add(SIZE_OF_A_RESULT)

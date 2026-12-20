@@ -32,6 +32,7 @@ use crate::{
     search_choices::SearchChoices,
     search_place::SearchPlace,
     search_run::SearchRun,
+    searched_text_part::SearchedTextPart,
 };
 
 /// How long results are collected before the next time they are shown: about a frame. The first ones show at once.
@@ -179,6 +180,7 @@ impl ResultSet {
             }
         }
         self.searches.push(planned.clone());
+        self.follow_places(context);
         self.follow_run(run, operation, (planned, None), context);
         Ok(())
     }
@@ -207,8 +209,22 @@ impl ResultSet {
         self.filters = filters;
         self.searches = searches;
         self.waiting = waiting;
+        self.follow_places(context);
         self.follow_run(run, operation, (last, None), context);
         Ok(())
+    }
+
+    /// Returns the texts of tool windows that were searched, the last one first.
+    pub(crate) fn searched_tool_windows(&self) -> impl Iterator<Item = &SearchedTextPart> {
+        self.searches.iter().rev().filter_map(|planned| match &planned.place {
+            SearchPlace::Part(part) => part.tool_window().map(|_| part),
+            SearchPlace::Solution
+            | SearchPlace::Project(_)
+            | SearchPlace::Folder(_)
+            | SearchPlace::Folders(_)
+            | SearchPlace::OpenDocuments
+            | SearchPlace::Document(_) => None,
+        })
     }
 
     /// Empties the results for those of a replacement.

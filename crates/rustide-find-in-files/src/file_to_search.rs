@@ -16,7 +16,8 @@ pub(crate) const ON_ANOTHER_COMPUTER: &str = "It is on another computer.";
 pub(crate) struct FileToSearch {
     /// Its place among the others.
     pub(crate) key: PathKey,
-    /// Its path: that of the document when it is open, and otherwise the one that the project or the folder gives it.
+    /// Its path: that of the document when it is open, and otherwise the one that the project or the folder gives it. It is empty for the text of a tool
+    /// window.
     pub(crate) path: PathBuf,
     /// Where its text comes from.
     pub(crate) source: TextSource,
@@ -40,5 +41,10 @@ impl FileToSearch {
     pub(crate) fn new(path: &Path, source: TextSource) -> Self {
         let path = normalize_lexically(path);
         Self { key: PathKey::new(&path), path, source }
+    }
+
+    /// Returns whether it is the text of a tool window, which is in no file.
+    pub(crate) fn is_of_tool_window(&self) -> bool {
+        self.path.as_os_str().is_empty()
     }
 }

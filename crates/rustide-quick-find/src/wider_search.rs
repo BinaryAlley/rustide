@@ -83,8 +83,7 @@ pub(crate) fn replace_all_in_place(
 }
 
 /// Lists every match of `query` in `place` in the results of Find in Files (QUICKFIND-017), for the box of `search`, of which it lists only the area when that
-/// is the place, and returns the number of that operation
-/// if there is one.
+/// is the place, and returns the number of that operation if there is one.
 ///
 /// # Errors
 ///
@@ -104,12 +103,17 @@ pub(crate) fn list_in_place(
             let of_document = search_arguments(&query, BoxPlace::CurrentDocument);
             of_document.with("searchedParts", searched.to_string()).with("partLabel", known.place_label(place, app).to_string())
         }
+        None if place == BoxPlace::CurrentWindow => search_arguments(&query, BoxPlace::CurrentDocument),
         None => search_arguments(&query, place),
+    };
+    let arguments = match known.text.tool_window().filter(|_| !place.is_wider()) {
+        Some(id) => arguments.with("toolWindow", id.as_str()),
+        None => arguments,
     };
     let operation = run_in_files(FIND_ALL_IN_FILES, &arguments, app)?;
     if let Some(started) = operation.filter(|_| place.is_wider()) {
-        let path = search.read(app).path.clone();
-        quick_find.update(app, |this, _| this.file_operations.push(FileOperation { operation: started, path, query, place, goal: FileGoal::List }));
+        let text = search.read(app).text.clone();
+        quick_find.update(app, |this, _| this.file_operations.push(FileOperation { operation: started, text, query, place, goal: FileGoal::List }));
     }
     Ok(operation)
 }
@@ -167,7 +171,7 @@ fn take_box_along(
     (focus, is_replacement): (FocusPlace, bool),
     app: &mut App,
 ) -> Result<(), String> {
-    let (_, reached) = QuickFind::search_active_document(quick_find, app)?;
+    let reached = QuickFind::search_active_document(quick_find, app)?;
     if reached == *left {
         return Ok(());
     }
@@ -205,11 +209,11 @@ fn start_step(
     app: &mut App,
 ) -> Result<u64, String> {
     let operation = run_in_files(command, arguments, app)?.ok_or("Find in Files did not start.")?;
-    let path = search.read(app).path.clone();
+    let text = search.read(app).text.clone();
     let (step, made) = quick_find.update(app, |this, _| {
         let step = this.next_operation();
         let made = goal(step);
-        this.file_operations.push(FileOperation { operation, path, query, place, goal: made });
+        this.file_operations.push(FileOperation { operation, text, query, place, goal: made });
         (step, made)
     });
     let replacement_count = matches!(made, FileGoal::Replace { .. }).then_some(0);
@@ -241,7 +245,9 @@ fn search_arguments(query: &TextQuery, place: BoxPlace) -> CommandArguments {
 /// tool window, and goes from box to box with [`take_box_along`].
 fn step_arguments(search: &Entity<DocumentSearch>, (query, place): (&TextQuery, BoxPlace), focus: FocusPlace, app: &App) -> CommandArguments {
     let arguments = search_arguments(query, place).with("moveFocus", (focus == FocusPlace::Document).to_string());
-    match search.read(app).box_start() {
+    let known = search.read(app);
+    // From a tool window the steps begin at the caret of the active document.
+    match known.box_start().filter(|_| known.text.path().is_some()) {
         Some(start) => arguments.with("startAt", start.get().to_string()),
         None => arguments,
     }
@@ -258,13 +264,13 @@ impl QuickFind {
     fn take_file_operation(&mut self, operation: u64) -> Option<(FileOperation, Entity<DocumentSearch>)> {
         let index = self.file_operations.iter().position(|running| running.operation == operation)?;
         let taken = self.file_operations.swap_remove(index);
-        let search = self.search_in(&taken.path)?;
+        let search = self.search_in(&taken.text)?;
         Some((taken, search))
     }
 
     /// Returns the numbers of the steps that nobody waits for any more: the box is closed, or it looks for something else or somewhere else.
     fn outdated_steps(&self, app: &App) -> Vec<u64> {
-        let is_wanted = |running: &FileOperation| self.search_in(&running.path).is_some_and(|search| search.read(app).looks_for(&running.query, running.place));
+        let is_wanted = |running: &FileOperation| self.search_in(&running.text).is_some_and(|search| search.read(app).looks_for(&running.query, running.place));
         let steps = self.file_operations.iter().filter(|running| matches!(running.goal, FileGoal::GoTo { .. }));
         steps.filter(|running| !is_wanted(running)).map(|running| running.operation).collect()
     }

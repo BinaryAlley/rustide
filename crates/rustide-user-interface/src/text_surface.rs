@@ -44,6 +44,11 @@ pub trait TextSurface: Render + Focusable {
     /// Returns what is selected at the main caret, which is empty when nothing is.
     fn selected_range(&self) -> Option<Range<ByteOffset>>;
 
+    /// Returns where the main caret is, which is one end of [`Self::selected_range`].
+    fn caret(&self) -> Option<ByteOffset> {
+        self.selected_range().map(|selected| selected.end)
+    }
+
     /// Returns what is selected in each line of the rectangle that is selected, or `None` when the selection is none, as in a view that cannot select one.
     fn selected_rectangle(&self) -> Option<Vec<Range<ByteOffset>>> {
         None

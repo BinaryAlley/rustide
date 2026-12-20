@@ -302,7 +302,7 @@ impl FindBox {
             "escape" if is_plain => run_later(CLOSE, context),
             "enter" if is_plain => run_later(if is_in_new_text { REPLACE_NEXT } else { FIND_NEXT }, context),
             "enter" if is_shift => run_later(FIND_PREVIOUS, context),
-            "tab" if (is_plain || is_shift) && self.is_replace_shown(context) => {
+            "tab" if (is_plain || is_shift) && self.is_replace_shown(context) && self.can_replace(context) => {
                 let other = if is_in_new_text { &self.text } else { &self.new_text };
                 window.focus(&other.field.focus_handle(context), context);
             }
@@ -380,6 +380,9 @@ impl FindBox {
     pub(crate) fn pass_focus_on(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         if self.is_new_text_wanted && self.text.is_focused(window, context) {
             self.is_new_text_wanted = false;
+            if !self.can_replace(context) {
+                return;
+            }
             window.focus(&self.new_text.field.focus_handle(context), context);
         }
     }
@@ -392,6 +395,11 @@ impl FindBox {
     /// Returns whether the box has the row for the new text.
     pub(crate) fn is_replace_shown(&self, app: &App) -> bool {
         self.replace_look(app).is_some_and(|look| look.is_shown)
+    }
+
+    /// Returns whether the text can be changed. That of a tool window cannot, so there the new text is disabled (QUICKFIND-036).
+    pub(crate) fn can_replace(&self, app: &App) -> bool {
+        self.search.upgrade().is_some_and(|search| search.read(app).text.path().is_some())
     }
 
     /// Returns what the search has for replacing.

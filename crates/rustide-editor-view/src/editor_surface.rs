@@ -48,6 +48,10 @@ impl TextSurface for EditorView {
         Some(self.model()?.selection().range())
     }
 
+    fn caret(&self) -> Option<ByteOffset> {
+        Some(self.model()?.selection().head)
+    }
+
     fn selected_rectangle(&self) -> Option<Vec<Range<ByteOffset>>> {
         self.model()?.selected_rectangle()
     }

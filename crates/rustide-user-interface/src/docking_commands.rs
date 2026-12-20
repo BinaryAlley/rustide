@@ -8,8 +8,8 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 
 use crate::{
     CommandDispatcher, CommandHandler, DefaultPlace, DockTarget, DockingService, FloatingBounds, Monitor, MonitorId, NavigationService, RegisteredToolWindow,
-    Setting, SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId, dock_node::FLOATING_ORIGIN, save_service::SaveService,
-    tool_window_in_use::ToolWindowInUse,
+    Setting, SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId, ToolWindowText, dock_node::FLOATING_ORIGIN,
+    save_service::SaveService, tool_window_in_use::ToolWindowInUse,
 };
 
 /// Float: the active tool window floats in its own window (DOCK-021, DOCK-023).
@@ -249,7 +249,8 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
 /// [`RegisteredToolWindow::with_navigation`] also takes part in the navigation history (see
 /// [`NavigationService`]): showing it or clicking into it records it as a place. While the user works in a tool window
 /// registered [`RegisteredToolWindow::with_saving`], Save Selected Items applies to what is selected in it (see
-/// [`crate::ToolWindowSaving`]). With [`RegisteredToolWindow::with_edit_commands`], rows of the Edit menu run commands of the tool window in the same way.
+/// [`crate::ToolWindowSaving`]). With [`RegisteredToolWindow::with_edit_commands`], rows of the Edit menu run commands of the tool window in the same way,
+/// and with [`RegisteredToolWindow::with_text`] its text can be searched.
 ///
 /// A window that is of no use until there is something in it is registered [`RegisteredToolWindow::closed_at_first`], and one without a command of its own with
 /// [`add_tool_window`]. One that begins with something from where the user is, such as the selected text, gets it ready in
@@ -286,6 +287,9 @@ pub fn add_tool_window(app: &mut App, docking: &Entity<DockingService>, id: Tool
     }
     SaveService::add_tool_window(app, id, &tool_window);
     ToolWindowEditCommands::add_tool_window(app, id, tool_window.edit_commands);
+    if let Some(text) = tool_window.text.clone() {
+        ToolWindowText::add_tool_window(app, id, text);
+    }
     docking.update(app, |service, context| service.register(id, tool_window, context));
 }
 
@@ -309,6 +313,7 @@ pub fn tool_window(entry: ToolWindowEntry, default_place: impl Into<DefaultPlace
         navigation: None,
         saving: None,
         savable_check: None,
+        text: None,
         is_closed_at_first: false,
         preparation: None,
     }

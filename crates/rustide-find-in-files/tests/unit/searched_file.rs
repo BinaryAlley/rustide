@@ -1,17 +1,23 @@
 //! Unit tests for [`SearchedFile`].
 
-use std::{fs, path::Path, sync::atomic::AtomicBool};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
+};
 
 use gpui::TestAppContext;
 use regex::Regex;
 use rustide_commands::CommandOrigin;
 use rustide_text::{TextSnapshot, TextVersion};
+use rustide_text_search::SearchedParts;
 use rustide_user_interface::{CommandDispatcher, FileAccess};
 use tempfile::TempDir;
 
 use crate::{
     edited_files::{EditedFile, EditedFiles},
     file_to_search::{FileToSearch, TextSource},
+    path_key::PathKey,
     search_access::SearchAccess,
     searched_file::SearchedFile,
 };
@@ -39,6 +45,31 @@ fn search_when_the_file_is_an_open_document_should_ask_whether_it_may_be_read() 
         // Assert
         assert_eq!(searched.as_ref().and_then(SearchedFile::found).is_some(), is_searched, "{origin:?}: {searched:?}");
         assert_eq!(matches!(searched, Some(SearchedFile::Unread(_))), !is_searched, "{origin:?}");
+    }
+}
+
+/// Covers QUICKFIND-036: the text of a tool window is in no file, so nobody is asked whether it may be read, and only its searched parts count.
+#[test]
+fn search_when_the_text_is_of_a_tool_window_should_search_it_for_everybody() {
+    // Arrange
+    let pattern = Regex::new("Total").expect("the expression is valid");
+    let text = TextSnapshot::new("Total\nTotal", TextVersion::default());
+    let second_line: SearchedParts = "6-11".parse().expect("the part is valid");
+
+    for origin in [CommandOrigin::User, CommandOrigin::Agent(None)] {
+        for (source, expected) in
+            [(TextSource::Document(text.clone()), vec![1, 2]), (TextSource::Part(text.clone(), SearchedParts::clone(&second_line)), vec![2])]
+        {
+            let file = FileToSearch { key: PathKey::new(Path::new("Build")), path: PathBuf::new(), source };
+
+            // Act
+            let searched = SearchedFile::search(file, &pattern, (&access_of(origin), &EditedFiles::default()), true, &AtomicBool::new(false));
+
+            // Assert
+            let found = searched.as_ref().and_then(SearchedFile::found).expect("the text is found");
+            assert_eq!(found.lines.results.iter().map(|result| result.position.line).collect::<Vec<_>>(), expected, "{origin:?}");
+            assert!(found.is_of_tool_window() && found.name().is_empty(), "{origin:?}");
+        }
     }
 }
 

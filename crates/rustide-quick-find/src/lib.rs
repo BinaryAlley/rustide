@@ -22,6 +22,7 @@ mod quick_find_settings;
 mod running_search;
 mod search_step;
 mod searched_area;
+mod searched_text;
 mod wider_search;
 
 pub use quick_find::{register_quick_find, register_quick_find_options};

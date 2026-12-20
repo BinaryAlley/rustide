@@ -7,7 +7,7 @@ use gpui::{App, AppContext as _, Context, SharedString};
 use rustide_editor::{TextBlock, TextMarks};
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
 use rustide_text_search::SearchedParts;
-use rustide_user_interface::UndoDirection;
+use rustide_user_interface::{DocumentEntry, UndoDirection};
 
 use crate::{
     box_place::BoxPlace,
@@ -39,7 +39,8 @@ impl DocumentSearch {
         let present = self.place();
         let has_selection = present == Some(BoxPlace::Selection) || self.has_selection(app);
         let has_block = present == Some(BoxPlace::CurrentBlock) || matches!(self.block_at_caret(app), BlockAtCaret::Known(_));
-        BoxPlace::offered(&self.path, (has_selection, has_block), app)
+        let active = self.documents.read(app).active().map(DocumentEntry::path);
+        BoxPlace::offered(&self.text, self.text.path().or(active), (has_selection, has_block), app)
     }
 
     /// Returns what the box calls `place`: a block with its declaration (QUICKFIND-038).
@@ -62,11 +63,13 @@ impl DocumentSearch {
     pub(crate) fn place_to_open(&self, begins_with_selection: bool, last_place: BoxPlace, app: &App) -> BoxPlace {
         match self.place() {
             _ if begins_with_selection => BoxPlace::Selection,
-            Some(BoxPlace::Selection) if self.has_selection(app) => BoxPlace::CurrentDocument,
+            Some(BoxPlace::Selection) if self.has_selection(app) => self.text.whole(),
             Some(present) => present,
+            // What was chosen for a document is not for a tool window (QUICKFIND-036).
+            None if self.text.path().is_none() => self.text.whole(),
             // Whether there is a block is not known before the box is open.
             None if last_place == BoxPlace::CurrentBlock || self.offered_places(app).contains(&last_place) => last_place,
-            None => BoxPlace::CurrentDocument,
+            None => self.text.whole(),
         }
     }
 
@@ -110,13 +113,15 @@ impl DocumentSearch {
         match place {
             BoxPlace::Selection => {
                 let area = self.selected_parts(context).zip(version).map(|(parts, known)| SearchedArea::of_selection(number, parts, known));
-                self.put_area(if area.is_some() { place } else { BoxPlace::CurrentDocument }, area, context);
+                self.put_area(if area.is_some() { place } else { self.text.whole() }, area, context);
             }
             BoxPlace::CurrentBlock => {
                 self.put_area(place, Some(SearchedArea::of_unknown_block(number, version.unwrap_or_default())), context);
                 self.follow_caret(context);
             }
-            BoxPlace::CurrentDocument | BoxPlace::AllOpenDocuments | BoxPlace::CurrentProject | BoxPlace::EntireSolution => self.put_area(place, None, context),
+            BoxPlace::CurrentDocument | BoxPlace::CurrentWindow | BoxPlace::AllOpenDocuments | BoxPlace::CurrentProject | BoxPlace::EntireSolution => {
+                self.put_area(place, None, context);
+            }
         }
     }
 
@@ -132,7 +137,7 @@ impl DocumentSearch {
     /// in the selection.
     pub(crate) fn follow_user(&mut self, has_clicked: bool, context: &mut Context<'_, Self>) {
         match self.place() {
-            Some(BoxPlace::Selection) if has_clicked => self.begin_place(BoxPlace::CurrentDocument, context),
+            Some(BoxPlace::Selection) if has_clicked => self.begin_place(self.text.whole(), context),
             Some(BoxPlace::CurrentBlock) => self.follow_caret(context),
             Some(_) | None => return,
         }
@@ -155,7 +160,7 @@ impl DocumentSearch {
                 self.put_area(BoxPlace::CurrentBlock, Some(SearchedArea::of_block(number, &found, version)), context);
             }
         } else if had_none && !waits {
-            self.put_area(BoxPlace::CurrentDocument, None, context);
+            self.put_area(self.text.whole(), None, context);
         }
         if let Some(open) = &mut self.open {
             open.waits_for_block = waits;
@@ -192,7 +197,7 @@ impl DocumentSearch {
         area.move_to(version, next, |place, bias| self.surface.map_offset(place, before, bias, context));
         let is_gone = area.is_gone();
         if is_gone && self.place() == Some(BoxPlace::Selection) {
-            self.put_area(BoxPlace::CurrentDocument, None, context);
+            self.put_area(self.text.whole(), None, context);
         } else {
             self.draw_area(context);
         }

@@ -155,3 +155,32 @@ fn add_when_a_second_search_finds_lines_again_should_list_only_the_new_ones() {
     assert_eq!((matching_lines, matching_files, searched_files), (10, 3, 4));
     assert!(!list.has_left_out());
 }
+
+/// Covers QUICKFIND-036 with FINDFILES-073: a line of an output is there already when it has the same number and the same text. Another text in the same place
+/// is another line, since an output loses its oldest lines without anybody being told.
+#[test]
+fn add_when_an_output_is_searched_again_should_list_lines_with_another_text() {
+    // Arrange
+    let found_in = |text: &str| {
+        let pattern = Regex::new("Total").expect("the expression is valid");
+        let lines = MatchingLines::find(text, &pattern, true, &AtomicBool::new(false)).expect("the search goes to its end");
+        let file = FoundFile {
+            key: PathKey::new(&PathBuf::from("Build")),
+            destination: PathDestination::by_name(&PathBuf::new()),
+            path: PathBuf::new(),
+            first_edit: None,
+            lines,
+        };
+        SearchBatch { files: vec![file], counts: SearchCounts::default(), unread_files: Vec::new() }
+    };
+    let edits = EditLog::default();
+    let mut list = ResultList::new(0, 0);
+    list.add(found_in("Total 1\nTotal 2"), &edits);
+
+    // Act
+    list.begin_part(edits.next_number());
+    list.add(found_in("Total 1\nTotal 3"), &edits);
+
+    // Assert
+    assert_eq!(lines(&list, &edits), [1, 2, 2].map(Value::from));
+}

@@ -199,19 +199,22 @@ impl ResultList {
     }
 
     /// Takes those results out of `found`, which follow all of `edits` but those from `first_edit` on, whose lines are in one of the files at the indexes
-    /// `earlier`. Returns how many these are.
+    /// `earlier`. Returns how many these are. Nobody tells how the lines of a tool window move, so there the same text has to be in the line, too.
     fn leave_out_listed(&self, found: &mut FoundFile, first_edit: u64, earlier: &[usize], edits: &EditLog) -> usize {
         let path = found.key.as_path().to_path_buf();
         let line_after = |steps: &[DocumentEdit], position: SourcePosition| steps.iter().fold(position, |current, edit| edit.map(current)).line;
         let steps_from = |number: u64| -> Vec<DocumentEdit> { edits.steps(&path, number..edits.next_number()).collect() };
+        let is_of_tool_window = found.is_of_tool_window();
+        let text_of = |result: &SearchResult| if is_of_tool_window { result.text.clone() } else { Box::default() };
         let mut listed = HashSet::new();
         for file in earlier.iter().filter_map(|index| self.rows.file(*index)) {
             let steps = steps_from(file.current.first_edit);
-            listed.extend((0..file.found.lines.results.len()).filter_map(|index| file.position_of(index)).map(|position| line_after(&steps, position)));
+            let results = file.found.lines.results.iter().enumerate();
+            listed.extend(results.filter_map(|(index, result)| Some((line_after(&steps, file.position_of(index)?), text_of(result)))));
         }
         let steps = steps_from(first_edit);
         let count_before = found.lines.results.len();
-        found.lines.results.retain(|result| !listed.contains(&line_after(&steps, result.position)));
+        found.lines.results.retain(|result| !listed.contains(&(line_after(&steps, result.position), text_of(result))));
         count_before.saturating_sub(found.lines.results.len())
     }
 

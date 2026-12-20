@@ -9,7 +9,9 @@ use gpui::{
 use rustide_editor::ZoomLevel;
 use rustide_text_search::SearchOption;
 use rustide_theme::{LogicalPixels, Theme};
-use rustide_user_interface::{ActiveTheme, ToolbarButton, ToolbarButtonBounds, TooltipMemory, corner_grip, icon_of_size, pointer_capture, to_color, to_pixels};
+use rustide_user_interface::{
+    ActiveTheme, DISABLED_ARROW_OPACITY, ToolbarButton, ToolbarButtonBounds, TooltipMemory, corner_grip, icon_of_size, pointer_capture, to_color, to_pixels,
+};
 
 use crate::{
     box_choice::BoxChoice,
@@ -65,6 +67,11 @@ impl FindBox {
     /// Returns the new text with the arrow of its list. While it is empty and without the focus it shows "Replace...".
     fn render_new_text(&self, look: &BoxLook, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Stateful<Div> {
         let colors = &theme.colors;
+        let tooltip = BoxControl::NewText.tooltip(look);
+        if !self.can_replace(context) {
+            let disabled = self.render_disabled_new_text(look, theme, window, context);
+            return TooltipMemory::attach(disabled, "quick-find-new-text", move |_| tooltip.clone(), false, window, context);
+        }
         let list = BoxList::EarlierNewTexts;
         let is_list_open = self.open_list == Some(list);
         let shows_hint = self.new_text.field.read(context).text().is_empty() && !self.new_text.is_focused(window, context);
@@ -76,8 +83,23 @@ impl FindBox {
             .child(render_list_button(("quick-find-new-text-list-button", list), BoxControl::NewTextList.tooltip(look), theme, window, context))
             .child(recorder(&self.new_text.bounds))
             .when(is_list_open, |area| area.child(render_backdrop(window, context)).child(self.render_text_list(list, theme, context)));
-        let tooltip = BoxControl::NewText.tooltip(look);
         TooltipMemory::attach(text_box, "quick-find-new-text", move |_| tooltip.clone(), false, window, context)
+    }
+
+    /// Returns the new text of a box over a text that cannot be changed: it takes no focus and opens no list (QUICKFIND-036).
+    fn render_disabled_new_text(&self, look: &BoxLook, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Stateful<Div> {
+        let colors = &theme.colors;
+        let text = self.new_text.field.read(context).text().to_owned();
+        let shown = if text.is_empty() { "Replace...".to_owned() } else { text };
+        let arrow = icon_of_size("dropdown-arrow", theme.metrics.icon_size, window).opacity(DISABLED_ARROW_OPACITY);
+        let button = centered("quick-find-new-text-list-button", theme.metrics.find_box_arrow_width).relative().child(arrow);
+        let tooltip = BoxControl::NewTextList.tooltip(look);
+        text_shape("quick-find-new-text", theme)
+            .bg(to_color(colors.find_box_new_text_fill))
+            .border_color(to_color(colors.find_box_new_text_border))
+            .text_color(to_color(colors.text_disabled))
+            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(shown))
+            .child(TooltipMemory::attach(button, "quick-find-new-text-list-button", move |_| tooltip.clone(), false, window, context))
     }
 
     /// Returns the search text with the number of matches, the cross or the magnifier, and the arrow of its list.
