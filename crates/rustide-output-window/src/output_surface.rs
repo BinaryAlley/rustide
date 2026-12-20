@@ -2,12 +2,12 @@
 
 use std::ops::Range;
 
-use gpui::{AppContext as _, Context, Window};
+use gpui::{AppContext as _, Context, Entity, Window};
 use rustide_editor::{TextMarks, text_columns};
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
 use rustide_user_interface::{
     CornerBox, CoveredCorner, MarkedText, OutputPlace, OutputReading, OutputScroll, OutputViewport, ScrollPlace, Span, TextMarkKind, TextSurface,
-    TextSurfaceFocus, drop_in_background, first_beside_corner, first_to_show, to_count, to_float,
+    TextSurfaceFocus, TypingReceiver, drop_in_background, first_beside_corner, first_to_show, to_count, to_float,
 };
 use rustide_workspace::{OUTPUT_TAB_SIZE, OutputSnapshot};
 
@@ -200,6 +200,11 @@ impl TextSurface for OutputWindow {
     fn set_corner_box(&mut self, corner_box: Option<CornerBox>, context: &mut Context<'_, Self>) {
         self.corner.set(corner_box);
         self.follow_output(context);
+        context.notify();
+    }
+
+    fn set_typing_receiver(&mut self, receiver: Option<Entity<TypingReceiver>>, context: &mut Context<'_, Self>) {
+        self.typing_receiver = receiver;
         context.notify();
     }
 

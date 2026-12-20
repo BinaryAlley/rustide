@@ -14,6 +14,7 @@ mod find_all;
 mod find_box;
 mod finding;
 mod hostile_input;
+mod incremental_search;
 mod keys;
 mod list_keys;
 mod lists;

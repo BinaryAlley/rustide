@@ -1,7 +1,7 @@
 //! Unit tests for [`CommandDispatcher`].
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     fmt::{self, Write as _},
     rc::Rc,
     sync::Arc,
@@ -998,4 +998,34 @@ fn run_with_permissions_when_it_has_ended_should_leave_nothing_on() {
         assert!(afterwards.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { .. })), "{agent:?}: {afterwards:?}");
         assert_eq!(protected.get(), 2, "{agent:?}");
     }
+}
+
+/// Covers QUICKFIND-037: what a command of the user ends is ended before the command does its work, also when the command cannot run. An agent ends nothing.
+#[test]
+fn listen_to_user_commands_when_commands_run_should_be_told_of_those_of_the_user_first() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (working, missing) = (CommandId::new("test.working"), CommandId::new("test.missing"));
+    let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let (told, worked) = (Rc::clone(&log), Rc::clone(&log));
+
+    context.update(|app| {
+        let handler: CommandHandler = Rc::new(move |_, _| {
+            worked.borrow_mut().push("work".to_owned());
+            Ok(())
+        });
+        CommandDispatcher::register(app, Command::new(working, "Work"), Some(handler)).expect("the id is free");
+        CommandDispatcher::listen_to_user_commands(app, Rc::new(move |id, _| told.borrow_mut().push(id.as_str().to_owned())));
+        let arguments = CommandArguments::default();
+
+        // Act
+        CommandDispatcher::run(working, &arguments, app);
+        CommandDispatcher::run(missing, &arguments, app);
+        for origin in [CommandOrigin::Agent(None), CommandOrigin::Rustide] {
+            CommandDispatcher::run_for(app, origin, |origin_app| CommandDispatcher::run(working, &arguments, origin_app));
+        }
+    });
+
+    // Assert
+    assert_eq!(*log.borrow(), ["test.working", "work", "test.missing", "work", "work"]);
 }

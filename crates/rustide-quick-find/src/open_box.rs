@@ -39,6 +39,8 @@ pub(crate) struct OpenBox {
     pub(crate) start: ByteOffset,
     /// What was found last, which can be for another query or an older text.
     pub(crate) found: Option<Found>,
+    /// Which of the matches, counted from 0, the marks of the matches leave out, because it has a mark of its own as the selected one.
+    pub(crate) left_out: Option<usize>,
     /// What is drawn.
     pub(crate) view: Entity<FindBox>,
 }

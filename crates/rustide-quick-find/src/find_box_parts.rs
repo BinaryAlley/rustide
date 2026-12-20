@@ -108,12 +108,22 @@ impl FindBox {
         let list = BoxList::EarlierTexts;
         let is_list_open = self.open_list == Some(list);
         let fill = if is_list_open { colors.find_box_text_open_fill } else { colors.find_box_text_fill };
-        let border = if look.is_wrong() { colors.find_box_wrong_border } else { fill };
+        let incremental_found = self.incremental_found(context);
+        let is_wrong = incremental_found.map_or_else(|| look.is_wrong(), |is_found| !is_found);
+        let border = if is_wrong { colors.find_box_wrong_border } else { fill };
         let number = div().flex_none().whitespace_nowrap().text_color(to_color(colors.find_box_glyph)).child(look.number_text());
         let text_box = text_shape("quick-find-text", theme)
             .bg(to_color(fill))
             .border_color(to_color(border))
-            .child(div().flex_1().min_w_0().h_full().child(self.text.field.clone()))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(self.text.field.clone())
+                    .when(incremental_found.is_some(), |area| area.child(render_text_cover(look.query.text.is_empty(), theme))),
+            )
             .child(number)
             .child(self.render_text_button(look, theme, window, context))
             .child(render_list_button(("quick-find-text-list-button", list), BoxControl::TextList.tooltip(look), theme, window, context))
@@ -259,6 +269,7 @@ impl Render for FindBox {
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         // The box goes with the search, so there is one whenever it is drawn.
         let Some(look) = self.search.upgrade().and_then(|search| search.read(context).look(context)) else { return div() };
+        let is_small = self.incremental_found(context).is_some();
         let is_focused = self.text.is_focused(window, context) || self.new_text.is_focused(window, context);
         let has_new_text = self.is_replace_shown(context);
         let focus_line = div()
@@ -291,9 +302,9 @@ impl Render for FindBox {
             .on_mouse_down(MouseButton::Left, context.listener(Self::pressed))
             .child(self.render_first_row(&look, &theme, window, context))
             .children(has_new_text.then(|| self.render_replace_row(&look, &theme, window, context)))
-            .child(self.render_option_row(&look, &theme, window, context))
+            .children((!is_small).then(|| self.render_option_row(&look, &theme, window, context)))
             .child(focus_line)
-            .child(Self::render_grip(&theme, context))
+            .children((!is_small).then(|| Self::render_grip(&theme, context)))
             .child(recorder(&self.bounds))
             .children(following_drag)
     }
@@ -322,6 +333,12 @@ fn text_shape(name: &'static str, theme: &Theme) -> Stateful<Div> {
         .border_1()
         .text_color(to_color(theme.colors.find_box_text))
         .line_height(to_pixels(metrics.find_box_caret_height))
+}
+
+/// Returns what lies over the search text in the small form of the box, where nobody can type in it (QUICKFIND-037), with the hint while it `is_empty`.
+fn render_text_cover(is_empty: bool, theme: &Theme) -> Div {
+    let hint = div().debug_selector(|| "quick-find-text-hint".to_owned()).child("Find...");
+    div().absolute().inset_0().occlude().flex().items_center().text_color(to_color(theme.colors.find_box_new_text_hint)).children(is_empty.then_some(hint))
 }
 
 /// Returns the button that goes to the next match, or to the previous one after Find Previous (QUICKFIND-052). It is known by the same name either way.

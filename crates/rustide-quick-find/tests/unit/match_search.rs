@@ -71,3 +71,28 @@ fn finish_when_there_is_no_match_should_find_none() {
         assert_eq!(found, None, "{direction:?}");
     }
 }
+
+/// Covers QUICKFIND-037: backwards from a place in a match, as after the caret was put there, the one before it counts.
+#[test]
+fn ending_before_origin_when_a_match_reaches_over_the_origin_should_leave_it_out() {
+    // Arrange
+    let places = [place(0, 4), place(10, 14), place(20, 24)];
+    let (next, previous) = (StepDirection::Next, StepDirection::Previous);
+    let cases = [
+        ("in a match", previous, 12, Some((0, false))),
+        ("at the end of a match", previous, 14, Some((10, false))),
+        ("in the first match", previous, 2, Some((20, true))),
+        ("in a match, but forwards", next, 12, Some((20, false))),
+    ];
+
+    for (case, direction, origin, expected) in cases {
+        for split in 0..=places.len() {
+            // Act
+            let search = MatchSearch::new(direction, ByteOffset::new(origin), None).ending_before_origin();
+            let found = result_of(search, &[&places[..split], &places[split..]]);
+
+            // Assert
+            assert_eq!(found, expected, "{case}, split at {split}");
+        }
+    }
+}

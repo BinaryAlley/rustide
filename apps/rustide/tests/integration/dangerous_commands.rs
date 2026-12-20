@@ -88,7 +88,6 @@ const HARMLESS: &[&str] = &[
     "edit.go-to-type",
     "edit.hide-selection",
     "edit.increase-line-indent",
-    "edit.incremental-search",
     "edit.insert-caret",
     "edit.insert-carets-at-all-matching",
     "edit.insert-next-matching-caret",
@@ -461,6 +460,8 @@ const QUESTIONS: &[(&str, DecidedAnswers)] = &[
 /// The commands that never run for an agent, whatever is turned on (ADR 0006, point 7): those of the options window and of its MCP section, once they exist,
 /// and what changes a choice that is the user's own (FINDFILES-061).
 const USER_ONLY: &[&str] = &[
+    "edit.incremental-search",
+    "edit.reverse-incremental-search",
     "find-in-files.choose-folders",
     "find-in-files.set-choice",
     "mcp.disable-all-permissions",

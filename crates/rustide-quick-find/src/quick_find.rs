@@ -18,6 +18,8 @@ use crate::{
     document_search::DocumentSearch,
     file_operation::FileOperation,
     find_commands::{is_for_an_agent, register_find_commands},
+    incremental_commands::handle_keys,
+    incremental_search::IncrementalEnd,
     last_step::LastStep,
     quick_find_settings::{LIMIT_TO_SELECTION, box_width, register_settings},
     search_step::StepDirection,
@@ -27,6 +29,9 @@ use crate::{
 
 /// The state of the boxes (QUICKFIND-042).
 const BOXES_STATE: &str = "quick-find.boxes";
+
+/// The state of the incremental search (QUICKFIND-037).
+const INCREMENTAL_STATE: &str = "quick-find.incremental-search";
 
 /// Quick Find (specs/search/quick-find.md): the search in each text that was searched.
 #[derive(Debug)]
@@ -53,7 +58,14 @@ impl QuickFind {
                 this.searches.remove(&SearchedText::Document(path.clone()));
                 stop_outdated_steps(&well_context.entity(), well_context);
             }
-            DocumentWellEvent::Activated(_) | DocumentWellEvent::ChangesDiscarded(_) => {}
+            DocumentWellEvent::Activated(path) => {
+                // Typing goes on in that document now.
+                let search = this.incremental_search(well_context);
+                if let Some(left) = search.filter(|running| running.read(well_context).text.path() != Some(path)) {
+                    left.update(well_context, |running, search_context| running.end_incremental(IncrementalEnd::Other, search_context));
+                }
+            }
+            DocumentWellEvent::ChangesDiscarded(_) => {}
         });
         let solution = SolutionService::main(context).map(|service| {
             context.observe(&service, |this: &mut Self, followed, solution_context| {
@@ -63,13 +75,15 @@ impl QuickFind {
                 }
             })
         });
+        let this = context.weak_entity();
+        let keys = handle_keys(context, this);
         Self {
             documents: documents.clone(),
             searches: BTreeMap::new(),
             last_operation: 0,
             last_place: BoxPlace::CurrentDocument,
             file_operations: Vec::new(),
-            _subscriptions: [subscription].into_iter().chain(solution).collect(),
+            _subscriptions: [subscription, keys].into_iter().chain(solution).collect(),
         }
     }
 
@@ -96,6 +110,19 @@ impl QuickFind {
     /// Returns the search in `text`, if it was searched before.
     pub(crate) fn search_in(&self, text: &SearchedText) -> Option<Entity<DocumentSearch>> {
         self.searches.get(text).cloned()
+    }
+
+    /// Returns the incremental search that runs. There is never more than one.
+    pub(crate) fn incremental_search(&self, app: &App) -> Option<Entity<DocumentSearch>> {
+        self.searches.values().find(|search| search.read(app).incremental.is_some()).cloned()
+    }
+
+    /// Returns the state of the incremental search that runs, or null when none does or when it is in a document that whoever reads it may not use.
+    fn incremental_state(&self, app: &App) -> Value {
+        let documents = self.documents.read(app).documents();
+        let is_closed_to_reader = |path| documents.iter().any(|entry| entry.path() == path && entry.check_access(app).is_err());
+        let search = self.incremental_search(app).map(|running| running.read(app));
+        search.filter(|running| !running.text.path().is_some_and(is_closed_to_reader)).and_then(|running| running.incremental_state(app)).unwrap_or_default()
     }
 
     /// Returns the active document, if one is open.
@@ -170,7 +197,8 @@ impl QuickFind {
 
     /// Returns the state of the box of `text`, with the field that says which text it is.
     fn box_state(&self, text: &SearchedText, (kind, name): (&str, &str), app: &App) -> Value {
-        let search = self.searches.get(text).map(|search| search.read(app));
+        // The small form of the box has a state of its own.
+        let search = self.searches.get(text).map(|search| search.read(app)).filter(|search| search.incremental.is_none());
         let shown = search.and_then(|search| search.look(app));
         let is_open = shown.is_some();
         let number_text = shown.as_ref().map(BoxLook::number_text).filter(|shown_number| !shown_number.is_empty());
@@ -232,6 +260,14 @@ pub fn register_quick_find(app: &mut App, documents: &Entity<DocumentWell>) -> R
     register_settings(app).map_err(duplicate)?;
     let quick_find = app.new(|context| QuickFind::new(documents, context));
     register_find_commands(app, &quick_find)?;
+    let searched = quick_find.clone();
+    StateRegistry::register(
+        app,
+        INCREMENTAL_STATE,
+        "The incremental search that the user runs by typing in a text: the path of the document, or null in the Output window, the text that was typed so far, whether it goes backwards and whether the text is found, which it is not while it is empty. It is null while no such search runs.",
+        Rc::new(move |reader_app| searched.read(reader_app).incremental_state(reader_app)),
+    )
+    .map_err(duplicate)?;
     let followed = quick_find.clone();
     FileSearches::follow(app, Rc::new(move |end, follower_app| follow_end(&followed, end, follower_app)));
     StateRegistry::register(

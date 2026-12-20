@@ -18,6 +18,8 @@ pub(crate) struct MatchSearch {
     direction: StepDirection,
     /// Where it begins: the next match begins there or after it, the previous one before it.
     origin: ByteOffset,
+    /// Whether a previous match has to end there or before it too.
+    ends_before_origin: bool,
     /// What is selected, which is not gone to again unless there is no other match.
     selected: Option<Range<ByteOffset>>,
     /// The first match of the text.
@@ -44,7 +46,14 @@ pub(crate) struct MatchInStep {
 impl MatchSearch {
     /// Creates the search for the match that lies in `direction` from `origin` and is not `selected`.
     pub(crate) const fn new(direction: StepDirection, origin: ByteOffset, selected: Option<Range<ByteOffset>>) -> Self {
-        Self { direction, origin, selected, first: None, before: None, last: None }
+        Self { direction, origin, ends_before_origin: false, selected, first: None, before: None, last: None }
+    }
+
+    /// Makes a previous match one that lies before the origin with all of it, and not only with its start.
+    #[must_use]
+    pub(crate) const fn ending_before_origin(mut self) -> Self {
+        self.ends_before_origin = true;
+        self
     }
 
     /// Looks at `places`, the matches that follow those it has seen. It returns the match once it is certain, and then needs no more.
@@ -55,7 +64,8 @@ impl MatchSearch {
         if let Some(last) = places.last() {
             self.last = Some(last.clone());
         }
-        let index = places.partition_point(|place| place.start < self.origin);
+        let ends_before = self.ends_before_origin && self.direction == StepDirection::Previous;
+        let index = places.partition_point(|place| if ends_before { place.end <= self.origin } else { place.start < self.origin });
         let is_new = |place: &&Range<ByteOffset>| self.selected.as_ref() != Some(*place);
         let (before, after) = places.split_at_checked(index)?;
         let place = match self.direction {

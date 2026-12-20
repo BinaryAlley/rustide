@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
-    Render, SharedString, Styled as _, Subscription, Task, Window, canvas, div, point, px,
+    App, AppContext as _, Context, ElementInputHandler, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    Pixels, Point, Render, SharedString, Styled as _, Subscription, Task, Window, canvas, div, point, px,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_text::TextVersion;
@@ -12,7 +12,7 @@ use rustide_user_interface::{
     ActiveTheme, COPY_OUTPUT, CaretBlink, CommandDispatcher, DefaultPlace, DockingService, GO_TO_MESSAGE, GroupPlace, MenuChoice, MenuPopup, MenuPopupEvent,
     OUTPUT_KEY_CONTEXT, OutputPlace, OutputReading, OutputService, RegistrationError, SELECT_ALL_OUTPUT, SELECT_OUTPUT, SettingsRegistry, SurfaceCorner,
     SurfaceMarks, TextSurfaceFocus, TextSurfaceHandle, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowText, ToolbarButtonBounds,
-    menu_rows_state, register_tool_window, to_count, tool_window, tool_window_toolbar, toolbar_state,
+    TypingReceiver, menu_rows_state, register_tool_window, to_count, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::OutputSnapshot;
 use serde_json::{Value, json};
@@ -81,6 +81,8 @@ pub struct OutputWindow {
     pub(crate) marks: SurfaceMarks,
     /// The upper right corner, with the box that a feature puts there.
     pub(crate) corner: SurfaceCorner,
+    /// What gets the typed text, while a feature wants it. Without one nothing happens, since nobody types into an output.
+    pub(crate) typing_receiver: Option<Entity<TypingReceiver>>,
     /// What gets the focus with the next drawing.
     pub(crate) wanted_focus: Option<TextSurfaceFocus>,
     /// The range to show once the text or the box was drawn.
@@ -162,6 +164,7 @@ impl OutputWindow {
             following: None,
             marks: SurfaceMarks::default(),
             corner: SurfaceCorner::default(),
+            typing_receiver: None,
             wanted_focus: None,
             waiting_range: None,
             _subscriptions: subscriptions,
@@ -278,6 +281,7 @@ impl Render for OutputWindow {
             }
         };
         let items = toolbar_items(self.service.read(context).chosen_name(), &ActiveTheme::of(context).metrics, Rc::clone(&self.source_box), open_list);
+        let (typing_receiver, typed_in) = (self.typing_receiver.clone(), self.focus_handle.clone());
         // What is visible depends on the size of the text area, which is known once the window is laid out.
         let text = canvas(
             move |bounds, text_window, app| {
@@ -285,7 +289,12 @@ impl Render for OutputWindow {
                 drawn.prepaint_as_root(bounds.origin, bounds.size.into(), text_window, app);
                 drawn
             },
-            |_, mut drawn, text_window, app| drawn.paint(text_window, app),
+            move |bounds, mut drawn, text_window, app| {
+                if let Some(receiver) = typing_receiver {
+                    text_window.handle_input(&typed_in, ElementInputHandler::new(bounds, receiver), app);
+                }
+                drawn.paint(text_window, app);
+            },
         );
         // The shortcuts of the window are for its text. In the box over it the same keys belong to what is typed there.
         let key_context = if self.has_focus { self.corner.key_context(OUTPUT_KEY_CONTEXT) } else { SharedString::default() };

@@ -8,7 +8,7 @@ use gpui::{
     Pixels, SharedString, TextAlign, TextRun, UnderlineStyle, Window, fill, point, px, quad, size,
 };
 use rustide_theme::{ClassificationStyles, ThemeColors};
-use rustide_user_interface::{ColoredMarks, to_color};
+use rustide_user_interface::{ColoredMarks, TypingReceiver, to_color};
 
 use crate::{
     EditorView,
@@ -58,6 +58,8 @@ pub(crate) struct EditorPaint {
     pub(crate) is_dragging: bool,
     /// The view, which takes the platform's text input.
     pub(crate) view: Entity<EditorView>,
+    /// What takes that input in its place, while a feature wants it.
+    pub(crate) typing_receiver: Option<Entity<TypingReceiver>>,
     /// The view's focus handle.
     pub(crate) focus_handle: FocusHandle,
 }
@@ -70,7 +72,10 @@ pub(crate) fn text_area(bounds: Bounds<Pixels>, scroll_bar_width: f32) -> Bounds
 /// Paints `paint` in `bounds`.
 pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
     let area = text_area(bounds, paint.scroll_bar.0);
-    window.handle_input(&paint.focus_handle, ElementInputHandler::new(area, paint.view.clone()), app);
+    match &paint.typing_receiver {
+        Some(receiver) => window.handle_input(&paint.focus_handle, ElementInputHandler::new(area, receiver.clone()), app),
+        None => window.handle_input(&paint.focus_handle, ElementInputHandler::new(area, paint.view.clone()), app),
+    }
     if paint.is_dragging {
         follow_drag(&paint.view, window);
     }

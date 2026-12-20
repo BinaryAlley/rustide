@@ -123,6 +123,20 @@ impl OutputShell {
         (end("line"), end("character"), self.shell.clipboard().unwrap_or_default())
     }
 
+    /// Returns the same as [`Self::at`] without a command, which would end an incremental search (QUICKFIND-037): the selected text is taken from the lines of
+    /// the output.
+    fn at_without_a_command(&self) -> (Value, Value, String) {
+        let caret = self.output_field("caret");
+        let end = |name: &str| caret.get(name).cloned().unwrap_or_default();
+        let selected = self.shell.context.update(|app| {
+            let (lines, reading) = OutputService::global(app).read(app).chosen_text();
+            let (start, stop) = reading.selection(&lines)?;
+            let line = lines.line(start.line).filter(|_| start.line == stop.line)?;
+            line.text.get(start.offset..stop.offset).map(str::to_owned)
+        });
+        (end("line"), end("character"), selected.unwrap_or_default())
+    }
+
     /// Returns what is painted behind the first letter of the line `index`, the last thing painted there first.
     fn colors_behind(&mut self, index: usize) -> Vec<Hsla> {
         let name: &'static str = Box::leak(format!("output-line-text-{index}").into_boxed_str());
@@ -452,5 +466,55 @@ fn search_text_when_the_output_does_not_have_it_should_get_a_red_border() {
             |quad: &Quad| quad.border_color == to_color(RED) && (quad.border_widths.top.as_f32() > 0.0 || quad.background.as_solid() == Some(to_color(RED)));
         let has_red_border = quads.iter().any(is_red_border);
         assert_eq!((has_red_border, shell.shown(["numberText"])), (is_red, [json!(number)]), "{text}");
+    }
+}
+
+/// Covers QUICKFIND-036 and QUICKFIND-037: incremental search works in the output too, from the caret, and leaves the document alone.
+#[test]
+fn ctrl_i_when_the_output_has_the_focus_should_search_it() {
+    // Arrange
+    let mut shell = OutputShell::new(&LINES).expect("the workbench opens");
+    shell.press("ctrl-home");
+    let of_the_document = shell.document_selection();
+
+    // Act
+    shell.press("ctrl-i");
+    shell.type_text("cart");
+    let first = (shell.shell.state("quick-find.incremental-search").get("text").cloned(), shell.at_without_a_command());
+    shell.press("ctrl-i");
+    let second = shell.at_without_a_command();
+    shell.press("enter");
+
+    // Assert
+    assert_eq!(first, (Some(json!("cart")), (json!(0), json!(6), "cart".to_owned())));
+    assert_eq!(second, (json!(1), json!(4), "cart".to_owned()));
+    assert_eq!((shell.shell.state("quick-find.incremental-search"), shell.at()), (Value::Null, second));
+    assert!(shell.shell.window.debug_bounds(BOX).is_none());
+    assert_eq!((shell.document_selection(), shell.shell.text().as_str()), (of_the_document, SHOP));
+}
+
+/// Covers QUICKFIND-037: Copy ends the search, as every other command of the user does, and copies the match, in the output as in a document.
+#[test]
+fn copy_when_an_incremental_search_runs_should_end_it_and_copy_the_match() {
+    for (command, is_in_output) in [("output.copy", true), ("edit.copy", false)] {
+        // Arrange
+        let mut shell = OutputShell::new(&LINES).expect("the workbench opens");
+        if is_in_output {
+            shell.press("ctrl-home");
+        } else {
+            shell.shell.focus(Place::Document);
+        }
+        shell.press("ctrl-i");
+        shell.type_text("cart");
+        shell.shell.copy_to_clipboard("before");
+        let before = shell.shell.state("quick-find.incremental-search").get("isFound").cloned();
+
+        // Act
+        shell.shell.run(command, &[]);
+        shell.shell.settle();
+
+        // Assert
+        assert_eq!((before, shell.shell.state("quick-find.incremental-search")), (Some(json!(true)), Value::Null), "{command}");
+        assert_eq!(shell.shell.clipboard().as_deref(), Some("cart"), "{command}");
     }
 }

@@ -14,6 +14,8 @@ mod find_box_lists;
 mod find_box_parts;
 mod find_commands;
 mod found;
+mod incremental_commands;
+mod incremental_search;
 mod last_step;
 mod match_search;
 mod open_box;

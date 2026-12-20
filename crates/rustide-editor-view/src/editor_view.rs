@@ -28,7 +28,7 @@ use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
 use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
     ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, LanguageKnowledge, MenuPopup, OpenSolutionSaves, Span, StatusMessage,
-    SurfaceCorner, TextField, TextFieldEvent, TextFieldStyle, TextStep, TextSurfaceFocus, TextSurfaceHandle, UndoDirection, UnfinishedSaves,
+    SurfaceCorner, TextField, TextFieldEvent, TextFieldStyle, TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection, UnfinishedSaves,
     drop_in_background, first_beside_corner, first_to_show, to_color,
 };
 use rustide_workspace::{RecoveredSave, TextFile};
@@ -144,6 +144,8 @@ pub struct EditorView {
     pub(crate) click_count: u64,
     /// The upper right corner, with the box that a feature puts there.
     pub(crate) corner: SurfaceCorner,
+    /// What gets the typed text in place of the document, while a feature wants it.
+    pub(crate) typing_receiver: Option<Entity<TypingReceiver>>,
     /// What gets the focus with the next drawing.
     pub(crate) wanted_focus: Option<TextSurfaceFocus>,
     /// What the steps that features have made are called.
@@ -295,6 +297,7 @@ impl EditorView {
                 marks: EditorMarks::default(),
                 click_count: 0,
                 corner: SurfaceCorner::default(),
+                typing_receiver: None,
                 wanted_focus: None,
                 step_names: HashMap::new(),
             };

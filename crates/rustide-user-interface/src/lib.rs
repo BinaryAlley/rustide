@@ -204,6 +204,7 @@ mod tooltip_view;
 mod tree_row;
 mod tree_view;
 mod triangle;
+mod typing_receiver;
 mod undo_commands;
 mod undo_direction;
 mod undo_list_popup;
@@ -232,7 +233,7 @@ pub use column_arrangement::ColumnArrangement;
 pub use column_list::{ColumnList, ColumnListContent, ColumnListEvent, ColumnListLook};
 pub use command_dispatcher::{
     CommandAgentNeeds, CommandDispatcher, CommandEnablement, CommandHandler, CommandLabel, CommandRunCheck, CommandVisibility, MaybeStartingCommandHandler,
-    StartingCommandHandler, ToolWindowCommandEnablement, agent_refusal,
+    StartingCommandHandler, ToolWindowCommandEnablement, UserCommandListener, agent_refusal,
 };
 pub use corner_box::CornerBox;
 pub use counts::{to_count, to_float};
@@ -386,6 +387,7 @@ pub use tooltip_memory::TooltipMemory;
 pub use tooltip_view::TooltipView;
 pub use tree_row::{RowExpansion, TreeRow};
 pub use tree_view::{TreeView, TreeViewEvent};
+pub use typing_receiver::TypingReceiver;
 pub use undo_commands::{
     CLOSE_REDO_LIST, CLOSE_UNDO_LIST, REDO, REDO_LAST_GLOBAL_ACTION, REDO_LIST, REDO_STEPS, UNDO, UNDO_LAST_GLOBAL_ACTION, UNDO_LIST, UNDO_STEPS,
 };

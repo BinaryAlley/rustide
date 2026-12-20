@@ -16,6 +16,7 @@ use crate::{
     box_place::FIND_ALL_IN_FILES,
     document_area::without_line_break,
     document_search::{CANNOT_BE_CHANGED, DocumentSearch},
+    incremental_commands::register_incremental_commands,
     quick_find::QuickFind,
     quick_find_settings::{keep_box_width, limits_to_selection},
     search_step::{Replacement, ReplacementScope, StepDirection, StepGoal, StepStart},
@@ -60,6 +61,9 @@ const SET_FIND_IN_FILES_CHOICE: CommandId = CommandId::new("find-in-files.set-ch
 /// (QUICKFIND-004).
 const CLOSE_CONTEXT: &str = "QuickFindBox && !CompletionList";
 
+/// Why an agent does nothing with the box while the user searches incrementally, which shows its small form (QUICKFIND-037).
+const USER_IS_SEARCHING: &str = "The user is searching in this text just now.";
+
 /// Why no agent runs [`SET_CHOICE`].
 const CHOICES_ARE_THE_USERS: &str = "It changes what the user has in the box of Quick Find. Find Next and Replace All take texts and options of their own.";
 
@@ -96,14 +100,13 @@ const REPLACE_PARAMETERS: [CommandParameter; 6] = {
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_find_commands(app: &mut App, quick_find: &Entity<QuickFind>) -> Result<(), CommandError> {
-    let has_text = |this: &QuickFind, enabled_app: &App| this.text_in_use(enabled_app).is_some();
     let forms =
         [(Command::new(QUICK_FIND, "Quick Find").with_shortcut("Ctrl+F"), false), (Command::new(QUICK_REPLACE, "Quick Replace").with_shortcut("Ctrl+H"), true)];
     for (command, shows_replace) in forms {
         let (id, opened) = (command.id, quick_find.clone());
         let open: CommandHandler = Rc::new(move |_, handler_app| open_box(&opened, shows_replace, handler_app));
         CommandDispatcher::register(app, command, Some(open))?;
-        enable_while(app, id, quick_find, has_text);
+        enable_with_a_text(app, id, quick_find);
     }
     let steps = [
         (Command::new(FIND_NEXT, "Find Next").with_shortcut("F3").with_icon("find-next"), StepDirection::Next),
@@ -113,7 +116,7 @@ pub(crate) fn register_find_commands(app: &mut App, quick_find: &Entity<QuickFin
         let (id, stepped) = (command.id, quick_find.clone());
         let step: StartingCommandHandler = Rc::new(move |arguments, handler_app| find_match(&stepped, direction, arguments, handler_app));
         CommandDispatcher::register_starting(app, command.with_parameters(&SharedSearch::PARAMETERS), step)?;
-        enable_while(app, id, quick_find, has_text);
+        enable_with_a_text(app, id, quick_find);
     }
     let steps_of_selected = [
         (Command::new(FIND_NEXT_SELECTED, "Find Next Selected").with_shortcut("Ctrl+F3"), StepDirection::Next),
@@ -123,10 +126,11 @@ pub(crate) fn register_find_commands(app: &mut App, quick_find: &Entity<QuickFin
         let (id, stepped) = (command.id, quick_find.clone());
         let step: StartingCommandHandler = Rc::new(move |_, handler_app| find_selected(&stepped, direction, handler_app));
         CommandDispatcher::register_starting(app, command, step)?;
-        enable_while(app, id, quick_find, has_text);
+        enable_with_a_text(app, id, quick_find);
     }
     register_replacements(app, quick_find)?;
-    register_box_commands(app, quick_find)
+    register_box_commands(app, quick_find)?;
+    register_incremental_commands(app, quick_find)
 }
 
 /// Registers the commands that replace matches in the document.
@@ -192,6 +196,11 @@ pub(crate) fn has_replace_in_files(app: &App) -> bool {
     CommandDispatcher::is_implemented(app, SHOW_REPLACE_IN_FILES)
 }
 
+/// Enables the command `id` while there is a text to search.
+pub(crate) fn enable_with_a_text(app: &mut App, id: CommandId, quick_find: &Entity<QuickFind>) {
+    enable_while(app, id, quick_find, |this, enabled_app| this.text_in_use(enabled_app).is_some());
+}
+
 /// Enables the command `id` while `condition` holds for `quick_find`.
 fn enable_while(app: &mut App, id: CommandId, quick_find: &Entity<QuickFind>, condition: fn(&QuickFind, &App) -> bool) {
     let asked = quick_find.clone();
@@ -226,6 +235,10 @@ fn is_at_end_of_tool_window(search: &DocumentSearch, app: &App) -> bool {
 fn open_box(quick_find: &Entity<QuickFind>, shows_replace: bool, app: &mut App) -> Result<(), String> {
     let search = QuickFind::search_text_in_use(quick_find, app)?;
     let is_user = !is_for_an_agent(app);
+    // A command of the user has ended that search.
+    if search.read(app).incremental.is_some() {
+        return Err(USER_IS_SEARCHING.to_owned());
+    }
     if !is_user && search.read(app).box_query().is_some() {
         return Ok(());
     }
@@ -253,6 +266,9 @@ fn open_box(quick_find: &Entity<QuickFind>, shows_replace: bool, app: &mut App) 
 /// Closes the box of the text in use. Its text becomes the one that was searched for last (QUICKFIND-005), unless it is an agent that closes it.
 fn close_box(quick_find: &Entity<QuickFind>, app: &mut App) -> Result<(), String> {
     let search = QuickFind::search_text_in_use(quick_find, app)?;
+    if search.read(app).incremental.is_some() {
+        return Err(USER_IS_SEARCHING.to_owned());
+    }
     let text = search.read(app).box_query().map(|query| query.text.clone()).ok_or("The box of Quick Find is not open.")?;
     let is_user = !is_for_an_agent(app);
     if is_user {
@@ -419,6 +435,11 @@ fn show_in_find_in_files(show: CommandId, texts: impl IntoIterator<Item = (&'sta
 /// Returns that there is no such box, that the place is not offered, or that nothing can be replaced there.
 fn change_choice(quick_find: &Entity<QuickFind>, choice: BoxChoice, app: &mut App) -> Result<(), String> {
     let search = QuickFind::search_text_in_use(quick_find, app)?;
+    if search.read(app).incremental.is_some() {
+        let BoxChoice::Text(text) = choice else { return Err("The small form of the box has only a text.".to_owned()) };
+        search.update(app, |this, context| this.search_incrementally(text, context));
+        return Ok(());
+    }
     let query = search.read(app).box_query().cloned().ok_or("The box of Quick Find is not open.")?;
     if search.read(app).text.path().is_none() && matches!(choice, BoxChoice::NewText(_) | BoxChoice::PreserveCase(_)) {
         return Err(CANNOT_BE_CHANGED.to_owned());

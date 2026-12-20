@@ -10,6 +10,7 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Context, Entity, Focusable as _, Subscription, Task};
+use rustide_commands::CommandOrigin;
 use rustide_editor::{TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextVersion};
 use rustide_text_search::{SnapshotSearch, TextPattern, TextQuery};
@@ -25,6 +26,7 @@ use crate::{
     file_operation::FocusPlace,
     find_box::FindBox,
     found::{Found, Matches},
+    incremental_search::{INCREMENTAL_KEY_CONTEXT, IncrementalEnd, IncrementalSearch},
     last_step::{LastStep, LastStepStatus},
     match_search::{MatchInStep, MatchSearch, SearchStopped},
     open_box::OpenBox,
@@ -56,6 +58,8 @@ pub(crate) struct DocumentSearch {
     pub(crate) surface: TextSurfaceHandle,
     /// The box, while it is open.
     pub(crate) open: Option<OpenBox>,
+    /// The incremental search, while one runs. The box is open then, in its small form.
+    pub(crate) incremental: Option<IncrementalSearch>,
     /// The number of the last area that the box looked in.
     pub(crate) last_area: u64,
     /// What was found last for a step that looked for something else than the box, or in all of the document while the box looks in an area.
@@ -110,6 +114,7 @@ impl DocumentSearch {
             documents: documents.clone(),
             surface,
             open: None,
+            incremental: None,
             last_area: WHOLE_DOCUMENT,
             found_for_steps: None,
             steps: VecDeque::new(),
@@ -207,7 +212,8 @@ impl DocumentSearch {
             let new_text = NewText::chosen_last(context).text;
             let view = context.new(|box_context| FindBox::new(&search, (&query.text, &new_text), box_context));
             let focus_handle = view.focus_handle(context);
-            let corner_box = CornerBox { view: view.clone().into(), focus_handle, key_context: TEXT_KEY_CONTEXT };
+            let key_context = if self.incremental.is_some() { INCREMENTAL_KEY_CONTEXT } else { TEXT_KEY_CONTEXT };
+            let corner_box = CornerBox { view: view.clone().into(), focus_handle, key_context };
             self.surface.set_corner_box(Some(corner_box), context);
             let nothing = TextQuery { text: String::new(), ..query };
             let pattern = TextPattern::new(&nothing);
@@ -224,6 +230,7 @@ impl DocumentSearch {
                 is_nowhere: false,
                 start: begin,
                 found: None,
+                left_out: None,
                 view,
             });
         }
@@ -263,6 +270,9 @@ impl DocumentSearch {
 
     /// Closes the box (QUICKFIND-004): the marks go, the search ends, and the view goes back to the caret. The text gets the focus when it `takes_focus`.
     pub(crate) fn close(&mut self, takes_focus: bool, context: &mut Context<'_, Self>) {
+        if self.incremental.is_some() {
+            return self.end_incremental(IncrementalEnd::Other, context);
+        }
         self.end_steps_of_the_user();
         self.collecting_edits = None;
         self.replace_box_matches(None, context);
@@ -348,9 +358,10 @@ impl DocumentSearch {
                 self.go_on(context);
             }
         }
-        if before.map(|seen| seen.selected) != now.map(|seen| seen.selected) {
+        if before.as_ref().map(|seen| &seen.selected) != now.as_ref().map(|seen| &seen.selected) {
             self.mark_selected_match(context);
         }
+        self.follow_incremental(before.as_ref(), now.as_ref(), context);
         context.notify();
     }
 
@@ -374,9 +385,10 @@ impl DocumentSearch {
         })
     }
 
-    /// Follows the options, which all boxes share (QUICKFIND-006). Only the view of the document in front goes to a match for it.
+    /// Follows the options, which all boxes share (QUICKFIND-006), but an incremental search goes by none of them. Only the view of the document in front goes
+    /// to a match for it.
     fn follow_options(&mut self, context: &mut Context<'_, Self>) {
-        let Some(open) = &self.open else { return };
+        let Some(open) = self.open.as_ref().filter(|_| self.incremental.is_none()) else { return };
         let query = TextQuery { text: open.query.text.clone(), ..SharedSearch::last_query(context) };
         let is_active = self.text.is_in_front(self.documents.read(context), context);
         self.look_for(query, is_active, context);
@@ -539,21 +551,28 @@ impl DocumentSearch {
         let Some(open) = &mut self.open else { return };
         let marks = found.as_ref().and_then(|new| new.matches.as_ref().ok()).map(|matches| matches.marks().clone());
         let earlier = mem::replace(&mut open.found, found);
+        open.left_out = None;
         let [kind, _] = self.text.mark_kinds();
         self.surface.set_marks(kind, marks, context);
         self.mark_selected_match(context);
         drop_in_background(earlier, context);
     }
 
-    /// Marks the match that is selected, if one is. While the matches are older than the text nobody can say so.
-    fn mark_selected_match(&self, context: &mut Context<'_, Self>) {
-        let Some(open) = &self.open else { return };
-        let mark = self.seen.as_ref().and_then(|seen| {
-            open.matches_at(seen.version)?.index_of(&seen.selected)?;
-            TextMarks::new([seen.selected.clone()].into(), seen.version).ok()
-        });
-        let [_, kind] = self.text.mark_kinds();
-        self.surface.set_marks(kind, mark, context);
+    /// Marks the match that is selected, if one is. While the matches are older than the text nobody can say so. With an incremental search the match has only
+    /// this mark, and the others have theirs (QUICKFIND-037).
+    fn mark_selected_match(&mut self, context: &mut Context<'_, Self>) {
+        let Some(open) = &mut self.open else { return };
+        let selected = self.seen.as_ref().and_then(|seen| Some((seen, open.matches_at(seen.version)?.index_of(&seen.selected)?)));
+        let mark = selected.and_then(|(seen, _)| TextMarks::new([seen.selected.clone()].into(), seen.version).ok());
+        let left_out = selected.map(|(_, index)| index).filter(|_| self.incremental.is_some());
+        let [of_all, of_selected] = self.text.mark_kinds();
+        self.surface.set_marks(of_selected, mark, context);
+        if open.left_out != left_out
+            && let Some(matches) = open.found.as_ref().and_then(|found| found.matches.as_ref().ok())
+        {
+            self.surface.set_marks(of_all, Some(matches.marks().leaving_out(left_out)), context);
+            open.left_out = left_out;
+        }
     }
 
     /// Returns what was found for `step` in the text at `version`, if it was looked for.
@@ -590,6 +609,10 @@ impl DocumentSearch {
         let begin = match &step.start {
             StepStart::Box => self.open.as_ref().map(|open| open.start),
             StepStart::Caret => self.caret(app),
+            StepStart::Incremental => {
+                let begin = self.incremental.as_ref().map_or_default(|search| search.origin);
+                return MatchSearch::new(direction, begin, None).ending_before_origin();
+            }
             StepStart::Beside(place, version) => {
                 let end = if direction == StepDirection::Next { place.end } else { place.start };
                 self.surface.map_offset(end, *version, Bias::Left, app)
@@ -637,38 +660,27 @@ impl DocumentSearch {
 
     /// Ends `step` with `outcome`: the match, or `None` when there is none, or why nothing could be looked for.
     fn finish_step(&mut self, step: &SearchStep, outcome: Result<Option<MatchInStep>, String>, context: &mut Context<'_, Self>) {
-        let StepGoal::Select { operation, direction, origin, replacement_count } = step.goal else {
-            if let Ok(Some(found)) = outcome {
-                self.surface.show_range(found.place, context);
+        let (operation, origin, replacement_count) = match step.goal {
+            StepGoal::Select { operation, origin, replacement_count, .. } => (operation, origin, replacement_count),
+            StepGoal::SelectIncrementally(_) => {
+                if let Ok(Some(found)) = outcome
+                    && self.go_to_match(step, &found, CommandOrigin::User, context).is_ok()
+                    && let Some(running) = &mut self.incremental
+                {
+                    running.has_selected = true;
+                }
+                return;
             }
-            return;
+            StepGoal::Show | StepGoal::Replace(_) => {
+                if let Ok(Some(found)) = outcome {
+                    self.surface.show_range(found.place, context);
+                }
+                return;
+            }
         };
-        let selected = outcome.and_then(|found| found.ok_or_else(|| not_found(&step.query))).and_then(|found| {
-            // It is still what was asked for then, by whoever asked, so this looks again at what they may use.
-            CommandDispatcher::run_for(context, origin, |app| self.select(found.place.clone(), app)).map(|()| found)
-        });
-        let status = match selected {
-            Ok(found) => {
-                if let Some(open) = &mut self.open {
-                    open.start = found.place.start;
-                    if let Some(area) = &mut open.area {
-                        area.begins_at_edge = false;
-                    }
-                }
-                self.seen = self.text_now(context);
-                self.mark_selected_match(context);
-                if found.has_begun_again && step.is_of_the_user() {
-                    let end = if direction == StepDirection::Next { "start" } else { "end" };
-                    let searched = match self.place() {
-                        Some(BoxPlace::CurrentBlock) => "block",
-                        Some(BoxPlace::Selection) => "selection",
-                        Some(BoxPlace::CurrentWindow) => "window",
-                        Some(_) | None => "document",
-                    };
-                    SharedSearch::inform(context, format!("The search began again at the {end} of the {searched}."));
-                }
-                LastStepStatus::Found
-            }
+        let selected = outcome.and_then(|found| found.ok_or_else(|| not_found(&step.query)));
+        let status = match selected.and_then(|found| self.go_to_match(step, &found, origin, context)) {
+            Ok(()) => LastStepStatus::Found,
             // What was asked for is done. That there is no other match is nothing to complain about.
             Err(_) if replacement_count > Some(0) => LastStepStatus::Found,
             Err(message) => {
@@ -679,6 +691,35 @@ impl DocumentSearch {
             }
         };
         self.set_last_step(LastStep { operation, status, replacement_count });
+    }
+
+    /// Selects `found`, the match that `step` goes to, for `origin`, and says so when the search began again at the other end to get there.
+    ///
+    /// # Errors
+    ///
+    /// Returns why they may not do that.
+    fn go_to_match(&mut self, step: &SearchStep, found: &MatchInStep, origin: CommandOrigin, context: &mut Context<'_, Self>) -> Result<(), String> {
+        // It is still what was asked for then, by whoever asked, so this looks again at what they may use.
+        CommandDispatcher::run_for(context, origin, |app| self.select(found.place.clone(), app))?;
+        if let Some(open) = &mut self.open {
+            open.start = found.place.start;
+            if let Some(area) = &mut open.area {
+                area.begins_at_edge = false;
+            }
+        }
+        self.seen = self.text_now(context);
+        self.mark_selected_match(context);
+        if found.has_begun_again && step.is_of_the_user() {
+            let end = if step.direction() == StepDirection::Next { "start" } else { "end" };
+            let searched = match self.place() {
+                Some(BoxPlace::CurrentBlock) => "block",
+                Some(BoxPlace::Selection) => "selection",
+                Some(BoxPlace::CurrentWindow) => "window",
+                Some(_) | None => "document",
+            };
+            SharedSearch::inform(context, format!("The search began again at the {end} of the {searched}."));
+        }
+        Ok(())
     }
 
     /// Makes `step` the state of the last step, unless another one was asked for since.

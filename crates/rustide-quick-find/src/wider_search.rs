@@ -24,7 +24,7 @@ const REPLACE_NEXT_IN_FILES: CommandId = CommandId::new("find-in-files.replace-n
 /// The command of Find in Files that replaces every match.
 const REPLACE_ALL_IN_FILES: CommandId = CommandId::new("find-in-files.replace-all");
 /// The command of Find in Files that ends what it does.
-const STOP_IN_FILES: CommandId = CommandId::new("find-in-files.stop");
+pub(crate) const STOP_IN_FILES: CommandId = CommandId::new("find-in-files.stop");
 
 /// Goes to the match of `query` in `place` that `direction` leads to, for the box of `search`, and returns the number of the step.
 ///

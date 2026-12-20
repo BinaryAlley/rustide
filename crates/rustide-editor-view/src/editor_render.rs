@@ -65,6 +65,7 @@ impl EditorView {
             is_caret_visible: self.caret_blink.is_visible(),
             is_dragging: self.drag.is_some(),
             view: context.entity(),
+            typing_receiver: self.typing_receiver.clone(),
             focus_handle: self.focus_handle.clone(),
         };
         self.geometry = Some(geometry);

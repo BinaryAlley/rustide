@@ -7,7 +7,7 @@ use rustide_editor::{StructureProvider, TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
 use rustide_text_search::SearchedParts;
 
-use crate::{CornerBox, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus};
+use crate::{CornerBox, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus, TypingReceiver};
 
 /// A [`TextSurface`] as features hold it, whatever kind of view it is. It does not keep the view alive: after the document was closed, everything that reads
 /// returns `None` and everything else does nothing.
@@ -136,6 +136,11 @@ impl TextSurfaceHandle {
         self.surface.set_corner_box(corner_box, app);
     }
 
+    /// Gives what is typed in the text to `receiver`, or to the text again ([`TextSurface::set_typing_receiver`]).
+    pub fn set_typing_receiver(&self, receiver: Option<Entity<TypingReceiver>>, app: &mut App) {
+        self.surface.set_typing_receiver(receiver, app);
+    }
+
     /// Gives the keyboard focus to `target` with the next drawing ([`TextSurface::focus`]).
     pub fn focus(&self, target: TextSurfaceFocus, app: &mut App) {
         self.surface.focus(target, app);
@@ -203,6 +208,9 @@ trait AnySurface {
 
     /// [`TextSurface::set_corner_box`].
     fn set_corner_box(&self, corner_box: Option<CornerBox>, app: &mut App);
+
+    /// [`TextSurface::set_typing_receiver`].
+    fn set_typing_receiver(&self, receiver: Option<Entity<TypingReceiver>>, app: &mut App);
 
     /// [`TextSurface::focus`].
     fn focus(&self, target: TextSurfaceFocus, app: &mut App);
@@ -287,6 +295,10 @@ impl<V: TextSurface> AnySurface for WeakEntity<V> {
 
     fn set_corner_box(&self, corner_box: Option<CornerBox>, app: &mut App) {
         change(self, app, |surface, context| surface.set_corner_box(corner_box, context));
+    }
+
+    fn set_typing_receiver(&self, receiver: Option<Entity<TypingReceiver>>, app: &mut App) {
+        change(self, app, |surface, context| surface.set_typing_receiver(receiver, context));
     }
 
     fn focus(&self, target: TextSurfaceFocus, app: &mut App) {

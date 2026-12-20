@@ -2,11 +2,11 @@
 
 use std::{ops::Range, sync::Arc};
 
-use gpui::{Context, Focusable, Render};
+use gpui::{Context, Entity, Focusable, Render};
 use rustide_editor::{StructureProvider, TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
 
-use crate::{CornerBox, ScrollPlace, TextMarkKind, TextSurfaceFocus};
+use crate::{CornerBox, ScrollPlace, TextMarkKind, TextSurfaceFocus, TypingReceiver};
 
 /// A view that shows a text which features can mark, select in and put a box over, such as the text editor.
 ///
@@ -106,6 +106,10 @@ pub trait TextSurface: Render + Focusable {
     /// Puts `corner_box` over the upper right corner of the text, left of the vertical scroll bar, or takes the one that is there away. The text does not move.
     /// There is one place, so another box replaces the one before.
     fn set_corner_box(&mut self, corner_box: Option<CornerBox>, context: &mut Context<'_, Self>);
+
+    /// Gives what is typed while the text has the focus to `receiver` from the next drawing on, or to the text again without one. Commands and keys without a
+    /// character go on as before. A view that does not do this has no incremental search (QUICKFIND-037).
+    fn set_typing_receiver(&mut self, _receiver: Option<Entity<TypingReceiver>>, _context: &mut Context<'_, Self>) {}
 
     /// Gives the keyboard focus to `target` with the next drawing.
     fn focus(&mut self, target: TextSurfaceFocus, context: &mut Context<'_, Self>);

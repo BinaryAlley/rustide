@@ -19,7 +19,7 @@ use crate::{
     document_search::DocumentSearch,
     file_operation::FocusPlace,
     find_commands::{
-        CLOSE, FIND_ALL, FIND_IN_FILES, FIND_NEXT, FIND_PREVIOUS, REPLACE_ALL, REPLACE_IN_FILES, REPLACE_NEXT, SET_CHOICE, has_find_in_files,
+        CLOSE, FIND_ALL, FIND_IN_FILES, FIND_NEXT, FIND_PREVIOUS, QUICK_REPLACE, REPLACE_ALL, REPLACE_IN_FILES, REPLACE_NEXT, SET_CHOICE, has_find_in_files,
         has_replace_in_files,
     },
     quick_find_settings::box_width,
@@ -353,11 +353,11 @@ impl FindBox {
         true
     }
 
-    /// Gives the focus to the search text after a press on anything in the box that does not take it itself, unless the new text has it. The text below gets no
-    /// press.
+    /// Gives the focus to the search text after a press on anything in the box that does not take it itself, unless the new text has it. In the small form it
+    /// stays in the text below (QUICKFIND-037), which gets no press.
     pub(crate) fn pressed(&mut self, _: &MouseDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         if !window.default_prevented() {
-            if !self.new_text.is_focused(window, context) {
+            if self.incremental_found(context).is_none() && !self.new_text.is_focused(window, context) {
                 window.focus(&self.text.field.focus_handle(context), context);
             }
             window.prevent_default();
@@ -407,8 +407,18 @@ impl FindBox {
         self.search.upgrade()?.read(app).replace_look(app)
     }
 
-    /// Switches between the form with the row for the new text and the one without (QUICKFIND-001). A focus in that row goes to the search text with it.
+    /// Returns whether the incremental search that runs finds its text, or `None` when none runs. While one does, the box has its small form.
+    pub(crate) fn incremental_found(&self, app: &App) -> Option<bool> {
+        self.search.upgrade()?.read(app).finds_incrementally(app)
+    }
+
+    /// Switches between the form with the row for the new text and the one without (QUICKFIND-001). A focus in that row goes to the search text with it. From
+    /// the small form it goes to the one with the row.
     pub(crate) fn switch_replace(&self, window: &mut Window, context: &mut Context<'_, Self>) {
+        if self.incremental_found(context).is_some() {
+            run_later(QUICK_REPLACE, context);
+            return;
+        }
         let is_shown = self.is_replace_shown(context);
         if is_shown && self.new_text.is_focused(window, context) {
             window.focus(&self.text.field.focus_handle(context), context);

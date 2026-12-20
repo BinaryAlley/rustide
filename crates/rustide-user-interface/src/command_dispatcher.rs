@@ -52,6 +52,9 @@ pub type CommandLabel = Rc<dyn Fn(&App) -> SharedString>;
 /// before the command runs and changes nothing.
 pub type CommandAgentNeeds = Rc<dyn Fn(&CommandArguments, &App) -> Result<Vec<&'static AgentPermission>, &'static str>>;
 
+/// Is told which command the user runs, before it runs.
+pub type UserCommandListener = Rc<dyn Fn(CommandId, &mut App)>;
+
 /// Why agents may not run a command that says that its needs depend on the state, while nothing says what they are.
 const UNKNOWN_NEEDS: &str = "Rustide cannot say what an AI agent needs for it, so only the user can run it.";
 
@@ -113,6 +116,8 @@ pub struct CommandDispatcher {
     labels: HashMap<CommandId, CommandLabel>,
     /// What says what agents need now, of each command whose needs depend on the state.
     agent_needs: HashMap<CommandId, CommandAgentNeeds>,
+    /// What is told before the user's commands run.
+    user_command_listeners: Vec<UserCommandListener>,
     /// On whose behalf commands run now; `None` while none does.
     origin: Option<CommandOrigin>,
     /// How many commands were kept from agents so far.
@@ -133,6 +138,7 @@ impl fmt::Debug for CommandDispatcher {
             .field("run_check_count", &self.run_checks.len())
             .field("label_count", &self.labels.len())
             .field("agent_needs_count", &self.agent_needs.len())
+            .field("user_command_listener_count", &self.user_command_listeners.len())
             .field("origin", &self.origin)
             .field("refusal_count", &self.refusal_count)
             .field("last_refusal", &self.last_refusal)
@@ -252,6 +258,14 @@ impl CommandDispatcher {
             }
             AgentAccess::UserOnly { reason } => Err(reason),
         }
+    }
+
+    /// Tells `listener` of each command that the user runs, also of those that such a command runs, before it runs and whether it can run or not. For a mode
+    /// that any command of the user ends, such as an incremental search (QUICKFIND-037). What agents run is not told.
+    ///
+    /// The listener may run while a feature is in the middle of something that runs a command, so it does as little as it can.
+    pub fn listen_to_user_commands(app: &mut App, listener: UserCommandListener) {
+        app.default_global::<Self>().user_command_listeners.push(listener);
     }
 
     /// Runs `work`, with every command in it, on behalf of `origin`, and returns what it returns. Automation does this for each request of an agent, and a
@@ -393,6 +407,11 @@ impl CommandDispatcher {
                 dispatcher.refusal_count += 1;
                 dispatcher.last_refusal.clone_from(&message);
                 return CommandOutcome::Failed { message };
+            }
+            if origin == CommandOrigin::User {
+                for listener in origin_app.default_global::<Self>().user_command_listeners.clone() {
+                    listener(id, origin_app);
+                }
             }
             let refusal_count = origin_app.default_global::<Self>().refusal_count;
             let outcome = Self::run_now(id, arguments, origin_app);

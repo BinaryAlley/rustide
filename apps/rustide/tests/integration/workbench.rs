@@ -113,6 +113,7 @@ fn create_when_called_should_register_the_built_in_features_once() {
             "options.window",
             "output.text",
             "quick-find.boxes",
+            "quick-find.incremental-search",
             "shell.docking",
             "shell.documents",
             "shell.menus",

@@ -21,6 +21,8 @@ pub struct TextMarks {
     empty: Arc<[usize]>,
     /// The version of the text that the ranges belong to.
     version: TextVersion,
+    /// The index of the one that another kind of marks shows in the text.
+    left_out: Option<usize>,
 }
 
 impl TextMarks {
@@ -42,7 +44,14 @@ impl TextMarks {
             }
             previous_end = range.end;
         }
-        Ok(Self { ranges, empty: Arc::from(empty), version })
+        Ok(Self { ranges, empty: Arc::from(empty), version, left_out: None })
+    }
+
+    /// Returns the same marks, of which the one with the index `left_out` is not drawn in the text ([`Self::touching`]), because it is shown there by a mark of
+    /// another kind, such as the match that is selected. In a scroll bar it counts as before.
+    #[must_use]
+    pub fn leaving_out(&self, left_out: Option<usize>) -> Self {
+        Self { left_out, ..self.clone() }
     }
 
     /// Returns the version of the text that the ranges belong to.
@@ -59,7 +68,7 @@ impl TextMarks {
     /// as [`crate::EditorModel::map_offset`] does; it is not the model itself, because the Output window has none. Text put in at an edge of a mark is outside
     /// it, text put in inside belongs to it, and a mark whose whole text was deleted or replaced is gone. A mark that was empty from the beginning moves as one
     /// place: it stays before text that is put in right there, and where text around it is deleted it stays at that place, so it is never gone. Several that
-    /// have come to the same place are given once.
+    /// have come to the same place are given once. The one that is left out ([`Self::leaving_out`]) is not among them.
     ///
     /// The time this takes grows with the number of marks in `range`, and with the logarithm of the number of all marks times the number of edits since
     /// [`Self::version`].
@@ -69,7 +78,7 @@ impl TextMarks {
         // The end of the part is compared with where a mark would begin if nothing was put in right before it, because only these places are in order.
         while self.ranges.get(index).is_some_and(|mark| map(mark.start, Bias::Left) <= range.end) {
             let (place, next) = self.place_at(index, &map);
-            found.extend(place.filter(|place| place.start <= range.end));
+            found.extend(place.filter(|place| place.start <= range.end && self.left_out != Some(index)));
             index = next;
         }
         found

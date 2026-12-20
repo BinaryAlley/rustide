@@ -37,6 +37,8 @@ pub(crate) enum StepGoal {
         /// another match or not.
         replacement_count: Option<usize>,
     },
+    /// It selects the match that lies this way, for the incremental search that runs (QUICKFIND-037). That there is none is not worth a message.
+    SelectIncrementally(StepDirection),
     /// It replaces matches.
     Replace(Box<Replacement>),
 }
@@ -84,6 +86,14 @@ impl StepDirection {
         app.try_global::<LastDirection>().map_or(Self::Next, |last| last.0)
     }
 
+    /// Returns the end of `selected` that an incremental search in this direction begins at.
+    pub(crate) const fn edge_of(self, selected: &Range<ByteOffset>) -> ByteOffset {
+        match self {
+            Self::Next => selected.end,
+            Self::Previous => selected.start,
+        }
+    }
+
     /// Makes this the way that the user went last.
     pub(crate) fn keep(self, app: &mut App) {
         app.set_global(LastDirection(self));
@@ -97,6 +107,8 @@ pub(crate) enum StepStart {
     Box,
     /// The caret.
     Caret,
+    /// The place where the incremental search began. The match there is selected, also when it is already.
+    Incremental,
     /// Beside this place in the text at this version, which is itself not gone to.
     Beside(Range<ByteOffset>, TextVersion),
 }
@@ -105,7 +117,7 @@ impl SearchStep {
     /// Returns whether the step belongs to what the user does in the document, and not to an agent.
     pub(crate) fn is_of_the_user(&self) -> bool {
         let origin = match &self.goal {
-            StepGoal::Show => return true,
+            StepGoal::Show | StepGoal::SelectIncrementally(_) => return true,
             StepGoal::Select { origin, .. } => origin,
             StepGoal::Replace(replacement) => &replacement.origin,
         };
@@ -115,7 +127,7 @@ impl SearchStep {
     /// Returns the replacement, if the step is one.
     pub(crate) const fn replacement(&self) -> Option<&Replacement> {
         match &self.goal {
-            StepGoal::Show | StepGoal::Select { .. } => None,
+            StepGoal::Show | StepGoal::Select { .. } | StepGoal::SelectIncrementally(_) => None,
             StepGoal::Replace(replacement) => Some(replacement),
         }
     }
@@ -123,7 +135,7 @@ impl SearchStep {
     /// Returns the number of the operation, if it is one.
     pub(crate) const fn operation(&self) -> Option<u64> {
         match &self.goal {
-            StepGoal::Show => None,
+            StepGoal::Show | StepGoal::SelectIncrementally(_) => None,
             StepGoal::Select { operation, .. } => Some(*operation),
             StepGoal::Replace(replacement) => Some(replacement.operation),
         }
@@ -133,7 +145,7 @@ impl SearchStep {
     pub(crate) const fn direction(&self) -> StepDirection {
         match self.goal {
             StepGoal::Show | StepGoal::Replace(_) => StepDirection::Next,
-            StepGoal::Select { direction, .. } => direction,
+            StepGoal::Select { direction, .. } | StepGoal::SelectIncrementally(direction) => direction,
         }
     }
 }

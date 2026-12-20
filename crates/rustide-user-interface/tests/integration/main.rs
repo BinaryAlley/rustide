@@ -84,6 +84,7 @@ mod tool_window_edit_commands;
 mod tool_window_title_and_place;
 mod toolbar_groups;
 mod tree_view;
+mod typing_receiver;
 mod undo_commands;
 mod undo_list;
 mod undo_shell;

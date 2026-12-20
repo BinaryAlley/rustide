@@ -99,3 +99,20 @@ fn first_from_when_there_are_no_marks_should_give_none() {
     // Assert
     assert_eq!((found, marks.count()), (None, 0));
 }
+
+/// Covers QUICKFIND-014: the selected match has only its own color in the text, and the same mark as the others in the scroll bar.
+#[test]
+fn leaving_out_when_a_mark_is_named_should_take_it_out_of_the_text_only() {
+    // Arrange
+    let all = marks([range(0, 4), range(6, 9), range(12, 15)]);
+    let cases = [(None, vec![range(0, 4), range(6, 9), range(12, 15)]), (Some(1), vec![range(0, 4), range(12, 15)]), (Some(2), vec![range(0, 4), range(6, 9)])];
+
+    for (index, expected) in cases {
+        // Act
+        let left = all.leaving_out(index);
+
+        // Assert
+        assert_eq!(left.touching(range(0, 20), |place, _| place), expected, "{index:?}");
+        assert_eq!((left.count(), left.first_from(ByteOffset::new(5), |place, _| place)), (3, Some(range(6, 9))), "{index:?}");
+    }
+}

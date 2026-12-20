@@ -2,10 +2,10 @@
 
 use std::{ops::Range, sync::Arc};
 
-use gpui::{Context, Window};
+use gpui::{Context, Entity, Window};
 use rustide_editor::{EditorModel, Selection, StructureProvider, TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextSnapshot, TextVersion};
-use rustide_user_interface::{CornerBox, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus};
+use rustide_user_interface::{CornerBox, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus, TypingReceiver};
 
 use crate::{
     EditorView,
@@ -115,6 +115,11 @@ impl TextSurface for EditorView {
 
     fn set_corner_box(&mut self, corner_box: Option<CornerBox>, context: &mut Context<'_, Self>) {
         self.corner.set(corner_box);
+        context.notify();
+    }
+
+    fn set_typing_receiver(&mut self, receiver: Option<Entity<TypingReceiver>>, context: &mut Context<'_, Self>) {
+        self.typing_receiver = receiver;
         context.notify();
     }
 
