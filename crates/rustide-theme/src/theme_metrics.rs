@@ -111,6 +111,10 @@ pub struct ThemeMetrics {
     pub tree_row_letter_slot: LogicalPixels,
     /// The thickness of the line through a struck-through text (GITCHANGES-048).
     pub tree_row_strikethrough: LogicalPixels,
+    /// The width of the status glyph slot of a tree row, which stays empty while a row has no status (SETREE-008, GITLINK-022).
+    pub tree_status_slot_width: LogicalPixels,
+    /// The size a status glyph is drawn at inside that slot (GITLINK-020).
+    pub tree_status_glyph_size: LogicalPixels,
     /// An icon.
     pub icon_size: LogicalPixels,
     /// A row of a drop-down or context menu.

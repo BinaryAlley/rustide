@@ -174,6 +174,7 @@ mod shell_commands;
 mod shell_states;
 mod shown_line;
 mod single_line;
+mod solution_explorer_provider;
 mod solution_service;
 mod state_part;
 mod state_registry;
@@ -228,6 +229,7 @@ mod tooltip_memory;
 mod tooltip_view;
 mod tree_row;
 mod tree_row_button;
+mod tree_status;
 mod tree_view;
 mod triangle;
 mod typing_receiver;
@@ -396,6 +398,10 @@ pub use shell_commands::{OPEN_PROJECT_SOLUTION, main_menus, main_toolbar, regist
 pub use shell_states::{menu_rows_state, register_shell_states};
 pub use shown_line::ShownLine;
 pub use single_line::single_line;
+pub use solution_explorer_provider::{
+    ChangedFilesFn, ContextMenuRowsFn, FileStatusFn, ObserveFn, SolutionExplorerProvider, SolutionExplorerProviders, TreeMenuNode,
+    register_solution_explorer_provider,
+};
 pub use solution_service::SolutionService;
 pub use state_part::StatePart;
 pub use state_registry::{LongStateReader, StateReader, StateRegistry};
@@ -430,6 +436,7 @@ pub use tooltip_memory::TooltipMemory;
 pub use tooltip_view::{TooltipShape, TooltipView};
 pub use tree_row::{RowExpansion, TreeRow};
 pub use tree_row_button::TreeRowButton;
+pub use tree_status::TreeStatus;
 pub use tree_view::{TreeView, TreeViewEvent};
 pub use typing_receiver::TypingReceiver;
 pub use undo_commands::{

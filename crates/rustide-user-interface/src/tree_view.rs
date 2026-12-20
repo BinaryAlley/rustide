@@ -13,7 +13,8 @@ use rustide_commands::CommandId;
 use rustide_theme::{LogicalPixels, Theme, ThemeColor};
 
 use crate::{
-    ActiveTheme, CommandDispatcher, RowExpansion, ToolbarButtonBounds, TooltipView, TreeRow, TreeRowButton, icon, list_scroll_bar::ListScrollBar, to_color,
+    ActiveTheme, CommandDispatcher, RowExpansion, ToolbarButtonBounds, TooltipView, TreeRow, TreeRowButton, icon, icon_of_size, list_scroll_bar::ListScrollBar,
+    to_color, to_pixels,
 };
 
 /// The space left of the chevron slot of a row at depth 0.
@@ -21,9 +22,6 @@ const ROW_LEFT: f32 = 2.0;
 
 /// The width of the chevron slot.
 const CHEVRON_SLOT: f32 = 16.0;
-
-/// The width of the status glyph slot.
-const STATUS_SLOT: f32 = 6.0;
 
 /// The space between the icon and the text.
 const ICON_TEXT_GAP: f32 = 6.0;
@@ -563,7 +561,7 @@ impl RowRenderer<'_> {
             .child(self.chevron_slot(index, row))
             .when(self.marks.has_names_only, |names| names.child(div().w(px(metrics.options_tree_name_gap.get())).flex_none()))
             .when(!self.marks.has_names_only, |with_icon| {
-                with_icon.child(div().w(px(STATUS_SLOT)).flex_none()).child(icon(row.icon, self.window)).child(div().w(px(ICON_TEXT_GAP)).flex_none())
+                with_icon.child(self.status_slot(index, row)).child(icon(row.icon, self.window)).child(div().w(px(ICON_TEXT_GAP)).flex_none())
             })
             .child(self.text_area(index, row, is_implemented))
             .when(!row.buttons.is_empty(), |with_buttons| with_buttons.child(self.buttons_slot(index, row, shows_buttons)))
@@ -594,6 +592,29 @@ impl RowRenderer<'_> {
             toggle_entity.update(app, |_, context| context.emit(TreeViewEvent::Toggled(index)));
         });
         slot
+    }
+
+    /// Returns the slot of the row's status glyph, with the glyph and its tooltip when the row has a status. The slot stays, empty, for every other row
+    /// (SETREE-008, GITLINK-020, GITLINK-022, GITLINK-023).
+    fn status_slot(&self, index: usize, row: &TreeRow) -> Stateful<Div> {
+        let metrics = &self.theme.metrics;
+        let selector_name = SharedString::from(self.name);
+        let slot = div()
+            .id(ElementId::Name(format!("{selector_name}-row-{index}-status").into()))
+            .debug_selector(move || format!("{selector_name}-row-{index}-status"))
+            .w(to_pixels(metrics.tree_status_slot_width))
+            .h_full()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center();
+        let Some(status) = row.status else { return slot };
+        let glyph = icon_of_size(status.icon(), metrics.tree_status_glyph_size, self.window);
+        let bounds = ToolbarButtonBounds::default();
+        let bounds_cell = Rc::clone(&bounds);
+        let recorder = canvas(move |drawn, _, _| bounds_cell.set(Some(drawn)), |_, (), _, _| {}).absolute().top_0().left_0().size_full();
+        let tooltip = SharedString::from(status.tooltip());
+        slot.relative().child(glyph).child(recorder).tooltip(TooltipView::builder_below(move |_| tooltip.clone(), bounds, false))
     }
 
     /// Returns the text of the row at `index`, with the space it may take and its not-implemented look when `is_implemented` is false.

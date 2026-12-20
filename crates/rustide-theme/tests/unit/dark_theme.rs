@@ -794,3 +794,18 @@ fn dark_theme_when_called_should_size_the_parts_at_the_right_of_a_tree_row() {
     assert_eq!(metrics.tree_row_strikethrough, LogicalPixels::new(1.0), "GITCHANGES-048");
     assert!(metrics.tree_row_letter_slot > metrics.tree_row_button_width, "the letter has room beside the buttons");
 }
+
+/// Covers GITLINK-020 and GITLINK-022: the status glyph of a tree row fits in its slot, which is narrower than an icon so that a row without one keeps its
+/// place.
+#[test]
+fn dark_theme_when_called_should_size_the_status_glyph_inside_its_slot() {
+    // Act
+    let metrics = dark_theme().metrics;
+
+    // Assert
+    assert!(metrics.tree_status_slot_width.get() > 0.0, "the slot always keeps its place");
+    assert!(metrics.tree_status_glyph_size.get() > 0.0, "the glyph shows");
+    assert!(metrics.tree_status_glyph_size < metrics.tree_status_slot_width, "the glyph fits in its slot");
+    assert!(metrics.tree_status_slot_width < metrics.icon_size, "the slot is narrower than a node icon");
+    assert!(metrics.tree_status_glyph_size < metrics.tree_row_height, "the glyph fits in the row");
+}

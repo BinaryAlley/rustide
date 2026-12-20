@@ -319,6 +319,8 @@ const fn dark_metrics() -> ThemeMetrics {
         tree_row_button_width: LogicalPixels::new(18.0),
         tree_row_letter_slot: LogicalPixels::new(20.0),
         tree_row_strikethrough: LogicalPixels::new(1.0),
+        tree_status_slot_width: LogicalPixels::new(10.0),
+        tree_status_glyph_size: LogicalPixels::new(8.0),
         icon_size: LogicalPixels::new(16.0),
         menu_row_height: LogicalPixels::new(22.0),
         menu_icon_column: LogicalPixels::new(30.0),

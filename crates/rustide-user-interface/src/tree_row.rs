@@ -5,7 +5,7 @@ use std::ops::Range;
 use gpui::SharedString;
 use rustide_text::ByteOffset;
 
-use crate::TreeRowButton;
+use crate::{TreeRowButton, TreeStatus};
 
 /// Whether a tree row can be expanded, and whether it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -47,10 +47,12 @@ pub struct TreeRow {
     /// Where in the text the dimmer part starts, when only the end is drawn dimmer, such as the kind of a conflict
     /// (GITCONFLICT-011).
     pub dimmed_suffix_start: Option<ByteOffset>,
+    /// The status whose glyph stands in the status slot, if the row has one (GITLINK-020).
+    pub status: Option<TreeStatus>,
 }
 
 impl TreeRow {
-    /// Creates a row at `depth` with `text` and the icon called `icon`, without a chevron, letter, buttons, tooltip or special text look.
+    /// Creates a row at `depth` with `text` and the icon called `icon`, without a chevron, letter, buttons, tooltip, status or special text look.
     pub fn new(depth: usize, text: impl Into<SharedString>, icon: &'static str) -> Self {
         Self {
             depth,
@@ -65,7 +67,15 @@ impl TreeRow {
             is_struck_through: false,
             tooltip: None,
             dimmed_suffix_start: None,
+            status: None,
         }
+    }
+
+    /// Returns the row with the status glyph of `status` in its status slot (GITLINK-020).
+    #[must_use]
+    pub const fn with_status(mut self, status: TreeStatus) -> Self {
+        self.status = Some(status);
+        self
     }
 
     /// Returns the row showing `letter` at its right end (GITCHANGES-048).

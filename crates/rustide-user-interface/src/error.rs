@@ -294,6 +294,12 @@ pub enum RegistrationError {
         /// The identifier.
         id: &'static str,
     },
+    /// A Solution Explorer provider with this identifier is already registered.
+    #[error("a Solution Explorer provider with the id {id} is already registered")]
+    DuplicateProvider {
+        /// The identifier.
+        id: &'static str,
+    },
     /// An output with this name is already registered.
     #[error("an output named {name} is already registered")]
     DuplicateOutput {
