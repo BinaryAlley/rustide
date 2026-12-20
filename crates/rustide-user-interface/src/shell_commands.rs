@@ -49,7 +49,7 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 12] = [
     ("file.open-folder", "Folder...", Some("Ctrl+Shift+Alt+O"), Some("folder-open")),
     ("file.open-workspace", "Workspace...", None, Some("folder-open")),
     ("file.open-web-site", "Web Site...", Some("Shift+Alt+O"), Some("web-root-folder")),
-    ("file.clone-repository", "Clone Repository...", None, None),
+    ("file.clone-repository", "Clone Repository...", None, Some("clone-repository")),
     ("file.start-window", "Start Window", None, None),
     ("file.close", "Close", None, None),
     ("file.save-as", "Save As...", None, None),

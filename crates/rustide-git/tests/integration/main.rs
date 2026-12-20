@@ -4,6 +4,7 @@ mod changed_files;
 mod commit_commands;
 mod exiting;
 mod following_changes;
+mod git_menu;
 mod git_operations;
 mod git_program;
 mod git_service;

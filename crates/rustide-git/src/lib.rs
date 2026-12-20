@@ -10,6 +10,7 @@ mod commit_cancellation;
 mod commit_message_files;
 mod commit_messages;
 mod git_commands;
+mod git_menu;
 mod git_message;
 mod git_operation;
 mod git_program;

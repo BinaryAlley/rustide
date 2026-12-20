@@ -1,0 +1,180 @@
+//! The Git menu (GITMENU-001 to GITMENU-005), with the commands of its rows that do nothing yet.
+
+use std::rc::Rc;
+
+use gpui::{App, Entity};
+use rustide_commands::{AgentAccess, Command, CommandError, CommandId, MenuCommandRow, MenuItem, PermissionNeed};
+use rustide_user_interface::{CommandDispatcher, CommandEnablement, GroupPlace, MenuGroup, PUSH as PUSH_PERMISSION, RUN_PROGRAMS, register_menu_group};
+
+use crate::{
+    COMMIT, GitService,
+    git_commands::{NEEDS_COMMIT, VIEW_GIT_REPOSITORY},
+};
+
+/// Where the rows go.
+const GIT_MENU: &[&str] = &["Git"];
+
+/// File > Clone Repository... (MENUBAR-020), which row 1 of the Git menu repeats (GITMENU-001).
+const CLONE_REPOSITORY: CommandId = CommandId::new("file.clone-repository");
+
+/// Row 2: Create Git Repository... (GITMENU-001, GITMENU-004).
+const CREATE_REPOSITORY: CommandId = CommandId::new("git.create-repository");
+
+/// Row 3: Local Repositories... (GITMENU-001, GITMENU-005).
+const SHOW_LOCAL_REPOSITORIES: CommandId = CommandId::new("git.show-local-repositories");
+
+/// Row 4: Commit or Stash... (GITMENU-001).
+const COMMIT_OR_STASH: CommandId = CommandId::new("git.commit-or-stash");
+
+/// Row 5: Fetch (GITREMOTE-030).
+const FETCH: CommandId = CommandId::new("git.fetch");
+
+/// Row 6: Pull (GITREMOTE-032).
+const PULL: CommandId = CommandId::new("git.pull");
+
+/// Row 7: Push (GITREMOTE-040).
+const PUSH: CommandId = CommandId::new("git.push");
+
+/// Row 8: Sync (GITREMOTE-050).
+const SYNC: CommandId = CommandId::new("git.sync");
+
+/// Row 9: New Branch... (GITBRANCH-040).
+const NEW_BRANCH: CommandId = CommandId::new("git.new-branch");
+
+/// Row 11: Manage Branches (GITMENU-001).
+const MANAGE_BRANCHES: CommandId = CommandId::new("git.manage-branches");
+
+/// Row 12: Open in File Explorer (GITREMOTE-022).
+const OPEN_IN_FILE_MANAGER: CommandId = CommandId::new("git.open-in-file-manager");
+
+/// Row 13: Open in Command Prompt (GITREMOTE-022).
+const OPEN_IN_TERMINAL: CommandId = CommandId::new("git.open-in-terminal");
+
+/// Row 14: Manage Remotes... (GITREMOTE-060).
+const MANAGE_REMOTES: CommandId = CommandId::new("git.manage-remotes");
+
+/// Row 15: Settings (GITMENU-001).
+const SHOW_SETTINGS: CommandId = CommandId::new("git.show-settings");
+
+/// The label of row 3 and of its command.
+const LOCAL_REPOSITORIES_LABEL: &str = "Local Repositories...";
+
+/// The label of [`OPEN_IN_FILE_MANAGER`] on this system (GITMENU-001, GITREMOTE-022).
+const OPEN_IN_FILE_MANAGER_LABEL: &str = if cfg!(windows) { "Open in File Explorer" } else { "Open in File Manager" };
+
+/// The label of [`OPEN_IN_TERMINAL`] on this system (GITMENU-001, GITREMOTE-022).
+const OPEN_IN_TERMINAL_LABEL: &str = if cfg!(windows) { "Open in Command Prompt" } else { "Open in Terminal" };
+
+/// What agents need for a command that pushes to a server (GITBASE-087).
+const NEEDS_PUSH: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&PUSH_PERMISSION)]);
+
+/// What agents need for Sync, which pulls and then pushes (GITBASE-087).
+const NEEDS_COMMIT_AND_PUSH: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&COMMIT), PermissionNeed::Always(&PUSH_PERMISSION)]);
+
+/// What agents need for a command that starts a program (ADR 0006).
+const NEEDS_RUN_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
+
+/// Why agents cannot run a command that opens the Options window (OPTIONS-080).
+const OPTIONS_WINDOW_ONLY: AgentAccess = AgentAccess::UserOnly { reason: "Only the user can use the Options window." };
+
+/// The commands of the menu's rows that do nothing yet, with their labels, icons and what agents need (GITMENU-002, GITMENU-005).
+const NOT_IMPLEMENTED_COMMANDS: [Command; 13] = [
+    Command::new(CREATE_REPOSITORY, "Create Git Repository...").with_icon("create-repository"),
+    Command::new(SHOW_LOCAL_REPOSITORIES, LOCAL_REPOSITORIES_LABEL),
+    Command::new(COMMIT_OR_STASH, "Commit or Stash..."),
+    Command::new(FETCH, "Fetch").with_icon("fetch"),
+    Command::new(PULL, "Pull").with_icon("pull").with_agent_access(NEEDS_COMMIT),
+    Command::new(PUSH, "Push").with_icon("push").with_agent_access(NEEDS_PUSH),
+    Command::new(SYNC, "Sync (Pull then Push)").with_icon("sync").with_agent_access(NEEDS_COMMIT_AND_PUSH),
+    Command::new(NEW_BRANCH, "New Branch...").with_icon("new-branch"),
+    Command::new(MANAGE_BRANCHES, "Manage Branches").with_icon("manage-branches"),
+    Command::new(OPEN_IN_FILE_MANAGER, OPEN_IN_FILE_MANAGER_LABEL).with_icon("open-file").with_agent_access(NEEDS_RUN_PROGRAMS),
+    Command::new(OPEN_IN_TERMINAL, OPEN_IN_TERMINAL_LABEL).with_icon("terminal").with_agent_access(NEEDS_RUN_PROGRAMS),
+    Command::new(MANAGE_REMOTES, "Manage Remotes...").with_icon("gear").with_agent_access(OPTIONS_WINDOW_ONLY),
+    Command::new(SHOW_SETTINGS, "Settings").with_icon("gear").with_agent_access(OPTIONS_WINDOW_ONLY),
+];
+
+/// The commands that can run only while there is a usable repository (GITMENU-002).
+const ENABLED_WITH_REPOSITORY: [CommandId; 10] =
+    [COMMIT_OR_STASH, FETCH, PULL, PUSH, SYNC, NEW_BRANCH, VIEW_GIT_REPOSITORY, OPEN_IN_FILE_MANAGER, OPEN_IN_TERMINAL, MANAGE_REMOTES];
+
+/// Adds the Git feature's rows to the Git menu of the menu strip, with their commands, their red marks and when they show and can run. It does not keep
+/// `service` alive.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when one of the commands is registered already.
+pub(crate) fn register_git_menu(app: &mut App, service: &Entity<GitService>) -> Result<(), CommandError> {
+    register_menu_commands(app)?;
+    set_row_states(app, service);
+    for (place, (id, items)) in (1_u32..).zip(menu_groups()) {
+        let group = MenuGroup { id, menu: GIT_MENU, place: GroupPlace::new(place.saturating_mul(100)), items };
+        if let Err(error) = register_menu_group(app, group) {
+            tracing::warn!(%error, "a group of the Git menu is already registered");
+        }
+    }
+    Ok(())
+}
+
+/// Registers the commands of the rows that do nothing yet, and the command of row 10.
+fn register_menu_commands(app: &mut App) -> Result<(), CommandError> {
+    for command in NOT_IMPLEMENTED_COMMANDS {
+        CommandDispatcher::register_placeholder(app, command)?;
+    }
+    // Row 10 names the command of View > Git Repository (GITHISTORY-001), whose shortcut shows here as the menu shows the command's shortcut (MENUBAR-029).
+    let view_repository = Command::new(VIEW_GIT_REPOSITORY, "Git Repository").with_shortcut("Ctrl+0, Ctrl+R").with_icon("view-history").not_implemented();
+    CommandDispatcher::register(app, view_repository, None)
+}
+
+/// Makes row 2 visible while the solution is in no repository, and the rows that need a repository enabled while there is a usable one (GITMENU-002).
+fn set_row_states(app: &mut App, service: &Entity<GitService>) {
+    let shown = service.downgrade();
+    CommandDispatcher::set_visibility(
+        app,
+        CREATE_REPOSITORY,
+        Rc::new(move |visible_app| shown.upgrade().is_some_and(|upgraded| upgraded.read(visible_app).state().is_in_no_repository())),
+    );
+    let enabled = service.downgrade();
+    let has_usable_repository: CommandEnablement =
+        Rc::new(move |enabled_app| enabled.upgrade().is_some_and(|upgraded| upgraded.read(enabled_app).state().has_usable_repository()));
+    for id in ENABLED_WITH_REPOSITORY {
+        CommandDispatcher::set_enablement(app, id, Rc::clone(&has_usable_repository));
+    }
+    let branches = service.downgrade();
+    CommandDispatcher::set_enablement(
+        app,
+        MANAGE_BRANCHES,
+        Rc::new(move |enabled_app| {
+            branches.upgrade().is_some_and(|upgraded| {
+                let state = upgraded.read(enabled_app).state();
+                state.has_usable_repository() || state.is_in_no_repository()
+            })
+        }),
+    );
+}
+
+/// Returns the groups of rows of the menu, between its separators, top to bottom, each with its identifier (GITMENU-001).
+fn menu_groups() -> [(&'static str, Vec<MenuItem>); 6] {
+    [
+        (
+            "git.menu.repositories",
+            vec![
+                MenuItem::Command(CLONE_REPOSITORY),
+                MenuItem::Command(CREATE_REPOSITORY),
+                MenuItem::Submenu { label: LOCAL_REPOSITORIES_LABEL, items: Vec::new() },
+            ],
+        ),
+        ("git.menu.commit", vec![MenuItem::Command(COMMIT_OR_STASH)]),
+        ("git.menu.remote", vec![MenuItem::Command(FETCH), MenuItem::Command(PULL), MenuItem::Command(PUSH), MenuItem::Command(SYNC)]),
+        (
+            "git.menu.branches",
+            vec![
+                MenuItem::Command(NEW_BRANCH),
+                MenuItem::CommandRow(MenuCommandRow::new(VIEW_GIT_REPOSITORY).with_label("View Branch History")),
+                MenuItem::Command(MANAGE_BRANCHES),
+            ],
+        ),
+        ("git.menu.references", vec![MenuItem::Command(OPEN_IN_FILE_MANAGER), MenuItem::Command(OPEN_IN_TERMINAL)]),
+        ("git.menu.settings", vec![MenuItem::Command(MANAGE_REMOTES), MenuItem::Command(SHOW_SETTINGS)]),
+    ]
+}

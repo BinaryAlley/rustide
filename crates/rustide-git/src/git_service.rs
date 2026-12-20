@@ -26,6 +26,7 @@ use crate::{
     bar_message::BarMessage,
     commit_messages::{CommitMessages, committed_text},
     git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, COMMIT_ENTRY, NEEDS_COMMIT, REFRESH, SET_COMMIT_MESSAGE},
+    git_menu::register_git_menu,
     git_settings::register_git_settings,
     git_status_bar::register_git_status_bar,
     operation_command::OperationCommand,
@@ -196,6 +197,7 @@ impl GitService {
         register_git_settings(app);
         Self::register_states(&service, app);
         register_git_status_bar(app, &service)?;
+        register_git_menu(app, &service)?;
         Self::register_exit(&service, app);
         service.update(app, |this, context| this.follow_solution(solution, context));
         Ok(service)

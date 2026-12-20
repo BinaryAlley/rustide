@@ -176,6 +176,16 @@ impl RepositoryState {
         }
     }
 
+    /// Returns whether there is a repository that can be read (GITBASE-004).
+    pub(crate) fn has_usable_repository(&self) -> bool {
+        self.snapshot().is_some()
+    }
+
+    /// Returns whether the solution is open and lies in no Git repository (GITBASE-004).
+    pub(crate) fn is_in_no_repository(&self) -> bool {
+        matches!(self, Self::Read { reading: RepositoryReading::NoRepository, .. })
+    }
+
     /// Returns the repository, when it is there and can be read.
     pub(crate) fn snapshot(&self) -> Option<&RepositorySnapshot> {
         self.reading()?.snapshot()
