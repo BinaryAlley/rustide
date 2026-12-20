@@ -107,6 +107,7 @@ fn create_when_called_should_register_the_built_in_features_once() {
             "find-in-files.window",
             "git.changed-files",
             "git.changes",
+            "git.identity",
             "git.repository",
             "mcp.connections",
             "mcp.permissions",

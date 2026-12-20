@@ -64,7 +64,7 @@ fn described(operation: &FakeOperation) -> (&'static str, Vec<String>) {
         GitOperation::Stage { paths } => ("stage", names(paths)),
         GitOperation::Unstage { paths } => ("unstage", names(paths)),
         GitOperation::Commit { .. } => ("commit", Vec::new()),
-        GitOperation::SetIdentity { name, email } => ("set-identity", vec![name.clone(), email.clone()]),
+        GitOperation::SetIdentity { name, email, .. } => ("set-identity", vec![name.clone(), email.clone()]),
     }
 }
 

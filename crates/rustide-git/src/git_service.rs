@@ -22,8 +22,8 @@ use rustide_workspace::{OutputEntry, OutputText};
 use serde_json::Value;
 
 use crate::{
-    ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_FILES, CommitScope, GitOperation, GitServiceOptions, OngoingOperationKind, OperationOutcome,
-    OperationRunner, RepositoryReader, RepositoryReading, RepositorySnapshot,
+    ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_FILES, CommitScope, FailureReason, GitOperation, GitServiceOptions, OngoingOperationKind,
+    OperationOutcome, OperationRunner, RepositoryReader, RepositoryReading, RepositorySnapshot,
     bar_message::BarMessage,
     changes_selection::SelectedRows,
     commit_messages::{CommitMessages, committed_text},
@@ -31,6 +31,8 @@ use crate::{
     git_menu::register_git_menu,
     git_settings::register_git_settings,
     git_status_bar::register_git_status_bar,
+    identity::{IdentityState, register_identity_commands},
+    identity_form::PendingCommit,
     operation_command::OperationCommand,
     operation_kind::OperationKind,
     operation_list::{OperationList, RequestedOperation},
@@ -86,7 +88,7 @@ pub struct GitService {
     /// What reads the repository.
     reader: Arc<dyn RepositoryReader>,
     /// The folder of the open solution.
-    folder: Option<PathBuf>,
+    pub(crate) folder: Option<PathBuf>,
     /// What is known about the repository.
     state: Arc<RepositoryState>,
     /// The number of the state, which grows when the state changes (GITBASE-094).
@@ -123,6 +125,8 @@ pub struct GitService {
     closing: Option<Task<()>>,
     /// Those that wait until no operation runs or waits. Each channel closes then.
     idle_waiters: Vec<Sender<()>>,
+    /// The dialog for the name and e-mail address of commits and the commit that waits for it (GITBASE-043).
+    pub(crate) identity: IdentityState,
     /// What the message bar says.
     bar_message: Option<BarMessage>,
     /// Whether the message bar was already told that a rebase has to be finished in a terminal.
@@ -235,6 +239,7 @@ impl GitService {
                 status_texts: None,
                 closing: None,
                 idle_waiters: Vec::new(),
+                identity: IdentityState::default(),
                 bar_message: None,
                 rebase_notice_shown: false,
                 messages: CommitMessages::new(message_folder, context.background_executor()),
@@ -310,8 +315,12 @@ impl GitService {
     /// Returns why the Commit button cannot run right now, or `Ok(())` when it can (GITCHANGES-035, GITCHANGES-036). It is the reason that the
     /// command's check would give, for the command that the button runs in the current state.
     pub(crate) fn commit_problem(&self, app: &App) -> Result<(), String> {
-        let command = if self.state.should_commit_staged() { OperationCommand::CommitStaged } else { OperationCommand::CommitAll };
-        self.check_command(command, app)
+        self.check_command(self.commit_button_command(), app)
+    }
+
+    /// Returns the commit command that the Commit button runs now: Commit Staged while something is staged or a merge waits, else Commit All (GITCHANGES-034).
+    pub(crate) fn commit_button_command(&self) -> OperationCommand {
+        if self.state.should_commit_staged() { OperationCommand::CommitStaged } else { OperationCommand::CommitAll }
     }
 
     /// Ends the read that runs, and returns what is ready when no operation runs or waits any more, after ten seconds at the latest, and the unfinished commit
@@ -374,6 +383,7 @@ impl GitService {
         let cancel = Command::new(CANCEL_OPERATION, "Cancel").with_agent_access(NEEDS_COMMIT);
         CommandDispatcher::register(app, cancel, Some(handler(service, |this, _, context| this.cancel_operation(context))))?;
         set_check(app, CANCEL_OPERATION, service, |this, _| this.operations.check_can_cancel());
+        register_identity_commands(service, app)?;
         Ok(())
     }
 
@@ -397,7 +407,15 @@ impl GitService {
             "The changed files of the Git repository, sorted by path: those from firstFile on out of fileCount, each with its section, the letter for what happened to it, the old path of a rename and the kind of a conflict. Parts with the same stateNumber belong together.",
             files_reader,
         );
-        for id in [repository, files].into_iter().filter_map(Result::err) {
+        let dialog = service.downgrade();
+        let identity_reader = Rc::new(move |reader_app: &App| dialog.upgrade().map_or(Value::Null, |upgraded| upgraded.read(reader_app).identity_state()));
+        let identity = StateRegistry::register(
+            app,
+            "git.identity",
+            "The dialog for the name and e-mail address of commits, or null while it is closed: the name and e-mail address typed, the scope they are stored in (all for every repository, repository for this one only), and whether Save and Commit can be pressed.",
+            identity_reader,
+        );
+        for id in [repository, files, identity].into_iter().filter_map(Result::err) {
             tracing::warn!(id, "a state of Git is already registered");
         }
     }
@@ -451,6 +469,12 @@ impl GitService {
         self.selected_rows = SelectedRows::default();
         self.progress.read_is_long = false;
         self.read_progress = None;
+        if let Some(form) = self.identity.form.take() {
+            form.close(context);
+        }
+        self.identity.retry = None;
+        self.identity.refused_commit = None;
+        self.identity.running_commit = None;
         self.close_operation(context);
         if let Some(question) = self.question.take() {
             QuestionService::withdraw(context, question);
@@ -459,7 +483,7 @@ impl GitService {
         self.follow_folders(self.folder.iter().cloned().collect());
         self.show(if self.folder.is_some() { RepositoryState::Reading } else { RepositoryState::NoSolution }, context);
         if self.folder.is_none() {
-            self.take_over_operations(true);
+            self.take_over_operations(true, context);
         }
         self.start_read(context);
         context.notify();
@@ -562,7 +586,7 @@ impl GitService {
         if let Some(state) = state {
             self.show(state, context);
         }
-        self.take_over_operations(false);
+        self.take_over_operations(false, context);
         self.show_rebase_notice(context);
         self.show_message(context);
         // Also when nothing has changed: a folder that was gone meanwhile has to be followed anew.
@@ -596,7 +620,7 @@ impl GitService {
     }
 
     /// Returns why `command` cannot run right now, if so. An operation that is in the way comes first, because it ends by itself.
-    fn check_command(&self, command: OperationCommand, app: &App) -> Result<(), String> {
+    pub(crate) fn check_command(&self, command: OperationCommand, app: &App) -> Result<(), String> {
         if self.operation_runner.is_none() {
             return Err("This Rustide can only read repositories.".to_owned());
         }
@@ -613,6 +637,7 @@ impl GitService {
             folder: self.folder.clone(),
             top_folder: self.state.usable_snapshot()?.top_folder.clone(),
             origin: CommandDispatcher::origin(context),
+            message: None,
         };
         self.start_or_ask(wanted, None, context)
     }
@@ -620,7 +645,12 @@ impl GitService {
     /// Starts what `wanted` says and returns its number, unless documents it reads have unsaved changes: then it asks first whether to save them, and returns
     /// `None` (GITBASE-050). It does not ask when the user has chosen that they are saved without asking (GITBASE-053), or when `left_out` are the paths of
     /// exactly these documents, which the user has decided not to save.
-    fn start_or_ask(&mut self, wanted: WantedOperation, left_out: Option<&BTreeSet<PathBuf>>, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+    pub(crate) fn start_or_ask(
+        &mut self,
+        wanted: WantedOperation,
+        left_out: Option<&BTreeSet<PathBuf>>,
+        context: &mut Context<'_, Self>,
+    ) -> Result<Option<u64>, String> {
         let mut requested = self.request(&wanted, context)?;
         if left_out.is_some_and(|paths| *paths == paths_of(&requested.documents)) {
             requested.documents.clear();
@@ -639,7 +669,7 @@ impl GitService {
         let state = Arc::clone(&self.state);
         let snapshot = state.usable_snapshot()?;
         let is_commit = wanted.command.kind() == OperationKind::Commit;
-        let message = committed_text(self.messages.text());
+        let message = wanted.message.clone().unwrap_or_else(|| committed_text(self.messages.text()));
         if is_commit && message.is_empty() {
             let problem = "Type a message for the commit first.";
             self.bar_message = Some(BarMessage::information(problem));
@@ -648,12 +678,19 @@ impl GitService {
         }
         let includes_new_files = SettingsRegistry::get(context, &COMMIT_ALL_INCLUDES_NEW_FILES);
         let operation = wanted.command.operation(snapshot, &wanted.arguments, message, includes_new_files, &self.selected_rows)?;
+        let typed_message = is_commit.then(|| {
+            let typed = self.messages.text();
+            match &wanted.message {
+                Some(retried) if committed_text(typed) != *retried => retried.clone(),
+                Some(_) | None => typed.to_owned(),
+            }
+        });
         Ok(RequestedOperation {
             documents: self.unsaved_documents_for(&operation, snapshot, context),
             operation,
             top_folder: snapshot.top_folder.clone(),
             origin: wanted.origin,
-            typed_message: is_commit.then(|| self.messages.text().to_owned()),
+            typed_message,
             is_finishing: is_commit && snapshot.ongoing_operation.is_some(),
         })
     }
@@ -796,7 +833,12 @@ impl GitService {
 
     /// Has `operation` done in the repository with the top folder `top_folder`, and returns where its outcome arrives.
     fn run_operation(&mut self, top_folder: &Path, operation: GitOperation, context: &mut Context<'_, Self>) -> Option<Receiver<OperationOutcome>> {
+        let commit = match &operation {
+            GitOperation::Commit { message, scope } => Some(PendingCommit { command: OperationCommand::from_commit_scope(*scope), message: message.clone() }),
+            GitOperation::Stage { .. } | GitOperation::Unstage { .. } | GitOperation::SetIdentity { .. } => None,
+        };
         let running = self.operation_runner.as_ref()?.start_operation(top_folder, operation);
+        self.identity.running_commit = commit;
         self.operations.set_canceller(running.canceller);
         context.notify();
         Some(running.outcome)
@@ -817,7 +859,17 @@ impl GitService {
     /// Takes over that the operation that ran has ended with `outcome`, or that nobody knows how, and reads what it did.
     fn finish_operation(&mut self, outcome: Option<OperationOutcome>, context: &mut Context<'_, Self>) {
         let is_done = matches!(outcome, Some(OperationOutcome::Succeeded { .. }));
-        if let Some(started) = self.operations.end(outcome)
+        let is_unknown_author = matches!(&outcome, Some(OperationOutcome::Failed { reason: FailureReason::UnknownAuthor, .. }));
+        let is_commit = self.operations.running().is_some_and(|running| running.kind == OperationKind::Commit);
+        let started = self.operations.end(outcome);
+        let attempted = self.identity.running_commit.take();
+        if is_unknown_author
+            && is_commit
+            && let Some(commit) = attempted
+        {
+            self.identity.refused_commit = Some(commit);
+        }
+        if let Some(started) = started
             && let Some(typed) = started.typed_message.filter(|_| is_done)
         {
             self.messages.finish_commit(&started.top_folder, &typed);
@@ -826,7 +878,7 @@ impl GitService {
         self.go_on_after_operation(context);
         if self.refresh(context).is_err() {
             // There is no solution whose repository could be read.
-            self.take_over_operations(true);
+            self.take_over_operations(true, context);
         }
     }
 
@@ -848,7 +900,7 @@ impl GitService {
     }
 
     /// Notes how the operations went whose effect is part of the state now, and with `is_unread_too` all others that have ended.
-    fn take_over_operations(&mut self, is_unread_too: bool) {
+    fn take_over_operations(&mut self, is_unread_too: bool, context: &mut Context<'_, Self>) {
         let has_changes = self.state.counts().is_some_and(|counts| counts.changes > 0);
         for ended in self.operations.take_over(is_unread_too) {
             let message = BarMessage::for_outcome(ended.started.kind, ended.outcome.as_ref(), ended.started.is_finishing && has_changes);
@@ -859,8 +911,27 @@ impl GitService {
             }
             let problem = message.as_ref().filter(|message| message.is_warning()).map(|message| message.text().to_owned());
             self.operations.record(ended.started.number, ended.outcome.as_ref(), problem);
-            if self.is_current_repository(&ended.started.top_folder) {
+            let is_current = self.is_current_repository(&ended.started.top_folder);
+            if is_current {
                 self.bar_message = message;
+            }
+            let is_identity_write = self.identity.retry.as_ref().is_some_and(|retry| retry.identity_operation == ended.started.number);
+            if is_identity_write {
+                let retry = self.identity.retry.take();
+                if is_current
+                    && matches!(ended.outcome, Some(OperationOutcome::Succeeded { .. }))
+                    && let Some(retry) = retry
+                {
+                    self.go_on(retry.wanted, None, context);
+                }
+            }
+            let is_refused_commit = ended.started.kind == OperationKind::Commit
+                && matches!(&ended.outcome, Some(OperationOutcome::Failed { reason: FailureReason::UnknownAuthor, .. }));
+            if is_refused_commit {
+                let pending = self.identity.refused_commit.take();
+                if is_current && let Some(pending) = pending {
+                    self.show_identity_dialog(Some(pending), context);
+                }
             }
         }
     }
@@ -1061,7 +1132,7 @@ fn closed_folders(reading: &RepositoryReading) -> Vec<ClosedFolder> {
 }
 
 /// Returns the handler that runs `run` on `service`, which it does not keep alive.
-fn handler(
+pub(crate) fn handler(
     service: &Entity<GitService>,
     run: impl Fn(&mut GitService, &CommandArguments, &mut Context<'_, GitService>) -> Result<(), String> + 'static,
 ) -> CommandHandler {

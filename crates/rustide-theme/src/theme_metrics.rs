@@ -331,6 +331,10 @@ pub struct ThemeMetrics {
     pub go_to_line_dialog_width: LogicalPixels,
     /// The width of the dialog for a new item (FILEOP-021).
     pub new_item_dialog_width: LogicalPixels,
+    /// The width of the dialog that asks for the name and e-mail address of commits (GITBASE-043).
+    pub identity_dialog_width: LogicalPixels,
+    /// The size of a round button in a dialog (GITBASE-043).
+    pub dialog_radio_size: LogicalPixels,
     /// The width that the box for the name of a new item keeps however long the folder before it is (FILEOP-021).
     pub new_item_name_minimum_width: LogicalPixels,
     /// The space between the folder of a new item and the box for its name.

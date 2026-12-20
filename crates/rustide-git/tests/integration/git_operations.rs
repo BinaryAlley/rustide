@@ -3,8 +3,8 @@
 use std::{fs, future, io, path::Path, pin::pin, task::Poll};
 
 use rustide_git::{
-    ChangeKind, ChangeSection, CommitScope, FailureReason, GitMessage, GitOperation, GitProgram, OperationOutcome, OperationRunner as _, RepositoryPath,
-    RunningOperation, fixtures::TestRepository,
+    ChangeKind, ChangeSection, CommitScope, FailureReason, GitMessage, GitOperation, GitProgram, IdentityScope, OperationOutcome, OperationRunner as _,
+    RepositoryPath, RunningOperation, fixtures::TestRepository,
 };
 use rustide_platform::{FolderDepth, FolderWatch};
 
@@ -422,7 +422,11 @@ fn start_operation_when_git_does_not_know_the_author_should_say_so_until_the_ide
 
     // Act
     let refused = run(&repository, commit("by nobody", CommitScope::AllChanges));
-    let identity = GitOperation::SetIdentity { name: "--Grace \"G\" Example".to_owned(), email: "grace@example.invalid".to_owned() };
+    let identity = GitOperation::SetIdentity {
+        name: "--Grace \"G\" Example".to_owned(),
+        email: "grace@example.invalid".to_owned(),
+        scope: IdentityScope::AllRepositories,
+    };
     let identified = run(&repository, identity);
     let committed = run(&repository, commit("by somebody", CommitScope::AllChanges));
 

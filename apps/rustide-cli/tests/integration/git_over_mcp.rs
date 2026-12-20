@@ -250,6 +250,49 @@ fn serve_mcp_when_an_agent_commits_should_refuse_and_name_the_permission() {
     assert_eq!(message, "from an agent");
 }
 
+/// Covers GITBASE-043, GITBASE-080, GITBASE-096 and AGENTS.md rule 62: an agent opens the identity dialog, fills it and reads it, and cannot save it without
+/// the permission Commit. The person then presses Save and Commit, and Git's configuration is written and the commit made.
+#[test]
+fn serve_mcp_when_an_agent_fills_the_identity_dialog_should_wait_for_the_person_to_confirm() {
+    // Arrange
+    let session = AgentSession::new().expect("git works");
+    let before = session.repository.git(["rev-parse", "HEAD"]).ok();
+    let message = session.call(&[("command_git_set-commit-message", json!({ "text": "from the dialog" }))]);
+
+    // Act
+    let filled = session.call(&[
+        ("state_git_identity", json!({})),
+        ("command_git_open-identity-dialog", json!({})),
+        ("command_git_set-identity-name", json!({ "name": "Grace Example" })),
+        ("command_git_set-identity-email", json!({ "email": "grace@example.invalid" })),
+        ("command_git_set-identity-scope", json!({ "scope": "repository" })),
+        ("state_git_identity", json!({})),
+        ("command_git_confirm-identity", json!({})),
+        ("state_git_identity", json!({})),
+    ]);
+    let refused = (session.repository.git(["config", "--local", "--get", "user.name"]).ok(), session.repository.git(["rev-parse", "HEAD"]).ok());
+    let confirmed = session.context.update(|app| CommandDispatcher::run(CommandId::new("git.confirm-identity"), &CommandArguments::default(), app));
+    session.wait_until(|state| state.pointer("/operations/1/result") == Some(&json!("succeeded")));
+    let after = session.call(&[("state_git_identity", json!({})), ("state_git_repository", json!({}))]);
+
+    // Assert
+    let expected = json!({ "name": "Grace Example", "email": "grace@example.invalid", "scope": "repository", "isSaveEnabled": true });
+    assert_eq!(message.first().map(|(_, is_error)| *is_error), Some(false), "{message:?}");
+    assert!(filled.iter().take(6).all(|(_, is_error)| !is_error), "{filled:?}");
+    assert!(is_refused(filled.get(6), "Commit"), "{filled:?}");
+    assert_eq!(filled.first().map(|(state, _)| state), Some(&Value::Null), "the dialog is closed at first");
+    assert_eq!(filled.get(5).map(|(state, _)| state), Some(&expected));
+    assert_eq!(filled.get(7).map(|(state, _)| state), Some(&expected), "the dialog stays open");
+    assert!(matches!(confirmed, CommandOutcome::Started { operation: 1 }), "{confirmed:?}");
+    assert_eq!(refused, (None, before.clone()), "nothing was written for the agent");
+    assert_eq!(session.repository.git(["config", "--local", "--get", "user.name"]).ok().as_deref(), Some("Grace Example"));
+    assert_eq!(session.repository.git(["log", "--format=%an <%ae>", "-1"]).ok().as_deref(), Some("Grace Example <grace@example.invalid>"));
+    assert_ne!(session.repository.git(["rev-parse", "HEAD"]).ok(), before);
+    assert_eq!(after.first().map(|(state, _)| state), Some(&Value::Null), "the dialog closed when it was saved");
+    assert_eq!(after.get(1).and_then(|(state, _)| state.pointer("/operations/1/kind")), Some(&json!("commit")));
+    assert_eq!(after.get(1).and_then(|(state, _)| state.pointer("/operations/1/result")), Some(&json!("succeeded")));
+}
+
 /// Covers GITBASE-050 and GITBASE-084 for agents: they get the same question as a person, and since staging needs no permission, neither does saving first.
 #[test]
 fn serve_mcp_when_an_agent_stages_a_file_with_unsaved_changes_should_let_it_save_them() {

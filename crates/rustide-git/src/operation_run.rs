@@ -15,7 +15,7 @@ use std::{
 use rustide_platform::path_from_bytes;
 
 use crate::{
-    CommitScope, FailureReason, GitMessage, GitOperation, GitProgram, OperationOutcome, RepositoryPath, RepositoryReading,
+    CommitScope, FailureReason, GitMessage, GitOperation, GitProgram, IdentityScope, OperationOutcome, RepositoryPath, RepositoryReading,
     commit_cancellation::CommitCancellation,
     repository_read::{GitRun, RepositoryRead, read_text},
     repository_status::read_record,
@@ -91,7 +91,7 @@ impl OperationRun {
             GitOperation::Stage { paths } => self.stage(paths).map(|()| None),
             GitOperation::Unstage { paths } => self.unstage(paths).map(|()| None),
             GitOperation::Commit { message, scope } => self.commit(message, *scope),
-            GitOperation::SetIdentity { name, email } => self.set_identity(name, email).map(|()| None),
+            GitOperation::SetIdentity { name, email, scope } => self.set_identity(name, email, *scope).map(|()| None),
         };
         commit.map_or_else(|outcome| outcome, |commit| OperationOutcome::Succeeded { commit })
     }
@@ -245,9 +245,13 @@ impl OperationRun {
         Err(OperationOutcome::Failed { reason, message: ended.message })
     }
 
-    /// Writes the name and the e-mail address into the user's own configuration.
-    fn set_identity(&self, name: &str, email: &str) -> Result<(), OperationOutcome> {
-        let set = |setting: &str, value: &str| self.change(&["config", "--global", "--replace-all", setting, value], b"");
+    /// Writes the name and the e-mail address into Git's own configuration, at `scope` (GITBASE-043).
+    fn set_identity(&self, name: &str, email: &str, scope: IdentityScope) -> Result<(), OperationOutcome> {
+        let place = match scope {
+            IdentityScope::AllRepositories => "--global",
+            IdentityScope::ThisRepository => "--local",
+        };
+        let set = |setting: &str, value: &str| self.change(&["config", place, "--replace-all", setting, value], b"");
         set("user.name", name)?;
         set("user.email", email)
     }

@@ -3,9 +3,10 @@
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandParameter, ParameterKind};
 
 use crate::{
-    ChangeSection, CommitScope, GitOperation, OngoingOperationKind, RepositorySnapshot,
+    ChangeSection, CommitScope, GitOperation, IdentityScope, OngoingOperationKind, RepositorySnapshot,
     changes_selection::{SelectedPath, SelectedRows},
     git_commands::NEEDS_COMMIT,
+    identity_form::identity_text,
     operation_kind::OperationKind,
     repository_state::RepositoryState,
 };
@@ -21,10 +22,16 @@ const PATH: &[CommandParameter] = &[CommandParameter {
     is_required: false,
 }];
 
-/// The name and the e-mail address for commits.
+/// The name and the e-mail address for commits, and where Git keeps them.
 const IDENTITY: &[CommandParameter] = &[
     CommandParameter { name: "name", description: "The name that your commits show.", kind: ParameterKind::Text, is_required: true },
     CommandParameter { name: "email", description: "The e-mail address that your commits show.", kind: ParameterKind::Text, is_required: true },
+    CommandParameter {
+        name: "scope",
+        description: "Where Git stores the name and e-mail address: all for every repository (the default), or repository for this repository only.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
 ];
 
 /// A command that starts an operation (GITCHANGES-090, GITBASE-096).
@@ -65,6 +72,14 @@ impl OperationCommand {
         match self {
             Self::CommitAll | Self::CommitStaged => command.with_shortcut("Ctrl+Enter").with_icon("commit"),
             Self::Stage | Self::StageAll | Self::Unstage | Self::UnstageAll | Self::SetIdentity => command,
+        }
+    }
+
+    /// Returns the commit command that makes a commit of `scope`.
+    pub(crate) const fn from_commit_scope(scope: CommitScope) -> Self {
+        match scope {
+            CommitScope::Staged => Self::CommitStaged,
+            CommitScope::AllChanges | CommitScope::ChangesToKnownFiles => Self::CommitAll,
         }
     }
 
@@ -138,6 +153,7 @@ impl OperationCommand {
             Self::SetIdentity => Ok(GitOperation::SetIdentity {
                 name: identity_part(arguments, "name", "The name")?,
                 email: identity_part(arguments, "email", "The e-mail address")?,
+                scope: identity_scope_argument(arguments)?,
             }),
         }
     }
@@ -195,12 +211,22 @@ fn is_in_progress(snapshot: &RepositorySnapshot, kind: OngoingOperationKind) -> 
 
 /// Returns the argument `name`, which is called `description`, without the spaces around it.
 fn identity_part(arguments: &CommandArguments, name: &str, description: &str) -> Result<String, String> {
-    let value = arguments.get(name).unwrap_or_default().trim();
-    if value.is_empty() {
-        return Err(format!("{description} is empty."));
+    identity_text(arguments.get(name).unwrap_or_default(), description)
+}
+
+/// Returns the scope that the `scope` argument of `arguments` names, which is all repositories when it is left out.
+fn identity_scope_argument(arguments: &CommandArguments) -> Result<IdentityScope, String> {
+    match arguments.get("scope") {
+        None => Ok(IdentityScope::AllRepositories),
+        Some(value) => identity_scope_from_text(value),
     }
-    if value.chars().any(char::is_control) {
-        return Err(format!("{description} has to be a single line of text."));
-    }
-    Ok(value.to_owned())
+}
+
+/// Returns the scope that `text` names.
+///
+/// # Errors
+///
+/// Returns what to type instead, in a sentence.
+pub(crate) fn identity_scope_from_text(text: &str) -> Result<IdentityScope, String> {
+    IdentityScope::parse(text).ok_or_else(|| format!("{text} is not a place where Git keeps the name and e-mail address. Use all or repository."))
 }

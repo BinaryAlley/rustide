@@ -23,13 +23,43 @@ pub enum GitOperation {
         /// What is committed.
         scope: CommitScope,
     },
-    /// Writes the name and the e-mail address of the user's commits into the user's own Git configuration, for all repositories (GITBASE-096).
+    /// Writes the name and the e-mail address of the user's commits into Git's own configuration (GITBASE-043, GITBASE-096).
     SetIdentity {
         /// The name.
         name: String,
         /// The e-mail address.
         email: String,
+        /// Where Git keeps them: for all repositories, or for this one only.
+        scope: IdentityScope,
     },
+}
+
+/// Where Git keeps the name and the e-mail address of commits (GITBASE-043).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IdentityScope {
+    /// Every repository: the user's own Git configuration, `git config --global`.
+    AllRepositories,
+    /// Only the repository that is open: its own Git configuration, `git config --local`.
+    ThisRepository,
+}
+
+impl IdentityScope {
+    /// Returns the name that comments, states and agents use: `all` or `repository`.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::AllRepositories => "all",
+            Self::ThisRepository => "repository",
+        }
+    }
+
+    /// Returns the scope that `name` names, with spaces around it aside, or `None` when it names none.
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        match name.trim() {
+            "all" => Some(Self::AllRepositories),
+            "repository" => Some(Self::ThisRepository),
+            _ => None,
+        }
+    }
 }
 
 /// What a commit holds.

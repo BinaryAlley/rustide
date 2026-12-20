@@ -16,6 +16,7 @@ mod git_program;
 mod git_service;
 mod git_shell;
 mod git_window;
+mod identity_dialog;
 mod ongoing_operations;
 mod operation_commands;
 mod questions_about_unsaved_files;

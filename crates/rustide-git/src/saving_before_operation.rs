@@ -52,6 +52,9 @@ pub(crate) struct WantedOperation {
     pub(crate) top_folder: PathBuf,
     /// Who wants it, which a question that is asked again still says.
     pub(crate) origin: CommandOrigin,
+    /// The message that a commit takes instead of the message box: the message that was attempted when Git refused the commit for want of an author
+    /// (GITBASE-043).
+    pub(crate) message: Option<String>,
 }
 
 impl WantedOperation {

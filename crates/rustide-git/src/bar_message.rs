@@ -41,9 +41,9 @@ impl BarMessage {
                 let failure = kind.failure();
                 let text = match reason {
                     FailureReason::Other => format!("{failure}. {cause}"),
-                    FailureReason::UnknownAuthor => format!(
-                        "{failure}, because Git does not know the name and e-mail address for your commits. Set user.name and user.email in Git's configuration, then commit again."
-                    ),
+                    FailureReason::UnknownAuthor => {
+                        format!("{failure}, because Git does not know the name and e-mail address for your commits.")
+                    }
                     FailureReason::Locked => {
                         format!(
                             "{failure}, because another program is using the repository. {cause} The lock file it names may be removed when no Git is running."

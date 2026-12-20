@@ -428,6 +428,8 @@ const fn dark_metrics() -> ThemeMetrics {
         dialog_text_box_text_inset: LogicalPixels::new(5.0),
         go_to_line_dialog_width: LogicalPixels::new(300.0),
         new_item_dialog_width: LogicalPixels::new(460.0),
+        identity_dialog_width: LogicalPixels::new(400.0),
+        dialog_radio_size: LogicalPixels::new(13.0),
         new_item_name_minimum_width: LogicalPixels::new(240.0),
         new_item_folder_gap: LogicalPixels::new(4.0),
         dialog_resize_edge: LogicalPixels::new(4.0),

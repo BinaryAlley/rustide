@@ -393,6 +393,21 @@ fn dark_theme_when_called_should_fit_the_question_list_and_buttons_inside_the_di
     assert!(metrics.dialog_list_text_inset < metrics.dialog_content_inset);
 }
 
+/// Covers GITBASE-043: the dialog for the name and e-mail address holds its fields, choices and buttons.
+#[test]
+fn dark_theme_when_called_should_size_the_identity_dialog_for_its_fields_choices_and_buttons() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let metrics = &theme.metrics;
+    let content_width = metrics.identity_dialog_width.get() - 2.0 * metrics.dialog_content_inset.get();
+    let buttons_width = 2.0 * metrics.dialog_button_width.get() + metrics.dialog_button_gap.get();
+    assert!(buttons_width < content_width, "GITBASE-043: Save and Commit and Cancel fit in one row");
+    assert!(metrics.dialog_radio_size < metrics.dialog_question_line_height, "GITBASE-043: a choice's round button fits its row");
+    assert!(metrics.dialog_radio_size < metrics.dialog_text_box_height);
+}
+
 #[test]
 fn dark_theme_when_called_should_set_the_dialog_text_and_default_button_apart_from_the_dialog() {
     // Act
