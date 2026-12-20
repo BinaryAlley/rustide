@@ -5,7 +5,7 @@ use std::{fs, ops::Range, path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::{
     Bounds, Context, Entity, EntityInputHandler as _, IntoElement, Modifiers, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render,
-    ScaledPixels, ScrollDelta, ScrollEvent, Styled as _, TestAppContext, TouchPhase, VisualTestContext, Window, div, point, px, size,
+    ScaledPixels, ScrollDelta, ScrollEvent, Styled as _, TestAppContext, TestDispatcher, TouchPhase, VisualTestContext, Window, div, point, px, size,
 };
 use rustide_editor::{BraceStructureProvider, DisplayRow, EditorModel, Selection};
 use rustide_text::ByteOffset;
@@ -479,6 +479,31 @@ fn save_when_edited_should_write_the_file_and_clear_the_marker() {
     assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("new old"), "EDITOR-080");
     drop(saving);
     assert_eq!(editor.read_with(window, |view, _| view.title()).as_ref(), "Shelf.cs");
+}
+
+/// Covers EDITOR-080 and FILECMD-037: a save that starts while an earlier one is still under way is the last one to reach the disk, however the threads run.
+#[test]
+fn save_when_an_earlier_save_is_under_way_should_leave_the_newest_text_in_the_file() {
+    for seed in 0..20 {
+        // Arrange
+        let mut context = TestAppContext::build(TestDispatcher::new(seed), None);
+        let (editor, _folder, path) = open(&context, "old").expect("the file can be written");
+        let window = show(&mut context, &editor);
+
+        // Act
+        let saves = ["first ", "second "].map(|typed| {
+            editor.update_in(window, |view, its_window, view_context| {
+                view.replace_text_in_range(None, typed, its_window, view_context);
+                view.save(view_context)
+            })
+        });
+        window.run_until_parked();
+
+        // Assert
+        assert_eq!(fs::read_to_string(&path).ok().as_deref(), Some("first second old"), "seed {seed}");
+        assert!(editor.read_with(window, |view, _| !view.is_dirty()), "seed {seed}");
+        drop(saves);
+    }
 }
 
 #[test]

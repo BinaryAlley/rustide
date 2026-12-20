@@ -128,9 +128,31 @@ impl TemporaryFile {
     /// Returns the error of the operating system when that is not possible. Then `target` is as it was, and the temporary file is gone.
     pub(crate) fn put_in_place(self, target: &Path) -> io::Result<()> {
         fs::rename(&self.path, target)?;
+        self.leave_folder();
+        Ok(())
+    }
+
+    /// Lets the file go, which has another name now, and deletes the folder that was made for it.
+    fn leave_folder(self) {
         let path = self.path.clone();
         drop(self.release());
         remove_folder_of(&path);
+    }
+
+    /// Does what [`Self::put_in_place`] does, where `target` is open as `replaced`, which keeps others from writing it until it is gone.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::put_in_place`] returns.
+    pub(crate) fn put_in_place_of(self, replaced: File, target: &Path) -> io::Result<()> {
+        if let Err(error) = fs::rename(&self.path, target) {
+            // Some disks do not replace a file that is open.
+            tracing::debug!(%error, path = %target.display(), "a file is let go before another one takes its place");
+            drop(replaced);
+            return self.put_in_place(target);
+        }
+        drop(replaced);
+        self.leave_folder();
         Ok(())
     }
 

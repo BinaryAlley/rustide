@@ -489,8 +489,8 @@ All of this is decision, 2026-12-19, except where marked.
 - **FINDFILES-057** (stage 3) — **Replacing in detail** (decision, 2026-12-19):
   - **Stopped** by the user, by closing the solution or by a new search: what was replaced stays, each file wholly or not
     at all, and all of it is one action that Undo takes back.
-  - **A file that changed on disk** between reading and writing it is left as it is and named as not written. So is one
-    that would be larger than 64 MB afterwards. The new text has at most 10,000 characters.
+  - **A file that changed on disk** between reading and writing it, also while the new text is on its way to the disk, is
+    left as it is and named as not written. So is one that would be larger than 64 MB afterwards. The new text has at most 10,000 characters.
   - **An open document** that is reached by more than one path is changed once, in the editor, and not on disk.
   - **Only one file was changed**: if it is open, that is an ordinary step of its own (UNDOREDO-045), otherwise a global
     action all the same, since nothing else could take it back. A file that was closed then and is open when it is taken

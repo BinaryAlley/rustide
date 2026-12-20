@@ -1,7 +1,8 @@
 //! Unit tests for saves with the temporary file in a folder that does not give files what the folder of the saved file gives them.
 
 use std::{
-    fs, io,
+    fs::{self, File},
+    io,
     os::windows::fs::MetadataExt as _,
     path::{Path, PathBuf},
     process::Command,
@@ -10,6 +11,7 @@ use std::{
 use tempfile::TempDir;
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_COMPRESSED;
 
+use super::open_without_writers;
 use crate::{SavesFolder, write_whole_file_through};
 
 /// Returns a folder with the folder `inner` for files and the folder for temporary files, which is returned too, with the path of `inner`.
@@ -75,4 +77,43 @@ fn write_whole_file_through_when_the_folder_is_compressed_should_make_the_file_a
         assert_eq!(fs::read_to_string(inner.join("notes.txt")).ok().as_deref(), Some(text));
         assert_eq!(entry_count(saves.path()), Some(0), "{text}");
     }
+}
+
+/// Covers FILECMD-042 and FINDFILES-057: while the file is open like that nobody can write it, everybody can read it, and another file can take its place.
+#[test]
+fn open_without_writers_when_it_lives_should_refuse_writers_and_let_another_file_take_the_place() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (target, new) = (folder.path().join("notes.txt"), folder.path().join("new.txt"));
+    fs::write(&target, "old").expect("the file can be written");
+    fs::write(&new, "new").expect("the file can be written");
+
+    // Act
+    let held = open_without_writers(&target);
+    let written = fs::write(&target, "somebody else's");
+    let read = fs::read_to_string(&target);
+    let renamed = fs::rename(&new, &target);
+    let after = fs::read_to_string(&target);
+    drop(held);
+
+    // Assert
+    assert!(written.is_err() && renamed.is_ok(), "{written:?}, {renamed:?}");
+    assert_eq!((read.ok().as_deref(), after.ok().as_deref()), (Some("old"), Some("new")));
+}
+
+/// Covers FINDFILES-057: a file that another program has open for writing can be opened all the same.
+#[test]
+fn open_without_writers_when_somebody_writes_already_should_open_the_file() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let target = folder.path().join("notes.txt");
+    fs::write(&target, "old").expect("the file can be written");
+    let writer = File::options().append(true).open(&target).expect("the file can be opened");
+
+    // Act
+    let opened = open_without_writers(&target);
+
+    // Assert
+    assert!(opened.is_ok(), "{opened:?}");
+    drop(writer);
 }

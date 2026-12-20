@@ -14,7 +14,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{ERROR_SHARING_VIOLATION, GENERIC_READ, GENERIC_WRITE},
     Storage::FileSystem::{
-        DELETE, FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_ENCRYPTED, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, READ_CONTROL, WRITE_DAC,
+        DELETE, FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_ENCRYPTED, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_DELETE, FILE_SHARE_READ, READ_CONTROL, WRITE_DAC,
     },
 };
 
@@ -28,6 +28,19 @@ use crate::whole_file::access_rights::AccessRights;
 /// Returns the error of the operating system when this user does not have these rights or another program does not let the file go.
 pub(crate) fn open_for_replacing(target: &Path) -> io::Result<File> {
     File::options().access_mode(GENERIC_WRITE | DELETE | READ_CONTROL).open(target)
+}
+
+/// Opens the file at `target` for reading so that nobody can open it for writing while the result lives, but everybody can read it, and another file can take
+/// its place. When somebody has it open for writing already, it is opened without that.
+///
+/// # Errors
+///
+/// Returns the error of the operating system when the file cannot be opened.
+pub(crate) fn open_without_writers(target: &Path) -> io::Result<File> {
+    match File::options().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE).open(target) {
+        Err(error) if error.raw_os_error().map(i32::cast_unsigned) == Some(ERROR_SHARING_VIOLATION) => File::open(target),
+        opened => opened,
+    }
 }
 
 /// Writes `content` into the empty file at `temporary`, gives it the access rights, the attributes, the streams and the time of creation of the file at

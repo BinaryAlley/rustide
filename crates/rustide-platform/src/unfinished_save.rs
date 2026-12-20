@@ -10,7 +10,7 @@ use std::{
 #[cfg(unix)]
 use crate::whole_file::system::sync_folder_of;
 use crate::{
-    FileVersion, SaveRecovery, SavesFolder, TwoVersions, is_same_path,
+    FileVersion, SaveRecovery, SavesFolder, TwoVersions, is_same_path, replace_whole_file,
     save_note::{NotedName, SaveNote, read_place},
     saves_folder::place_below,
     temporary_file::{COMPLETE_FOLDER, PROGRESS_FOLDER, remove_temporary_file},
@@ -116,7 +116,7 @@ impl UnfinishedSave {
     /// system reported. Then everything is as it was.
     pub fn finish(&self) -> io::Result<SaveRecovery> {
         match self.try_to_finish() {
-            // The file has come back just now, so it has to be compared first.
+            // The file has come back or was changed just now, so it has to be compared first.
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => self.try_to_finish(),
             tried => tried,
         }
@@ -148,7 +148,8 @@ impl UnfinishedSave {
         open_if_unused(&self.temporary_path).or_else(|error| if error.kind() == io::ErrorKind::NotFound { Ok(None) } else { Err(error) })
     }
 
-    /// Does what [`Self::finish`] does. The error is of the kind [`io::ErrorKind::AlreadyExists`] when the file was missing and has come back meanwhile.
+    /// Does what [`Self::finish`] does. The error is of the kind [`io::ErrorKind::AlreadyExists`] when the file was missing and has come
+    /// back meanwhile, or was changed.
     fn try_to_finish(&self) -> io::Result<SaveRecovery> {
         let held = match open_if_unused(&self.temporary_path) {
             Ok(Some(file)) => file,
@@ -162,7 +163,11 @@ impl UnfinishedSave {
             return Ok(SaveRecovery::Incomplete);
         }
         match File::open(&target).and_then(|file| FileVersion::read(&file)) {
-            Ok(current) if self.note.is_made_for(current.content()) => write_whole_file(&target, new.content())?,
+            Ok(current) if self.note.is_made_for(current.content()) => {
+                if !replace_whole_file(None, &target, (current.content(), new.content()))? {
+                    return Err(io::Error::new(io::ErrorKind::AlreadyExists, "the file was changed again and again while its save was being finished"));
+                }
+            }
             Ok(current) if current.content() == new.content() => {}
             Ok(current) => return Ok(SaveRecovery::Changed(TwoVersions::new(self.clone(), current, new))),
             Err(error) if error.kind() == io::ErrorKind::NotFound => self.create(&target, new.content())?,

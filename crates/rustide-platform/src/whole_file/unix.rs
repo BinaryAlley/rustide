@@ -29,6 +29,15 @@ pub(crate) fn open_for_replacing(target: &Path) -> io::Result<File> {
     File::options().write(true).open(target)
 }
 
+/// Opens the file at `target` for reading. Linux and macOS have no way to keep others from writing it meanwhile.
+///
+/// # Errors
+///
+/// Returns the error of the operating system when the file cannot be opened.
+pub(crate) fn open_without_writers(target: &Path) -> io::Result<File> {
+    File::open(target)
+}
+
 /// Writes `content` into the empty file at `temporary`, gives it the permission bits of `earlier` and, as far as this user may, its owner and group, and waits
 /// until it is on the disk.
 ///

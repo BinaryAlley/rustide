@@ -83,6 +83,6 @@ pub use temporary_file::is_temporary_file;
 pub use title_bar_height::title_bar_height;
 pub use two_versions::TwoVersions;
 pub use unfinished_save::UnfinishedSave;
-pub use whole_file::{write_whole_file, write_whole_file_through};
+pub use whole_file::{replace_whole_file, write_whole_file, write_whole_file_through};
 pub use window_move::{PointerState, WindowMove};
 pub use window_move_watch::WindowMoveWatch;

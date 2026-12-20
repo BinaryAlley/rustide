@@ -36,10 +36,10 @@ fn ctrl_f_when_no_document_is_open_should_open_the_window_of_find_in_files() {
                 shell.open("Shop.txt", SHOP).expect("the file opens");
                 shell.focus(Place::Document);
             }
-            let page_of_window = |shell: &EditShell| {
+            let page_of_window = |asked: &EditShell| {
                 let window = ToolWindowId::new("find-in-files");
-                let is_open = shell.context.read(|app| shell.workbench.docking.read(app).layout().is_open(window));
-                is_open.then(|| shell.state("find-in-files.window")["page"].clone())
+                let is_open = asked.context.read(|app| asked.workbench.docking.read(app).layout().is_open(window));
+                is_open.then(|| asked.state("find-in-files.window")["page"].clone())
             };
             let before = page_of_window(&shell);
 

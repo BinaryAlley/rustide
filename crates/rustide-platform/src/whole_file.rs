@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{PathDestination, SavesFolder, saves_folder::place_below, temporary_file::TemporaryFile};
+use crate::{FileVersion, PathDestination, SavesFolder, saves_folder::place_below, temporary_file::TemporaryFile};
 
 #[cfg(windows)]
 mod access_rights;
@@ -39,7 +39,7 @@ pub(crate) use crate::whole_file::windows as system;
 /// Returns why the file could not be written: it is protected against writing, it is something else than a file, its links lead to each other, the disk does
 /// not give back what was written, or what the operating system reported. Then everything is as it was.
 pub fn write_whole_file(path: &Path, content: &[u8]) -> io::Result<()> {
-    RunningSave::start(path, content, None)?.finish(content)
+    save(None, path, (content, None)).map(drop)
 }
 
 /// Does what [`write_whole_file`] does, with the temporary file in `saves` when the file is in its root or below it. Elsewhere, in Git's own data and in the
@@ -51,13 +51,36 @@ pub fn write_whole_file(path: &Path, content: &[u8]) -> io::Result<()> {
 ///
 /// Returns what [`write_whole_file`] returns.
 pub fn write_whole_file_through(saves: &SavesFolder, path: &Path, content: &[u8]) -> io::Result<()> {
-    let save = RunningSave::start(path, content, Some(saves))?;
-    let is_in_folder = save.temporary.path().starts_with(saves.path());
-    match save.finish(content) {
+    save(Some(saves), path, (content, None)).map(drop)
+}
+
+/// Does what [`write_whole_file_through`] does, or [`write_whole_file`] without `saves`, but only when the file still holds `expected` once the new content is
+/// on the disk. Returns whether it did. When it did not, because the file is gone or another program has written it meanwhile, everything is as it was.
+///
+/// On Windows nobody can write the file between that look and the moment the new one takes its place, unless somebody has it open for writing already or the
+/// disk cannot do this. Elsewhere a moment is left, which is too short to notice.
+///
+/// # Errors
+///
+/// Returns what [`write_whole_file`] returns.
+pub fn replace_whole_file(saves: Option<&SavesFolder>, path: &Path, (expected, content): (&[u8], &[u8])) -> io::Result<bool> {
+    save(saves, path, (content, Some(expected)))
+}
+
+/// Gives the file at `path` the content `content`, with the temporary file in `saves` if possible, and if `expected` is given only when the file still holds
+/// that. Returns whether it did.
+///
+/// # Errors
+///
+/// Returns why the file could not be written. Then everything is as it was.
+fn save(saves: Option<&SavesFolder>, path: &Path, (content, expected): (&[u8], Option<&[u8]>)) -> io::Result<bool> {
+    let running = RunningSave::start(path, content, saves)?;
+    let is_in_folder = saves.is_some_and(|folder| running.temporary.path().starts_with(folder.path()));
+    match running.finish(content, expected) {
         // A save that fails has changed nothing and left nothing, so it can begin anew.
         Err(error) if is_in_folder => {
             tracing::debug!(%error, path = %path.display(), "a file is saved again with the temporary file beside it");
-            write_whole_file(path, content)
+            save(None, path, (content, expected))
         }
         finished => finished,
     }
@@ -134,19 +157,40 @@ impl RunningSave {
         self.temporary.release()
     }
 
-    /// Takes all steps that are left.
+    /// Takes all steps that are left, the last one only when the file holds `expected`, if that is given. Returns whether the new file is in place.
     ///
     /// # Errors
     ///
     /// Returns why one of them was not possible.
-    fn finish(mut self, content: &[u8]) -> io::Result<()> {
+    fn finish(mut self, content: &[u8], expected: Option<&[u8]>) -> io::Result<bool> {
         self.write(content)?;
         self.mark_complete(content)?;
-        self.temporary.put_in_place(&self.target)?;
+        if let Some(wanted) = expected {
+            let Some(unchanged) = open_if_it_holds(&self.target, wanted)? else { return Ok(false) };
+            self.temporary.put_in_place_of(unchanged, &self.target)?;
+        } else {
+            self.temporary.put_in_place(&self.target)?;
+        }
         #[cfg(unix)]
         system::sync_folder_of(&self.target);
-        Ok(())
+        Ok(true)
     }
+}
+
+/// Returns the file at `target`, open so that nobody writes it as far as the operating system can do that, or `None` when it does not hold `expected` or is
+/// gone.
+///
+/// # Errors
+///
+/// Returns the error of the operating system when the file cannot be read.
+fn open_if_it_holds(target: &Path, expected: &[u8]) -> io::Result<Option<File>> {
+    let file = match system::open_without_writers(target) {
+        Ok(opened) => opened,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let is_expected = FileVersion::read(&file)?.content() == expected;
+    Ok(is_expected.then_some(file))
 }
 
 /// Creates the temporary file for `target`, which holds `old` or is a new one, in `saves`, or returns `None` when it has to be elsewhere.

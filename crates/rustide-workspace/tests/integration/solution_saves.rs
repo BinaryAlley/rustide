@@ -4,6 +4,8 @@ use std::{
     collections::BTreeSet,
     fs, io,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
 };
 
 use rustide_platform::is_same_path;
@@ -242,4 +244,43 @@ fn change_when_called_should_keep_the_encoding_and_refuse_another_text() {
     let file = TextFile::read(&path).expect("the file can be read");
     assert_eq!((file.text.as_str(), file.encoding), ("new \u{f6}", TextEncoding::Utf16LittleEndian));
     assert_eq!(names_in(&root.join(".rt").join("saves")), BTreeSet::new());
+}
+
+/// Covers FINDFILES-057 and UNDOREDO-052: a file that another program writes between reading and writing it is left as it is. The file is large, so that there
+/// is time for that while the new text is on its way to the disk.
+#[test]
+fn change_when_another_program_writes_while_the_new_text_is_on_its_way_should_never_lose_its_text() {
+    // Arrange
+    let (_folder, root) = shop().expect("the files can be written");
+    let saves = SolutionSaves::new(&root.join("Shop.slnx"));
+    let path = root.join("App").join("Shelf.cs");
+    let before = format!("old{}", " text".repeat(8_000_000));
+    fs::write(&path, &before).expect("the file can be written");
+    let expected = KnownText::of(&before);
+    let edits = [TextEdit::new(ByteOffset::new(0)..ByteOffset::new(3), "new")];
+    let temporary_files = root.join(".rt").join("saves");
+    let has_ended = AtomicBool::new(false);
+
+    // Act
+    let (changed, is_written) = thread::scope(|scope| {
+        let other_program = scope.spawn(|| {
+            while names_in(&temporary_files).is_empty() && !has_ended.load(Ordering::Acquire) {
+                thread::yield_now();
+            }
+            // It may be refused while Rustide writes the file. Then it knows that its text is not there.
+            !has_ended.load(Ordering::Acquire) && fs::write(&path, "written by another program").is_ok()
+        });
+        let changed = saves.change(&path, &[FileChange { expected: &expected, edits: &edits }]);
+        has_ended.store(true, Ordering::Release);
+        (changed, other_program.join().expect("the other program ends"))
+    });
+
+    // Assert
+    let text = fs::read_to_string(&path).expect("the file can be read");
+    let start: String = text.chars().take(30).collect();
+    if is_written {
+        assert_eq!(start, "written by another program", "the text of the other program is lost, and the change says {changed:?}");
+    } else {
+        assert_eq!((changed, start.starts_with("new text")), (Ok(()), true), "{start}");
+    }
 }

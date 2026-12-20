@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use async_channel::Receiver;
 use gpui::{
     App, AppContext as _, AsyncApp, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Pixels, Point, SharedString, Subscription, Task,
     WeakEntity, px,
@@ -119,6 +120,8 @@ pub struct EditorView {
     _knowledge_subscription: Subscription,
     /// Loads the file.
     load_task: Option<Task<()>>,
+    /// Closes when the save that was started last has ended. The next one waits for that.
+    last_save: Option<Receiver<()>>,
     /// Where the path was found to lead when the file was read, which decides whether agents may change the document; `None` until then.
     destination: Option<PathDestination>,
     /// Whether the file was not read because it is closed to the agent that opened it.
@@ -299,6 +302,7 @@ impl EditorView {
                 visibility: DocumentVisibility::Hidden,
                 _knowledge_subscription: Self::follow_knowledge(context),
                 load_task: None,
+                last_save: None,
                 destination: None,
                 is_refused: false,
                 zoom_menu: None,
@@ -1021,7 +1025,8 @@ impl EditorView {
         Some(model.outlining().display_map().line_of_row(row))
     }
 
-    /// Starts saving the text to its file on a background thread, keeping the file's encoding and line endings.
+    /// Starts saving the text to its file on a background thread, keeping the file's encoding and line endings. It waits for the save before it, so that the
+    /// newest text is the last one to reach the file (FILECMD-037).
     fn start_save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
         let (text, encoding, point) = match &self.state {
             DocumentState::Ready { model, encoding } => (model.snapshot().to_text(), *encoding, model.save_point()),
@@ -1030,11 +1035,20 @@ impl EditorView {
         };
         let path = self.path.clone();
         let (access, saves) = (FileAccess::now(context), OpenSolutionSaves::now(context));
+        // The channel closes when both parts of this save have ended or were dropped.
+        let (writing, ended) = async_channel::bounded::<()>(1);
+        let marking = writing.clone();
+        let earlier_save = self.last_save.replace(ended);
         let write = context.background_spawn(async move {
-            access.check_on_disk(&path)?;
-            saves.write(&path, &text, encoding).map_err(|error| error.to_string())
+            if let Some(earlier_ended) = earlier_save {
+                let _closed = earlier_ended.recv().await;
+            }
+            let written = access.check_on_disk(&path).and_then(|()| saves.write(&path, &text, encoding).map_err(|error| error.to_string()));
+            drop(writing);
+            written
         });
         context.spawn(async move |view, task_context| {
+            let _marking = marking;
             write.await?;
             view.update(task_context, |this, update_context| {
                 if let Ok(saved) = this.model_mut() {

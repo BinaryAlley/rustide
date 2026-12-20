@@ -8,6 +8,8 @@ use std::{
     io::{self, BufRead as _, BufReader, Read as _, Write as _},
     path::{Path, PathBuf},
     process::{Child, ChildStdout, Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
     time::{Duration, SystemTime},
 };
 
@@ -1289,4 +1291,39 @@ fn rights_of(path: &Path) -> io::Result<String> {
 
     let metadata = fs::metadata(path)?;
     Ok(format!("{:o} {} {}", metadata.mode(), metadata.uid(), metadata.gid()))
+}
+
+/// Covers FILECMD-042: a file that somebody else changes while its save is being finished is not written over. The new text is large, so that there is time for
+/// that while it is on its way to the disk.
+#[test]
+fn finish_when_the_file_is_changed_meanwhile_should_never_lose_the_change() {
+    // Arrange
+    let (folder, path) = folder_with_notes(b"old").expect("the file can be written");
+    let new = b"new text ".repeat(4_000_000);
+    let save = Place::SavesFolder.cut_off(folder.path(), &path, &new, SaveStep::MarkedComplete).expect("the save is found");
+    let has_ended = AtomicBool::new(false);
+    let is_being_written = || fs::read_dir(folder.path()).into_iter().flatten().flatten().any(|entry| is_temporary_file(&entry.path()));
+
+    // Act
+    let (recovery, is_written) = thread::scope(|scope| {
+        let other_program = scope.spawn(|| {
+            while !is_being_written() && !has_ended.load(Ordering::Acquire) {
+                thread::yield_now();
+            }
+            // It may be refused while Rustide writes the file. Then it knows that its text is not there.
+            !has_ended.load(Ordering::Acquire) && fs::write(&path, "somebody else's text").is_ok()
+        });
+        let recovery = finish(&save);
+        has_ended.store(true, Ordering::Release);
+        (recovery, other_program.join().expect("the other program ends"))
+    });
+
+    // Assert
+    let text = fs::read(&path).expect("the file can be read");
+    if is_written {
+        let is_finished = recovery == Ok(SaveRecovery::Finished);
+        assert!(text == b"somebody else's text", "the text of somebody else is lost; the save counts as finished: {is_finished}");
+    } else {
+        assert!(recovery == Ok(SaveRecovery::Finished) && text == new, "nobody changed the file, so the save has to be finished");
+    }
 }

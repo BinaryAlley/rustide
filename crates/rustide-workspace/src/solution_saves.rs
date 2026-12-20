@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use rustide_platform::{SavesFolder, hide_folder, write_whole_file, write_whole_file_through};
+use rustide_platform::{SavesFolder, hide_folder, replace_whole_file, write_whole_file, write_whole_file_through};
 use rustide_text::TextEncoding;
 
 use crate::{FileChange, TextFile, TextFileError};
@@ -52,21 +52,15 @@ impl SolutionSaves {
     /// Returns [`TextFileError::Unwritable`] when the file cannot be written. Then it is as it was.
     pub fn write(&self, path: &Path, text: &str, encoding: TextEncoding) -> Result<(), TextFileError> {
         let content = encoding.encode(text);
-        let written = match self.folder.as_ref().filter(|folder| folder.serves(path)) {
-            Some(folder) => {
-                if let Err(error) = prepare(folder) {
-                    // The save goes beside the file then.
-                    tracing::debug!(%error, folder = %folder.path().display(), "the folder for saves cannot be used");
-                }
-                write_whole_file_through(folder, path, &content)
-            }
+        let written = match self.folder_for(path) {
+            Some(folder) => write_whole_file_through(folder, path, &content),
             None => write_whole_file(path, &content),
         };
-        written.map_err(|error| TextFileError::Unwritable { path: path.to_path_buf(), reason: error.to_string() })
+        written.map_err(|error| unwritable(path, &error))
     }
 
     /// Makes `changes`, one after another, to the file at `path`, which is written once, as [`Self::write`] does it. A file that does not hold the text that
-    /// each change expects is left alone, so that nothing is lost that another program has written.
+    /// each change expects is left alone, so that nothing is lost that another program has written, also while the new text is on its way to the disk.
     ///
     /// # Errors
     ///
@@ -75,8 +69,24 @@ impl SolutionSaves {
         if changes.is_empty() {
             return TextFile::read(path).map(drop);
         }
-        let file = TextFile::read(path)?.with_changes(path, changes)?;
-        self.write(path, &file.text, file.encoding)
+        let (file, bytes) = TextFile::read_with_bytes(path)?;
+        let edited = file.with_changes(path, changes)?;
+        let content = edited.encoding.encode(&edited.text);
+        match replace_whole_file(self.folder_for(path), path, (&bytes, &content)) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(TextFileError::Changed { path: path.to_path_buf() }),
+            Err(error) => Err(unwritable(path, &error)),
+        }
+    }
+
+    /// Returns the folder for the temporary file of a save of the file at `path`, ready for that as far as possible, or `None` when it goes beside the file.
+    fn folder_for(&self, path: &Path) -> Option<&SavesFolder> {
+        let folder = self.folder.as_ref().filter(|folder| folder.serves(path))?;
+        if let Err(error) = prepare(folder) {
+            // The save goes beside the file then.
+            tracing::debug!(%error, folder = %folder.path().display(), "the folder for saves cannot be used");
+        }
+        Some(folder)
     }
 
     /// Names the folder for the solutions whose files are in `solution_folder`.
@@ -84,6 +94,11 @@ impl SolutionSaves {
         let path = solution_folder.join(HIDDEN_FOLDER_NAME).join(SAVES_FOLDER_NAME);
         Self { folder: Some(SavesFolder::new(solution_folder, &path)) }
     }
+}
+
+/// Returns the error for the file at `path`, which could not be written because of `error`.
+fn unwritable(path: &Path, error: &io::Error) -> TextFileError {
+    TextFileError::Unwritable { path: path.to_path_buf(), reason: error.to_string() }
 }
 
 /// Makes `folder` and the hidden folder around it, as far as they are missing. A solution's folder that is gone is not made again (SOLSTATE-008), and nothing

@@ -1,6 +1,7 @@
 //! The [`SaveFinisher`] type.
 
 use std::{
+    cmp::Reverse,
     fs, io, mem,
     path::{Path, PathBuf},
     thread,
@@ -35,8 +36,8 @@ impl<'load> SaveFinisher<'load> {
     /// just saving the solution file, this waits for that.
     pub(crate) fn finish_before_reading(&mut self, solution_path: &Path) {
         if let Some(folder) = SolutionSaves::new(solution_path).folder() {
-            self.finish(UnfinishedSave::in_saves_folder(folder), folder.path());
-            self.finish_in(folder.root());
+            // Both can have one of the solution file, and the newest goes first.
+            self.finish([(UnfinishedSave::in_saves_folder(folder), folder.path()), (UnfinishedSave::in_folder(folder.root()), folder.root())]);
         }
         self.wait_for(solution_path);
     }
@@ -45,7 +46,7 @@ impl<'load> SaveFinisher<'load> {
     /// just saving one, this waits for that.
     pub(crate) fn finish_missing(&mut self, project_paths: &[PathBuf]) {
         for path in project_paths.iter().filter(|path| !path.exists()) {
-            self.finish(UnfinishedSave::of_file(path), path);
+            self.finish([(UnfinishedSave::of_file(path), path.as_path())]);
             self.wait_for(path);
         }
     }
@@ -76,22 +77,24 @@ impl<'load> SaveFinisher<'load> {
 
     /// Finishes the saves beside their files directly in `folder`.
     fn finish_in(&mut self, folder: &Path) {
-        self.finish(UnfinishedSave::in_folder(folder), folder);
+        self.finish([(UnfinishedSave::in_folder(folder), folder)]);
     }
 
-    /// Finishes the saves `found` for `place`, except those that were found before.
-    fn finish(&mut self, found: io::Result<Vec<UnfinishedSave>>, place: &Path) {
-        match found {
-            Ok(saves) => {
-                let is_known = |path: &Path| {
-                    self.running.iter().map(UnfinishedSave::temporary_path).chain(self.reported.iter().map(PathBuf::as_path)).any(|known| known == path)
-                };
-                let new_saves = saves.into_iter().filter(|save| !is_known(save.temporary_path())).collect();
-                self.try_each(new_saves);
+    /// Finishes the saves `found`, each with the place where they were looked for, except those that were found before: the newest of all first.
+    fn finish<'place>(&mut self, found: impl IntoIterator<Item = (io::Result<Vec<UnfinishedSave>>, &'place Path)>) {
+        let mut new_saves = Vec::new();
+        for (saves, place) in found {
+            match saves {
+                Ok(some) => new_saves.extend(some),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => tracing::warn!(%error, place = %place.display(), "nobody can tell whether a save was cut off here"),
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => tracing::warn!(%error, place = %place.display(), "nobody can tell whether a save was cut off here"),
         }
+        let is_known =
+            |path: &Path| self.running.iter().map(UnfinishedSave::temporary_path).chain(self.reported.iter().map(PathBuf::as_path)).any(|known| known == path);
+        new_saves.retain(|save| !is_known(save.temporary_path()));
+        new_saves.sort_by_key(|save| Reverse(save.modified()));
+        self.try_each(new_saves);
     }
 
     /// Finishes each of `saves` that is not running any more, and reports it.

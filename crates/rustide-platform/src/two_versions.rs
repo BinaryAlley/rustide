@@ -11,8 +11,8 @@ use crate::whole_file::system::sync_folder_of;
 use crate::{
     ChoiceOutcome, FileVersion, SaveRecovery, SavedVersion, UnfinishedSave,
     marked_name::marked_name,
+    replace_whole_file,
     temporary_file::{is_short_enough, kept_temporary_path, remove_temporary_file},
-    write_whole_file,
 };
 
 /// How many names are tried for the version that was not chosen. As many files with such names mean that something else is wrong.
@@ -76,9 +76,16 @@ impl TwoVersions {
         let other = match version {
             SavedVersion::New => {
                 let other = name_beside(&target, &target, &self.current)?;
-                if let Err(error) = write_whole_file(&target, self.new.content()) {
-                    remove_name(&other);
-                    return Err(error);
+                match replace_whole_file(None, &target, (self.current.content(), self.new.content())) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        remove_name(&other);
+                        return Ok(ChoiceOutcome::Outdated);
+                    }
+                    Err(error) => {
+                        remove_name(&other);
+                        return Err(error);
+                    }
                 }
                 if let Err(error) = remove_temporary_file(temporary_path, held) {
                     // The file holds that text now, so the save only has to be finished, which the next search for such saves does.

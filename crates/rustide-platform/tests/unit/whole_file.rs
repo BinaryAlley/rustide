@@ -1,4 +1,4 @@
-//! Unit tests for [`write_whole_file`]. What a file keeps, and links to files, are tested through `TextFile` in `rustide-workspace`.
+//! Unit tests for [`write_whole_file`] and [`replace_whole_file`]. What a file keeps, and links to files, are tested through `TextFile` in `rustide-workspace`.
 
 use std::{
     fs, io,
@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use crate::write_whole_file;
+use crate::{SavesFolder, replace_whole_file, write_whole_file};
 
 /// How long a test waits for the threads it started before it fails. They never make a test wait this long.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -104,4 +104,35 @@ fn write_whole_file_when_others_read_meanwhile_should_never_show_them_a_part_or_
     drop(stop);
     assert_eq!(seen.recv_timeout(PATIENCE), Ok(Vec::new()));
     assert_eq!(written.map_err(|error| error.to_string()), Ok(vec![true; 200]));
+}
+
+/// Covers FINDFILES-057 and FILECMD-042: the new content takes the place of the expected one only. Otherwise the file stays as it is, or missing, and no
+/// temporary file is left.
+#[test]
+fn replace_whole_file_when_called_should_write_only_over_the_expected_content() {
+    for (current, expected_result, expected_text) in
+        [(Some("old"), true, Some("new")), (Some("somebody else's"), false, Some("somebody else's")), (Some(""), false, Some("")), (None, false, None)]
+    {
+        for has_saves_folder in [false, true] {
+            // Arrange
+            let folder = tempfile::tempdir().expect("a temporary folder can be created");
+            let saves_path = folder.path().join(".rt").join("saves");
+            fs::create_dir_all(&saves_path).expect("the folder can be created");
+            let saves = SavesFolder::new(folder.path(), &saves_path);
+            let path = folder.path().join("notes.txt");
+            if let Some(text) = current {
+                fs::write(&path, text).expect("the file can be written");
+            }
+            let names = || [folder.path(), &saves_path].map(|place| fs::read_dir(place).map_or(0, Iterator::count));
+            let before = names();
+
+            // Act
+            let result = replace_whole_file(has_saves_folder.then_some(&saves), &path, (b"old", b"new"));
+
+            // Assert
+            assert_eq!(result.ok(), Some(expected_result), "{current:?}, {has_saves_folder}");
+            assert_eq!(fs::read_to_string(&path).ok().as_deref(), expected_text, "{current:?}, {has_saves_folder}");
+            assert_eq!(names(), before, "{current:?}, {has_saves_folder}");
+        }
+    }
 }

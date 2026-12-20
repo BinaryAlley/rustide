@@ -1,14 +1,16 @@
 //! Unit tests for [`SaveFinisher`].
 
 use std::{
-    fs, iter,
+    fs::{self, File},
+    iter,
     path::{Path, PathBuf},
+    time::{Duration, SystemTime},
 };
 
 use async_channel::Receiver;
 use rustide_platform::{
-    SaveRecovery,
-    fixtures::{SaveStep, start_whole_file},
+    SaveRecovery, SavesFolder,
+    fixtures::{SaveStep, start_whole_file, start_whole_file_through},
 };
 
 use crate::{SolutionLoadEvent, save_finisher::SaveFinisher};
@@ -81,4 +83,28 @@ fn finish_the_rest_when_nobody_listens_should_leave_everything() {
 
     // Assert
     assert!(!path.exists());
+}
+
+/// Covers FILECMD-042: of several saves of one file the newest is finished first, also when their temporary files are in different places.
+#[test]
+fn finish_before_reading_when_the_newest_save_is_beside_the_file_should_finish_that_one_first() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let solution = folder.path().join("Shop.slnx");
+    fs::write(&solution, "old").expect("the file can be written");
+    let saves = SavesFolder::new(folder.path(), &folder.path().join(".rt").join("saves"));
+    let older = start_whole_file_through(&saves, &solution, b"older", SaveStep::MarkedComplete).expect("the save starts");
+    let an_hour_ago = SystemTime::now() - Duration::from_hours(1);
+    let older_file = File::options().write(true).open(older.temporary_path()).expect("the file can be opened");
+    older_file.set_modified(an_hour_ago).expect("the time can be set");
+    drop((older_file, older));
+    cut_off(&solution, SaveStep::MarkedComplete);
+    let (sender, events) = async_channel::unbounded();
+
+    // Act
+    SaveFinisher::new(&sender).finish_before_reading(&solution);
+
+    // Assert
+    assert_eq!(fs::read_to_string(&solution).ok().as_deref(), Some("new"));
+    assert_eq!(told(&events).len(), 2);
 }

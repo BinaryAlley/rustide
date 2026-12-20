@@ -37,10 +37,19 @@ impl TextFile {
     /// Returns [`TextFileError::Unreadable`] when the file cannot be read, and [`TextFileError::NotText`] when its
     /// bytes are not text.
     pub fn read(path: &Path) -> Result<Self, TextFileError> {
+        Self::read_with_bytes(path).map(|(file, _)| file)
+    }
+
+    /// Reads the file at `path` as [`Self::read`] does, and returns its bytes too.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::read`] returns.
+    pub(crate) fn read_with_bytes(path: &Path) -> Result<(Self, Vec<u8>), TextFileError> {
         let bytes = fs::read(path).map_err(|error| TextFileError::Unreadable { path: path.to_path_buf(), reason: error.to_string() })?;
         let decoded = TextEncoding::decode(&bytes).map_err(|source| TextFileError::NotText { path: path.to_path_buf(), source })?;
         let line_ending = LineEnding::detect(&decoded.text);
-        Ok(Self { text: decoded.text, encoding: decoded.encoding, line_ending })
+        Ok((Self { text: decoded.text, encoding: decoded.encoding, line_ending }, bytes))
     }
 
     /// Writes `text` to the file at `path` in `encoding`, or creates it, as [`SolutionSaves::write`] does it without a solution.

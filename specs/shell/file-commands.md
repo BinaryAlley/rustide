@@ -157,7 +157,8 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
 - **FILECMD-036** — A document that was never saved asks for a file name first (public documentation). If the user
   cancels that, the document stays open and changed, and the command goes on with the remaining files (inferred).
 - **FILECMD-037** — Saving runs in the background, so typing never waits for the disk (AGENTS.md rule 24; not an
-  observation). The buttons' states follow edits, saves, focus and selection as they change (inferred).
+  observation). The buttons' states follow edits, saves, focus and selection as they change (inferred). Saves of one
+  document go one after another, so that the newest text is the one in the file at the end (decision, 2026-12-20).
 - **FILECMD-038** — **Saving changes the text of a file and nothing else** (decision, 2026-12-19). It holds for every file
   that Rustide writes over: documents, replacing in files, solution and settings files.
   - The file is either the old one or the new one as a whole, and nobody ever sees a part of one. A save that fails leaves
@@ -179,6 +180,8 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
     temporary file is read again and compared with the text; only when it is complete, its **name gets a mark that says so**;
     then it is renamed to the file, and the mark is gone with the temporary name. So no mark is ever inside a file. When
     the comparison fails, the save fails and the old file stays as it was.
+  - A file that another program changes while its save is being finished is not written over: the user decides, as in
+    FILECMD-043 (decision, 2026-12-20).
   - After a crash the text is read again before it is used, and compared with the length and the checksum in the name. The
     system may answer the first reading from its memory, and this one comes from the disk (decision). A text that fits them
     is complete, also when the power failed just before the mark was set.
