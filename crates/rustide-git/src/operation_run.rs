@@ -131,19 +131,26 @@ impl OperationRun {
     }
 
     /// Adds `entries` to `.gitignore` and, when `untrack` is a file, stops Git from tracking it without deleting it (GITCHANGES-065, GITCHANGES-083).
+    ///
+    /// `.gitignore` is written first and put back as it was when Git refuses to change the index, so a failed ignore changes nothing.
     fn ignore(&self, entries: &[String], untrack: Option<&RepositoryPath>) -> Result<(), OperationOutcome> {
         let ignore_file = self.top_folder.join(".gitignore");
         let existing = match fs::read(&ignore_file) {
-            Ok(content) => content,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Ok(content) => Some(content),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(failed(&format!(".gitignore could not be read: {error}"))),
         };
-        let content = with_entries(&existing, entries);
-        if let Some(path) = untrack {
-            self.change(&["update-index", "--force-remove", "-z", "--stdin"], &zero_separated(slice::from_ref(path)))?;
-        }
-        if content != existing {
+        let content = with_entries(existing.as_deref().unwrap_or_default(), entries);
+        let is_written = existing.as_deref() != Some(content.as_slice());
+        if is_written {
             write_whole_file(&ignore_file, &content).map_err(|error| failed(&format!(".gitignore could not be written: {error}")))?;
+        }
+        let Some(path) = untrack else { return Ok(()) };
+        if let Err(outcome) = self.change(&["update-index", "--force-remove", "-z", "--stdin"], &zero_separated(slice::from_ref(path))) {
+            if is_written && let Err(error) = restore_ignore_file(&ignore_file, existing.as_deref()) {
+                return Err(with_ignore_problem(outcome, &error));
+            }
+            return Err(outcome);
         }
         Ok(())
     }
@@ -552,6 +559,29 @@ fn read_end(mut file: File) -> io::Result<Vec<u8>> {
 /// Returns the outcome of an operation that failed because of `problem`.
 fn failed(problem: &str) -> OperationOutcome {
     OperationOutcome::Failed { reason: FailureReason::Other, message: GitMessage::from_output(problem.as_bytes()) }
+}
+
+/// Puts `.gitignore` back as it was before an ignore whose index change failed: its old bytes, or no file when there was none.
+fn restore_ignore_file(ignore_file: &Path, existing: Option<&[u8]>) -> io::Result<()> {
+    match existing {
+        Some(content) => write_whole_file(ignore_file, content),
+        None => match fs::remove_file(ignore_file) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        },
+    }
+}
+
+/// Returns `outcome`, the failure of an ignore whose `.gitignore` could not be put back, with that said after Git's message.
+fn with_ignore_problem(outcome: OperationOutcome, error: &io::Error) -> OperationOutcome {
+    match outcome {
+        OperationOutcome::Failed { reason, message } => {
+            let text = format!("{}\n.gitignore could not be put back as it was: {error}", message.as_str());
+            OperationOutcome::Failed { reason, message: GitMessage::from_output(text.as_bytes()) }
+        }
+        OperationOutcome::Cancelled | OperationOutcome::Succeeded { .. } => outcome,
+    }
 }
 
 /// Returns the outcome of an operation that could not find out what it has to know.

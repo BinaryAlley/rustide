@@ -33,10 +33,14 @@ pub(crate) fn extension_pattern(path: &RepositoryPath) -> Result<String, String>
 }
 
 /// Returns `bytes` as a gitignore pattern, with the characters that have a special meaning escaped.
+///
+/// Spaces at the end are escaped too, because Git drops them from a pattern that ends with one (GITCHANGES-083).
 fn escape(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let last_significant = text.trim_end_matches(' ').len();
     let mut pattern = String::new();
-    for character in String::from_utf8_lossy(bytes).chars() {
-        if matches!(character, '\\' | '*' | '?' | '[' | ']' | '#' | '!') {
+    for (position, character) in text.char_indices() {
+        if matches!(character, '\\' | '*' | '?' | '[' | ']' | '#' | '!') || (character == ' ' && position >= last_significant) {
             pattern.push('\\');
         }
         pattern.push(character);

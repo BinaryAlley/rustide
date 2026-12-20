@@ -79,6 +79,8 @@ pub(crate) struct ChangesView {
     cached_trees: Option<Arc<ChangeTrees>>,
     /// The top folder of the repository whose trees are shown, to tell another solution or repository apart.
     cached_top_folder: Option<PathBuf>,
+    /// The layout that the cached trees were built with, to tell whether they still match the layout that is asked for.
+    cached_layout: Option<ChangesLayout>,
     /// The rows of each section's tree that are visible, ignoring whether the section itself is expanded.
     visible: [Arc<[VisibleNode]>; 3],
     /// How the sections show their files: tree or list, the filter, and how the list is sorted (GITCHANGES-080 to GITCHANGES-082).
@@ -103,6 +105,7 @@ impl Default for ChangesView {
             last_focused: None,
             cached_trees: None,
             cached_top_folder: None,
+            cached_layout: None,
             visible: array::from_fn(|_| Arc::from(Vec::new())),
             layout: ChangesLayout::default(),
             is_filter_shown: false,
@@ -250,6 +253,23 @@ impl ChangesView {
         self.cached_trees.as_ref().is_some_and(|known| ptr::eq(Arc::as_ptr(known), trees))
     }
 
+    /// Returns whether the cached trees were built with the layout that is asked for now.
+    pub(crate) fn is_layout_current(&self) -> bool {
+        self.cached_trees.is_some() && self.cached_layout.as_ref() == Some(&self.layout)
+    }
+
+    /// Returns whether the trees or the top folder that is shown belong to the repository with `top_folder`.
+    pub(crate) fn is_for_repository(&self, top_folder: Option<&Path>) -> bool {
+        self.cached_top_folder.as_deref() == top_folder
+    }
+
+    /// Forgets what was expanded, selected, filtered and sorted, because another repository or no repository is shown (GITCHANGES-055, GITCHANGES-081,
+    /// GITCHANGES-082).
+    pub(crate) fn reset_for_repository(&mut self, top_folder: Option<&Path>) {
+        self.reset_controls();
+        self.cached_top_folder = top_folder.map(Path::to_path_buf);
+    }
+
     /// Returns the shown rows of `section`, computed from `trees` and the current expansion when the cache is for other trees, for a state read that
     /// arrives before the window took over the new trees.
     pub(crate) fn rows_for_read(&self, section: ChangeSection, trees: &ChangeTrees) -> Vec<VisibleNode> {
@@ -302,6 +322,7 @@ impl ChangesView {
         }
         self.cached_top_folder = top_folder.map(Path::to_path_buf);
         let Some(trees) = trees else {
+            self.cached_layout = None;
             let replaced = replaced_trees(old_trees, old_visible);
             return FollowedTrees { replaced };
         };
@@ -319,6 +340,7 @@ impl ChangesView {
         self.migrate_selections(old_trees.as_deref(), &old_visible, trees, &new_visible, is_other_repository);
         self.visible = new_visible;
         self.cached_trees = Some(Arc::clone(trees));
+        self.cached_layout = Some(self.layout.clone());
         FollowedTrees { replaced: replaced_trees(old_trees, old_visible) }
     }
 

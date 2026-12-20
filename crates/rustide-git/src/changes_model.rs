@@ -144,6 +144,8 @@ pub(crate) struct SectionTree {
     pub(crate) roots: Vec<usize>,
     /// Whether this is the flat list view, which has no folders and no repository row (GITCHANGES-081).
     pub(crate) is_flat: bool,
+    /// How many files the tree holds, kept here so that a section header needs no scan of the nodes.
+    pub(crate) file_count: usize,
 }
 
 /// The trees of all sections of one [`RepositorySnapshot`], built from it (GITCHANGES-045 to GITCHANGES-047).
@@ -237,7 +239,7 @@ fn build_tree(files: &[TreeFile], is_list: bool, sort: SectionSort, top_folder: 
         order.sort_by(|one, other| compare_for_list(files.get(*one), files.get(*other), sort));
         let nodes: Vec<ChangeNode> = order.iter().filter_map(|index| files.get(*index).map(|file| file_node(file, 1))).collect();
         let roots = (0..nodes.len()).collect();
-        return SectionTree { nodes, roots, is_flat: true };
+        return SectionTree { nodes, roots, is_flat: true, file_count: files.len() };
     }
     let mut raw = RawFolder::default();
     for (index, file) in files.iter().enumerate() {
@@ -246,7 +248,7 @@ fn build_tree(files: &[TreeFile], is_list: bool, sort: SectionSort, top_folder: 
     let mut builder = TreeBuilder { files, top_folder, nodes: Vec::new() };
     let roots = builder.flatten_children(&raw, b"", 1);
     let TreeBuilder { nodes, .. } = builder;
-    SectionTree { nodes, roots, is_flat: false }
+    SectionTree { nodes, roots, is_flat: false, file_count: files.len() }
 }
 
 /// Compares two files of the list view by `sort`.
@@ -275,7 +277,7 @@ fn file_node(file: &TreeFile, depth: usize) -> ChangeNode {
 }
 
 /// A tree that no section uses, for the lookup that cannot fail.
-static EMPTY_TREE: SectionTree = SectionTree { nodes: Vec::new(), roots: Vec::new(), is_flat: false };
+static EMPTY_TREE: SectionTree = SectionTree { nodes: Vec::new(), roots: Vec::new(), is_flat: false, file_count: 0 };
 
 impl SectionTree {
     /// Returns whether the tree has no rows.
@@ -284,8 +286,8 @@ impl SectionTree {
     }
 
     /// Returns how many files the tree holds.
-    pub(crate) fn file_count(&self) -> usize {
-        self.nodes.iter().filter(|node| !node.is_folder).count()
+    pub(crate) const fn file_count(&self) -> usize {
+        self.file_count
     }
 
     /// Returns the rows of the tree that are visible: the repository row, unless it is collapsed, and each folder's children while it is expanded. In the

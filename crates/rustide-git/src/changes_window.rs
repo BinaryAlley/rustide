@@ -446,6 +446,10 @@ impl GitChangesWindow {
         let generation = self.derived_generation;
         let source = self.source_trees.clone();
         let top_folder = self.source_top_folder.clone();
+        if !self.view.is_for_repository(top_folder.as_deref()) {
+            self.view.reset_for_repository(top_folder.as_deref());
+            self.write_filter_fields("", None, context);
+        }
         let layout = self.view.layout().clone();
         let Some(source) = source else {
             let followed = self.view.follow_trees(None, top_folder.as_deref());
@@ -667,8 +671,8 @@ impl GitChangesWindow {
         }
     }
 
-    /// Returns the sections of the window, top to bottom (GITCHANGES-003).
-    fn section_list(&self, repository: &RepositoryState) -> Vec<SectionInfo> {
+    /// Returns the sections of the window, top to bottom (GITCHANGES-003), with `trees` to count what the filters show.
+    fn section_list(&self, repository: &RepositoryState, trees: Option<&ChangeTrees>) -> Vec<SectionInfo> {
         if matches!(repository, RepositoryState::Reading) && repository.snapshot().is_none() {
             return vec![
                 fixed_section("related-items", "Related Items", false),
@@ -697,8 +701,8 @@ impl GitChangesWindow {
         if counts.unmerged > 0 {
             sections.push(tree_section(
                 self,
+                trees,
                 ChangeSection::Unmerged,
-                "Unmerged Changes",
                 Some(count_64(counts.unmerged)),
                 None,
                 self.view.is_section_expanded(ChangeSection::Unmerged),
@@ -707,8 +711,8 @@ impl GitChangesWindow {
         if counts.staged > 0 {
             sections.push(tree_section(
                 self,
+                trees,
                 ChangeSection::Staged,
-                "Staged Changes",
                 Some(count_64(counts.staged)),
                 None,
                 self.view.is_section_expanded(ChangeSection::Staged),
@@ -716,14 +720,7 @@ impl GitChangesWindow {
         }
         let changes_text = changes_empty_text(counts.changes, counts.staged, counts.unmerged);
         let changes_count = (counts.changes > 0).then(|| count_64(counts.changes));
-        sections.push(tree_section(
-            self,
-            ChangeSection::Changes,
-            "Changes",
-            changes_count,
-            changes_text,
-            self.view.is_section_expanded(ChangeSection::Changes),
-        ));
+        sections.push(tree_section(self, trees, ChangeSection::Changes, changes_count, changes_text, self.view.is_section_expanded(ChangeSection::Changes)));
         sections.push(fixed_section("stashes", "Stashes", false));
         sections
     }
@@ -815,12 +812,21 @@ impl GitChangesWindow {
         })
     }
 
-    /// Returns the Amend check box as it is now (GITCHANGES-070, GITCHANGES-071, GITCHANGES-073).
+    /// Returns the Amend check box as it is now (GITCHANGES-011, GITCHANGES-070, GITCHANGES-071, GITCHANGES-073).
     fn amend_info(service: &GitService, repository: &RepositoryState, app: &App) -> AmendInfo {
-        let control = if repository.snapshot().is_some_and(|snapshot| snapshot.ongoing_operation.is_none()) {
-            if service.check_toggle_amend().is_ok() { AmendControl::Enabled } else { AmendControl::Disabled }
-        } else {
-            AmendControl::Hidden
+        let control = match repository {
+            RepositoryState::Reading => AmendControl::Disabled,
+            RepositoryState::NoSolution => AmendControl::Hidden,
+            RepositoryState::Read { .. } => match repository.snapshot() {
+                Some(snapshot) if snapshot.ongoing_operation.is_none() => {
+                    if service.check_toggle_amend().is_ok() {
+                        AmendControl::Enabled
+                    } else {
+                        AmendControl::Disabled
+                    }
+                }
+                Some(_) | None => AmendControl::Hidden,
+            },
         };
         AmendInfo {
             is_checked: service.is_amend_checked(),
@@ -830,10 +836,12 @@ impl GitChangesWindow {
         }
     }
 
-    /// Returns the trees that the sections show, with the view, list mode, filter and sorting applied, for state reads that arrive before the window has
-    /// taken over a newly built tree.
+    /// Returns the trees that the sections show, with the view, list mode, filter and sorting that the state reports, for state reads that arrive before the
+    /// window has taken over a newly built tree.
     fn display_trees(&self, repository: &RepositoryState) -> Option<Arc<ChangeTrees>> {
-        if let Some(trees) = self.view.trees() {
+        if self.view.is_layout_current()
+            && let Some(trees) = self.view.trees()
+        {
             return Some(Arc::clone(trees));
         }
         let source = repository.trees()?;
@@ -877,7 +885,7 @@ impl GitChangesWindow {
         let service = self.service.read(app);
         let repository = service.state();
         let notice = Self::notice(repository, app);
-        let sections = self.section_list(repository);
+        let sections = self.section_list(repository, self.view.trees().map(Arc::as_ref));
         let branch = Self::branch_info(repository, app);
         let commits = Self::commits_info(repository, app);
         let message_bar = Self::message_bar_info(service);
@@ -893,7 +901,8 @@ impl GitChangesWindow {
         let service = self.service.read(app);
         let repository = service.state();
         let notice = Self::notice(repository, app);
-        let sections: Vec<SectionInfo> = self.section_list(repository);
+        let trees = self.display_trees(repository);
+        let sections: Vec<SectionInfo> = self.section_list(repository, trees.as_deref());
         let sections_json: Vec<serde_json::Value> = sections.iter().map(|info| self.section_json(info, app)).collect();
         let branch = Self::branch_info(repository, app);
         let commits = Self::commits_info(repository, app);
@@ -901,11 +910,11 @@ impl GitChangesWindow {
         let amend = Self::amend_info(service, repository, app);
         let toolbar = toolbar_state(&self.toolbar_buttons().into_iter().map(ToolbarItem::Button).collect::<Vec<_>>(), app);
         let commit_tooltip = commit.tooltip.clone();
-        let context_menu_rows = match (&self.context_row, self.display_trees(repository).as_deref()) {
-            (Some(target), Some(trees)) => menu_rows_state(&context_menu(target.section, target.row, trees), app),
+        let context_menu_rows = match (&self.context_row, self.view.trees()) {
+            (Some(target), Some(menu_trees)) => menu_rows_state(&context_menu(target.section, target.row, menu_trees), app),
             _ => serde_json::Value::Array(Vec::new()),
         };
-        let (row_count, rows) = self.rows_json(part, repository);
+        let (row_count, rows) = self.rows_json(part, trees.as_deref());
         serde_json::json!({
             "rows": rows,
             "rowCount": row_count,
@@ -943,11 +952,11 @@ impl GitChangesWindow {
         })
     }
 
-    /// Returns the rows of the state `git.changes` for `part`, and how many rows there are in full.
-    fn rows_json(&self, part: StatePart, repository: &RepositoryState) -> (usize, Vec<serde_json::Value>) {
-        let Some(trees) = self.display_trees(repository) else { return (0, Vec::new()) };
-        let is_cached = self.view.is_cache_for(&trees);
-        let fallback: [Vec<VisibleNode>; 3] = array::from_fn(|index| if is_cached { Vec::new() } else { self.view.rows_for_read(section_at(index), &trees) });
+    /// Returns the rows of the state `git.changes` for `part`, from `trees`, and how many rows there are in full.
+    fn rows_json(&self, part: StatePart, trees: Option<&ChangeTrees>) -> (usize, Vec<serde_json::Value>) {
+        let Some(trees) = trees else { return (0, Vec::new()) };
+        let is_cached = self.view.is_cache_for(trees);
+        let fallback: [Vec<VisibleNode>; 3] = array::from_fn(|index| if is_cached { Vec::new() } else { self.view.rows_for_read(section_at(index), trees) });
         let rows_of = |section: ChangeSection| -> &[VisibleNode] {
             if is_cached { self.view.shown_rows(section) } else { fallback.get(section_index(section)).map_or(&[], Vec::as_slice) }
         };
@@ -966,7 +975,7 @@ impl GitChangesWindow {
             let from = start.saturating_sub(section_start);
             let until = end.min(offset).saturating_sub(section_start);
             for row in section_rows.get(from..until).unwrap_or_default() {
-                rows.push(row_state(section, *row, &self.view, &trees));
+                rows.push(row_state(section, *row, &self.view, trees));
             }
         }
         (row_count, rows)
@@ -1043,31 +1052,54 @@ impl GitChangesWindow {
         TREE_SECTIONS.into_iter().find(|section| self.tree_focus.get(section_index(*section)).is_some_and(|handle| handle.is_focused(window)))
     }
 
-    /// Moves the focus to the next or previous control of the window, in the order of GITCHANGES-003.
+    /// Moves the focus to the next or previous control of the window, in the order of GITCHANGES-003 (GITCHANGES-053, GITCHANGES-073).
     fn move_focus(&mut self, is_forward: bool, window: &mut Window, context: &mut Context<'_, Self>) {
-        let mut targets: Vec<(FocusHandle, Option<ChangeSection>)> = Vec::new();
+        let mut targets: Vec<FocusHandle> = Vec::new();
         if self.is_field_enabled {
-            targets.push((self.message_focus.clone(), None));
+            targets.push(self.message_focus.clone());
         }
-        targets.extend([(self.commit_focus.clone(), None), (self.amend_focus.clone(), None)]);
-        let tree_sections: Vec<ChangeSection> = {
+        targets.push(self.commit_focus.clone());
+        let amend_is_visible = {
             let service = self.service.read(context);
-            self.section_list(service.state()).into_iter().filter(|info| info.has_tree).filter_map(|info| info.section).collect()
+            let state = service.state();
+            Self::amend_info(service, state, context).control.is_visible()
         };
-        for section in tree_sections {
-            if let Some(handle) = self.tree_focus.get(section_index(section)) {
-                targets.push((handle.clone(), Some(section)));
+        if amend_is_visible {
+            targets.push(self.amend_focus.clone());
+        }
+        let is_filter_shown = self.view.is_filter_shown();
+        let sections: Vec<(ChangeSection, bool, bool)> = {
+            let service = self.service.read(context);
+            self.section_list(service.state(), self.view.trees().map(Arc::as_ref))
+                .into_iter()
+                .filter_map(|info| info.section.map(|section| (section, info.is_expanded, info.has_tree)))
+                .collect()
+        };
+        for (section, is_expanded, has_tree) in sections {
+            let index = section_index(section);
+            if is_filter_shown
+                && is_expanded
+                && let Some(field) = self.filter_fields.get(index)
+            {
+                targets.push(field.read(context).focus_handle(context));
+            }
+            if has_tree && let Some(handle) = self.tree_focus.get(index) {
+                targets.push(handle.clone());
             }
         }
-        let handles: Vec<FocusHandle> = targets.iter().map(|(handle, _)| handle.clone()).collect();
-        move_focus(&handles, is_forward, window, context);
-        for (handle, section) in targets {
-            if handle.is_focused(window)
-                && let Some(section) = section
-            {
-                self.view.focus_section(section);
-                context.notify();
-            }
+        move_focus(&targets, is_forward, window, context);
+        let focused_tree =
+            TREE_SECTIONS.into_iter().find(|section| self.tree_focus.get(section_index(*section)).is_some_and(|handle| handle.is_focused(window)));
+        if let Some(section) = focused_tree {
+            self.view.focus_section(section);
+            context.notify();
+        }
+        let focused_filter = TREE_SECTIONS
+            .into_iter()
+            .find(|section| self.filter_fields.get(section_index(*section)).is_some_and(|field| field.read(context).focus_handle(context).is_focused(window)));
+        if self.view.filter_focused() != focused_filter {
+            self.view.set_filter_focused(focused_filter);
+            context.notify();
         }
     }
 
@@ -1108,11 +1140,9 @@ impl GitChangesWindow {
     }
 
     /// Returns the command arguments for the row at `index` of `section`'s tree, and whether it is a file.
-    fn row_arguments(&self, section: ChangeSection, index: usize, context: &Context<'_, Self>) -> Option<(CommandArguments, bool)> {
+    fn row_arguments(&self, section: ChangeSection, index: usize) -> Option<(CommandArguments, bool)> {
         let row = self.view.row_at(section, index)?;
-        let service = self.service.read(context);
-        let state = service.state();
-        let trees = self.display_trees(state)?;
+        let trees = Arc::clone(self.view.trees()?);
         let path = row_command_path(section, row, &trees);
         let is_file = matches!(row, VisibleNode::Node(node_index) if trees.section(section).node(node_index).is_some_and(|node| !node.is_folder));
         Some((CommandArguments::default().with("section", section_name(section)).with("path", path), is_file))
@@ -1120,14 +1150,14 @@ impl GitChangesWindow {
 
     /// Runs `command` later on the row at `index` of `section`'s tree.
     fn dispatch_row_command(&self, section: ChangeSection, index: usize, command: CommandId, has_section: bool, context: &mut Context<'_, Self>) {
-        let Some((arguments, _)) = self.row_arguments(section, index, context) else { return };
+        let Some((arguments, _)) = self.row_arguments(section, index) else { return };
         let arguments = if has_section { arguments } else { CommandArguments::default().with("path", arguments.get("path").unwrap_or_default().to_owned()) };
         run_command_later(context, command, arguments);
     }
 
     /// Runs what Enter or a double click does on the row at `index` (GITCHANGES-054).
     fn dispatch_activated(&self, section: ChangeSection, index: usize, context: &mut Context<'_, Self>) {
-        let Some((arguments, is_file)) = self.row_arguments(section, index, context) else { return };
+        let Some((arguments, is_file)) = self.row_arguments(section, index) else { return };
         if is_file {
             let path = arguments.get("path").unwrap_or_default().to_owned();
             run_command_later(context, OPEN_CHANGED_FILE, CommandArguments::default().with("path", path));
@@ -1138,7 +1168,7 @@ impl GitChangesWindow {
 
     /// Runs the command of a button of the row at `index`, such as Stage or Unstage (GITCHANGES-052).
     fn dispatch_row_button(&self, section: ChangeSection, index: usize, command: CommandId, context: &mut Context<'_, Self>) {
-        let Some((arguments, _)) = self.row_arguments(section, index, context) else { return };
+        let Some((arguments, _)) = self.row_arguments(section, index) else { return };
         run_command_later(context, command, CommandArguments::default().with("path", arguments.get("path").unwrap_or_default().to_owned()));
     }
 
@@ -1151,7 +1181,7 @@ impl GitChangesWindow {
             let tree = tree.clone();
             tree.update(context, |view, tree_context| view.set_context_row(Some(index), tree_context));
         }
-        if let Some((arguments, _)) = self.row_arguments(section, index, context) {
+        if let Some((arguments, _)) = self.row_arguments(section, index) {
             run_command_later(context, SELECT_CHANGE, arguments);
         }
         context.notify();
@@ -1426,19 +1456,20 @@ fn fixed_section(id: &'static str, name: &'static str, is_implemented: bool) -> 
 /// Returns a section that holds a tree, as it is now.
 fn tree_section(
     window: &GitChangesWindow,
+    trees: Option<&ChangeTrees>,
     section: ChangeSection,
-    name: &'static str,
     count: Option<u64>,
     text: Option<&'static str>,
     is_expanded: bool,
 ) -> SectionInfo {
+    let name = section_heading(section);
     let tree_rows = window.view.shown_rows(section).len();
     let all_button = match section {
         ChangeSection::Changes => count.map(|_| STAGE_ALL),
         ChangeSection::Staged => count.map(|_| UNSTAGE_ALL),
         ChangeSection::Unmerged => None,
     };
-    let shown_count = window.view.trees().map(|trees| count_64(trees.section(section).file_count())).or(count);
+    let shown_count = trees.map(|trees| count_64(trees.section(section).file_count())).or(count);
     let label = match count {
         Some(total) if window.view.is_filtering() => format!("{name} ({} of {total})", shown_count.unwrap_or(total)),
         Some(total) if total > 0 => format!("{name} ({total})"),
@@ -1457,6 +1488,15 @@ fn tree_section(
         all_button,
         tree_rows,
         has_tree: is_expanded && tree_rows > 0,
+    }
+}
+
+/// Returns the name that the header of `section` shows (GITCHANGES-003).
+const fn section_heading(section: ChangeSection) -> &'static str {
+    match section {
+        ChangeSection::Unmerged => "Unmerged Changes",
+        ChangeSection::Staged => "Staged Changes",
+        ChangeSection::Changes => "Changes",
     }
 }
 
@@ -1665,12 +1705,14 @@ fn filter_placeholder(selector: String, theme: &Theme) -> Div {
 
 impl Render for GitChangesWindow {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
-        if let Some(section) = self.view.take_filter_focus()
+        let wanted_filter_focus = self.view.take_filter_focus();
+        if let Some(section) = wanted_filter_focus
             && let Some(field) = self.filter_fields.get(section_index(section))
         {
             let handle = field.read(context).focus_handle(context);
             context.defer_in(window, move |_this, focus_window, focus_context| focus_window.focus(&handle, focus_context));
         }
+        self.note_filter_focus(wanted_filter_focus.is_some(), window, context);
         self.open_pending_context_menu(window, context);
         self.keep_focus_on_usable_control(window, context);
         let theme = ActiveTheme::of(context);
@@ -1699,6 +1741,18 @@ impl Render for GitChangesWindow {
 }
 
 impl GitChangesWindow {
+    /// Follows the focus of the filter boxes, so that the state names the section whose box has the keyboard focus (GITCHANGES-082, GITCHANGES-091).
+    ///
+    /// `is_focus_deferred` says that a filter box is to take the focus after this drawing, which it cannot have yet.
+    fn note_filter_focus(&mut self, is_focus_deferred: bool, window: &Window, context: &mut Context<'_, Self>) {
+        let focused = TREE_SECTIONS
+            .into_iter()
+            .find(|section| self.filter_fields.get(section_index(*section)).is_some_and(|field| field.read(context).focus_handle(context).is_focused(window)));
+        if self.view.filter_focused() != focused && (focused.is_some() || !is_focus_deferred) {
+            self.view.set_filter_focused(focused);
+        }
+    }
+
     /// Keeps the focus off the message box while it is disabled, and puts it there when the window is shown while it is enabled
     /// (GITCHANGES-002, TEXTFIELD edge case of a disabled field).
     fn keep_focus_on_usable_control(&self, window: &mut Window, context: &mut Context<'_, Self>) {
@@ -1720,13 +1774,9 @@ impl GitChangesWindow {
     fn open_pending_context_menu(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         let Some(position) = self.pending_context_position.take() else { return };
         let Some(target) = self.context_row else { return };
-        let items = {
-            let service = self.service.read(context);
-            let state = service.state();
-            match self.display_trees(state) {
-                Some(trees) => context_menu(target.section, target.row, &trees),
-                None => Vec::new(),
-            }
+        let items = match self.view.trees() {
+            Some(trees) => context_menu(target.section, target.row, trees),
+            None => Vec::new(),
         };
         self.open_popup(PopupKind::Context, items, position, window, context);
     }
@@ -2129,11 +2179,13 @@ impl GitChangesWindow {
         } else {
             (colors.not_implemented_text, colors.not_implemented_text)
         };
+        // The short id becomes a link to the commit in stage 6 (GITCHANGES-071), so until then it has the not-implemented red of "View all commits"
+        // (GITCHANGES-023).
         let short_id = amend.commit_id.clone().filter(|_| amend.is_checked).map(|id| {
             div()
                 .debug_selector(|| "git-amend-commit".to_owned())
                 .ml(to_pixels(metrics.git_changes_amend_commit_gap))
-                .text_color(to_color(if is_enabled { colors.link_text } else { colors.text_disabled }))
+                .text_color(to_color(if is_enabled { colors.not_implemented_text } else { colors.text_disabled }))
                 .child(id)
         });
         div()

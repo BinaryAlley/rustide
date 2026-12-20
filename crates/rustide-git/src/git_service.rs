@@ -175,6 +175,8 @@ pub struct GitService {
     filter_text: String,
     /// The rename that was made in Rustide and whose two names the message bar offers to stage (GITCHANGES-066).
     pending_rename: Option<PendingRename>,
+    /// Goes up with each rename that is reported, so that a read that began before it does not judge the offer from a state that cannot know it.
+    rename_epoch: u64,
 }
 
 /// Whether the Amend check box is ticked, and what ticking it put into the message box (GITCHANGES-070, GITCHANGES-071).
@@ -193,6 +195,8 @@ struct PendingRename {
     old: PathBuf,
     /// Where it is now.
     new: PathBuf,
+    /// The epoch of the report, which a read must have begun after to judge the offer.
+    epoch: u64,
 }
 
 /// What a question before an operation asks about, which is checked again when it is answered (GITBASE-063).
@@ -324,6 +328,7 @@ impl GitService {
                 running_changed_paths: Vec::new(),
                 filter_text: String::new(),
                 pending_rename: None,
+                rename_epoch: 0,
             }
         });
         Self::follow_renames(&service, app);
@@ -494,7 +499,9 @@ impl GitService {
 
     /// Notes that Rustide renamed a file from `old` to `new`, so that the message bar can offer to stage the rename (GITCHANGES-066).
     fn note_rename(&mut self, old: &Path, new: &Path, context: &mut Context<'_, Self>) {
-        self.pending_rename = Some(PendingRename { old: old.to_path_buf(), new: new.to_path_buf() });
+        self.rename_epoch = self.rename_epoch.saturating_add(1);
+        let epoch = self.rename_epoch;
+        self.pending_rename = Some(PendingRename { old: old.to_path_buf(), new: new.to_path_buf(), epoch });
         if self.folder.is_some() {
             self.note_change(context);
         }
@@ -822,6 +829,7 @@ impl GitService {
         let known = Arc::clone(&self.state);
         let executor = context.background_executor().clone();
         let started = executor.now();
+        let read_rename_epoch = self.rename_epoch;
         let read = context.background_spawn(async move {
             let reading = running.result.recv().await.ok();
             // Naming the whole value here keeps what ends the read until the result is there.
@@ -835,7 +843,7 @@ impl GitService {
                 for data_folder in data_folders {
                     ClosedFolders::close(update_context, data_folder);
                 }
-                this.finish_read(state.take().flatten(), started, update_context);
+                this.finish_read(state.take().flatten(), started, read_rename_epoch, update_context);
             });
             if finished.is_err() {
                 tracing::debug!("the repository was read after the Git service was gone");
@@ -844,8 +852,9 @@ impl GitService {
         context.notify();
     }
 
-    /// Takes over the result of the read that was started at `started`: `state`, or nothing when it is the same as before.
-    fn finish_read(&mut self, state: Option<RepositoryState>, started: Instant, context: &mut Context<'_, Self>) {
+    /// Takes over the result of the read that was started at `started`, when the last rename report had the epoch `read_rename_epoch`: `state`, or nothing
+    /// when it is the same as before.
+    fn finish_read(&mut self, state: Option<RepositoryState>, started: Instant, read_rename_epoch: u64, context: &mut Context<'_, Self>) {
         let now = context.background_executor().now();
         self.read = None;
         self.progress.read_is_long = false;
@@ -859,7 +868,7 @@ impl GitService {
         self.start_next_operation(context);
         self.show_rebase_notice(context);
         self.show_message(context);
-        self.update_rename_offer(context);
+        self.update_rename_offer(read_rename_epoch, context);
         // Also when nothing has changed: a folder that was gone meanwhile has to be followed anew.
         if let Some(folders) = self.state.folders_to_follow() {
             self.follow_folders(folders);
@@ -1415,8 +1424,14 @@ impl GitService {
 
     /// Shows in the message bar that a file was renamed and offers to stage the rename, while both names are changes, and takes the offer away once the
     /// rename is staged or is no change any more (GITCHANGES-066).
-    fn update_rename_offer(&mut self, context: &mut Context<'_, Self>) {
+    ///
+    /// `read_rename_epoch` is the epoch of the last rename report when the read of the state that is judged began. A read that began before the report
+    /// cannot know the rename yet, so it leaves the offer waiting for the read that follows.
+    fn update_rename_offer(&mut self, read_rename_epoch: u64, context: &mut Context<'_, Self>) {
         let Some(pending) = self.pending_rename.clone() else { return };
+        if pending.epoch > read_rename_epoch {
+            return;
+        }
         let Some(snapshot) = self.state.snapshot() else { return };
         let old_rel = snapshot.named_place(&pending.old.to_string_lossy()).ok().flatten();
         let new_rel = snapshot.named_place(&pending.new.to_string_lossy()).ok().flatten();

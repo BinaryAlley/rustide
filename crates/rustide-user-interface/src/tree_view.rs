@@ -143,6 +143,15 @@ struct RowMarks {
     columns: Option<TreeColumns>,
 }
 
+/// Whether the rows of a [`TreeView`] reserve the status glyph slot (SETREE-008, GITCHANGES-045).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StatusSlot {
+    /// Every row has the slot for its status glyph, empty for a row without one.
+    Shown,
+    /// The rows have no status glyph slot.
+    Hidden,
+}
+
 /// A tree whose rows the owner flattens. The owner either hands all of them over or says how to build those at a range of
 /// indices; the view draws the visible ones and reports clicks. With the second way nothing the view does grows with the
 /// number of rows.
@@ -163,7 +172,7 @@ pub struct TreeView {
     /// Whether the rows have names only.
     has_names_only: bool,
     /// Whether the rows reserve the status glyph slot.
-    has_status_slot: bool,
+    status_slot: StatusSlot,
     /// The row the pointer is over.
     hovered_row: Option<usize>,
     /// Whether the row under the pointer is drawn with a fill.
@@ -213,7 +222,7 @@ impl TreeView {
             context_row: None,
             not_implemented: Rc::default(),
             has_names_only: false,
-            has_status_slot: true,
+            status_slot: StatusSlot::Shown,
             hovered_row: None,
             marks_row_under_pointer: false,
             viewport_bounds: Rc::default(),
@@ -274,7 +283,7 @@ impl TreeView {
     /// Returns the view without the status glyph slot of its rows, for a tree whose rows never have a status (GITCHANGES-045).
     #[must_use]
     pub fn without_status_slot(mut self) -> Self {
-        self.has_status_slot = false;
+        self.status_slot = StatusSlot::Hidden;
         self
     }
 
@@ -532,7 +541,7 @@ impl Render for TreeView {
         let is_focused = self.focus_handle.as_ref().is_none_or(|focus_handle| focus_handle.is_focused(window));
         let columns = self.columns.filter(|_| self.are_columns_shown);
         let marks = self.row_marks(&theme, columns, is_focused);
-        let has_status_slot = self.has_status_slot;
+        let has_status_slot = self.status_slot == StatusSlot::Shown;
         let row_text_color = to_color(marks.colors.text);
         let background = if self.has_names_only { theme.colors.dialog_fill } else { theme.colors.tool_window_background };
         let list_theme = theme.clone();
@@ -547,7 +556,8 @@ impl Render for TreeView {
         let listed_marks = marks.clone();
         let list = uniform_list(SharedString::from(format!("{name}-rows")), self.rows.row_count, move |range, list_window, app| {
             let rows = build_rows(range.clone(), app);
-            let renderer = RowRenderer { entity: &listed_entity, name: &rows_name, marks: &listed_marks, has_status_slot, theme: &list_theme, window: list_window, app };
+            let renderer =
+                RowRenderer { entity: &listed_entity, name: &rows_name, marks: &listed_marks, has_status_slot, theme: &list_theme, window: list_window, app };
             range.zip(&rows).map(|(index, row)| renderer.render(index, row)).collect()
         })
         .track_scroll(&self.scroll)
@@ -584,7 +594,10 @@ impl Render for TreeView {
 impl TreeView {
     /// Returns the heading row when the columns are shown, with an arrow after the heading that is sorted.
     fn heading_row(&self, columns: Option<TreeColumns>, marks: &RowMarks, name: &str, theme: &Theme, entity: &Entity<Self>) -> Option<AnyElement> {
-        columns.map(|shown| HeadingsRenderer { columns: shown, sorting: self.sorting, geometry: self.row_geometry(theme), marks, name, theme, entity }.render())
+        columns.map(|shown| {
+            let has_status_slot = self.status_slot == StatusSlot::Shown;
+            HeadingsRenderer { columns: shown, sorting: self.sorting, geometry: self.row_geometry(theme), marks, name, theme, entity, has_status_slot }.render()
+        })
     }
 
     /// Returns how the rows stand out: the selected row, the row under the pointer, and the colors and geometry they are drawn with.
@@ -620,12 +633,14 @@ struct HeadingsRenderer<'headings> {
     theme: &'headings Theme,
     /// The tree, to emit which heading was clicked.
     entity: &'headings Entity<TreeView>,
+    /// Whether the rows below the headings reserve the status glyph slot.
+    has_status_slot: bool,
 }
 
 impl HeadingsRenderer<'_> {
     /// Returns the heading row, with an arrow after the heading that is sorted.
     fn render(self) -> AnyElement {
-        let HeadingsRenderer { columns, sorting, geometry, marks, name, theme, entity } = self;
+        let HeadingsRenderer { columns, sorting, geometry, marks, name, theme, entity, has_status_slot } = self;
         let metrics = &theme.metrics;
         let color = to_color(marks.colors.dim_text);
         let cell = |column: TreeColumn, is_first: bool| {
@@ -668,7 +683,7 @@ impl HeadingsRenderer<'_> {
             .border_color(transparent_black())
             .pl(px(ROW_LEFT + indent - 1.0))
             .child(div().w(px(CHEVRON_SLOT)).flex_none())
-            .child(div().w(to_pixels(metrics.tree_status_slot_width)).flex_none())
+            .when(has_status_slot, |headings| headings.child(div().w(to_pixels(metrics.tree_status_slot_width)).flex_none()))
             .child(div().w(px(metrics.icon_size.get())).flex_none())
             .child(div().w(px(ICON_TEXT_GAP)).flex_none())
             .child(cell(columns.first, true))
