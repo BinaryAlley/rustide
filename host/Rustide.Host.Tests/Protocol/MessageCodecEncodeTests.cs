@@ -205,6 +205,42 @@ public sealed class MessageCodecEncodeTests
         Assert.Equal("""{"type":"highlightSymbolResponse","body":""" + expectedBody + "}\n", line);
     }
 
+    /// <summary>Covers SYMINFO-040 and SYMINFO-041.</summary>
+    [Theory]
+    [InlineData("described", """{"requestId":6,"outcome":{"kind":"described","description":{"start":6,"end":4294967295,"entryKind":"class","accessibility":"internal","sections":[{"kind":"signature","parts":[{"text":"class","classification":"keyword"},{"text":" Shelf","classification":null}]},{"kind":"documentation","parts":[]},{"kind":"remarks","parts":[]},{"kind":"more","parts":[]}]}}}""")]
+    [InlineData("without kind and accessibility", """{"requestId":6,"outcome":{"kind":"described","description":{"start":0,"end":1,"entryKind":null,"accessibility":null,"sections":[]}}}""")]
+    [InlineData("nothing to describe", """{"requestId":6,"outcome":{"kind":"described","description":null}}""")]
+    [InlineData("cancelled", """{"requestId":6,"outcome":{"kind":"cancelled"}}""")]
+    [InlineData("failed", """{"requestId":6,"outcome":{"kind":"failed","message":"the position is after the text"}}""")]
+    public void EncodeLine_WhenMessageIsDescribeSymbolResponse_ShouldProduceTheWireFormat(string kind, string expectedBody)
+    {
+        // Arrange
+        DescribeSymbolOutcome outcome = kind switch
+        {
+            "described" => new DescribeSymbolOutcome.Described(new SymbolDescription(
+                6,
+                uint.MaxValue,
+                "class",
+                "internal",
+                [
+                    new DescriptionSection(DescriptionSectionKind.Signature, [new DescriptionPart("class", "keyword"), new DescriptionPart(" Shelf", null)]),
+                    new DescriptionSection(DescriptionSectionKind.Documentation, []),
+                    new DescriptionSection(DescriptionSectionKind.Remarks, []),
+                    new DescriptionSection(DescriptionSectionKind.More, []),
+                ])),
+            "without kind and accessibility" => new DescribeSymbolOutcome.Described(new SymbolDescription(0, 1, null, null, [])),
+            "nothing to describe" => new DescribeSymbolOutcome.Described(null),
+            "cancelled" => new DescribeSymbolOutcome.Cancelled(),
+            _ => new DescribeSymbolOutcome.Failed("the position is after the text"),
+        };
+
+        // Act
+        string line = Encode(new DescribeSymbolResponse(6, outcome));
+
+        // Assert
+        Assert.Equal("""{"type":"describeSymbolResponse","body":""" + expectedBody + "}\n", line);
+    }
+
     /// <summary>Covers REFHINT-030.</summary>
     [Theory]
     [InlineData("completed", """{"requestId":6,"outcome":{"kind":"completed","count":99,"hasMore":true}}""")]
@@ -452,6 +488,9 @@ public sealed class MessageCodecEncodeTests
             new HighlightSymbolResponse(20, new HighlightSymbolOutcome.Completed([new HighlightedRange(0, 1, HighlightKind.Reference)])),
             new HighlightSymbolResponse(21, new HighlightSymbolOutcome.Cancelled()),
             new HighlightSymbolResponse(22, new HighlightSymbolOutcome.Failed("é𝄞")),
+            new DescribeSymbolResponse(23, new DescribeSymbolOutcome.Described(null)),
+            new DescribeSymbolResponse(24, new DescribeSymbolOutcome.Cancelled()),
+            new DescribeSymbolResponse(25, new DescribeSymbolOutcome.Failed("é𝄞")),
         ];
 
         foreach (IMessageFromHost message in messages)
@@ -481,6 +520,7 @@ public sealed class MessageCodecEncodeTests
             "completionResponse" => body.Deserialize(HostOutput.TypeInfoOf<CompletionResponse>()),
             "completionDescriptionResponse" => body.Deserialize(HostOutput.TypeInfoOf<CompletionDescriptionResponse>()),
             "highlightSymbolResponse" => body.Deserialize(HostOutput.TypeInfoOf<HighlightSymbolResponse>()),
+            "describeSymbolResponse" => body.Deserialize(HostOutput.TypeInfoOf<DescribeSymbolResponse>()),
             "countReferencesResponse" => body.Deserialize(HostOutput.TypeInfoOf<CountReferencesResponse>()),
             "completionCommitResponse" => body.Deserialize(HostOutput.TypeInfoOf<CompletionCommitResponse>()),
             _ => null,

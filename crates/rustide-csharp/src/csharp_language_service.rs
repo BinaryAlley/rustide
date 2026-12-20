@@ -9,13 +9,15 @@ use std::{
 
 use rustide_host_protocol::{
     ClassifyOutcome, ClassifyRequest, CompletionCommitOutcome, CompletionCommitRequest, CompletionDescriptionOutcome, CompletionDescriptionRequest,
-    CompletionEntry, CompletionEntryKind, CompletionOutcome, CompletionRequest, CountReferencesOutcome, CountReferencesRequest, DocumentChange,
-    EntryAccessibility, HighlightKind, HighlightSymbolOutcome, HighlightSymbolRequest, HighlightedRange, MessageFromHost, MessageToHost, Utf16Offset,
+    CompletionEntry, CompletionEntryKind, CompletionOutcome, CompletionRequest, CountReferencesOutcome, CountReferencesRequest, DescribeSymbolOutcome,
+    DescribeSymbolRequest, DescriptionSection, DescriptionSectionKind, DocumentChange, EntryAccessibility, HighlightKind, HighlightSymbolOutcome,
+    HighlightSymbolRequest, HighlightedRange, MessageFromHost, MessageToHost, SymbolDescription, Utf16Offset,
 };
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
-    CompletionTrigger, DescriptionPart, LanguageDocument, LanguageService, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription,
-    PendingHighlights, PendingReferenceCount, ReferenceCount, SemanticClassification, SymbolHighlight, SymbolHighlightKind,
+    CompletionTrigger, DescriptionPart, InformationSection, InformationSectionKind, LanguageDocument, LanguageService, LanguageServiceError, PendingCommit,
+    PendingCompletion, PendingDescription, PendingHighlights, PendingInformation, PendingReferenceCount, ReferenceCount, SemanticClassification,
+    SymbolHighlight, SymbolHighlightKind, SymbolInformation,
 };
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, TextBuffer, TextChange, TextEdit, TextSnapshot};
@@ -142,6 +144,22 @@ impl LanguageDocument for CSharpLanguageDocument {
         })
     }
 
+    fn describe_symbol(&mut self, snapshot: &TextSnapshot, position: ByteOffset) -> PendingInformation {
+        let path = self.path.to_string_lossy().into_owned();
+        let version = snapshot.version().get();
+        let position = utf16_offset(snapshot, position);
+        let pending = self.host.request(|request_id| MessageToHost::DescribeSymbolRequest(DescribeSymbolRequest { request_id, path, version, position }));
+        let snapshot = snapshot.clone();
+        answer(pending, move |answered| {
+            let MessageFromHost::DescribeSymbolResponse(response) = answered else { return None };
+            Some(match response.outcome {
+                DescribeSymbolOutcome::Described { description } => Ok(description.and_then(|description| information_of(&snapshot, description))),
+                DescribeSymbolOutcome::Cancelled => Err(LanguageServiceError::Outdated),
+                DescribeSymbolOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
+            })
+        })
+    }
+
     fn describe_completion(&mut self, item: CompletionItemId) -> PendingDescription {
         let path = self.path.to_string_lossy().into_owned();
         let entry_id = item.get();
@@ -149,12 +167,7 @@ impl LanguageDocument for CSharpLanguageDocument {
         answer(pending, |answered| {
             let MessageFromHost::CompletionDescriptionResponse(response) = answered else { return None };
             Some(match response.outcome {
-                CompletionDescriptionOutcome::Described { parts } => Ok(CompletionDescription {
-                    parts: parts
-                        .into_iter()
-                        .map(|part| DescriptionPart { classification: part.classification.as_deref().and_then(known_classification), text: part.text })
-                        .collect(),
-                }),
+                CompletionDescriptionOutcome::Described { parts } => Ok(CompletionDescription { parts: parts_of(parts) }),
                 CompletionDescriptionOutcome::Cancelled => Err(LanguageServiceError::Outdated),
                 CompletionDescriptionOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
             })
@@ -226,13 +239,47 @@ fn byte_range(snapshot: &TextSnapshot, start: Utf16Offset, end: Utf16Offset) -> 
 
 /// Returns the place in `snapshot` that the host `found`, or `None` when it does not fit the text: past the end, inverted, or inside a character.
 fn highlight_of(snapshot: &TextSnapshot, found: &HighlightedRange) -> Option<SymbolHighlight> {
-    let range = byte_range(snapshot, found.start, found.end)?;
-    let is_exact = utf16_offset(snapshot, range.start) == found.start && utf16_offset(snapshot, range.end) == found.end;
+    let range = exact_range(snapshot, found.start, found.end)?;
     let kind = match found.kind {
         HighlightKind::Definition => SymbolHighlightKind::Definition,
         HighlightKind::Reference => SymbolHighlightKind::Reference,
     };
-    is_exact.then_some(SymbolHighlight { range, kind })
+    Some(SymbolHighlight { range, kind })
+}
+
+/// Returns the range from `start` to `end` of `snapshot` in byte offsets, or `None` when it does not fit the text: past the end, inverted, or inside a
+/// character.
+fn exact_range(snapshot: &TextSnapshot, start: Utf16Offset, end: Utf16Offset) -> Option<Range<ByteOffset>> {
+    byte_range(snapshot, start, end).filter(|range| utf16_offset(snapshot, range.start) == start && utf16_offset(snapshot, range.end) == end)
+}
+
+/// Returns what the host's `description` tells about a name in `snapshot`, or `None` when the name's place does not fit the text.
+fn information_of(snapshot: &TextSnapshot, description: SymbolDescription) -> Option<SymbolInformation> {
+    let range = exact_range(snapshot, description.start, description.end)?;
+    let section_of = |section: DescriptionSection| InformationSection {
+        kind: match section.kind {
+            DescriptionSectionKind::Signature => InformationSectionKind::Signature,
+            DescriptionSectionKind::Documentation => InformationSectionKind::Documentation,
+            DescriptionSectionKind::Remarks => InformationSectionKind::Remarks,
+            DescriptionSectionKind::More => InformationSectionKind::More,
+        },
+        parts: parts_of(section.parts),
+    };
+    Some(SymbolInformation {
+        range,
+        kind: description.entry_kind.map(kind_of),
+        accessibility: description.accessibility.map(accessibility_of),
+        sections: description.sections.into_iter().map(section_of).collect(),
+    })
+}
+
+/// Returns the pieces of a description that the host's `parts` are; a classification that is not a known one makes plain text.
+fn parts_of(parts: Vec<rustide_host_protocol::DescriptionPart>) -> Vec<DescriptionPart> {
+    let part_of = |part: rustide_host_protocol::DescriptionPart| DescriptionPart {
+        classification: part.classification.as_deref().and_then(known_classification),
+        text: part.text,
+    };
+    parts.into_iter().map(part_of).collect()
 }
 
 /// Returns the completion item the host's `entry` describes.
@@ -245,15 +292,20 @@ fn item_of(entry: CompletionEntry) -> CompletionItem {
         filter_text: entry.filter_text,
         sort_text: entry.sort_text,
         kind: kind_of(entry.kind),
-        accessibility: match entry.accessibility {
-            EntryAccessibility::Public => Accessibility::Public,
-            EntryAccessibility::Protected => Accessibility::Protected,
-            EntryAccessibility::Internal => Accessibility::Internal,
-            EntryAccessibility::Private => Accessibility::Private,
-        },
+        accessibility: accessibility_of(entry.accessibility),
         is_from_unimported_namespace: entry.is_from_unimported_namespace,
         is_preselected: entry.is_preselected,
         insertion: entry.insertion_text.map_or(CompletionInsertion::Complex, CompletionInsertion::Text),
+    }
+}
+
+/// Returns the accessibility that the host's `accessibility` names.
+const fn accessibility_of(accessibility: EntryAccessibility) -> Accessibility {
+    match accessibility {
+        EntryAccessibility::Public => Accessibility::Public,
+        EntryAccessibility::Protected => Accessibility::Protected,
+        EntryAccessibility::Internal => Accessibility::Internal,
+        EntryAccessibility::Private => Accessibility::Private,
     }
 }
 

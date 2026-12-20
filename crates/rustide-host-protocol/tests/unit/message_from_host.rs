@@ -3,10 +3,10 @@
 use crate::{
     BuildOutcome, BuildOutputNotification, BuildProject, BuildSolutionResponse, BuildStartedNotification, ClassifiedRange, ClassifyOutcome, ClassifyResponse,
     CompletionCommitOutcome, CompletionCommitResponse, CompletionDescriptionOutcome, CompletionDescriptionResponse, CompletionEntry, CompletionEntryKind,
-    CompletionOutcome, CompletionResponse, CountReferencesOutcome, CountReferencesResponse, DescriptionPart, DocumentChange, EntryAccessibility,
-    EvaluateProjectsResponse, EvaluationCompletion, HighlightKind, HighlightSymbolOutcome, HighlightSymbolResponse, HighlightedRange, HostReadyNotification,
-    LanguageKnowledgeChangedNotification, MessageFromHost, OpenWorkspaceResponse, ProjectBuildFinishedNotification, ProjectBuildOutcome,
-    ProjectBuildStartedNotification, ProjectNumber, RequestId, Utf16Offset,
+    CompletionOutcome, CompletionResponse, CountReferencesOutcome, CountReferencesResponse, DescribeSymbolOutcome, DescribeSymbolResponse, DescriptionPart,
+    DocumentChange, EntryAccessibility, EvaluateProjectsResponse, EvaluationCompletion, HighlightKind, HighlightSymbolOutcome, HighlightSymbolResponse,
+    HighlightedRange, HostReadyNotification, LanguageKnowledgeChangedNotification, MessageFromHost, OpenWorkspaceResponse, ProjectBuildFinishedNotification,
+    ProjectBuildOutcome, ProjectBuildStartedNotification, ProjectNumber, RequestId, Utf16Offset,
 };
 
 #[test]
@@ -42,6 +42,24 @@ fn deserialize_when_given_serialized_message_should_return_the_same_message() {
     let round_tripped: MessageFromHost = serde_json::from_str(&json).expect("serialized output always deserializes");
 
     // Assert
+    assert_eq!(round_tripped, message);
+}
+
+/// Covers SYMINFO-040.
+#[test]
+fn serialize_when_message_is_a_describe_symbol_response_should_name_its_type_and_return_when_read_again() {
+    // Arrange
+    let message = MessageFromHost::DescribeSymbolResponse(DescribeSymbolResponse {
+        request_id: RequestId::new(2),
+        outcome: DescribeSymbolOutcome::Described { description: None },
+    });
+
+    // Act
+    let json = serde_json::to_string(&message).expect("a message always serializes");
+
+    // Assert
+    assert_eq!(json, r#"{"type":"describeSymbolResponse","body":{"requestId":2,"outcome":{"kind":"described","description":null}}}"#);
+    let round_tripped: MessageFromHost = serde_json::from_str(&json).expect("serialized output always deserializes");
     assert_eq!(round_tripped, message);
 }
 

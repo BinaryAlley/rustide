@@ -170,7 +170,8 @@ impl BuildRun {
             | MessageFromHost::CompletionDescriptionResponse(_)
             | MessageFromHost::CompletionCommitResponse(_)
             | MessageFromHost::CountReferencesResponse(_)
-            | MessageFromHost::HighlightSymbolResponse(_)) => tracing::warn!(?other, "ignored a message that is not about the build"),
+            | MessageFromHost::HighlightSymbolResponse(_)
+            | MessageFromHost::DescribeSymbolResponse(_)) => tracing::warn!(?other, "ignored a message that is not about the build"),
         }
         None
     }

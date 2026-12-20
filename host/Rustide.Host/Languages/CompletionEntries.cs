@@ -69,17 +69,25 @@ internal static class CompletionEntries
     /// <summary>Returns the description parts of Roslyn's <paramref name="description"/>.</summary>
     /// <param name="description">Roslyn's description.</param>
     /// <returns>The parts, with shared classification names on the code.</returns>
-    public static IReadOnlyList<DescriptionPart> PartsOf(CompletionDescription description) =>
-        description.TaggedParts
-            .Where(part => part.Tag is not ("ContainerStart" or "ContainerEnd" or "CodeBlockStart" or "CodeBlockEnd"))
+    public static IReadOnlyList<DescriptionPart> PartsOf(CompletionDescription description) => PartsOf(description.TaggedParts);
+
+    /// <summary>Returns the description parts of Roslyn's <paramref name="text"/>.</summary>
+    /// <param name="text">The pieces of the text with their tags.</param>
+    /// <returns>The parts, with shared classification names on the code.</returns>
+    public static IReadOnlyList<DescriptionPart> PartsOf(IEnumerable<TaggedText> text) =>
+        text
+            // The start of a container has the indentation of its text, such as that of the returned value.
+            .Where(part => part.Tag is not ("ContainerEnd" or "CodeBlockStart" or "CodeBlockEnd"))
             .Select(part => part.Tag == TextTags.LineBreak
                 ? new DescriptionPart("\n", null)
                 : new DescriptionPart(part.Text, ClassificationOfTag.GetValueOrDefault(part.Tag) is { } roslyn ? SharedClassifications.FromRoslyn(roslyn) : null))
             .Where(part => part.Text.Length > 0)
             .ToList();
 
-    // The kind name of an item, from its tags: the first tag that names one.
-    private static string KindOf(IEnumerable<string> tags)
+    /// <summary>Returns the kind name that Roslyn's <paramref name="tags"/> stand for: that of the first tag that names one.</summary>
+    /// <param name="tags">The tags of an item or a symbol.</param>
+    /// <returns>One of <see cref="CompletionEntryKinds"/>.</returns>
+    public static string KindOf(IEnumerable<string> tags)
     {
         List<string> tagList = tags.ToList();
         if (tagList.Contains(WellKnownTags.ExtensionMethod))
@@ -115,7 +123,10 @@ internal static class CompletionEntries
         return "other";
     }
 
-    private static string AccessibilityOf(IEnumerable<string> tags)
+    /// <summary>Returns the accessibility that Roslyn's <paramref name="tags"/> stand for, as in <see cref="CompletionEntry"/>.</summary>
+    /// <param name="tags">The tags of an item or a symbol.</param>
+    /// <returns>The accessibility; <c>public</c> when no tag names another.</returns>
+    public static string AccessibilityOf(IEnumerable<string> tags)
     {
         foreach (string tag in tags)
         {

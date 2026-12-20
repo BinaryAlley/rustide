@@ -41,6 +41,8 @@ namespace Rustide.Host.Protocol;
 [JsonSerializable(typeof(CountReferencesResponse))]
 [JsonSerializable(typeof(HighlightSymbolRequest))]
 [JsonSerializable(typeof(HighlightSymbolResponse))]
+[JsonSerializable(typeof(DescribeSymbolRequest))]
+[JsonSerializable(typeof(DescribeSymbolResponse))]
 [JsonSerializable(typeof(BuildSolutionRequest))]
 [JsonSerializable(typeof(BuildOutputTakenNotification))]
 [JsonSerializable(typeof(BuildStartedNotification))]
@@ -66,6 +68,9 @@ namespace Rustide.Host.Protocol;
 [JsonSerializable(typeof(HighlightSymbolOutcome.Completed), TypeInfoPropertyName = "HighlightSymbolCompleted")]
 [JsonSerializable(typeof(HighlightSymbolOutcome.Failed), TypeInfoPropertyName = "HighlightSymbolFailed")]
 [JsonSerializable(typeof(HighlightSymbolOutcome.Cancelled), TypeInfoPropertyName = "HighlightSymbolCancelled")]
+[JsonSerializable(typeof(DescribeSymbolOutcome.Described), TypeInfoPropertyName = "DescribeSymbolDescribed")]
+[JsonSerializable(typeof(DescribeSymbolOutcome.Failed), TypeInfoPropertyName = "DescribeSymbolFailed")]
+[JsonSerializable(typeof(DescribeSymbolOutcome.Cancelled), TypeInfoPropertyName = "DescribeSymbolCancelled")]
 [JsonSerializable(typeof(ProjectBuildOutcome.Failed), TypeInfoPropertyName = "ProjectBuildFailed")]
 [JsonSerializable(typeof(CompletionTrigger.Invoked), TypeInfoPropertyName = "CompletionTriggerInvoked")]
 internal sealed partial class ProtocolJsonContext : JsonSerializerContext;

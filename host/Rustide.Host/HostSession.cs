@@ -96,6 +96,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             case HighlightSymbolRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerHighlightSymbolAsync(request, cancellationToken), readsDocuments: true);
                 break;
+            case DescribeSymbolRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerDescribeSymbolAsync(request, cancellationToken), readsDocuments: true);
+                break;
             case WorkspaceClosedNotification:
                 _workspace.CloseSolution();
                 break;
@@ -210,6 +213,20 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             outcome = new HighlightSymbolOutcome.Failed(exception.Message);
         }
         output.Write(new HighlightSymbolResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerDescribeSymbolAsync(DescribeSymbolRequest request, CancellationToken cancellationToken)
+    {
+        DescribeSymbolOutcome outcome;
+        try
+        {
+            outcome = await _workspace.DescribeSymbolAsync(request.Path, request.Version, request.Position, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new DescribeSymbolOutcome.Failed(exception.Message);
+        }
+        output.Write(new DescribeSymbolResponse(request.RequestId, outcome));
     }
 
     /// <summary>

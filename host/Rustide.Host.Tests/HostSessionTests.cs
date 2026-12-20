@@ -534,6 +534,67 @@ public sealed class HostSessionTests
             $"a cancelled request should be answered as cancelled, or completed if it had finished, not {response.Outcome}");
     }
 
+    /// <summary>Covers SYMINFO-004 and SYMINFO-040: each answer belongs to the version asked about, though the document changes right after.</summary>
+    [Fact]
+    public async Task RunAsync_WhenSymbolsAreDescribed_ShouldAnswerEachRequestWithItsOutcome()
+    {
+        // Arrange
+        const string text = "// Tools\nclass Shelf;\n";
+        uint start = (uint)ClassifiedText.OffsetOf(text, "class Shelf", "Shelf");
+        string[] lines =
+        [
+            DocumentOpenedLine(SampleCode.LoosePath, 1, text),
+            DescribeSymbolLine(60, SampleCode.LoosePath, 1, start),
+            DescribeSymbolLine(61, SampleCode.LoosePath, 1, 4),
+            DescribeSymbolLine(62, SampleCode.LoosePath, 2, start),
+            DescribeSymbolLine(63, SampleCode.LoosePath, 1, 1_000),
+            JsonSerializer.Serialize(new
+            {
+                type = "documentChangedNotification",
+                body = new { path = SampleCode.LoosePath, version = 2UL, changes = new[] { new { start = 0U, end = 0U, text = "class More;\n" } } },
+            }),
+        ];
+        HostOutput output = new();
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        DescribeSymbolResponse[] responses = [.. output.DescribeSymbolResponses.OrderBy(response => response.RequestId)];
+        Assert.Equal([60UL, 61UL, 62UL, 63UL], responses.Select(response => response.RequestId));
+        SymbolDescription? description = Assert.IsType<DescribeSymbolOutcome.Described>(responses[0].Outcome).Description;
+        Assert.NotNull(description);
+        Assert.Equal((start, start + (uint)"Shelf".Length), (description.Start, description.End));
+        Assert.Null(Assert.IsType<DescribeSymbolOutcome.Described>(responses[1].Outcome).Description);
+        Assert.IsType<DescribeSymbolOutcome.Cancelled>(responses[2].Outcome);
+        Assert.IsType<DescribeSymbolOutcome.Failed>(responses[3].Outcome);
+    }
+
+    /// <summary>Covers SYMINFO-004 and SYMINFO-040.</summary>
+    [Fact]
+    public async Task RunAsync_WhenAPendingDescriptionIsCancelled_ShouldAnswerItOnceWithoutFailing()
+    {
+        // Arrange: the first request about a large text is very likely still running when its cancellation arrives.
+        // If it has finished by then, it was rightly answered with its description.
+        string[] lines =
+        [
+            DocumentOpenedLine(SampleCode.LoosePath, 1, ManyUses),
+            DescribeSymbolLine(64, SampleCode.LoosePath, 1, ManyUsesPosition),
+            """{"type":"cancelRequestNotification","body":{"requestId":64}}""",
+        ];
+        HostOutput output = new();
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        DescribeSymbolResponse response = Assert.Single(output.DescribeSymbolResponses);
+        Assert.Equal(64UL, response.RequestId);
+        Assert.True(
+            response.Outcome is DescribeSymbolOutcome.Cancelled or DescribeSymbolOutcome.Described,
+            $"a cancelled request should be answered as cancelled, or described if it had finished, not {response.Outcome}");
+    }
+
     /// <summary>Covers REFHINT-030 and REFHINT-031.</summary>
     [Fact]
     public async Task RunAsync_WhenReferencesAreCounted_ShouldAnswerEachRequestWithItsOutcome()
@@ -613,11 +674,12 @@ public sealed class HostSessionTests
             $"a cancelled request should be answered as cancelled, or completed if it had finished, not {response.Outcome}");
     }
 
-    /// <summary>Covers REFHINT-032 and SYMHIGH-030.</summary>
+    /// <summary>Covers REFHINT-032, SYMHIGH-030 and SYMINFO-042.</summary>
     [Theory]
     [InlineData("classifyResponse")]
     [InlineData("completionResponse")]
     [InlineData("highlightSymbolResponse")]
+    [InlineData("describeSymbolResponse")]
     public async Task RunAsync_WhenAnotherRequestComesWhileReferencesAreCounted_ShouldAnswerItBeforeTheCountEnds(string responseType)
     {
         // Arrange: the other request was answered once before, so that its first, slow run is over, and the count has many
@@ -627,6 +689,7 @@ public sealed class HostSessionTests
         {
             "classifyResponse" => ClassifyLine(requestId, SampleCode.LoosePath, 1, 0, (uint)SampleCode.ShelfAndUse.Length),
             "highlightSymbolResponse" => HighlightSymbolLine(requestId, SampleCode.LoosePath, 1, (uint)"class ".Length),
+            "describeSymbolResponse" => DescribeSymbolLine(requestId, SampleCode.LoosePath, 1, (uint)"class ".Length),
             _ => CompletionLine(requestId, SampleCode.LoosePath, 1, (uint)SampleCode.ShelfAndUse.Length, new { kind = "invoked" }),
         };
         await using HostConversation host = new();
@@ -790,6 +853,9 @@ public sealed class HostSessionTests
 
     private static string HighlightSymbolLine(ulong requestId, string path, ulong version, uint position) =>
         JsonSerializer.Serialize(new { type = "highlightSymbolRequest", body = new { requestId, path, version, position } });
+
+    private static string DescribeSymbolLine(ulong requestId, string path, ulong version, uint position) =>
+        JsonSerializer.Serialize(new { type = "describeSymbolRequest", body = new { requestId, path, version, position } });
 
     private static string CountReferencesLine(ulong requestId, string path, ulong version, uint position, uint limit) =>
         JsonSerializer.Serialize(new { type = "countReferencesRequest", body = new { requestId, path, version, position, limit } });

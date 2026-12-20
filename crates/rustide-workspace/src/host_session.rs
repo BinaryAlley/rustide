@@ -45,6 +45,7 @@ pub(crate) fn run_host_session(
             | MessageFromHost::CompletionCommitResponse(_)
             | MessageFromHost::CountReferencesResponse(_)
             | MessageFromHost::HighlightSymbolResponse(_)
+            | MessageFromHost::DescribeSymbolResponse(_)
             | MessageFromHost::BuildStartedNotification(_)
             | MessageFromHost::ProjectBuildStartedNotification(_)
             | MessageFromHost::BuildOutputNotification(_)

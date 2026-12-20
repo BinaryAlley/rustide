@@ -9,13 +9,14 @@ use rustide_host_protocol::{
     CancelRequestNotification, ClassifiedRange, ClassifyOutcome, ClassifyRequest, ClassifyResponse, CompletionCommitOutcome, CompletionCommitRequest,
     CompletionCommitResponse, CompletionDescriptionOutcome, CompletionDescriptionRequest, CompletionDescriptionResponse, CompletionEntry, CompletionEntryKind,
     CompletionOutcome, CompletionRequest, CompletionResponse, CompletionTrigger as ProtocolCompletionTrigger, CountReferencesOutcome, CountReferencesRequest,
-    CountReferencesResponse, DescriptionPart as ProtocolDescriptionPart, DocumentChange, DocumentChangedNotification, DocumentClosedNotification,
-    DocumentOpenedNotification, EntryAccessibility, HighlightKind, HighlightSymbolOutcome, HighlightSymbolResponse, HighlightedRange, MessageFromHost,
-    MessageToHost, Utf16Offset,
+    CountReferencesResponse, DescribeSymbolOutcome, DescribeSymbolResponse, DescriptionPart as ProtocolDescriptionPart, DescriptionSection,
+    DescriptionSectionKind, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EntryAccessibility,
+    HighlightKind, HighlightSymbolOutcome, HighlightSymbolResponse, HighlightedRange, MessageFromHost, MessageToHost, SymbolDescription, Utf16Offset,
 };
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionTrigger,
-    DescriptionPart, LanguageService, LanguageServiceError, ReferenceCount, SymbolHighlight, SymbolHighlightKind,
+    DescriptionPart, InformationSection, InformationSectionKind, LanguageService, LanguageServiceError, ReferenceCount, SymbolHighlight, SymbolHighlightKind,
+    SymbolInformation,
 };
 use rustide_syntax::{Classification, ClassifiedSpan};
 use rustide_text::{ByteOffset, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion};
@@ -893,6 +894,251 @@ fn highlight_symbol_when_answer_is_dropped_before_it_arrives_should_cancel_the_r
 
     // Act
     drop(highlighting);
+
+    // Assert
+    let message = host.receive();
+    assert_eq!(message, Some(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id: request.request_id })));
+}
+
+/// Covers SYMINFO-004, SYMINFO-040 and SYMINFO-041: the place goes out in UTF-16 with the version of the text, and the description
+/// comes back with a range in bytes, its sections in order and their colors; an unknown classification is plain text.
+#[test]
+fn describe_symbol_when_host_answers_should_ask_in_utf16_and_return_the_matching_result() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let opened = TextSnapshot::new("class Shelf; Shelf s;", TextVersion::new(3));
+    let snapshot = TextSnapshot::new("/* é𝄞 */\nclass Shelf; Shelf s;", TextVersion::new(4));
+    let mut document = service.open_document(&path, &opened);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    document.update(&snapshot, Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(13) }));
+    let sent = |kind, text: &str, classification: Option<&str>| DescriptionSection {
+        kind,
+        parts: vec![
+            ProtocolDescriptionPart { text: text.to_owned(), classification: classification.map(str::to_owned) },
+            ProtocolDescriptionPart { text: " é𝄞\n  b".to_owned(), classification: None },
+        ],
+    };
+    let received = |kind, text: &str, classification| InformationSection {
+        kind,
+        parts: vec![DescriptionPart { text: text.to_owned(), classification }, DescriptionPart { text: " é𝄞\n  b".to_owned(), classification: None }],
+    };
+    let description = SymbolDescription {
+        start: Utf16Offset::new(16),
+        end: Utf16Offset::new(21),
+        entry_kind: Some(CompletionEntryKind::Class),
+        accessibility: Some(EntryAccessibility::Internal),
+        sections: vec![
+            sent(DescriptionSectionKind::Signature, "class", Some("keyword")),
+            sent(DescriptionSectionKind::Documentation, "Shelf", Some("type.class")),
+            sent(DescriptionSectionKind::Remarks, "odd", Some("no.such.kind")),
+            sent(DescriptionSectionKind::More, "Returns:", None),
+        ],
+    };
+    let information = SymbolInformation {
+        range: ByteOffset::new(19)..ByteOffset::new(24),
+        kind: Some(CompletionItemKind::Class),
+        accessibility: Some(Accessibility::Internal),
+        sections: vec![
+            received(InformationSectionKind::Signature, "class", Some(Classification::KEYWORD)),
+            received(InformationSectionKind::Documentation, "Shelf", Some(Classification::TYPE_CLASS)),
+            received(InformationSectionKind::Remarks, "odd", None),
+            received(InformationSectionKind::More, "Returns:", None),
+        ],
+    };
+    let cases = [
+        ("a description", DescribeSymbolOutcome::Described { description: Some(description) }, Ok(Some(information))),
+        ("nothing to describe", DescribeSymbolOutcome::Described { description: None }, Ok(None)),
+        ("cancelled", DescribeSymbolOutcome::Cancelled, Err(LanguageServiceError::Outdated)),
+        (
+            "failed",
+            DescribeSymbolOutcome::Failed { message: "no compilation for é".to_owned() },
+            Err(LanguageServiceError::Failed { message: "no compilation for é".to_owned() }),
+        ),
+    ];
+
+    for (case, outcome, expected) in cases {
+        let mut describing = document.describe_symbol(&snapshot, ByteOffset::new(21));
+        assert!(describing.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+        let Some(MessageToHost::DescribeSymbolRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::DescribeSymbolRequest(_)))
+        else {
+            panic!("the service asks the host for the description");
+        };
+        host.send(&MessageFromHost::DescribeSymbolResponse(DescribeSymbolResponse { request_id: request.request_id, outcome }))
+            .expect("the client reads the host's messages");
+
+        // Act
+        let result = fake_host.wait_for(describing);
+
+        // Assert
+        assert_eq!(request.path, path.to_string_lossy(), "case: {case}");
+        assert_eq!((request.version, request.position), (4, Utf16Offset::new(18)), "case: {case}");
+        assert_eq!(result, Some(expected), "case: {case}");
+    }
+}
+
+/// Covers SYMINFO-010 and SYMINFO-041.
+#[test]
+fn describe_symbol_when_the_symbol_has_a_kind_or_an_accessibility_should_return_the_same() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let kinds = [
+        (None, None),
+        (Some(CompletionEntryKind::Namespace), Some(CompletionItemKind::Namespace)),
+        (Some(CompletionEntryKind::Class), Some(CompletionItemKind::Class)),
+        (Some(CompletionEntryKind::Structure), Some(CompletionItemKind::Structure)),
+        (Some(CompletionEntryKind::Interface), Some(CompletionItemKind::Interface)),
+        (Some(CompletionEntryKind::Enum), Some(CompletionItemKind::Enum)),
+        (Some(CompletionEntryKind::Delegate), Some(CompletionItemKind::Delegate)),
+        (Some(CompletionEntryKind::Constant), Some(CompletionItemKind::Constant)),
+        (Some(CompletionEntryKind::Field), Some(CompletionItemKind::Field)),
+        (Some(CompletionEntryKind::Event), Some(CompletionItemKind::Event)),
+        (Some(CompletionEntryKind::Property), Some(CompletionItemKind::Property)),
+        (Some(CompletionEntryKind::Method), Some(CompletionItemKind::Method)),
+        (Some(CompletionEntryKind::ExtensionMethod), Some(CompletionItemKind::ExtensionMethod)),
+        (Some(CompletionEntryKind::LocalOrParameter), Some(CompletionItemKind::LocalOrParameter)),
+        (Some(CompletionEntryKind::Keyword), Some(CompletionItemKind::Keyword)),
+        (Some(CompletionEntryKind::Snippet), Some(CompletionItemKind::Snippet)),
+        (Some(CompletionEntryKind::EnumMember), Some(CompletionItemKind::EnumMember)),
+        (Some(CompletionEntryKind::Other), Some(CompletionItemKind::Other)),
+    ];
+    let accessibilities = [
+        (None, None),
+        (Some(EntryAccessibility::Public), Some(Accessibility::Public)),
+        (Some(EntryAccessibility::Protected), Some(Accessibility::Protected)),
+        (Some(EntryAccessibility::Internal), Some(Accessibility::Internal)),
+        (Some(EntryAccessibility::Private), Some(Accessibility::Private)),
+    ];
+    let cases = kinds
+        .map(|(entry_kind, kind)| (entry_kind, None, kind, None))
+        .into_iter()
+        .chain(accessibilities.map(|(entry_accessibility, accessibility)| (None, entry_accessibility, None, accessibility)));
+
+    for (entry_kind, entry_accessibility, kind, accessibility) in cases {
+        let outcome = DescribeSymbolOutcome::Described {
+            description: Some(SymbolDescription {
+                start: Utf16Offset::new(6),
+                end: Utf16Offset::new(11),
+                entry_kind,
+                accessibility: entry_accessibility,
+                sections: Vec::new(),
+            }),
+        };
+        let mut describing = document.describe_symbol(&snapshot, ByteOffset::new(6));
+        assert!(describing.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+        let Some(MessageToHost::DescribeSymbolRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::DescribeSymbolRequest(_)))
+        else {
+            panic!("the service asks the host for the description");
+        };
+        host.send(&MessageFromHost::DescribeSymbolResponse(DescribeSymbolResponse { request_id: request.request_id, outcome }))
+            .expect("the client reads the host's messages");
+
+        // Act
+        let result = fake_host.wait_for(describing);
+
+        // Assert
+        let expected = SymbolInformation { range: ByteOffset::new(6)..ByteOffset::new(11), kind, accessibility, sections: Vec::new() };
+        assert_eq!(result, Some(Ok(Some(expected))), "case: {entry_kind:?}, {entry_accessibility:?}");
+    }
+}
+
+/// Covers SYMINFO-004: a description whose range does not fit the text is refused or left out, and nothing crashes.
+#[test]
+fn describe_symbol_when_the_range_does_not_fit_the_text_should_not_return_a_description() {
+    // Arrange: 19 UTF-16 code units, with a character of two of them at 2.
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("/*𝄞*/ class Shelf;", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let cases = [
+        ("ends behind the text", 13, 20),
+        ("is behind the text", 100, 105),
+        ("has the largest offsets", u32::MAX, u32::MAX),
+        ("ends before it starts", 18, 13),
+        ("starts inside a character", 3, 6),
+        ("ends inside a character", 0, 3),
+    ];
+
+    for (case, start, end) in cases {
+        let outcome = DescribeSymbolOutcome::Described {
+            description: Some(SymbolDescription {
+                start: Utf16Offset::new(start),
+                end: Utf16Offset::new(end),
+                entry_kind: None,
+                accessibility: None,
+                sections: Vec::new(),
+            }),
+        };
+        let mut describing = document.describe_symbol(&snapshot, ByteOffset::new(15));
+        assert!(describing.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+        let Some(MessageToHost::DescribeSymbolRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::DescribeSymbolRequest(_)))
+        else {
+            panic!("the service asks the host for the description");
+        };
+        host.send(&MessageFromHost::DescribeSymbolResponse(DescribeSymbolResponse { request_id: request.request_id, outcome }))
+            .expect("the client reads the host's messages");
+
+        // Act
+        let result = fake_host.wait_for(describing);
+
+        // Assert
+        assert!(matches!(&result, Some(Err(_) | Ok(None))), "case: a range that {case}, unexpected result: {result:?}");
+    }
+}
+
+/// Covers SYMINFO-004.
+#[test]
+fn describe_symbol_when_host_stops_before_answering_should_return_unavailable() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut describing = document.describe_symbol(&snapshot, ByteOffset::new(6));
+    assert!(describing.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    host.receive_until(|message| matches!(message, MessageToHost::DescribeSymbolRequest(_))).expect("the service asks the host for the description");
+    host.exit();
+
+    // Act
+    let result = fake_host.wait_for(describing);
+
+    // Assert
+    assert!(matches!(result, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected result: {result:?}");
+}
+
+/// Covers SYMINFO-004.
+#[test]
+fn describe_symbol_when_answer_is_dropped_before_it_arrives_should_cancel_the_request() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut describing = document.describe_symbol(&snapshot, ByteOffset::new(6));
+    assert!(describing.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::DescribeSymbolRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::DescribeSymbolRequest(_))) else {
+        panic!("the service asks the host for the description");
+    };
+
+    // Act
+    drop(describing);
 
     // Assert
     let message = host.receive();

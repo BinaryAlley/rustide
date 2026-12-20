@@ -25,6 +25,7 @@ pub fn read_host_ready(reader: &mut dyn BufRead) -> Result<(), HostMessageError>
         | MessageFromHost::CompletionCommitResponse(_)
         | MessageFromHost::CountReferencesResponse(_)
         | MessageFromHost::HighlightSymbolResponse(_)
+        | MessageFromHost::DescribeSymbolResponse(_)
         | MessageFromHost::BuildStartedNotification(_)
         | MessageFromHost::ProjectBuildStartedNotification(_)
         | MessageFromHost::BuildOutputNotification(_)
