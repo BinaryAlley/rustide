@@ -181,6 +181,7 @@ Examples use the solution `Shop`.
   (observed, 2026-12-20). A results window that is not
   pinned slides in again then, since it has lost the focus; after a single click it stays out (operator, 2026-12-19, for
   the double click).
+  A group row opens nothing (decision, 2026-12-20; in the product it opens the first file below it).
   **Copy** writes one line for each selected row, in the form of FINDFILES-036, and is disabled while no row with a
   result is selected (decision, 2026-12-19). The results window is closed until the first search, and Reset Window
   Layout closes it again; the results stay (decision, 2026-12-19).
@@ -236,7 +237,8 @@ All of this is decision, 2026-12-19, except where marked.
   search. Group rows count what is shown, and F8 and Copy go by it. Changed documents are the open ones with unsaved
   changes, and the rows follow when that or the active document changes. The search box looks in the code and the path
   while one types, without regard to capitals, and Esc empties it. A new search begins without filters; the grouping
-  stays, also over a restart. Clear All Filters is enabled while something is filtered and empties the search box too.
+  stays, also over a restart. Clear All Filters is enabled while something is filtered and empties the search box too; a
+  text in the search box alone does not enable it (observed, 2026-12-20).
   Refresh keeps the filters. An agent can go to a result that is hidden, because the state still has it. After Esc the
   search box keeps the focus, and a second Esc goes back to the list. Folders keep their rows as long as something below
   them is shown.
@@ -272,7 +274,7 @@ All of this is decision, 2026-12-19, except where marked.
 - **FINDFILES-074** (stage 2) — **List View** shows the lines that Copy writes, and everything else works as in the list. It is
   kept over a restart. **Context menu** (observed, 2026-12-20, where nothing else is said): Show Columns has the columns
   Code, File, Line, Column, Path and Extension with check marks; the first four are on at first, and each can be hidden,
-  Code too. Path has the whole path of the file and stands behind Col. Grouping has Path, File and Extension with check
+  Code too. Path has the folder of the file and stands behind Col. Grouping has Path, File and Extension with check
   marks. With Lock column widths they cannot be dragged; all of this is kept (decision). A right click selects the row
   under the pointer without going there.
   - List View is one setting for all results windows and has no headings. Its rows in the state have the whole line as
@@ -400,31 +402,57 @@ All of this is decision, 2026-12-19, except where marked.
   - The moving line and the empty last line are there for a running Replace All too. `summary` is "" meanwhile.
   - In List View the line that repeats the search is a row of the kind `search`, without an id. It cannot be selected or
     copied, and does not stand above the list as well.
-  - **Grouping** can have each of the levels Path, Extension and File, in this order, each switched on and off by its row in
-    the context menu: `find-in-files.toggle-grouping` with `level` (`path`, `extension`, `file`). `grouping` joins the
-    names with "-then-", as in `path-then-file` or `extension-then-file`, and is `none` without one. The box of the
-    toolbar keeps its three entries, and shows another combination as it is, such as "Extension then File" or "File only".
-  - Extension shows ".cs", and nothing for a file without one. Every column can be hidden, the last one too; the empty
-    row of headings still has its menu. No column but File gets narrower than 35 px. When the columns do not fit, the
-    list scrolls to the side.
+  - **Grouping** (observed, 2026-12-20) can have the levels Path, File and Extension in every combination, also none
+    (not seen with File as the outermost), each switched on and off by its row in the context menu. They stand inside
+    each other in the order in which they were switched on, so a new one is always the innermost. The rows of the menu
+    show that order: first the levels that are on, from the outermost to the innermost, and then the others.
+  - The box of the toolbar shows every combination: "Extension only", "Extension then File", "Extension, File then Path",
+    and "No Grouping". Its list begins with its three entries; each other combination that was used joins them at the end
+    and stays until the results window is closed (observed, 2026-12-20).
+  - The command is `find-in-files.toggle-grouping` with `level` (`path`, `extension`, `file`). `grouping` joins the names
+    with "-then-" in the order of the levels, as in `path-then-file` or `extension-then-file-then-path`, and is `none`
+    without one (decision).
+  - A group row of extensions unites those that differ only in capitals. The row for files without an extension has no name,
+    only its number, and stands first. Path inside of another level names the whole folder (observed, 2026-12-20).
+  - Extension shows ".cs" as the file has it, and nothing for a file without one (observed). Every column can be
+    hidden, the last one too; the empty row of headings still has its menu. No column but File gets narrower than 35 px.
+    When the columns do not fit, the list scrolls to the side.
 - **FINDFILES-089** (stage 2) — **The filters of the columns, in detail** (decision, 2026-12-20):
   - `find-in-files.filter-column` has `column`, `value` (all values when left out) and `isShown`, for agents too.
     `find-in-files.show-column-filter` with `column` opens the list, for the user only. The state of the results window has
     `columnFilters`, the columns that are filtered, and `columnFilter`, the open list as `{ column, rows }` or null.
-  - Only a click on the icon opens the list. (Select All) checks all values, or unchecks all when all are checked; while
-    some are, it is neither. The list stays open after a check box and closes with Esc, a click elsewhere and Clear Filter.
-  - The values and their numbers are those of all results of the window, whatever else is filtered: texts by the alphabet,
-    capitals aside, and Line and Col by number. A value that comes later is shown, since only unchecked ones are hidden.
-  - An empty Extension reads "(none)" in the list; as `value` it is "". The command needs `isShown`, and refuses a value
-    that no result has and a column that does not exist. The list of a hidden column cannot be opened. When the list
-    closes, the list of results has the focus.
+  - Only File, Path and Extension have a filter; Code, Line and Col have no icon (observed, 2026-12-20).
+  - Only a click on the icon opens the list; a click on the rest of the heading sorts (FINDFILES-090). (Select All)
+    unchecks all values while some or (inferred) all are checked, and checks all while none is; while some are, its box
+    has a filled square. The list stays open after a check box (observed, 2026-12-20) and closes with Esc, a click
+    elsewhere and Clear Filter. The icon of Clear Filter has a red part while the column is filtered, and so has Clear
+    All Filters in the toolbar, which has a frame then (observed).
+  - The values and their numbers are those of all results of the window, also while another column or the search box hides
+    some (observed, 2026-12-20): by the alphabet, capitals aside, an empty one first; for File by the whole path. Extensions
+    that differ only in capitals are one value. A value that comes later is shown, since only unchecked ones are hidden.
+  - An empty Extension reads "<blank>" in the list (observed, 2026-12-20); as `value` it is "". The command needs
+    `isShown`, and refuses a value that no result has and a column that does not exist. The list of a hidden column cannot
+    be opened. After Esc the heading has the focus, with a dotted outline, and Down goes from it into the list of results
+    (observed, 2026-12-20). After Clear Filter and a click on no other control the heading has it too (decision).
   - The filter of a column that is hidden stays. The icon stays visible while its column is filtered. Clear All Filters
     takes these filters back too.
-- **FINDFILES-086** (stage 2) — **Filters of the columns** (observed for File, 2026-12-20; for the others inferred). A heading
-  under the pointer is lighter and has a small icon of a filter at its right end. A click on it opens a list: "Clear
-  Filter", disabled while there is none, a line, "(Select All)", and each value of that column with a check box and, in
-  parentheses, its number of results; for File the values are the whole paths. What is not checked is not shown. These
-  filters count among those of FINDFILES-072.
+- **FINDFILES-090** (stage 2) — **Sorting by a column** (observed, 2026-12-20). A click on a heading sorts by that column
+  upwards, a second one downwards, and a third one puts the order of the search back. Behind the name stands a small
+  triangle, which points up or down. Only one column sorts at a time. Texts are compared without regard to capitals and
+  Line by number; equal rows keep their order. With groups, only the rows inside each group are sorted, and the group rows
+  keep their places. The sorting stays for the next search in the same window.
+  - The command is `find-in-files.sort-results` with `column` and `direction` (`up`, `down`, `none`), for agents too; a
+    click on a heading runs it. The state of the results window has `sorting` as `{ column, direction }` or null
+    (decision, 2026-12-20).
+  - Every column can be sorted, Col by number like Line. F8, Shift+F8 and Copy go by the order that is shown. A new
+    results window begins without sorting, the sorting of a hidden column goes on, and List View keeps the order of the
+    search. Results that arrive while a sorted search runs go to their places, and the selected result stays selected
+    (decision, 2026-12-20).
+- **FINDFILES-086** (stage 2) — **Filters of the columns** (observed for File, Path and Extension, 2026-12-20). A
+  heading under the pointer is lighter and has a small icon of a filter at its right end. A click on it opens a list:
+  "Clear Filter", disabled while there is none, a line, "(Select All)", and each value of that column with a check box
+  and, in parentheses, its number of results; for File the values are the whole paths, for Path the folders. What is not
+  checked is not shown. These filters count among those of FINDFILES-072.
 - **FINDFILES-080** (stage 2) — **Modify Find after a replacement** opens the page for replacing, with the new text and the
   choices of that replacement.
 
@@ -524,7 +552,7 @@ Sizes are screen pixels at 100%, measured on captures.
 | Results: text of a row | begins 141 px from the window's left edge, whatever the level of its file | text extent |
 | Results: rows | 19 px; group rows 20 px, 10 px further in for each level | row pitch |
 | Results: columns | File 150, Line 35, Col 35 px; Code takes the rest | capture |
-| Results: column Path, when it is switched on | 200 px | capture |
+| Results: columns Path and Extension, when they are switched on | 200 px and 60 px | capture |
 | Results: line while a search runs | 2 px, directly above the headings, over the whole width; its moving part 217 px of 1,452 px, so about 15% | pixel runs |
 | Fill of a match in the list | #006CBE, text #FAFAFA | most common pixels |
 
