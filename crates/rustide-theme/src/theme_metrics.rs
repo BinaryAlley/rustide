@@ -345,6 +345,12 @@ pub struct ThemeMetrics {
     pub column_line_reach: LogicalPixels,
     /// How much further in the text of a row is for each level that it is below another one (FINDFILES-033).
     pub list_level_indent: LogicalPixels,
+    /// The space between the check box and the text of a row in the list of a column's values (FINDFILES-086).
+    pub value_filter_gap: LogicalPixels,
+    /// The space between the sides of that list and what is in its rows (FINDFILES-086).
+    pub value_filter_inset: LogicalPixels,
+    /// How many values that list shows at most without scrolling (FINDFILES-086).
+    pub value_filter_rows: usize,
     /// The space between the top of a list and the text shown in place of rows (ERRORLIST-005).
     pub list_message_top: LogicalPixels,
     /// The space between the left edge of a toolbar button with a text and its icon.

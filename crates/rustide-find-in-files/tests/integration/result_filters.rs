@@ -204,7 +204,7 @@ fn copy_when_a_selected_result_is_hidden_should_leave_it_out() {
     assert!(!is_enabled, "no selected result is shown");
 }
 
-/// Covers FINDFILES-032 and FINDFILES-072: the button is enabled while something is filtered, by either way, and takes back both. The grouping is no filter.
+/// Covers FINDFILES-032 and FINDFILES-072: the button is enabled while something is filtered, and empties the search box too. The grouping is no filter.
 #[test]
 fn clear_all_filters_when_clicked_should_show_everything_and_be_disabled() {
     // Arrange
@@ -213,7 +213,7 @@ fn clear_all_filters_when_clicked_should_show_everything_and_be_disabled() {
     let mut main = windows.main.clone();
     let at_first = windows.shell.is_enabled(CLEAR_ALL_FILTERS);
 
-    for (name, text, count) in [("open-documents", "", 2), ("all-files", "Price.cs", 1), ("open-documents", "int ", 1)] {
+    for (name, text, count) in [("open-documents", "", 2), ("open-documents", "int ", 1)] {
         filter(&windows, name);
         windows.shell.run(SEARCH_RESULTS, &[("text", text)]);
         let filtered = (windows.shell.is_enabled(CLEAR_ALL_FILTERS), windows.shown().len());
@@ -228,6 +228,21 @@ fn clear_all_filters_when_clicked_should_show_everything_and_be_disabled() {
         assert_eq!((at_first, windows.shell.is_enabled(CLEAR_ALL_FILTERS)), (false, false), "{name}, {text:?}");
         assert_eq!(windows.results_window("grouping"), "none", "{name}, {text:?}");
     }
+}
+
+/// Covers FINDFILES-072: a text in the search box alone does not enable the button, though it hides results.
+#[test]
+fn clear_all_filters_when_only_the_search_box_has_a_text_should_be_disabled() {
+    // Arrange
+    let (windows, _files) = searched_files().expect("the shell can be set up");
+
+    // Act
+    windows.shell.run(SEARCH_RESULTS, &[("text", "Price.cs")]);
+
+    // Assert
+    assert_eq!((windows.shown(), windows.results_window("searchText")), (vec!["Price.cs:1".to_owned()], json!("Price.cs")));
+    assert!(!windows.shell.is_enabled(CLEAR_ALL_FILTERS), "the command is enabled");
+    assert_eq!(toolbar_control(&windows, CLEAR_ALL_FILTERS)["isEnabled"], false);
 }
 
 /// Covers FINDFILES-072: the next search begins without filters, and the grouping stays.

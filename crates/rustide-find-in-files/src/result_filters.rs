@@ -11,7 +11,7 @@ use std::{
 use regex::Regex;
 use rustide_text_search::{TextPattern, TextQuery};
 
-use crate::{file_filter::FileFilter, path_key::PathKey, search_result::SearchResult, searched_file::FoundFile};
+use crate::{column_filters::ColumnFilters, file_filter::FileFilter, path_key::PathKey, search_result::SearchResult, searched_file::FoundFile};
 
 /// The most characters that the search box for the results takes. What is typed there is made ready for searching while one types.
 const MAXIMUM_TEXT_LENGTH: usize = 1_000;
@@ -27,6 +27,8 @@ pub(crate) struct ResultFilters {
     text: String,
     /// The same ready for searching, or `None` while the box is empty.
     pattern: Option<Regex>,
+    /// What is not shown of the columns.
+    columns: ColumnFilters,
 }
 
 /// Which results of a file are shown.
@@ -51,7 +53,22 @@ impl ResultFilters {
 
     /// Returns whether anything is filtered.
     pub(crate) fn is_active(&self) -> bool {
-        self.files != FileFilter::AllFiles || self.has_text()
+        self.has_more_than_text() || self.has_text()
+    }
+
+    /// Returns whether anything but the text in the search box filters, which Clear All Filters can take back then.
+    pub(crate) fn has_more_than_text(&self) -> bool {
+        self.files != FileFilter::AllFiles || self.columns.is_active()
+    }
+
+    /// Returns what is not shown of the columns.
+    pub(crate) const fn columns(&self) -> &ColumnFilters {
+        &self.columns
+    }
+
+    /// Returns what is not shown of the columns, to change it.
+    pub(crate) const fn columns_mut(&mut self) -> &mut ColumnFilters {
+        &mut self.columns
     }
 
     /// Returns whether a text is filtered by, which takes longer for each result than everything else.
@@ -88,6 +105,9 @@ impl ResultFilters {
     /// many results with a text.
     pub(crate) fn shown_in(&self, file: &FoundFile, is_stopped: &AtomicBool) -> Option<ShownResults> {
         if self.file_keys.as_ref().is_some_and(|keys| !keys.contains(&file.key)) {
+            return None;
+        }
+        if self.columns.hide(file) {
             return None;
         }
         let Some(pattern) = self.pattern.as_ref().filter(|pattern| !pattern.is_match(&file.path.to_string_lossy())) else {

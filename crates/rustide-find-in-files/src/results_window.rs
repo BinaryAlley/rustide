@@ -17,6 +17,8 @@ use serde_json::{Value, json};
 
 use crate::{
     FindInFiles,
+    column_filter_list::ColumnFilterList,
+    column_filters::FilteredColumn,
     file_filter::FileFilter,
     find_commands::{FIND_KEY_CONTEXT, GO_TO_RESULT},
     grouping::Grouping,
@@ -24,10 +26,10 @@ use crate::{
     result_columns::{COLUMNS_SETTING, FILE, HIDDEN_AT_FIRST, group_text, result_content, result_line, shown_code, text_content},
     result_row_key::ResultRowKey,
     result_rows::{ResultRowContent, ResultRows},
-    result_set::ResultSet,
+    result_set::{ColumnFilterRequested, ResultSet},
     results_menu::results_menu,
     results_toolbar::{description, summary, toolbar_items},
-    window_commands::{FILTER_RESULTS, GROUP_BY, RESULTS_KEY_CONTEXT, SEARCH_RESULTS},
+    window_commands::{FILTER_RESULTS, GROUP_BY, RESULTS_KEY_CONTEXT, SEARCH_RESULTS, SHOW_COLUMN_FILTER},
 };
 
 /// The most files that a replacement could not change that show at once. One scrolls to the others.
@@ -40,13 +42,13 @@ pub(crate) struct ResultsWindow {
     /// Find in Files, which knows on which window the commands act.
     service: Entity<FindInFiles>,
     /// The results that the window shows.
-    set: Entity<ResultSet>,
+    pub(crate) set: Entity<ResultSet>,
     /// The tool window that it is in.
     tool_window: ToolWindowId,
     /// The tool windows, which know whether this one can be seen.
     docking: Entity<DockingService>,
     /// The list control.
-    list: Entity<ColumnList<ResultRows>>,
+    pub(crate) list: Entity<ColumnList<ResultRows>>,
     /// Whether the list shows plain text.
     is_text: bool,
     /// The row that was selected last when the list was refreshed, to show it once another is.
@@ -54,7 +56,7 @@ pub(crate) struct ResultsWindow {
     /// The search whose results the list shows.
     operation: Option<u64>,
     /// The focus handle of the whole window.
-    focus_handle: FocusHandle,
+    pub(crate) focus_handle: FocusHandle,
     /// The box with the text that the shown results have.
     search_field: Entity<TextField>,
     /// The text by which the results were filtered when the box was filled last.
@@ -63,12 +65,14 @@ pub(crate) struct ResultsWindow {
     list_boxes: [(CommandId, ToolbarButtonBounds); 2],
     /// The open list with the command of its box.
     open_list: Option<(CommandId, Entity<MenuPopup>, Subscription)>,
+    /// The list of a column's values, while the user has it open or waits for it.
+    pub(crate) column_filter: Option<ColumnFilterList>,
     /// Where the context menu opens when the window is drawn next.
     pending_context_menu: Option<Point<Pixels>>,
     /// The open context menu.
     context_menu: Option<(Entity<MenuPopup>, Subscription)>,
-    /// The subscriptions to the results, the settings, the list control and the search box.
-    _subscriptions: [Subscription; 4],
+    /// The subscriptions to the results, the settings, the wishes for the list of a column, the list control and the search box.
+    _subscriptions: [Subscription; 5],
 }
 
 impl ResultsWindow {
@@ -88,6 +92,7 @@ impl ResultsWindow {
             ColumnList::new("find-results", columns, rows, move |app| &selecting.read(app).selection, list_focus)
                 .with_row_height(row_height)
                 .with_hidden_at_first(&HIDDEN_AT_FIRST)
+                .with_filters(&FilteredColumn::IDS)
                 .with_minimum_width(FILE, theme.metrics.find_results_file_minimum_width)
         });
         let style = TextFieldStyle {
@@ -99,6 +104,7 @@ impl ResultsWindow {
         let subscriptions = [
             context.observe(service, |this, _, observer_context| this.refresh(observer_context)),
             context.observe_global::<SettingsRegistry>(Self::refresh),
+            context.subscribe(set, |this, _, ColumnFilterRequested(column), set_context| this.open_column_filter(*column, set_context)),
             context.subscribe(&list, |this, _, event: &ColumnListEvent<ResultRowKey>, list_context| this.handle_list_event(*event, list_context)),
             context.subscribe(&search_field, |this, field, event: &TextFieldEvent, field_context| match event {
                 TextFieldEvent::Changed => this.search_results(field.read(field_context).text().to_owned(), field_context),
@@ -120,6 +126,7 @@ impl ResultsWindow {
             filled_text: String::new(),
             list_boxes: [FILTER_RESULTS, GROUP_BY].map(|command| (command, ToolbarButtonBounds::default())),
             open_list: None,
+            column_filter: None,
             pending_context_menu: None,
             context_menu: None,
             _subscriptions: subscriptions,
@@ -161,6 +168,7 @@ impl ResultsWindow {
         let is_new_search = operation != self.operation;
         self.operation = operation;
         let filter_text = set.filters.text().to_owned();
+        let filtered = set.filters.columns().filtered_columns().map(FilteredColumn::id).collect();
         if self.filled_text != filter_text {
             self.search_field.update(context, |field, field_context| {
                 if field.text() != filter_text {
@@ -177,6 +185,7 @@ impl ResultsWindow {
                 list.set_content(shown, look, list_context);
             }
             list.set_arrangement(arrangement, list_context);
+            list.set_filtered_columns(filtered, list_context);
             list.set_rows(rows, None, list_context);
             if is_new_search {
                 list.scroll_to_top(list_context);
@@ -185,11 +194,12 @@ impl ResultsWindow {
                 list.scroll_to(key, list_context);
             }
         });
+        self.update_filter_values(context);
         context.notify();
     }
 
     /// Makes the commands act on this window, because the user does something in it (FINDFILES-073).
-    fn become_used(&self, context: &mut Context<'_, Self>) {
+    pub(crate) fn become_used(&self, context: &mut Context<'_, Self>) {
         self.service.update(context, |find, find_context| find.use_window(&self.set, find_context));
     }
 
@@ -218,6 +228,13 @@ impl ResultsWindow {
                 }
                 self.pending_context_menu = Some(position);
                 context.notify();
+                return;
+            }
+            ColumnListEvent::FilterRequested(column) => {
+                context.defer(move |app| {
+                    let outcome = CommandDispatcher::run(SHOW_COLUMN_FILTER, &CommandArguments::default().with("column", column), app);
+                    tracing::debug!(column, ?outcome, "the filter of a column was clicked");
+                });
                 return;
             }
             ColumnListEvent::WidthsChanged => {
@@ -256,9 +273,27 @@ impl ResultsWindow {
 
     /// Passes a key pressed in the window, but not in a control of its toolbar, on to the list.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
-        if self.focus_handle.is_focused(window) && self.list.update(context, |list, list_context| list.key_down(event, list_context)) {
+        if !self.focus_handle.is_focused(window) {
+            return;
+        }
+        if let Some(first) = self.first_result_below_heading(event, context) {
+            self.list.update(context, |list, list_context| {
+                list.focus_heading(None, list_context);
+                list.scroll_to(first, list_context);
+            });
+            self.handle_list_event(ColumnListEvent::Selected { key: first, change: SelectionChange::Only }, context);
+            context.stop_propagation();
+        } else if self.list.update(context, |list, list_context| list.key_down(event, list_context)) {
             context.stop_propagation();
         }
+    }
+
+    /// Returns the first result that is shown if `event` is the key Down, which goes there from a heading while no row was selected (FINDFILES-089).
+    fn first_result_below_heading(&self, event: &KeyDownEvent, app: &App) -> Option<ResultRowKey> {
+        let set = self.set.read(app);
+        let is_from_heading = event.keystroke.key == "down" && !event.keystroke.modifiers.modified() && self.list.read(app).focused_heading().is_some();
+        let rows = set.results.rows();
+        if is_from_heading && set.selection.current(rows).is_none() { rows.shown_keys().next() } else { None }
     }
 
     /// Handles Esc in the search box before the box gets it: it empties the box, and goes back to the list when that is empty (FINDFILES-072).
@@ -343,6 +378,14 @@ impl ResultsWindow {
         toolbar_state(&items, app)
     }
 
+    /// Returns what the state calls the list that is open, if one is.
+    fn open_list_name(&self) -> Option<&'static str> {
+        if self.column_filter.as_ref().is_some_and(ColumnFilterList::is_open) {
+            return Some("columnFilter");
+        }
+        self.open_list.as_ref().map(|(command, ..)| if *command == GROUP_BY { "grouping" } else { "filter" })
+    }
+
     /// Returns what a person sees of the window (FINDFILES-062): the toolbar with what its boxes say, the line that repeats the search, the columns, the rows
     /// on the screen, and the last line, with the files above it that a replacement could not change. Rows are on the screen only while the window is.
     pub(crate) fn state(&self, app: &App) -> Value {
@@ -354,7 +397,9 @@ impl ResultsWindow {
             "filter": set.filters.files().name(),
             "grouping": set.grouping().name(),
             "searchText": set.filters.text(),
-            "openList": self.open_list.as_ref().map(|(command, ..)| if *command == GROUP_BY { "grouping" } else { "filter" }),
+            "openList": self.open_list_name(),
+            "columnFilters": set.filters.columns().filtered_columns().map(FilteredColumn::id).collect::<Vec<_>>(),
+            "columnFilter": self.column_filter.as_ref().and_then(|open| open.state(app)),
             "description": set.search.as_ref().map(description),
             "columns": list.columns_state(),
             "rows": rows,
@@ -377,6 +422,7 @@ impl Render for ResultsWindow {
         if let Some(position) = self.pending_context_menu.take() {
             self.open_context_menu(position, window, context);
         }
+        self.place_column_filter(window, context);
         let theme = ActiveTheme::of(context);
         let metrics = &theme.metrics;
         let set = self.set.read(context);
@@ -418,6 +464,7 @@ impl Render for ResultsWindow {
             .children(self.render_unwritten_files(&theme, context))
             .child(numbers)
             .children(self.open_list.as_ref().map(|(_, popup, _)| popup.clone()))
+            .children(self.column_filter.as_ref().and_then(ColumnFilterList::popup))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
     }
 }

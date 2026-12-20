@@ -5,12 +5,20 @@ use std::{mem, rc::Rc};
 use gpui::{App, AppContext as _, Context, Entity, Subscription};
 use rustide_commands::{CommandId, CommandOrigin};
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, DefaultPlace, DockingEvent, DockingService, GroupPlace, RegistrationError, StateRegistry, ToolWindowEntry, ToolWindowId,
-    ToolWindowInUse, add_tool_window, show_tool_window, tool_window,
+    CommandDispatcher, CommandHandler, DefaultPlace, DockingEvent, DockingService, GroupPlace, RegistrationError, SettingsRegistry, StateRegistry,
+    ToolWindowEntry, ToolWindowId, ToolWindowInUse, add_tool_window, show_tool_window, tool_window,
 };
 use serde_json::{Value, json};
 
-use crate::{FIND_RESULTS_WINDOW, FindInFiles, result_set::ResultSet, results_toolbar::title, results_window::ResultsWindow, window_commands::COPY};
+use crate::{
+    FIND_RESULTS_WINDOW, FindInFiles,
+    column_filters::FilteredColumn,
+    result_columns::{COLUMNS_SETTING, is_hidden},
+    result_set::{ColumnFilterRequested, ResultSet},
+    results_toolbar::title,
+    results_window::ResultsWindow,
+    window_commands::COPY,
+};
 
 /// The tool windows with results, in the order of their numbers: one more than can keep their results, so that there is always one for the next search.
 const TOOL_WINDOWS: [ToolWindowId; 6] = [
@@ -74,7 +82,7 @@ pub(crate) fn register_results_windows(service: &Entity<FindInFiles>, docking: &
     StateRegistry::register(
         app,
         RESULTS_WINDOW_STATE,
-        "The window with results of Find in Files that was used last, as the user sees it: its toolbar, the line that repeats the search, the columns, the rows on the screen, the files that a replacement could not change, each with the reason, and the last line with the numbers. A row is a group, which is a folder or a file with its number of matching lines, or a result. The state find-in-files.results holds all results.",
+        "The window with results of Find in Files that was used last, as the user sees it: its toolbar, the line that repeats the search, the columns, the rows on the screen, the files that a replacement could not change, each with the reason, and the last line with the numbers. columnFilters are the columns of which some values are hidden, and columnFilter is the open list of the values of one, with its rows on the screen, or null. A row is a group, which is a folder or a file with its number of matching lines, or a result. The state find-in-files.results holds all results.",
         Rc::new(move |reader_app| windows.read(reader_app).used_last_state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -99,6 +107,22 @@ pub(crate) fn show_results(service: &Entity<FindInFiles>, docking: &Entity<Docki
         } else {
             show_tool_window(&shown_in, id, app)
         }
+    })
+}
+
+/// Returns what the command does that opens the list with the values of a column in the window that was used last (FINDFILES-086).
+pub(crate) fn show_column_filter(service: &Entity<FindInFiles>, docking: &Entity<DockingService>) -> CommandHandler {
+    let (found_in, shown_in) = (service.clone(), docking.clone());
+    Rc::new(move |arguments, app| {
+        let column = FilteredColumn::from_arguments(arguments)?;
+        if is_hidden(&SettingsRegistry::get(app, &COLUMNS_SETTING), column.id()) {
+            return Err(format!("The column \"{}\" is hidden.", column.id()));
+        }
+        let set = found_in.read(app).used_last().clone();
+        let id = tool_window_of(&set, app).filter(|_| set.read(app).is_open).ok_or_else(|| "There is no window with results.".to_owned())?;
+        show_tool_window(&shown_in, id, app)?;
+        set.update(app, |_, context| context.emit(ColumnFilterRequested(column)));
+        Ok(())
     })
 }
 

@@ -9,6 +9,7 @@ use rustide_user_interface::{CommandDispatcher, CommandHandler, PathDialog, Sett
 use crate::{
     FindInFiles,
     chosen_folders::ChosenFolders,
+    column_filters::FilteredColumn,
     file_filter::FileFilter,
     find_choice::FindChoice,
     find_commands::enable_while,
@@ -32,6 +33,10 @@ pub(crate) const MODIFY_FIND: CommandId = CommandId::new("find-in-files.modify-f
 pub(crate) const COPY: CommandId = CommandId::new("find-in-files.copy");
 /// Toolbar: which files' results are shown (FINDFILES-032).
 pub(crate) const FILTER_RESULTS: CommandId = CommandId::new("find-in-files.filter-results");
+/// The list of a column's values: shows or hides the results that have one of them, or all (FINDFILES-089).
+pub(crate) const FILTER_COLUMN: CommandId = CommandId::new("find-in-files.filter-column");
+/// The icon in the heading of a column: opens the list of its values (FINDFILES-086).
+pub(crate) const SHOW_COLUMN_FILTER: CommandId = CommandId::new("find-in-files.show-column-filter");
 /// Toolbar: Clear All Filters (FINDFILES-032).
 pub(crate) const CLEAR_ALL_FILTERS: CommandId = CommandId::new("find-in-files.clear-all-filters");
 /// Toolbar: how the results are grouped (FINDFILES-032).
@@ -60,6 +65,10 @@ const CHOICES_ARE_THE_USERS: &str = "It changes what the user chose in the windo
 /// Why no agent runs [`CHOOSE_FOLDERS`].
 const FOLDERS_ARE_ASKED_FOR: &str = "It opens a dialog in which the user chooses a folder. A search takes the paths of its folders as lookIn.";
 
+/// Why no agent runs [`SHOW_COLUMN_FILTER`].
+const LIST_IS_THE_USERS: &str =
+    "It opens a list in which the user checks the values that are shown. The command find-in-files.filter-column shows and hides them.";
+
 /// What [`SET_CHOICE`] calls the text in the box Look in, which can be anything while the user types it, and the label of a place (FINDFILES-082).
 pub(crate) const LOOK_IN_TEXT: &str = "lookInText";
 
@@ -83,6 +92,31 @@ const CHOICE_PARAMETERS: &[CommandParameter] = &[
 const FILTER_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "filter",
     description: "The files whose results are shown: all-files, current-document, changed-documents (the open ones with unsaved changes) or open-documents.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The input of [`FILTER_COLUMN`].
+const COLUMN_FILTER_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "column",
+        description: "The column whose values are meant: file, path or extension.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+    CommandParameter {
+        name: "value",
+        description: "The value whose results are shown or hidden: the whole path for file, a folder for path, and what the name ends in, such as .cs, for extension, which is empty for a file without one. All values of the column are meant when it is left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter { name: "isShown", description: "Whether these results are shown: true or false.", kind: ParameterKind::Text, is_required: true },
+];
+
+/// The input of [`SHOW_COLUMN_FILTER`].
+const FILTER_LIST_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "column",
+    description: "The column whose values are listed: file, path or extension.",
     kind: ParameterKind::Text,
     is_required: true,
 }];
@@ -140,6 +174,8 @@ pub(crate) struct ShowingHandlers {
     pub(crate) modify_find: CommandHandler,
     /// [`SHOW_RESULTS`].
     pub(crate) show_results: CommandHandler,
+    /// [`SHOW_COLUMN_FILTER`].
+    pub(crate) show_column_filter: CommandHandler,
 }
 
 /// Registers the commands of the windows but the one that shows "Find and Replace". `showing` is what those do that show a window.
@@ -148,7 +184,7 @@ pub(crate) struct ShowingHandlers {
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_window_commands(app: &mut App, service: &Entity<FindInFiles>, showing: ShowingHandlers) -> Result<(), CommandError> {
-    let ShowingHandlers { show_replace, modify_find, show_results } = showing;
+    let ShowingHandlers { show_replace, modify_find, show_results, show_column_filter } = showing;
     CommandDispatcher::register(app, Command::new(REPLACE_IN_FILES, "Replace in Files").with_shortcut("Ctrl+Shift+H"), Some(show_replace))?;
     let changed = service.clone();
     let set_choice: CommandHandler = Rc::new(move |arguments, handler_app| {
@@ -174,6 +210,7 @@ pub(crate) fn register_window_commands(app: &mut App, service: &Entity<FindInFil
     enable_while(app, COPY, service, |_, set, _| set.has_selected_result());
     register_filter_commands(app, service)?;
     register_column_commands(app, service)?;
+    register_column_filter_commands(app, service, show_column_filter)?;
     let looked_in = service.clone();
     let choose_folders: CommandHandler = Rc::new(move |_, handler_app| {
         let chosen = looked_in.clone();
@@ -249,11 +286,30 @@ fn register_filter_commands(app: &mut App, service: &Entity<FindInFiles>) -> Res
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(CLEAR_ALL_FILTERS, "Clear All Filters").with_icon("clear-all-filters"), Some(clear))?;
-    enable_while(app, CLEAR_ALL_FILTERS, service, |_, set, _| set.has_filters());
+    enable_while(app, CLEAR_ALL_FILTERS, service, |_, set, _| set.has_filters_to_clear());
     let kept = service.clone();
     let keep: CommandHandler = Rc::new(move |_, handler_app| kept.update(handler_app, FindInFiles::toggle_kept));
     CommandDispatcher::register(app, Command::new(KEEP_RESULTS, "Keep Results").with_icon("status-padlock"), Some(keep))?;
     enable_while(app, KEEP_RESULTS, service, FindInFiles::can_toggle_kept);
+    Ok(())
+}
+
+/// Registers the commands for the filters of the columns (FINDFILES-089), of which `show_list` is what [`SHOW_COLUMN_FILTER`] does. List View has no headings.
+fn register_column_filter_commands(app: &mut App, service: &Entity<FindInFiles>, show_list: CommandHandler) -> Result<(), CommandError> {
+    let filtered = service.clone();
+    let filter: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let column = FilteredColumn::from_arguments(arguments)?;
+        let is_shown = arguments.get("isShown").and_then(|value| value.parse().ok()).ok_or_else(|| "isShown is either true or false.".to_owned())?;
+        let results = filtered.read(handler_app).used_last().clone();
+        results.update(handler_app, |this, context| this.filter_column(column, arguments.get("value"), is_shown, context))
+    });
+    let filter_command = Command::new(FILTER_COLUMN, "Filter Find Results by Column").with_parameters(COLUMN_FILTER_PARAMETERS);
+    CommandDispatcher::register(app, filter_command, Some(filter))?;
+    let show_command = Command::new(SHOW_COLUMN_FILTER, "Show Filter of Results Column")
+        .with_parameters(FILTER_LIST_PARAMETERS)
+        .with_agent_access(AgentAccess::UserOnly { reason: LIST_IS_THE_USERS });
+    CommandDispatcher::register(app, show_command, Some(show_list))?;
+    enable_while(app, SHOW_COLUMN_FILTER, service, |_, _, read_app| !SettingsRegistry::get(read_app, &LIST_VIEW_SETTING));
     Ok(())
 }
 

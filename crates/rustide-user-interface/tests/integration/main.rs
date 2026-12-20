@@ -92,6 +92,7 @@ mod undo_list;
 mod undo_shell;
 mod undo_step_states;
 mod undo_text_field;
+mod value_filter_list;
 mod waiting_questions;
 mod window_activation;
 mod window_layout;

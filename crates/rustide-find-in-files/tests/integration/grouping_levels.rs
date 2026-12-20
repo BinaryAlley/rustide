@@ -93,7 +93,6 @@ fn toggle_grouping_when_levels_are_switched_on_should_make_each_new_one_the_inne
         // Arrange
         let settings = tempfile::tempdir().expect("a temporary folder can be made");
         let (windows, files) = grouped_files(&settings).expect("the shell can be set up");
-        let solution = files.path("Shop").display().to_string();
 
         // Act
         for level in switched {
@@ -112,7 +111,7 @@ fn toggle_grouping_when_levels_are_switched_on_should_make_each_new_one_the_inne
             let innermost = groups.get(groups.len().saturating_sub(switched.len())..).unwrap_or_default();
             assert!(innermost.len() == switched.len() && (groups.len() == switched.len() || is_path_outermost), "{grouping}, {result}: {groups:?}");
             for (group, level) in innermost.iter().zip(switched) {
-                let is_whole = *level != "path" || is_path_outermost || group.contains(&solution);
+                let is_whole = *level != "path" || is_path_outermost || group.contains(&files.path(&format!("Shop/{}", part_of(level))).display().to_string());
                 assert!(group.to_lowercase().contains(&part_of(level).to_lowercase()) && is_whole, "{grouping}, {result}, {level}: {groups:?}");
             }
         }

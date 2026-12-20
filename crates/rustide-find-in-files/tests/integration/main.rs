@@ -5,6 +5,8 @@ mod append_window_box;
 mod appended_results;
 mod buttons_of_each_window;
 mod changing_open_documents;
+mod column_filter_focus;
+mod column_filters;
 mod document_parts;
 mod expressions;
 mod file_types;

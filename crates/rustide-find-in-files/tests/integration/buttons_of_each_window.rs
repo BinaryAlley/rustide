@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::{
     find_shell::{NEXT_RESULT, PREVIOUS_RESULT, REFRESH, STOP, many_files, value_at},
     results_window::{COPY, place, searched},
-    window_shell::{CLEAR_ALL_FILTERS, KEEP_RESULTS, SEARCH_RESULTS, SHOW_RESULTS, WindowShell, bounds_of, button, click, click_at_once},
+    window_shell::{CLEAR_ALL_FILTERS, FILTER_RESULTS, KEEP_RESULTS, SEARCH_RESULTS, SHOW_RESULTS, WindowShell, bounds_of, button, click, click_at_once},
 };
 
 /// The buttons that only a window with results, a filter and a selected row can use.
@@ -47,6 +47,8 @@ impl TwoWindows {
         let (windows, files) = searched()?;
         windows.shell.run(SEARCH_RESULTS, &[("text", "Cart.cs")]);
         windows.shell.run(NEXT_RESULT, &[]);
+        // The text in the search box alone does not enable Clear All Filters.
+        windows.shell.run(FILTER_RESULTS, &[("filter", "open-documents")]);
         windows.shell.run(KEEP_RESULTS, &[]);
         windows.shell.find("nowhere at all", &[]);
         let two = Self { windows, floating, files };

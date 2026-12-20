@@ -9,6 +9,7 @@ use gpui::{AppContext as _, Context, Task};
 use rustide_user_interface::{SettingsRegistry, drop_in_background};
 
 use crate::{
+    column_filters::FilteredColumn,
     file_filter::FileFilter,
     grouping::{GROUP_BY_SETTING, Grouping, LIST_VIEW_SETTING},
     result_filters::ResultFilters,
@@ -63,9 +64,21 @@ impl ResultSet {
         }
     }
 
-    /// Returns whether any result may be hidden.
-    pub(crate) fn has_filters(&self) -> bool {
-        self.filters.is_active()
+    /// Shows or hides the results whose `column` has the value `value`, or all of them without one (FINDFILES-089).
+    ///
+    /// # Errors
+    ///
+    /// Returns that no result has the value.
+    pub(crate) fn filter_column(&mut self, column: FilteredColumn, value: Option<&str>, is_shown: bool, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if self.filters.columns_mut().set_shown(column, value, is_shown, self.results.rows())? {
+            self.show_anew(context);
+        }
+        Ok(())
+    }
+
+    /// Returns whether there is something for Clear All Filters: a text in the search box alone is not (FINDFILES-072).
+    pub(crate) fn has_filters_to_clear(&self) -> bool {
+        self.filters.has_more_than_text()
     }
 
     /// Returns whether a selected result is shown.

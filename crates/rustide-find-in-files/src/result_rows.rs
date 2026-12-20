@@ -33,7 +33,7 @@ use crate::{
 const MOST_SEARCHED_AT_ONCE: usize = 1_000;
 
 /// The most files that are looked at there for anything else.
-const MOST_FILES_AT_ONCE: usize = 5_000;
+pub(crate) const MOST_FILES_AT_ONCE: usize = 5_000;
 
 /// The results of a search at one moment, and the rows that show those of them that fit the filters (FINDFILES-033, FINDFILES-072): the folder that all files
 /// share, the folders below it and the files, each with the results in it under it, or other groups (FINDFILES-088).
@@ -179,6 +179,16 @@ impl ResultRows {
     /// Returns the file at `index`.
     pub(crate) fn file(&self, index: usize) -> Option<&ListedFile> {
         self.files.get(index)
+    }
+
+    /// Returns how many files have results, each counted once for each search that found something in it.
+    pub(crate) const fn file_count(&self) -> usize {
+        self.files.length()
+    }
+
+    /// Returns these files with what was found in them, shown or not, in their order.
+    pub(crate) fn found_files(&self) -> impl Iterator<Item = &FoundFile> {
+        (0..self.files.length()).filter_map(|index| self.files.get(index)).map(|file| &*file.found)
     }
 
     /// Returns the file at `index`, to move its results.

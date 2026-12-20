@@ -3,18 +3,22 @@
 use std::{cell::RefCell, collections::BTreeMap, fmt, mem, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Font, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, ScrollStrategy,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled, StyledText, TextOverflow, UniformListScrollHandle, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px, uniform_list,
+    AnyElement, App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Font, FontWeight, HighlightStyle, Hsla, InteractiveElement as _,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle,
+    ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled, StyledText, TextOverflow, UniformListScrollHandle, Window, canvas, div,
+    point, prelude::FluentBuilder as _, px, uniform_list,
 };
 use rustide_theme::{LogicalPixels, Theme};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    ActiveTheme, ColumnArrangement, ColumnWidth, ListCell, ListColumn, ListRows, ListSelection, SelectionChange, TooltipView, drop_in_background, editor_font,
-    icon, list_scroll_bar::ListScrollBar, pointer_capture::pointer_capture, single_line::CUT_OFF_MARK, text_measure::text_width_in_editor_font, to_color,
+    ActiveTheme, ColumnArrangement, ColumnWidth, ListCell, ListColumn, ListRows, ListSelection, SelectionChange, TooltipView, dotted_line::dotted_outline,
+    drop_in_background, editor_font, icon, list_scroll_bar::ListScrollBar, pointer_capture::pointer_capture, single_line::CUT_OFF_MARK,
+    text_measure::text_width_in_editor_font, to_color,
 };
+
+/// The icon of a filter in a heading.
+const FILTER_ICON: &str = "column-filter";
 
 /// Returns the selection that a list draws.
 type SelectionReader<R> = Rc<dyn for<'app> Fn(&'app App) -> &'app ListSelection<R>>;
@@ -59,6 +63,8 @@ pub enum ColumnListEvent<K> {
         /// Where the pointer was.
         position: Point<Pixels>,
     },
+    /// The user clicked the icon of the filter in the heading of the column with this id ([`ColumnList::with_filters`]).
+    FilterRequested(&'static str),
     /// The user dragged the line between two headings to another place. [`ColumnList::arrangement`] has the widths now, for the owner to keep.
     WidthsChanged,
 }
@@ -90,6 +96,9 @@ struct LineDrag {
 /// - The user can hide columns and drag the lines behind the headings once the owner gives the list an arrangement ([`Self::set_arrangement`]), which the owner
 ///   keeps. Dragging a line changes the width of the column at its left and of no other. When the columns need more room than there is, the list scrolls to the
 ///   side, and when they need less, the rest stays free.
+/// - The headings of some columns can have the icon of a filter ([`Self::with_filters`]), which shows while the pointer is over the heading or the column is
+///   filtered ([`Self::set_filtered_columns`]). The owner opens the list of the values below the heading ([`Self::heading_bounds`]), and gives the heading the
+///   focus afterwards ([`Self::focus_heading`]), from which a key goes back to the rows.
 /// - As text ([`ColumnListLook::Text`]) it scrolls to the side as far as its widest line goes ([`ListRows::widest_row`]).
 /// - What a person sees can be read: [`Self::columns_state`], [`Self::rows_state`] and [`Self::message`] are for the owner's state.
 pub struct ColumnList<R: ListRows> {
@@ -105,10 +114,18 @@ pub struct ColumnList<R: ListRows> {
     hidden_at_first: &'static [&'static str],
     /// The narrowest widths of the columns that cannot get as narrow as the others, by their ids.
     own_minimum_widths: BTreeMap<&'static str, LogicalPixels>,
+    /// The ids of the columns whose headings have the icon of a filter.
+    with_filters: &'static [&'static str],
+    /// The ids of those that are filtered.
+    filtered: Vec<&'static str>,
+    /// The id of the column whose heading the pointer is over.
+    hovered_heading: Option<&'static str>,
+    /// The id of the column whose heading has the focus in place of the rows.
+    focused_heading: Option<&'static str>,
     /// The line that the user drags.
     drag: Option<LineDrag>,
-    /// How wide the headings were drawn last, by the ids of their columns.
-    heading_widths: Rc<RefCell<BTreeMap<&'static str, f32>>>,
+    /// Where the headings were drawn last, by the ids of their columns.
+    heading_bounds: Rc<RefCell<BTreeMap<&'static str, Bounds<Pixels>>>>,
     /// The rows.
     rows: R,
     /// Reads the selection.
@@ -167,8 +184,12 @@ impl<R: ListRows> ColumnList<R> {
             arrangement: None,
             hidden_at_first: &[],
             own_minimum_widths: BTreeMap::new(),
+            with_filters: &[],
+            filtered: Vec::new(),
+            hovered_heading: None,
+            focused_heading: None,
             drag: None,
-            heading_widths: Rc::default(),
+            heading_bounds: Rc::default(),
             rows,
             selection: Rc::new(selection),
             focus_handle,
@@ -201,6 +222,40 @@ impl<R: ListRows> ColumnList<R> {
     pub fn with_minimum_width(mut self, id: &'static str, width: LogicalPixels) -> Self {
         self.own_minimum_widths.insert(id, width);
         self
+    }
+
+    /// Returns the list with the icon of a filter in the headings of the columns `ids`.
+    #[must_use]
+    pub const fn with_filters(mut self, ids: &'static [&'static str]) -> Self {
+        self.with_filters = ids;
+        self
+    }
+
+    /// Says that the columns `ids` are filtered, whose icons can be seen all the time then.
+    pub fn set_filtered_columns(&mut self, ids: Vec<&'static str>, context: &mut Context<'_, Self>) {
+        if self.filtered != ids {
+            self.filtered = ids;
+            context.notify();
+        }
+    }
+
+    /// Gives the heading of the column `id` the place of the keyboard in the list, which a dotted outline shows while the list has the focus, or takes it
+    /// away. A click on a row and a key that goes to one take it away, too.
+    pub fn focus_heading(&mut self, id: Option<&'static str>, context: &mut Context<'_, Self>) {
+        if self.focused_heading != id {
+            self.focused_heading = id;
+            context.notify();
+        }
+    }
+
+    /// Returns the id of the column whose heading has the place of the keyboard, if one has it.
+    pub const fn focused_heading(&self) -> Option<&'static str> {
+        self.focused_heading
+    }
+
+    /// Returns where the heading of the column `id` was drawn last in the window, the line behind it included, or `None` when it never was.
+    pub fn heading_bounds(&self, id: &str) -> Option<Bounds<Pixels>> {
+        self.heading_bounds.borrow().get(id).copied()
     }
 
     /// Returns the rows.
@@ -261,7 +316,7 @@ impl<R: ListRows> ColumnList<R> {
     }
 
     /// Does what the pressed key means in the list, and returns whether it means something there.
-    pub fn key_down(&self, event: &KeyDownEvent, context: &mut Context<'_, Self>) -> bool {
+    pub fn key_down(&mut self, event: &KeyDownEvent, context: &mut Context<'_, Self>) -> bool {
         let modifiers = event.keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
             return false;
@@ -290,6 +345,7 @@ impl<R: ListRows> ColumnList<R> {
         };
         let selectable = (target..=last).find_map(|position| self.rows.key_at(position).filter(|key| self.rows.can_be_selected(*key)));
         if let Some(key) = selectable {
+            self.focus_heading(None, context);
             self.scroll_to(key, context);
             context.emit(ColumnListEvent::Selected { key, change: if modifiers.shift { SelectionChange::Range } else { SelectionChange::Only } });
         }
@@ -392,7 +448,7 @@ impl<R: ListRows> ColumnList<R> {
         div().id(ElementId::Name(format!("line-{column}-{heading}").into())).absolute().top_0().h_full().cursor_col_resize().on_mouse_down(
             MouseButton::Left,
             context.listener(move |this, event: &MouseDownEvent, _, drag_context| {
-                let width = this.heading_widths.borrow().get(column).copied().unwrap_or_default();
+                let width = this.heading_bounds(column).map_or(0.0, |drawn| drawn.size.width.into());
                 this.drag = Some(LineDrag { column, width, start: event.position.x });
                 drag_context.stop_propagation();
                 drag_context.notify();
@@ -412,10 +468,10 @@ impl<R: ListRows> ColumnList<R> {
         let has_the_rest = |other: &&ListColumn| other.id != column && other.width == ColumnWidth::Rest;
         let others: Vec<&'static str> = self.shown_columns().filter(has_the_rest).map(|other| other.id).collect();
         let Some(arrangement) = &mut self.arrangement else { return };
-        let drawn = self.heading_widths.borrow();
+        let drawn = self.heading_bounds.borrow();
         for other in others {
-            if let Some(present) = drawn.get(other).copied().filter(|_| arrangement.width_of(other).is_none()) {
-                arrangement.set_width(other, present);
+            if let Some(present) = drawn.get(other).filter(|_| arrangement.width_of(other).is_none()) {
+                arrangement.set_width(other, present.size.width.into());
             }
         }
         drop(drawn);
@@ -486,35 +542,67 @@ impl<R: ListRows> ColumnList<R> {
         }
     }
 
-    /// Returns the headings, with a line below them and one after each. Together they need the room `needed_width`.
-    fn render_headings(&self, right_inset: f32, needed_width: Pixels, theme: &Theme, context: &Context<'_, Self>) -> Div {
-        let (colors, metrics) = (&theme.colors, &theme.metrics);
-        let line = to_color(colors.column_heading_line);
-        let columns: Vec<&ListColumn> = self.shown_columns().collect();
+    /// Returns the heading of `column`, with a line behind it. `before` is the column at its left whose width the user can drag there, and `has_focus` says
+    /// whether the keyboard is at the heading.
+    fn render_heading(&self, column: &ListColumn, before: Option<&ListColumn>, has_focus: bool, theme: &Theme, context: &Context<'_, Self>) -> Stateful<Div> {
+        let (colors, metrics, name, id) = (&theme.colors, &theme.metrics, self.name, column.id);
         let is_draggable = self.arrangement.as_ref().is_some_and(|arrangement| !arrangement.are_widths_locked());
+        // A heading that does nothing when it is clicked does not light up.
+        let is_hovered = self.hovered_heading == Some(id) && !self.with_filters.is_empty();
         let reach = px(metrics.column_line_reach.get());
+        let drawn = Rc::clone(&self.heading_bounds);
+        let recorder = canvas(
+            move |bounds, _, _| {
+                drawn.borrow_mut().insert(id, bounds);
+            },
+            |_, (), _, _| {},
+        );
+        self.column_box(column, theme)
+            .id(ElementId::Name(format!("heading-{id}").into()))
+            .relative()
+            .debug_selector(move || format!("{name}-heading-{id}"))
+            .px(px(metrics.list_cell_inset.get()))
+            .border_r_1()
+            .border_color(to_color(colors.column_heading_line))
+            .when(is_hovered, |heading| heading.bg(to_color(colors.highlight_fill)))
+            .on_hover(context.listener(move |this, is_inside: &bool, _, hover_context| {
+                if *is_inside {
+                    this.hovered_heading = Some(id);
+                } else if this.hovered_heading == Some(id) {
+                    this.hovered_heading = None;
+                }
+                hover_context.notify();
+            }))
+            .child(div().flex_1().min_w_0().truncate().child(column.heading))
+            // Around the line on the right, which belongs to the heading.
+            .child(recorder.absolute().top_0().left_0().right(px(-1.0)).h_full())
+            .when(has_focus, |heading| heading.child(dotted_outline(to_color(colors.focus_outline)).top_0().left_0()))
+            .children(before.filter(|_| is_draggable).map(|other| Self::render_line_handle(other.id, id, context).left_0().w(reach)))
+            .children(is_draggable.then(|| Self::render_line_handle(id, id, context).right(px(-1.0)).w(reach + px(1.0))))
+    }
+
+    /// Returns the icon in the heading of the column `id` that opens the list of its values, while it can be seen.
+    fn render_filter_icon(&self, id: &'static str, window: &Window, context: &Context<'_, Self>) -> Option<Stateful<Div>> {
+        let (name, is_seen) = (self.name, self.hovered_heading == Some(id) || self.filtered.contains(&id));
+        (is_seen && self.with_filters.contains(&id)).then(|| {
+            div()
+                .id("filter")
+                .debug_selector(move || format!("{name}-heading-{id}-filter"))
+                .flex_none()
+                .child(icon(FILTER_ICON, window))
+                .on_click(context.listener(move |_, _, _, click_context| click_context.emit(ColumnListEvent::FilterRequested(id))))
+        })
+    }
+
+    /// Returns the headings, with a line below them and one after each. Together they need the room `needed_width`.
+    fn render_headings(&self, (right_inset, needed_width): (f32, Pixels), theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Div {
+        let (colors, metrics) = (&theme.colors, &theme.metrics);
+        let focused = self.focused_heading.filter(|_| self.focus_handle.is_focused(window));
+        let columns: Vec<&ListColumn> = self.shown_columns().collect();
         let headings = columns.iter().enumerate().map(|(index, column)| {
-            let (name, id) = (self.name, column.id);
-            let before = index.checked_sub(1).and_then(|position| columns.get(position)).filter(|_| is_draggable);
-            let drawn = Rc::clone(&self.heading_widths);
-            let recorder = canvas(
-                move |bounds, _, _| {
-                    drawn.borrow_mut().insert(id, bounds.size.width.into());
-                },
-                |_, (), _, _| {},
-            );
-            self.column_box(column, theme)
-                .relative()
-                .debug_selector(move || format!("{name}-heading-{id}"))
-                .px(px(metrics.list_cell_inset.get()))
-                .border_r_1()
-                .border_color(line)
-                .child(div().truncate().child(column.heading))
-                // Around the line on the right, which belongs to the heading.
-                .child(recorder.absolute().top_0().left_0().right(px(-1.0)).h_full())
-                .children(before.map(|other| Self::render_line_handle(other.id, id, context).left_0().w(reach)))
-                .children(is_draggable.then(|| Self::render_line_handle(id, id, context).right(px(-1.0)).w(reach + px(1.0))))
-                .into_any_element()
+            let before = index.checked_sub(1).and_then(|position| columns.get(position)).copied();
+            let heading = self.render_heading(column, before, focused == Some(column.id), theme, context);
+            heading.children(self.render_filter_icon(column.id, window, context)).into_any_element()
         });
         div()
             .h(px(metrics.column_heading_height.get()))
@@ -523,7 +611,7 @@ impl<R: ListRows> ColumnList<R> {
             .flex_row()
             .pr(px(right_inset))
             .border_b_1()
-            .border_color(line)
+            .border_color(to_color(colors.column_heading_line))
             .text_color(to_color(colors.column_heading_text))
             .on_mouse_down(
                 MouseButton::Right,
@@ -604,7 +692,10 @@ impl<R: ListRows> ColumnList<R> {
                 };
                 let is_opening = event.click_count >= 2 && change == SelectionChange::Only;
                 let told = if is_opening { ColumnListEvent::Activated(key) } else { ColumnListEvent::Selected { key, change } };
-                clicked.update(app, |_, context| context.emit(told));
+                clicked.update(app, |list, context| {
+                    list.focus_heading(None, context);
+                    context.emit(told);
+                });
             })
             .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, app| {
                 let on = can_be_selected.then_some(key);
@@ -703,7 +794,7 @@ impl<R: ListRows> Render for ColumnList<R> {
         let right_inset = if has_scroll_bar { ListScrollBar::WIDTH } else { 0.0 };
         self.stay_inside(needed_width);
         let headings = match self.look {
-            ColumnListLook::Table => Some(self.render_headings(right_inset, needed_width, &theme, context)),
+            ColumnListLook::Table => Some(self.render_headings((right_inset, needed_width), &theme, window, context)),
             ColumnListLook::Text => None,
         };
         let dragging = self.drag.map(|_| {

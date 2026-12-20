@@ -37,10 +37,10 @@ const LINE: &str = "line";
 pub(crate) const COLUMN: &str = "column";
 
 /// The column with the folder of the file.
-const PATH: &str = "path";
+pub(crate) const PATH: &str = "path";
 
 /// The column with what the name of the file ends in.
-const EXTENSION: &str = "extension";
+pub(crate) const EXTENSION: &str = "extension";
 
 /// The only column of List View, with the whole line of a result.
 const TEXT: &str = "text";

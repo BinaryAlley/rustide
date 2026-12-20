@@ -1,4 +1,5 @@
-//! The check boxes and round buttons that dialogs, tool windows and lists share: [`check_box`], [`outlined_check_box`] and [`radio_button`].
+//! The check boxes and round buttons that dialogs, tool windows and lists share: [`check_box`], [`outlined_check_box`], [`mixed_check_box`] and
+//! [`radio_button`].
 
 use gpui::{
     AnyElement, App, Bounds, Div, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, PathBuilder, Pixels, SharedString, Styled as _, Window,
@@ -13,6 +14,9 @@ const CHECK_MARK_ICON: &str = "check-box-check";
 
 /// How wide the dot of a round button is, as a share of the button's size.
 const DOT_WIDTH: f32 = 0.5;
+
+/// How wide and tall the square of a check box for several things is, as a share of the box's size.
+const SQUARE_SIZE: f32 = 0.5;
 
 /// The corners of the line of a check mark that is drawn in a color of the theme, as shares of the box's size.
 const CHECK_MARK: [(f32, f32); 3] = [(0.2, 0.5), (0.42, 0.72), (0.8, 0.28)];
@@ -45,6 +49,15 @@ pub fn outlined_check_box(
 ) -> Div {
     let check_mark = is_checked.then(|| div().size_full().child(drawn_check_mark(to_color(mark))));
     framed_box(&name.into(), (width, height), outline, check_mark)
+}
+
+/// Returns the box of [`outlined_check_box`] for several things of which only some are checked, with a filled square in place of the mark (FINDFILES-089).
+/// Tests find the square as `name` with `-some` behind it.
+pub fn mixed_check_box(name: impl Into<SharedString>, size: (LogicalPixels, LogicalPixels), outline: ThemeColor, mark: ThemeColor) -> Div {
+    let box_name = name.into();
+    let square_name = format!("{box_name}-some");
+    let square = div().debug_selector(move || square_name).size(relative(SQUARE_SIZE)).bg(to_color(mark));
+    framed_box(&box_name, size, outline, None).child(square)
 }
 
 /// Returns a round button of the size `size` that chooses one of a few things, with a dot in it when it `is_chosen`. Its colors say the same as those of

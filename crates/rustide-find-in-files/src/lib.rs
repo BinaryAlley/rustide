@@ -6,6 +6,8 @@ mod arranged_rows;
 mod block_list;
 mod chosen_folders;
 mod chosen_part;
+mod column_filter_list;
+mod column_filters;
 mod current_parts;
 mod edited_files;
 mod file_filter;

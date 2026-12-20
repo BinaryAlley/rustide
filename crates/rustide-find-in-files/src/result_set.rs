@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use gpui::{AppContext as _, Context, Subscription, Task};
+use gpui::{AppContext as _, Context, EventEmitter, Subscription, Task};
 use rustide_commands::CommandOrigin;
 use rustide_text::TextSnapshot;
 use rustide_text_search::TextPattern;
@@ -20,6 +20,7 @@ use serde_json::Value;
 
 use crate::{
     active_search::{ActiveSearch, SearchStatus},
+    column_filters::FilteredColumn,
     edited_files::EditedFile,
     grouping::{GROUP_BY_SETTING, Grouping, LIST_VIEW_SETTING},
     path_key::PathKey,
@@ -109,6 +110,12 @@ pub(crate) enum EarlierResults {
     /// It adds its own to them.
     Kept,
 }
+
+/// The user wants the list with the values of this column (FINDFILES-086).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ColumnFilterRequested(pub(crate) FilteredColumn);
+
+impl EventEmitter<ColumnFilterRequested> for ResultSet {}
 
 impl ResultSet {
     /// Creates the results of the window with the number `number`, which is not there yet. They know the `edits` that were made before.

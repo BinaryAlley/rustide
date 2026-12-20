@@ -125,3 +125,37 @@ fn toggle_column_when_an_agent_runs_it_should_change_the_list_that_it_reads() {
     assert_eq!((&result["path"], &result["extension"]), (&json!(folder), &json!(".cs")), "{window}");
     assert!(window["summary"].as_str().is_some_and(|line| line.starts_with("Matching lines: 1 ")), "{window}");
 }
+
+/// Covers FINDFILES-086 and FINDFILES-089: an agent filters by the values of a column and reads what is shown. The list of the values is for the user only.
+#[test]
+fn filter_column_when_an_agent_runs_it_should_hide_the_results_that_it_names() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    let names = ["Shop/App/Cart.cs", "Shop/App/LICENSE"];
+    for name in names {
+        files.write(name, "one Total here\n");
+    }
+    files.add_project("App", &names);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    shared.open_window();
+    shared.agent_call(FIND_ALL, json!({ "text": "Total", "lookIn": "entire-solution" }));
+    let shown_files = |window: &Value| -> Vec<Value> {
+        let rows = window["rows"].as_array().into_iter().flatten();
+        rows.filter(|row| row["kind"] == "result").map(|row| row["file"].clone()).collect()
+    };
+
+    // Act
+    let (_, has_failed) = shared.agent_call("command_find-in-files_filter-column", json!({ "column": "extension", "value": ".cs", "isShown": "false" }));
+    let (_, is_list_refused) = shared.agent_call("command_find-in-files_show-column-filter", json!({ "column": "file" }));
+
+    // Assert
+    let window = state(&shared, "results-window");
+    assert!(!has_failed, "the command filter-column is refused or not there");
+    assert_eq!((shown_files(&window), &window["columnFilters"]), (vec![json!("LICENSE")], &json!(["extension"])), "{window}");
+    assert!(is_list_refused && window["columnFilter"] == Value::Null, "{window}");
+    assert_eq!(shared.found_files(), ["Cart.cs", "LICENSE"]);
+    let (_, has_failed_again) = shared.agent_call("command_find-in-files_filter-column", json!({ "column": "extension", "isShown": "true" }));
+    assert_eq!((has_failed_again, shown_files(&state(&shared, "results-window")).len()), (false, 2));
+    let outcome = shared.person_runs("find-in-files.show-column-filter", &[("column", "file")]);
+    assert_eq!(outcome, CommandOutcome::Completed, "the user cannot open the list");
+}

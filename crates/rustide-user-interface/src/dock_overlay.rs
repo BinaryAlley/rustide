@@ -1,16 +1,15 @@
 //! Drawing the dock guides and the drop preview while a tool window is dragged (DOCK-013 to DOCK-016).
 
-use std::iter::successors;
-
 use gpui::{
     AnyElement, BorderStyle, Bounds, Canvas, Div, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, PathBuilder, Pixels, Point, Styled as _,
-    Window, canvas, div, fill, outline, point, px, size,
+    Window, canvas, div, fill, outline, point, px,
 };
 use rustide_theme::{Theme, ThemeColor, ThemeMetrics};
 
 use crate::{
     DockGuide, DockSide, SplitAxis, TargetArrow,
     dock_guides::{DockGuides, plate_outline, target_glyph},
+    dotted_line::dots,
     to_color,
     triangle::paint_polygon,
 };
@@ -94,14 +93,6 @@ fn paint_glyph(guide: DockGuide, metrics: &ThemeMetrics, color: Hsla, window: &m
     if let Some(arrow) = glyph.arrow {
         paint_polygon(PathBuilder::fill(), &arrow_corners(arrow), color, window);
     }
-}
-
-/// Returns the dots of a dotted `line`: squares as wide as the line, with gaps of the same size between them.
-fn dots(line: Bounds<Pixels>) -> impl Iterator<Item = Bounds<Pixels>> {
-    let side = line.size.width.min(line.size.height);
-    let step = if line.size.width > line.size.height { point(side * 2.0, px(0.0)) } else { point(px(0.0), side * 2.0) };
-    let first = Bounds::new(line.origin, size(side, side));
-    successors(Some(first), move |dot| Some(*dot + step)).take_while(move |dot| line.contains(&dot.origin))
 }
 
 /// Returns the corners of `arrow`: its tip on the side that it points to, and the other two at its opposite side.

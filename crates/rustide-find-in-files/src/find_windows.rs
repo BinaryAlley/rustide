@@ -12,7 +12,7 @@ use crate::{
     FindInFiles,
     find_page::FindPage,
     find_window::FindWindow,
-    results_windows::{register_results_windows, show_results},
+    results_windows::{register_results_windows, show_column_filter, show_results},
     window_commands::{ShowingHandlers, register_window_commands, show_command},
 };
 
@@ -40,6 +40,7 @@ pub fn register_find_windows(service: &Entity<FindInFiles>, docking: &Entity<Doc
         show_replace: show_replace(service, docking, &window),
         modify_find: modify_find(service, docking, &window),
         show_results: show_results(service, docking),
+        show_column_filter: show_column_filter(service, docking),
     };
     register_window_commands(app, service, showing)?;
     let shown = window.clone();

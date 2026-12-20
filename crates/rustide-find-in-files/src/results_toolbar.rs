@@ -36,7 +36,11 @@ pub(crate) fn toolbar_items(
         ToolbarItem::Button(ToolbarButton::new(PREVIOUS_RESULT, "previous-message", "Previous match (Shift+F8)")),
         ToolbarItem::Button(ToolbarButton::new(NEXT_RESULT, "next-message", "Next match (F8)")),
         ToolbarItem::Separator,
-        ToolbarItem::Button(ToolbarButton::new(CLEAR_ALL_FILTERS, "clear-all-filters", "Clear All Filters")),
+        ToolbarItem::Button(
+            ToolbarButton::new(CLEAR_ALL_FILTERS, "clear-all-filters", "Clear All Filters")
+                .with_disabled_icon("clear-all-filters-disabled")
+                .checked(set.has_filters_to_clear()),
+        ),
         ToolbarItem::Separator,
         ToolbarItem::DropDownBox(groups),
         ToolbarItem::Separator,
