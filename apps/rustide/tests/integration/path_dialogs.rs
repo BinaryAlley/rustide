@@ -8,7 +8,7 @@ use std::{
 };
 
 use gpui::PathPromptOptions;
-use rustide_user_interface::{LanguageHost, SolutionService, StatusMessage};
+use rustide_user_interface::{SolutionService, StatusMessage};
 use serde_json::{Value, json};
 
 use crate::edit_shell::EditShell;
@@ -21,9 +21,6 @@ const OPEN_SOLUTION: &str = "file.open-project-solution";
 
 /// "..." of Find and Replace.
 const CHOOSE_FOLDERS: &str = "find-in-files.choose-folders";
-
-/// More questions than it takes until Rustide gives up starting a language host that is not there.
-const MOST_STARTS: usize = 100;
 
 /// What the status bar says before a step that may change it.
 const UNTOUCHED: &str = "nothing has changed this message";
@@ -86,23 +83,6 @@ fn wait_for_solution(shell: &EditShell) {
         let _closed = shell.context.foreground_executor().block_test(loaded.recv());
     }
     shell.settle();
-}
-
-/// Waits until Rustide has given up starting the language host, which the tests do not have. Until then the status bar can say at any time that it stopped, as
-/// it is started on a thread of its own. Afterwards nothing starts it but a solution that is opened.
-///
-/// # Errors
-///
-/// Returns that there is no client of a language host, or that Rustide does not give up.
-fn wait_for_the_end_of_the_language_host(shell: &EditShell) -> Result<(), &'static str> {
-    let host = shell.context.read(LanguageHost::client).ok_or("the workbench has no language host")?;
-    shell.context.executor().allow_parking();
-    let has_given_up = (0..MOST_STARTS).any(|_| {
-        let answer = shell.context.foreground_executor().block_test(host.evaluate_project(shell.folder(), &shell.folder().join("Missing.csproj")));
-        answer.is_err_and(|error| error.to_string().contains("no longer started"))
-    });
-    shell.settle();
-    has_given_up.then_some(()).ok_or("the language host is still started")
 }
 
 /// Covers EDITOR-079 and FILECMD-015: the dialog asks for one file. The chosen one opens in a new tab, which is active, and one that is open already only gets
@@ -178,7 +158,7 @@ fn run_when_nothing_is_chosen_should_change_nothing_and_say_nothing() {
             // Arrange
             let shell = EditShell::new().expect("the workbench opens");
             shell.open("Notes.txt", "the document\n").expect("the file opens");
-            wait_for_the_end_of_the_language_host(&shell).expect("the language host ends");
+            shell.settle();
             let everything = || ["shell.documents", "solution-explorer.tree", "find-in-files.search"].map(|state| shell.state(state));
             let before = everything();
             shell.context.update(|app| StatusMessage::set(app, UNTOUCHED));

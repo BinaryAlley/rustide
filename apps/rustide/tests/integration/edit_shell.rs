@@ -11,7 +11,7 @@ use gpui::{ClipboardItem, Modifiers, TestAppContext, VisualTestContext, Window};
 use rustide::{Workbench, main_window_bounds, open_main_window};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_git::GitServiceOptions;
-use rustide_user_interface::{CommandDispatcher, SolutionService, StateRegistry};
+use rustide_user_interface::{CommandDispatcher, LanguageHost, SolutionService, StateRegistry};
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 
@@ -19,6 +19,9 @@ use crate::workbench::git_that_reads_nothing;
 
 /// Focuses the Solution Explorer's search box.
 const SEARCH: &str = "solution-explorer.search";
+
+/// More questions than it takes until Rustide gives up starting a language host that is not there.
+const MOST_STARTS: usize = 100;
 
 /// A place in the main window that can hold the keyboard focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +84,7 @@ impl EditShell {
         context.update(|app| CommandDispatcher::run(CommandId::new("file.open-project-solution"), &arguments, app));
         context.executor().allow_parking();
         let _closed = context.foreground_executor().block_test(loaded.recv());
+        wait_for_the_end_of_the_language_host(&context, folder.path())?;
         context.update(|app| {
             let bounds = main_window_bounds(app, false);
             open_main_window(app, &workbench, bounds);
@@ -193,4 +197,20 @@ impl EditShell {
         let edit = menus.into_iter().find(|menu| menu.get("label") == Some(&json!("Edit"))).unwrap_or_default();
         edit.get("rows").and_then(Value::as_array).cloned().unwrap_or_default()
     }
+}
+
+/// Waits until Rustide has given up starting the language host, which the tests do not have, for the solution in `folder`. Until then the status bar can say at
+/// any time that it stopped, as it is started on a thread of its own. Afterwards nothing starts it but a solution that is opened.
+///
+/// # Errors
+///
+/// Returns that there is no client of a language host, or that Rustide does not give up.
+fn wait_for_the_end_of_the_language_host(context: &TestAppContext, folder: &Path) -> Result<(), &'static str> {
+    let host = context.read(LanguageHost::client).ok_or("the workbench has no language host")?;
+    let has_given_up = (0..MOST_STARTS).any(|_| {
+        let answer = context.foreground_executor().block_test(host.evaluate_project(folder, &folder.join("Missing.csproj")));
+        answer.is_err_and(|error| error.to_string().contains("no longer started"))
+    });
+    context.run_until_parked();
+    has_given_up.then_some(()).ok_or("the language host is still started")
 }
