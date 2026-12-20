@@ -1,8 +1,11 @@
 //! The [`PathKey`] type.
 
-use std::path::{Path, PathBuf};
+use std::{
+    cmp::Ordering,
+    path::{Path, PathBuf},
+};
 
-use rustide_platform::{DISKS_USUALLY_IGNORE_CASE, part_key};
+use rustide_platform::{DISKS_USUALLY_IGNORE_CASE, part_key, small_letter};
 
 /// Ends each name in the folded path. It comes before every character of a name, so that a folder's files come before its neighbors whose names begin alike.
 const END_OF_NAME: char = '\0';
@@ -11,7 +14,7 @@ const END_OF_NAME: char = '\0';
 ///
 /// Files are ordered folder by folder without regard to capitals (FINDFILES-041). Two keys are equal when the paths are the same
 /// ([`rustide_platform::is_same_path`]), so that a search finds the open document of a file among many as the documents themselves do.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct PathKey {
     /// The names of the folders and the file in small letters, each with [`END_OF_NAME`] behind it.
     folded: String,
@@ -24,7 +27,7 @@ impl PathKey {
     pub(crate) fn new(path: &Path) -> Self {
         let mut folded = String::new();
         for component in path.components() {
-            folded.push_str(&part_key(component).to_lowercase());
+            folded.extend(part_key(component).chars().map(small_letter));
             folded.push(END_OF_NAME);
         }
         let is_told_apart = DISKS_USUALLY_IGNORE_CASE && path.to_str().is_some();
@@ -82,6 +85,24 @@ impl PathKey {
     /// Returns the key as a path, for what is kept by path. It names no file.
     pub(crate) fn as_path(&self) -> &Path {
         self.exact.as_deref().unwrap_or_else(|| Path::new(&self.folded))
+    }
+}
+
+impl Ord for PathKey {
+    /// Names that differ only in capitals are told apart folder by folder, so that the files of `Docs` and `docs` are not mixed where these are two folders.
+    fn cmp(&self, other: &Self) -> Ordering {
+        if let (Some(path), Some(other_path)) = (&self.exact, &other.exact) {
+            let names = self.folded.split_terminator(END_OF_NAME).zip(path.components());
+            names.cmp(other.folded.split_terminator(END_OF_NAME).zip(other_path.components()))
+        } else {
+            self.folded.cmp(&other.folded).then_with(|| self.exact.cmp(&other.exact))
+        }
+    }
+}
+
+impl PartialOrd for PathKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
     }
 }
 

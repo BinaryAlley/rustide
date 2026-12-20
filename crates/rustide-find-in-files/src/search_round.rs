@@ -108,8 +108,16 @@ impl RoundCourse {
         };
         let stand = self.going.clone().unwrap_or_else(|| RoundStand { first: known.key.clone(), in_file: self.beginning_at(&known, direction) });
         let here = looks_round(present, direction, Some(&known.selection), stand.in_file);
-        // The file in which the round began can be gone. Then it ends before the one that came next.
-        let first = files.binary_search_by(|file| file.key.cmp(&stand.first)).unwrap_or_else(|next| if is_backward { next.saturating_sub(1) } else { next });
+        // The file in which the round began can be gone. Then it ends before the one that came next, which is the one at the other end after the last one.
+        let first = files.binary_search_by(|file| file.key.cmp(&stand.first)).unwrap_or_else(|next| {
+            let last = files.len().saturating_sub(1);
+            match (is_backward, next) {
+                (true, 0) => last,
+                (true, behind_it) => behind_it.saturating_sub(1),
+                (false, behind_it) if behind_it > last => 0,
+                (false, behind_it) => behind_it,
+            }
+        });
         let behind = present.saturating_add(1)..files.len();
         let others: Vec<usize> = if is_backward { (0..present).rev().chain(behind.rev()).collect() } else { behind.chain(0..present).collect() };
         let not_yet = others.into_iter().take_while(|index| *index != first);

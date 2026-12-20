@@ -70,7 +70,7 @@ pub use native_window::NativeWindow;
 pub use path_destination::{DISKS_USUALLY_IGNORE_CASE, PathDestination, is_in_rustide_folder, normalize_lexically, part_key};
 pub use path_from_bytes::path_from_bytes;
 pub use path_set::PathSet;
-pub use path_spelling::{is_same_path, plain_path, plain_path_on_disk};
+pub use path_spelling::{is_same_path, plain_path, plain_path_on_disk, small_letter};
 pub use process_tree::{ProcessStreams, ProcessTree};
 pub use recycle_bin::RecycleBin;
 pub use recycle_bin_error::RecycleBinError;

@@ -169,3 +169,28 @@ fn replace_next_when_an_agent_goes_in_rounds_should_replace_each_match_once() {
         assert_eq!(text, "Total and Total\nPrice\nTotal and Total Total and Total\n", "{name}");
     }
 }
+
+/// Covers QUICKFIND-035: closing the document of the last match without saving ends the round, so the next step begins a new one, which comes to that match
+/// again at its end.
+#[test]
+fn find_next_when_the_document_was_closed_without_saving_should_begin_a_new_round() {
+    // Arrange
+    let [first, _] = NAMES;
+    let arguments = [TOTAL.as_slice(), &[IN_ROUNDS]].concat();
+    let (shell, files) = opened("0", "0").expect("the shell can be set up");
+    let path = files.path("Shop/App/File000.txt");
+    go(&shell, FIND_NEXT, &arguments, (&[Some((first, 0, false))], "roundEnded"));
+    shell.edit(&path, (24, 24), "new");
+    let select_the_match = || shell.run("editor.set-selection", &[("anchor", "0"), ("head", "5")]);
+    select_the_match();
+
+    // Act
+    shell.run("window.close-document", &[]);
+    let question = shell.state("shell.question")["id"].to_string();
+    shell.run("window.answer-question", &[("question", &question), ("answer", "dont-save")]);
+    shell.open(&path);
+    select_the_match();
+
+    // Assert
+    go(&shell, FIND_NEXT, &arguments, (&[Some((first, 12, false)), Some((first, 18, false)), Some((first, 0, true))], "roundEnded"));
+}

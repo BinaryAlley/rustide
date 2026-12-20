@@ -201,3 +201,34 @@ fn keep_match_at_when_the_text_is_edited_should_follow_the_match() {
         assert_eq!(is_there.then_some(round.last), expected, "{edit}");
     }
 }
+
+/// Covers QUICKFIND-035: each file is visited once, also when the round began in the document that was the last one in its direction and that was closed since.
+#[test]
+fn looks_when_the_first_file_is_gone_from_the_end_should_still_look_at_each_other_file_once() {
+    // Arrange: going forward the round began in "z", and going backward in "a". After that one came the file at the other end.
+    let searched = files(&["b", "c", "d"]);
+    let cases = [
+        (StepDirection::Next, "z", "b", 20..22, vec![1, 2]),
+        (StepDirection::Next, "z", "d", 20..22, vec![]),
+        (StepDirection::Previous, "a", "d", 0..2, vec![1, 0]),
+        (StepDirection::Previous, "a", "b", 0..2, vec![]),
+    ];
+    let mut looked_at = Vec::new();
+    let mut expected_of_all = Vec::new();
+
+    for (direction, first, present, selection, expected) in cases {
+        let going = Some(RoundStand { first: key(first), in_file: FileStand { origin: None, has_passed_end: false } });
+        let course = RoundCourse { going, carets: HashMap::new() };
+        let present_index = searched.iter().position(|file| file.key == key(present));
+
+        // Act
+        let (looks, _) = course.looks(&searched, direction, Some(StepStart { key: key(present), selection }));
+
+        let others: Vec<usize> = looks.iter().map(|look| look.file_index).filter(|index| Some(*index) != present_index).collect();
+        looked_at.push((direction, present, others));
+        expected_of_all.push((direction, present, expected));
+    }
+
+    // Assert
+    assert_eq!(looked_at, expected_of_all);
+}

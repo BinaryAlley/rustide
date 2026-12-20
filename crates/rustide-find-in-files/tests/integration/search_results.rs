@@ -390,3 +390,26 @@ fn find_all_when_an_edited_document_is_closed_should_point_to_the_text_in_the_fi
         assert_eq!(is_saved, answer == "save");
     }
 }
+
+/// Covers FINDFILES-039: rows keep pointing at their line, also when lines with results were deleted and the deletion is undone.
+#[test]
+fn undo_when_lines_with_results_were_deleted_should_point_to_each_line_again() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    let text = "Total 1\nTotal 2\nTotal 3\nlast\n";
+    let path = files.write("Shop/App/Cart.txt", text);
+    files.add_project("App", &["Shop/App/Cart.txt"]);
+    let shell = FindShell::new(&files).expect("the shell can be set up");
+    let before = places(&shell.find("Total", &[]));
+    shell.open(&path);
+    shell.edit(&path, (0, 24), "");
+    shell.settle();
+
+    // Act
+    let outcome = shell.run("edit.undo", &[]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(shell.active_document()["text"], text);
+    assert_eq!(places(&shell.results()), before);
+}

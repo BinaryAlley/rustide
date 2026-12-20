@@ -90,3 +90,19 @@ fn find_when_only_parts_are_searched_should_leave_out_what_is_not_wholly_inside(
         assert_eq!(found, expected, "{expression} in {searched} of {text}: {wanted:?}");
     }
 }
+
+/// Covers FINDFILES-023: an empty match right behind another one is none, as in every other search, so the step goes on to the next.
+#[test]
+fn find_when_an_empty_match_would_stand_right_behind_the_selected_one_should_go_on_to_the_next() {
+    // Arrange
+    let pattern = Regex::new("a*").expect("the expression is valid");
+    let text = "aab";
+    let all: Vec<Range<usize>> = pattern.find_iter(text).map(|found| found.range()).collect();
+
+    // Act
+    let found = WantedMatch::FirstAfter(0..2).find(text, (&pattern, None), &AtomicBool::new(false));
+
+    // Assert
+    assert_eq!(all, [0..2, 3..3]);
+    assert_eq!(found, Some(3..3));
+}

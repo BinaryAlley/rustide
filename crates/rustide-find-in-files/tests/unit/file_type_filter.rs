@@ -129,3 +129,23 @@ fn is_searched_when_a_pattern_begins_with_two_backslashes_should_compare_the_who
         assert_eq!(is_searched, expected, "{patterns}");
     }
 }
+
+/// Covers FINDFILES-070: `*.*` is how many write "every file", so it lets files without an extension through too, and with "!" it leaves them out.
+#[test]
+fn is_searched_when_the_pattern_means_every_file_should_count_files_without_an_extension() {
+    let cases = [
+        ("*.*", "LICENSE", true),
+        ("*.*", "a.cs", true),
+        (r"*\docs\*.*", "LICENSE", false),
+        (r"!*\Shop\*.*;*", "LICENSE", true),
+        ("!*.*", "LICENSE", false),
+        ("a*.*", "apple", false),
+    ];
+    for (types, name, expected) in cases {
+        // Act
+        let is_searched = filter(types).is_searched(&key(&["Work", "Shop", name]));
+
+        // Assert
+        assert_eq!(is_searched, expected, "{types}, {name}");
+    }
+}

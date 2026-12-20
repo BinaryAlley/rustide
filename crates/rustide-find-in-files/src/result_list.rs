@@ -24,6 +24,9 @@ use crate::{
 /// The most bytes that the results in one answer take as JSON: 8 MiB. An answer can have 16, and the rest of it needs some too.
 const MAXIMUM_PART_SIZE: usize = 8 * 1024 * 1024;
 
+/// The most deletions of places in one file that are remembered for when they are undone. Each edit that follows has to move them all.
+const MAXIMUM_DELETION_COUNT: usize = 1_000;
+
 /// The most bytes that one byte of a text takes as JSON: those of `\u0001`.
 const JSON_SIZE_OF_A_BYTE: usize = 6;
 
@@ -57,8 +60,21 @@ pub(crate) struct ResultList {
 pub(crate) struct FollowedPlaces {
     /// The places, or `None` when they are those where the results were found.
     pub(crate) moved: Option<Arc<[SourcePosition]>>,
+    /// The places that an edit has deleted, for when it is undone. The latest edit is the last one.
+    deleted: Arc<[DeletedPlaces]>,
     /// The number of the first edit that they do not follow yet.
     first_edit: u64,
+}
+
+/// Places that an edit has deleted.
+#[derive(Debug, Clone)]
+struct DeletedPlaces {
+    /// The edit that would take that one back.
+    undoing: DocumentEdit,
+    /// The places, each with the index of its result, as they are again after that.
+    places: Vec<(usize, SourcePosition)>,
+    /// What was deleted before in the text that this edit deleted, which can be undone only after it.
+    within: Vec<Self>,
 }
 
 /// A result of the list.
@@ -203,22 +219,22 @@ impl ResultList {
     }
 
     /// Takes those results out of `found`, which follow all of `edits` but those from `first_edit` on, whose lines are in one of the files at the indexes
-    /// `earlier`. Returns how many these are. Nobody tells how the lines of a tool window move, so there the same text has to be in the line, too.
+    /// `earlier` with the same text. Returns how many these are. A line whose text has changed since is another one, and the list shows both. Of a line
+    /// that is too long to be shown whole, the list has another part for each search, so there only the line counts.
     fn leave_out_listed(&self, found: &mut FoundFile, first_edit: u64, earlier: &[usize], edits: &EditLog) -> usize {
         let path = found.key.as_path().to_path_buf();
         let line_after = |steps: &[DocumentEdit], position: SourcePosition| steps.iter().fold(position, |current, edit| edit.map(current)).line;
         let steps_from = |number: u64| -> Vec<DocumentEdit> { edits.steps(&path, number..edits.next_number()).collect() };
         let is_of_tool_window = found.is_of_tool_window();
-        let text_of = |result: &SearchResult| if is_of_tool_window { result.text.clone() } else { Box::default() };
-        let mut listed = HashSet::new();
+        let mut listed: HashSet<(u32, Option<&str>)> = HashSet::new();
         for file in earlier.iter().filter_map(|index| self.rows.file(*index)) {
             let steps = steps_from(file.current.first_edit);
             let results = file.found.lines.results.iter().enumerate();
-            listed.extend(results.filter_map(|(index, result)| Some((line_after(&steps, file.position_of(index)?), text_of(result)))));
+            listed.extend(results.filter_map(|(index, result)| Some((line_after(&steps, file.position_of(index)?), compared_text(result, is_of_tool_window)))));
         }
         let steps = steps_from(first_edit);
         let count_before = found.lines.results.len();
-        found.lines.results.retain(|result| !listed.contains(&(line_after(&steps, result.position), text_of(result))));
+        found.lines.results.retain(|result| !listed.contains(&(line_after(&steps, result.position), compared_text(result, is_of_tool_window))));
         count_before.saturating_sub(found.lines.results.len())
     }
 
@@ -330,8 +346,76 @@ impl ResultList {
 
 impl FollowedPlaces {
     /// Creates the places where the results were found, which follow all edits but those from `first_edit` on.
-    pub(crate) const fn where_found(first_edit: u64) -> Self {
-        Self { moved: None, first_edit }
+    pub(crate) fn where_found(first_edit: u64) -> Self {
+        Self { moved: None, deleted: Arc::default(), first_edit }
+    }
+
+    /// Returns the places after `edits`, which are all before the one with the number `first_edit`. The results were found at `found`.
+    fn after(self, edits: &[DocumentEdit], first_edit: u64, found: &[SearchResult]) -> Self {
+        if edits.is_empty() {
+            return Self { first_edit, ..self };
+        }
+        let mut moved = self.moved.map_or_else(|| found.iter().map(|result| result.position).collect(), |places| places.to_vec());
+        let mut deleted = self.deleted.to_vec();
+        for edit in edits {
+            let undone = deleted.iter().rposition(|known| known.undoing == *edit).map(|index| deleted.remove(index));
+            // A place at the start of text that another one takes the place of stays there, and needs no note. Where nothing takes its place, undoing that
+            // would move it behind the text.
+            let leaves_nothing = edit.new_end == edit.replaced.start;
+            let is_lost = |place: SourcePosition| edit.deletes(place) && (leaves_nothing || edit.map(place) != place);
+            let places: Vec<(usize, SourcePosition)> = moved.iter().copied().enumerate().filter(|(_, place)| is_lost(*place)).collect();
+            let (within, outside): (Vec<_>, Vec<_>) = deleted.into_iter().partition(|known| is_lost(known.undoing.replaced.start));
+            deleted = outside;
+            for place in &mut moved {
+                *place = edit.map(*place);
+            }
+            for known in &mut deleted {
+                known.follow(edit);
+            }
+            if let Some(known) = undone {
+                for (index, place) in known.places {
+                    if let Some(moved_place) = moved.get_mut(index) {
+                        *moved_place = place;
+                    }
+                }
+                deleted.extend(known.within);
+            }
+            if !places.is_empty() || !within.is_empty() {
+                deleted.push(DeletedPlaces { undoing: edit.opposite(), places, within });
+            }
+            deleted.drain(..deleted.len().saturating_sub(MAXIMUM_DELETION_COUNT));
+        }
+        Self { moved: Some(moved.into()), deleted: deleted.into(), first_edit }
+    }
+}
+
+impl DeletedPlaces {
+    /// Moves everything along with `edit`, so that undoing the deletion is still recognized after that. The text that was deleted moves as a whole.
+    fn follow(&mut self, edit: &DocumentEdit) {
+        let before = self.undoing.replaced.start;
+        let after = edit.map(before);
+        if after != before {
+            self.move_from(before, after);
+        }
+    }
+
+    /// Moves everything as the place `before` moves to `after`.
+    fn move_from(&mut self, before: SourcePosition, after: SourcePosition) {
+        let moved = |place: SourcePosition| {
+            let column = if place.line == before.line {
+                place.column.map(|known| known.saturating_sub(before.column.unwrap_or(1)).saturating_add(after.column.unwrap_or(1)))
+            } else {
+                place.column
+            };
+            SourcePosition { line: place.line.saturating_sub(before.line).saturating_add(after.line), column }
+        };
+        self.undoing = DocumentEdit { replaced: moved(self.undoing.replaced.start)..moved(self.undoing.replaced.end), new_end: moved(self.undoing.new_end) };
+        for (_, place) in &mut self.places {
+            *place = moved(*place);
+        }
+        for known in &mut self.within {
+            known.move_from(before, after);
+        }
     }
 }
 
@@ -368,19 +452,14 @@ impl PlacesToMove {
     /// Returns where the results are after the edits. Call it off the user interface thread.
     pub(crate) fn follow(self) -> MovedPlaces {
         let found = &self.found.lines.results;
-        let follow = |(places, edits): (FollowedPlaces, Vec<DocumentEdit>), first_edit| {
-            if edits.is_empty() {
-                return FollowedPlaces { first_edit, ..places };
-            }
-            let after = |position: SourcePosition| edits.iter().fold(position, |current, edit| edit.map(current));
-            let moved = match &places.moved {
-                Some(earlier) => earlier.iter().copied().map(after).collect(),
-                None => found.iter().map(|result| after(result.position)).collect(),
-            };
-            FollowedPlaces { moved: Some(moved), first_edit }
-        };
+        let follow = |(places, edits): (FollowedPlaces, Vec<DocumentEdit>), first_edit| places.after(&edits, first_edit, found);
         MovedPlaces { file_index: self.file_index, current: follow(self.current, self.first_edit), saved: follow(self.saved, self.first_unsaved) }
     }
+}
+
+/// Returns the text by which a line is compared with a listed one. Nobody tells how the lines of a tool window move, so there even a cut one counts.
+fn compared_text(result: &SearchResult, is_of_tool_window: bool) -> Option<&str> {
+    (is_of_tool_window || !result.is_cut).then_some(&*result.text)
 }
 
 /// Returns `count` as a number.

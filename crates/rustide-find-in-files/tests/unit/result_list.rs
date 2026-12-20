@@ -184,3 +184,34 @@ fn add_when_an_output_is_searched_again_should_list_lines_with_another_text() {
     // Assert
     assert_eq!(lines(&list, &edits), [1, 2, 2].map(Value::from));
 }
+
+/// Covers FINDFILES-039: each result is in its line again after the deletions are undone, also when one deletion took the text around an earlier one, and when
+/// the text in front of it changed in between.
+#[test]
+fn follow_when_deletions_are_undone_should_put_the_results_back() {
+    // Arrange: the second line goes, then a new first line comes, and then the two lines around the deleted one go.
+    let start_of = |line| SourcePosition { line, column: Some(1) };
+    let deleted = |first, end| DocumentEdit { replaced: start_of(first)..start_of(end), new_end: start_of(first) };
+    let done = [deleted(2, 3), line_above(), deleted(1, 4)];
+    let undone = done.iter().rev().map(DocumentEdit::opposite);
+    let key = PathKey::new(&PathBuf::from("a"));
+    let mut edits = EditLog::default();
+    let mut list = ResultList::new(0, edits.next_number());
+    list.add(batch(&["a"]), &EditLog::default());
+    let mut seen = Vec::new();
+
+    for edit in done.iter().cloned().chain(undone) {
+        edits.record(key.as_path(), &[edit]);
+
+        // Act
+        for moved in list.places_to_move(&BTreeSet::from([key.clone()]), &edits).into_iter().map(PlacesToMove::follow) {
+            list.move_to(moved, &mut edits);
+        }
+
+        seen.push(lines(&list, &edits));
+    }
+
+    // Assert
+    let expected = [[1, 2, 2], [2, 3, 3], [1, 1, 1], [2, 3, 3], [1, 2, 2], [1, 2, 3]];
+    assert_eq!(seen, expected.map(|known| known.map(Value::from).to_vec()));
+}

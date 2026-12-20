@@ -280,9 +280,14 @@ impl ResultSet {
     /// Ends the search that runs (FINDFILES-021), if one does. What was found stays. A replacement ends a moment later, with the files that it is changing.
     pub(crate) fn stop(&mut self, context: &mut Context<'_, Self>) {
         self.waiting.clear();
-        match self.search.as_ref().filter(|search| search.is_replacing()).and_then(ActiveSearch::run) {
-            Some(replacement) => replacement.stop(),
-            None => self.end_search(SearchStatus::Stopped, context),
+        if let Some(replacement) = self.search.as_ref().filter(|search| search.is_replacing()).and_then(ActiveSearch::run) {
+            replacement.stop();
+        } else {
+            if let Some(run) = self.search.as_ref().and_then(ActiveSearch::run) {
+                self.results.add(run.stop_and_take(), &self.edits);
+            }
+            self.end_search(SearchStatus::Stopped, context);
+            self.show_added(context);
         }
         self.catch_up(context);
         context.notify();

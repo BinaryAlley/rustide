@@ -7,6 +7,8 @@ use std::{
     path::{self, Component, Path, PathBuf, Prefix},
 };
 
+use crate::path_spelling::small_letter;
+
 /// The name of Git's own data folder, or of the file or link that stands for it.
 const GIT_FOLDER_NAME: &str = ".git";
 
@@ -251,7 +253,7 @@ pub fn part_key(component: Component<'_>) -> String {
         },
         Component::RootDir | Component::CurDir | Component::ParentDir | Component::Normal(_) => component.as_os_str().to_string_lossy().into_owned(),
     };
-    if DISKS_USUALLY_IGNORE_CASE { text.to_lowercase() } else { text }
+    if DISKS_USUALLY_IGNORE_CASE { text.chars().map(small_letter).collect() } else { text }
 }
 
 #[cfg(test)]

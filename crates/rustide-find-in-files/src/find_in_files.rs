@@ -768,10 +768,11 @@ impl FindInFiles {
             (StepDirection::Next | StepDirection::SkipFile, Some(_)) => "The search began again at the start of the document.",
             (StepDirection::Previous, Some(_)) => "The search began again at the end of the document.",
         };
-        let outcome = if opened.is_ok() { FileSearchOutcome::WentTo(&path) } else { FileSearchOutcome::Stopped };
         if let Err(message) = opened {
-            Refusal::show(app, message);
-        } else if found.has_begun_again {
+            Self::stop_step(service, message, app);
+            return;
+        }
+        if found.has_begun_again {
             SharedSearch::inform(app, begun_again);
         }
         if let Some(stand) = found.stand.clone() {
@@ -780,7 +781,7 @@ impl FindInFiles {
             service.update(app, |updated, _| updated.round = Some(round));
         }
         let status = StepStatus::Found { path: path.clone(), position: start, has_begun_again: found.has_begun_again };
-        Self::finish_step(service, (status, outcome), app);
+        Self::finish_step(service, (status, FileSearchOutcome::WentTo(&path)), app);
     }
 
     /// Ends the find step, which could not look everywhere, and says why with `message` in the status bar.

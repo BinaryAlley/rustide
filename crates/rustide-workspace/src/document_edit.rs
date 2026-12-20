@@ -24,8 +24,16 @@ impl DocumentEdit {
     }
 
     /// Returns the edit that takes this one back.
-    pub(crate) const fn opposite(&self) -> Self {
+    #[must_use]
+    pub const fn opposite(&self) -> Self {
         Self { replaced: self.replaced.start..self.new_end, new_end: self.replaced.end }
+    }
+
+    /// Returns whether the code at `position` is in the text that the edit replaces, so that it is gone afterwards.
+    pub fn deletes(&self, position: SourcePosition) -> bool {
+        let place = (position.line, column_of(position));
+        let Range { start, end } = self.replaced;
+        place >= (start.line, column_of(start)) && place < (end.line, column_of(end))
     }
 
     /// Returns where the code at `position` is after the edit: code behind the edit moves with it, and code that was deleted leaves its place where it was.

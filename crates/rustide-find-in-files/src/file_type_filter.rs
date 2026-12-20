@@ -2,7 +2,12 @@
 
 use std::str::Chars;
 
+use rustide_platform::small_letter;
+
 use crate::{file_types::FileTypes, path_key::PathKey};
+
+/// What many write for every file.
+const EVERY_FILE: &str = "*.*";
 
 /// Stands between the names of a path in a pattern, as `/` does.
 const SEPARATOR: char = '\\';
@@ -91,9 +96,12 @@ impl FileTypeFilter {
 }
 
 impl FilePattern {
-    /// Creates the pattern that somebody wrote as `text`.
+    /// Creates the pattern that somebody wrote as `text`. `*.*` at its end means every file, also one without an extension, as elsewhere on Windows.
     fn new(text: &str) -> Self {
-        let text = text.to_lowercase().replace('/', "\\");
+        let mut text = text.replace('/', "\\").chars().map(small_letter).collect::<String>();
+        if text == EVERY_FILE || text.strip_suffix(EVERY_FILE).is_some_and(|folder| folder.ends_with(SEPARATOR)) {
+            text.truncate(text.len().saturating_sub(EVERY_FILE.len()).saturating_add(1));
+        }
         let mut signs = text.chars();
         let begins_with_drive = signs.next().is_some_and(|letter| letter.is_ascii_alphabetic()) && signs.next() == Some(':');
         let scope = if begins_with_drive || text.starts_with(r"\\") {

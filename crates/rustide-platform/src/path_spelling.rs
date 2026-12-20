@@ -79,8 +79,19 @@ fn is_same_part(first: Component<'_>, second: Component<'_>) -> bool {
 
 /// Returns whether two names of files mean the same. Names that are not text differ as soon as a byte does.
 fn is_same_name(first: &OsStr, second: &OsStr) -> bool {
-    let is_same_in_lower_case = |(one, other): (&str, &str)| one.chars().flat_map(char::to_lowercase).eq(other.chars().flat_map(char::to_lowercase));
-    first == second || (DISKS_USUALLY_IGNORE_CASE && first.to_str().zip(second.to_str()).is_some_and(is_same_in_lower_case))
+    let is_same_without_capitals = |(one, other): (&str, &str)| one.chars().map(small_letter).eq(other.chars().map(small_letter));
+    first == second || (DISKS_USUALLY_IGNORE_CASE && first.to_str().zip(second.to_str()).is_some_and(is_same_without_capitals))
+}
+
+/// Returns the small letter that a disk which ignores capitals takes for the same as `character`, or that itself. Only a pair of one capital and one small
+/// letter is the same there, and a letter that merely shares its small letter with another one, such as the capital sharp s or the sign for Kelvin, is not.
+pub fn small_letter(character: char) -> char {
+    only(character.to_lowercase()).filter(|small| only(small.to_uppercase()) == Some(character)).unwrap_or(character)
+}
+
+/// Returns the character of `characters` if it is the only one.
+fn only(mut characters: impl Iterator<Item = char>) -> Option<char> {
+    characters.next().filter(|_| characters.next().is_none())
 }
 
 #[cfg(test)]

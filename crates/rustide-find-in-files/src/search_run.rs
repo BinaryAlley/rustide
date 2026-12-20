@@ -111,6 +111,14 @@ impl SearchRun {
         self.shared.is_stopped.store(true, Ordering::Relaxed);
     }
 
+    /// Ends the search and returns the last results: those that were not taken yet, also the ones that waited for a file before them (FINDFILES-021).
+    pub(crate) fn stop_and_take(&self) -> SearchBatch {
+        self.stop();
+        let mut progress = self.shared.progress.lock();
+        progress.hand_out_the_rest();
+        progress.take()
+    }
+
     /// Returns what ends with the search, with why it could not begin if it could not. Only the first call gets it.
     pub(crate) const fn take_ending(&mut self) -> Option<Task<Result<(), String>>> {
         self.working.take()
@@ -203,3 +211,7 @@ async fn work(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/search_run.rs"]
+mod tests;

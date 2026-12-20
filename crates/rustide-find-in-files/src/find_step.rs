@@ -274,8 +274,10 @@ impl WantedMatch {
         };
         let first_behind = |selection: &Range<usize>| {
             let found = first_from(text.floor_char_boundary(selection.end))?;
-            // The caret is at an empty match once the search has gone there, so that one is not the next.
-            let is_here = found.is_empty() && selection.is_empty() && found.start == selection.end;
+            // The caret is at an empty match once the search has gone there, so that one is not the next. Right behind a match there is none either, as in a
+            // search through the whole text.
+            let is_match = || pattern.find_at(text, text.floor_char_boundary(selection.start)).is_some_and(|known| known.range() == *selection);
+            let is_here = found.is_empty() && found.start == selection.end && (selection.is_empty() || is_match());
             if is_here { first_from(behind(&found)?) } else { Some(found) }
         };
         let last_before = |limit: Option<usize>| {

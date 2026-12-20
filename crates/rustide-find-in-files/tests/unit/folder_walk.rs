@@ -111,3 +111,25 @@ fn with_subfolders_when_they_are_left_out_should_give_only_the_files_of_the_fold
     // Assert
     assert_eq!(counts, [3, 1]);
 }
+
+/// Covers FINDFILES-041: the files come in the order of their keys, by which Find Next and the results look them up, also when two folders have the same name
+/// in small letters, such as `Docs` and `docs` on Linux. The two kinds of a sharp s are such names on every system.
+#[test]
+fn next_when_two_folders_have_the_same_small_letters_should_give_the_files_in_the_order_of_their_keys() {
+    // Arrange
+    let root = TempDir::new().expect("a temporary folder can be created");
+    for folder in ["Ma\u{df}", "Ma\u{1e9e}"] {
+        let path = root.path().join(folder);
+        fs::create_dir_all(&path).expect("the folder can be created");
+        for name in ["b.txt", "z.txt"] {
+            fs::write(path.join(name), "").expect("the file can be written");
+        }
+    }
+
+    // Act
+    let keys: Vec<PathKey> = walk(root.path()).map(|file| file.key).collect();
+
+    // Assert
+    assert_eq!(keys.len(), 4);
+    assert!(keys.is_sorted(), "{keys:?}");
+}

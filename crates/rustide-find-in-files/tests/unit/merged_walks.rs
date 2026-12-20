@@ -74,3 +74,21 @@ fn next_when_a_folder_is_gone_or_the_search_is_stopped_should_say_so_or_end() {
     let are_closed: Vec<bool> = found.iter().map(|file| matches!(file.source, TextSource::Closed(_))).collect();
     assert_eq!((are_closed, stopped), (vec![false, true], 0));
 }
+
+/// Covers FINDFILES-018 and FINDFILES-041: each file comes once, so two files do not count as one because their names have the same small letters. The disk
+/// tells the two kinds of a sharp s apart, also where it does not tell capitals from small letters.
+#[test]
+fn next_when_two_files_differ_in_a_letter_with_the_same_small_one_should_give_both() {
+    // Arrange
+    let root = TempDir::new().expect("a temporary folder can be created");
+    for name in ["Ma\u{df}.txt", "Ma\u{1e9e}.txt"] {
+        fs::write(root.path().join(name), "").expect("the file can be written");
+    }
+    let file_count = fs::read_dir(root.path()).expect("the folder can be read").count();
+
+    // Act
+    let found_count = walk(root.path(), &["."], &Arc::default()).count();
+
+    // Assert
+    assert_eq!(found_count, file_count);
+}

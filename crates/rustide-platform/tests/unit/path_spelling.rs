@@ -12,7 +12,7 @@ use tempfile::TempDir;
 use crate::{
     is_same_path, normalize_lexically,
     path_spelling::{go_up_as_linux_does, plain_by_text},
-    plain_path, plain_path_on_disk,
+    plain_path, plain_path_on_disk, small_letter,
 };
 
 /// The root the paths of the tests start at.
@@ -205,5 +205,19 @@ proptest! {
         // Assert
         prop_assert!(is_same_path(&plain, &normalize_lexically(&path)), "{} is not {}", plain.display(), path.display());
         prop_assert_eq!(plain_by_text(&plain, true), Some(plain), "a plain path needs no disk");
+    }
+}
+
+/// Letters that only share their small letter with another one are other letters on the disks that ignore capitals.
+#[test]
+fn small_letter_when_a_letter_has_no_pair_should_leave_it() {
+    let cases =
+        [('A', 'a'), ('a', 'a'), ('\u{c4}', '\u{e4}'), ('\u{1e9e}', '\u{1e9e}'), ('\u{df}', '\u{df}'), ('\u{212a}', '\u{212a}'), ('\u{130}', '\u{130}')];
+    for (letter, expected) in cases {
+        // Act
+        let small = small_letter(letter);
+
+        // Assert
+        assert_eq!(small, expected, "{letter}");
     }
 }

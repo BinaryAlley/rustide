@@ -449,3 +449,22 @@ fn find_all_when_a_document_is_edited_before_its_file_is_read_should_not_move_it
         assert_eq!(places(&shell.results()), [("Last.txt".to_owned(), expected.1, 1)], "{case}, seed {seed}: the edits are gone");
     }
 }
+
+/// Covers FINDFILES-021: what was found when Stop is clicked stays, also what the list had not taken over yet.
+#[test]
+fn stop_when_results_were_not_taken_over_yet_should_keep_them() {
+    // Arrange: the list takes over results only from time to time, and here no time passes.
+    let files = many_files(200);
+    let shell = FindShell::new(&files).expect("the shell can be set up");
+    shell.start_finding("Total", &[]);
+    let before = shell.run_until_something_is_found();
+    while shell.step() {}
+
+    // Act
+    shell.run(STOP, &[]);
+
+    // Assert
+    let after = shell.results();
+    assert_eq!([&before, &after].map(|results| results["search"]["status"].clone()), [json!("running"), json!("stopped")]);
+    assert!(after["resultCount"].as_u64() > before["resultCount"].as_u64(), "{} of {}", after["resultCount"], before["resultCount"]);
+}

@@ -199,7 +199,8 @@ Examples use the solution `Shop`.
 - **FINDFILES-038** (stage 1) — **Refresh** runs the same search again; **Modify Find** opens the window with the
   search's text and options (observed for the text).
 - **FINDFILES-039** (stage 1) — **After an edit** in an open document the rows of that document keep pointing at their
-  line (inferred). The list is not searched again by itself.
+  line (inferred). The list is not searched again by itself. When lines with results are deleted and the deletion is
+  undone, each row points at its own line again (decision, 2026-12-20).
 - **FINDFILES-040** (stage 2) — **Context menu** of the list (observed): Show Columns ▸, Grouping ▸, Lock column widths;
   Copy (Ctrl+C); Go To Previous Location (Shift+F8), Go To Next Location (F8). Ctrl+C copies the selected rows. In List
   View the first two are not there, and Copy is not there while no row is selected. The headings have the same menu
@@ -209,7 +210,8 @@ Examples use the solution `Shop`.
   - A result is one line of a file, however many matches it has; a match over several lines belongs to the first. An empty
     match counts too. Columns count as in the Error List.
   - The order is that of the paths, compared folder by folder without regard to upper and lower case, and a result that
-    shows never moves.
+    shows never moves. Where `Docs` and `docs` are two folders, all files of one come before those of the other. Two names
+    are the same only if the disk takes them for the same: `ß` and `ẞ` are different letters (decision, 2026-12-20).
   - At most 100,000 results are kept; the search goes on counting, and the last line says that some are left out. At most
     1,000 unread files are named. Of a long line, the part around the first match is shown, up to 10,000 characters.
   - Closing the solution ends the search and empties the results.
@@ -223,7 +225,8 @@ All of this is decision, 2026-12-19, except where marked.
 - **FINDFILES-070** (stage 2) — **File types** (FINDFILES-013).
   - `*` is any number of characters, also across folders, and `?` is one. Capitals do not matter, `/` is the same as `\`, and
     spaces around a pattern and empty pieces count for nothing. A file is searched if it fits one of the patterns without
-    "!", or there are none, and none of those with "!".
+    "!", or there are none, and none of those with "!". `*.*` means every file, also one without an extension (decision,
+    2026-12-20).
   - A pattern is compared with the file's name, and one with a folder in it with the path from the searched folder on,
     with a `\` in front, so that `!*\bin\*` leaves out a `bin` right in that folder, but not a whole solution that lies in
     a folder called `bin`. One that begins with a drive or `\\` is compared with the whole path.
@@ -250,7 +253,7 @@ All of this is decision, 2026-12-19, except where marked.
   next search uses another one, in which the button is disabled while there are five. What is kept is never overwritten,
   and closing its window gives it up. The commands act on the results window that was used last. Append Results is
   disabled without a results window; its list then reads "New Window" (observed, 2026-12-20). New results come behind those
-  that are there, a line that is there already is not listed twice, and Refresh runs all searches of that window again
+  that are there, a line that is there already with the same text is not listed twice, and Refresh runs all searches of that window again
   (decision, kept on 2026-12-20: the product sorts them in, lists such a line twice, and has no Refresh then).
   - Refresh in a kept window renews that window. Replace All uses another window too when the results are kept. A kept
     window can always be given up, also while there are five.

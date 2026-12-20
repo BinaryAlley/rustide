@@ -11,7 +11,7 @@ use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
 use crate::{
-    find_shell::{FIND_ALL, FindShell, REFRESH, ids, places, refusal},
+    find_shell::{FIND_ALL, FindShell, REFRESH, ids, items, places, refusal},
     results_window::{place, searched, three_lines},
     window_shell::{KEEP_RESULTS, SET_CHOICE, TEXT_BOX, WindowShell, bounds_of, button, check_box, click, list_row, press, type_text},
 };
@@ -246,4 +246,23 @@ fn find_all_when_appending_would_make_too_many_results_should_leave_the_last_one
     assert_eq!((&results["resultCount"], &results["hasLeftOutResults"]), (&json!(100_000), &json!(true)));
     let summary = windows.results_window("summary");
     assert!(summary.as_str().is_some_and(|line| line.contains("120000") && line.contains("left out")), "{summary}");
+}
+
+/// Covers FINDFILES-073: only a line that is there already is left out. One that has another text since is shown with it, because nothing else says where the
+/// new text was found.
+#[test]
+fn find_all_when_a_listed_line_has_another_text_since_should_show_the_new_text() {
+    // Arrange: `Total` in line 3 becomes `Amount`.
+    let (windows, files) = searched().expect("the shell can be set up");
+    let path = files.path("Shop/App/Cart.cs");
+    windows.shell.open(&path);
+    windows.shell.edit(&path, (21, 26), "Amount");
+    windows.shell.settle();
+
+    // Act
+    let results = windows.shell.find("Amount", &APPENDING);
+
+    // Assert
+    let texts: Vec<&str> = items(&results).iter().filter_map(|item| item["text"].as_str()).collect();
+    assert!(texts.contains(&"int Amount;"), "{texts:?}");
 }

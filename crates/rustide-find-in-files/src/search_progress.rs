@@ -114,7 +114,8 @@ impl SearchProgress {
         mem::take(&mut self.ready_replaced)
     }
 
-    /// Hands out the files that still wait for one before them. That one never comes, because the replacement was stopped before it.
+    /// Hands out the files that still wait for one before them. That one never comes, or too late, because the search or the replacement was
+    /// stopped before it.
     pub(crate) fn hand_out_the_rest(&mut self) {
         for (position, file) in mem::take(&mut self.waiting) {
             self.next_position = position.saturating_add(1);
