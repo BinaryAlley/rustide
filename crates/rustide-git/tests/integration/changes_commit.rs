@@ -753,3 +753,20 @@ fn toolbar_when_an_operation_is_in_progress_should_disable_the_commands_that_cha
         assert_eq!(commands, [false; 3], "case: {case}");
     }
 }
+
+/// Covers GITMENU-001 and GITCHANGES-002: Git > Commit or Stash... shows the Git Changes window and puts the focus into its message box.
+#[test]
+fn commit_or_stash_when_run_should_show_the_window_and_put_the_focus_into_the_message_box() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample()).expect("the window opens");
+    changes.run("window.close-tool-window", &[("toolWindow", WINDOW.as_str())]);
+    let was_open = changes.git.is_open(WINDOW);
+
+    // Act
+    let outcome = changes.run("git.commit-or-stash", &[]);
+    changes.type_text("Fix");
+
+    // Assert
+    assert_eq!((was_open, outcome, changes.git.is_open(WINDOW)), (false, CommandOutcome::Completed, true));
+    assert_eq!(changes.message(), "Fix");
+}
