@@ -41,6 +41,7 @@ impl Future for PendingEvaluation {
             | MessageFromHost::CompletionDescriptionResponse(_)
             | MessageFromHost::CompletionCommitResponse(_)
             | MessageFromHost::CountReferencesResponse(_)
+            | MessageFromHost::HighlightSymbolResponse(_)
             | MessageFromHost::BuildStartedNotification(_)
             | MessageFromHost::ProjectBuildStartedNotification(_)
             | MessageFromHost::BuildOutputNotification(_)

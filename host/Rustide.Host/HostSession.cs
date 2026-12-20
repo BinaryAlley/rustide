@@ -93,6 +93,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             case CountReferencesRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerCountReferencesAsync(request, cancellationToken), readsDocuments: true);
                 break;
+            case HighlightSymbolRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerHighlightSymbolAsync(request, cancellationToken), readsDocuments: true);
+                break;
             case WorkspaceClosedNotification:
                 _workspace.CloseSolution();
                 break;
@@ -193,6 +196,20 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             outcome = new CountReferencesOutcome.Failed(exception.Message);
         }
         output.Write(new CountReferencesResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerHighlightSymbolAsync(HighlightSymbolRequest request, CancellationToken cancellationToken)
+    {
+        HighlightSymbolOutcome outcome;
+        try
+        {
+            outcome = await _workspace.HighlightSymbolAsync(request.Path, request.Version, request.Position, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new HighlightSymbolOutcome.Failed(exception.Message);
+        }
+        output.Write(new HighlightSymbolResponse(request.RequestId, outcome));
     }
 
     /// <summary>

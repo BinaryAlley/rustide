@@ -180,6 +180,31 @@ public sealed class MessageCodecEncodeTests
         Assert.Equal("""{"type":"classifyResponse","body":""" + expectedBody + "}\n", line);
     }
 
+    /// <summary>Covers SYMHIGH-030.</summary>
+    [Theory]
+    [InlineData("completed", """{"requestId":6,"outcome":{"kind":"completed","highlights":[{"start":6,"end":11,"kind":"definition"},{"start":25,"end":4294967295,"kind":"reference"}]}}""")]
+    [InlineData("no symbol", """{"requestId":6,"outcome":{"kind":"completed","highlights":[]}}""")]
+    [InlineData("cancelled", """{"requestId":6,"outcome":{"kind":"cancelled"}}""")]
+    [InlineData("failed", """{"requestId":6,"outcome":{"kind":"failed","message":"the position is after the text"}}""")]
+    public void EncodeLine_WhenMessageIsHighlightSymbolResponse_ShouldProduceTheWireFormat(string kind, string expectedBody)
+    {
+        // Arrange
+        HighlightSymbolOutcome outcome = kind switch
+        {
+            "completed" => new HighlightSymbolOutcome.Completed(
+                [new HighlightedRange(6, 11, HighlightKind.Definition), new HighlightedRange(25, uint.MaxValue, HighlightKind.Reference)]),
+            "no symbol" => new HighlightSymbolOutcome.Completed([]),
+            "cancelled" => new HighlightSymbolOutcome.Cancelled(),
+            _ => new HighlightSymbolOutcome.Failed("the position is after the text"),
+        };
+
+        // Act
+        string line = Encode(new HighlightSymbolResponse(6, outcome));
+
+        // Assert
+        Assert.Equal("""{"type":"highlightSymbolResponse","body":""" + expectedBody + "}\n", line);
+    }
+
     /// <summary>Covers REFHINT-030.</summary>
     [Theory]
     [InlineData("completed", """{"requestId":6,"outcome":{"kind":"completed","count":99,"hasMore":true}}""")]
@@ -424,6 +449,9 @@ public sealed class MessageCodecEncodeTests
             new CountReferencesResponse(17, new CountReferencesOutcome.Completed(null, false)),
             new CountReferencesResponse(18, new CountReferencesOutcome.Cancelled()),
             new CountReferencesResponse(19, new CountReferencesOutcome.Failed("é𝄞")),
+            new HighlightSymbolResponse(20, new HighlightSymbolOutcome.Completed([new HighlightedRange(0, 1, HighlightKind.Reference)])),
+            new HighlightSymbolResponse(21, new HighlightSymbolOutcome.Cancelled()),
+            new HighlightSymbolResponse(22, new HighlightSymbolOutcome.Failed("é𝄞")),
         ];
 
         foreach (IMessageFromHost message in messages)
@@ -452,6 +480,7 @@ public sealed class MessageCodecEncodeTests
             "classifyResponse" => body.Deserialize(ProtocolJsonContext.Default.ClassifyResponse),
             "completionResponse" => body.Deserialize(HostOutput.TypeInfoOf<CompletionResponse>()),
             "completionDescriptionResponse" => body.Deserialize(HostOutput.TypeInfoOf<CompletionDescriptionResponse>()),
+            "highlightSymbolResponse" => body.Deserialize(HostOutput.TypeInfoOf<HighlightSymbolResponse>()),
             "countReferencesResponse" => body.Deserialize(HostOutput.TypeInfoOf<CountReferencesResponse>()),
             "completionCommitResponse" => body.Deserialize(HostOutput.TypeInfoOf<CompletionCommitResponse>()),
             _ => null,

@@ -504,6 +504,50 @@ internal sealed class LanguageWorkspace : IDisposable
         }
     }
 
+    /// <summary>
+    /// Finds the places in the open document at <paramref name="path"/> that mean the same as the name that
+    /// <paramref name="position"/> is in or directly behind (SYMHIGH-030), in the texts as they are when it is called.
+    /// </summary>
+    /// <param name="path">The document's absolute path.</param>
+    /// <param name="version">The version of the text the position refers to.</param>
+    /// <param name="position">The position, in UTF-16 code units.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>
+    /// The places, none when there is no symbol at the position; or cancelled when the document is not open at that version
+    /// or the request was cancelled; or failed when the position is outside the text.
+    /// </returns>
+    public async Task<HighlightSymbolOutcome> HighlightSymbolAsync(string path, ulong version, uint position, CancellationToken cancellationToken)
+    {
+        using IDisposable waiting = _backgroundWork.GiveWay();
+        Document? roslynDocument;
+        lock (_lock)
+        {
+            if (!_documents.TryGetValue(path, out MirroredDocument? document) || document.Version != version)
+            {
+                return new HighlightSymbolOutcome.Cancelled();
+            }
+            if (position > document.Text.Length)
+            {
+                return new HighlightSymbolOutcome.Failed($"the position {position} is outside the text, which is {document.Text.Length} code units long");
+            }
+            roslynDocument = (document.IsLoose ? _looseSolution : _solution)?.GetDocument(document.Id);
+        }
+        if (roslynDocument is null)
+        {
+            return new HighlightSymbolOutcome.Cancelled();
+        }
+        // The document is read: the rest runs off the thread that reads the frontend's messages.
+        await Task.Yield();
+        try
+        {
+            return new HighlightSymbolOutcome.Completed(await SymbolPlaces.FindAsync(roslynDocument, (int)position, cancellationToken).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new HighlightSymbolOutcome.Cancelled();
+        }
+    }
+
     /// <inheritdoc/>
     public void Dispose()
     {

@@ -475,6 +475,65 @@ public sealed class HostSessionTests
         Assert.Contains(completed.Entries, entry => entry.DisplayText == "Shelf");
     }
 
+    /// <summary>Covers SYMHIGH-005 and SYMHIGH-030: each answer belongs to the version asked about, though the document changes right after.</summary>
+    [Fact]
+    public async Task RunAsync_WhenSymbolsAreHighlighted_ShouldAnswerEachRequestWithItsOutcome()
+    {
+        // Arrange
+        (string text, IReadOnlyList<HighlightedRange> expected) = HighlightedText.Parse("class «Shelf»;\nclass Use { ‹Shelf› s; }\n");
+        uint end = (uint)text.Length;
+        string[] lines =
+        [
+            DocumentOpenedLine(SampleCode.LoosePath, 1, text),
+            HighlightSymbolLine(50, SampleCode.LoosePath, 1, expected[0].Start),
+            HighlightSymbolLine(51, SampleCode.LoosePath, 1, 0),
+            HighlightSymbolLine(52, SampleCode.LoosePath, 2, expected[0].Start),
+            HighlightSymbolLine(53, SampleCode.LoosePath, 1, 1_000),
+            JsonSerializer.Serialize(new
+            {
+                type = "documentChangedNotification",
+                body = new { path = SampleCode.LoosePath, version = 2UL, changes = new[] { new { start = end, end, text = "class More { Shelf t; }\n" } } },
+            }),
+        ];
+        HostOutput output = new();
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        HighlightSymbolResponse[] responses = [.. output.HighlightSymbolResponses.OrderBy(response => response.RequestId)];
+        Assert.Equal([50UL, 51UL, 52UL, 53UL], responses.Select(response => response.RequestId));
+        HighlightedText.AssertHighlights(expected, responses[0].Outcome, "a name");
+        HighlightedText.AssertHighlights([], responses[1].Outcome, "a keyword");
+        Assert.IsType<HighlightSymbolOutcome.Cancelled>(responses[2].Outcome);
+        Assert.IsType<HighlightSymbolOutcome.Failed>(responses[3].Outcome);
+    }
+
+    /// <summary>Covers SYMHIGH-005 and SYMHIGH-030.</summary>
+    [Fact]
+    public async Task RunAsync_WhenAPendingHighlightIsCancelled_ShouldAnswerItOnceWithoutFailing()
+    {
+        // Arrange: a text with so many places that the request is very likely still running when its cancellation arrives.
+        // If it has finished by then, it was rightly answered with its places.
+        string[] lines =
+        [
+            DocumentOpenedLine(SampleCode.LoosePath, 1, ManyUses),
+            HighlightSymbolLine(54, SampleCode.LoosePath, 1, ManyUsesPosition),
+            """{"type":"cancelRequestNotification","body":{"requestId":54}}""",
+        ];
+        HostOutput output = new();
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        HighlightSymbolResponse response = Assert.Single(output.HighlightSymbolResponses);
+        Assert.Equal(54UL, response.RequestId);
+        Assert.True(
+            response.Outcome is HighlightSymbolOutcome.Cancelled or HighlightSymbolOutcome.Completed,
+            $"a cancelled request should be answered as cancelled, or completed if it had finished, not {response.Outcome}");
+    }
+
     /// <summary>Covers REFHINT-030 and REFHINT-031.</summary>
     [Fact]
     public async Task RunAsync_WhenReferencesAreCounted_ShouldAnswerEachRequestWithItsOutcome()
@@ -554,18 +613,22 @@ public sealed class HostSessionTests
             $"a cancelled request should be answered as cancelled, or completed if it had finished, not {response.Outcome}");
     }
 
-    /// <summary>Covers REFHINT-032.</summary>
+    /// <summary>Covers REFHINT-032 and SYMHIGH-030.</summary>
     [Theory]
     [InlineData("classifyResponse")]
     [InlineData("completionResponse")]
+    [InlineData("highlightSymbolResponse")]
     public async Task RunAsync_WhenAnotherRequestComesWhileReferencesAreCounted_ShouldAnswerItBeforeTheCountEnds(string responseType)
     {
         // Arrange: the other request was answered once before, so that its first, slow run is over, and the count has many
         // thousand uses to go through.
         string largePath = Path.ChangeExtension(SampleCode.LoosePath, ".large.cs");
-        string OtherLine(ulong requestId) => responseType == "classifyResponse"
-            ? ClassifyLine(requestId, SampleCode.LoosePath, 1, 0, (uint)SampleCode.ShelfAndUse.Length)
-            : CompletionLine(requestId, SampleCode.LoosePath, 1, (uint)SampleCode.ShelfAndUse.Length, new { kind = "invoked" });
+        string OtherLine(ulong requestId) => responseType switch
+        {
+            "classifyResponse" => ClassifyLine(requestId, SampleCode.LoosePath, 1, 0, (uint)SampleCode.ShelfAndUse.Length),
+            "highlightSymbolResponse" => HighlightSymbolLine(requestId, SampleCode.LoosePath, 1, (uint)"class ".Length),
+            _ => CompletionLine(requestId, SampleCode.LoosePath, 1, (uint)SampleCode.ShelfAndUse.Length, new { kind = "invoked" }),
+        };
         await using HostConversation host = new();
         await host.SendAsync(DocumentOpenedLine(SampleCode.LoosePath, 1, SampleCode.ShelfAndUse));
         await host.SendAsync(DocumentOpenedLine(largePath, 1, ManyUses));
@@ -724,6 +787,9 @@ public sealed class HostSessionTests
         "class Shelf;\n" + string.Concat(Enumerable.Range(0, 20_000).Select(index => $"class Use{index} {{ Shelf Make() {{ var shelf = new Shelf(); return shelf; }} }}\n"));
 
     private static uint ManyUsesPosition => (uint)"class ".Length;
+
+    private static string HighlightSymbolLine(ulong requestId, string path, ulong version, uint position) =>
+        JsonSerializer.Serialize(new { type = "highlightSymbolRequest", body = new { requestId, path, version, position } });
 
     private static string CountReferencesLine(ulong requestId, string path, ulong version, uint position, uint limit) =>
         JsonSerializer.Serialize(new { type = "countReferencesRequest", body = new { requestId, path, version, position, limit } });

@@ -4,8 +4,9 @@ use crate::{
     BuildOutcome, BuildOutputNotification, BuildProject, BuildSolutionResponse, BuildStartedNotification, ClassifiedRange, ClassifyOutcome, ClassifyResponse,
     CompletionCommitOutcome, CompletionCommitResponse, CompletionDescriptionOutcome, CompletionDescriptionResponse, CompletionEntry, CompletionEntryKind,
     CompletionOutcome, CompletionResponse, CountReferencesOutcome, CountReferencesResponse, DescriptionPart, DocumentChange, EntryAccessibility,
-    EvaluateProjectsResponse, EvaluationCompletion, HostReadyNotification, LanguageKnowledgeChangedNotification, MessageFromHost, OpenWorkspaceResponse,
-    ProjectBuildFinishedNotification, ProjectBuildOutcome, ProjectBuildStartedNotification, ProjectNumber, RequestId, Utf16Offset,
+    EvaluateProjectsResponse, EvaluationCompletion, HighlightKind, HighlightSymbolOutcome, HighlightSymbolResponse, HighlightedRange, HostReadyNotification,
+    LanguageKnowledgeChangedNotification, MessageFromHost, OpenWorkspaceResponse, ProjectBuildFinishedNotification, ProjectBuildOutcome,
+    ProjectBuildStartedNotification, ProjectNumber, RequestId, Utf16Offset,
 };
 
 #[test]
@@ -41,6 +42,29 @@ fn deserialize_when_given_serialized_message_should_return_the_same_message() {
     let round_tripped: MessageFromHost = serde_json::from_str(&json).expect("serialized output always deserializes");
 
     // Assert
+    assert_eq!(round_tripped, message);
+}
+
+/// Covers SYMHIGH-030.
+#[test]
+fn serialize_when_message_is_a_highlight_symbol_response_should_name_its_type_and_return_when_read_again() {
+    // Arrange
+    let message = MessageFromHost::HighlightSymbolResponse(HighlightSymbolResponse {
+        request_id: RequestId::new(2),
+        outcome: HighlightSymbolOutcome::Completed {
+            highlights: vec![HighlightedRange { start: Utf16Offset::new(6), end: Utf16Offset::new(11), kind: HighlightKind::Definition }],
+        },
+    });
+
+    // Act
+    let json = serde_json::to_string(&message).expect("a message always serializes");
+
+    // Assert
+    assert_eq!(
+        json,
+        r#"{"type":"highlightSymbolResponse","body":{"requestId":2,"outcome":{"kind":"completed","highlights":[{"start":6,"end":11,"kind":"definition"}]}}}"#
+    );
+    let round_tripped: MessageFromHost = serde_json::from_str(&json).expect("serialized output always deserializes");
     assert_eq!(round_tripped, message);
 }
 

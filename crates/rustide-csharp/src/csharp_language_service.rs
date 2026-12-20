@@ -10,12 +10,12 @@ use std::{
 use rustide_host_protocol::{
     ClassifyOutcome, ClassifyRequest, CompletionCommitOutcome, CompletionCommitRequest, CompletionDescriptionOutcome, CompletionDescriptionRequest,
     CompletionEntry, CompletionEntryKind, CompletionOutcome, CompletionRequest, CountReferencesOutcome, CountReferencesRequest, DocumentChange,
-    EntryAccessibility, MessageFromHost, MessageToHost, Utf16Offset,
+    EntryAccessibility, HighlightKind, HighlightSymbolOutcome, HighlightSymbolRequest, HighlightedRange, MessageFromHost, MessageToHost, Utf16Offset,
 };
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
     CompletionTrigger, DescriptionPart, LanguageDocument, LanguageService, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription,
-    PendingReferenceCount, ReferenceCount, SemanticClassification,
+    PendingHighlights, PendingReferenceCount, ReferenceCount, SemanticClassification, SymbolHighlight, SymbolHighlightKind,
 };
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, TextBuffer, TextChange, TextEdit, TextSnapshot};
@@ -126,6 +126,22 @@ impl LanguageDocument for CSharpLanguageDocument {
         })
     }
 
+    fn highlight_symbol(&mut self, snapshot: &TextSnapshot, position: ByteOffset) -> PendingHighlights {
+        let path = self.path.to_string_lossy().into_owned();
+        let version = snapshot.version().get();
+        let position = utf16_offset(snapshot, position);
+        let pending = self.host.request(|request_id| MessageToHost::HighlightSymbolRequest(HighlightSymbolRequest { request_id, path, version, position }));
+        let snapshot = snapshot.clone();
+        answer(pending, move |answered| {
+            let MessageFromHost::HighlightSymbolResponse(response) = answered else { return None };
+            Some(match response.outcome {
+                HighlightSymbolOutcome::Completed { highlights } => Ok(highlights.iter().filter_map(|found| highlight_of(&snapshot, found)).collect()),
+                HighlightSymbolOutcome::Cancelled => Err(LanguageServiceError::Outdated),
+                HighlightSymbolOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
+            })
+        })
+    }
+
     fn describe_completion(&mut self, item: CompletionItemId) -> PendingDescription {
         let path = self.path.to_string_lossy().into_owned();
         let entry_id = item.get();
@@ -206,6 +222,17 @@ fn byte_range(snapshot: &TextSnapshot, start: Utf16Offset, end: Utf16Offset) -> 
     let length = snapshot.utf16_of(snapshot.length());
     let (start, end) = (usize::try_from(start.get()).ok()?, usize::try_from(end.get()).ok()?);
     (start <= end && end <= length).then(|| snapshot.offset_of_utf16(start)..snapshot.offset_of_utf16(end))
+}
+
+/// Returns the place in `snapshot` that the host `found`, or `None` when it does not fit the text: past the end, inverted, or inside a character.
+fn highlight_of(snapshot: &TextSnapshot, found: &HighlightedRange) -> Option<SymbolHighlight> {
+    let range = byte_range(snapshot, found.start, found.end)?;
+    let is_exact = utf16_offset(snapshot, range.start) == found.start && utf16_offset(snapshot, range.end) == found.end;
+    let kind = match found.kind {
+        HighlightKind::Definition => SymbolHighlightKind::Definition,
+        HighlightKind::Reference => SymbolHighlightKind::Reference,
+    };
+    is_exact.then_some(SymbolHighlight { range, kind })
 }
 
 /// Returns the completion item the host's `entry` describes.

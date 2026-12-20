@@ -62,9 +62,10 @@ Each requirement names its source: **observed**, **operator**, or **decision**.
   outcome of the same shape as that of `classify`: completed with `highlights`, in order and without overlaps, each with
   `start`, `end` and `kind` (`definition` or `reference`); cancelled; or failed with a message. Where there is no symbol,
   the list is empty. It is answered like a completion list: counting references gives way to it (REFHINT-014).
-- **SYMHIGH-031** — `position` may be anywhere in the name or directly behind it. Between two names that touch, as in `a.b` directly
-  behind `a`, the one that begins there comes first, then the one that ends there. Both declarations of a partial type in one
-  file are definitions, and so is a constructor for its type only as a reference (decision).
+- **SYMHIGH-031** — `position` may be anywhere in the name or directly behind it. A constructor stands for its type (decision): asked there, the
+  answer has the places of the type, and the constructor's own name counts as a reference. All declarations of a partial
+  type in the file are definitions. Members that override or implement the one asked about belong to it (decision). A
+  position behind the end of the text fails; an old version or a document that is not open counts as cancelled.
 
 ## Out of scope
 

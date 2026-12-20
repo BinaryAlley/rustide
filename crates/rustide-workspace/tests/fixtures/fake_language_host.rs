@@ -220,6 +220,7 @@ impl FakeHostProcess {
                 | MessageToHost::SourceFilesAddedNotification(_)
                 | MessageToHost::ClassifyRequest(_)
                 | MessageToHost::CountReferencesRequest(_)
+                | MessageToHost::HighlightSymbolRequest(_)
                 | MessageToHost::CompletionRequest(_)
                 | MessageToHost::CompletionDescriptionRequest(_)
                 | MessageToHost::CompletionCommitRequest(_)

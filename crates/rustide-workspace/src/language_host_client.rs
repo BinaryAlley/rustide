@@ -385,6 +385,7 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
             MessageFromHost::CompletionDescriptionResponse(response) => response.request_id,
             MessageFromHost::CompletionCommitResponse(response) => response.request_id,
             MessageFromHost::CountReferencesResponse(response) => response.request_id,
+            MessageFromHost::HighlightSymbolResponse(response) => response.request_id,
             MessageFromHost::BuildSolutionResponse(response) => response.request_id,
             MessageFromHost::ProjectEvaluatedNotification(notification) => notification.request_id,
             MessageFromHost::LanguageKnowledgeChangedNotification(_) => {
@@ -445,6 +446,7 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         MessageToHost::CompletionDescriptionRequest(request) => request.request_id,
         MessageToHost::CompletionCommitRequest(request) => request.request_id,
         MessageToHost::CountReferencesRequest(request) => request.request_id,
+        MessageToHost::HighlightSymbolRequest(request) => request.request_id,
         MessageToHost::BuildSolutionRequest(request) => request.request_id,
         MessageToHost::CancelRequestNotification(_)
         | MessageToHost::DocumentOpenedNotification(_)

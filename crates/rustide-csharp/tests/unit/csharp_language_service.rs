@@ -10,11 +10,12 @@ use rustide_host_protocol::{
     CompletionCommitResponse, CompletionDescriptionOutcome, CompletionDescriptionRequest, CompletionDescriptionResponse, CompletionEntry, CompletionEntryKind,
     CompletionOutcome, CompletionRequest, CompletionResponse, CompletionTrigger as ProtocolCompletionTrigger, CountReferencesOutcome, CountReferencesRequest,
     CountReferencesResponse, DescriptionPart as ProtocolDescriptionPart, DocumentChange, DocumentChangedNotification, DocumentClosedNotification,
-    DocumentOpenedNotification, EntryAccessibility, MessageFromHost, MessageToHost, Utf16Offset,
+    DocumentOpenedNotification, EntryAccessibility, HighlightKind, HighlightSymbolOutcome, HighlightSymbolResponse, HighlightedRange, MessageFromHost,
+    MessageToHost, Utf16Offset,
 };
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionTrigger,
-    DescriptionPart, LanguageService, LanguageServiceError, ReferenceCount,
+    DescriptionPart, LanguageService, LanguageServiceError, ReferenceCount, SymbolHighlight, SymbolHighlightKind,
 };
 use rustide_syntax::{Classification, ClassifiedSpan};
 use rustide_text::{ByteOffset, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion};
@@ -710,6 +711,188 @@ fn count_references_when_answer_is_dropped_before_it_arrives_should_cancel_the_r
 
     // Act
     drop(counting);
+
+    // Assert
+    let message = host.receive();
+    assert_eq!(message, Some(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id: request.request_id })));
+}
+
+/// Covers SYMHIGH-005 and SYMHIGH-030: the place goes out in UTF-16 with the version of the text, and the places come back in bytes.
+#[test]
+fn highlight_symbol_when_host_completes_should_ask_in_utf16_and_return_byte_ranges() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let opened = TextSnapshot::new("class Shelf; Shelf s;", TextVersion::new(3));
+    let snapshot = TextSnapshot::new("/* é𝄞 */\nclass Shelf; Shelf s;", TextVersion::new(4));
+    let mut document = service.open_document(&path, &opened);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    document.update(&snapshot, Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(13) }));
+    let definition = HighlightedRange { start: Utf16Offset::new(16), end: Utf16Offset::new(21), kind: HighlightKind::Definition };
+    let reference = HighlightedRange { start: Utf16Offset::new(23), end: Utf16Offset::new(28), kind: HighlightKind::Reference };
+    let cases = [
+        (
+            "places",
+            vec![definition, reference],
+            vec![
+                SymbolHighlight { range: ByteOffset::new(19)..ByteOffset::new(24), kind: SymbolHighlightKind::Definition },
+                SymbolHighlight { range: ByteOffset::new(26)..ByteOffset::new(31), kind: SymbolHighlightKind::Reference },
+            ],
+        ),
+        ("no symbol", Vec::new(), Vec::new()),
+    ];
+
+    for (case, highlights, expected) in cases {
+        let mut highlighting = document.highlight_symbol(&snapshot, ByteOffset::new(21));
+        assert!(highlighting.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+        let Some(MessageToHost::HighlightSymbolRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::HighlightSymbolRequest(_)))
+        else {
+            panic!("the service asks the host for the places");
+        };
+        host.send(&MessageFromHost::HighlightSymbolResponse(HighlightSymbolResponse {
+            request_id: request.request_id,
+            outcome: HighlightSymbolOutcome::Completed { highlights },
+        }))
+        .expect("the client reads the host's messages");
+
+        // Act
+        let result = fake_host.wait_for(highlighting);
+
+        // Assert
+        assert_eq!(request.path, path.to_string_lossy(), "case: {case}");
+        assert_eq!((request.version, request.position), (4, Utf16Offset::new(18)), "case: {case}");
+        assert_eq!(result, Some(Ok(expected)), "case: {case}");
+    }
+}
+
+/// Covers SYMHIGH-005: an answer that does not fit the text is refused, or the place is left out, and nothing crashes.
+#[test]
+fn highlight_symbol_when_a_range_does_not_fit_the_text_should_not_return_it() {
+    // Arrange: 19 UTF-16 code units, with a character of two of them at 2.
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let text = "/*𝄞*/ class Shelf;";
+    let snapshot = TextSnapshot::new(text, TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let cases = [
+        ("ends behind the text", 13, 20),
+        ("is behind the text", 100, 105),
+        ("has the largest offsets", u32::MAX, u32::MAX),
+        ("ends before it starts", 18, 13),
+        ("starts inside a character", 3, 6),
+        ("ends inside a character", 0, 3),
+    ];
+
+    for (case, start, end) in cases {
+        let mut highlighting = document.highlight_symbol(&snapshot, ByteOffset::new(15));
+        assert!(highlighting.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+        let Some(MessageToHost::HighlightSymbolRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::HighlightSymbolRequest(_)))
+        else {
+            panic!("the service asks the host for the places");
+        };
+        let highlights = vec![HighlightedRange { start: Utf16Offset::new(start), end: Utf16Offset::new(end), kind: HighlightKind::Reference }];
+        host.send(&MessageFromHost::HighlightSymbolResponse(HighlightSymbolResponse {
+            request_id: request.request_id,
+            outcome: HighlightSymbolOutcome::Completed { highlights },
+        }))
+        .expect("the client reads the host's messages");
+
+        // Act
+        let result = fake_host.wait_for(highlighting);
+
+        // Assert
+        assert!(
+            matches!(&result, Some(Err(_))) || matches!(&result, Some(Ok(highlights)) if highlights.is_empty()),
+            "case: a range that {case}, unexpected result: {result:?}"
+        );
+    }
+}
+
+/// Covers SYMHIGH-005 and SYMHIGH-030.
+#[test]
+fn highlight_symbol_when_host_does_not_complete_should_return_the_matching_error() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let cases = [
+        ("cancelled", HighlightSymbolOutcome::Cancelled, LanguageServiceError::Outdated),
+        (
+            "failed",
+            HighlightSymbolOutcome::Failed { message: "no compilation for é".to_owned() },
+            LanguageServiceError::Failed { message: "no compilation for é".to_owned() },
+        ),
+    ];
+
+    for (case, outcome, expected) in cases {
+        let mut highlighting = document.highlight_symbol(&snapshot, ByteOffset::new(6));
+        assert!(highlighting.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+        let Some(MessageToHost::HighlightSymbolRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::HighlightSymbolRequest(_)))
+        else {
+            panic!("the service asks the host for the places");
+        };
+        host.send(&MessageFromHost::HighlightSymbolResponse(HighlightSymbolResponse { request_id: request.request_id, outcome }))
+            .expect("the client reads the host's messages");
+
+        // Act
+        let result = fake_host.wait_for(highlighting);
+
+        // Assert
+        assert_eq!(result, Some(Err(expected)), "case: {case}");
+    }
+}
+
+/// Covers SYMHIGH-005.
+#[test]
+fn highlight_symbol_when_host_stops_before_answering_should_return_unavailable() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut highlighting = document.highlight_symbol(&snapshot, ByteOffset::new(6));
+    assert!(highlighting.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    host.receive_until(|message| matches!(message, MessageToHost::HighlightSymbolRequest(_))).expect("the service asks the host for the places");
+    host.exit();
+
+    // Act
+    let result = fake_host.wait_for(highlighting);
+
+    // Assert
+    assert!(matches!(result, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected result: {result:?}");
+}
+
+/// Covers SYMHIGH-005.
+#[test]
+fn highlight_symbol_when_answer_is_dropped_before_it_arrives_should_cancel_the_request() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut highlighting = document.highlight_symbol(&snapshot, ByteOffset::new(6));
+    assert!(highlighting.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::HighlightSymbolRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::HighlightSymbolRequest(_))) else {
+        panic!("the service asks the host for the places");
+    };
+
+    // Act
+    drop(highlighting);
 
     // Assert
     let message = host.receive();
