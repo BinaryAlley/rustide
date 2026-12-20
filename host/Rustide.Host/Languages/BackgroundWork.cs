@@ -1,0 +1,99 @@
+namespace Rustide.Host.Languages;
+
+/// <summary>
+/// Runs work nobody waits for, such as counting references, so that it gives way. It may use processor cores that are
+/// idle, but the user's programs come first: every thread that works for it has a lower priority for as long as it does.
+/// The host's other requests come first as well (REFHINT-014, REFHINT-032): when somebody begins to wait for one, the work
+/// stops, and it starts again once nobody waits any more.
+/// </summary>
+/// <remarks>
+/// Roslyn spreads a search over the thread pool until every thread is taken, and its public interface sets no limit to
+/// that. A lower priority alone is therefore not enough: another request would wait for a free thread. The priority
+/// follows the execution context, which everything that the work starts inherits; an <see cref="AsyncLocal{T}"/> tells when
+/// a thread enters and leaves it. Roslyn keeps what it learned about each document, so starting again is cheap.
+/// </remarks>
+internal sealed class BackgroundWork
+{
+    private static readonly AsyncLocal<bool> IsBackground = new(change =>
+        Thread.CurrentThread.Priority = change.CurrentValue ? ThreadPriority.BelowNormal : ThreadPriority.Normal);
+
+    private readonly Lock _lock = new();
+    private int _waitedForCount;
+    private TaskCompletionSource _nobodyWaits = CompletedSource();
+    private CancellationTokenSource _somebodyWaits = new();
+
+    /// <summary>Says that somebody waits for something else, which stops the work until the returned value is disposed.</summary>
+    /// <returns>What to dispose, once, when nobody waits for it any more.</returns>
+    public IDisposable GiveWay()
+    {
+        CancellationTokenSource? stopped = null;
+        lock (_lock)
+        {
+            _waitedForCount++;
+            if (_waitedForCount == 1)
+            {
+                _nobodyWaits = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                stopped = _somebodyWaits;
+                _somebodyWaits = new CancellationTokenSource();
+            }
+        }
+        stopped?.Cancel();
+        return new Waiting(this);
+    }
+
+    /// <summary>Runs <paramref name="work"/> and everything it starts, from the beginning again each time it had to give way.</summary>
+    /// <typeparam name="T">What the work returns.</typeparam>
+    /// <param name="work">The work, which ends when the token it gets is cancelled.</param>
+    /// <param name="cancellationToken">Cancels the work for good.</param>
+    /// <returns>What the work returned.</returns>
+    public async Task<T> RunAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken)
+    {
+        // An asynchronous method's changes to its context end with it, so the caller goes on at its own priority.
+        IsBackground.Value = true;
+        while (true)
+        {
+            Task nobodyWaits;
+            CancellationToken somebodyWaits;
+            lock (_lock)
+            {
+                nobodyWaits = _nobodyWaits.Task;
+                somebodyWaits = _somebodyWaits.Token;
+            }
+            await nobodyWaits.WaitAsync(cancellationToken).ConfigureAwait(false);
+            using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, somebodyWaits);
+            try
+            {
+                return await work(stop.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (somebodyWaits.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                // It gave way, and starts again.
+            }
+        }
+    }
+
+    private static TaskCompletionSource CompletedSource()
+    {
+        TaskCompletionSource source = new();
+        source.SetResult();
+        return source;
+    }
+
+    private void EndWaiting()
+    {
+        lock (_lock)
+        {
+            _waitedForCount--;
+            if (_waitedForCount == 0)
+            {
+                _nobodyWaits.SetResult();
+            }
+        }
+    }
+
+    /// <summary>Somebody who waits for something else than the work.</summary>
+    private sealed class Waiting(BackgroundWork work) : IDisposable
+    {
+        public void Dispose() => work.EndWaiting();
+    }
+}

@@ -163,6 +163,25 @@ public sealed class MessageCodecDecodeTests
     }
 
     [Theory]
+    [InlineData("usual values", """{"type":"countReferencesRequest","body":{"requestId":6,"path":"C:/Sample/Program.cs","version":3,"position":10,"limit":99}}""", 6UL, "C:/Sample/Program.cs", 3UL, 10U, 99U)]
+    [InlineData("the largest values in another order", """{"type":"countReferencesRequest","body":{"limit":4294967295,"position":4294967295,"version":18446744073709551615,"path":"é𝄞","requestId":18446744073709551615}}""", ulong.MaxValue, "é𝄞", ulong.MaxValue, uint.MaxValue, uint.MaxValue)]
+    public void DecodeMessageToHost_WhenLineIsCountReferencesRequest_ShouldReturnTheRequest(
+        string values,
+        string line,
+        ulong requestId,
+        string path,
+        ulong version,
+        uint position,
+        uint limit)
+    {
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost(line);
+
+        // Assert
+        Assert.True(new CountReferencesRequest(requestId, path, version, position, limit).Equals(message), $"REFHINT-030 {values}: got {message}");
+    }
+
+    [Theory]
     [InlineData("invoked", """{"type":"completionRequest","body":{"requestId":9,"path":"C:/Sample/Shelf.cs","version":4,"position":13,"trigger":{"kind":"invoked"}}}""", null)]
     [InlineData("typed", """{"type":"completionRequest","body":{"requestId":9,"path":"C:/Sample/Shelf.cs","version":4,"position":13,"trigger":{"kind":"typed","character":"."}}}""", ".")]
     [InlineData("typed outside the basic multilingual plane", """{"type":"completionRequest","body":{"requestId":9,"path":"C:/Sample/Shelf.cs","version":4,"position":13,"trigger":{"kind":"typed","character":"𝄞"}}}""", "𝄞")]
@@ -228,6 +247,7 @@ public sealed class MessageCodecDecodeTests
     [InlineData("on a document change", """{"type":"documentChangedNotification","body":{"path":"p","version":2,"changes":[{"start":0,"end":0,"text":"","extra":1}]}}""")]
     [InlineData("on a document closed notification", """{"type":"documentClosedNotification","body":{"path":"p","extra":1}}""")]
     [InlineData("on a classify request", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":0,"end":0,"extra":1}}""")]
+    [InlineData("on a count references request", """{"type":"countReferencesRequest","body":{"requestId":1,"path":"p","version":1,"position":0,"limit":0,"extra":1}}""")]
     [InlineData("on a completion request", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"invoked"},"extra":1}}""")]
     [InlineData("on an invoked trigger", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"invoked","extra":1}}}""")]
     [InlineData("on a typed trigger", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":{"kind":"typed","character":".","extra":1}}}""")]
@@ -295,6 +315,12 @@ public sealed class MessageCodecDecodeTests
     [InlineData("classify with a fractional offset", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":0.5,"end":1}}""")]
     [InlineData("classify with an offset as text", """{"type":"classifyRequest","body":{"requestId":1,"path":"p","version":1,"start":"0","end":1}}""")]
     [InlineData("classify with a field in another letter case", """{"type":"classifyRequest","body":{"requestId":1,"Path":"p","version":1,"start":0,"end":1}}""")]
+    [InlineData("count references response, a message from the host", """{"type":"countReferencesResponse","body":{"requestId":1,"outcome":{"kind":"cancelled"}}}""")]
+    [InlineData("count references without its position", """{"type":"countReferencesRequest","body":{"requestId":1,"path":"p","version":1,"limit":0}}""")]
+    [InlineData("count references without its limit", """{"type":"countReferencesRequest","body":{"requestId":1,"path":"p","version":1,"position":0}}""")]
+    [InlineData("count references with a null path", """{"type":"countReferencesRequest","body":{"requestId":1,"path":null,"version":1,"position":0,"limit":0}}""")]
+    [InlineData("count references with a negative limit", """{"type":"countReferencesRequest","body":{"requestId":1,"path":"p","version":1,"position":0,"limit":-1}}""")]
+    [InlineData("count references with a position too large", """{"type":"countReferencesRequest","body":{"requestId":1,"path":"p","version":1,"position":4294967296,"limit":0}}""")]
     [InlineData("completion without its trigger", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0}}""")]
     [InlineData("completion without its position", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"trigger":{"kind":"invoked"}}}""")]
     [InlineData("completion with a null trigger", """{"type":"completionRequest","body":{"requestId":9,"path":"p","version":4,"position":0,"trigger":null}}""")]

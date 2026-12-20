@@ -2,7 +2,7 @@
 
 use crate::{
     BuildOutputNotification, BuildSolutionResponse, BuildStartedNotification, ClassifyResponse, CompletionCommitResponse, CompletionDescriptionResponse,
-    CompletionResponse, EvaluateProjectsResponse, HostReadyNotification, LanguageKnowledgeChangedNotification, OpenWorkspaceResponse,
+    CompletionResponse, CountReferencesResponse, EvaluateProjectsResponse, HostReadyNotification, LanguageKnowledgeChangedNotification, OpenWorkspaceResponse,
     ProjectBuildFinishedNotification, ProjectBuildStartedNotification, ProjectEvaluatedNotification,
 };
 
@@ -28,6 +28,8 @@ pub enum MessageFromHost {
     CompletionDescriptionResponse(CompletionDescriptionResponse),
     /// See [`CompletionCommitResponse`].
     CompletionCommitResponse(CompletionCommitResponse),
+    /// See [`CountReferencesResponse`].
+    CountReferencesResponse(CountReferencesResponse),
     /// See [`BuildStartedNotification`].
     BuildStartedNotification(BuildStartedNotification),
     /// See [`ProjectBuildStartedNotification`].

@@ -8,13 +8,13 @@ use std::{
 use rustide_host_protocol::{
     CancelRequestNotification, ClassifiedRange, ClassifyOutcome, ClassifyRequest, ClassifyResponse, CompletionCommitOutcome, CompletionCommitRequest,
     CompletionCommitResponse, CompletionDescriptionOutcome, CompletionDescriptionRequest, CompletionDescriptionResponse, CompletionEntry, CompletionEntryKind,
-    CompletionOutcome, CompletionRequest, CompletionResponse, CompletionTrigger as ProtocolCompletionTrigger, DescriptionPart as ProtocolDescriptionPart,
-    DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EntryAccessibility, MessageFromHost, MessageToHost,
-    Utf16Offset,
+    CompletionOutcome, CompletionRequest, CompletionResponse, CompletionTrigger as ProtocolCompletionTrigger, CountReferencesOutcome, CountReferencesRequest,
+    CountReferencesResponse, DescriptionPart as ProtocolDescriptionPart, DocumentChange, DocumentChangedNotification, DocumentClosedNotification,
+    DocumentOpenedNotification, EntryAccessibility, MessageFromHost, MessageToHost, Utf16Offset,
 };
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionTrigger,
-    DescriptionPart, LanguageService, LanguageServiceError,
+    DescriptionPart, LanguageService, LanguageServiceError, ReferenceCount,
 };
 use rustide_syntax::{Classification, ClassifiedSpan};
 use rustide_text::{ByteOffset, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion};
@@ -533,6 +533,183 @@ fn classify_when_answer_is_dropped_before_it_arrives_should_cancel_the_request()
 
     // Act
     drop(classification);
+
+    // Assert
+    let message = host.receive();
+    assert_eq!(message, Some(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id: request.request_id })));
+}
+
+/// Covers REFHINT-030.
+#[test]
+fn count_references_when_called_should_ask_the_host_about_the_utf16_position_in_that_version() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("// é𝄞\nclass Shelf { }", TextVersion::new(4));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+
+    // Act
+    let mut counting = document.count_references(&snapshot, ByteOffset::new(16), 99);
+
+    // Assert
+    assert!(counting.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let message = host.receive_until(|message| matches!(message, MessageToHost::CountReferencesRequest(_)));
+    assert!(
+        matches!(&message, Some(MessageToHost::CountReferencesRequest(CountReferencesRequest { path: request_path, version: 4, position, limit: 99, .. }))
+            if *request_path == path.to_string_lossy() && *position == Utf16Offset::new(13)),
+        "received: {message:?}"
+    );
+}
+
+/// Covers REFHINT-014 and REFHINT-030.
+#[test]
+fn count_references_when_called_after_an_update_should_ask_about_the_updated_version() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let updated = TextSnapshot::new("é class Shelf { }", TextVersion::new(2));
+    document.update(&updated, Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(3) }));
+
+    // Act
+    let mut counting = document.count_references(&updated, ByteOffset::new(9), 0);
+
+    // Assert
+    assert!(counting.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let message = host.receive_until(|message| matches!(message, MessageToHost::CountReferencesRequest(_)));
+    assert!(
+        matches!(&message, Some(MessageToHost::CountReferencesRequest(CountReferencesRequest { version: 2, position, limit: 0, .. }))
+            if *position == Utf16Offset::new(8)),
+        "received: {message:?}"
+    );
+}
+
+/// Covers REFHINT-030.
+#[test]
+fn count_references_when_host_completes_should_return_the_number_and_whether_there_are_more() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let cases = [
+        ("never used", Some(0), false, Some(ReferenceCount { count: 0, has_more: false })),
+        ("used", Some(3), false, Some(ReferenceCount { count: 3, has_more: false })),
+        ("used more often than the limit", Some(99), true, Some(ReferenceCount { count: 99, has_more: true })),
+        ("nothing declared", None, false, None),
+    ];
+
+    for (case, count, has_more, expected) in cases {
+        let mut counting = document.count_references(&snapshot, ByteOffset::new(6), 99);
+        assert!(counting.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+        let Some(MessageToHost::CountReferencesRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CountReferencesRequest(_)))
+        else {
+            panic!("the service asks the host to count");
+        };
+        host.send(&MessageFromHost::CountReferencesResponse(CountReferencesResponse {
+            request_id: request.request_id,
+            outcome: CountReferencesOutcome::Completed { count, has_more },
+        }))
+        .expect("the client reads the host's messages");
+
+        // Act
+        let result = fake_host.wait_for(counting);
+
+        // Assert
+        assert_eq!(result, Some(Ok(expected)), "case: {case}");
+    }
+}
+
+/// Covers REFHINT-030 and REFHINT-031.
+#[test]
+fn count_references_when_host_does_not_complete_should_return_the_matching_error() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let cases = [
+        ("cancelled", CountReferencesOutcome::Cancelled, LanguageServiceError::Outdated),
+        (
+            "failed",
+            CountReferencesOutcome::Failed { message: "no compilation for é".to_owned() },
+            LanguageServiceError::Failed { message: "no compilation for é".to_owned() },
+        ),
+    ];
+
+    for (case, outcome, expected) in cases {
+        let mut counting = document.count_references(&snapshot, ByteOffset::new(6), 99);
+        assert!(counting.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+        let Some(MessageToHost::CountReferencesRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CountReferencesRequest(_)))
+        else {
+            panic!("the service asks the host to count");
+        };
+        host.send(&MessageFromHost::CountReferencesResponse(CountReferencesResponse { request_id: request.request_id, outcome }))
+            .expect("the client reads the host's messages");
+
+        // Act
+        let result = fake_host.wait_for(counting);
+
+        // Assert
+        assert_eq!(result, Some(Err(expected)), "case: {case}");
+    }
+}
+
+/// Covers REFHINT-015.
+#[test]
+fn count_references_when_host_stops_before_answering_should_return_unavailable() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut counting = document.count_references(&snapshot, ByteOffset::new(6), 99);
+    assert!(counting.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    host.receive_until(|message| matches!(message, MessageToHost::CountReferencesRequest(_))).expect("the service asks the host to count");
+    host.exit();
+
+    // Act
+    let result = fake_host.wait_for(counting);
+
+    // Assert
+    assert!(matches!(result, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected result: {result:?}");
+}
+
+/// Covers REFHINT-014.
+#[test]
+fn count_references_when_answer_is_dropped_before_it_arrives_should_cancel_the_request() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut counting = document.count_references(&snapshot, ByteOffset::new(6), 99);
+    assert!(counting.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::CountReferencesRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::CountReferencesRequest(_))) else {
+        panic!("the service asks the host to count");
+    };
+
+    // Act
+    drop(counting);
 
     // Assert
     let message = host.receive();

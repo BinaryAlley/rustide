@@ -28,10 +28,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
     {
         _workspace.KnowledgeChanged += () => output.Write(new LanguageKnowledgeChangedNotification());
         output.Write(new HostReadyNotification(ProtocolVersion.Current));
-        while (await input.ReadLineAsync().ConfigureAwait(false) is { } line)
-        {
-            HandleLine(line);
-        }
+        // The messages are read on a thread of their own: a request that keeps the whole thread pool busy must not delay the
+        // messages after it, least of all its own cancellation.
+        await Task.Factory.StartNew(ReadMessages, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
         Task[] remainingTasks;
         lock (_requestsLock)
         {
@@ -49,6 +48,14 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
     {
         EvaluationCompletion completion = await EvaluateAsync(request, cancellationToken).ConfigureAwait(false);
         output.Write(new EvaluateProjectsResponse(request.RequestId, completion));
+    }
+
+    private void ReadMessages()
+    {
+        while (input.ReadLine() is { } line)
+        {
+            HandleLine(line);
+        }
     }
 
     private void HandleLine(string line)
@@ -82,6 +89,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
                 break;
             case CompletionCommitRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerCompletionCommitAsync(request, cancellationToken), readsDocuments: true);
+                break;
+            case CountReferencesRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerCountReferencesAsync(request, cancellationToken), readsDocuments: true);
                 break;
             case WorkspaceClosedNotification:
                 _workspace.CloseSolution();
@@ -169,6 +179,20 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             outcome = new CompletionCommitOutcome.Failed(exception.Message);
         }
         output.Write(new CompletionCommitResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerCountReferencesAsync(CountReferencesRequest request, CancellationToken cancellationToken)
+    {
+        CountReferencesOutcome outcome;
+        try
+        {
+            outcome = await _workspace.CountReferencesAsync(request.Path, request.Version, request.Position, request.Limit, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new CountReferencesOutcome.Failed(exception.Message);
+        }
+        output.Write(new CountReferencesResponse(request.RequestId, outcome));
     }
 
     /// <summary>

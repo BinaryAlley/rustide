@@ -3,9 +3,9 @@
 use crate::{
     BuildOutcome, BuildOutputNotification, BuildProject, BuildSolutionResponse, BuildStartedNotification, ClassifiedRange, ClassifyOutcome, ClassifyResponse,
     CompletionCommitOutcome, CompletionCommitResponse, CompletionDescriptionOutcome, CompletionDescriptionResponse, CompletionEntry, CompletionEntryKind,
-    CompletionOutcome, CompletionResponse, DescriptionPart, DocumentChange, EntryAccessibility, EvaluateProjectsResponse, EvaluationCompletion,
-    HostReadyNotification, LanguageKnowledgeChangedNotification, MessageFromHost, OpenWorkspaceResponse, ProjectBuildFinishedNotification, ProjectBuildOutcome,
-    ProjectBuildStartedNotification, ProjectNumber, RequestId, Utf16Offset,
+    CompletionOutcome, CompletionResponse, CountReferencesOutcome, CountReferencesResponse, DescriptionPart, DocumentChange, EntryAccessibility,
+    EvaluateProjectsResponse, EvaluationCompletion, HostReadyNotification, LanguageKnowledgeChangedNotification, MessageFromHost, OpenWorkspaceResponse,
+    ProjectBuildFinishedNotification, ProjectBuildOutcome, ProjectBuildStartedNotification, ProjectNumber, RequestId, Utf16Offset,
 };
 
 #[test]
@@ -42,6 +42,22 @@ fn deserialize_when_given_serialized_message_should_return_the_same_message() {
 
     // Assert
     assert_eq!(round_tripped, message);
+}
+
+/// Covers REFHINT-030.
+#[test]
+fn serialize_when_message_is_a_count_references_response_should_name_its_type_and_carry_its_body() {
+    // Arrange
+    let message = MessageFromHost::CountReferencesResponse(CountReferencesResponse {
+        request_id: RequestId::new(2),
+        outcome: CountReferencesOutcome::Completed { count: Some(3), has_more: false },
+    });
+
+    // Act
+    let json = serde_json::to_string(&message).expect("a message always serializes");
+
+    // Assert
+    assert_eq!(json, r#"{"type":"countReferencesResponse","body":{"requestId":2,"outcome":{"kind":"completed","count":3,"hasMore":false}}}"#);
 }
 
 #[test]
@@ -85,6 +101,10 @@ fn deserialize_when_given_each_serialized_answer_should_return_the_same_message(
             completion: EvaluationCompletion::Failed { message: "é".to_owned() },
         }),
         MessageFromHost::ClassifyResponse(ClassifyResponse { request_id: RequestId::new(2), outcome: ClassifyOutcome::Failed { message: "m".to_owned() } }),
+        MessageFromHost::CountReferencesResponse(CountReferencesResponse {
+            request_id: RequestId::new(3),
+            outcome: CountReferencesOutcome::Completed { count: None, has_more: false },
+        }),
     ];
 
     for message in messages {

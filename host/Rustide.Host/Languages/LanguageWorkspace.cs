@@ -1,8 +1,10 @@
 using Microsoft.CodeAnalysis;
+using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.CodeAnalysis.Classification;
 using Microsoft.CodeAnalysis.Completion;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.FindSymbols;
 using Microsoft.CodeAnalysis.MSBuild;
 using Microsoft.CodeAnalysis.Text;
 using Rustide.Host.Evaluation;
@@ -20,6 +22,7 @@ namespace Rustide.Host.Languages;
 internal sealed class LanguageWorkspace : IDisposable
 {
     private readonly Lock _lock = new();
+    private readonly BackgroundWork _backgroundWork = new();
     private readonly AdhocWorkspace _looseWorkspace = new();
     private readonly Dictionary<string, MirroredDocument> _documents = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LatestCompletionList> _completionLists = new(StringComparer.Ordinal);
@@ -254,6 +257,7 @@ internal sealed class LanguageWorkspace : IDisposable
     /// </returns>
     public async Task<ClassifyOutcome> ClassifyAsync(string path, ulong version, uint start, uint end, CancellationToken cancellationToken)
     {
+        using IDisposable waiting = _backgroundWork.GiveWay();
         Document? roslynDocument;
         lock (_lock)
         {
@@ -312,6 +316,7 @@ internal sealed class LanguageWorkspace : IDisposable
     /// </returns>
     public async Task<CompletionOutcome> CompleteAsync(string path, ulong version, uint position, CompletionTrigger trigger, CancellationToken cancellationToken)
     {
+        using IDisposable waiting = _backgroundWork.GiveWay();
         Document? roslynDocument;
         lock (_lock)
         {
@@ -388,6 +393,7 @@ internal sealed class LanguageWorkspace : IDisposable
     /// <returns>The description; or cancelled when the entry is not in the document's latest list or the request was cancelled.</returns>
     public async Task<CompletionDescriptionOutcome> DescribeCompletionAsync(string path, uint entryId, CancellationToken cancellationToken)
     {
+        using IDisposable waiting = _backgroundWork.GiveWay();
         if (!TryGetLatestEntry(path, entryId, out LatestCompletionList? list, out CompletionItem? item))
         {
             return new CompletionDescriptionOutcome.Cancelled();
@@ -421,6 +427,7 @@ internal sealed class LanguageWorkspace : IDisposable
     /// </returns>
     public async Task<CompletionCommitOutcome> CommitCompletionAsync(string path, ulong version, uint entryId, string? commitCharacter, CancellationToken cancellationToken)
     {
+        using IDisposable waiting = _backgroundWork.GiveWay();
         if (!TryGetLatestEntry(path, entryId, out LatestCompletionList? list, out CompletionItem? item) || list.Version != version || !IsOpenAt(path, version))
         {
             return new CompletionCommitOutcome.Cancelled();
@@ -447,6 +454,56 @@ internal sealed class LanguageWorkspace : IDisposable
         }
     }
 
+    /// <summary>
+    /// Counts the places where the symbol whose declared name begins at <paramref name="position"/> of the open document
+    /// at <paramref name="path"/> is used (REFHINT-020): in the source files of the solution, or in the document alone
+    /// when it is a loose file. It counts in the texts as they are when it is called, holds no lock while it counts, and
+    /// gives way to other work (<see cref="BackgroundWork"/>).
+    /// </summary>
+    /// <param name="path">The document's absolute path.</param>
+    /// <param name="version">The version of the text the position refers to.</param>
+    /// <param name="position">Where the name begins, in UTF-16 code units.</param>
+    /// <param name="limit">The largest number of interest: counting stops once more places are known.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>
+    /// The number, which is <see langword="null"/> when no declared name begins at the position; or cancelled when the
+    /// document is not open at that version or the request was cancelled; or failed when the position is outside the text.
+    /// </returns>
+    public async Task<CountReferencesOutcome> CountReferencesAsync(string path, ulong version, uint position, uint limit, CancellationToken cancellationToken)
+    {
+        Document? roslynDocument;
+        bool isLoose;
+        lock (_lock)
+        {
+            if (!_documents.TryGetValue(path, out MirroredDocument? document) || document.Version != version)
+            {
+                return new CountReferencesOutcome.Cancelled();
+            }
+            if (position > document.Text.Length)
+            {
+                return new CountReferencesOutcome.Failed($"the position {position} is outside the text, which is {document.Text.Length} code units long");
+            }
+            isLoose = document.IsLoose;
+            roslynDocument = (isLoose ? _looseSolution : _solution)?.GetDocument(document.Id);
+        }
+        if (roslynDocument is null)
+        {
+            return new CountReferencesOutcome.Cancelled();
+        }
+        // The documents are read: the rest runs off the thread that reads the frontend's messages.
+        await Task.Yield();
+        try
+        {
+            return await _backgroundWork
+                .RunAsync(stopToken => CountReferencesAsync(roslynDocument, (int)position, limit, isLoose, stopToken), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new CountReferencesOutcome.Cancelled();
+        }
+    }
+
     /// <inheritdoc/>
     public void Dispose()
     {
@@ -455,6 +512,46 @@ internal sealed class LanguageWorkspace : IDisposable
             CloseSolutionLocked();
             _looseWorkspace.Dispose();
         }
+    }
+
+    private static async Task<CountReferencesOutcome> CountReferencesAsync(Document document, int position, uint limit, bool isLoose, CancellationToken cancellationToken)
+    {
+        if (await DeclaredSymbolAsync(document, position, cancellationToken).ConfigureAwait(false) is not { } symbol)
+        {
+            return new CountReferencesOutcome.Completed(null, HasMore: false);
+        }
+        using CancellationTokenSource enough = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        ReferencePlaces places = new(limit, enough);
+        ImmutableHashSet<Document>? searched = isLoose ? [document] : null;
+        try
+        {
+            await SymbolFinder.FindReferencesAsync(symbol, document.Project.Solution, places, searched, enough.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (places.HasMore)
+        {
+            // Enough places are known, so the search was stopped.
+        }
+        return new CountReferencesOutcome.Completed(places.Count, places.HasMore);
+    }
+
+    /// <summary>
+    /// Returns the symbol whose declared name begins at <paramref name="position"/>, or <see langword="null"/> when none
+    /// does. The name of an indexer is its <c>this</c>.
+    /// </summary>
+    private static async Task<ISymbol?> DeclaredSymbolAsync(Document document, int position, CancellationToken cancellationToken)
+    {
+        if (await document.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false) is not { } root)
+        {
+            return null;
+        }
+        SyntaxToken name = root.FindToken(position);
+        bool isName = name.IsKind(SyntaxKind.IdentifierToken) || (name.IsKind(SyntaxKind.ThisKeyword) && name.Parent.IsKind(SyntaxKind.IndexerDeclaration));
+        if (!isName || name.SpanStart != position || name.Parent is not { } declaration)
+        {
+            return null;
+        }
+        SemanticModel? model = await document.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false);
+        return model?.GetDeclaredSymbol(declaration, cancellationToken);
     }
 
     /// <summary>

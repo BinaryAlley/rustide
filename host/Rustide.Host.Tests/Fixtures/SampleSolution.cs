@@ -15,7 +15,11 @@ internal sealed class SampleSolution : IDisposable
     /// </summary>
     public const string UseDocumentText = "using Models;\n\nnamespace App;\n\ninternal sealed class Use\n{\n    public Shelf Stored { get; } = new Shelf();\n}\n";
 
-    public SampleSolution()
+    /// <summary>Writes and restores the solution.</summary>
+    /// <param name="moreFiles">
+    /// Files to add, or to put in the place of the solution's own: the text of each by its path inside the solution folder.
+    /// </param>
+    public SampleSolution(IReadOnlyDictionary<string, string>? moreFiles = null)
     {
         SolutionFolder = Directory.CreateTempSubdirectory("rustide-host-tests-").FullName;
         string targetFramework = $"net{Environment.Version.Major}.0";
@@ -45,6 +49,10 @@ internal sealed class SampleSolution : IDisposable
             </Project>
             """);
         WriteFile("App/Use.cs", "namespace App;\n\ninternal sealed class Use;\n");
+        foreach ((string relativePath, string content) in moreFiles ?? new Dictionary<string, string>())
+        {
+            WriteFile(relativePath, content);
+        }
 
         Restore();
     }

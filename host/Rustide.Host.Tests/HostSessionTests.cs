@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Rustide.Host.Protocol;
 using Rustide.Host.Tests.Fixtures;
 
@@ -474,6 +475,115 @@ public sealed class HostSessionTests
         Assert.Contains(completed.Entries, entry => entry.DisplayText == "Shelf");
     }
 
+    /// <summary>Covers REFHINT-030 and REFHINT-031.</summary>
+    [Fact]
+    public async Task RunAsync_WhenReferencesAreCounted_ShouldAnswerEachRequestWithItsOutcome()
+    {
+        // Arrange
+        uint position = (uint)ClassifiedText.OffsetOf(SampleCode.ShelfAndUse, "class Shelf", "Shelf");
+        string[] lines =
+        [
+            DocumentOpenedLine(SampleCode.LoosePath, 1, SampleCode.ShelfAndUse),
+            CountReferencesLine(40, SampleCode.LoosePath, 1, position, 99),
+            CountReferencesLine(41, SampleCode.LoosePath, 1, position, 0),
+            CountReferencesLine(42, SampleCode.LoosePath, 2, position, 99),
+            CountReferencesLine(43, SampleCode.LoosePath, 1, 1_000, 99),
+        ];
+        HostOutput output = new();
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        CountReferencesResponse[] responses = [.. output.CountReferencesResponses.OrderBy(response => response.RequestId)];
+        Assert.Equal([40UL, 41UL, 42UL, 43UL], responses.Select(response => response.RequestId));
+        Assert.Equal(new CountReferencesOutcome.Completed(1, false), responses[0].Outcome);
+        Assert.Equal(new CountReferencesOutcome.Completed(0, true), responses[1].Outcome);
+        Assert.IsType<CountReferencesOutcome.Cancelled>(responses[2].Outcome);
+        Assert.IsType<CountReferencesOutcome.Failed>(responses[3].Outcome);
+    }
+
+    /// <summary>Covers REFHINT-014 and REFHINT-030: an answer belongs to the version asked about.</summary>
+    [Fact]
+    public async Task RunAsync_WhenTheDocumentChangesRightAfterACountReferencesRequest_ShouldCountInTheVersionAsked()
+    {
+        // Arrange
+        uint end = (uint)SampleCode.ShelfAndUse.Length;
+        string[] lines =
+        [
+            DocumentOpenedLine(SampleCode.LoosePath, 1, SampleCode.ShelfAndUse),
+            CountReferencesLine(44, SampleCode.LoosePath, 1, (uint)ClassifiedText.OffsetOf(SampleCode.ShelfAndUse, "class Shelf", "Shelf"), 99),
+            JsonSerializer.Serialize(new
+            {
+                type = "documentChangedNotification",
+                body = new { path = SampleCode.LoosePath, version = 2UL, changes = new[] { new { start = end, end, text = "class More { Shelf t; }\n" } } },
+            }),
+        ];
+        HostOutput output = new();
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        CountReferencesResponse response = Assert.Single(output.CountReferencesResponses);
+        Assert.Equal(new CountReferencesOutcome.Completed(1, false), response.Outcome);
+    }
+
+    /// <summary>Covers REFHINT-014 and REFHINT-030.</summary>
+    [Fact]
+    public async Task RunAsync_WhenAPendingCountIsCancelled_ShouldAnswerItOnceWithoutFailing()
+    {
+        // Arrange: so many uses that the request is very likely still running when its cancellation arrives. If it has
+        // finished by then, it was rightly answered with its number.
+        string[] lines =
+        [
+            DocumentOpenedLine(SampleCode.LoosePath, 1, ManyUses),
+            CountReferencesLine(45, SampleCode.LoosePath, 1, ManyUsesPosition, uint.MaxValue),
+            """{"type":"cancelRequestNotification","body":{"requestId":45}}""",
+        ];
+        HostOutput output = new();
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        CountReferencesResponse response = Assert.Single(output.CountReferencesResponses);
+        Assert.Equal(45UL, response.RequestId);
+        Assert.True(
+            response.Outcome is CountReferencesOutcome.Cancelled or CountReferencesOutcome.Completed,
+            $"a cancelled request should be answered as cancelled, or completed if it had finished, not {response.Outcome}");
+    }
+
+    /// <summary>Covers REFHINT-032.</summary>
+    [Theory]
+    [InlineData("classifyResponse")]
+    [InlineData("completionResponse")]
+    public async Task RunAsync_WhenAnotherRequestComesWhileReferencesAreCounted_ShouldAnswerItBeforeTheCountEnds(string responseType)
+    {
+        // Arrange: the other request was answered once before, so that its first, slow run is over, and the count has many
+        // thousand uses to go through.
+        string largePath = Path.ChangeExtension(SampleCode.LoosePath, ".large.cs");
+        string OtherLine(ulong requestId) => responseType == "classifyResponse"
+            ? ClassifyLine(requestId, SampleCode.LoosePath, 1, 0, (uint)SampleCode.ShelfAndUse.Length)
+            : CompletionLine(requestId, SampleCode.LoosePath, 1, (uint)SampleCode.ShelfAndUse.Length, new { kind = "invoked" });
+        await using HostConversation host = new();
+        await host.SendAsync(DocumentOpenedLine(SampleCode.LoosePath, 1, SampleCode.ShelfAndUse));
+        await host.SendAsync(DocumentOpenedLine(largePath, 1, ManyUses));
+        await host.SendAsync(OtherLine(1));
+        await host.ReceiveUntilAsync(responseType);
+
+        // Act
+        await host.SendAsync(CountReferencesLine(2, largePath, 1, ManyUsesPosition, uint.MaxValue));
+        await host.SendAsync(OtherLine(3));
+
+        // Assert: waiting for the other answer skips what comes before it, so the count's answer is found only after it.
+        JsonNode other = await host.ReceiveUntilAsync(responseType);
+        Assert.Equal(3UL, other["requestId"]?.GetValue<ulong>());
+        await host.SendAsync("""{"type":"cancelRequestNotification","body":{"requestId":2}}""");
+        JsonNode count = await host.ReceiveUntilAsync("countReferencesResponse");
+        Assert.Equal(2UL, count["requestId"]?.GetValue<ulong>());
+    }
+
     [Fact]
     public async Task RunAsync_WhenTheDocumentChangesRightAfterAClassifyRequest_ShouldClassifyTheVersionAsked()
     {
@@ -608,6 +718,15 @@ public sealed class HostSessionTests
         ClassifyResponse response = await host.ReceiveAsync("classifyResponse", ProtocolJsonContext.Default.ClassifyResponse);
         return ClassifiedText.ClassificationOf(ClassifiedText.RangesOf(response.Outcome), text, "public Shelf Stored", "Shelf");
     }
+
+    // A class that is used in tens of thousands of places.
+    private static string ManyUses =>
+        "class Shelf;\n" + string.Concat(Enumerable.Range(0, 20_000).Select(index => $"class Use{index} {{ Shelf Make() {{ var shelf = new Shelf(); return shelf; }} }}\n"));
+
+    private static uint ManyUsesPosition => (uint)"class ".Length;
+
+    private static string CountReferencesLine(ulong requestId, string path, ulong version, uint position, uint limit) =>
+        JsonSerializer.Serialize(new { type = "countReferencesRequest", body = new { requestId, path, version, position, limit } });
 
     private static string OpenWorkspaceLine(ulong requestId, string solutionPath) =>
         JsonSerializer.Serialize(new { type = "openWorkspaceRequest", body = new { requestId, solutionPath } });

@@ -180,6 +180,32 @@ public sealed class MessageCodecEncodeTests
         Assert.Equal("""{"type":"classifyResponse","body":""" + expectedBody + "}\n", line);
     }
 
+    /// <summary>Covers REFHINT-030.</summary>
+    [Theory]
+    [InlineData("completed", """{"requestId":6,"outcome":{"kind":"completed","count":99,"hasMore":true}}""")]
+    [InlineData("the largest number", """{"requestId":6,"outcome":{"kind":"completed","count":4294967295,"hasMore":false}}""")]
+    [InlineData("nothing declared", """{"requestId":6,"outcome":{"kind":"completed","count":null,"hasMore":false}}""")]
+    [InlineData("cancelled", """{"requestId":6,"outcome":{"kind":"cancelled"}}""")]
+    [InlineData("failed", """{"requestId":6,"outcome":{"kind":"failed","message":"the position is after the text"}}""")]
+    public void EncodeLine_WhenMessageIsCountReferencesResponse_ShouldProduceTheWireFormat(string kind, string expectedBody)
+    {
+        // Arrange
+        CountReferencesOutcome outcome = kind switch
+        {
+            "completed" => new CountReferencesOutcome.Completed(99, true),
+            "the largest number" => new CountReferencesOutcome.Completed(uint.MaxValue, false),
+            "nothing declared" => new CountReferencesOutcome.Completed(null, false),
+            "cancelled" => new CountReferencesOutcome.Cancelled(),
+            _ => new CountReferencesOutcome.Failed("the position is after the text"),
+        };
+
+        // Act
+        string line = Encode(new CountReferencesResponse(6, outcome));
+
+        // Assert
+        Assert.Equal("""{"type":"countReferencesResponse","body":""" + expectedBody + "}\n", line);
+    }
+
     [Fact]
     public void EncodeLine_WhenRangeValuesAreAtTheirLargest_ShouldWriteThemInFull()
     {
@@ -394,6 +420,10 @@ public sealed class MessageCodecEncodeTests
             new CompletionCommitResponse(13, new CompletionCommitOutcome.Committed([], null)),
             new CompletionCommitResponse(14, new CompletionCommitOutcome.Cancelled()),
             new CompletionCommitResponse(15, new CompletionCommitOutcome.Failed("é𝄞")),
+            new CountReferencesResponse(16, new CountReferencesOutcome.Completed(3, false)),
+            new CountReferencesResponse(17, new CountReferencesOutcome.Completed(null, false)),
+            new CountReferencesResponse(18, new CountReferencesOutcome.Cancelled()),
+            new CountReferencesResponse(19, new CountReferencesOutcome.Failed("é𝄞")),
         ];
 
         foreach (IMessageFromHost message in messages)
@@ -422,6 +452,7 @@ public sealed class MessageCodecEncodeTests
             "classifyResponse" => body.Deserialize(ProtocolJsonContext.Default.ClassifyResponse),
             "completionResponse" => body.Deserialize(HostOutput.TypeInfoOf<CompletionResponse>()),
             "completionDescriptionResponse" => body.Deserialize(HostOutput.TypeInfoOf<CompletionDescriptionResponse>()),
+            "countReferencesResponse" => body.Deserialize(HostOutput.TypeInfoOf<CountReferencesResponse>()),
             "completionCommitResponse" => body.Deserialize(HostOutput.TypeInfoOf<CompletionCommitResponse>()),
             _ => null,
         };

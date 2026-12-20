@@ -9,13 +9,13 @@ use std::{
 
 use rustide_host_protocol::{
     ClassifyOutcome, ClassifyRequest, CompletionCommitOutcome, CompletionCommitRequest, CompletionDescriptionOutcome, CompletionDescriptionRequest,
-    CompletionEntry, CompletionEntryKind, CompletionOutcome, CompletionRequest, DocumentChange, EntryAccessibility, MessageFromHost, MessageToHost,
-    Utf16Offset,
+    CompletionEntry, CompletionEntryKind, CompletionOutcome, CompletionRequest, CountReferencesOutcome, CountReferencesRequest, DocumentChange,
+    EntryAccessibility, MessageFromHost, MessageToHost, Utf16Offset,
 };
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
     CompletionTrigger, DescriptionPart, LanguageDocument, LanguageService, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription,
-    SemanticClassification,
+    PendingReferenceCount, ReferenceCount, SemanticClassification,
 };
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, TextBuffer, TextChange, TextEdit, TextSnapshot};
@@ -106,6 +106,22 @@ impl LanguageDocument for CSharpLanguageDocument {
                 }
                 CompletionOutcome::Cancelled => Err(LanguageServiceError::Outdated),
                 CompletionOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
+            })
+        })
+    }
+
+    fn count_references(&mut self, snapshot: &TextSnapshot, name: ByteOffset, limit: u32) -> PendingReferenceCount {
+        let path = self.path.to_string_lossy().into_owned();
+        let version = snapshot.version().get();
+        let position = utf16_offset(snapshot, name);
+        let pending =
+            self.host.request(|request_id| MessageToHost::CountReferencesRequest(CountReferencesRequest { request_id, path, version, position, limit }));
+        answer(pending, |answered| {
+            let MessageFromHost::CountReferencesResponse(response) = answered else { return None };
+            Some(match response.outcome {
+                CountReferencesOutcome::Completed { count, has_more } => Ok(count.map(|count| ReferenceCount { count, has_more })),
+                CountReferencesOutcome::Cancelled => Err(LanguageServiceError::Outdated),
+                CountReferencesOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
             })
         })
     }

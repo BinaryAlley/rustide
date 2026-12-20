@@ -168,7 +168,8 @@ impl BuildRun {
             | MessageFromHost::ClassifyResponse(_)
             | MessageFromHost::CompletionResponse(_)
             | MessageFromHost::CompletionDescriptionResponse(_)
-            | MessageFromHost::CompletionCommitResponse(_)) => tracing::warn!(?other, "ignored a message that is not about the build"),
+            | MessageFromHost::CompletionCommitResponse(_)
+            | MessageFromHost::CountReferencesResponse(_)) => tracing::warn!(?other, "ignored a message that is not about the build"),
         }
         None
     }

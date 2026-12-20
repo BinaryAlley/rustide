@@ -63,6 +63,9 @@ internal sealed class HostOutput
     /// <summary>The completion responses written so far, in order.</summary>
     public IReadOnlyList<CompletionResponse> CompletionResponses => BodiesOf<CompletionResponse>("completionResponse");
 
+    /// <summary>The answers to requests to count references written so far, in order.</summary>
+    public IReadOnlyList<CountReferencesResponse> CountReferencesResponses => BodiesOf<CountReferencesResponse>("countReferencesResponse");
+
     /// <summary>The completion description responses written so far, in order.</summary>
     public IReadOnlyList<CompletionDescriptionResponse> CompletionDescriptionResponses => BodiesOf<CompletionDescriptionResponse>("completionDescriptionResponse");
 
