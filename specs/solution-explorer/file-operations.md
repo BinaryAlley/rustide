@@ -267,8 +267,9 @@ operations must look and work the same.
 - **FILEOP-053** (stage 2) — If moving to the recycle bin fails although there is one, for example because the folder is
   too large for it, nothing is deleted for good on that account. Rustide asks again, with the text for no recycle bin
   and the reason (decision).
-  Windows may delete what is too large for its recycle bin without a word, so Rustide finds that out before it hands a
-  file or folder over (decision, 2026-12-20).
+  Windows may delete for good, without a word, what its recycle bin does not take, such as something too large or with
+  paths that are too long. Rustide makes sure that this never happens: the file or folder stays where it is, and that
+  counts as a failed move (decision, 2026-12-20).
 - **FILEOP-054** (stage 2) — **Afterwards** the next sibling is selected, else the previous one, else the parent
   (observed for the next and the previous one, the last inferred). Documents of deleted files are closed without a save
   prompt, since the question has said it (observed, decision; this differs from a file deleted by another program,
