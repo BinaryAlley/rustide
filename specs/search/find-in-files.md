@@ -347,6 +347,8 @@ All of this is decision, 2026-12-19, except where marked.
     is not asked while typing, only when the search begins. An empty box is refused in the same way.
   - What is typed is the choice for the next search at once, as with File types. The state `find-in-files.window` keeps
     `lookIn` with the name of the place or the paths, and gets `lookInText` with the text in the box.
+  - The typed part takes the capitals of the row as well. Enter with the list open and no row marked searches, as without
+    the list (decision, 2026-12-20).
 - **FINDFILES-083** (stage 2) — **A search that was refused before it began** says "Nothing was searched." behind the numbers,
   not that it was stopped; the status bar has the reason (decision, 2026-12-20).
 - **FINDFILES-084** (stage 2) — **Tab in an open list.** In the list of a box of the window Find and Replace, Tab takes the
@@ -389,6 +391,8 @@ All of this is decision, 2026-12-19, except where marked.
   - Without a selection, or without a block at the caret, that round button is disabled, the latter with the label "Current
     block", a command that names it is refused with the reason, and one that was chosen counts as the entire document.
   - The steps of Find Next stay in the selection that was there, as in QUICKFIND-034, until the user selects something else.
+  - When a list closes because its box is gone, as that of the new text on the page Find in Files, the search text gets the
+    focus.
   - The line that repeats the search has "Subfolders" before the folders, which are each in quotes with ";" between them,
     and before the name of the current directory. A part of the document is named by its label; the entire document is
     "Current document".

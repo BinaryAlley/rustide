@@ -123,7 +123,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   | Replace Next; Replace All | Replace next (Alt+R); Replace all (Alt+A) |
   | Where to search | the label of the place, such as "Current document" |
 
-  The small arrow at Find Next and the grip have none.
+  The small arrow at Find Next and the grip have none. After Find Previous the button says "Find Previous (Shift+F3)"
+  (decision, 2026-12-20).
 - **QUICKFIND-053** (stage 1) — **The cross in the search text** shows while there is a text. It empties the box, takes the
   marks away and leaves the focus in the box (the cross observed, the rest decision).
 - **QUICKFIND-054** (stage 1) — **The grip** in the lower left corner makes the box wider or narrower while it is dragged
@@ -278,7 +279,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   - **The order** (observed, 2026-12-20, for All open documents): an open document is searched from its caret to its end
     and from its start back to the caret, so each match is visited once, and then the next document follows. The status
     bar says when the end of a document was passed. After the last one it says that there are no more matches in the
-    documents that are searched, and the next step begins a new round in the document that is active then.
+    documents that are searched, and the next step begins a new round in the document that is active then. The message
+    about the end of a document comes only when the match is in that document too (decision, 2026-12-20).
   - A file that was closed opens in an ordinary tab, not in the preview tab (observed, 2026-12-20).
   - The number says "No matches in this document" as soon as this document has none, and "No matches" only after a step, Find
     All or Replace All found nothing anywhere, until the text, the options or the place change. Nothing is searched in
@@ -297,6 +299,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   - **The places** are "Current block (Current Paragraph)", "Selection" while there is one, "Current window", and then All
     open documents, Current project and Entire solution. The box begins with "Current window", the whole output that is
     shown (observed, 2026-12-20).
+  - With a wider place the steps go to the documents, and the box moves along as between two of them (decision,
+    2026-12-20).
   - **Find All** lists the matches of the output in the results window, without a file and without group rows. The line
     that repeats the search names "Current document" (observed, 2026-12-20).
   - **Replacing**: Ctrl+H and the button that switches to Replace show the second row, but its box for the new text is
