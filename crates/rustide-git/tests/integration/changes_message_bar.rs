@@ -158,3 +158,23 @@ fn cancel_when_files_are_staged_should_not_be_offered() {
     // Assert
     assert_eq!((changes.is_drawn(BRANCH_BOX), changes.is_drawn(CANCEL)), (true, false));
 }
+
+/// Covers GITBASE-032, GITBASE-034 and GITCHANGES-003: the bar is drawn only once there is a message; before two seconds an operation running has
+/// none, and then the bar names the operation and offers Cancel.
+#[test]
+fn message_bar_when_a_commit_has_run_less_than_two_seconds_should_not_be_drawn() {
+    // Arrange
+    let mut changes = while_committing().expect("the window opens");
+    let at_start = (changes.is_drawn(MESSAGE_BAR), changes.is_drawn(CANCEL));
+
+    // Act
+    changes.git.shell.pass(Duration::from_millis(1_900));
+    let before_named = (changes.is_drawn(MESSAGE_BAR), changes.is_drawn(CANCEL), changes.bar_text());
+    changes.git.shell.pass(Duration::from_millis(200));
+    let named = (changes.is_drawn(MESSAGE_BAR), changes.bar_text());
+
+    // Assert
+    assert_eq!(at_start, (false, false), "no message yet");
+    assert_eq!(before_named, (false, false, String::new()), "still none before two seconds");
+    assert_eq!(named, (true, "Committing...".to_owned()), "then the bar names the commit");
+}

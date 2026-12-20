@@ -11,7 +11,7 @@ use rustide_user_interface::{StatePart, StateRegistry};
 use serde_json::{Value, json};
 
 use crate::{
-    changes_window::{ChangesWindow, DONE, entries, in_conflict, joined, modified, sample_files, sample_rows, snapshot_with, staged},
+    changes_window::{ChangesWindow, DONE, entries, in_conflict, joined, modified, sample_files, sample_rows, snapshot_with, staged, tree},
     git_shell::{GitShell, changed, work_folder, work_path},
 };
 
@@ -529,4 +529,41 @@ fn state_when_the_solution_is_closed_should_show_nothing_of_its_repository() {
     // Assert
     assert_eq!(closed, (Some(json!(0)), Vec::new()));
     assert_eq!(changes.outline("changes"), sample_rows(), "what was collapsed is remembered only while the solution is open");
+}
+
+/// Covers GITCHANGES-012 and GITCHANGES-006: without changes the Changes section has no number, no Stage All button and no tree.
+#[test]
+fn sections_when_changes_is_empty_should_have_no_number_and_no_stage_all_button() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(Vec::new()).expect("the window opens");
+
+    // Act
+    let buttons = entries(changes.section("changes", "buttons").as_ref());
+    let count = changes.section("changes", "count");
+
+    // Assert
+    assert_eq!(buttons, ["Options (not implemented)"]);
+    assert_eq!(count, Some(Value::Null));
+    assert!(!changes.is_drawn(tree("changes")), "there is no tree of changes");
+}
+
+/// Covers GITCHANGES-051 and the edge case of a file name with a line break: the tooltip still has its three lines.
+#[test]
+fn rows_when_a_name_holds_a_line_break_should_keep_the_three_lines_of_the_tooltip() {
+    // Arrange
+    let changes = ChangesWindow::with_files(vec![modified("one\ntwo.txt")]).expect("the window opens");
+
+    // Act
+    let state = changes.part(0, StatePart::MAXIMUM_COUNT);
+    let tooltip = state
+        .get("rows")
+        .and_then(Value::as_array)
+        .and_then(|rows| rows.iter().find(|row| row.get("kind") == Some(&json!("file"))))
+        .and_then(|row| row.get("tooltip"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+
+    // Assert
+    assert_eq!(tooltip.lines().count(), 3, "tooltip: {tooltip:?}");
 }

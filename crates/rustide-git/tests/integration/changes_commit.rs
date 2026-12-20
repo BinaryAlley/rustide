@@ -1,15 +1,17 @@
 //! Behavior tests for the parts of the Git Changes window above its sections: the branch, the line below it, the message box and the Commit button
 //! (specs/git/git-changes.md, GITCHANGES-001, GITCHANGES-002, GITCHANGES-010 and GITCHANGES-020 to GITCHANGES-040).
 
+use std::time::Duration;
+
 use gpui::{AppContext as _, MouseButton, point, px};
-use rustide_commands::CommandOutcome;
+use rustide_commands::{CommandId, CommandOutcome};
 use rustide_git::{
     COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitCounts, CommitScope, GitMessage, GitOperation, GitVersion, OngoingOperation,
     OngoingOperationKind, OperationOutcome, OperationStep, RepositoryReading, fixtures::RepositorySnapshotOverrides, register_git_changes_window,
 };
 use rustide_testkit::Override;
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, DockingService, EditTarget, SettingsRegistry, StateRegistry};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, DockingService, EditTarget, SettingsRegistry, StateRegistry};
 use serde_json::{Value, json};
 
 use crate::{
@@ -621,4 +623,133 @@ fn state_when_there_is_no_main_window_should_be_complete() {
     assert_eq!(selected.iter().map(|row| row.get("name")).collect::<Vec<_>>(), [Some(&json!("one.txt"))], "{state}");
     assert_eq!((state.get("message"), state.pointer("/commitButton/isEnabled")), (Some(&json!("Fix")), Some(&json!(true))));
     assert_eq!((state.get("view"), state.get("filter")), (Some(&json!("tree")), Some(&Value::Null)));
+}
+
+/// Covers GITCHANGES-036: when only new files are left out, the disabled Commit button has a tooltip that says they have to be staged first.
+#[test]
+fn commit_button_when_only_new_files_are_left_out_should_show_a_tooltip_that_says_what_to_do() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(vec![changed("new.txt", ChangeSection::Changes, ChangeKind::Added)]).expect("the window opens");
+    changes.git.shell.context.update(|app| SettingsRegistry::set(app, &COMMIT_ALL_INCLUDES_NEW_FILES, false));
+    changes.git.shell.context.run_until_parked();
+    changes.show();
+
+    // Act
+    changes.git.point_at(COMMIT_BUTTON);
+    changes.git.shell.pass(Duration::from_secs(2));
+
+    // Assert
+    assert!(changes.is_drawn("tooltip"), "the disabled Commit button says what to do");
+    let (tooltip, button) = (changes.bounds("tooltip"), changes.bounds(COMMIT_BUTTON));
+    assert!(tooltip.top() >= button.bottom(), "the tooltip opens below the button: {tooltip:?}, {button:?}");
+}
+
+/// Covers GITCONFLICT-025 and GITCHANGES-034: while a merge waits for its commit, the button offers Commit Staged and commits what is staged, also when
+/// nothing is staged.
+#[test]
+fn commit_button_when_a_merge_waits_for_its_commit_should_offer_commit_staged() {
+    // Arrange
+    let merge = OngoingOperation { kind: OngoingOperationKind::Merge, step: None, current: "main".to_owned(), incoming: "topic".to_owned() };
+    let merge_with = |files: Vec<rustide_git::ChangedFile>| {
+        snapshot_of(RepositorySnapshotOverrides {
+            ongoing_operation: Override::Fixed(Some(merge.clone())),
+            files: Override::Fixed(files),
+            ..RepositorySnapshotOverrides::default()
+        })
+    };
+    let cases = [("nothing staged", Vec::new()), ("changes left out", vec![modified("a.txt")])];
+
+    for (case, files) in cases {
+        let mut changes = ChangesWindow::with_snapshot(&merge_with(files)).expect("the window opens");
+        changes.run("git.set-commit-message", &[("text", "Merge branch 'topic'")]);
+
+        // Act
+        let label = (changes.text("/commitButton/label"), changes.text("/commitButton/menu/0/label"), changes.field("/commitButton/isEnabled"));
+        changes.click(COMMIT_BUTTON);
+        let started = changes.git.shell.next_operation().map(|operation| operation.operation().clone());
+
+        // Assert
+        assert_eq!(label, ("Commit Staged".to_owned(), "Commit Staged".to_owned(), Some(json!(true))), "case: {case}");
+        assert_eq!(started, Some(GitOperation::Commit { message: "Merge branch 'topic'".to_owned(), scope: CommitScope::Staged }), "case: {case}");
+    }
+}
+
+/// Covers GITCHANGES-039: every row of the Commit button's menu has the icon of its spec, the commit ring for the rows that commit.
+#[test]
+fn commit_menu_when_its_commands_are_registered_should_have_the_icon_of_each_row() {
+    // Arrange
+    let changes = ChangesWindow::with_files(sample()).expect("the window opens");
+    let shell = &changes.git.shell;
+    let expected = [
+        ("git.commit-all", Some("commit")),
+        ("git.commit-staged", Some("commit")),
+        ("git.commit-and-push", Some("commit")),
+        ("git.commit-and-sync", Some("commit")),
+        ("git.stash-all", Some("stash")),
+        ("git.stash-all-keep-staged", Some("stash")),
+    ];
+
+    // Act
+    let icons = expected.map(|(id, _)| shell.context.read(|app| CommandDispatcher::command(app, CommandId::new(id)).and_then(|command| command.icon)));
+
+    // Assert
+    assert_eq!(icons, expected.map(|(_, icon)| icon), "the menu rows of the Commit button");
+}
+
+/// Covers GITCONFLICT-003 and GITCONFLICT-001: during a rebase the Commit button is disabled, and the message bar says that it has to be finished in a
+/// terminal.
+#[test]
+fn commit_button_when_a_rebase_is_in_progress_should_say_in_the_message_bar_that_it_finishes_in_a_terminal() {
+    // Arrange
+    let rebase = OngoingOperation {
+        kind: OngoingOperationKind::Rebase,
+        step: Some(OperationStep { number: 1, count: 2 }),
+        current: "topic".to_owned(),
+        incoming: "main".to_owned(),
+    };
+    let snapshot = snapshot_of(RepositorySnapshotOverrides {
+        ongoing_operation: Override::Fixed(Some(rebase)),
+        files: Override::Fixed(vec![staged("b.txt")]),
+        ..RepositorySnapshotOverrides::default()
+    });
+
+    // Act
+    let changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
+
+    // Assert
+    assert_eq!(changes.field("/commitButton/isEnabled"), Some(json!(false)), "committing is not offered during a rebase");
+    assert!(changes.bar_text().to_lowercase().contains("terminal"), "the message bar says where the rebase is finished: {:?}", changes.bar_text());
+}
+
+/// Covers GITCONFLICT-004: while a merge or the like is in progress, fetching, pulling, pushing and syncing are disabled, and so are creating a branch and
+/// stashing.
+#[test]
+fn toolbar_when_an_operation_is_in_progress_should_disable_the_commands_that_change_the_repository() {
+    // Arrange
+    let cases = [
+        (OngoingOperationKind::Merge, "merge"),
+        (OngoingOperationKind::Rebase, "rebase"),
+        (OngoingOperationKind::CherryPick, "cherry-pick"),
+        (OngoingOperationKind::Revert, "revert"),
+    ];
+
+    for (kind, case) in cases {
+        let operation = OngoingOperation { kind, step: None, current: "topic".to_owned(), incoming: "main".to_owned() };
+        let snapshot = snapshot_of(RepositorySnapshotOverrides {
+            ongoing_operation: Override::Fixed(Some(operation)),
+            files: Override::Fixed(vec![staged("b.txt")]),
+            ..RepositorySnapshotOverrides::default()
+        });
+        let changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
+
+        // Act
+        let toolbar = (0..4).map(|index| changes.field(&format!("/toolbar/{index}/isEnabled"))).collect::<Vec<_>>();
+        let stash = (4..=5).map(|index| changes.field(&format!("/commitButton/menu/{index}/isEnabled"))).collect::<Vec<_>>();
+        let commands = ["git.new-branch", "git.stash-all", "git.stash-all-keep-staged"].map(|id| changes.git.shell.is_enabled(id));
+
+        // Assert
+        assert!(toolbar.iter().all(|is_enabled| is_enabled == &Some(json!(false))), "case: {case}: {toolbar:?}");
+        assert!(stash.iter().all(|is_enabled| is_enabled == &Some(json!(false))), "case: {case}: {stash:?}");
+        assert_eq!(commands, [false; 3], "case: {case}");
+    }
 }

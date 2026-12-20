@@ -414,3 +414,47 @@ fn tooltip_when_the_pointer_rests_on_a_row_should_open_below_it() {
     let (tooltip, row_bounds) = (changes.bounds("tooltip"), changes.bounds(row));
     assert!(tooltip.top() >= row_bounds.bottom(), "below the row: {tooltip:?}, {row_bounds:?}");
 }
+
+/// Covers GITCONFLICT-012: a double click on a file in conflict opens it in the editor.
+#[test]
+fn double_click_when_a_file_is_in_conflict_should_open_it() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(vec![in_conflict("clash.txt")]).expect("the window opens");
+    let row = changes.index_of("unmerged", "clash.txt").expect("the row is there");
+
+    // Act
+    changes.double_click(row_selector("unmerged", row));
+
+    // Assert
+    assert_eq!(changes.git.shell.open_paths(), [work_path("clash.txt")]);
+}
+
+/// Covers GITCONFLICT-020, GITCONFLICT-021 and GITBASE-070: a file in conflict has its own context menu, whose rows of later stages are marked, and Stage
+/// stages the file as resolved.
+#[test]
+fn context_menu_when_a_file_in_conflict_is_right_clicked_should_offer_open_and_stage() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(vec![in_conflict("clash.txt")]).expect("the window opens");
+    let row = changes.index_of("unmerged", "clash.txt").expect("the row is there");
+
+    // Act
+    changes.right_click(row_selector("unmerged", row));
+    let rows = context_rows(&changes);
+    let chosen = changes.choose_in_context_menu("Stage");
+
+    // Assert
+    let later = |label: &str| format!("{label} (not implemented)");
+    let expected = [
+        "Open".to_owned(),
+        later("Merge..."),
+        later("Compare Current and Incoming"),
+        later("Compare Current (Local)"),
+        later("Compare Incoming (Remote)"),
+        later("Keep Current (Local)"),
+        later("Take Incoming (Remote)"),
+        "Stage".to_owned(),
+    ];
+    assert_eq!(rows, expected);
+    assert!(chosen, "the menu holds Stage");
+    assert_eq!(started(&changes), Some(("stage", vec!["clash.txt".to_owned()])));
+}

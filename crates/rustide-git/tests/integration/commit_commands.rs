@@ -427,3 +427,25 @@ fn commit_message_when_what_was_kept_is_damaged_should_be_empty() {
     assert_eq!(damaged, "");
     assert_eq!(started_with(kept.path(), &snapshot).expect("the repository is read").commit_message(), "the next one");
 }
+
+/// Covers GITBASE-015 and AGENTS.md rule 25: the result of an operation that ran in a repository that is no longer shown is dropped and does not appear in
+/// the message bar of the repository opened meanwhile.
+#[test]
+fn commit_when_it_ends_after_another_solution_was_opened_should_leave_the_new_one_alone() {
+    // Arrange
+    let other = RepositorySnapshot { top_folder: work_folder().join("Other"), ..snapshot_of(vec![modified()]) };
+    let mut shell = shell_with(&snapshot_of(vec![modified()]), "Fix").expect("the repository is read");
+    let outcome = shell.run("git.commit-all", &[]);
+    assert!(matches!(outcome, CommandOutcome::Started { .. }), "the commit starts: {outcome:?}");
+    let commit = shell.next_operation().expect("the commit runs");
+    shell.close_solution();
+    shell.open_solution(&other.top_folder);
+    shell.answer_next(RepositoryReading::Ready(Box::new(other.clone()))).expect("the other repository is read");
+
+    // Act
+    assert!(commit.end(OperationOutcome::Succeeded { commit: Some("1a2b3c4d".to_owned()) }));
+    let _answered = shell.answer_reads(&other);
+
+    // Assert
+    assert_eq!(field(&shell.repository(), "/message"), Some(Value::Null), "no result of the repository that was closed before");
+}

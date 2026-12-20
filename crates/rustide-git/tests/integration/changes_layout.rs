@@ -286,3 +286,36 @@ fn render_when_the_window_opens_should_mark_what_comes_later() {
         assert!(!is_marked(changes.bounds(part)), "{part} works: {washes:?}");
     }
 }
+
+/// Covers GITCHANGES-045 and the measurements of the tree in specs/git/git-changes.md: the rows of the Git Changes tree are 20 px high and each level is
+/// indented by 16 px.
+#[test]
+fn render_when_git_rows_are_drawn_should_use_the_measured_row_height_and_indent() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(vec![modified("src/Cart.cs")]).expect("the window opens");
+    let [folder, file] = ["src", "Cart.cs"].map(|name| changes.index_of("changes", name).expect("the row is in the tree"));
+
+    // Act
+    let tops = [folder, file].map(|index| changes.bounds(row_selector("changes", index)).top());
+    let texts = [folder, file].map(|index| changes.bounds(row_part("changes", index, "text")).left());
+
+    // Assert
+    assert_eq!(tops[1] - tops[0], px(20.0), "the measured height of a row");
+    assert_eq!(texts[1] - texts[0], px(16.0), "the measured indent of a level");
+}
+
+/// Covers GITCHANGES-030 and the measurements of the message box: the strip below the text holds the "#" button at its right end.
+#[test]
+fn message_box_when_drawn_should_have_the_issue_button_in_its_strip() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample_files()).expect("the window opens");
+
+    // Act
+    let (message_box, issue) = (changes.bounds(MESSAGE_BOX), changes.bounds("git-issue-reference"));
+
+    // Assert
+    assert_eq!((issue.size.width, issue.size.height), (px(14.0), px(14.0)), "the measured size of the glyph");
+    assert!(issue.top() >= message_box.bottom(), "it stands in the strip below the text area: {issue:?}, {message_box:?}");
+    assert!((px(5.0)..=px(9.0)).contains(&(message_box.right() - issue.right())), "it ends before the box's right border: {issue:?}");
+    assert!(issue.left() > message_box.left() + message_box.size.width / 2.0, "it is at the right end: {issue:?}, {message_box:?}");
+}
