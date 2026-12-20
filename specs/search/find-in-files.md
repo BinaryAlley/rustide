@@ -415,6 +415,9 @@ All of this is decision, 2026-12-19, except where marked.
     some are, it is neither. The list stays open after a check box and closes with Esc, a click elsewhere and Clear Filter.
   - The values and their numbers are those of all results of the window, whatever else is filtered: texts by the alphabet,
     capitals aside, and Line and Col by number. A value that comes later is shown, since only unchecked ones are hidden.
+  - An empty Extension reads "(none)" in the list; as `value` it is "". The command needs `isShown`, and refuses a value
+    that no result has and a column that does not exist. The list of a hidden column cannot be opened. When the list
+    closes, the list of results has the focus.
   - The filter of a column that is hidden stays. The icon stays visible while its column is filtered. Clear All Filters
     takes these filters back too.
 - **FINDFILES-086** (stage 2) — **Filters of the columns** (observed for File, 2026-12-20; for the others inferred). A heading
