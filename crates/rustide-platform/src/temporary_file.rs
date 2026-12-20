@@ -240,7 +240,7 @@ fn name_in(path: &Path) -> Option<&str> {
 }
 
 /// Returns whether the usual file systems take `name`.
-fn is_short_enough(name: &str) -> bool {
+pub(crate) fn is_short_enough(name: &str) -> bool {
     let length = if cfg!(windows) { name.encode_utf16().count() } else { name.len() };
     length <= LONGEST_NAME
 }

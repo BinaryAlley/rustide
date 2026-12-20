@@ -8,6 +8,7 @@ mod configuration_folder;
 mod folder_watch;
 mod hidden_folder;
 mod process_tree;
+mod recycle_bin;
 mod taskbar_progress;
 mod unfinished_saves;
 mod watched_folders;

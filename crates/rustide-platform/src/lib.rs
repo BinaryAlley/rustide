@@ -3,6 +3,8 @@
 mod background_process;
 mod break_key;
 mod caret_blink;
+#[cfg(windows)]
+mod component_use;
 mod computer_of_path;
 mod configuration_folder;
 mod error;
@@ -22,6 +24,8 @@ mod path_from_bytes;
 mod path_set;
 mod path_spelling;
 mod process_tree;
+mod recycle_bin;
+mod recycle_bin_error;
 mod save_note;
 mod save_recovery;
 mod saved_version;
@@ -64,6 +68,8 @@ pub use path_from_bytes::path_from_bytes;
 pub use path_set::PathSet;
 pub use path_spelling::{is_same_path, plain_path, plain_path_on_disk};
 pub use process_tree::{ProcessStreams, ProcessTree};
+pub use recycle_bin::RecycleBin;
+pub use recycle_bin_error::RecycleBinError;
 pub use save_recovery::SaveRecovery;
 pub use saved_version::SavedVersion;
 pub use saves_folder::SavesFolder;
