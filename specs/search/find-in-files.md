@@ -411,9 +411,10 @@ All of this is decision, 2026-12-19, except where marked.
     and stays until the results window is closed (observed, 2026-12-20).
   - The command is `find-in-files.toggle-grouping` with `level` (`path`, `extension`, `file`). `grouping` joins the names
     with "-then-" in the order of the levels, as in `path-then-file` or `extension-then-file-then-path`, and is `none`
-    without one (decision).
+    without one (decision). `find-in-files.group-by` and its setting take every such combination too, and refuse an
+    unknown level, a level that is there twice, and no argument (decision, 2026-12-20).
   - A group row of extensions unites those that differ only in capitals. The row for files without an extension has no name,
-    only its number, and stands first. Path inside of another level names the whole folder (observed, 2026-12-20).
+    only its number, and stands first. Folders are written without a separator at their end. Path inside of another level names the whole folder (observed, 2026-12-20).
   - Extension shows ".cs" as the file has it, and nothing for a file without one (observed). Every column can be
     hidden, the last one too; the empty row of headings still has its menu. No column but File gets narrower than 35 px.
     When the columns do not fit, the list scrolls to the side.
@@ -433,7 +434,8 @@ All of this is decision, 2026-12-19, except where marked.
   - An empty Extension reads "<blank>" in the list (observed, 2026-12-20); as `value` it is "". The command needs
     `isShown`, and refuses a value that no result has and a column that does not exist. The list of a hidden column cannot
     be opened. After Esc the heading has the focus, with a dotted outline, and Down goes from it into the list of results
-    (observed, 2026-12-20). After Clear Filter and a click on no other control the heading has it too (decision).
+    (observed, 2026-12-20): to the first result that is shown when none was selected, and otherwise as Down does in the
+    list (decision). After Clear Filter and a click on no other control the heading has it too (decision).
   - The filter of a column that is hidden stays. The icon stays visible while its column is filtered. Clear All Filters
     takes these filters back too.
 - **FINDFILES-090** (stage 2) — **Sorting by a column** (observed, 2026-12-20). A click on a heading sorts by that column
@@ -448,6 +450,10 @@ All of this is decision, 2026-12-19, except where marked.
     results window begins without sorting, the sorting of a hidden column goes on, and List View keeps the order of the
     search. Results that arrive while a sorted search runs go to their places, and the selected result stays selected
     (decision, 2026-12-20).
+  - File sorts by the name that the column shows. `column` can be left out with `none`; an unknown column or direction is
+    refused. A hidden column can be sorted too, and in List View the sorting shows once the table is back. Refresh and
+    appending keep the sorting, and after a restart nothing is sorted (decision, 2026-12-20).
+  - Sorting the most results that a window keeps (FINDFILES-041) never holds up typing or scrolling (decision).
 - **FINDFILES-086** (stage 2) — **Filters of the columns** (observed for File, Path and Extension, 2026-12-20). A
   heading under the pointer is lighter and has a small icon of a filter at its right end. A click on it opens a list:
   "Clear Filter", disabled while there is none, a line, "(Select All)", and each value of that column with a check box
