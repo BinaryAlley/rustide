@@ -361,7 +361,15 @@ fn options_window_when_opened_should_show_everything_in_red_that_does_not_work()
     let is_working = |entry: &&(String, Value)| entry.1.get("isImplemented") != Some(&json!(false));
     let named: Vec<(String, Value)> = name_paths(&entries).into_iter().zip(entries).filter(|(path, _)| path != "MCP" && !path.starts_with("MCP > ")).collect();
     let working: Vec<&str> = named.iter().filter(is_working).map(|(path, _)| path.as_str()).collect();
-    let expected = ["Environment", "Environment > Documents", "Environment > Find and Replace", "Projects and Solutions", "Projects and Solutions > General"];
+    let expected = [
+        "Environment",
+        "Environment > Documents",
+        "Environment > Find and Replace",
+        "Projects and Solutions",
+        "Projects and Solutions > General",
+        "Text Editor",
+        "Text Editor > Reference Hints",
+    ];
     assert_eq!(working, expected);
 }
 
@@ -542,7 +550,8 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
     let registered = shell.context.read(SettingsRegistry::settings);
     assert_eq!(listed.len(), registered.len());
     let on_a_page = listed.iter().filter(|setting| !text(setting, "name").starts_with("mcp.") && setting.get("page") != Some(&Value::Null));
-    let expected: Vec<&str> = [ASK_BEFORE_GLOBAL_UNDO, KEEP_RESULTS].into_iter().chain(QUICK_FIND_SETTINGS).chain([EXTERNAL_ITEMS]).collect();
+    let expected: Vec<&str> =
+        [ASK_BEFORE_GLOBAL_UNDO, "editor.show-reference-hints", KEEP_RESULTS].into_iter().chain(QUICK_FIND_SETTINGS).chain([EXTERNAL_ITEMS]).collect();
     assert_eq!(on_a_page.map(|setting| text(setting, "name")).collect::<Vec<_>>(), expected);
 }
 

@@ -147,7 +147,7 @@ assistant.
 
   | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does | Rustide today |
   |---|---|---|---|---|---|---|
-  | none | Enable reference hints | check box | on | — | the line of hints above types and members | not decided |
+  | none | Enable reference hints | check box | on | — | the line of hints above types and members | `editor.show-reference-hints` (REFHINT-040) |
   | none | ↳ Show Test Status (C++, C# and Visual Basic) | check box | on | — | — | not decided |
   | none | ↳ Show Optimize Benchmark | check box | on | — | — | not decided; what it does is not known |
   | none | ↳ Show C# and Visual Basic References | check box | on, disabled | cannot be switched off alone (documentation) | — | not decided |

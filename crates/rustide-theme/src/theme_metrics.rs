@@ -211,6 +211,8 @@ pub struct ThemeMetrics {
     pub editor_caret_line_border: LogicalPixels,
     /// The height of an editor line at 100% zoom (EDITOR-026).
     pub editor_line_height: LogicalPixels,
+    /// The height of the line of a reference hint at 100% zoom, three quarters of an editor line (REFHINT-003).
+    pub editor_reference_hint_height: LogicalPixels,
     /// The space the line number margin keeps left of the numbers, beyond the digits themselves (EDITOR-004).
     pub editor_line_number_leading: LogicalPixels,
     /// The width of the editor's vertical scroll bar, which zoom does not change (EDITOR-036).

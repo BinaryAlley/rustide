@@ -12,6 +12,7 @@ mod language_support;
 mod new_file_contents;
 mod opening_at_places;
 mod prepared_changes;
+mod reference_hints;
 mod text_editor;
 mod text_from_disk;
 mod text_surface;

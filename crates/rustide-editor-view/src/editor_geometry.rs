@@ -1,6 +1,6 @@
 //! The [`EditorGeometry`] type.
 
-use rustide_editor::{DisplayRow, EditorSettings, ZoomLevel};
+use rustide_editor::{DisplayMap, DisplayRow, EditorSettings, RowPlace, ZoomLevel};
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::ScrollThumb;
 pub(crate) use rustide_user_interface::{to_count, to_float};
@@ -11,6 +11,8 @@ pub(crate) use rustide_user_interface::{to_count, to_float};
 pub(crate) struct EditorGeometry {
     /// The height of a row.
     pub(crate) line_height: f32,
+    /// The height of a reference hint between two rows (REFHINT-003).
+    pub(crate) hint_height: f32,
     /// The width of a character cell.
     pub(crate) character_width: f32,
     /// The right edge of the indicator margin (EDITOR-003).
@@ -63,8 +65,10 @@ impl EditorGeometry {
         let outlining_left = change_mark_left + change_mark_width;
         let outlining_width = if settings.should_show_outlining { scaled(metrics.editor_outlining_margin.get()) } else { 0.0 };
         let text_left = outlining_left + outlining_width + scaled(metrics.editor_text_inset.get());
+        let (line_height, hint_height) = heights(metrics, zoom);
         Self {
-            line_height: scaled(metrics.editor_line_height.get()).round().max(1.0),
+            line_height,
+            hint_height,
             character_width: character_width.max(1.0),
             indicator_right,
             line_numbers_right,
@@ -110,6 +114,24 @@ impl EditorGeometry {
         (to_float(row.get()) - scroll_top) * self.line_height
     }
 
+    /// Returns the top of `row` of `display`, below the hints above it, when the view is scrolled `scroll_top` heights of a row down.
+    pub(crate) fn y_of_shown_row(&self, display: &DisplayMap, row: DisplayRow, scroll_top: f32) -> f32 {
+        self.y_of_row(row, scroll_top - to_float(display.hints_above(row)) * self.hint_height_in_rows())
+    }
+
+    /// Returns what of `display` is at `y` when the view is scrolled `scroll_top` heights of a row down.
+    pub(crate) fn place_at(&self, display: &DisplayMap, y: f32, scroll_top: f32) -> RowPlace {
+        if display.hint_rows(DisplayRow::default()..DisplayRow::new(usize::MAX)).is_empty() {
+            return RowPlace { row: self.row_at(y, scroll_top), is_in_hint: false };
+        }
+        display.place_at(y / self.line_height + scroll_top, self.hint_height_in_rows())
+    }
+
+    /// Returns how high a hint is, in heights of a row.
+    fn hint_height_in_rows(&self) -> f32 {
+        self.hint_height / self.line_height
+    }
+
     /// Returns how many whole rows fit in `height`, at least one.
     pub(crate) fn rows_in(&self, height: f32) -> usize {
         to_count((height / self.line_height).floor()).max(1)
@@ -119,6 +141,18 @@ impl EditorGeometry {
     pub(crate) fn columns_in(&self, width: f32) -> usize {
         to_count(((width - self.text_left) / self.character_width).floor()).max(1)
     }
+}
+
+/// Returns the heights of a row and of a hint at `zoom`, each rounded to whole pixels (REFHINT-003).
+fn heights(metrics: &ThemeMetrics, zoom: ZoomLevel) -> (f32, f32) {
+    let scaled = |length: f32| (length * zoom.factor()).round().max(1.0);
+    (scaled(metrics.editor_line_height.get()), scaled(metrics.editor_reference_hint_height.get()))
+}
+
+/// Returns how high a hint is at `zoom`, in heights of a row.
+pub(crate) fn hint_height_in_rows(metrics: &ThemeMetrics, zoom: ZoomLevel) -> f32 {
+    let (line_height, hint_height) = heights(metrics, zoom);
+    hint_height / line_height
 }
 
 /// The shortest the vertical scroll bar's thumb gets, so it can still be grabbed.

@@ -132,6 +132,14 @@ impl CSharpShell {
         spans.cloned().unwrap_or_default().iter().filter_map(|span| span.get("classification")?.as_str().map(str::to_owned)).collect()
     }
 
+    /// Returns the hints in view above the declarations of the active document (REFHINT-041).
+    fn reference_hints(&self) -> Value {
+        let documents = self.context.read(|app| StateRegistry::read(app, "shell.documents")).unwrap_or_default();
+        let all = documents.get("documents").and_then(Value::as_array);
+        let active = all.and_then(|entries| entries.iter().find(|document| document.get("path") == documents.get("active")));
+        active.and_then(|document| document.pointer("/state/referenceHints")).cloned().unwrap_or_default()
+    }
+
     /// Returns whether a type on the 1-based `line` has the color of `classification`.
     fn has_classification(&self, line: u64, classification: &str) -> bool {
         self.classifications_on(line).iter().any(|found| found == classification)
@@ -381,4 +389,36 @@ fn open_file_when_the_real_host_is_still_loading_the_solution_should_get_its_col
     load.release().expect("the host reads");
     let has_colors = shell.wait_until(|waiting| [8, 9].iter().all(|line| waiting.has_classification(*line, "type.class")));
     assert!(has_colors, "the lines have {:?}", [8, 9].map(|line| shell.classifications_on(line)));
+}
+
+/// Covers REFHINT-010, REFHINT-015, REFHINT-020 and REFHINT-041 with the real host: the hint above a type has no number while the solution is loading, and then
+/// that of its uses in the whole project.
+#[test]
+fn reference_hint_when_the_real_host_has_loaded_the_solution_should_have_the_number_of_uses_in_other_files() {
+    // Arrange
+    let host = real_host().expect("the host was built");
+    let load = HeldLoad::default();
+    let held = load.clone();
+    let language_host = host.clone();
+    let project = r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>"#;
+    let files = [
+        ("Shop.slnx", r#"<Solution><Project Path="Shop/Shop.csproj" /></Solution>"#),
+        ("nuget.config", "<configuration><packageSources><clear /></packageSources></configuration>"),
+        ("Shop/Shop.csproj", project),
+        ("Shop/Shelf.cs", "namespace Shop;\n\npublic class Shelf\n{\n    public int Width { get; set; }\n}\n"),
+        ("Shop/Use.cs", "namespace Shop;\n\npublic class Use\n{\n    public Shelf First = new();\n    public Shelf Second = new() { Width = 2 };\n}\n"),
+    ];
+    let shell = CSharpShell::new(move || language_host.spawn().map(|connection| held.hold(connection)), host, &files).expect("the shell can be set up");
+    restore(&shell).expect("the sample can be restored");
+    assert!(shell.open_solution(), "the solution did not open");
+    assert!(shell.wait_until(|_| load.is_holding()), "the host was not asked to load the solution");
+
+    // Act
+    shell.open_file("Shop/Shelf.cs");
+
+    // Assert
+    assert!(shell.wait_until(|waiting| waiting.reference_hints().as_array().is_some_and(|all| all.len() == 2)), "{}", shell.reference_hints());
+    load.release().expect("the host reads");
+    let expected = json!([{ "line": 3, "text": "2 references", "count": 2 }, { "line": 5, "text": "1 reference", "count": 1 }]);
+    assert!(shell.wait_until(|waiting| waiting.reference_hints() == expected), "{}", shell.reference_hints());
 }

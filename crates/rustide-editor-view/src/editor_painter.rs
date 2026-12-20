@@ -48,7 +48,11 @@ pub(crate) struct EditorPaint {
     pub(crate) scroll_bar: (f32, f32),
     /// The caret mark's height in the scroll bar.
     pub(crate) scroll_caret_mark: f32,
-    /// How many rows the view is scrolled down, how many rows there are and the caret's row.
+    /// The font of the reference hints and its size at the zoom.
+    pub(crate) hint_font: (Font, Pixels),
+    /// How many rows high everything is that can be scrolled, with the hints between the rows.
+    pub(crate) scrolled_height: usize,
+    /// How many heights of a row the view is scrolled down, how many rows there are and the caret's row.
     pub(crate) rows: (f32, usize, usize),
     /// Whether the editor has the focus: the caret shows only then.
     pub(crate) is_focused: bool,
@@ -107,12 +111,8 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
             paint_fills(&marks.places, to_color(marks.color), &at, geometry.text_left, window);
         }
         window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| {
-            for row in &paint.frame.rows {
-                paint_classified_text(&row.text, &row.runs, at(row.text_left, row.top), paint, window, app);
-                if let Some(collapsed) = &row.collapsed_box {
-                    paint_collapsed_box(collapsed, &at, paint, window, app);
-                }
-            }
+            paint_rows(paint, &at, window, app);
+            paint_hints(paint, &at, window, app);
             paint_guides(paint, &at, window);
         });
         for row in &paint.frame.rows {
@@ -180,6 +180,28 @@ fn paint_text(text: &str, origin: gpui::Point<Pixels>, color: Hsla, paint: &Edit
     let line = window.text_system().shape_line(SharedString::from(text.to_owned()), paint.font_size, &[run], None);
     if let Err(error) = line.paint(origin, px(paint.geometry.line_height), TextAlign::Left, None, window, app) {
         tracing::warn!(%error, "a line of editor text could not be painted");
+    }
+}
+
+/// Paints the text of the rows and the boxes of collapsed regions in them.
+fn paint_rows(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window, app: &mut App) {
+    for row in &paint.frame.rows {
+        paint_classified_text(&row.text, &row.runs, at(row.text_left, row.top), paint, window, app);
+        if let Some(collapsed) = &row.collapsed_box {
+            paint_collapsed_box(collapsed, at, paint, window, app);
+        }
+    }
+}
+
+/// Paints the reference hints between the rows (REFHINT-003).
+fn paint_hints(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window, app: &mut App) {
+    let color = to_color(paint.colors.reference_hint_text);
+    for hint in &paint.frame.hints {
+        let run = TextRun { len: hint.text.len(), font: paint.hint_font.0.clone(), color, background_color: None, underline: None, strikethrough: None };
+        let line = window.text_system().shape_line(SharedString::from(hint.text.clone()), paint.hint_font.1, &[run], None);
+        if let Err(error) = line.paint(at(hint.left, hint.top), px(paint.geometry.hint_height), TextAlign::Left, None, window, app) {
+            tracing::warn!(%error, "a reference hint could not be painted");
+        }
     }
 }
 
@@ -290,7 +312,7 @@ fn paint_scroll_bar(bounds: Bounds<Pixels>, area: Bounds<Pixels>, paint: &Editor
     let bar_left = area.origin.x + area.size.width;
     window.paint_quad(fill(Bounds::new(point(bar_left, bounds.origin.y), size(px(bar_width), bounds.size.height)), to_color(paint.colors.scroll_bar_track)));
     let visible = paint.geometry.rows_in(track);
-    let (thumb_top, thumb_height) = vertical_thumb(scroll_top, rows, visible, track);
+    let (thumb_top, thumb_height) = vertical_thumb(scroll_top, paint.scrolled_height, visible, track);
     let thumb_left = bar_left + px((bar_width - thumb_width) / 2.0);
     window.paint_quad(fill(
         Bounds::new(point(thumb_left, bounds.origin.y + px(thumb_top)), size(px(thumb_width), px(thumb_height))),

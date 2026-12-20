@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use rustide_editor::{BraceStructureProvider, StructureProvider, StructureRegion, TextBlock};
+use rustide_editor::{BraceStructureProvider, DeclaredName, StructureProvider, StructureRegion, TextBlock};
 use rustide_syntax::{Node, parse_text};
 use rustide_text::{ByteOffset, TextSnapshot};
 
@@ -11,7 +11,8 @@ use crate::csharp_syntax_extension::CSharpSyntaxExtension;
 /// How deep declarations are looked for inside each other. Nobody writes a program like that, but a file can hold it.
 const MAXIMUM_DEPTH: usize = 64;
 
-/// Finds the structure of a C# text: its regions by the braces, as for other languages, and its declarations by the syntax tree (QUICKFIND-038).
+/// Finds the structure of a C# text: its regions by the braces, as for other languages, and its declarations by the syntax tree (QUICKFIND-038,
+/// REFHINT-001).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct CSharpStructureProvider;
 
@@ -25,6 +26,14 @@ impl StructureProvider for CSharpStructureProvider {
         let mut finder = DeclarationFinder { snapshot, blocks: Vec::new() };
         finder.look_into(tree.root_node(), "", 0);
         Some(finder.blocks)
+    }
+
+    fn declared_names(&self, snapshot: &TextSnapshot) -> Vec<DeclaredName> {
+        let mut names = Vec::new();
+        if let Some(tree) = parse_text(tree_sitter_c_sharp::LANGUAGE, &CSharpSyntaxExtension, snapshot) {
+            add_declared_names(tree.root_node(), 0, &mut names);
+        }
+        names
     }
 }
 
@@ -48,19 +57,11 @@ impl DeclarationFinder<'_> {
                 let range = ByteOffset::new(child.start_byte())..ByteOffset::new(child.end_byte());
                 self.blocks.push(TextBlock { range, has_caret_at_end: false, label: Arc::from(label) });
             }
-            match child.kind() {
-                "class_declaration" | "struct_declaration" | "record_declaration" | "interface_declaration" | "enum_declaration" | "union_declaration" => {
-                    let inner = format!("{types}{}.", self.name_of(child));
-                    self.look_into(child, &inner, depth.saturating_add(1));
-                }
-                "namespace_declaration"
-                | "file_scoped_namespace_declaration"
-                | "declaration_list"
-                | "enum_member_declaration_list"
-                | "extension_declaration"
-                | "extension_body"
-                | "ERROR" => self.look_into(child, types, depth.saturating_add(1)),
-                _ => {}
+            if declares_type(child) {
+                let inner = format!("{types}{}.", self.name_of(child));
+                self.look_into(child, &inner, depth.saturating_add(1));
+            } else if holds_declarations(child) {
+                self.look_into(child, types, depth.saturating_add(1));
             }
         }
     }
@@ -72,9 +73,7 @@ impl DeclarationFinder<'_> {
         let with_type = |field: &str, rest: String| Some(format!("{} {types}{}{rest}", self.text_of_field(node, field), self.interface_of(node)));
         match node.kind() {
             "namespace_declaration" | "file_scoped_namespace_declaration" => Some(name()),
-            "class_declaration" | "struct_declaration" | "record_declaration" | "interface_declaration" | "enum_declaration" | "union_declaration" => {
-                Some(format!("{types}{}{}", name(), parameters()))
-            }
+            _ if declares_type(node) => Some(format!("{types}{}{}", name(), parameters())),
             "enum_member_declaration" => Some(format!("{types}{}", name())),
             "constructor_declaration" => Some(format!("{types}{}{}", name(), parameters())),
             "destructor_declaration" => Some(format!("{types}~{}{}", name(), parameters())),
@@ -150,6 +149,54 @@ impl DeclarationFinder<'_> {
         let text = self.snapshot.text_in(ByteOffset::new(node.start_byte())..ByteOffset::new(node.end_byte())).unwrap_or_default();
         text.split_whitespace().collect::<Vec<_>>().join(" ")
     }
+}
+
+/// Adds the types and members in `node` that have a hint, which lies `depth` levels deep, to `names` (REFHINT-001).
+fn add_declared_names(node: Node<'_>, depth: usize, names: &mut Vec<DeclaredName>) {
+    if depth > MAXIMUM_DEPTH {
+        return;
+    }
+    for child in node.named_children(&mut node.walk()) {
+        names.extend(declared_name(child));
+        if declares_type(child) || holds_declarations(child) {
+            add_declared_names(child, depth.saturating_add(1), names);
+        }
+    }
+}
+
+/// Returns where the declaration `node` begins, behind its attributes and comments, and its name, or `None` when it has no hint or, in broken code, no name.
+fn declared_name(node: Node<'_>) -> Option<DeclaredName> {
+    let name = match node.kind() {
+        "delegate_declaration" | "constructor_declaration" | "method_declaration" | "property_declaration" => node.child_by_field_name("name"),
+        "indexer_declaration" => node.children(&mut node.walk()).find(|child| child.kind() == "this"),
+        _ if declares_type(node) => node.child_by_field_name("name"),
+        _ => None,
+    }?;
+    let first = node.children(&mut node.walk()).find(|child| !child.is_extra() && child.kind() != "attribute_list")?;
+    let name = ByteOffset::new(name.start_byte())..ByteOffset::new(name.end_byte());
+    (!name.is_empty()).then(|| DeclaredName { start: ByteOffset::new(first.start_byte()), name })
+}
+
+/// Returns whether `node` declares a type that can have members.
+fn declares_type(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "class_declaration" | "struct_declaration" | "record_declaration" | "interface_declaration" | "enum_declaration" | "union_declaration"
+    )
+}
+
+/// Returns whether `node` is no type but can have declarations in it.
+fn holds_declarations(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "namespace_declaration"
+            | "file_scoped_namespace_declaration"
+            | "declaration_list"
+            | "enum_member_declaration_list"
+            | "extension_declaration"
+            | "extension_body"
+            | "ERROR"
+    )
 }
 
 /// Returns the first child of `node` with the kind `kind`.

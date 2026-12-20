@@ -1,0 +1,154 @@
+//! The hints above declarations that say how often they are used, as the editor shows them and as agents read them (specs/editor/reference-hints.md).
+
+use std::ops::Range;
+
+use gpui::{App, Context, Subscription};
+use rustide_commands::{CommandError, CommandId};
+use rustide_editor::{DisplayRow, EditorModel, ReferenceHint};
+use rustide_language::{LanguageServiceError, ReferenceCount};
+use rustide_text::{ByteOffset, TextVersion};
+use rustide_user_interface::{
+    DocumentVisibility, GroupPlace, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, Setting, SettingsRegistry, register_options_page,
+};
+use serde_json::{Value, json};
+
+use crate::{EditorView, reference_counting::ReferenceCounting};
+
+/// Whether editors show the hints (REFHINT-040, OPTEDITOR-006).
+pub(crate) const SHOW_REFERENCE_HINTS: Setting<bool> = Setting {
+    name: "editor.show-reference-hints",
+    default: true,
+    description: "Whether a small line above each type and member says how often it is used. While it is off, nothing is counted.",
+};
+
+/// The page of the options window with the setting.
+const REFERENCE_HINTS_PAGE: OptionsEntry = OptionsEntry {
+    id: "text-editor.reference-hints",
+    name: "Reference Hints",
+    parent: Some("text-editor"),
+    place: Some(GroupPlace::new(100)),
+    search_words: &["references", "usages"],
+};
+
+/// Which hints of an editor are looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HintReach {
+    /// Those in view.
+    InView,
+    /// Those in the screenful below the view.
+    BelowView,
+}
+
+/// Registers the setting of the hints and its page of the options window.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when the setting or the page is already registered.
+pub(crate) fn register_reference_hints(app: &mut App) -> Result<(), CommandError> {
+    let duplicate = |id| CommandError::DuplicateId { id: CommandId::new(id) };
+    SettingsRegistry::register(app, &SHOW_REFERENCE_HINTS).map_err(duplicate)?;
+    let contents = vec![OptionsItem::Setting(OptionsSetting::check_box(&SHOW_REFERENCE_HINTS, "Enable reference hints").harmless_for_agents())];
+    register_options_page(app, OptionsPage { entry: REFERENCE_HINTS_PAGE, contents }).map_err(|_| duplicate(REFERENCE_HINTS_PAGE.id))
+}
+
+impl EditorView {
+    /// Shows or hides the hints when the setting changes, while the returned subscription is kept (REFHINT-040).
+    pub(crate) fn follow_hint_setting(context: &mut Context<'_, Self>) -> Subscription {
+        context.observe_global::<SettingsRegistry>(Self::show_or_hide_hints)
+    }
+
+    /// Shows the hints or hides them, as the setting says. What is at the top of the view stays there (REFHINT-011).
+    pub(crate) fn show_or_hide_hints(&mut self, context: &mut Context<'_, Self>) {
+        let should_show = SettingsRegistry::get(context, &SHOW_REFERENCE_HINTS);
+        let Ok(model) = self.model_mut() else { return };
+        if model.outlining().shows_reference_hints() == should_show {
+            return;
+        }
+        if should_show {
+            model.show_reference_hints();
+        } else {
+            model.hide_reference_hints();
+        }
+        self.follow_rows();
+        self.follow_counting(context);
+        context.notify();
+    }
+
+    /// Tells the counting what has changed in this document since it was told last, and lets it go on.
+    pub(crate) fn follow_counting(&mut self, context: &mut Context<'_, Self>) {
+        let Some(version) = self.model().map(EditorModel::version) else { return };
+        let service_run = self.service_run();
+        match self.counted_state.replace((version, service_run)) {
+            None => ReferenceCounting::add_editor(context.weak_entity(), context),
+            Some((known, _)) if known != version => ReferenceCounting::text_changed(context),
+            Some((_, known)) if known != service_run => ReferenceCounting::service_restarted(context),
+            Some(_) => {}
+        }
+        App::defer(context, ReferenceCounting::go_on);
+    }
+
+    /// Returns where the name of the first hint in `reach` begins that has not been counted in the state `code_state` of the code, if numbers are wanted here
+    /// now: the document is on the screen and its colors are there (REFHINT-010, REFHINT-012).
+    pub(crate) fn next_to_count(&self, code_state: u64, reach: HintReach) -> Option<ByteOffset> {
+        if self.visibility() != DocumentVisibility::Shown || !self.has_colors_in_view() {
+            return None;
+        }
+        let next = self.hints_in(self.rows_in_reach(reach)).find(|hint| hint.counted_at != Some(code_state))?;
+        Some(next.declaration.name.start)
+    }
+
+    /// Returns whether the number of the declaration with the name at `name` is still wanted here: its hint is in view or in the screenful below.
+    pub(crate) fn wants_count_of(&self, name: ByteOffset) -> bool {
+        let is_in = |reach| self.hints_in(self.rows_in_reach(reach)).any(|hint| hint.declaration.name.start == name);
+        self.visibility() == DocumentVisibility::Shown && (is_in(HintReach::InView) || is_in(HintReach::BelowView))
+    }
+
+    /// Shows `answer`, how often the declaration with the name at `name` in the text at a version is used in the state `code_state` of the code. When counting
+    /// failed, what was shown stays (REFHINT-015).
+    pub(crate) fn take_count(
+        &mut self,
+        name: (ByteOffset, TextVersion),
+        answer: Result<Option<ReferenceCount>, LanguageServiceError>,
+        code_state: u64,
+        context: &mut Context<'_, Self>,
+    ) {
+        let count = answer.unwrap_or_else(|error| {
+            tracing::debug!(%error, "references were not counted");
+            None
+        });
+        if let Ok(model) = self.model_mut() {
+            model.set_reference_count(name, count, code_state);
+        }
+        context.notify();
+    }
+
+    /// Returns the hints in view for automation (REFHINT-041).
+    pub(crate) fn hints_state(&self) -> Vec<Value> {
+        let state_of =
+            |hint: &ReferenceHint| json!({ "line": hint.line.get().saturating_add(1), "text": hint.text(), "count": hint.count.map(|known| known.count) });
+        self.hints_in(self.rows_in_reach(HintReach::InView)).map(state_of).collect()
+    }
+
+    /// Returns the rows in `reach`.
+    fn rows_in_reach(&self, reach: HintReach) -> Range<DisplayRow> {
+        let top = self.row_at_top().get();
+        let end = top.saturating_add(self.rows_below_top()).saturating_add(1);
+        match reach {
+            HintReach::InView => DisplayRow::new(top)..DisplayRow::new(end),
+            HintReach::BelowView => DisplayRow::new(end)..DisplayRow::new(end.saturating_add(self.page_rows())),
+        }
+    }
+
+    /// Returns the hints above `rows`, from top to bottom.
+    fn hints_in(&self, rows: Range<DisplayRow>) -> impl Iterator<Item = &ReferenceHint> {
+        self.model().into_iter().flat_map(move |model| {
+            let outlining = model.outlining();
+            let display = outlining.display_map();
+            display.hint_rows(rows.clone()).iter().filter_map(move |row| outlining.reference_hints().at_line(display.line_of_row(*row)))
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/reference_hints.rs"]
+mod tests;

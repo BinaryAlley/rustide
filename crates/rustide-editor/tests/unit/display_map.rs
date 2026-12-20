@@ -86,3 +86,89 @@ proptest! {
         prop_assert_eq!((0..line_count).filter(|line| !display.is_hidden(LineIndex::new(*line))).count(), display.row_count());
     }
 }
+
+/// The height of a hint in the tests, in line heights.
+const HINT: f32 = 0.75;
+
+/// Returns the map of ten lines with hints above the lines 0, 1, 3, 6, 6 and 9, of which line 3 is hidden: above the rows 0, 1, 3 and 4.
+fn map_with_hints() -> DisplayMap {
+    map().with_hints([0, 1, 3, 6, 6, 9].map(LineIndex::new))
+}
+
+/// Covers REFHINT-001 and REFHINT-005.
+#[test]
+fn with_hints_when_lines_are_hidden_should_leave_their_hints_out_and_count_no_row() {
+    // Act
+    let display = map_with_hints();
+
+    // Assert
+    let all = DisplayRow::new(0)..DisplayRow::new(display.row_count());
+    assert_eq!(display.hint_rows(all), [0, 1, 3, 4].map(DisplayRow::new));
+    assert_eq!(display.hint_rows(DisplayRow::new(1)..DisplayRow::new(4)), [1, 3].map(DisplayRow::new));
+    assert_eq!([0, 1, 2, 3, 4].map(|row| display.has_hint(DisplayRow::new(row))), [true, true, false, true, true]);
+    assert_eq!(display.row_count(), map().row_count(), "REFHINT-004: a hint is no row");
+    assert_eq!(display.row_of_line(LineIndex::new(9)), map().row_of_line(LineIndex::new(9)));
+}
+
+/// Covers REFHINT-003.
+#[test]
+fn offset_of_row_when_there_are_hints_should_leave_room_for_those_above() {
+    // Arrange
+    let display = map_with_hints();
+
+    // Act
+    let offsets = [0, 1, 2, 3, 4].map(|row| display.offset_of_row(DisplayRow::new(row), HINT));
+
+    // Assert
+    assert_eq!(offsets.map(f32::to_bits), [0.75, 2.5, 3.5, 5.25, 7.0].map(f32::to_bits));
+    assert_eq!(map().offset_of_row(DisplayRow::new(4), HINT).to_bits(), 4.0_f32.to_bits(), "without hints it is the row");
+}
+
+/// Covers REFHINT-004.
+#[test]
+fn place_at_when_called_should_tell_hints_from_rows() {
+    // Arrange
+    let display = map_with_hints();
+    let cases = [(-1.0, 0, true), (0.0, 0, true), (0.74, 0, true), (0.75, 0, false), (1.74, 0, false), (1.75, 1, true), (2.5, 1, false), (3.5, 2, false)];
+    let last = [(4.5, 3, true), (6.24, 3, false), (6.25, 4, true), (7.0, 4, false), (9.5, 6, false)];
+
+    for (offset, row, is_in_hint) in cases.into_iter().chain(last) {
+        // Act
+        let place = display.place_at(offset, HINT);
+
+        // Assert
+        assert_eq!((place.row.get(), place.is_in_hint), (row, is_in_hint), "{offset}");
+    }
+}
+
+/// Returns a strategy for the map of 5,000 lines with collapsed regions and hints in it.
+fn map_strategy() -> impl Strategy<Value = DisplayMap> {
+    let hidden = prop::collection::vec((0_usize..5_000, 0_usize..50), 0..=40);
+    let hints = prop::collection::vec(0_usize..5_000, 0..=1_000);
+    (hidden, hints).prop_map(|(mut hidden, mut hints)| {
+        hidden.sort_unstable();
+        hints.sort_unstable();
+        let ranges = hidden.into_iter().map(|(start, length)| LineIndex::new(start)..=LineIndex::new(start + length));
+        DisplayMap::new(5_000, ranges).with_hints(hints.into_iter().map(LineIndex::new))
+    })
+}
+
+proptest! {
+    #[test]
+    fn place_at_when_given_the_offset_of_a_row_should_return_that_row(display in map_strategy(), seed in 0_usize..5_000, hint_height in 0.5_f32..1.0) {
+        // Arrange
+        let row = DisplayRow::new(seed % display.row_count());
+        let top = display.offset_of_row(row, hint_height);
+
+        // Act
+        let place = display.place_at(top, hint_height);
+
+        // Assert
+        prop_assert_eq!((place.row, place.is_in_hint), (row, false));
+        prop_assert_eq!(display.place_at(top + 0.9, hint_height).row, row);
+        let above = display.place_at(top - 0.1, hint_height);
+        prop_assert_eq!(above.is_in_hint, display.has_hint(row));
+        let expected = if above.is_in_hint { row.get() } else { row.get().saturating_sub(1) };
+        prop_assert_eq!(above.row.get(), expected);
+    }
+}

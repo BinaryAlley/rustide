@@ -39,6 +39,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
   arguments span lines, which can be collapsed but gets no guide; or a **directive** region from `#region` or `#if`
   to its closing directive, which can be collapsed. Its **header** line carries the collapse glyph, and its **start**
   line, where the construct begins, places its guide.
+- **Reference hint**: the small line between two rows, above a declaration, that says how often it is used. It is no row; how far down something is with
+  the hints counted is its **offset**, in heights of a row.
 - **Outlining**: collapsing and expanding regions. A **collapsed** region shows as its header row with a box standing
   for the hidden text.
 - **Structure guide**: the dotted vertical line beside the inner lines of a region, broken where a line's text

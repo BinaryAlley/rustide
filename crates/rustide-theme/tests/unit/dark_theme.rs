@@ -13,6 +13,19 @@ type ColorToken = fn(&ThemeColors) -> ThemeColor;
 /// A function that reads one size token from a theme's metrics.
 type SizeToken = fn(&ThemeMetrics) -> LogicalPixels;
 
+/// Covers REFHINT-003.
+#[test]
+fn dark_theme_when_called_should_make_reference_hints_smaller_and_dimmer_than_code() {
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let (metrics, fonts) = (&theme.metrics, &theme.fonts);
+    assert!(metrics.editor_reference_hint_height < metrics.editor_line_height);
+    assert!(fonts.reference_hint_size < fonts.editor_size && fonts.reference_hint_size < metrics.editor_reference_hint_height);
+    assert!(theme.colors.reference_hint_text.brightness() < PLAIN_CODE_TEXT.brightness());
+}
+
 #[test]
 fn dark_theme_when_called_should_keep_text_lighter_than_the_surfaces_it_sits_on() {
     // Act

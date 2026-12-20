@@ -37,7 +37,8 @@ Each requirement names its source: **observed**, **operator**, **documentation**
 - **REFHINT-010** (stage 1) — The lines are there as soon as the syntax pass knows the declarations, with "- references", and
   the numbers follow later, after the colors (operator). So the text does not jump when a number comes (decision).
 - **REFHINT-011** (stage 1) — **The text does not move on the screen** when lines of hints come or go, because of an edit, the
-  option or the first pass: the first line in view stays where it is (decision).
+  option or the first pass: the first line in view stays where it is. Only at the very top of the text the view stays at the
+  top, so that a hint above the first line shows (decision).
 - **REFHINT-012** (stage 1) — Only for declarations in view, and a screenful below them, numbers are asked for, one after
   the other for all documents together, those in view first. Scrolling away gives up what has not begun (decision).
 - **REFHINT-013** (stage 1) — After an edit in any open document the numbers stay as they are and move with their declarations.
@@ -84,6 +85,12 @@ Each requirement names its source: **observed**, **operator**, **documentation**
   each with its line number and the line's text with the name marked; "Collapse All" below; a button that moves the list into a
   tool window; a double click goes to the place (observed, capture of 2026-12-20). The first version may open the results
   window of Find in Files instead (operator).
+- **REFHINT-052** (stage 2) — **The list in a tool window.** The button at the top right of the popup closes it and shows the same
+  list in a tool window below the documents, titled with what the list is and the member with its type in front, for
+  example "References - Cart.Total" (observed, capture of 2026-12-20; the name is ours, AGENTS.md rule 19). The list is the same:
+  the files with their folders from the solution's folder on, the file's name bold and the number behind it; below each its
+  places with a symbol icon, the line number and the line's text, the name marked. At the lower edge stand "Collapse All" and, only
+  here, "Refresh" (observed), which counts and lists again (inferred). The window docks, hides and closes like any other.
 - **REFHINT-051** (later) — Status of tests, "tested by", and hints for other languages.
 
 ## Open questions

@@ -23,6 +23,9 @@ mod failed_requests;
 mod focused_commands;
 mod horizontal_scroll_bar;
 mod language_support;
+mod reference_counting;
+mod reference_hints;
+mod scrolled_rows;
 mod text_editor;
 
 pub use editor_view::EditorView;

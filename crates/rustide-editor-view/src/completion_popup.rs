@@ -63,7 +63,7 @@ impl EditorView {
         let metrics = &theme.metrics;
         let name_inset = metrics.completion_border_width.get() + metrics.completion_icon_column_width.get() + metrics.completion_text_inset.get();
         let left = geometry.x_of_column(column, self.scroll_left) - name_inset;
-        let line_top = bounds.origin.y + px(geometry.y_of_row(row, self.scroll_top));
+        let line_top = bounds.origin.y + px(self.y_of_row(&geometry, row));
         let gap = px(metrics.completion_gap_below_line.get());
         let below = line_top + px(geometry.line_height) + gap;
         let left = bounds.origin.x + px(left.max(0.0));

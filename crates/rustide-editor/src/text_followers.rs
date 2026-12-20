@@ -68,6 +68,7 @@ impl TextFollowers {
             self.outlining = other.outlining.clone();
             self.outlining.map_forward(buffer, version, &ranges);
         }
+        self.outlining.take_reference_hints(&other.outlining, version, buffer);
         self.follow_rows();
     }
 }

@@ -8,6 +8,7 @@ use std::{
     sync::Arc,
 };
 
+use rustide_language::ReferenceCount;
 use rustide_syntax::{ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{
     Bias, ByteOffset, EditedText, LineEnding, LineIndex, ReversibleEdits, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion, compose_edits,
@@ -15,8 +16,8 @@ use rustide_text::{
 
 use crate::{
     BracketPair, ClassificationMap, ClassificationToUpdate, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider,
-    LineMeasuring, LineWidths, Movement, OpeningBraceStyle, Outlining, PreparedChange, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId,
-    StructureKind, StructureRegion, TextToChange, UpdatedClassification, VirtualSpace, ZoomLevel,
+    LineMeasuring, LineWidths, Movement, OpeningBraceStyle, Outlining, PreparedChange, ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode,
+    Selections, StepId, StructureKind, StructureRegion, TextToChange, UpdatedClassification, VirtualSpace, ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_left, word_right},
     classification_map::overlay,
@@ -1056,6 +1057,34 @@ impl EditorModel {
         } else {
             self.set_regions(regions.iter().collect(), regions.version());
         }
+    }
+
+    /// Takes the hints `hints` of the declarations found in an earlier text or this one, moving them to the current version first. Declarations that had one
+    /// keep their count (REFHINT-013).
+    pub fn set_reference_hints(&mut self, mut hints: ReferenceHints) {
+        hints.map_forward(&self.buffer, hints.version());
+        self.followers.outlining.set_reference_hints(hints, &self.buffer.snapshot());
+        self.rows_changed();
+    }
+
+    /// Notes that the declaration with the name at `name`, an offset in the text at a version, was counted in the state `counted_at` of the code. The hint
+    /// shows `count` from now on, or what it showed before when that is `None`. A declaration that is gone changes nothing.
+    pub fn set_reference_count(&mut self, name: (ByteOffset, TextVersion), count: Option<ReferenceCount>, counted_at: u64) {
+        if let Ok(now) = self.buffer.map_offset(name.0, name.1, Bias::Right) {
+            self.followers.outlining.set_reference_count(now, count, counted_at);
+        }
+    }
+
+    /// Shows the hints above declarations, which a new editor does not.
+    pub fn show_reference_hints(&mut self) {
+        self.followers.outlining.show_reference_hints(&self.buffer.snapshot());
+        self.rows_changed();
+    }
+
+    /// Hides the hints above declarations. They are kept up to date all the same.
+    pub fn hide_reference_hints(&mut self) {
+        self.followers.outlining.hide_reference_hints(&self.buffer.snapshot());
+        self.rows_changed();
     }
 
     /// Takes the classification update `update`, worked out for the text at `version`, moving it to the current

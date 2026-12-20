@@ -85,3 +85,78 @@ fn regions_when_called_should_be_those_of_the_braces() {
     // Assert
     assert_eq!((regions.len(), &regions), (2, &BraceStructureProvider.regions(&text)));
 }
+
+/// Returns the declarations with a hint in `text`: for each the text from where it begins to the end of the line, and its name.
+fn hinted(text: &str) -> Vec<(String, String)> {
+    let names = CSharpStructureProvider.declared_names(&TextSnapshot::new(text, TextVersion::default()));
+    let begins = |start: usize| text.get(start..).and_then(|rest| rest.lines().next()).unwrap_or_default().to_owned();
+    names.into_iter().map(|found| (begins(found.start.get()), text.get(found.name.start.get()..found.name.end.get()).unwrap_or_default().to_owned())).collect()
+}
+
+/// Covers REFHINT-001: which declarations have a hint, and which have none.
+#[test]
+fn declared_names_when_called_should_find_types_and_members_and_nothing_else() {
+    for (member, names) in [
+        ("void Add<T>(T item) { void Local() {} Local(); }", vec!["Add"]),
+        ("void IShop.Open() {}", vec!["Open"]),
+        ("Cart(int start) {}", vec!["Cart"]),
+        ("int Count { get; set; }", vec!["Count"]),
+        ("int this[int index] => 1;", vec!["this"]),
+        ("delegate void Changed();", vec!["Changed"]),
+        ("class Line { void Print() {} }", vec!["Line", "Print"]),
+        ("record Size(int Width);", vec!["Size"]),
+        ("record struct Size(int Width);", vec!["Size"]),
+        ("struct Size { }", vec!["Size"]),
+        ("interface IShop { void Open(); }", vec!["IShop", "Open"]),
+        ("enum Color { Red, Green }", vec!["Color"]),
+        ("int count, other;", vec![]),
+        ("event Action Changed;", vec![]),
+        ("event Action Changed { add { } remove { } }", vec![]),
+        ("public static Cart operator +(Cart left, Cart right) => left;", vec![]),
+        ("public static implicit operator int(Cart cart) => 1;", vec![]),
+        ("~Cart() {}", vec![]),
+        ("#if true\n    void Check() {}\n#else\n    void Skipped() {}\n#endif", vec!["Check"]),
+    ] {
+        // Act
+        let found = hinted(&format!("namespace Shop\n{{\n  class Cart\n  {{\n    {member}\n  }}\n}}\n"));
+
+        // Assert
+        let found: Vec<&str> = found.iter().map(|(_, name)| name.as_str()).collect();
+        assert_eq!(found, [vec!["Cart"], names].concat(), "{member}");
+    }
+}
+
+/// Covers REFHINT-001: a hint stands right above the line where the declaration itself begins.
+#[test]
+fn declared_names_when_there_are_attributes_and_documentation_should_begin_behind_them() {
+    // Arrange
+    let text = "/// <summary>A shop.</summary>\n[Serializable]\n// Open.\n[Obsolete(\"a\")]\npublic class Shop\n{\n    [Pure] public int Count() => 1;\n    /* all */ int All => 2;\n}\n";
+
+    // Act
+    let found = hinted(text);
+
+    // Assert
+    let begins: Vec<&str> = found.iter().map(|(begins, _)| begins.as_str()).collect();
+    assert_eq!(begins, ["public class Shop", "public int Count() => 1;", "int All => 2;"]);
+}
+
+/// Covers REFHINT-001: all declarations of a line are found in their order, and those of broken code as far as they can be told.
+#[test]
+fn declared_names_when_the_text_is_broken_or_in_one_line_should_return_names_in_order() {
+    for (text, expected) in [
+        (String::new(), 0),
+        ("class Cart { void Add() { } int Count => 1; }".to_owned(), 3),
+        ("class Cart { void Add() { if ( } int Count => 1; }".to_owned(), 1),
+        ("class { } void ( ) { }".to_owned(), 0),
+        ("class A { ".repeat(2_000), 0),
+        ("\u{0}\u{FEFF}\u{E9}\u{1D11E} class".to_owned(), 0),
+    ] {
+        // Act
+        let names = CSharpStructureProvider.declared_names(&TextSnapshot::new(text.as_str(), TextVersion::default()));
+
+        // Assert
+        assert!(names.len() >= expected, "{names:?}");
+        assert!(names.iter().all(|found| found.start <= found.name.start && found.name.start < found.name.end), "{names:?}");
+        assert!(names.is_sorted_by(|first, second| first.start <= second.start), "{names:?}");
+    }
+}

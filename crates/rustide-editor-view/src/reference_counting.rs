@@ -1,0 +1,146 @@
+//! The [`ReferenceCounting`] type.
+
+use std::time::{Duration, Instant};
+
+use gpui::{App, Entity, Global, Task, WeakEntity};
+use rustide_editor::EditorModel;
+use rustide_text::ByteOffset;
+use rustide_user_interface::LanguageKnowledge;
+
+use crate::{EditorView, reference_hints::HintReach};
+
+/// How long nobody must have edited anything before the numbers are asked for again (REFHINT-013).
+const QUIET_TIME: Duration = Duration::from_secs(2);
+
+/// The highest number a hint shows; of more it only says so (REFHINT-002).
+const COUNT_LIMIT: u32 = 99;
+
+/// The one place from where all editors ask how often declarations are used, one request at a time for the whole application, those in view first
+/// (REFHINT-012).
+///
+/// A number belongs to a state of the code. Any edit in an open document and anything new the language services know make a new state, in which the numbers in
+/// view are asked for again.
+#[derive(Debug, Default)]
+pub(crate) struct ReferenceCounting {
+    /// The editors with an open text.
+    editors: Vec<WeakEntity<EditorView>>,
+    /// The number of the state of the code.
+    code_state: u64,
+    /// What the language services knew in it, by the number of changes.
+    knowledge: u64,
+    /// When the last edit was.
+    last_edit: Option<Instant>,
+    /// The request under way. Dropping it cancels it.
+    running: Option<RunningCount>,
+    /// Waits for [`QUIET_TIME`] to pass.
+    waiting: Option<Task<()>>,
+}
+
+/// A request under way.
+#[derive(Debug)]
+struct RunningCount {
+    /// The editor it is for.
+    editor: WeakEntity<EditorView>,
+    /// Where the name it is about begins in the text of that editor.
+    name: ByteOffset,
+    /// Takes the answer.
+    _task: Task<()>,
+}
+
+impl Global for ReferenceCounting {}
+
+impl ReferenceCounting {
+    /// Counts for `editor`, too, until it is closed.
+    pub(crate) fn add_editor(editor: WeakEntity<EditorView>, app: &mut App) {
+        app.default_global::<Self>().editors.push(editor);
+    }
+
+    /// Notes that the text of an open document has changed: what is being counted is given up, and the numbers are asked for again after [`QUIET_TIME`]
+    /// (REFHINT-013).
+    pub(crate) fn text_changed(app: &mut App) {
+        let now = app.background_executor().now();
+        let counting = app.default_global::<Self>();
+        counting.begin_state();
+        counting.last_edit = Some(now);
+        counting.waiting = None;
+    }
+
+    /// Notes that a language service was started anew, so that what failed can be asked for again (REFHINT-015).
+    pub(crate) fn service_restarted(app: &mut App) {
+        app.default_global::<Self>().begin_state();
+    }
+
+    /// Gives up a request that nobody needs any more, and makes the next one when none is under way. Costs next to nothing when there is none to make.
+    pub(crate) fn go_on(app: &mut App) {
+        let knowledge = LanguageKnowledge::change_count(app);
+        let counting = app.default_global::<Self>();
+        if counting.knowledge != knowledge {
+            counting.knowledge = knowledge;
+            counting.begin_state();
+        }
+        counting.editors.retain(|editor| editor.upgrade().is_some());
+        let code_state = counting.code_state;
+        let editors: Vec<Entity<EditorView>> = counting.editors.iter().filter_map(WeakEntity::upgrade).collect();
+        let running = counting.running.as_ref().map(|running| (running.editor.clone(), running.name));
+        if let Some((editor, name)) = running {
+            if editor.upgrade().is_some_and(|counted| counted.read(app).wants_count_of(name)) {
+                return;
+            }
+            app.default_global::<Self>().running = None;
+        }
+        let first_in = |reach| editors.iter().find_map(|editor| Some((editor.clone(), editor.read(app).next_to_count(code_state, reach)?)));
+        let Some((editor, name)) = first_in(HintReach::InView).or_else(|| first_in(HintReach::BelowView)) else { return };
+        if !Self::waits_for_quiet(app) {
+            Self::ask(&editor, name, code_state, app);
+        }
+    }
+
+    /// Returns whether the last edit was less than [`QUIET_TIME`] ago, and goes on when it is not any more.
+    fn waits_for_quiet(app: &mut App) -> bool {
+        let executor = app.background_executor().clone();
+        let Some(last_edit) = app.default_global::<Self>().last_edit else { return false };
+        let left = QUIET_TIME.saturating_sub(executor.now().saturating_duration_since(last_edit));
+        if left.is_zero() {
+            return false;
+        }
+        if app.default_global::<Self>().waiting.is_none() {
+            let waiting = app.spawn(async move |task_app| {
+                executor.timer(left).await;
+                task_app.update(|quiet_app| {
+                    quiet_app.default_global::<Self>().waiting = None;
+                    Self::go_on(quiet_app);
+                });
+            });
+            app.default_global::<Self>().waiting = Some(waiting);
+        }
+        true
+    }
+
+    /// Asks how often the declaration with the name at `name` in `editor` is used, shows the answer there, and goes on.
+    fn ask(editor: &Entity<EditorView>, name: ByteOffset, code_state: u64, app: &mut App) {
+        let asked = editor.update(app, |view, _| {
+            let snapshot = view.model().map(EditorModel::snapshot)?;
+            Some((snapshot.version(), view.language_document()?.count_references(&snapshot, name, COUNT_LIMIT)))
+        });
+        let Some((version, request)) = asked else { return };
+        let weak_editor = editor.downgrade();
+        let task = app.spawn(async move |task_app| {
+            let answer = request.await;
+            task_app.update(|answer_app| {
+                answer_app.default_global::<Self>().running = None;
+                let shown = weak_editor.update(answer_app, |view, context| view.take_count((name, version), answer, code_state, context));
+                if let Err(error) = shown {
+                    tracing::debug!(%error, "an editor closed before its references were counted");
+                }
+                Self::go_on(answer_app);
+            });
+        });
+        app.default_global::<Self>().running = Some(RunningCount { editor: editor.downgrade(), name, _task: task });
+    }
+
+    /// Begins a new state of the code, for which nothing was counted yet.
+    fn begin_state(&mut self) {
+        self.code_state = self.code_state.saturating_add(1);
+        self.running = None;
+    }
+}

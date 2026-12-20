@@ -17,4 +17,6 @@ pub struct ThemeFonts {
     pub editor_fallback_families: &'static [&'static str],
     /// The size of editor text at 100% zoom.
     pub editor_size: LogicalPixels,
+    /// The size of the user interface font in reference hints at 100% zoom, about three quarters of the editor's size (REFHINT-003).
+    pub reference_hint_size: LogicalPixels,
 }

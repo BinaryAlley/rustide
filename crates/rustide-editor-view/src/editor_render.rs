@@ -60,6 +60,8 @@ impl EditorView {
             guide_pattern: (metrics.editor_guide_dash.get() * geometry.scale, metrics.editor_guide_gap.get() * geometry.scale),
             scroll_bar: (scroll_bar_width, metrics.editor_scroll_thumb_width.get()),
             scroll_caret_mark: metrics.editor_scroll_caret_mark.get(),
+            hint_font: (gpui::font(theme.fonts.user_interface_family), px(theme.fonts.reference_hint_size.get() * zoom.factor())),
+            scrolled_height: self.scrolled_height(),
             rows: (self.scroll_top, display.row_count(), caret_row),
             is_focused: self.focus_handle.is_focused(window),
             is_caret_visible: self.caret_blink.is_visible(),
@@ -278,6 +280,7 @@ impl Render for EditorView {
         if !self.zoom_field.0.focus_handle(context).is_focused(window) {
             self.show_zoom(context);
         }
+        self.follow_hint_height(&theme.metrics);
         let text_area = self.render_text_area(&theme, window, context);
         self.place_horizontal_scroll_bar(&theme, window);
         let bars = self.model().map_or_default(|model| self.render_bars(model, &theme, window, context));
@@ -291,6 +294,7 @@ impl Render for EditorView {
 fn text_canvas(paint: EditorPaint, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, scroll_bar_width: f32) -> impl IntoElement {
     let text_left = paint.geometry.text_left;
     let view = paint.view.clone();
+    let (hint_tops, hint_height) = (paint.frame.hints.iter().map(|hint| hint.top).collect::<Vec<f32>>(), paint.geometry.hint_height);
     canvas(
         move |bounds, prepaint_window, app| {
             let area = text_area(bounds, scroll_bar_width);
@@ -307,10 +311,20 @@ fn text_canvas(paint: EditorPaint, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, s
             }
             let margins = px(text_left).min(area.size.width);
             let text_part = Bounds::new(point(area.origin.x + margins, area.origin.y), size(area.size.width - margins, area.size.height));
-            prepaint_window.insert_hitbox(text_part, HitboxBehavior::Normal)
+            let text_hitbox = prepaint_window.insert_hitbox(text_part, HitboxBehavior::Normal);
+            // A hint is no text to place the caret in, and no button either (REFHINT-006).
+            let hint_hitboxes: Vec<_> = hint_tops
+                .iter()
+                .map(|top| Bounds::new(point(text_part.origin.x, text_part.origin.y + px(*top)), size(text_part.size.width, px(hint_height))))
+                .map(|hint| prepaint_window.insert_hitbox(hint.intersect(&text_part), HitboxBehavior::Normal))
+                .collect();
+            (text_hitbox, hint_hitboxes)
         },
-        move |bounds, text_hitbox, paint_window, app| {
+        move |bounds, (text_hitbox, hint_hitboxes), paint_window, app| {
             paint_window.set_cursor_style(CursorStyle::IBeam, &text_hitbox);
+            for hint in &hint_hitboxes {
+                paint_window.set_cursor_style(CursorStyle::Arrow, hint);
+            }
             paint_editor(bounds, &paint, paint_window, app);
         },
     )

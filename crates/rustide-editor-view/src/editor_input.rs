@@ -99,7 +99,7 @@ impl EntityInputHandler for EditorView {
         let offset = snapshot.offset_of_utf16(range_utf16.start);
         let row = model.outlining().display_map().row_of_line(snapshot.line_of(offset));
         let left = geometry.x_of_column(to_float(visual_column(&snapshot, offset, model.settings().tab_size)), self.scroll_left);
-        let top = geometry.y_of_row(row, self.scroll_top);
+        let top = self.y_of_row(&geometry, row);
         Some(Bounds::new(
             point(element_bounds.origin.x + px(left), element_bounds.origin.y + px(top)),
             size(px(geometry.character_width), px(geometry.line_height)),

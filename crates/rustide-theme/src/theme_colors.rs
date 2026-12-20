@@ -180,6 +180,8 @@ pub struct ThemeColors {
     pub outlining_glyph: ThemeColor,
     /// An outlining region's line and end tick (THEMEDARK-053, EDITOR-012).
     pub outlining_line: ThemeColor,
+    /// The text of reference hints above declarations (REFHINT-003).
+    pub reference_hint_text: ThemeColor,
     /// The dashes of structure guide lines (THEMEDARK-054).
     pub structure_guide: ThemeColor,
     /// The border of the box around the caret's line (THEMEDARK-055).

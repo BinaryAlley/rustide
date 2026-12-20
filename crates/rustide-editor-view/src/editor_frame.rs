@@ -28,6 +28,19 @@ pub(crate) struct EditorFrame {
     pub(crate) guides: Vec<FrameGuide>,
     /// The outlining glyphs and region lines (EDITOR-010 to EDITOR-012).
     pub(crate) outlines: Vec<FrameOutline>,
+    /// The reference hints between the rows (REFHINT-001).
+    pub(crate) hints: Vec<FrameHint>,
+}
+
+/// A reference hint.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FrameHint {
+    /// The left edge, where the declaration below it begins.
+    pub(crate) left: f32,
+    /// The top edge.
+    pub(crate) top: f32,
+    /// What it says.
+    pub(crate) text: String,
 }
 
 /// One visible row.
@@ -128,7 +141,7 @@ impl EditorFrame {
     /// Works out the frame of `model` in `viewport`.
     pub(crate) fn build(model: &EditorModel, geometry: &EditorGeometry, viewport: Viewport) -> Self {
         let display = model.outlining().display_map();
-        let first_row = to_count(viewport.scroll_top.floor());
+        let first_row = geometry.place_at(display, 0.0, viewport.scroll_top).row.get();
         let end_row = first_row.saturating_add(geometry.rows_in(viewport.height)).saturating_add(2).min(display.row_count());
         let mut frame = Self::default();
         if first_row >= end_row {
@@ -138,10 +151,27 @@ impl EditorFrame {
         for row in (first_row..end_row).map(DisplayRow::new) {
             frame.add_row(&input, row);
         }
+        for row in display.hint_rows(DisplayRow::new(first_row)..DisplayRow::new(end_row)) {
+            frame.add_hint(&input, *row);
+        }
         let first_line = display.line_of_row(DisplayRow::new(first_row));
         let last_line = display.line_of_row(DisplayRow::new(end_row.saturating_sub(1)));
         frame.add_regions(&input, first_line, last_line, first_row..end_row);
         frame
+    }
+
+    /// Adds the hint above `row`. It begins at the column where the declaration begins (REFHINT-003).
+    fn add_hint(&mut self, input: &FrameInput<'_>, row: DisplayRow) {
+        let FrameInput { model, snapshot, geometry, viewport } = input;
+        let outlining = model.outlining();
+        let line = outlining.display_map().line_of_row(row);
+        let Some(hint) = outlining.reference_hints().at_line(line) else { return };
+        let column = visual_column(snapshot, hint.declaration.start, model.settings().tab_size);
+        self.hints.push(FrameHint {
+            left: geometry.x_of_column(to_float(column), viewport.scroll_left),
+            top: geometry.y_of_shown_row(outlining.display_map(), row, viewport.scroll_top) - geometry.hint_height,
+            text: hint.text(),
+        });
     }
 
     /// Adds the row `row`, with its share of the selection and the caret.
@@ -149,7 +179,7 @@ impl EditorFrame {
         let FrameInput { model, snapshot, geometry, viewport } = input;
         let tab_size = model.settings().tab_size;
         let line = model.outlining().display_map().line_of_row(row);
-        let top = geometry.y_of_row(row, viewport.scroll_top);
+        let top = geometry.y_of_shown_row(model.outlining().display_map(), row, viewport.scroll_top);
         let text = snapshot.line_text(line).unwrap_or_default();
         let first_column = to_count(viewport.scroll_left.floor());
         let shown = ShownColumns { first: first_column, count: geometry.columns_in(viewport.width).saturating_add(2), tab_size };
@@ -218,9 +248,9 @@ impl EditorFrame {
                 let header_row = display.row_of_line(region.header_line(snapshot));
                 let close_row = display.row_of_line(region.close_line(snapshot));
                 self.outlines.push(FrameOutline {
-                    header_top: geometry.y_of_row(header_row, viewport.scroll_top),
+                    header_top: geometry.y_of_shown_row(display, header_row, viewport.scroll_top),
                     is_collapsed: outlining.is_collapsed(&region),
-                    bottom: geometry.y_of_row(close_row, viewport.scroll_top) + geometry.line_height,
+                    bottom: geometry.y_of_shown_row(display, close_row, viewport.scroll_top) + geometry.line_height,
                 });
             }
         }
@@ -285,7 +315,9 @@ fn add_guide(guides: &mut Vec<FrameGuide>, region: &StructureRegion, input: &Fra
         return;
     }
     let (first_row, last_row) = (display.row_of_line(*lines.start()).get(), display.row_of_line(*lines.end()).get());
-    let pattern_top = geometry.y_of_row(DisplayRow::new(first_row), viewport.scroll_top);
+    // A guide goes on through the hints beside it, but not through that of a row that it does not go on beside (REFHINT-004).
+    let top_of = |row: usize| top_with_hint(input, DisplayRow::new(row));
+    let pattern_top = top_of(first_row);
     let mut piece_start = None;
     for row in first_row.max(rows.start)..=last_row.min(rows.end.saturating_sub(1)) {
         let text = snapshot.line_text(display.line_of_row(DisplayRow::new(row))).unwrap_or_default();
@@ -293,25 +325,23 @@ fn add_guide(guides: &mut Vec<FrameGuide>, region: &StructureRegion, input: &Fra
         match (is_crossed, piece_start) {
             (false, None) => piece_start = Some(row),
             (true, Some(start)) => {
-                guides.push(guide_piece(geometry, viewport, left, pattern_top, start..row));
+                guides.push(FrameGuide { left, top: top_of(start), pattern_top, bottom: top_of(row) });
                 piece_start = None;
             }
             (false, Some(_)) | (true, None) => {}
         }
     }
     if let Some(start) = piece_start {
-        guides.push(guide_piece(geometry, viewport, left, pattern_top, start..last_row.min(rows.end.saturating_sub(1)).saturating_add(1)));
+        let end = last_row.min(rows.end.saturating_sub(1)).saturating_add(1);
+        guides.push(FrameGuide { left, top: top_of(start), pattern_top, bottom: top_of(end) });
     }
 }
 
-/// Returns the piece of a guide at `left` over `rows`, whose dash pattern starts at `pattern_top`.
-fn guide_piece(geometry: &EditorGeometry, viewport: &Viewport, left: f32, pattern_top: f32, rows: Range<usize>) -> FrameGuide {
-    FrameGuide {
-        left,
-        top: geometry.y_of_row(DisplayRow::new(rows.start), viewport.scroll_top),
-        pattern_top,
-        bottom: geometry.y_of_row(DisplayRow::new(rows.end), viewport.scroll_top),
-    }
+/// Returns the top of `row`, or that of the hint above it when it has one.
+fn top_with_hint(input: &FrameInput<'_>, row: DisplayRow) -> f32 {
+    let display = input.model.outlining().display_map();
+    let top = input.geometry.y_of_shown_row(display, row, input.viewport.scroll_top);
+    if display.has_hint(row) { top - input.geometry.hint_height } else { top }
 }
 
 /// Returns the columns the leading spaces and tabs of `text` span.

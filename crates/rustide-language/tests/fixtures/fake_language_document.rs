@@ -12,8 +12,11 @@ use parking_lot::Mutex;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
-    CompletionItemId, CompletionTrigger, LanguageDocument, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription, SemanticClassification,
-    fixtures::fake_language_service::{FakeCall, FakeCallKind, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeLanguageServiceShared},
+    CompletionItemId, CompletionTrigger, LanguageDocument, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription, PendingReferenceCount,
+    SemanticClassification,
+    fixtures::fake_language_service::{
+        FakeCall, FakeCallKind, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeLanguageServiceShared,
+    },
 };
 
 /// The [`LanguageDocument`] a [`crate::fixtures::FakeLanguageService`] opens: it records what it is given, answers
@@ -58,6 +61,14 @@ impl LanguageDocument for FakeLanguageDocument {
 
     fn service_run(&self) -> u64 {
         self.shared.lock().run
+    }
+
+    fn count_references(&mut self, snapshot: &TextSnapshot, name: ByteOffset, limit: u32) -> PendingReferenceCount {
+        let mut shared = self.shared.lock();
+        let answer = (!shared.is_held(FakeCallKind::Count)).then(|| Ok(shared.count_of(snapshot, name)));
+        let call = shared.count_calls.len();
+        shared.count_calls.push(FakeCall::new(self.document, FakeCountRequest { snapshot: snapshot.clone(), name, limit }, answer));
+        Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::count_calls_mut, call })
     }
 
     fn complete(&mut self, snapshot: &TextSnapshot, caret: ByteOffset, trigger: CompletionTrigger) -> PendingCompletion {

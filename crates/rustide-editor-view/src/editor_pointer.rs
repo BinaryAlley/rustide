@@ -28,6 +28,9 @@ impl EditorView {
             context.notify();
             return;
         }
+        if self.is_on_hint(event.position) {
+            return;
+        }
         let Some(line) = self.line_at(event.position) else { return };
         let result = match geometry.area_at(local_x) {
             EditorArea::Outlining => self.click_outlining(line, context),
@@ -223,7 +226,8 @@ impl EditorView {
 
     /// Presses the vertical scroll bar at `position`: grabs the thumb, or pages toward the press.
     fn scroll_bar_down(&mut self, position: Point<Pixels>) {
-        let (Some(bounds), Some(rows)) = (self.text_bounds.get(), self.row_count()) else { return };
+        let Some(bounds) = self.text_bounds.get() else { return };
+        let rows = self.scrolled_height();
         let track = f32::from(bounds.size.height);
         let visible = self.page_rows().saturating_add(1);
         let (thumb_top, thumb_height) = vertical_thumb(self.scroll_top, rows, visible, track);
@@ -239,15 +243,17 @@ impl EditorView {
 
     /// Moves the thumb, held `grab` below its top, to follow the pointer at `position`.
     fn move_thumb(&mut self, position: Point<Pixels>, grab: f32) {
-        let (Some(bounds), Some(rows)) = (self.text_bounds.get(), self.row_count()) else { return };
+        let Some(bounds) = self.text_bounds.get() else { return };
+        let rows = self.scrolled_height();
         let visible = self.page_rows().saturating_add(1);
         let thumb_top = f32::from(position.y - bounds.origin.y) - grab;
         let top = scroll_for_thumb(thumb_top, rows, visible, f32::from(bounds.size.height));
         self.scroll_to(top, self.scroll_left);
     }
 
-    /// Returns the number of rows shown, when the text is open.
-    fn row_count(&self) -> Option<usize> {
-        self.model().map(|model| model.outlining().display_map().row_count())
+    /// Returns whether a reference hint is at `position`, where a press does nothing (REFHINT-006).
+    fn is_on_hint(&self, position: Point<Pixels>) -> bool {
+        let (Some(model), Some(geometry), Some(bounds)) = (self.model(), self.geometry, self.text_bounds.get()) else { return false };
+        geometry.place_at(model.outlining().display_map(), f32::from(position.y - bounds.origin.y), self.scroll_top).is_in_hint
     }
 }

@@ -21,7 +21,8 @@ use parking_lot::Mutex;
 use rustide_commands::CommandArguments;
 use rustide_editor::{
     BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, IndentationProvider, LetterCase, Movement, OpeningBraceStyle,
-    PreparedChange, RegionIndex, Selection, SelectionMode, StepId, StructureProvider, TextToChange, ZoomLevel, offset_at_visual_column, visual_column,
+    PreparedChange, ReferenceHints, RegionIndex, Selection, SelectionMode, StepId, StructureProvider, TextToChange, ZoomLevel, offset_at_visual_column,
+    visual_column,
 };
 use rustide_language::{LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_platform::PathDestination;
@@ -40,7 +41,7 @@ use crate::{
     classified_ranges::ClassifiedRanges,
     completion_list_view::{EditorCompletion, completion_mode_name},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
-    editor_geometry::{EditorGeometry, to_count, to_float},
+    editor_geometry::{EditorGeometry, hint_height_in_rows, to_float},
     editor_marks::EditorMarks,
     editor_navigation::NavigationReport,
     failed_requests::FailedRequests,
@@ -48,6 +49,7 @@ use crate::{
     language_support::{
         bracket_pairs_for, classifier_for, indentation_provider_for, language_service_for, line_comment_for, opening_brace_style_for, structure_provider_for,
     },
+    scrolled_rows::TopRow,
 };
 
 /// How long the text must stay unchanged before its structure is worked out again, so typing does not start a new
@@ -75,8 +77,14 @@ pub struct EditorView {
     state: DocumentState,
     /// The view's focus handle.
     pub(crate) focus_handle: FocusHandle,
-    /// How many rows the view is scrolled down; fractional while scrolling by pixels.
+    /// How far the view is scrolled down, in heights of a row, with the hints between the rows; fractional while scrolling by pixels.
     pub(crate) scroll_top: f32,
+    /// The row that this brought to the top, which stays there when hints above it come or go.
+    pub(crate) top_row: TopRow,
+    /// How high a hint is, in heights of a row, as it was drawn last.
+    pub(crate) hint_height: f32,
+    /// The version of the text and the run of the language service that the counting of references knows, or `None` until the text is open.
+    pub(crate) counted_state: Option<(TextVersion, u64)>,
     /// How many columns the view is scrolled right.
     pub(crate) scroll_left: f32,
     /// The place to show as soon as everything it takes for that was drawn. Scrolling ends it.
@@ -118,6 +126,8 @@ pub struct EditorView {
     visibility: DocumentVisibility,
     /// Asks again when the language services know something else, while the document is on screen.
     _knowledge_subscription: Subscription,
+    /// Shows or hides the reference hints when the setting changes.
+    _hint_subscription: Subscription,
     /// Loads the file.
     load_task: Option<Task<()>>,
     /// Closes when the save that was started last has ended. The next one waits for that.
@@ -188,6 +198,14 @@ struct DocumentClassification {
     task: Option<Task<()>>,
     /// Whether the text changed while the classification ran, so it must run again.
     is_stale: bool,
+}
+
+impl DocumentClassification {
+    /// Starts the coloring of the file at `path`, or returns `None` when no classifier serves it.
+    fn start(app: &App, path: &Path) -> Option<Self> {
+        let document = Arc::new(Mutex::new(classifier_for(app, path)?.start_document()));
+        Some(Self { document, classified_version: None, task: None, is_stale: false })
+    }
 }
 
 /// The semantic pass of an open document's coloring: its language document, how much of the text it has classified
@@ -269,18 +287,16 @@ impl EditorView {
         let bracket_pairs = bracket_pairs_for(app, &path).unwrap_or_default();
         let opening_brace_style = opening_brace_style_for(app, &path).unwrap_or_default();
         let language_service = language_service_for(app, &path);
-        let classification = classifier_for(app, &path).map(|classifier| DocumentClassification {
-            document: Arc::new(Mutex::new(classifier.start_document())),
-            classified_version: None,
-            task: None,
-            is_stale: false,
-        });
+        let classification = DocumentClassification::start(app, &path);
         app.new(|context: &mut Context<'_, Self>| {
             let mut view = Self {
                 path,
                 state: DocumentState::Loading,
                 focus_handle: context.focus_handle(),
                 scroll_top: 0.0,
+                top_row: TopRow::default(),
+                hint_height: hint_height_in_rows(&ActiveTheme::of(context).metrics, ZoomLevel::NORMAL),
+                counted_state: None,
                 scroll_left: 0.0,
                 waiting_place: None,
                 text_bounds: Rc::new(Cell::new(None)),
@@ -301,6 +317,7 @@ impl EditorView {
                 semantics: None,
                 visibility: DocumentVisibility::Hidden,
                 _knowledge_subscription: Self::follow_knowledge(context),
+                _hint_subscription: Self::follow_hint_setting(context),
                 load_task: None,
                 last_save: None,
                 destination: None,
@@ -451,6 +468,7 @@ impl EditorView {
             Err(message) => DocumentState::Failed(message),
         };
         self.marks = EditorMarks::default();
+        self.show_or_hide_hints(context);
         self.schedule_structure(Duration::ZERO, context);
         self.measuring_task = None;
         self.measure_lines(context);
@@ -490,6 +508,25 @@ impl EditorView {
     /// know something else than for the last answers, it asks at once (SYNTAX-083).
     pub(crate) fn refresh_semantics(&mut self, context: &mut Context<'_, Self>) {
         self.request_semantics(SEMANTIC_DELAY, context);
+        self.follow_counting(context);
+    }
+
+    /// Returns whether the document is on screen.
+    pub(crate) const fn visibility(&self) -> DocumentVisibility {
+        self.visibility
+    }
+
+    /// Returns in which run the language service is, or 0 when the file has none.
+    pub(crate) fn service_run(&self) -> u64 {
+        self.semantics.as_ref().map_or(0, |semantics| semantics.document.service_run())
+    }
+
+    /// Returns whether the text in view has the colors by meaning that it can get for now, of a language service that can be asked.
+    pub(crate) fn has_colors_in_view(&self) -> bool {
+        let (Some(model), Some(semantics)) = (self.model(), self.semantics.as_ref()) else { return false };
+        let snapshot = model.snapshot();
+        let is_of_this_text = semantics.classified_version == Some(snapshot.version());
+        is_of_this_text && (semantics.requested.is_none() || semantics.classified.covers(&self.lines_in_view(model, &snapshot), None))
     }
 
     /// Asks, after `delay`, for the next part of the text to classify by meaning, one request at a time: the
@@ -555,6 +592,7 @@ impl EditorView {
         range: Range<ByteOffset>,
         context: &mut Context<'_, Self>,
     ) {
+        self.follow_counting(context);
         if let Some(semantics) = self.semantics.as_mut() {
             semantics.drop_request();
         }
@@ -623,8 +661,8 @@ impl EditorView {
     /// Returns the bytes of the lines in view: from the start of the first to the end of the last.
     pub(crate) fn lines_in_view(&self, model: &EditorModel, snapshot: &TextSnapshot) -> Range<ByteOffset> {
         let display = model.outlining().display_map();
-        let first_row = to_count(self.scroll_top).min(display.row_count().saturating_sub(1));
-        let last_row = first_row.saturating_add(self.page_rows()).min(display.row_count().saturating_sub(1));
+        let first_row = self.row_at_top().get().min(display.row_count().saturating_sub(1));
+        let last_row = first_row.saturating_add(self.rows_below_top()).min(display.row_count().saturating_sub(1));
         let first_line = display.line_of_row(DisplayRow::new(first_row));
         let last_line = display.line_of_row(DisplayRow::new(last_row));
         let start = snapshot.line_start(first_line).unwrap_or_default();
@@ -641,11 +679,18 @@ impl EditorView {
             if !delay.is_zero() {
                 executor.timer(delay).await;
             }
-            let regions = executor.spawn(async move { RegionIndex::new(provider.regions(&snapshot), &snapshot) }).await;
+            let found = executor.spawn(async move {
+                let hints = ReferenceHints::new(provider.declared_names(&snapshot), &snapshot);
+                (RegionIndex::new(provider.regions(&snapshot), &snapshot), hints)
+            });
+            let (regions, hints) = found.await;
             let applied = view.update(task_context, |this, update_context| {
                 if let Ok(open) = this.model_mut() {
                     open.set_region_index(regions);
+                    open.set_reference_hints(hints);
                 }
+                this.follow_rows();
+                this.follow_counting(update_context);
                 update_context.notify();
             });
             if let Err(error) = applied {
@@ -771,8 +816,8 @@ impl EditorView {
     /// Returns why the action could not run: the file is not open, an argument is missing or wrong, or the edit was
     /// rejected.
     pub(crate) fn run_editor_action(&mut self, action: EditorAction, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let page = self.page_rows();
-        let first_row = to_count(self.scroll_top.ceil());
+        let page = self.rows_of_caret_page();
+        let first_row = self.first_whole_row().get();
         let anchor = self.outlining_anchor(action, arguments);
         let line_comment = self.line_comment;
         let model = if action.changes_text() { self.model_to_change(context)? } else { self.model_mut()? };
@@ -813,6 +858,7 @@ impl EditorView {
             self.schedule_structure(STRUCTURE_DELAY, context);
             self.schedule_classification(context);
         }
+        self.follow_rows();
         match anchor {
             Some((line, offset_from_top)) => self.keep_line_at(line, offset_from_top),
             None => self.reveal_caret(),
@@ -831,7 +877,7 @@ impl EditorView {
         let model = self.model()?;
         let snapshot = model.snapshot();
         let display = model.outlining().display_map();
-        let offset_of = |line: LineIndex| to_float(display.row_of_line(line).get()) - self.scroll_top;
+        let offset_of = |line: LineIndex| self.offset_of_row(display.row_of_line(line)) - self.scroll_top;
         match outlining {
             OutliningAction::ToggleAtLine => line_argument(arguments).ok().map(|line| (line, offset_of(line))),
             OutliningAction::ToggleExpansion => {
@@ -839,7 +885,7 @@ impl EditorView {
                 Some((header, offset_of(header).max(0.0)))
             }
             OutliningAction::ToggleAll | OutliningAction::Stop | OutliningAction::Start => {
-                let top_line = display.line_of_row(DisplayRow::new(to_count(self.scroll_top)));
+                let top_line = display.line_of_row(self.row_at_top());
                 Some((top_line, offset_of(top_line)))
             }
         }
@@ -849,7 +895,7 @@ impl EditorView {
     /// the rows around it (EDITOR-094).
     fn keep_line_at(&mut self, line: LineIndex, offset_from_top: f32) {
         let Some(row) = self.model().map(|model| model.outlining().display_map().row_of_line(line)) else { return };
-        self.scroll_to(to_float(row.get()) - offset_from_top, self.scroll_left);
+        self.scroll_to(self.offset_of_row(row) - offset_from_top, self.scroll_left);
     }
 
     /// Scrolls or zooms the view.
@@ -888,8 +934,8 @@ impl EditorView {
     /// Scrolls to `top` rows and `left` columns, kept so that the last line can reach the top of the view
     /// (EDITOR-029) and the view never scrolls left of the text.
     pub(crate) fn scroll_to(&mut self, top: f32, left: f32) {
-        let last_row = self.model().map_or(0, |current| current.outlining().display_map().row_count().saturating_sub(1));
-        self.scroll_top = top.clamp(0.0, to_float(last_row));
+        self.scroll_top = top.clamp(0.0, self.offset_of_row(self.last_row()));
+        self.note_top_row();
         self.scroll_left = left.max(0.0);
         self.waiting_place = None;
     }
@@ -923,7 +969,7 @@ impl EditorView {
         let Some(model) = self.model() else { return };
         let snapshot = model.snapshot();
         let head = model.selection().head;
-        let row = to_float(model.outlining().display_map().row_of_line(snapshot.line_of(head)).get());
+        let row = self.offset_of_row(model.outlining().display_map().row_of_line(snapshot.line_of(head)));
         let column = to_float(visual_column(&snapshot, head, model.settings().tab_size));
         self.reveal(Span { start: row, end: row + 1.0 }, Span { start: column, end: column + 1.0 }, None);
     }
@@ -935,7 +981,7 @@ impl EditorView {
         let (Ok(start), Ok(end)) = (model.map_offset(range.start, version, Bias::Left), model.map_offset(range.end, version, Bias::Right)) else { return };
         let (snapshot, display) = (model.snapshot(), model.outlining().display_map());
         let (first_line, last_line) = (snapshot.line_of(start), snapshot.line_of(end));
-        let (first_row, last_row) = (display.row_of_line(first_line).get(), display.row_of_line(last_line).get());
+        let (first_row, last_row) = (display.row_of_line(first_line), display.row_of_line(last_line));
         let column_of = |offset: ByteOffset| to_float(visual_column(&snapshot, offset, model.settings().tab_size));
         let columns = if display.is_hidden(first_line) {
             Span { start: self.scroll_left, end: self.scroll_left + 1.0 }
@@ -945,18 +991,23 @@ impl EditorView {
         };
         // What goes on in the next line can reach the right edge.
         let taken = if first_row == last_row { columns } else { Span { end: f32::INFINITY, ..columns } };
-        self.reveal(Span { start: to_float(first_row), end: to_float(last_row) + 1.0 }, columns, Some(taken));
+        self.reveal(Span { start: self.offset_of_row(first_row), end: self.offset_of_row(last_row) + 1.0 }, columns, Some(taken));
     }
 
     /// Scrolls no further than it takes so that `rows` and `columns` are inside the view and, with `taken`, so that the box in the corner does not lie over
     /// these columns of the rows.
     fn reveal(&mut self, rows: Span, columns: Span, taken: Option<Span>) {
+        self.follow_rows();
         let (Some(model), Some(geometry), Some(bounds)) = (self.model(), self.geometry, self.text_bounds.get()) else { return };
         let left = first_to_show(columns, self.scroll_left, to_float(geometry.columns_in(f32::from(bounds.size.width))));
         // What was edited, or scrolling to the right, can bring the horizontal scroll bar, whose row then takes its room from the rows that are in view.
         let room_gained = self.horizontal_scroll_bar.room_gained(self.needs_horizontal_scroll_bar(model, left));
         let shown_rows = to_float(geometry.rows_in(f32::from(bounds.size.height) + room_gained));
-        let first = (first_to_show(rows, self.scroll_top, shown_rows), left);
+        let first_row = first_to_show(rows, self.scroll_top, shown_rows);
+        // Scrolling up to a row brings the hint above it into view too.
+        let display = model.outlining().display_map();
+        let has_hint = first_row < self.scroll_top && display.has_hint(display.place_at(rows.start, self.hint_height).row);
+        let first = (if has_hint { (first_row - self.hint_height).max(0.0) } else { first_row }, left);
         let beside_corner = taken.and_then(|span| {
             Some(first_beside_corner(
                 rows,
@@ -1005,7 +1056,7 @@ impl EditorView {
         let local_y = f32::from(position.y - bounds.origin.y);
         let snapshot = model.snapshot();
         let display = model.outlining().display_map();
-        let row = geometry.row_at(local_y.max(0.0), self.scroll_top);
+        let row = geometry.place_at(display, local_y.max(0.0), self.scroll_top).row;
         let line = display.line_of_row(row);
         let column = geometry.column_at(local_x, self.scroll_left);
         let offset = offset_at_visual_column(&snapshot, line, column, model.settings().tab_size);
@@ -1021,8 +1072,9 @@ impl EditorView {
     /// Returns the line shown at `position` in the window.
     pub(crate) fn line_at(&self, position: Point<Pixels>) -> Option<LineIndex> {
         let (model, geometry, bounds) = (self.model()?, self.geometry?, self.text_bounds.get()?);
-        let row = geometry.row_at(f32::from(position.y - bounds.origin.y).max(0.0), self.scroll_top);
-        Some(model.outlining().display_map().line_of_row(row))
+        let display = model.outlining().display_map();
+        let place = geometry.place_at(display, f32::from(position.y - bounds.origin.y).max(0.0), self.scroll_top);
+        Some(display.line_of_row(place.row))
     }
 
     /// Starts saving the text to its file on a background thread, keeping the file's encoding and line endings. It waits for the save before it, so that the
@@ -1065,8 +1117,8 @@ impl EditorView {
     /// classification's name.
     fn classified_lines(&self, model: &EditorModel, snapshot: &TextSnapshot) -> Vec<Value> {
         let display = model.outlining().display_map();
-        let first_row = to_count(self.scroll_top);
-        let rows = first_row..first_row.saturating_add(self.page_rows().saturating_add(1)).min(display.row_count());
+        let first_row = self.row_at_top().get();
+        let rows = first_row..first_row.saturating_add(self.rows_below_top().saturating_add(1)).min(display.row_count());
         rows.map(|row| display.line_of_row(DisplayRow::new(row)))
             .filter_map(|line| {
                 let spans = model.colored_spans_on_line(line);
@@ -1135,8 +1187,9 @@ impl EditorView {
                     "isOutliningOn": model.settings().should_show_outlining,
                     "regions": regions,
                     "classifiedLines": self.classified_lines(model, &snapshot),
-                    "firstVisibleLine": outlining.display_map().line_of_row(DisplayRow::new(to_count(self.scroll_top))).get().saturating_add(1),
-                    "visibleRowCount": self.page_rows().saturating_add(1),
+                    "firstVisibleLine": outlining.display_map().line_of_row(self.row_at_top()).get().saturating_add(1),
+                    "referenceHints": self.hints_state(),
+                    "visibleRowCount": self.rows_below_top().saturating_add(1),
                     "completionMode": completion_mode_name(app),
                     "completionList": self.completion_state(),
                 })

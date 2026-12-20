@@ -17,6 +17,7 @@ pub(crate) fn dark_theme() -> Theme {
             editor_family: "Cascadia Mono",
             editor_fallback_families: &["Consolas", "DejaVu Sans Mono", "Menlo"],
             editor_size: LogicalPixels::new(13.0),
+            reference_hint_size: LogicalPixels::new(9.75),
         },
     }
 }
@@ -113,6 +114,7 @@ const fn dark_colors() -> ThemeColors {
         indicator_margin: ThemeColor::rgb(0x33, 0x33, 0x33),
         outlining_glyph: ThemeColor::rgb(0xD3, 0xD3, 0xD3),
         outlining_line: ThemeColor::rgb(0x54, 0x54, 0x54),
+        reference_hint_text: ThemeColor::rgb(0x99, 0x99, 0x99), // REFHINT-003
         structure_guide: ThemeColor::rgb(0x67, 0x67, 0x67),
         caret_line_border: ThemeColor::rgb(0x46, 0x46, 0x46),
         selection_fill: ThemeColor::rgb(0x26, 0x4F, 0x78),
@@ -329,6 +331,7 @@ const fn dark_metrics() -> ThemeMetrics {
         editor_caret_width: LogicalPixels::new(1.0),
         editor_caret_line_border: LogicalPixels::new(2.0),
         editor_line_height: LogicalPixels::new(17.0),
+        editor_reference_hint_height: LogicalPixels::new(12.75),
         editor_line_number_leading: LogicalPixels::new(27.0),
         editor_scroll_bar_width: LogicalPixels::new(20.0),
         editor_scroll_thumb_width: LogicalPixels::new(11.0),

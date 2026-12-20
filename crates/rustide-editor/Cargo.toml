@@ -9,7 +9,7 @@ publish.workspace = true
 autotests = false
 
 [features]
-# Exposes the `fixtures` module, with the completion list fixture, to other crates' tests.
+# Exposes the `fixtures` module, with the completion list fixture and the fake structure provider, to other crates' tests.
 fixtures = ["dep:rustide-testkit", "rustide-language/fixtures"]
 
 [dependencies]

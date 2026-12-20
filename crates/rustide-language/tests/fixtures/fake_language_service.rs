@@ -13,11 +13,11 @@ use rustide_text::{ByteOffset, TextChange, TextEdit, TextSnapshot};
 
 use crate::{
     CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart,
-    LanguageDocument, LanguageService, LanguageServiceError, fixtures::FakeLanguageDocument,
+    LanguageDocument, LanguageService, LanguageServiceError, ReferenceCount, fixtures::FakeLanguageDocument,
 };
 
 /// A [`LanguageService`] that records every document it opened, every version and change each document was given,
-/// every call each document received (classify, complete, describe and commit) and whether each was cancelled, and
+/// every call each document received (classify, count, complete, describe and commit) and whether each was cancelled, and
 /// whether each document was closed.
 ///
 /// Documents are numbered from 0 in the order they were opened. Calls are numbered from 0 in the order they came, for
@@ -59,6 +59,49 @@ impl FakeLanguageService {
     /// Makes every later classify call wait until the test answers it.
     pub fn hold_answers(&self) {
         self.shared.lock().held_kinds.push(FakeCallKind::Classify);
+    }
+
+    /// Makes every later count call, answered at once or by [`FakeLanguageService::answer_count`], answer `count` for a name that is `name`. Names without a
+    /// chosen count get none.
+    pub fn count_name(&self, name: &str, count: ReferenceCount) {
+        self.shared.lock().counts.push((name.to_owned(), count));
+    }
+
+    /// Makes every later count call wait until the test answers it.
+    pub fn hold_counts(&self) {
+        self.shared.lock().held_kinds.push(FakeCallKind::Count);
+    }
+
+    /// Returns every count call, oldest first, as the number of the document it was made on, the name it asked about and the limit it gave.
+    pub fn count_calls(&self) -> Vec<(usize, String, u32)> {
+        let shared = self.shared.lock();
+        shared.count_calls.iter().map(|call| (call.document, name_at(&call.request.snapshot, call.request.name), call.request.limit)).collect()
+    }
+
+    /// Returns how many count calls are still waiting for their answer, with their future kept.
+    pub fn waiting_count_calls(&self) -> usize {
+        self.shared.lock().count_calls.iter().filter(|call| call.is_pending()).count()
+    }
+
+    /// Returns whether the future of the count call numbered `call` was dropped before it gave its answer, which cancels the call.
+    pub fn is_count_cancelled(&self, call: usize) -> bool {
+        self.shared.lock().count_calls.get(call).is_some_and(FakeCall::is_cancelled)
+    }
+
+    /// Answers the count call numbered `call` as an unheld call is answered.
+    pub fn answer_count(&self, call: usize) {
+        let answer = {
+            let shared = self.shared.lock();
+            let Some(found) = shared.count_calls.get(call) else { return };
+            shared.count_of(&found.request.snapshot, found.request.name)
+        };
+        self.answer_count_with(call, Ok(answer));
+    }
+
+    /// Answers the count call numbered `call` with `answer`. A call whose future was dropped never gives it.
+    pub fn answer_count_with(&self, call: usize, answer: Result<Option<ReferenceCount>, LanguageServiceError>) {
+        let waker = self.shared.lock().count_calls.get_mut(call).and_then(|found| found.give(answer));
+        wake(waker);
     }
 
     /// Returns the path and the text of every document opened, oldest first.
@@ -286,6 +329,10 @@ pub(crate) struct FakeLanguageServiceShared {
     pub(crate) documents: Vec<FakeOpenedDocument>,
     /// Every classify call, oldest first.
     pub(crate) classify_calls: Vec<FakeCall<FakeClassifyRequest, ClassificationUpdate>>,
+    /// The counts chosen for names, oldest first; the last one chosen for a name wins.
+    pub(crate) counts: Vec<(String, ReferenceCount)>,
+    /// Every count call, oldest first.
+    pub(crate) count_calls: Vec<FakeCall<FakeCountRequest, Option<ReferenceCount>>>,
     /// The items complete calls offer; `None` offers no list.
     pub(crate) offered_items: Option<Vec<CompletionItem>>,
     /// Every complete call, oldest first.
@@ -309,6 +356,17 @@ impl FakeLanguageServiceShared {
     /// Returns the classify calls, for the future of one of them.
     pub(crate) const fn classify_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeClassifyRequest, ClassificationUpdate>> {
         &mut self.classify_calls
+    }
+
+    /// Returns the count calls, for the future of one of them.
+    pub(crate) const fn count_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeCountRequest, Option<ReferenceCount>>> {
+        &mut self.count_calls
+    }
+
+    /// Returns the count chosen for the name at `name` in `snapshot`, if there is one.
+    pub(crate) fn count_of(&self, snapshot: &TextSnapshot, name: ByteOffset) -> Option<ReferenceCount> {
+        let asked = name_at(snapshot, name);
+        self.counts.iter().rev().find(|(counted, _)| *counted == asked).map(|(_, count)| *count)
     }
 
     /// Returns the complete calls, for the future of one of them.
@@ -420,12 +478,30 @@ pub(crate) struct FakeOpenedDocument {
 pub(crate) enum FakeCallKind {
     /// [`LanguageDocument::classify`].
     Classify,
+    /// [`LanguageDocument::count_references`].
+    Count,
     /// [`LanguageDocument::complete`].
     Complete,
     /// [`LanguageDocument::describe_completion`].
     Describe,
     /// [`LanguageDocument::commit_completion`].
     Commit,
+}
+
+/// What a count call asked.
+#[derive(Debug)]
+pub(crate) struct FakeCountRequest {
+    /// The text it was made for.
+    pub(crate) snapshot: TextSnapshot,
+    /// Where the name begins.
+    pub(crate) name: ByteOffset,
+    /// The number after which counting may stop.
+    pub(crate) limit: u32,
+}
+
+/// Returns the name that begins at `name` in `snapshot`.
+fn name_at(snapshot: &TextSnapshot, name: ByteOffset) -> String {
+    snapshot.chars_after(name).take_while(|character| is_name_character(*character)).collect()
 }
 
 /// One call a [`FakeLanguageService`]'s document received, of any kind, and how far it got.

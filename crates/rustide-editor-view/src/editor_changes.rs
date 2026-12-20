@@ -7,12 +7,7 @@ use rustide_editor::{DisplayRow, EditorModel, PreparedChange, StepId};
 use rustide_text::{Bias, ByteOffset, LineIndex, ReversibleEdits, TextVersion};
 use rustide_user_interface::{TextFromDisk, TextStep, UndoDirection};
 
-use crate::{
-    EditorView,
-    editor_geometry::{to_count, to_float},
-    editor_navigation::NavigationReport,
-    editor_view::LoadedStep,
-};
+use crate::{EditorView, editor_navigation::NavigationReport, editor_view::LoadedStep};
 
 /// What the step is called that puts the text of the disk in place (OUTSIDE-013).
 const LOADING_STEP: &str = "Load from Disk";
@@ -84,9 +79,9 @@ impl EditorView {
     /// view.
     fn anchor_after_loading(&self, text: &TextFromDisk) -> Option<(LineIndex, f32)> {
         let display = self.model()?.outlining().display_map();
-        let top_row = to_count(self.scroll_top);
-        let rows = top_row..top_row.saturating_add(self.page_rows().max(1)).min(display.row_count());
-        let place = |row: usize| (display.line_of_row(DisplayRow::new(row)), to_float(row) - self.scroll_top);
+        let top_row = self.row_at_top().get();
+        let rows = top_row..top_row.saturating_add(self.rows_below_top()).min(display.row_count());
+        let place = |row: usize| (display.line_of_row(DisplayRow::new(row)), self.offset_of_row(DisplayRow::new(row)) - self.scroll_top);
         let mut places = rows.map(place);
         places.find_map(|(line, offset)| Some((text.line_now(line)?, offset))).or_else(|| Some(place(top_row)))
     }
@@ -138,9 +133,9 @@ impl EditorView {
     fn top_line(&self) -> Option<TopLine> {
         let model = self.model()?;
         let display = model.outlining().display_map();
-        let line = display.line_of_row(DisplayRow::new(to_count(self.scroll_top)));
+        let line = display.line_of_row(self.row_at_top());
         let start = model.snapshot().line_start(line)?;
-        Some((model.version(), start, to_float(display.row_of_line(line).get()) - self.scroll_top))
+        Some((model.version(), start, self.offset_of_row(display.row_of_line(line)) - self.scroll_top))
     }
 
     /// Brings everything up to date after a change that found the text at `version`, with what was in view still there.

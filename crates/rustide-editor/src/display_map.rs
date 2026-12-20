@@ -1,13 +1,17 @@
 //! The [`DisplayMap`] type.
 
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 
 use rustide_text::LineIndex;
 
-use crate::DisplayRow;
+use crate::{DisplayRow, RowPlace, to_count, to_float};
 
-/// Which lines the editor shows as which rows, with the lines of collapsed regions hidden. Looking up a row or a line
+/// Which lines the editor shows as which rows, with the lines of collapsed regions hidden, and above which rows a hint stands. Looking up a row or a line
 /// takes time logarithmic in the number of collapsed regions, never proportional to the document.
+///
+/// Rows are rows of text, all of the same height. A hint is no row: it only moves the rows below it down. How far down something is, is its offset, in
+/// heights of a row. The height of a hint in this unit depends on how the text is drawn, so whoever draws it passes it along. Between offsets and rows it
+/// takes time logarithmic in the number of hints.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DisplayMap {
     /// The number of lines in the text.
@@ -18,6 +22,8 @@ pub struct DisplayMap {
     hidden_through: Vec<usize>,
     /// For each hidden range, the first row after it: rows from here on show lines below it.
     start_rows: Vec<usize>,
+    /// The rows that have a hint above them, in order.
+    hint_rows: Vec<DisplayRow>,
 }
 
 impl DisplayMap {
@@ -45,12 +51,69 @@ impl DisplayMap {
             total = total.saturating_add(range.end().saturating_sub(*range.start()).saturating_add(1));
             hidden_through.push(total);
         }
-        Self { line_count, hidden: merged, hidden_through, start_rows }
+        Self { line_count, hidden: merged, hidden_through, start_rows, hint_rows: Vec::new() }
+    }
+
+    /// Returns the map with a hint above each of `lines` that is not hidden. They come in order; a line that comes twice has one hint.
+    #[must_use]
+    pub fn with_hints(mut self, lines: impl IntoIterator<Item = LineIndex>) -> Self {
+        self.hint_rows = lines.into_iter().filter(|line| !self.is_hidden(*line)).map(|line| self.row_of_line(line)).collect();
+        self.hint_rows.dedup();
+        self
     }
 
     /// Returns the number of rows shown.
     pub fn row_count(&self) -> usize {
         self.line_count.saturating_sub(self.hidden_through.last().copied().unwrap_or_default()).max(1)
+    }
+
+    /// Returns those of `rows` that have a hint above them, in order.
+    pub fn hint_rows(&self, rows: Range<DisplayRow>) -> &[DisplayRow] {
+        let first = self.hint_rows.partition_point(|row| *row < rows.start);
+        let end = self.hint_rows.partition_point(|row| *row < rows.end);
+        self.hint_rows.get(first..end).unwrap_or_default()
+    }
+
+    /// Returns whether `row` has a hint above it.
+    pub fn has_hint(&self, row: DisplayRow) -> bool {
+        self.hint_rows.binary_search(&row).is_ok()
+    }
+
+    /// Returns how many hints stand above the text of `row`, its own one included.
+    pub fn hints_above(&self, row: DisplayRow) -> usize {
+        self.hint_rows.partition_point(|hinted| *hinted <= row)
+    }
+
+    /// Returns how far down the text of `row` begins, in heights of a row, with hints that are `hint_height` high. Without hints, that is the number of the
+    /// row. Rows past the end go on below the last one.
+    pub fn offset_of_row(&self, row: DisplayRow, hint_height: f32) -> f32 {
+        to_float(row.get()) + to_float(self.hints_above(row)) * hint_height
+    }
+
+    /// Returns what is `offset` heights of a row down, with hints that are `hint_height` high: the inverse of [`Self::offset_of_row`]. Above the text is the
+    /// first row or its hint, and rows past the end go on below the last one.
+    pub fn place_at(&self, offset: f32, hint_height: f32) -> RowPlace {
+        let offset = offset.max(0.0);
+        let hints = self.hints_begun_at(offset, hint_height);
+        let last_hinted = hints.checked_sub(1).and_then(|last| self.hint_rows.get(last)).copied();
+        if let Some(row) = last_hinted.filter(|row| offset < self.offset_of_row(*row, hint_height)) {
+            return RowPlace { row, is_in_hint: true };
+        }
+        let row = DisplayRow::new(to_count(offset - to_float(hints) * hint_height)).max(last_hinted.unwrap_or_default());
+        // A float that is rounded down must not lead to the row above.
+        let next = DisplayRow::new(row.get().saturating_add(1));
+        RowPlace { row: if offset < self.offset_of_row(next, hint_height) { row } else { next }, is_in_hint: false }
+    }
+
+    /// Returns how many hints that are `hint_height` high begin at `offset` or above it.
+    fn hints_begun_at(&self, offset: f32, hint_height: f32) -> usize {
+        let (mut first, mut end) = (0, self.hint_rows.len());
+        while first < end {
+            let middle = usize::midpoint(first, end);
+            let top = self.hint_rows.get(middle).map_or(f32::INFINITY, |row| to_float(row.get()) + to_float(middle) * hint_height);
+            if top <= offset { first = middle.saturating_add(1) } else { end = middle }
+        }
+        first
     }
 
     /// Returns the hidden lines, in ranges that are in order and do not overlap.

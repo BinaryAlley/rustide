@@ -2,17 +2,22 @@
 
 use std::ops::Range;
 
+use rustide_language::ReferenceCount;
 use rustide_text::{ByteOffset, LineIndex, TextBuffer, TextSnapshot, TextVersion};
 
-use crate::{DisplayMap, RegionIndex, StructureKind, StructureRegion};
+use crate::{DisplayMap, ReferenceHint, ReferenceHints, RegionIndex, StructureKind, StructureRegion};
 
-/// The collapsible regions of a document, which of them are collapsed, and the rows that leaves.
+/// The collapsible regions of a document, which of them are collapsed, the rows that leaves, and the hints between them.
 #[derive(Debug, Clone, Default)]
 pub struct Outlining {
     /// The regions, valid for the buffer's current version, and which of them are collapsed.
     regions: RegionIndex,
     /// The rows shown.
     display: DisplayMap,
+    /// The hints above declarations, valid for the buffer's current version.
+    hints: ReferenceHints,
+    /// Whether the hints are shown.
+    are_hints_shown: bool,
 }
 
 impl Outlining {
@@ -24,6 +29,16 @@ impl Outlining {
     /// Returns which lines show as which rows.
     pub const fn display_map(&self) -> &DisplayMap {
         &self.display
+    }
+
+    /// Returns the hints above declarations, shown or not.
+    pub const fn reference_hints(&self) -> &ReferenceHints {
+        &self.hints
+    }
+
+    /// Returns whether the hints are shown.
+    pub const fn shows_reference_hints(&self) -> bool {
+        self.are_hints_shown
     }
 
     /// Returns whether `region` is collapsed.
@@ -89,6 +104,38 @@ impl Outlining {
         self.rebuild(snapshot);
     }
 
+    /// Replaces the hints with `hints`, found in `snapshot`, keeping the counts of the declarations that still exist.
+    pub(crate) fn set_reference_hints(&mut self, mut hints: ReferenceHints, snapshot: &TextSnapshot) {
+        hints.keep_counts_of(&self.hints);
+        self.hints = hints;
+        self.rebuild(snapshot);
+    }
+
+    /// Takes over the hints of `other`, whose text at `version` became that of `buffer`.
+    pub(crate) fn take_reference_hints(&mut self, other: &Self, version: TextVersion, buffer: &TextBuffer) {
+        self.hints = other.hints.clone();
+        self.are_hints_shown = other.are_hints_shown;
+        self.hints.map_forward(buffer, version);
+        self.rebuild(&buffer.snapshot());
+    }
+
+    /// Notes that the declaration with the name at `name` was counted, as [`ReferenceHints::set_count`] does.
+    pub(crate) fn set_reference_count(&mut self, name: ByteOffset, count: Option<ReferenceCount>, counted_at: u64) {
+        self.hints.set_count(name, count, counted_at);
+    }
+
+    /// Shows the hints above the rows of `snapshot`.
+    pub(crate) fn show_reference_hints(&mut self, snapshot: &TextSnapshot) {
+        self.are_hints_shown = true;
+        self.rebuild(snapshot);
+    }
+
+    /// Hides the hints above the rows of `snapshot`.
+    pub(crate) fn hide_reference_hints(&mut self, snapshot: &TextSnapshot) {
+        self.are_hints_shown = false;
+        self.rebuild(snapshot);
+    }
+
     /// Collapses the regions of `snapshot` with `headers`, if no region with the same header hides text for which `may_hide` does not hold, and expands all
     /// others. Returns whether there is a region for every header; when there is none for one, nothing is worked out to its end.
     pub(crate) fn collapse_only(
@@ -124,6 +171,7 @@ impl Outlining {
     /// edit reached into.
     pub(crate) fn map_forward_collapsed(&mut self, buffer: &TextBuffer, from: TextVersion, edited: &[Range<ByteOffset>]) {
         self.regions.map_forward(buffer, from, edited);
+        self.hints.map_forward(buffer, from);
         self.rebuild(&buffer.snapshot());
     }
 
@@ -133,6 +181,7 @@ impl Outlining {
     pub(crate) fn map_forward(&mut self, buffer: &TextBuffer, from: TextVersion, edited: &[Range<ByteOffset>]) {
         let snapshot = buffer.snapshot();
         self.regions.map_forward(buffer, from, edited);
+        self.hints.map_forward(buffer, from);
         if self.regions.has_collapsed() {
             let reached: Vec<ByteOffset> = edited
                 .iter()
@@ -180,7 +229,9 @@ impl Outlining {
 
     /// Rebuilds the display map for `snapshot`.
     pub(crate) fn rebuild(&mut self, snapshot: &TextSnapshot) {
-        self.display = DisplayMap::new(snapshot.line_count(), self.regions.hidden_lines(snapshot));
+        let display = DisplayMap::new(snapshot.line_count(), self.regions.hidden_lines(snapshot));
+        let hints = if self.are_hints_shown { self.hints.all() } else { &[] };
+        self.display = display.with_hints(hints.iter().map(|hint: &ReferenceHint| hint.line));
     }
 
     /// Collapses the region with `header` when it is expanded, and expands it otherwise.
