@@ -7,14 +7,18 @@ use rustide_commands::{AgentPermission, CommandArguments, CommandOrigin};
 use serde_json::{Value, json};
 
 use crate::{
-    AgentConnections, CommandDispatcher, ExitProgress, Question, QuestionAnswer, QuestionError, QuestionId, QuestionKind, StatePart,
+    AgentConnections, CommandDispatcher, ExitProgress, PreparedQuestion, Question, QuestionAnswer, QuestionError, QuestionId, QuestionKind, StatePart,
     asked_question::AskedQuestion,
     exiting::{exit_progress, watch_system_exit},
     options_window::OptionsWindow,
+    quiet_moment::QuietMoment,
 };
 
 /// What a feature does with the answer to its question: it gets the answer's identifier.
-type Answered = Box<dyn FnOnce(&'static str, &mut App)>;
+pub(crate) type Answered = Box<dyn FnOnce(&'static str, &mut App)>;
+
+/// What a feature asks when its question may open; `None` when there is nothing left to ask.
+type Prepare = Box<dyn FnOnce(&mut App) -> Option<PreparedQuestion>>;
 
 /// Asks the user before Rustide loses something, deletes something or does anything else that cannot be taken back. Every feature asks through it, and none
 /// draws a question of its own (QUESTION-001).
@@ -45,11 +49,12 @@ type Answered = Box<dyn FnOnce(&'static str, &mut App)>;
 /// # What a feature must do
 ///
 /// - Find out everything it has to ask about before it starts, and ask once (QUESTION-037). A command that would ask while another question is open does
-///   nothing and returns that error; [`QuestionService::check_none_open`] says so before any work.
+///   nothing and returns that error; [`QuestionService::check_can_ask`] says so before any work.
 /// - Read [`CommandDispatcher::origin`] when its command starts, and keep it for the question if it first looks something up in the background.
 /// - Check, when the answer arrives, that what the question said is still true, and if not, do nothing and ask again with the new facts (QUESTION-022). Other
 ///   windows, agents and programs go on while a question is open.
 /// - Do nothing at all when the answer is the way out.
+/// - Ask with [`QuestionService::ask_when_quiet`] when the question does not answer something that was just done.
 /// - Not expect a window: headless, the question exists as state and is answered through the command.
 ///
 /// # Examples
@@ -116,6 +121,10 @@ pub struct QuestionService {
     kinds: Vec<QuestionKind>,
     /// The open question, with what its feature does with the answer.
     open: Option<(Rc<AskedQuestion>, Answered)>,
+    /// Whether the window of the open question waits for a quiet moment, because an agent caused it (QUESTION-069).
+    is_window_waiting: bool,
+    /// The kinds of questions that wait for a quiet moment, the first one first, with what asks for each.
+    waiting: Vec<(&'static str, Prepare)>,
     /// The number of the last question.
     last_number: u64,
 }
@@ -126,6 +135,8 @@ impl fmt::Debug for QuestionService {
             .debug_struct("QuestionService")
             .field("kinds", &self.kinds)
             .field("open", &self.open.as_ref().map(|(question, _)| question))
+            .field("is_window_waiting", &self.is_window_waiting)
+            .field("waiting", &self.waiting.iter().map(|(kind, _)| kind).collect::<Vec<_>>())
             .field("last_number", &self.last_number)
             .finish()
     }
@@ -158,6 +169,9 @@ impl QuestionService {
 
     /// Asks `question` and returns its number; `answered` gets the identifier of the answer, exactly once and after this function has returned.
     ///
+    /// The dialog of a question that an agent caused opens at the next quiet moment, as those of [`QuestionService::ask_when_quiet`], so that it does not come
+    /// under the user's typing (QUESTION-069). The agent can read and answer the question at once.
+    ///
     /// When the question was caused by an agent whose connection has ended, nobody waits for it any more: no question opens and `answered` gets the way out.
     ///
     /// # Errors
@@ -178,7 +192,9 @@ impl QuestionService {
             return Err(QuestionError::Exiting);
         }
         if !is_abandoned && let Some((open, _)) = &service.open {
-            return Err(already_open(open));
+            let error = already_open(open);
+            Self::show_window_to_user(app);
+            return Err(error);
         }
         if !is_abandoned && may_open.is_err() {
             return Err(QuestionError::OptionsWindowOpen);
@@ -187,16 +203,72 @@ impl QuestionService {
         if is_abandoned {
             Self::give_way_out_later(app, asked.into(), Box::new(answered));
         } else {
+            service.is_window_waiting = matches!(asked.origin, CommandOrigin::Agent(_));
             service.open = Some((Rc::new(asked), Box::new(answered)));
+            if service.is_window_waiting {
+                QuietMoment::want(app);
+            }
         }
         Ok(id)
+    }
+
+    /// Asks a question of the registered kind `kind` that answers nothing the user just did, such as one about a file that another program changed, as soon as
+    /// the user can notice it: the main window is active, no other question, dialog or menu is open, nothing is dragged or held, and for one second no key or
+    /// mouse button was pressed (QUESTION-040). Without a window that moment never comes, so the feature's state has to say what is undecided (QUESTION-043).
+    ///
+    /// `prepare` is called then, once, on behalf of Rustide, and returns the question with everything that is undecided by then, or `None` when nothing is any
+    /// more (QUESTION-041). A question that does not fit its kind is not asked.
+    ///
+    /// One question of a kind waits at a time: while one does, this only replaces its `prepare`, and it keeps its turn. So a feature calls this each time
+    /// something becomes undecided, also while its question is open, or from the answer when each thing has a question of its own (QUESTION-042).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`QuestionError::UnknownKind`] when no such kind is registered.
+    pub fn ask_when_quiet(
+        app: &mut App,
+        kind: &'static str,
+        prepare: impl FnOnce(&mut App) -> Option<PreparedQuestion> + 'static,
+    ) -> Result<(), QuestionError> {
+        let service = app.default_global::<Self>();
+        if !service.kinds.iter().any(|registered| registered.id == kind) {
+            return Err(QuestionError::UnknownKind { kind });
+        }
+        match service.waiting.iter_mut().find(|(waiting, _)| *waiting == kind) {
+            Some((_, earlier)) => *earlier = Box::new(prepare),
+            None => service.waiting.push((kind, Box::new(prepare))),
+        }
+        QuietMoment::want(app);
+        Ok(())
+    }
+
+    /// Returns whether a question, or the window of one, waits for a quiet moment.
+    pub(crate) fn is_any_waiting(app: &App) -> bool {
+        app.try_global::<Self>().is_some_and(|service| service.is_window_waiting || !service.waiting.is_empty())
+    }
+
+    /// Shows the window of the open question if it waits, and otherwise asks the first question that waits and still has something to ask. The shell calls this
+    /// at a quiet moment.
+    pub(crate) fn show_waiting(app: &mut App) {
+        if Self::open(app).is_some() {
+            app.default_global::<Self>().is_window_waiting = false;
+            return;
+        }
+        while !app.default_global::<Self>().waiting.is_empty() {
+            let (kind, prepare) = app.default_global::<Self>().waiting.remove(0);
+            let Some(PreparedQuestion { question, answered }) = CommandDispatcher::run_for(app, CommandOrigin::Rustide, prepare) else { continue };
+            match Self::ask(app, question, answered) {
+                Ok(_) => return,
+                Err(error) => tracing::warn!(%error, kind, "a question that has waited cannot be asked"),
+            }
+        }
     }
 
     /// Takes the question `id` back because it has become pointless, such as when the solution it is about is closed. Its feature gets the way out, after
     /// this function has returned. When that question is not open any more, nothing happens.
     pub fn withdraw(app: &mut App, id: QuestionId) {
         if Self::open(app).is_some_and(|question| question.id == id)
-            && let Some((question, answered)) = app.default_global::<Self>().open.take()
+            && let Some((question, answered)) = Self::close_open(app)
         {
             Self::give_way_out_later(app, question, answered);
         }
@@ -209,7 +281,21 @@ impl QuestionService {
         }
     }
 
-    /// Checks that the command that runs now could ask a question, for a command that may have to ask and must not begin when it could not.
+    /// Checks that the command that runs now could ask a question, for a command that may have to ask and must not begin when it could not. When the question
+    /// in the way is an agent's that nobody can see yet, its window opens for the user, who would not know otherwise what is open (QUESTION-069).
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`QuestionService::check_none_open`] does.
+    pub fn check_can_ask(app: &mut App) -> Result<(), QuestionError> {
+        let checked = Self::check_none_open(app);
+        if matches!(checked, Err(QuestionError::AlreadyOpen { .. })) {
+            Self::show_window_to_user(app);
+        }
+        checked
+    }
+
+    /// Returns whether a command that runs now could ask a question, without showing anything. A command uses [`QuestionService::check_can_ask`].
     ///
     /// # Errors
     ///
@@ -227,6 +313,28 @@ impl QuestionService {
         app.try_global::<Self>().and_then(|service| service.open.as_ref()).map(|(question, _)| Rc::clone(question))
     }
 
+    /// Returns the open question, unless its window still waits for a quiet moment.
+    pub(crate) fn open_to_show(app: &App) -> Option<Rc<AskedQuestion>> {
+        let is_waiting = app.try_global::<Self>().is_some_and(|service| service.is_window_waiting);
+        Self::open(app).filter(|_| !is_waiting)
+    }
+
+    /// Closes the open question and returns it. The questions that wait do so for a whole quiet moment from now on (QUESTION-042).
+    fn close_open(app: &mut App) -> Option<(Rc<AskedQuestion>, Answered)> {
+        let service = app.default_global::<Self>();
+        service.is_window_waiting = false;
+        let closed = service.open.take();
+        QuietMoment::begin_anew(app);
+        closed
+    }
+
+    /// Opens the window of the open question at once if it waits, unless an agent's command runs now.
+    fn show_window_to_user(app: &mut App) {
+        if !matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
+            app.default_global::<Self>().is_window_waiting = false;
+        }
+    }
+
     /// Returns the number of the last question, or 0 before the first one.
     pub(crate) fn last_number(app: &App) -> u64 {
         app.try_global::<Self>().map_or(0, |service| service.last_number)
@@ -239,7 +347,7 @@ impl QuestionService {
     /// Returns why nothing changed: no question is open, another one is, or it does not have this answer.
     pub(crate) fn answer(app: &mut App, question: &str, answer: &str) -> Result<(), QuestionError> {
         let answer = Self::find_answer(app, question, answer)?;
-        if let Some((asked, answered)) = app.default_global::<Self>().open.take() {
+        if let Some((asked, answered)) = Self::close_open(app) {
             let origin = responsible_origin(asked.origin, CommandDispatcher::origin(app));
             CommandDispatcher::run_for(app, origin, |answer_app| answered(answer.id, answer_app));
         }

@@ -163,6 +163,16 @@ impl ModalDialog {
         app.default_global::<OpenDialogs>().main = Some(window);
     }
 
+    /// Returns the main window, once there is one.
+    pub(crate) fn main_window(app: &App) -> Option<AnyWindowHandle> {
+        app.try_global::<OpenDialogs>().and_then(|dialogs| dialogs.main)
+    }
+
+    /// Returns whether a dialog is open, also while its window is still being opened.
+    pub(crate) fn is_any_open(app: &App) -> bool {
+        app.try_global::<OpenDialogs>().is_some_and(|dialogs| !dialogs.stack.is_empty())
+    }
+
     /// Returns whether `window` takes no clicks and keys now, because a dialog in another window is open.
     pub(crate) fn blocks(window: &Window, app: &App) -> bool {
         let last = app.try_global::<OpenDialogs>().and_then(|dialogs| dialogs.stack.last());

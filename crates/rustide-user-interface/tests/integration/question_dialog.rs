@@ -556,10 +556,16 @@ fn simulate_close_when_a_question_is_open_should_keep_the_main_window_and_the_qu
 fn ask_when_an_agent_caused_the_question_should_say_so_under_the_question() {
     for (origin, is_expected) in [(CommandOrigin::Agent(None), true), (CommandOrigin::User, false), (CommandOrigin::Rustide, false)] {
         // Arrange
-        let shell = QuestionShell::new().expect("the shell can be set up");
+        let mut shell = QuestionShell::new().expect("the shell can be set up");
+        let before = shell.context().windows();
+        // The window of an agent's question waits for a quiet moment in the main window (QUESTION-069).
+        shell.window.update(|window, _| window.activate_window());
 
         // Act
-        let mut dialog = shell.open(Question { origin, ..with_items(&SAVE, 1) }).expect("the dialog opens");
+        shell.ask(Question { origin, ..with_items(&SAVE, 1) }).expect("no question is open");
+        shell.context().executor().advance_clock(Duration::from_secs(1));
+        shell.context().run_until_parked();
+        let mut dialog = shell.window_besides(&before).expect("the dialog opens");
 
         // Assert
         let line = bounds_of(&mut dialog, "question-agent-line");

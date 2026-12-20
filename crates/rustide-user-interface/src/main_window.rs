@@ -13,7 +13,7 @@ use crate::{
     NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT_LIST, NavigationService, QuestionId, QuestionService, REDO_LIST, SolutionService, StatusMessage,
     ToolbarItem, UNDO_LIST, UndoDirection, WindowActivation, dot_grip, focus_holder::FocusHolder, icon, key_bindings::run_shortcut,
     menu_group::menus_with_groups, modal_dialog::modal_blocker, new_project_commands::NewProjectList, question_dialog::QuestionDialog,
-    save_service::SaveService, shell_commands::EXIT, status_bar::render_status_bar, text_field_in_use::TextFieldInUse, to_color,
+    quiet_moment::QuietMoment, save_service::SaveService, shell_commands::EXIT, status_bar::render_status_bar, text_field_in_use::TextFieldInUse, to_color,
     tool_window_in_use::ToolWindowInUse, toolbar_group::toolbar_with_groups, toolbar_list::ToolbarList, toolbar_separator, undo_list_popup::UndoListPopup,
     undo_service::UndoService,
 };
@@ -249,11 +249,13 @@ impl MainWindow {
     }
 
     /// Keeps the question's dialog in step with the open question, and stops every key that goes to another window than the open dialog's, before a shortcut
-    /// can take it (QUESTION-035).
-    fn watch_questions(context: &mut Context<'_, Self>) -> [Subscription; 2] {
+    /// can take it (QUESTION-035). Each key, and each window that becomes active, begins the time anew for which a question waits (QUESTION-040).
+    fn watch_questions(context: &mut Context<'_, Self>) -> [Subscription; 3] {
         [
             context.observe_global::<QuestionService>(Self::sync_question_dialog),
+            WindowActivation::observe(context, |_, context| QuietMoment::begin_anew(context)),
             context.intercept_keystrokes(|_, key_window, key_app| {
+                QuietMoment::begin_anew(key_app);
                 if ModalDialog::blocks(key_window, key_app) {
                     key_app.stop_propagation();
                 }
@@ -264,7 +266,7 @@ impl MainWindow {
     /// Shows the open question in its dialog, and closes the dialog once the question is answered. A question that follows from an answer gets a dialog of its
     /// own, over the same window.
     fn sync_question_dialog(&mut self, context: &mut Context<'_, Self>) {
-        let open = QuestionService::open(context);
+        let open = QuestionService::open_to_show(context);
         let wanted = open.as_ref().map(|question| question.id);
         if wanted == self.question_dialog.map(|(shown, _)| shown) {
             return;
@@ -341,6 +343,7 @@ impl Render for MainWindow {
             .text_size(px(theme.fonts.user_interface_size.get()))
             .bg(to_color(colors.frame_background))
             .text_color(to_color(colors.text_secondary))
+            .child(QuietMoment::press_watch())
             .child(self.render_menu_row(&theme, window, context))
             .child(toolbar_row)
             .child(div().h(px(metrics.toolbar_gap.get())).flex_none())

@@ -74,7 +74,7 @@ pub(crate) fn register_saving_questions(app: &mut App) -> Result<(), CommandErro
 ///
 /// Returns why nothing happened: a question is open, or no document has this path.
 pub(crate) fn close_or_ask(documents: &Entity<DocumentWell>, path: &Path, app: &mut App) -> Result<(), String> {
-    QuestionService::check_none_open(app).map_err(|error| error.to_string())?;
+    QuestionService::check_can_ask(app).map_err(|error| error.to_string())?;
     let Some(document) = documents.read(app).find(path).map(|entry| entry.path().to_path_buf()) else {
         return Err(DocumentError::NotOpen { path: path.display().to_string() }.to_string());
     };
@@ -90,7 +90,7 @@ pub(crate) fn close_or_ask(documents: &Entity<DocumentWell>, path: &Path, app: &
 /// Returns why nothing happened: a question or the options window is open.
 pub(crate) fn exit_or_ask(documents: &Entity<DocumentWell>, app: &mut App) -> Result<(), String> {
     let origin = CommandDispatcher::origin(app);
-    let can_leave = QuestionService::check_none_open(app).map_err(|error| error.to_string()).and_then(|()| OptionsWindow::check_closed(app));
+    let can_leave = QuestionService::check_can_ask(app).map_err(|error| error.to_string()).and_then(|()| OptionsWindow::check_closed(app));
     if can_leave.is_err() && !matches!(origin, CommandOrigin::Agent(_)) {
         ModalDialog::bring_last_to_front(app);
     }
