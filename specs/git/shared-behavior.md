@@ -189,9 +189,30 @@ commit details reuse it.
 - **GITBASE-042** (stage 4) — A server's SSH host key that is not known yet counts the same: the operation fails with
   the message of the SSH program. Rustide does not accept keys by itself (decision).
 - **GITBASE-043** (stage 1) — **Name and email.** Git refuses to commit when it does not know who the author is.
-  Rustide then shows a dialog with the two fields "User name" and "Email", a choice between "For all repositories" and
-  "For this repository only", the first being chosen, and the buttons "Save and Commit" and "Cancel". It writes Git's
-  own configuration (public documentation: these are Git's settings at both scopes; the dialog is a decision).
+  Rustide then shows a dialog in a window of its own, titled "Set Name and E-mail Address", with the two fields "User
+  name" and "Email", a choice between "For all repositories" and "For this repository only", the first being chosen,
+  and the buttons "Save and Commit" and "Cancel". It writes Git's own configuration (public documentation: these are
+  Git's settings at both scopes; the dialog is a decision). Decided details (2026-12-20):
+  - The fields start empty, with the focus in the name, and the choices are radio buttons; Tab moves from control to
+    control, and Space presses the focused button or chooses the focused choice. Spaces around the name and the
+    address are removed when they are saved.
+    A field that is then empty, or that holds a control character such as a line break or a tab, cannot be used:
+    "Save and Commit" is disabled, and the command behind it refuses with a sentence naming the field and the reason,
+    such as "The name is empty." or "The e-mail address has to be a single line of text.".
+  - Enter confirms, or presses the focused button, and Esc, Cancel and the close button close the dialog without
+    writing anything. They leave the message box, the message bar and the operations as they are; when a commit was
+    refused for want of an author, the bar keeps its warning that says why.
+  - "Save and Commit" closes the dialog and writes the name and the address in the background (GITBASE-031). When the
+    write has succeeded, the commit that Git refused is tried again with the message it had, even if the message box
+    has changed meanwhile, and asks about unsaved documents as any commit does (GITBASE-050). When the write fails,
+    the bar shows the failure as for any other operation (GITBASE-035), for example "Could not set the name and e-mail
+    address." with Git's reason, the commit is not tried again, and the dialog stays closed until Git refuses another
+    commit for want of an author.
+  - Without a refused commit, `git.open-identity-dialog` (GITBASE-096) opens the same dialog, and "Save and Commit"
+    writes the name and the address and commits what the Commit button would (GITCHANGES-034) with the message in the
+    message box. With an empty message nothing is written, the dialog stays open and the bar says "Type a message for
+    the commit first.". Opening the dialog while it is open brings it to the front; closing the solution or opening
+    another closes it and starts nothing. It does not open while there is no usable repository.
 - **GITBASE-044** (stage 1) — Commit signing, hooks, line ending rules and every other setting in the user's Git
   configuration work as on the command line. When one of them needs a window of its own, such as a signing key's
   passphrase, that program shows it (decision).
@@ -292,8 +313,27 @@ All of this is a decision of 2026-12-18.
   with the reason. The branch being merged is named after a branch at the incoming commit, otherwise by the commit's
   short id. Reading never starts a program that the repository's configuration names, except the filters that Git needs
   to compare files, and never contacts a server, also not for objects that are missing in a partial clone.
-- **GITBASE-096** (stage 1) — **Name and e-mail address for commits** are set with `git.set-identity` (`name`, `email`).
-  For an agent it needs the permission Commit, because it decides in whose name commits are made.
+- **GITBASE-096** (stage 1) — **Name and e-mail address for commits** are set with `git.set-identity` (`name`, `email`,
+  `scope`): `scope` is `all` for every repository, the default when left out, or `repository` for this repository
+  only, and any other value is refused. For an agent it needs the permission Commit, because it decides in whose name
+  commits are made. The dialog of GITBASE-043 has commands of its own (decision, 2026-12-20):
+
+  | Command | Arguments | What it does |
+  |---|---|---|
+  | `git.open-identity-dialog` | | opens the dialog, or brings it to the front when it is open |
+  | `git.set-identity-name` | `name` | puts the name in the dialog's field |
+  | `git.set-identity-email` | `email` | puts the e-mail address in the dialog's field |
+  | `git.set-identity-scope` | `scope`: `all` or `repository` | chooses where Git keeps the name and address |
+  | `git.confirm-identity` | | "Save and Commit" (GITBASE-043) |
+  | `git.cancel-identity` | | closes the dialog without writing anything |
+
+  Every command of the dialog but `git.open-identity-dialog` is refused while the dialog is closed, and a scope other
+  than `all` or `repository` is refused. All of them are harmless to agents except `git.confirm-identity`, which needs
+  the permission Commit (GITBASE-087): an agent can open and fill the dialog, and only the user can save it while that
+  permission is off.
+- **GITBASE-100** (stage 1) — **State `git.identity`**, read whole: null while the dialog is closed, otherwise `name`
+  and `email` as they are typed, `scope` (`all` or `repository`), and `isSaveEnabled`, which says whether "Save and
+  Commit" can be pressed (decision, 2026-12-20).
 
 ### Agents
 
@@ -330,13 +370,14 @@ All of this is a decision of 2026-12-18.
   cannot be done yet (operator, 2026-12-18; AGENTS.md rule 63, ADR 0006). An agent that runs one gets a result that says
   that it did not run, which permission is missing and that only the user can turn it on; nothing changes and no
   question opens. The permission is checked before anything else, so the result is the same whatever the repository's
-  state. Agents can read everything, stage and unstage, and write the
-  commit message, so that the person only has to press Commit. Under the permission **Commit**: `git.commit-all`,
-  `git.commit-staged`, `git.cancel-operation`, because what it cancels is a commit that a person may have started
-  (decision, 2026-12-19), and in later stages amend, merge, rebase, continuing, skipping or aborting one, revert, cherry-pick,
-  reset, pull and deleting a branch or tag. Under **Discard Unsaved Work**: undoing changes, replacing a conflicted file
-  that was edited, checking out over changed files, and dropping stashes. Under **Push**: push, sync, force push, pushing tags and deleting on a server. A command that does
-  both, such as Commit All and Push, needs both. People are not affected.
+  state. Agents can read everything, stage and unstage, and write the commit message, so that the person only has to
+  press Commit. Under the permission **Commit**: `git.commit-all`, `git.commit-staged`, `git.cancel-operation`,
+  because what it cancels is a commit that a person may have started (decision, 2026-12-19), `git.set-identity` and
+  `git.confirm-identity` (GITBASE-096), and in later stages amend, merge, rebase, continuing, skipping or aborting
+  one, revert, cherry-pick, reset, pull and deleting a branch or tag. Under **Discard Unsaved Work**: undoing changes,
+  replacing a conflicted file that was edited, checking out over changed files, and dropping stashes. Under **Push**:
+  push, sync, force push, pushing tags and deleting on a server. A command that does both, such as Commit All and
+  Push, needs both. People are not affected.
 - **GITBASE-099** (stage 1) — **Temporary files of a save stay out of Git** (decision, 2026-12-20). When a save was cut off,
   its temporary file can lie in the repository, where it could not be in `.rt` (FILECMD-044). It is not listed as a change, and no operation of Rustide
   takes it: Commit All does not commit it, and says that there is nothing to commit when it is the only new file; Stage

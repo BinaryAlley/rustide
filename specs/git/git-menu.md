@@ -59,8 +59,14 @@ of its menus are in [../shell/menu-bar.md](../shell/menu-bar.md). Stages, source
   spec. What is known (public documentation): creating offers a local repository only, or one with a remote at a
   hosting service, and a template for `.gitignore`.
 - **GITMENU-005** (stage 1) — **Automation:** the menu's rows are in `shell.menus` (NOTDONE-006). Its commands are
-  those of the other Git specs, and `git.create-repository`, `git.show-local-repositories` and `git.show-settings`. Row
-  1 is the command of File > Clone Repository....
+  those of the other Git specs, `git.create-repository`, `git.show-local-repositories`, `git.commit-or-stash`,
+  `git.manage-branches` and `git.show-settings`. Row 1 is the command of File > Clone Repository..., row 4 is
+  `git.commit-or-stash`, which shows the Git Changes window with the focus in its message box (GITCHANGES-002), and
+  row 11 is `git.manage-branches` (decision, 2026-12-20). Row 3 is a submenu with no rows until stage 7, drawn in the
+  red until then (GITMENU-002), and its command `git.show-local-repositories` is in the registry. Row 10 is the command
+  of View > Git Repository, `view.git-repository`, shown under the label "View Branch History" rather than the
+  command's own label; it shows the command's shortcut Ctrl+0, Ctrl+R, and the View menu's row of the command has the
+  icon `view-history` (decision, 2026-12-20).
 
 ## Icons
 
