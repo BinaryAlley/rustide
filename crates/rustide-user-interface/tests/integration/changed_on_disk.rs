@@ -9,12 +9,12 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Task, TestAppContext, Window,
-    div,
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Task, TestAppContext,
+    VisualTestContext, Window, div,
 };
-use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_editor::{EditorModel, EditorSettings, PreparedChange, TextToChange};
-use rustide_text::LineEnding;
+use rustide_text::{ByteOffset, LineEnding, TextEdit};
 use rustide_user_interface::{
     CommandDispatcher, DocumentEntry, DocumentView, DocumentWell, SolutionService, StateRegistry, StatusMessage, TextFromDisk, follow_changed_files,
     register_shell_commands,
@@ -22,6 +22,8 @@ use rustide_user_interface::{
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+
+use crate::file_command_shell::FileCommandShell;
 
 /// A document with text that follows changes on disk as the editor view does.
 struct NoteView {
@@ -139,15 +141,6 @@ impl Shell {
         self.context.read(|app| StateRegistry::read(app, "shell.question")).unwrap_or_default()
     }
 
-    /// Gives the open question the answer `answer`.
-    fn answer(&self, answer: &str) -> CommandOutcome {
-        let number = self.question().get("id").map_or_default(Value::to_string);
-        let arguments = CommandArguments::default().with("question", number).with("answer", answer);
-        let outcome = self.context.update(|app| CommandDispatcher::run(CommandId::new("window.answer-question"), &arguments, app));
-        self.settle();
-        outcome
-    }
-
     /// Returns what follows the files at `paths` changing on disk.
     fn follow(&self, paths: &[PathBuf]) {
         self.context.update(|app| follow_changed_files(&self.documents, paths, app));
@@ -157,10 +150,125 @@ impl Shell {
 
 /// Returns the text, whether it is modified, and its step names of `view`.
 fn state_of(shell: &Shell, view: &Entity<NoteView>) -> (String, bool, Vec<&'static str>) {
-    shell.context.read(|app| {
+    state_in(&shell.context, view)
+}
+
+/// Returns the text, whether it is modified, and its step names of `view`.
+fn state_in(context: &TestAppContext, view: &Entity<NoteView>) -> (String, bool, Vec<&'static str>) {
+    context.read(|app| {
         let note = view.read(app);
         (note.model.snapshot().to_text(), note.model.is_modified(), note.model.undo_step_names(0..9))
     })
+}
+
+/// Returns the `diskState` that the state `shell.documents` shows for the document at `path`.
+fn disk_state(context: &TestAppContext, path: &Path) -> Option<String> {
+    let state = context.read(|app| StateRegistry::read(app, "shell.documents"))?;
+    let path_text = path.to_string_lossy();
+    state
+        .get("documents")?
+        .as_array()?
+        .iter()
+        .find(|document| document.get("path").and_then(Value::as_str) == Some(path_text.as_ref()))
+        .and_then(|document| document.get("diskState")?.as_str().map(str::to_owned))
+}
+
+/// A shell with its main window open and active, in which nobody presses anything.
+struct QuietShell {
+    /// The shell with its documents.
+    shell: FileCommandShell,
+    /// Its main window.
+    window: VisualTestContext,
+    /// The folder of the files that change on disk.
+    folder: TempDir,
+}
+
+impl QuietShell {
+    /// Sets up the shell, opens its active main window, and then nobody presses anything for a long time.
+    #[expect(clippy::expect_used, reason = "a test setup that fails must fail the test")]
+    fn new() -> Self {
+        let mut shell = FileCommandShell::new().expect("the shell is created");
+        let mut window = shell.open_window();
+        window.update(|window, _| window.activate_window());
+        window.run_until_parked();
+        let folder = tempfile::tempdir().expect("the temporary folder is created");
+        let this = Self { shell, window, folder };
+        this.shell.context.executor().advance_clock(Duration::from_secs(60));
+        this.window.run_until_parked();
+        this
+    }
+
+    /// Opens `path` in a document with the text `text`.
+    fn open(&mut self, path: &Path, text: &str) -> Entity<NoteView> {
+        open_note(&mut self.shell.context, &self.shell.documents, path, text)
+    }
+
+    /// Gives `view` an unsaved edit at its caret.
+    #[expect(clippy::expect_used, reason = "a test edit that fails must fail the test")]
+    fn edit(&self, view: &Entity<NoteView>, text: &str) {
+        self.shell.context.update(|app| view.update(app, |note, _| note.model.insert_text(text).expect("the edit works")));
+    }
+
+    /// Lets the files at `paths` change on disk and lets the documents follow them, then lets a quiet moment pass.
+    fn follow(&self, paths: &[PathBuf]) {
+        self.follow_without_quiet(paths);
+        self.pass_quiet();
+    }
+
+    /// Lets the files at `paths` change on disk and lets the documents follow them, without letting a quiet moment pass.
+    fn follow_without_quiet(&self, paths: &[PathBuf]) {
+        self.shell.context.update(|app| follow_changed_files(&self.shell.documents, paths, app));
+        for _ in 0..5 {
+            self.shell.context.run_until_parked();
+            self.shell.context.executor().advance_clock(Duration::from_millis(10));
+            self.window.run_until_parked();
+        }
+    }
+
+    /// Lets every task finish that the last action started.
+    fn settle(&self) {
+        for _ in 0..5 {
+            self.shell.context.run_until_parked();
+            self.shell.context.executor().advance_clock(Duration::from_millis(50));
+            self.window.run_until_parked();
+        }
+    }
+
+    /// Lets a quiet moment pass, so that a question that waits opens.
+    fn pass_quiet(&self) {
+        self.shell.context.executor().advance_clock(Duration::from_secs(2));
+        self.shell.context.run_until_parked();
+        self.window.run_until_parked();
+    }
+
+    /// Returns the open question, or an empty value when none is open.
+    fn question(&self) -> Value {
+        self.shell.context.read(|app| StateRegistry::read(app, "shell.question")).unwrap_or_default()
+    }
+
+    /// Gives the open question the answer `answer`, lets the answer be carried out, and lets a quiet moment pass.
+    fn answer(&self, answer: &str) -> CommandOutcome {
+        let number = self.question().get("id").map_or_default(Value::to_string);
+        let arguments = CommandArguments::default().with("question", number).with("answer", answer);
+        let outcome = self.shell.context.update(|app| CommandDispatcher::run(CommandId::new("window.answer-question"), &arguments, app));
+        self.settle();
+        self.pass_quiet();
+        outcome
+    }
+
+    /// Returns the text, whether it is modified, and its step names of `view`.
+    fn state_of(&self, view: &Entity<NoteView>) -> (String, bool, Vec<&'static str>) {
+        state_in(&self.shell.context, view)
+    }
+}
+
+/// Opens `path` in a note document with the text `text`, in `documents`.
+fn open_note(context: &mut TestAppContext, documents: &Entity<DocumentWell>, path: &Path, text: &str) -> Entity<NoteView> {
+    let model = EditorModel::new(text, LineEnding::LineFeed, EditorSettings::default());
+    let view = context.new(|view_context| NoteView { path: path.to_path_buf(), model, focus_handle: view_context.focus_handle() });
+    let entry = context.read(|app| DocumentEntry::new(&view, app));
+    documents.update(context, |well, documents_context| well.open(entry, documents_context));
+    view
 }
 
 /// Covers OUTSIDE-011, OUTSIDE-016 and GITCHANGES-063: a clean document takes the text on disk as one "Load from Disk" step, and Undo brings the
@@ -221,11 +329,11 @@ fn follow_changed_files_when_the_file_is_gone_should_keep_the_text_and_mark_the_
 #[test]
 fn follow_changed_files_when_the_document_has_unsaved_edits_should_ask_and_keep_or_load() {
     // Arrange
-    let mut shell = Shell::new();
+    let mut shell = QuietShell::new();
     let path = shell.folder.path().join("edited.txt");
     fs::write(&path, "one\ntwo\n").expect("the file is written");
     let view = shell.open(&path, "one\ntwo\n");
-    shell.context.update(|app| view.update(app, |note, _| note.model.insert_text("edited ").expect("the edit works")));
+    shell.edit(&view, "edited ");
     fs::write(&path, "one\nthree\n").expect("the file is written");
 
     // Act: Keep My Edits
@@ -237,16 +345,18 @@ fn follow_changed_files_when_the_document_has_unsaved_edits_should_ask_and_keep_
     let keep_is_default =
         answers.iter().filter(|answer| answer.get("isDefault") == Some(&json!(true))).all(|answer| answer.get("label") == Some(&json!("Keep My Edits")));
     let kept = shell.answer("keep");
-    let after_keep = state_of(&shell, &view);
+    let after_keep = shell.state_of(&view);
+    let disk_after_keep = disk_state(&shell.shell.context, &path);
 
     // Act: Load from Disk
     shell.follow(slice::from_ref(&path));
     let loaded = shell.answer("load");
-    let after_load = state_of(&shell, &view);
-    shell.context.update(|app| {
+    let after_load = shell.state_of(&view);
+    let disk_after_load = disk_state(&shell.shell.context, &path);
+    shell.shell.context.update(|app| {
         let _was_undone = view.update(app, |note, _| note.model.undo()).expect("the step is taken");
     });
-    let (after_undo, is_modified_after_undo) = shell.context.read(|app| {
+    let (after_undo, is_modified_after_undo) = shell.shell.context.read(|app| {
         let note = view.read(app);
         (note.model.snapshot().to_text(), note.model.is_modified())
     });
@@ -260,8 +370,10 @@ fn follow_changed_files_when_the_document_has_unsaved_edits_should_ask_and_keep_
     assert_eq!(shown.pointer("/items/0/path"), Some(&json!(path.to_string_lossy().as_ref())));
     assert!(matches!(kept, CommandOutcome::Completed), "{kept:?}");
     assert_eq!(after_keep, ("edited one\ntwo\n".to_owned(), true, vec!["Typing"]), "the edits stay");
+    assert_eq!(disk_after_keep.as_deref(), Some("same"), "the version on disk is the new base");
     assert!(!matches!(loaded, CommandOutcome::Failed { .. }), "{loaded:?}");
     assert_eq!(after_load, ("one\nthree\n".to_owned(), false, vec!["Load from Disk", "Typing"]), "the disk text replaces the edits as a step");
+    assert_eq!(disk_after_load.as_deref(), Some("same"), "the document shows what is on disk");
     assert_eq!(after_undo, "edited one\ntwo\n", "Undo brings the edits back");
     assert!(is_modified_after_undo, "the restored edits are unsaved");
 }
@@ -285,4 +397,214 @@ fn follow_changed_files_when_the_dirty_text_equals_the_disk_should_mark_it_saved
     assert_eq!(text, "same\n");
     assert!(!is_modified, "it counts as saved");
     assert_eq!(shell.question().get("id"), Some(&Value::Null), "no question is asked");
+}
+
+/// Covers QUESTION-043, OUTSIDE-100 and OUTSIDE-103: without a window nothing is asked, the document keeps its edits and its state says that the versions
+/// differ, and the question comes once the main window is active.
+#[test]
+fn follow_changed_files_when_there_is_no_window_should_keep_the_question_until_the_window_is_active() {
+    // Arrange
+    let mut shell = FileCommandShell::new().expect("the shell is created");
+    let folder = tempfile::tempdir().expect("the temporary folder is created");
+    let path = folder.path().join("edited.txt");
+    fs::write(&path, "one\ntwo\n").expect("the file is written");
+    let view = open_note(&mut shell.context, &shell.documents, &path, "one\ntwo\n");
+    shell.context.update(|app| view.update(app, |note, _| note.model.insert_text("edited ").expect("the edit works")));
+    fs::write(&path, "one\nthree\n").expect("the file is written");
+
+    // Act: without a window
+    shell.context.update(|app| follow_changed_files(&shell.documents, slice::from_ref(&path), app));
+    for _ in 0..5 {
+        shell.context.run_until_parked();
+        shell.context.executor().advance_clock(Duration::from_millis(10));
+    }
+    shell.context.executor().advance_clock(Duration::from_secs(2));
+    shell.context.run_until_parked();
+    let question_without_window = shell.context.read(|app| StateRegistry::read(app, "shell.question")).unwrap_or_default();
+    let state_without_window = (state_in(&shell.context, &view), disk_state(&shell.context, &path));
+
+    // Act: a main window opens and becomes active, and a quiet moment passes
+    let mut window = shell.open_window();
+    window.update(|window, _| window.activate_window());
+    window.run_until_parked();
+    shell.context.executor().advance_clock(Duration::from_secs(2));
+    window.run_until_parked();
+    let question_with_window = shell.context.read(|app| StateRegistry::read(app, "shell.question")).unwrap_or_default();
+
+    // Assert
+    assert_eq!(question_without_window.get("id"), Some(&Value::Null), "no question without a window");
+    assert_eq!(state_without_window.0, ("edited one\ntwo\n".to_owned(), true, vec!["Typing"]), "the edits stay untouched");
+    assert_eq!(state_without_window.1.as_deref(), Some("differs"), "the state says that the versions differ");
+    assert_eq!(question_with_window.get("kind"), Some(&json!("documents.changed-on-disk")), "{question_with_window}");
+    assert_eq!(question_with_window.get("itemCount"), Some(&json!(1)));
+}
+
+/// Covers QUESTION-041: when the document is closed while the question waits for a quiet moment, nobody is asked about it.
+#[test]
+fn follow_changed_files_when_the_document_is_closed_while_waiting_should_not_ask() {
+    // Arrange
+    let mut shell = QuietShell::new();
+    let path = shell.folder.path().join("edited.txt");
+    fs::write(&path, "one\ntwo\n").expect("the file is written");
+    let view = shell.open(&path, "one\ntwo\n");
+    shell.edit(&view, "edited ");
+    fs::write(&path, "one\nthree\n").expect("the file is written");
+    shell.follow_without_quiet(slice::from_ref(&path));
+
+    // Act
+    let closed = shell.shell.documents.update(&mut shell.shell.context, |documents, documents_context| documents.close(&path, documents_context));
+    shell.shell.context.run_until_parked();
+    shell.pass_quiet();
+
+    // Assert
+    assert!(closed.is_ok(), "{closed:?}");
+    assert_eq!(shell.question().get("id"), Some(&Value::Null), "nobody is asked about a closed document");
+}
+
+/// Covers OUTSIDE-025 and QUESTION-041: when the document comes to hold the text on disk while the question waits, nobody is asked and it counts as saved.
+#[test]
+fn follow_changed_files_when_the_edits_come_to_match_the_disk_while_waiting_should_mark_it_saved_without_asking() {
+    // Arrange
+    let mut shell = QuietShell::new();
+    let path = shell.folder.path().join("edited.txt");
+    fs::write(&path, "one\ntwo\n").expect("the file is written");
+    let view = shell.open(&path, "one\ntwo\n");
+    shell.edit(&view, "edited ");
+    fs::write(&path, "one\nthree\n").expect("the file is written");
+    shell.follow_without_quiet(slice::from_ref(&path));
+
+    // Act
+    shell.shell.context.update(|app| {
+        view.update(app, |note, _| {
+            let edit = TextEdit::new(ByteOffset::new(0)..note.model.snapshot().length(), "one\nthree\n");
+            note.model.replace_text(vec![edit], None).expect("the text is replaced");
+        });
+    });
+    shell.pass_quiet();
+    shell.settle();
+
+    // Assert
+    assert_eq!(shell.question().get("id"), Some(&Value::Null), "nobody is asked");
+    let (text, is_modified, _steps) = shell.state_of(&view);
+    assert_eq!((text.as_str(), is_modified), ("one\nthree\n", false), "the document counts as saved");
+    assert_eq!(disk_state(&shell.shell.context, &path).as_deref(), Some("same"));
+}
+
+/// Covers OUTSIDE-025 and QUESTION-041: when another program writes what the document holds while the question waits, the document counts as saved and
+/// nobody is asked.
+#[test]
+fn follow_changed_files_when_the_disk_comes_to_match_the_edits_while_waiting_should_mark_it_saved_without_asking() {
+    // Arrange
+    let mut shell = QuietShell::new();
+    let path = shell.folder.path().join("edited.txt");
+    fs::write(&path, "one\ntwo\n").expect("the file is written");
+    let view = shell.open(&path, "one\ntwo\n");
+    shell.edit(&view, "edited ");
+    fs::write(&path, "one\nthree\n").expect("the file is written");
+    shell.follow_without_quiet(slice::from_ref(&path));
+
+    // Act
+    fs::write(&path, "edited one\ntwo\n").expect("the file is written");
+    shell.follow(slice::from_ref(&path));
+
+    // Assert
+    assert_eq!(shell.question().get("id"), Some(&Value::Null), "nobody is asked");
+    let (text, is_modified, _steps) = shell.state_of(&view);
+    assert_eq!((text.as_str(), is_modified), ("edited one\ntwo\n", false), "the document counts as saved");
+    assert_eq!(disk_state(&shell.shell.context, &path).as_deref(), Some("same"));
+}
+
+/// Covers QUESTION-041: a file reported again while its question waits is listed once.
+#[test]
+fn follow_changed_files_when_the_same_file_is_reported_twice_while_waiting_should_list_it_once() {
+    // Arrange
+    let mut shell = QuietShell::new();
+    let path = shell.folder.path().join("edited.txt");
+    fs::write(&path, "one\ntwo\n").expect("the file is written");
+    let view = shell.open(&path, "one\ntwo\n");
+    shell.edit(&view, "edited ");
+    fs::write(&path, "one\nthree\n").expect("the file is written");
+    shell.follow_without_quiet(slice::from_ref(&path));
+    fs::write(&path, "one\nfour\n").expect("the file is written again");
+    shell.follow_without_quiet(slice::from_ref(&path));
+
+    // Act
+    shell.pass_quiet();
+    let shown = shell.question();
+
+    // Assert
+    assert_eq!(shown.get("kind"), Some(&json!("documents.changed-on-disk")), "{shown}");
+    assert_eq!(shown.get("itemCount"), Some(&json!(1)), "the file is listed once: {shown}");
+}
+
+/// Covers OUTSIDE-021: the files of tabs in the background wait in the same question as those of the active tab.
+#[test]
+fn follow_changed_files_when_a_background_tab_changed_should_ask_about_it_too() {
+    // Arrange
+    let mut shell = QuietShell::new();
+    let first = shell.folder.path().join("first.txt");
+    let second = shell.folder.path().join("second.txt");
+    fs::write(&first, "one\n").expect("the file is written");
+    fs::write(&second, "one\n").expect("the file is written");
+    let first_view = shell.open(&first, "one\n");
+    let _second_view = shell.open(&second, "one\n");
+    shell.edit(&first_view, "edited ");
+    fs::write(&first, "two\n").expect("the file is changed on disk");
+    let (_tabs, active) = shell.shell.tabs();
+    assert_eq!(active.as_deref(), Some(second.as_path()), "the second document is the active one");
+
+    // Act
+    shell.follow(slice::from_ref(&first));
+    let shown = shell.question();
+
+    // Assert
+    assert_eq!(shown.get("kind"), Some(&json!("documents.changed-on-disk")), "{shown}");
+    assert_eq!(shown.get("itemCount"), Some(&json!(1)), "{shown}");
+    assert_eq!(shown.pointer("/items/0/path"), Some(&json!(first.to_string_lossy().as_ref())));
+}
+
+/// Covers OUTSIDE-030 and OUTSIDE-100: a document whose file is gone says in the state `shell.documents` that the file is missing, and nobody is asked.
+#[test]
+fn follow_changed_files_when_the_file_is_gone_should_report_it_in_the_documents_state() {
+    // Arrange
+    let mut shell = QuietShell::new();
+    let path = shell.folder.path().join("gone.txt");
+    fs::write(&path, "keep me\n").expect("the file is written");
+    let _view = shell.open(&path, "keep me\n");
+    fs::remove_file(&path).expect("the file is removed");
+
+    // Act
+    shell.follow(slice::from_ref(&path));
+
+    // Assert
+    assert_eq!(disk_state(&shell.shell.context, &path).as_deref(), Some("missing"));
+    assert_eq!(shell.question().get("id"), Some(&Value::Null), "no question is asked");
+}
+
+/// Covers OUTSIDE-023 and OUTSIDE-102: when an agent answers Keep My Edits, the question only closes and the versions go on differing.
+#[test]
+fn follow_changed_files_when_an_agent_keeps_the_edits_should_leave_the_versions_differing() {
+    // Arrange
+    let mut shell = QuietShell::new();
+    let path = shell.folder.path().join("edited.txt");
+    fs::write(&path, "one\ntwo\n").expect("the file is written");
+    let view = shell.open(&path, "one\ntwo\n");
+    shell.edit(&view, "edited ");
+    fs::write(&path, "one\nthree\n").expect("the file is written");
+    shell.follow(slice::from_ref(&path));
+    let number = shell.question().get("id").map_or_default(Value::to_string);
+    let arguments = CommandArguments::default().with("question", number).with("answer", "keep");
+
+    // Act
+    let outcome = shell.shell.context.update(|app| {
+        let answer = |for_app: &mut App| CommandDispatcher::run(CommandId::new("window.answer-question"), &arguments, for_app);
+        CommandDispatcher::run_for(app, CommandOrigin::Agent(None), answer)
+    });
+    shell.settle();
+    shell.pass_quiet();
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(disk_state(&shell.shell.context, &path).as_deref(), Some("differs"), "an agent decides nothing");
+    assert_eq!(shell.state_of(&view), ("edited one\ntwo\n".to_owned(), true, vec!["Typing"]));
 }

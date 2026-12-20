@@ -36,6 +36,7 @@ mod dialog_drop_down_box;
 mod dialog_frame;
 mod dialog_key;
 mod dialog_text_box;
+mod disk_state;
 mod dock_area;
 mod dock_guides;
 mod dock_layout;

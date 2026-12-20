@@ -343,6 +343,7 @@ impl DocumentWell {
                 "path": document.entry.path().to_string_lossy(),
                 "title": document.entry.title(app).as_ref(),
                 "isDirty": document.entry.is_dirty(app),
+                "diskState": document.entry.disk_state().name(),
                 "isPinned": document.is_pinned,
                 "isActive": is_active(&document.entry),
                 "isHidden": self.drawn.hidden.iter().any(|hidden| hidden == document.entry.path()),

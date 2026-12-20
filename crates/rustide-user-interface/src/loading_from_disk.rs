@@ -10,6 +10,14 @@ use rustide_workspace::TextFile;
 
 use crate::{DocumentEntry, FilesInChange, TextFromDisk};
 
+/// A file as it was read from the disk for a document: the change that makes the document's text that of the file, and the text of the file.
+pub(crate) struct DiskText {
+    /// What makes the document's text into that of the disk. It is empty when both are equal.
+    pub(crate) from_disk: TextFromDisk,
+    /// The text that the file holds, with its line breaks as they are on the disk.
+    pub(crate) contents: Arc<str>,
+}
+
 /// What is to be done with a document whose file was read.
 enum LoadingStep {
     /// The text of the disk was put in place, or there is nothing to do.
@@ -58,7 +66,7 @@ fn load(document: DocumentEntry, unsaved: UnsavedEdits, app: &mut App) -> Task<R
                 read_for(&path, text)
             });
             let read = read.await?;
-            if matches!(task_app.update(|update_app| take(&document, read, unsaved, update_app))?, LoadingStep::Done) {
+            if matches!(task_app.update(|update_app| take(&document, read.from_disk, unsaved, update_app))?, LoadingStep::Done) {
                 return Ok(());
             }
         }
@@ -81,12 +89,12 @@ async fn opened(document: &DocumentEntry, app: &mut AsyncApp) {
     }
 }
 
-/// Reads the file at `path` and works out how the document's `text` becomes that of the file. This takes time.
+/// Reads the file at `path` and works out how the document's `text` becomes that of the file, with the text of the file. This takes time.
 ///
 /// # Errors
 ///
 /// Returns why the file cannot be read.
-pub(crate) fn read_for(path: &Path, text: TextToChange) -> Result<TextFromDisk, String> {
+pub(crate) fn read_for(path: &Path, text: TextToChange) -> Result<DiskText, String> {
     let file = TextFile::read(path).map_err(|error| error.to_string())?;
     let before = text.snapshot().clone();
     let after = TextSnapshot::new(&file.text, before.version());
@@ -98,7 +106,8 @@ pub(crate) fn read_for(path: &Path, text: TextToChange) -> Result<TextFromDisk, 
         }
     }
     let change = text.change(edits_between(&before, &after, &comparison)).map_err(|error| error.to_string())?;
-    Ok(TextFromDisk { change, encoding: file.encoding, line_ending: file.line_ending, kept_lines: Arc::from(kept_lines) })
+    let from_disk = TextFromDisk { change, encoding: file.encoding, line_ending: file.line_ending, kept_lines: Arc::from(kept_lines) };
+    Ok(DiskText { from_disk, contents: Arc::from(file.text) })
 }
 
 /// Puts `text` into `document` if it still fits and takes no edits away.

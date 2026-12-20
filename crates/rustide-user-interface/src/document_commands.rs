@@ -196,7 +196,7 @@ fn register_window_commands(app: &mut App, documents: &Entity<DocumentWell>) -> 
     StateRegistry::register(
         app,
         "shell.documents",
-        "The open documents in tab order: each one's path, title, whether it has unsaved changes, is pinned, active or hidden, the name of its tab's color or null when it has none, and its editor's own state; the pinned tabs in pin order; the tab layout, the rows of tabs as drawn and the hidden ones; whether the overflow hint shows; and the tab list, open or not, with its entries.",
+        "The open documents in tab order: each one's path, title, whether it has unsaved changes, how its file on disk stands to it, whether it is pinned, active or hidden, the name of its tab's color or null when it has none, and its editor's own state; the pinned tabs in pin order; the tab layout, the rows of tabs as drawn and the hidden ones; whether the overflow hint shows; and the tab list, open or not, with its entries.",
         Rc::new(move |reader_app| state_documents.read(reader_app).to_json(reader_app)),
     )
     .map_err(|_| CommandError::DuplicateId { id: CommandId::new("shell.documents") })

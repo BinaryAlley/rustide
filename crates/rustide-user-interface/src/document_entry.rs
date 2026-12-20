@@ -1,6 +1,7 @@
 //! The [`DocumentEntry`] type.
 
 use std::{
+    cell::Cell,
     fmt,
     ops::Range,
     path::{Path, PathBuf},
@@ -15,7 +16,7 @@ use serde_json::Value;
 
 use crate::{
     DocumentEdits, DocumentView, DocumentVisibility, FileAccess, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection, WorkInProgress,
-    document_changer::DocumentChanger,
+    disk_state::DiskState, document_changer::DocumentChanger,
 };
 
 /// Reads something from a document's view.
@@ -115,6 +116,8 @@ pub struct DocumentEntry {
     mark_missing: DocumentMissingMarker,
     /// Watches the view for changes.
     observe: DocumentObserver,
+    /// How the file on disk stands to the document, shared by all its clones.
+    disk_state: Rc<Cell<DiskState>>,
 }
 
 impl fmt::Debug for DocumentEntry {
@@ -182,6 +185,7 @@ impl DocumentEntry {
                 missing_view.update(missing_app, DocumentView::mark_file_missing);
             }),
             observe: Rc::new(move |observer_app, callback| observer_app.observe(&observed_view, move |_, changed_app| callback(changed_app))),
+            disk_state: Rc::new(Cell::new(DiskState::Same)),
         }
     }
 
@@ -246,10 +250,12 @@ impl DocumentEntry {
         let saving = (self.save)(app);
         let path = self.path().to_path_buf();
         let saved_count = DocumentEdits::edit_count(app, &path);
+        let disk_state = Rc::clone(&self.disk_state);
         app.spawn(async move |task_app| {
             let outcome = saving.await;
             drop(under_way);
             if outcome.is_ok() {
+                disk_state.set(DiskState::Same);
                 task_app.update(|update_app| DocumentEdits::report_saved(update_app, &path, saved_count));
             }
             outcome
@@ -399,6 +405,16 @@ impl DocumentEntry {
     /// Marks the document as changed because its file is gone from the disk: its text stays, and saving it writes the file again (OUTSIDE-030).
     pub(crate) fn mark_file_missing(&self, app: &mut App) {
         (self.mark_missing)(app);
+    }
+
+    /// Returns how the document's file on disk stands to the document (OUTSIDE-100).
+    pub(crate) fn disk_state(&self) -> DiskState {
+        self.disk_state.get()
+    }
+
+    /// Records how the document's file on disk stands to the document (OUTSIDE-100).
+    pub(crate) fn set_disk_state(&self, state: DiskState) {
+        self.disk_state.set(state);
     }
 
     /// Takes `change` back, which was made in the file before the document was opened, and has it as the step called `name` that Redo makes next.
