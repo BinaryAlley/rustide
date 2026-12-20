@@ -67,7 +67,7 @@ const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 25] = [
     ("view.open", "Open", None, None),
     ("view.open-with", "Open With...", None, None),
     ("view.git-changes", "Git Changes", Some("Ctrl+0, Ctrl+G"), None),
-    ("view.git-repository", "Git Repository", Some("Ctrl+0, Ctrl+R"), None),
+    ("view.git-repository", "Git Repository", Some("Ctrl+0, Ctrl+R"), Some("view-history")),
     ("view.server-explorer", "Server Explorer", Some("Ctrl+W, L"), None),
     ("view.database-object-explorer", "Database Object Explorer", Some("Ctrl+\\, Ctrl+S"), None),
     ("view.test-explorer", "Test Explorer", Some("Ctrl+E, T"), None),

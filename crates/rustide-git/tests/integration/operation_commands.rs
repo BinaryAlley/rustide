@@ -423,6 +423,55 @@ fn cancel_operation_when_nothing_can_be_cancelled_should_be_refused() {
     assert_eq!(result(&shell, number), Some(json!("succeeded")));
 }
 
+/// Covers GITBASE-031: when the standing text changes while an operation names itself in the status bar, the operation's end takes its name away and
+/// leaves the new standing text.
+#[test]
+fn stage_when_standing_text_changes_while_it_is_named_should_put_the_status_bar_back() {
+    // Arrange
+    let snapshot = simple_snapshot();
+    let mut shell = GitShell::with_snapshot(&snapshot).expect("the repository is read");
+    let text = |shown: &GitShell| shown.context.read(StatusMessage::text).to_string();
+    let standing = |shown: &GitShell| shown.context.read(StatusMessage::standing_text).as_deref().map(str::to_owned);
+    let before = text(&shell);
+    shell.run("git.stage-all", &[]);
+    shell.pass(Duration::from_millis(600));
+    let named = text(&shell);
+    shell.context.update(|app| StatusMessage::set_standing_text(app, Some("2 of 5".into())));
+
+    // Act
+    shell.end_next_operation(DONE, &snapshot).expect("the operation runs");
+
+    // Assert
+    assert!(named != before && named.to_lowercase().contains("stag"), "the operation named itself: {named:?}");
+    assert_eq!(text(&shell), before, "the operation's name is gone");
+    assert_eq!(standing(&shell), Some("2 of 5".to_owned()), "what stands in front stays");
+}
+
+/// Covers GITBASE-015 and GITBASE-032: after another solution is opened, git.cancel-operation is disabled and does not stop the hidden repository's
+/// operation.
+#[test]
+fn cancel_operation_when_another_solution_is_opened_should_not_cancel_the_hidden_operation() {
+    // Arrange
+    let snapshot = simple_snapshot();
+    let other = RepositorySnapshot { top_folder: work_path("../Another"), ..simple_snapshot() };
+    let mut shell = GitShell::with_snapshot(&snapshot).expect("the repository is read");
+    shell.run("git.set-commit-message", &[("text", "message")]);
+    shell.run("git.commit-all", &[]);
+    let operation = shell.next_operation().expect("the commit runs");
+
+    // Act
+    shell.open_solution(&other.top_folder);
+    shell.answer_reads(&other);
+    let is_enabled = shell.is_enabled("git.cancel-operation");
+    let outcome = shell.run("git.cancel-operation", &[]);
+
+    // Assert
+    assert!(!is_enabled, "the new solution offers no Cancel");
+    assert!(!refusal(&outcome).is_empty(), "cancelling is refused: {outcome:?}");
+    assert!(!operation.is_cancelled(), "the commit of the hidden repository goes on");
+    assert_eq!(field(&shell.repository(), "/runningOperation"), Some(Value::Null));
+}
+
 /// Covers GITBASE-031: the status bar names an operation only when it takes longer than half a second.
 #[test]
 fn stage_when_it_takes_long_should_be_named_in_the_status_bar() {
@@ -641,6 +690,32 @@ fn stage_when_its_solution_is_gone_should_not_run_the_operations_that_were_waiti
         assert_eq!(result(&shell, queued_number), Some(json!("failed")), "the waiting operation did not pretend to work: {case}");
         assert!(shell.operation(queued_number.unwrap_or_default()).and_then(|operation| field(&operation, "/problem")).is_some(), "case: {case}");
     }
+}
+
+/// Covers GITBASE-030 and GITBASE-015: another solution in the same repository does not lose the staging operations that wait.
+#[test]
+fn stage_when_another_solution_in_the_same_repository_is_opened_should_keep_the_waiting_operations() {
+    // Arrange
+    let snapshot = sample_snapshot();
+    let nested = work_path("nested");
+    let mut shell = GitShell::with_snapshot(&snapshot).expect("the repository is read");
+    let first_number = number(&shell.run("git.stage-all", &[]));
+    let queued_number = number(&shell.run("git.stage", &[("path", &path("srcs.txt"))]));
+    let first = shell.next_operation().expect("the first operation runs");
+    assert!(shell.next_operation().is_none(), "the second one waits");
+
+    // Act
+    shell.open_solution(&nested);
+    shell.answer_reads(&snapshot);
+    let _ended = first.end(DONE);
+    let queued = shell.next_operation();
+
+    // Assert
+    assert!(first_number.is_some() && queued_number.is_some());
+    assert_eq!(queued.as_ref().map(described), Some(("stage", vec!["srcs.txt".to_owned()])), "the waiting operation runs");
+    assert!(queued.is_some_and(|operation| operation.end(DONE)));
+    shell.answer_reads(&snapshot);
+    assert_eq!(result(&shell, queued_number), Some(json!("succeeded")), "it was not dropped");
 }
 
 /// Covers GITBASE-096.

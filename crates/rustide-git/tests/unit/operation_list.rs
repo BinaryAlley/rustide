@@ -1,7 +1,7 @@
 //! Unit tests for [`OperationList`].
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -60,6 +60,24 @@ fn start_next_when_one_runs_should_start_no_other_until_it_has_ended() {
     assert!(!list.is_idle());
     list.end(Some(DONE));
     assert!(list.is_idle() && list.start_next().is_none());
+}
+
+/// Covers GITBASE-015, GITBASE-030 and GITBASE-033: an operation that waits for another repository is dropped, and those of the repository shown stay.
+#[test]
+fn drop_waiting_except_when_operations_wait_for_another_repository_should_drop_only_those() {
+    // Arrange
+    let mut list = OperationList::default();
+    let _kept = list.add(staging());
+    let mut elsewhere = staging();
+    elsewhere.top_folder = PathBuf::from("/work/Other");
+    let other = list.add(elsewhere);
+    let _also_kept = list.add(staging());
+
+    // Act
+    let dropped = list.drop_waiting_except(Some(Path::new("/work/Shop")));
+
+    // Assert
+    assert_eq!(dropped, vec![other]);
 }
 
 /// Covers GITBASE-083: an operation counts as running until the repository was read after it.

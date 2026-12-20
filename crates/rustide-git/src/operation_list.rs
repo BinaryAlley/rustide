@@ -141,9 +141,18 @@ impl OperationList {
         self.shown_repository = ShownRepository::Only(top_folder.map(Path::to_path_buf));
     }
 
-    /// Removes the operations that wait for their turn and returns their numbers (GITBASE-015, GITBASE-033).
-    pub(crate) fn drop_waiting(&mut self) -> Vec<u64> {
-        self.waiting.drain(..).map(|(number, _)| number).collect()
+    /// Removes the operations that wait for their turn and are not for the repository `top_folder`, or are all of them when it is `None`, and
+    /// returns their numbers (GITBASE-015, GITBASE-030, GITBASE-033).
+    pub(crate) fn drop_waiting_except(&mut self, top_folder: Option<&Path>) -> Vec<u64> {
+        let mut dropped = Vec::new();
+        self.waiting.retain(|(number, requested)| {
+            let is_kept = top_folder.is_some_and(|top_folder| requested.top_folder == top_folder);
+            if !is_kept {
+                dropped.push(*number);
+            }
+            is_kept
+        });
+        dropped
     }
 
     /// Makes the next operation that waits the one that runs, and returns its number and what to do, or `None` when one runs already or none waits.

@@ -993,6 +993,39 @@ fn message_bar_when_another_solution_is_opened_should_show_the_rebase_notice_of_
     assert!(changes.bar_text().to_lowercase().contains("terminal"), "then its own rebase is named: {:?}", changes.bar_text());
 }
 
+/// Covers GITCONFLICT-003: a notice closed during one rebase says it again for the next rebase, even when no read saw the first one end.
+#[test]
+fn message_bar_when_another_rebase_begins_without_a_read_in_between_should_name_it_again() {
+    // Arrange
+    let first = OngoingOperation {
+        kind: OngoingOperationKind::Rebase,
+        step: Some(OperationStep { number: 1, count: 2 }),
+        current: "topic".to_owned(),
+        incoming: "main".to_owned(),
+    };
+    let second = OngoingOperation { current: "other".to_owned(), ..first.clone() };
+    let first_snapshot = snapshot_of(RepositorySnapshotOverrides {
+        ongoing_operation: Override::Fixed(Some(first)),
+        files: Override::Fixed(vec![modified("a.txt")]),
+        ..RepositorySnapshotOverrides::default()
+    });
+    let second_snapshot = RepositorySnapshot { ongoing_operation: Some(second), ..first_snapshot.clone() };
+    let mut changes = ChangesWindow::with_snapshot(&first_snapshot).expect("the window opens");
+    let shown = changes.bar_text();
+    changes.run("git.close-message", &[]);
+    let closed = changes.bar_text();
+
+    // Act
+    changes.git.shell.refresh();
+    changes.git.shell.answer_next(RepositoryReading::Ready(Box::new(second_snapshot))).expect("the repository is read");
+    let after = changes.bar_text();
+
+    // Assert
+    assert!(shown.to_lowercase().contains("terminal"), "the first rebase is named: {shown:?}");
+    assert_eq!(closed, "", "the notice was closed");
+    assert!(after.to_lowercase().contains("terminal"), "the next rebase is named again: {after:?}");
+}
+
 /// Covers GITCONFLICT-003 and GITBASE-034: a failure while a rebase is in progress stays until it is closed, and then the bar says again that the rebase
 /// has to be finished in a terminal.
 #[test]

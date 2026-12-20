@@ -45,8 +45,9 @@ impl BarMessage {
                         format!("{failure}, because Git does not know the name and e-mail address for your commits. {cause}")
                     }
                     FailureReason::Locked => {
+                        let named_cause = if cause.is_empty() { String::new() } else { format!(" {cause}") };
                         format!(
-                            "{failure}, because another program is using the repository. {cause} The lock file it names may be removed when no Git is running."
+                            "{failure}, because another program is using the repository.{named_cause} The lock file it names may be removed when no Git is running."
                         )
                     }
                 };

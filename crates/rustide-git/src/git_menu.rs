@@ -120,14 +120,13 @@ pub(crate) fn register_git_menu(app: &mut App, service: &Entity<GitService>) -> 
     Ok(())
 }
 
-/// Registers the commands of the rows that do nothing yet, and the command of row 10.
+/// Registers the commands of the rows that do nothing yet. Row 10 names the placeholder of View > Git Repository that the shell registers with its
+/// label, shortcut and icon (GITMENU-005, GITHISTORY-001).
 fn register_menu_commands(app: &mut App) -> Result<(), CommandError> {
     for command in NOT_IMPLEMENTED_COMMANDS {
         CommandDispatcher::register_placeholder(app, command)?;
     }
-    // Row 10 names the command of View > Git Repository (GITHISTORY-001), whose shortcut shows here as the menu shows the command's shortcut (MENUBAR-029).
-    let view_repository = Command::new(VIEW_GIT_REPOSITORY, "Git Repository").with_shortcut("Ctrl+0, Ctrl+R").with_icon("view-history").not_implemented();
-    CommandDispatcher::register(app, view_repository, None)
+    Ok(())
 }
 
 /// Makes row 2 visible while the solution is in no repository, and the rows that need a repository enabled while there is a usable one (GITMENU-002).

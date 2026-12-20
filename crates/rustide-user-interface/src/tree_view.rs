@@ -650,7 +650,8 @@ impl RowRenderer<'_> {
                     .child(
                         div()
                             .debug_selector(move || format!("{suffix_selector}-row-{index}-text-suffix"))
-                            .flex_none()
+                            .min_w_0()
+                            .truncate()
                             .child(StyledText::new(SharedString::from(suffix.to_owned())).with_highlights(suffix_highlights)),
                     )
             }

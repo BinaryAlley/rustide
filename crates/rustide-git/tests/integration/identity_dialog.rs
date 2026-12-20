@@ -834,6 +834,27 @@ fn confirm_identity_when_opened_by_command_and_the_message_is_empty_should_ask_f
     assert!(shell.next_operation().is_none());
 }
 
+/// Covers GITBASE-043: with an empty message nothing is written, also when the Commit button itself has nothing to commit.
+#[test]
+fn confirm_identity_when_opened_by_command_and_nothing_can_be_committed_with_an_empty_message_should_ask_for_one() {
+    // Arrange
+    let snapshot = snapshot_of(Vec::new());
+    let mut shell = GitShell::with_snapshot(&snapshot).expect("the repository is read");
+    shell.run(OPEN, &[]);
+    shell.run(SET_NAME, &[("name", "Ada Example")]);
+    shell.run(SET_EMAIL, &[("email", "ada@example.invalid")]);
+
+    // Act
+    let outcome = shell.run(CONFIRM, &[]);
+
+    // Assert
+    assert_eq!(refusal(&outcome), "Type a message for the commit first.");
+    assert_eq!(bar_text(&shell), "Type a message for the commit first.");
+    assert!(identity(&shell).is_object(), "the dialog stays open");
+    assert_eq!(field(&shell.repository(), "/operations"), Some(json!([])));
+    assert!(shell.next_operation().is_none());
+}
+
 /// Covers GITBASE-043 and QUESTION-025: Left and Right move the focus from button to button and wrap around, and Enter then presses the focused one.
 #[test]
 fn dialog_window_arrow_keys_when_pressed_should_move_between_the_buttons_and_wrap() {

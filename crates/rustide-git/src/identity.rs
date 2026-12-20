@@ -176,13 +176,13 @@ impl GitService {
         let retry = form.retry().cloned();
         let command = retry.as_ref().map_or_else(|| self.commit_button_command(), |retry| retry.command);
         let message = retry.as_ref().map_or_else(|| committed_text(self.commit_message()), |retry| retry.message.clone());
-        self.check_command(OperationCommand::SetIdentity, context)?;
-        self.check_command(command, context)?;
         if message.is_empty() {
             let problem = "Type a message for the commit first.";
             self.show_information(problem, context);
             return Err(problem.to_owned());
         }
+        self.check_command(OperationCommand::SetIdentity, context)?;
+        self.check_command(command, context)?;
         let top_folder = self.state().usable_snapshot()?.top_folder.clone();
         let origin = CommandDispatcher::origin(context);
         let arguments = CommandArguments::default().with("name", name).with("email", email).with("scope", scope.name());
