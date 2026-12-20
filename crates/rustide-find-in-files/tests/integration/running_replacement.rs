@@ -4,13 +4,16 @@
 //! Each test goes through the moments of a replacement ([`moments`]) and lets something happen at each, because a file is lost only when it happens between
 //! two certain pieces of work.
 
-use std::fs;
+use std::{
+    fs,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 use rustide_commands::CommandOutcome;
 
 use crate::{
     find_shell::{FindShell, STOP, file_name, items, many_files, value_at},
-    replace_shell::{AFTER, BEFORE, REDO_GLOBAL, REPLACE_ALL, UNDO_GLOBAL, has_run, moments, names_in, on_disk, three_files},
+    replace_shell::{AFTER, BEFORE, REDO_GLOBAL, REPLACE_ALL, UNDO_GLOBAL, at_every_moment, has_run, moments, names_in, on_disk, three_files},
 };
 
 /// What another program writes while a replacement runs.
@@ -56,8 +59,8 @@ fn stop_when_a_replacement_runs_should_leave_whole_files_and_one_action_to_undo(
     ];
 
     for (ending, end) in endings {
-        let mut partial_count = 0;
-        for moment in moments() {
+        let partial_count = AtomicUsize::new(0);
+        at_every_moment(|moment| {
             // Arrange
             let files = many_files(12);
             let shell = FindShell::new(&files).expect("the shell can be set up");
@@ -86,16 +89,14 @@ fn stop_when_a_replacement_runs_should_leave_whole_files_and_one_action_to_undo(
                 assert_eq!(value_at(&results, "/search/status"), if was_running { "stopped" } else { "finished" }, "moment {moment}");
             }
             assert_eq!(shell.global_enabled(), (!replaced.is_empty(), false), "{ending}, moment {moment}");
-            partial_count += usize::from(!replaced.is_empty() && replaced.len() < 12);
+            partial_count.fetch_add(usize::from(!replaced.is_empty() && replaced.len() < 12), Ordering::Relaxed);
             if !replaced.is_empty() {
                 assert!(has_run(&shell.run(UNDO_GLOBAL, &[])), "{ending}, moment {moment}");
                 assert!(names.iter().all(|name| on_disk(&folder.join(name)) == OLD), "{ending}, moment {moment}: Undo left something");
             }
-            if !is_running {
-                break;
-            }
-        }
-        assert!(partial_count > 0, "{ending}: there was no moment at which some files were replaced and others not");
+            is_running
+        });
+        assert!(partial_count.into_inner() > 0, "{ending}: there was no moment at which some files were replaced and others not");
     }
 }
 
@@ -140,7 +141,7 @@ fn replace_all_when_another_program_writes_a_file_should_never_lose_its_text() {
 /// where it was before.
 #[test]
 fn replace_all_when_a_document_is_edited_meanwhile_should_keep_what_was_typed() {
-    for moment in moments() {
+    at_every_moment(|moment| {
         // Arrange
         let (files, [typed, closed, _]) = three_files();
         let shell = FindShell::new(&files).expect("the shell can be set up");
@@ -157,10 +158,8 @@ fn replace_all_when_a_document_is_edited_meanwhile_should_keep_what_was_typed() 
         let text = shell.text_in_editor(&typed).unwrap_or_default();
         assert!([AFTER, BEFORE].iter().any(|end| text == format!("new words, {end}")), "moment {moment}: {text:?}");
         assert_eq!((on_disk(&typed), on_disk(&closed)), (BEFORE.to_owned(), AFTER.to_owned()), "moment {moment}");
-        if !is_running {
-            break;
-        }
-    }
+        is_running
+    });
 }
 
 /// Covers FINDFILES-052 and FINDFILES-057: a file that the user opens meanwhile shows the new text. Where that is not possible any more, it is left
@@ -194,7 +193,7 @@ fn replace_all_when_a_file_is_opened_meanwhile_should_never_hold_two_versions() 
 /// Covers FINDFILES-057 and UNDOREDO-052: two replacements, one right after the other, end with what both give, and Undo takes them back one by one.
 #[test]
 fn replace_all_when_run_twice_at_once_should_never_mix_the_two() {
-    for moment in moments() {
+    at_every_moment(|moment| {
         // Arrange
         let (files, paths) = three_files();
         let shell = FindShell::new(&files).expect("the shell can be set up");
@@ -217,8 +216,6 @@ fn replace_all_when_run_twice_at_once_should_never_mix_the_two() {
         assert_eq!(first, expected, "moment {moment}: only the second is taken back");
         assert!(has_run(&shell.run(REDO_GLOBAL, &[])), "moment {moment}");
         assert_eq!(texts(), both, "moment {moment}: after Redo");
-        if !is_running {
-            break;
-        }
-    }
+        is_running
+    });
 }

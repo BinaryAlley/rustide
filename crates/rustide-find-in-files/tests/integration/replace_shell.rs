@@ -7,6 +7,7 @@ use std::{
     fs::{self, File, Permissions},
     iter,
     path::{Path, PathBuf},
+    thread,
     time::{Duration, SystemTime},
 };
 
@@ -59,6 +60,9 @@ const PLAIN: [(&str, &str); 5] =
 
 /// More pieces of work than any replacement of the tests takes.
 const MANY_MOMENTS: usize = 100_000;
+
+/// How many moments [`at_every_moment`] goes through at the same time. Most of the time of each is spent waiting for the disk.
+const MOMENTS_AT_ONCE: usize = 8;
 
 impl FindShell {
     /// Runs the command `id`, [`REPLACE_ALL`] or [`REPLACE_NEXT`], for `text` and `new_text` in the whole solution, ignoring case, or as `options` say
@@ -218,6 +222,17 @@ pub(crate) const fn has_run(outcome: &CommandOutcome) -> bool {
 /// ones further apart. A test goes through them until one comes after the end.
 pub(crate) fn moments() -> impl Iterator<Item = usize> {
     iter::successors(Some(0), |moment: &usize| Some(moment + 1 + moment / 16)).take_while(|moment| *moment < MANY_MOMENTS)
+}
+
+/// Does `work` at each of the [`moments`], several at the same time, each with files and a shell of its own. `work` returns whether the replacement still ran
+/// at its moment. All moments before the end are gone through, and a few after it.
+pub(crate) fn at_every_moment(work: impl Fn(usize) -> bool + Sync) {
+    thread::scope(|scope| {
+        for first in 0..MOMENTS_AT_ONCE {
+            let work = &work;
+            scope.spawn(move || moments().skip(first).step_by(MOMENTS_AT_ONCE).take_while(|moment| work(*moment)).for_each(drop));
+        }
+    });
 }
 
 /// Returns the text of the file at `path`, or an empty text when it cannot be read.
