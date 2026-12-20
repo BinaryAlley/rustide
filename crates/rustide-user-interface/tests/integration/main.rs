@@ -83,6 +83,7 @@ mod shell_states;
 mod solution_explorer_provider;
 mod solution_service;
 mod solution_service_added_items;
+mod stage2_sweep;
 mod starting_commands;
 mod status_bar_groups;
 mod status_bar_item;
