@@ -254,8 +254,8 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
     their text can be selected and copied, not changed. F8 and Shift+F8, and buttons for them, go to the next and the
     previous difference; it opens at the first one. When only the encoding, the byte order mark or the kind of line ends
     differs, the headings say so.
-  - What is no text, or larger than the editor's limit for large files, is shown by its size, date and the reason. The
-    comparison is computed in the background, and the buttons work before it is there.
+  - What is no text, or larger than the editor's limit for large files once it has one, is shown by its size, date and the
+    reason. The comparison is computed in the background, and the buttons work before it is there.
   - When one of the two has changed while the dialog was open, nothing is done and it is shown anew with what is true now
     (QUESTION-022). When both are equal by then, the save counts as finished without a question. When the file is open with
     unsaved edits, the chosen version goes to the disk, and the document asks as after any change from outside.

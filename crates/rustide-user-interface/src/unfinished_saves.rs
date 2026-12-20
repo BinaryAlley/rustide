@@ -3,11 +3,11 @@
 use std::rc::Rc;
 
 use gpui::{App, Global};
-use rustide_platform::{SaveRecovery, is_same_path};
+use rustide_platform::{SaveRecovery, TwoVersions, is_same_path};
 use rustide_workspace::{OutputEntry, OutputText, RecoveredSave};
 use serde_json::{Value, json};
 
-use crate::{OutputService, RegistrationError, StateRegistry};
+use crate::{OutputService, RegistrationError, StateRegistry, version_choices::VersionChoices};
 
 /// The name of the output that tells what became of the saves.
 const OUTPUT_NAME: &str = "Files";
@@ -41,7 +41,11 @@ impl Global for UnfinishedSaves {}
 impl UnfinishedSaves {
     /// Takes note of what became of `save`, a file of the user. One that was reported before counts as it is now, and is only told again when that is something
     /// else.
+    /// When the user has to choose one of two versions, they are asked at a quiet moment (FILECMD-043).
     pub fn report(app: &mut App, save: RecoveredSave) {
+        if matches!(save.recovery, SaveRecovery::Changed(_)) {
+            VersionChoices::add(app, &save);
+        }
         app.default_global::<Self>().add(ReportedSave { save, is_of_settings: false });
     }
 
@@ -50,8 +54,23 @@ impl UnfinishedSaves {
         app.default_global::<Self>().add(ReportedSave { save, is_of_settings: true });
     }
 
+    /// Forgets the save whose two versions were `versions`, because the user has chosen one, and says what came of that as `line`.
+    pub(crate) fn decide(app: &mut App, versions: &TwoVersions, line: &str) {
+        let is_decided = |known: &ReportedSave| matches!(&known.save.recovery, SaveRecovery::Changed(open) if open.is_same_save(versions));
+        app.default_global::<Self>().saves.retain(|known| !is_decided(known));
+        Self::tell(app, line);
+    }
+
+    /// Writes `line` to the output.
+    pub(crate) fn tell(app: &mut App, line: &str) {
+        if let Some(output) = &app.default_global::<Self>().output {
+            output.append([output_line(line)]);
+        }
+    }
+
     /// Forgets the saves of the user's files, as closing the solution does, whose outputs were just emptied.
     pub(crate) fn clear(app: &mut App) {
+        VersionChoices::clear(app);
         if !app.has_global::<Self>() {
             return;
         }
@@ -94,7 +113,8 @@ impl UnfinishedSaves {
     }
 }
 
-/// Registers the output "Files" and the state `files.unfinished-saves`, which tell what became of saves that were cut off.
+/// Registers the output "Files" and the state `files.unfinished-saves`, which tell what became of saves that were cut off, and the question which of two
+/// versions of a file is kept.
 ///
 /// # Errors
 ///
@@ -111,7 +131,7 @@ pub fn register_unfinished_saves(app: &mut App) -> Result<(), RegistrationError>
     let this = app.default_global::<UnfinishedSaves>();
     this.output = Some(output);
     this.write_all();
-    Ok(())
+    VersionChoices::register(app)
 }
 
 /// Returns what the state calls `recovery`.
@@ -145,6 +165,11 @@ fn entry_of(save: &RecoveredSave) -> OutputEntry {
             format!("{file}: the last save was interrupted and cannot be finished: {reason}. The text that was being saved is in {temporary}.")
         }
     };
+    output_line(&text)
+}
+
+/// Returns `text` as a line of the output.
+fn output_line(text: &str) -> OutputEntry {
     OutputEntry { text: format!("{text}\n"), project_number: None, message: None }
 }
 

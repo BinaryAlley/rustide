@@ -3,19 +3,30 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, Div, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, SharedString, Size, Styled as _,
-    Subscription, TextRun, Window, div, font, px, size,
+    App, Context, Div, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, ParentElement as _, Pixels, Render, SharedString, Size,
+    Styled as _, Subscription, TextRun, Window, div, font, px, size,
 };
 use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_theme::Theme;
 
 use crate::{
     ANSWER_QUESTION, ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogGiveUp, DialogKey, ModalDialog, QuestionAnswer, QuestionId,
-    asked_question::AskedQuestion, dialog_frame, list_scroll_bar::ListScrollBar, move_focus, question_list::QuestionList, to_color,
+    QuestionService,
+    asked_question::AskedQuestion,
+    comparison_commands::{NEXT_DIFFERENCE, PREVIOUS_DIFFERENCE},
+    comparison_view::{ComparisonView, run_step},
+    dialog_frame,
+    list_scroll_bar::ListScrollBar,
+    move_focus,
+    question_list::QuestionList,
+    to_color,
 };
 
 /// What the dialog says when an agent caused the question (QUESTION-065).
 const AGENT_LINE: &str = "An AI agent started this.";
+
+/// How much of the main window, in either direction, a dialog with two versions of a file takes (QUESTION-010).
+const COMPARISON_SHARE: f32 = 0.8;
 
 /// The content of the question dialog's window. It shows one question and answers it with the command that agents use too, so the window and automation never
 /// disagree; the main window closes it when the question is no longer open.
@@ -27,14 +38,27 @@ pub(crate) struct QuestionDialog {
     button_focus: Vec<FocusHandle>,
     /// The list box.
     list: QuestionList,
-    /// Draws the dialog again when the theme changes.
-    _subscription: Subscription,
+    /// The two versions of a file, in place of the list box, when the question is about them.
+    comparison: Option<ComparisonView>,
+    /// Draw the dialog again when the theme changes, and when the question shows something else.
+    _subscriptions: [Subscription; 2],
 }
 
 impl QuestionDialog {
     /// Opens the dialog of `question`. When it cannot be opened, the question gets the way out, since nobody could see it.
     pub(crate) fn open(question: Rc<AskedQuestion>, app: &mut App) -> Option<ModalDialog> {
         let measured = Rc::clone(&question);
+        if QuestionService::comparison(app).is_some() {
+            let theme = ActiveTheme::of(app);
+            return ModalDialog::open_resizable(
+                app,
+                question.title.clone(),
+                way_out_of(&question),
+                smallest_comparison_size(&theme),
+                |window, _| window.viewport_size().map(|length| length * COMPARISON_SHARE),
+                move |window, context| Self::new(question, window, context),
+            );
+        }
         ModalDialog::open(
             app,
             question.title.clone(),
@@ -52,7 +76,10 @@ impl QuestionDialog {
             window.focus(focus_handle, context);
         }
         let list = QuestionList::new(Rc::clone(&question), context.focus_handle());
-        Self { question, button_focus, list, _subscription: context.observe_global::<ActiveTheme>(|_, context| context.notify()) }
+        let comparison = QuestionService::comparison(context).is_some().then(|| ComparisonView::new(context));
+        let subscriptions =
+            [context.observe_global::<ActiveTheme>(|_, context| context.notify()), context.observe_global::<QuestionService>(|_, context| context.notify())];
+        Self { question, button_focus, list, comparison, _subscriptions: subscriptions }
     }
 
     /// Returns the scroll bar of the list.
@@ -60,8 +87,52 @@ impl QuestionDialog {
         self.list.scroll_bar()
     }
 
+    /// Returns the two versions, when the question is about them.
+    pub(crate) const fn comparison_view(&mut self) -> Option<&mut ComparisonView> {
+        self.comparison.as_mut()
+    }
+
+    /// Returns the scroll bar of the two versions. The one of the list is never drawn beside them.
+    pub(crate) const fn comparison_scroll_bar(&mut self) -> &mut ListScrollBar {
+        match &mut self.comparison {
+            Some(comparison) => comparison.scroll_bar(),
+            None => self.list.scroll_bar(),
+        }
+    }
+
+    /// Returns the scroll bar for long lines of the two versions.
+    pub(crate) const fn comparison_side_scroll_bar(&mut self) -> &mut ListScrollBar {
+        match &mut self.comparison {
+            Some(comparison) => comparison.side_scroll_bar(),
+            None => self.list.scroll_bar(),
+        }
+    }
+
+    /// Does what the key of `event` says to the two versions, if there are any: F8 and Shift+F8 go through their differences, and Ctrl+C copies what is marked.
+    /// Returns `false` when it says nothing.
+    fn press_comparison_key(&self, event: &KeyDownEvent, window: &Window, context: &mut Context<'_, Self>) -> bool {
+        let Some(comparison) = &self.comparison else { return false };
+        let modifiers = event.keystroke.modifiers;
+        let pressed = matches!(DialogKey::of(event), Some(DialogKey::Confirm | DialogKey::Press)).then(|| comparison.focused_command(window)).flatten();
+        let has_shift_at_most = !Modifiers { shift: false, ..modifiers }.modified();
+        match event.keystroke.key.as_str() {
+            "f8" if has_shift_at_most => run_step(if modifiers.shift { PREVIOUS_DIFFERENCE } else { NEXT_DIFFERENCE }, context),
+            "c" if modifiers.secondary(context) && modifiers.number_of_modifiers() == 1 => comparison.copy(context),
+            _ => {
+                let Some(command) = pressed else { return false };
+                run_step(command, context);
+            }
+        }
+        true
+    }
+
     /// Does what the key of `event` says (QUESTION-025).
     fn press_key(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        if self.press_comparison_key(event, window, context) {
+            context.stop_propagation();
+            context.notify();
+            return;
+        }
         let theme = ActiveTheme::of(context);
         let answers = || self.question.answers.iter().map(|(answer, _)| *answer);
         let focused_answer = answers().zip(&self.button_focus).find(|(_, focus)| focus.is_focused(window)).map(|(answer, _)| answer);
@@ -72,7 +143,8 @@ impl QuestionDialog {
             Some(key @ (DialogKey::NextControl | DialogKey::PreviousControl)) => {
                 let is_scrolling = QuestionList::is_scrolling(&self.question, list_height(&self.question, &theme, window), &theme);
                 let list = is_scrolling.then(|| self.list.focus_handle().clone());
-                let controls: Vec<FocusHandle> = list.into_iter().chain(self.button_focus.iter().cloned()).collect();
+                let compared = self.comparison.iter().flat_map(ComparisonView::controls);
+                let controls: Vec<FocusHandle> = list.into_iter().chain(compared).chain(self.button_focus.iter().cloned()).collect();
                 move_focus(&controls, key == DialogKey::NextControl, window, context);
             }
             None if event.keystroke.modifiers.modified() || !self.press_control_key(&event.keystroke.key, &theme, window, context) => return,
@@ -87,11 +159,22 @@ impl QuestionDialog {
         if self.list.focus_handle().is_focused(window) {
             return self.list.scroll_by_key(key, theme);
         }
+        if let Some(comparison) = self.comparison.as_ref().filter(|comparison| comparison.is_focused(window)) {
+            return comparison.scroll_by_key(key, theme);
+        }
         let is_button_key = ["left", "right"].contains(&key);
         if is_button_key {
             move_focus(&self.button_focus, key == "right", window, context);
         }
         is_button_key
+    }
+
+    /// Returns the line above the question that says which of several files it is about, and the two versions, each if there is one.
+    fn render_comparison(&mut self, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> (Option<Div>, Option<Div>) {
+        let Some(view) = &mut self.comparison else { return (None, None) };
+        let Some(open) = QuestionService::comparison(context).cloned() else { return (None, None) };
+        let sides = view.render(&open, theme, window, context).mt(px(theme.metrics.dialog_list_gap.get()));
+        (ComparisonView::render_position(&open.versions, theme), Some(sides))
     }
 
     /// Returns the buttons, in one row at the right.
@@ -123,6 +206,7 @@ impl Render for QuestionDialog {
             let height = list_height(&self.question, &theme, window);
             div().mt(gap).flex_none().child(self.list.render(width, height, &theme, window, context))
         });
+        let (position, comparison) = self.render_comparison(&theme, window, context);
         let note = self.question.note.as_ref().map(|note| text_block(note, "question-note").mt(gap));
         // Whatever does not fit is cut off here, so the buttons can always be seen.
         let texts = div()
@@ -131,9 +215,11 @@ impl Render for QuestionDialog {
             .overflow_hidden()
             .flex()
             .flex_col()
+            .children(position)
             .child(text_block(&self.question.text, "question-text"))
             .children(agent_line)
             .children(list)
+            .children(comparison)
             .children(note);
         let body = div()
             .flex()
@@ -144,6 +230,12 @@ impl Render for QuestionDialog {
             .child(self.render_buttons(&theme));
         dialog_frame(self.question.title.clone(), &way_out_of(&self.question), body, window, context).on_key_down(context.listener(Self::press_key))
     }
+}
+
+/// Returns the size below which a dialog with two versions does not get: both sides are as wide as the smallest dialog, and as high as a list box is.
+fn smallest_comparison_size(theme: &Theme) -> Size<Pixels> {
+    let metrics = &theme.metrics;
+    size(px(2.0 * metrics.question_minimum_width.get()), px(2.0 * metrics.question_list_height.get()))
 }
 
 /// Returns whether an agent caused `question`.

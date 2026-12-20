@@ -5,13 +5,17 @@ use std::ops::Range;
 use gpui::{Context, SharedString};
 use rustide_editor::{DisplayRow, EditorModel, PreparedChange, StepId};
 use rustide_text::{Bias, ByteOffset, LineIndex, ReversibleEdits, TextVersion};
-use rustide_user_interface::{TextStep, UndoDirection};
+use rustide_user_interface::{TextFromDisk, TextStep, UndoDirection};
 
 use crate::{
     EditorView,
     editor_geometry::{to_count, to_float},
     editor_navigation::NavigationReport,
+    editor_view::LoadedStep,
 };
+
+/// What the step is called that puts the text of the disk in place (OUTSIDE-013).
+const LOADING_STEP: &str = "Load from Disk";
 
 /// What the model calls every step that a feature makes. What the feature calls it is kept beside the model.
 const FEATURE_STEP: &str = "Change";
@@ -50,6 +54,41 @@ impl EditorView {
         let made = model.put_change(change, FEATURE_STEP).map_err(|error| error.to_string())?;
         self.follow_step(made, name, (version, top_line), context);
         Ok(made)
+    }
+
+    /// Puts the text of the disk in place as one step called "Load from Disk", after which the document counts as saved (OUTSIDE-013, OUTSIDE-014). The first
+    /// line in view that is in the new text too stays at its place on the screen; without one the number of the line at the top counts (OUTSIDE-012).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing changed: the document is closed to whoever wants this, the file is not open, or the text has changed since.
+    pub(crate) fn put_loaded_text(&mut self, text: TextFromDisk, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let anchor = self.anchor_after_loading(&text);
+        let before = self.written_as().ok_or_else(|| "The file is not open.".to_owned())?;
+        let after = (text.encoding, text.line_ending.unwrap_or(before.1));
+        let model = self.model_to_change(context)?;
+        let version = model.version();
+        let made = model.put_loaded_text(text.change, after.1, LOADING_STEP).map_err(|error| error.to_string())?;
+        self.set_written_as(after);
+        if let Some(id) = made {
+            self.loadings.entry(id).or_insert(LoadedStep { before, after }).after = after;
+            self.close_completion(context);
+            self.follow_action(version, NavigationReport::Nothing, anchor, context);
+        }
+        // The encoding shows in the window, and that the text counts as saved.
+        context.notify();
+        Ok(())
+    }
+
+    /// Returns the line that stays where it is on the screen when `text` is put in place, as its number then, and how many rows it is below the top of the
+    /// view.
+    fn anchor_after_loading(&self, text: &TextFromDisk) -> Option<(LineIndex, f32)> {
+        let display = self.model()?.outlining().display_map();
+        let top_row = to_count(self.scroll_top);
+        let rows = top_row..top_row.saturating_add(self.page_rows().max(1)).min(display.row_count());
+        let place = |row: usize| (display.line_of_row(DisplayRow::new(row)), to_float(row) - self.scroll_top);
+        let mut places = rows.map(place);
+        places.find_map(|(line, offset)| Some((text.line_now(line)?, offset))).or_else(|| Some(place(top_row)))
     }
 
     /// Takes `change` back, which was made in the file before it was opened, and records it as the step called `name` that Redo makes next.

@@ -1,8 +1,10 @@
 //! The [`ListScrollBar`] type: a scroll bar of a list, or of anything else that scrolls.
 
+use std::{cell::Cell, rc::Rc};
+
 use gpui::{
     Along as _, AnyElement, App, Axis, Bounds, Context, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, ScrollHandle, SharedString, Styled as _, Window, canvas, div, fill, point, px, size,
+    ParentElement as _, Pixels, Point, ScrollHandle, SharedString, Styled as _, Window, canvas, div, fill, point, px, size,
 };
 use rustide_theme::Theme;
 
@@ -74,8 +76,11 @@ impl ListScrollBar {
         let (axis, handle) = (self.axis, scroll.clone());
         let painted_handle = handle.clone();
         let thumb_color = to_color(theme.colors.scroll_bar_thumb);
+        // Two lists can have one handle, which knows only the place of one of them, so the pointer is measured from the scroll bar itself.
+        let pressed_origin = Rc::new(Cell::new(Point::default()));
+        let painted_origin = Rc::clone(&pressed_origin);
         let thumb = canvas(
-            |_, _, _| {},
+            move |bounds, _, _| painted_origin.set(bounds.origin),
             move |bounds, (), window, _| {
                 let Some((start, length)) = thumb_of(&painted_handle, axis) else { return };
                 let (start, length, beside, width) = (px(start), px(length), px((Self::WIDTH - THUMB_WIDTH) / 2.0), px(THUMB_WIDTH));
@@ -114,7 +119,7 @@ impl ListScrollBar {
                 MouseButton::Left,
                 context.listener(move |view, event: &MouseDownEvent, _, listener_context| {
                     let Some((start, length)) = thumb_of(&handle, axis) else { return };
-                    let pressed = f32::from(event.position.along(axis) - handle.bounds().origin.along(axis));
+                    let pressed = f32::from(event.position.along(axis) - pressed_origin.get().along(axis));
                     if (start..start + length).contains(&pressed) {
                         listener_context.stop_propagation();
                         bar_of(view).thumb_drag = Some((event.position.along(axis), handle.offset().along(axis)));

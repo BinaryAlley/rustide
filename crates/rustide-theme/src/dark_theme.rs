@@ -172,6 +172,9 @@ const fn dark_colors() -> ThemeColors {
         dialog_title_bar_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),               // THEMEDARK-185
         dialog_fill: ThemeColor::rgb(0x24, 0x24, 0x24),                         // EDITOR-121
         dialog_list_border: ThemeColor::rgb(0x42, 0x42, 0x42),                  // EDITOR-121
+        comparison_removed_fill: ThemeColor::rgb(0x4B, 0x25, 0x2B),             // FILECMD-043, our own
+        comparison_added_fill: ThemeColor::rgb(0x22, 0x43, 0x2F),               // FILECMD-043, our own
+        comparison_gap_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),                 // FILECMD-043, our own
         dialog_button_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                  // EDITOR-121
         dialog_default_button_fill: ThemeColor::rgb(0x33, 0x33, 0x33),          // EDITOR-121
         dialog_default_button_border: ThemeColor::rgb(0x99, 0x99, 0x99),        // EDITOR-121
@@ -362,6 +365,7 @@ const fn dark_metrics() -> ThemeMetrics {
         dialog_question_line_height: LogicalPixels::new(16.0),
         dialog_list_gap: LogicalPixels::new(6.0),
         question_list_height: LogicalPixels::new(157.0),
+        comparison_sign_width: LogicalPixels::new(16.0),
         question_detail_gap: LogicalPixels::new(12.0),
         dialog_list_text_inset: LogicalPixels::new(7.0),
         dialog_button_top: LogicalPixels::new(19.0),

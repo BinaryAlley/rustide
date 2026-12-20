@@ -10,6 +10,7 @@ use crate::{
     AgentConnections, CommandDispatcher, ExitProgress, PreparedQuestion, Question, QuestionAnswer, QuestionError, QuestionId, QuestionKind, StatePart,
     asked_question::AskedQuestion,
     exiting::{exit_progress, watch_system_exit},
+    open_comparison::{ComparedLines, OpenComparison},
     options_window::OptionsWindow,
     quiet_moment::QuietMoment,
 };
@@ -120,7 +121,7 @@ pub struct QuestionService {
     /// The registered kinds, in the order they were registered.
     kinds: Vec<QuestionKind>,
     /// The open question, with what its feature does with the answer.
-    open: Option<(Rc<AskedQuestion>, Answered)>,
+    open: Option<OpenQuestion>,
     /// Whether the window of the open question waits for a quiet moment, because an agent caused it (QUESTION-069).
     is_window_waiting: bool,
     /// The kinds of questions that wait for a quiet moment, the first one first, with what asks for each.
@@ -129,12 +130,22 @@ pub struct QuestionService {
     last_number: u64,
 }
 
+/// The open question.
+struct OpenQuestion {
+    /// What was asked.
+    asked: Rc<AskedQuestion>,
+    /// What its feature does with the answer.
+    answered: Answered,
+    /// The two versions of a file that it is about.
+    comparison: Option<OpenComparison>,
+}
+
 impl fmt::Debug for QuestionService {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("QuestionService")
             .field("kinds", &self.kinds)
-            .field("open", &self.open.as_ref().map(|(question, _)| question))
+            .field("open", &self.open.as_ref().map(|open| &open.asked))
             .field("is_window_waiting", &self.is_window_waiting)
             .field("waiting", &self.waiting.iter().map(|(kind, _)| kind).collect::<Vec<_>>())
             .field("last_number", &self.last_number)
@@ -179,6 +190,16 @@ impl QuestionService {
     /// Returns why the question is not asked, and `answered` is never called: it does not fit its kind, Rustide is exiting, another question is open, or an
     /// agent caused it while the options window is open (OPTIONS-005).
     pub fn ask(app: &mut App, question: Question, answered: impl FnOnce(&'static str, &mut App) + 'static) -> Result<QuestionId, QuestionError> {
+        Self::ask_prepared(app, PreparedQuestion::new(question, answered))
+    }
+
+    /// Asks `prepared`, as [`Self::ask`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::ask`] returns.
+    fn ask_prepared(app: &mut App, prepared: PreparedQuestion) -> Result<QuestionId, QuestionError> {
+        let PreparedQuestion { question, answered, comparison } = prepared;
         let is_abandoned = AgentConnections::has_ended(app, question.origin);
         // Without this, the feature would get no answer when the operating system ends Rustide.
         watch_system_exit(app);
@@ -191,8 +212,8 @@ impl QuestionService {
         if is_exiting {
             return Err(QuestionError::Exiting);
         }
-        if !is_abandoned && let Some((open, _)) = &service.open {
-            let error = already_open(open);
+        if !is_abandoned && let Some(open) = &service.open {
+            let error = already_open(&open.asked);
             Self::show_window_to_user(app);
             return Err(error);
         }
@@ -201,11 +222,14 @@ impl QuestionService {
         }
         service.last_number = id.get();
         if is_abandoned {
-            Self::give_way_out_later(app, asked.into(), Box::new(answered));
+            Self::give_way_out_later(app, asked.into(), answered);
         } else {
-            service.is_window_waiting = matches!(asked.origin, CommandOrigin::Agent(_));
-            service.open = Some((Rc::new(asked), Box::new(answered)));
-            if service.is_window_waiting {
+            let is_window_waiting = matches!(asked.origin, CommandOrigin::Agent(_));
+            let comparison = comparison.map(|versions| OpenComparison::new(versions, app));
+            let opening = app.default_global::<Self>();
+            opening.is_window_waiting = is_window_waiting;
+            opening.open = Some(OpenQuestion { asked: Rc::new(asked), answered, comparison });
+            if is_window_waiting {
                 QuietMoment::want(app);
             }
         }
@@ -256,8 +280,8 @@ impl QuestionService {
         }
         while !app.default_global::<Self>().waiting.is_empty() {
             let (kind, prepare) = app.default_global::<Self>().waiting.remove(0);
-            let Some(PreparedQuestion { question, answered }) = CommandDispatcher::run_for(app, CommandOrigin::Rustide, prepare) else { continue };
-            match Self::ask(app, question, answered) {
+            let Some(prepared) = CommandDispatcher::run_for(app, CommandOrigin::Rustide, prepare) else { continue };
+            match Self::ask_prepared(app, prepared) {
                 Ok(_) => return,
                 Err(error) => tracing::warn!(%error, kind, "a question that has waited cannot be asked"),
             }
@@ -268,9 +292,9 @@ impl QuestionService {
     /// this function has returned. When that question is not open any more, nothing happens.
     pub fn withdraw(app: &mut App, id: QuestionId) {
         if Self::open(app).is_some_and(|question| question.id == id)
-            && let Some((question, answered)) = Self::close_open(app)
+            && let Some(closed) = Self::close_open(app)
         {
-            Self::give_way_out_later(app, question, answered);
+            Self::give_way_out_later(app, closed.asked, closed.answered);
         }
     }
 
@@ -310,7 +334,32 @@ impl QuestionService {
 
     /// Returns the open question.
     pub(crate) fn open(app: &App) -> Option<Rc<AskedQuestion>> {
-        app.try_global::<Self>().and_then(|service| service.open.as_ref()).map(|(question, _)| Rc::clone(question))
+        app.try_global::<Self>().and_then(|service| service.open.as_ref()).map(|open| Rc::clone(&open.asked))
+    }
+
+    /// Returns the two versions that the open question is about, if it is such a question.
+    pub(crate) fn comparison(app: &App) -> Option<&OpenComparison> {
+        app.try_global::<Self>()?.open.as_ref()?.comparison.as_ref()
+    }
+
+    /// Takes what was found out about the versions that the open question shows.
+    pub(crate) fn set_compared(app: &mut App, compared: ComparedLines) {
+        if let Some(comparison) = app.default_global::<Self>().open.as_mut().and_then(|open| open.comparison.as_mut()) {
+            comparison.set_compared(compared);
+        }
+    }
+
+    /// Shows the next difference between these versions, or the previous one unless `is_forward`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it stays where it is: there is none, or no question with two versions is open.
+    pub(crate) fn show_neighbor_difference(app: &mut App, is_forward: bool) -> Result<(), String> {
+        let comparison = app.default_global::<Self>().open.as_mut().and_then(|open| open.comparison.as_mut());
+        let comparison = comparison.ok_or_else(|| "No two versions are being compared.".to_owned())?;
+        let wanted = comparison.neighbor(is_forward);
+        comparison.current = Some(wanted.ok_or_else(|| "There is no further difference in this direction.".to_owned())?);
+        Ok(())
     }
 
     /// Returns the open question, unless its window still waits for a quiet moment.
@@ -320,7 +369,7 @@ impl QuestionService {
     }
 
     /// Closes the open question and returns it. The questions that wait do so for a whole quiet moment from now on (QUESTION-042).
-    fn close_open(app: &mut App) -> Option<(Rc<AskedQuestion>, Answered)> {
+    fn close_open(app: &mut App) -> Option<OpenQuestion> {
         let service = app.default_global::<Self>();
         service.is_window_waiting = false;
         let closed = service.open.take();
@@ -347,7 +396,7 @@ impl QuestionService {
     /// Returns why nothing changed: no question is open, another one is, or it does not have this answer.
     pub(crate) fn answer(app: &mut App, question: &str, answer: &str) -> Result<(), QuestionError> {
         let answer = Self::find_answer(app, question, answer)?;
-        if let Some((asked, answered)) = Self::close_open(app) {
+        if let Some(OpenQuestion { asked, answered, .. }) = Self::close_open(app) {
             let origin = responsible_origin(asked.origin, CommandDispatcher::origin(app));
             CommandDispatcher::run_for(app, origin, |answer_app| answered(answer.id, answer_app));
         }
@@ -375,10 +424,13 @@ impl QuestionService {
             || {
                 json!({
                     "id": null, "kind": null, "title": null, "question": null, "note": null, "answers": [], "isUserOnly": null, "causedBy": null,
-                    "items": [], "itemCount": 0, "firstItem": 0,
+                    "items": [], "itemCount": 0, "firstItem": 0, "comparison": null,
                 })
             },
-            |question| question.to_json(part, is_on),
+            |question| {
+                let comparison = Self::comparison(app).map_or(Value::Null, |open| open.to_json(part, app));
+                question.to_json(part, &comparison, is_on)
+            },
         )
     }
 

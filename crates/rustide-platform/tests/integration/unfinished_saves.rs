@@ -33,7 +33,7 @@ const COMPLETE_STEPS: [SaveStep; 3] = [SaveStep::Written, SaveStep::MarkedComple
 
 /// Where the temporary file of a save is (FILECMD-044).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Place {
+pub(crate) enum Place {
     /// Beside the file.
     Beside,
     /// In `.rt/saves` of the folder that the test works in, which stands for the solution's.
@@ -42,7 +42,7 @@ enum Place {
 
 impl Place {
     /// Both places.
-    const ALL: [Self; 2] = [Self::Beside, Self::SavesFolder];
+    pub(crate) const ALL: [Self; 2] = [Self::Beside, Self::SavesFolder];
 
     /// Saves `content` to the file at `path` in the solution's folder `root`, and stops after the step `until`.
     ///
@@ -61,7 +61,7 @@ impl Place {
     /// # Errors
     ///
     /// Returns why the folder cannot be read.
-    fn saves(self, root: &Path, path: &Path) -> io::Result<Vec<UnfinishedSave>> {
+    pub(crate) fn saves(self, root: &Path, path: &Path) -> io::Result<Vec<UnfinishedSave>> {
         match self {
             Self::Beside => UnfinishedSave::in_folder(path.parent().unwrap_or(root)),
             Self::SavesFolder => UnfinishedSave::in_saves_folder(&saves_of(root)),
@@ -73,7 +73,7 @@ impl Place {
     /// # Errors
     ///
     /// Returns why that did not work, such as that the save is not found.
-    fn cut_off(self, root: &Path, path: &Path, content: &[u8], until: SaveStep) -> io::Result<UnfinishedSave> {
+    pub(crate) fn cut_off(self, root: &Path, path: &Path, content: &[u8], until: SaveStep) -> io::Result<UnfinishedSave> {
         let held = self.start(root, path, content, until)?;
         let temporary_path = held.temporary_path().to_path_buf();
         drop(held);
@@ -172,12 +172,12 @@ impl CutOff {
 }
 
 /// Returns a name of 255 characters, the longest that the usual file systems allow.
-fn long_name() -> String {
+pub(crate) fn long_name() -> String {
     format!("{}.txt", "n".repeat(251))
 }
 
 /// Tries to finish `save`, and returns what came of it, with an error as its text.
-fn finish(save: &UnfinishedSave) -> Result<SaveRecovery, String> {
+pub(crate) fn finish(save: &UnfinishedSave) -> Result<SaveRecovery, String> {
     save.finish().map_err(|error| error.to_string())
 }
 
@@ -204,7 +204,7 @@ fn entries_below(folder: &Path) -> io::Result<BTreeSet<PathBuf>> {
 }
 
 /// Returns whether the file `name` is all that is in `folder` and in its folder for saves.
-fn holds_only(folder: &Path, name: &str) -> bool {
+pub(crate) fn holds_only(folder: &Path, name: &str) -> bool {
     entries_below(folder).is_ok_and(|entries| entries == BTreeSet::from([PathBuf::from(name)]))
 }
 
@@ -221,7 +221,7 @@ fn folder_with_notes(old: &[u8]) -> io::Result<(TempDir, PathBuf)> {
 }
 
 /// Returns the two versions in `recovery`, when the user has to decide.
-fn versions_in(recovery: Result<SaveRecovery, String>) -> Option<TwoVersions> {
+pub(crate) fn versions_in(recovery: Result<SaveRecovery, String>) -> Option<TwoVersions> {
     if let Ok(SaveRecovery::Changed(versions)) = recovery { Some(versions) } else { None }
 }
 

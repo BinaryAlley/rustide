@@ -13,6 +13,7 @@ mod new_file_contents;
 mod opening_at_places;
 mod prepared_changes;
 mod text_editor;
+mod text_from_disk;
 mod text_surface;
 mod text_surface_drawing;
 mod text_surface_shell;

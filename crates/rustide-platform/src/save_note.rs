@@ -161,6 +161,11 @@ fn is_one_name(text: &str) -> bool {
     is_name && !(cfg!(windows) && text.contains(':'))
 }
 
+/// Returns the name of a temporary file that belongs to no save any more, with `number` in it. It is like those that Rustide gave at first.
+pub(crate) fn kept_name(number: u64) -> String {
+    format!("{NAME_START}{number:0EARLIER_DIGITS$x}{NAME_END}")
+}
+
 /// Returns whether `name` is one that Rustide gives, or gave at first, to temporary files and the folders for them.
 pub(crate) fn is_temporary_name(name: &str) -> bool {
     let is_earlier = || between_start_and_end(name).is_some_and(|digits| digits.len() == EARLIER_DIGITS && are_digits(digits));

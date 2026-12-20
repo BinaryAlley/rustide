@@ -32,7 +32,7 @@ fn read_when_no_question_is_open_should_show_every_field_null_or_empty() {
     let asked = AskedQuestions::register(&context).expect("nothing is registered yet");
     let nothing = json!({
         "id": null, "kind": null, "title": null, "question": null, "note": null, "answers": [], "isUserOnly": null, "causedBy": null,
-        "items": [], "itemCount": 0, "firstItem": 0,
+        "items": [], "itemCount": 0, "firstItem": 0, "comparison": null,
     });
 
     // Act
@@ -84,7 +84,7 @@ fn read_when_a_question_is_open_should_show_all_a_person_sees_and_what_an_agent_
         "causedBy": "agent",
         "items": [{ "text": "a.txt", "detail": null, "path": null }, { "text": "b.txt", "detail": "unsaved edits", "path": "folder/b.txt" }],
         "itemCount": 2,
-        "firstItem": 0,
+        "firstItem": 0, "comparison": null,
     });
     assert_eq!(question_state(&context), expected);
 }

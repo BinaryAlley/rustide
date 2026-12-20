@@ -21,6 +21,10 @@ impl EditorView {
         self.close_completion(context);
         let model = self.model_to_change(context)?;
         let version = model.version();
+        let taken = match direction {
+            UndoDirection::Undo => model.undo_step_ids(0..count),
+            UndoDirection::Redo => model.redo_step_ids(0..count),
+        };
         let is_taken = match direction {
             UndoDirection::Undo => model.undo_steps(count),
             UndoDirection::Redo => model.redo_steps(count),
@@ -30,6 +34,13 @@ impl EditorView {
         }
         let caret = model.selection().head;
         expand_regions_hiding(model, caret);
+        // The last of these steps that brought a way of writing the file with it counts.
+        if let Some(step) = taken.iter().rev().find_map(|id| self.loadings.get(id).copied()) {
+            self.set_written_as(match direction {
+                UndoDirection::Undo => step.before,
+                UndoDirection::Redo => step.after,
+            });
+        }
         // A large step brings back the text from before it as it was kept, and that was perhaps not measured yet.
         self.measure_lines(context);
         self.follow_action(version, NavigationReport::MovementsAndEdits, None, context);

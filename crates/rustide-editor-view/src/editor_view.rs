@@ -28,8 +28,8 @@ use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
 use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
     ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, LanguageKnowledge, MenuPopup, OpenSolutionSaves, Span, StatusMessage,
-    SurfaceCorner, TextField, TextFieldEvent, TextFieldStyle, TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection, UnfinishedSaves,
-    drop_in_background, first_beside_corner, first_to_show, to_color,
+    SurfaceCorner, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection,
+    UnfinishedSaves, drop_in_background, first_beside_corner, first_to_show, to_color,
 };
 use rustide_workspace::{RecoveredSave, TextFile};
 use serde_json::{Value, json};
@@ -150,6 +150,20 @@ pub struct EditorView {
     pub(crate) wanted_focus: Option<TextSurfaceFocus>,
     /// What the steps that features have made are called.
     pub(crate) step_names: HashMap<StepId, SharedString>,
+    /// What the file is written like on either side of the steps that put the text of the disk in place.
+    pub(crate) loadings: HashMap<StepId, LoadedStep>,
+}
+
+/// How a file is written: its encoding and its line breaks.
+pub(crate) type WrittenAs = (TextEncoding, LineEnding);
+
+/// A step that put the text of the disk in place (OUTSIDE-016).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LoadedStep {
+    /// What the file was written like before.
+    pub(crate) before: WrittenAs,
+    /// What it is written like since.
+    pub(crate) after: WrittenAs,
 }
 
 /// A place in the text that the view scrolls to.
@@ -300,6 +314,7 @@ impl EditorView {
                 typing_receiver: None,
                 wanted_focus: None,
                 step_names: HashMap::new(),
+                loadings: HashMap::new(),
             };
             view.load(context);
             view
@@ -346,6 +361,22 @@ impl EditorView {
             DocumentState::Ready { model, .. } => Ok(model),
             DocumentState::Loading => Err(format!("{} is still loading.", self.path.display())),
             DocumentState::Failed(message) => Err(message.clone()),
+        }
+    }
+
+    /// Returns what the file is written like, once it is open.
+    pub(crate) fn written_as(&self) -> Option<WrittenAs> {
+        match &self.state {
+            DocumentState::Ready { model, encoding } => Some((*encoding, model.line_ending())),
+            DocumentState::Loading | DocumentState::Failed(_) => None,
+        }
+    }
+
+    /// Lets the file be written like `written_as` from now on.
+    pub(crate) fn set_written_as(&mut self, written_as: WrittenAs) {
+        if let DocumentState::Ready { model, encoding } = &mut self.state {
+            *encoding = written_as.0;
+            model.set_line_ending(written_as.1);
         }
     }
 
@@ -1502,6 +1533,10 @@ impl rustide_user_interface::DocumentView for EditorView {
 
     fn put_change(&mut self, change: PreparedChange, name: SharedString, context: &mut Context<'_, Self>) -> Result<Option<StepId>, String> {
         self.make_prepared_step(change, name, context)
+    }
+
+    fn take_from_disk(&mut self, text: TextFromDisk, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.put_loaded_text(text, context)
     }
 
     fn take_back_change(&mut self, change: &ReversibleEdits, name: SharedString, context: &mut Context<'_, Self>) -> Result<StepId, String> {

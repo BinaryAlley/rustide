@@ -1,0 +1,97 @@
+//! Putting the text that a file has on the disk into the open document of that file: [`load_from_disk`].
+
+use std::{path::Path, rc::Rc, sync::Arc};
+
+use gpui::{App, AppContext as _, AsyncApp, Task};
+use rustide_editor::TextToChange;
+use rustide_platform::PathDestination;
+use rustide_text::{LineComparison, LineIndex, TextSnapshot, edits_between};
+use rustide_workspace::TextFile;
+
+use crate::{DocumentEntry, FilesInChange, TextFromDisk};
+
+/// What is to be done with a document whose file was read.
+enum LoadingStep {
+    /// The text of the disk was put in place, or there is nothing to do.
+    Done,
+    /// The document was edited or changed in another way meanwhile, so the text has to be compared again.
+    Again,
+}
+
+/// Puts the text that the file of `document` has on the disk into it, if it has no unsaved edits. Only what differs is replaced, as one step of the document's
+/// history called "Load from Disk", with the encoding and the line breaks of the file, and the document counts as saved then. It does not take the focus, and
+/// it is no jump (specs/shell/changes-outside.md, OUTSIDE-011 to OUTSIDE-016).
+///
+/// A document with unsaved edits keeps them, also those typed while the file is read (OUTSIDE-026), unless its text is the one of the disk: then it counts as
+/// saved (OUTSIDE-025). A document that is just being opened is loaded first.
+///
+/// The returned task ends when that is done, or with why the file could not be read or shown. The document is as it was then.
+pub(crate) fn load_from_disk(document: DocumentEntry, app: &mut App) -> Task<Result<(), String>> {
+    app.spawn(async move |task_app| {
+        opened(&document, task_app).await;
+        loop {
+            let Some(text) = task_app.update(|read_app| document.text_to_change(read_app)) else { return Ok(()) };
+            let path = document.path().to_path_buf();
+            let files = task_app.update(FilesInChange::of);
+            let read = task_app.background_spawn(async move {
+                files.settled(&PathDestination::of(&path)).await;
+                read_for(&path, text)
+            });
+            let read = read.await?;
+            if matches!(task_app.update(|update_app| take(&document, read, update_app))?, LoadingStep::Done) {
+                return Ok(());
+            }
+        }
+    })
+}
+
+/// Waits until `document` is open.
+async fn opened(document: &DocumentEntry, app: &mut AsyncApp) {
+    let (sender, receiver) = async_channel::unbounded();
+    let tell = Rc::new(move |_: &mut App| {
+        if sender.try_send(()).is_err() {
+            tracing::debug!("a document changed after its text was loaded");
+        }
+    });
+    let _subscription = app.update(|observer_app| document.observe(observer_app, tell));
+    while app.update(|read_app| document.is_loading(read_app)) {
+        if receiver.recv().await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Reads the file at `path` and works out how the document's `text` becomes that of the file. This takes time.
+///
+/// # Errors
+///
+/// Returns why the file cannot be read.
+fn read_for(path: &Path, text: TextToChange) -> Result<TextFromDisk, String> {
+    let file = TextFile::read(path).map_err(|error| error.to_string())?;
+    let before = text.snapshot().clone();
+    let after = TextSnapshot::new(&file.text, before.version());
+    let comparison = LineComparison::new(&before, &after);
+    let mut kept_lines = vec![None; before.line_count()];
+    for row in comparison.rows().iter().filter(|row| row.is_equal) {
+        if let Some(line) = row.left.map(LineIndex::get).and_then(|index| kept_lines.get_mut(index)) {
+            *line = row.right;
+        }
+    }
+    let change = text.change(edits_between(&before, &after, &comparison)).map_err(|error| error.to_string())?;
+    Ok(TextFromDisk { change, encoding: file.encoding, line_ending: file.line_ending, kept_lines: Arc::from(kept_lines) })
+}
+
+/// Puts `text` into `document` if it still fits and takes no edits away.
+///
+/// # Errors
+///
+/// Returns why the document does not take it.
+fn take(document: &DocumentEntry, text: TextFromDisk, app: &mut App) -> Result<LoadingStep, String> {
+    if !document.takes_change(&text.change, app) {
+        return Ok(LoadingStep::Again);
+    }
+    if !document.is_dirty(app) || text.change.is_empty() {
+        document.take_from_disk(text, app)?;
+    }
+    Ok(LoadingStep::Done)
+}

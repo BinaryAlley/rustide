@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    save_note::{NotedName, SaveNote, is_temporary_name, written_place},
+    save_note::{NotedName, SaveNote, is_temporary_name, kept_name, written_place},
     whole_file::system::create_held,
 };
 
@@ -187,6 +187,12 @@ pub(crate) fn remove_temporary_file(path: &Path, held: File) -> io::Result<()> {
     drop(held);
     remove_folder_of(path);
     Ok(())
+}
+
+/// Returns a path for a file that is kept although no save needs it any more: in the folder of the file at `path`, or around the folder that was made for that
+/// temporary file alone. It is a temporary file for everybody, but no search for saves finds it.
+pub(crate) fn kept_temporary_path(path: &Path) -> PathBuf {
+    folder_of(path).unwrap_or(path).with_file_name(kept_name(RandomState::new().hash_one(0)))
 }
 
 /// Returns whether `path` is what a save keeps its new text in, which no list of files shows: a temporary file, or the folder around one whose own name could

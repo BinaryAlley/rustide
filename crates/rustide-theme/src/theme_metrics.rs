@@ -285,6 +285,8 @@ pub struct ThemeMetrics {
     pub dialog_list_gap: LogicalPixels,
     /// The height of the question dialog's list box (EDITOR-121).
     pub question_list_height: LogicalPixels,
+    /// The room at the left edge of a compared version for the sign of a line that differs (FILECMD-043).
+    pub comparison_sign_width: LogicalPixels,
     /// The space between an item of the question dialog's list and the dimmer text after it (QUESTION-013).
     pub question_detail_gap: LogicalPixels,
     /// The space between a dialog list box's left border and its rows' text (EDITOR-121).

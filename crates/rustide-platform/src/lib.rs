@@ -3,6 +3,7 @@
 mod background_process;
 mod break_key;
 mod caret_blink;
+mod choice_outcome;
 #[cfg(windows)]
 mod component_use;
 mod computer_of_path;
@@ -17,6 +18,7 @@ mod folder_watch_events;
 mod followed_folder;
 mod hidden_folder;
 mod letter_case;
+mod marked_name;
 mod monitor_scale_factor;
 mod native_window;
 mod path_destination;
@@ -51,6 +53,7 @@ pub mod fixtures;
 pub use background_process::hide_console_window;
 pub use break_key::break_key_name;
 pub use caret_blink::caret_blink_interval;
+pub use choice_outcome::ChoiceOutcome;
 pub use computer_of_path::is_on_another_computer;
 pub use configuration_folder::configuration_folder;
 pub use error::FolderWatchError;

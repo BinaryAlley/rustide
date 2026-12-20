@@ -5050,6 +5050,7 @@ dependencies = [
  "async-channel",
  "futures-channel",
  "gpui",
+ "jiff",
  "parking_lot",
  "rustide-commands",
  "rustide-editor",

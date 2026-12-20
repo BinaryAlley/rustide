@@ -132,11 +132,20 @@ impl UnfinishedSave {
     /// # Errors
     ///
     /// Returns an error when no save may go there.
-    fn checked_target(&self) -> io::Result<PathBuf> {
+    pub(crate) fn checked_target(&self) -> io::Result<PathBuf> {
         let place = if self.is_place_valid { place_below(&self.root, &self.target) } else { None };
         place.map(|found| self.root.join(found)).ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "its name leads out of the folder, or to a file of Git or Rustide itself, where no save is finished")
         })
+    }
+
+    /// Returns the temporary file, open so that it counts as in use, or `None` when it is gone or somebody else uses it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the operating system when it cannot be opened.
+    pub(crate) fn open_if_unused(&self) -> io::Result<Option<File>> {
+        open_if_unused(&self.temporary_path).or_else(|error| if error.kind() == io::ErrorKind::NotFound { Ok(None) } else { Err(error) })
     }
 
     /// Does what [`Self::finish`] does. The error is of the kind [`io::ErrorKind::AlreadyExists`] when the file was missing and has come back meanwhile.

@@ -10,7 +10,7 @@ use crate::{Question, QuestionAnswer, QuestionError, QuestionId, QuestionItem, Q
 const MOST_ANSWERS: usize = 4;
 
 /// What stands for a character that disguises a text.
-const REPLACEMENT: &str = "\u{FFFD}";
+pub(crate) const REPLACEMENT: &str = "\u{FFFD}";
 
 /// A question that has been asked, checked and cleaned.
 #[derive(Debug, Clone)]
@@ -65,8 +65,9 @@ impl AskedQuestion {
         self.answers.iter().map(|(answer, _)| *answer).find(|answer| answer.id == id)
     }
 
-    /// Returns the fields of the state `shell.question`, with the part `part` of the items (QUESTION-060). `is_on` says whether a permission is on.
-    pub(crate) fn to_json(&self, part: StatePart, is_on: &dyn Fn(&AgentPermission) -> bool) -> Value {
+    /// Returns the fields of the state `shell.question`, with the part `part` of the items and `comparison`, the state of the two versions that
+    /// it is about (QUESTION-060). `is_on` says whether a permission is on.
+    pub(crate) fn to_json(&self, part: StatePart, comparison: &Value, is_on: &dyn Fn(&AgentPermission) -> bool) -> Value {
         let answers: Vec<Value> = self
             .answers
             .iter()
@@ -110,6 +111,7 @@ impl AskedQuestion {
             "items": items,
             "itemCount": self.items.len(),
             "firstItem": part.start(),
+            "comparison": comparison,
         })
     }
 }
@@ -132,7 +134,7 @@ fn check_labels(kind: &QuestionKind, labels: &[(&'static str, SharedString)]) ->
 }
 
 /// Returns `text` with the replacement character for each character that disguises it, line breaks among them.
-fn on_one_line(text: &SharedString) -> SharedString {
+pub(crate) fn on_one_line(text: &SharedString) -> SharedString {
     if text.contains(is_disguising) { text.replace(is_disguising, REPLACEMENT).into() } else { text.clone() }
 }
 
@@ -153,6 +155,6 @@ fn on_lines(text: &SharedString) -> SharedString {
 }
 
 /// Returns whether `character` can make a text look like another one: a control character, a line separator, or one that changes the direction of writing.
-fn is_disguising(character: char) -> bool {
+pub(crate) fn is_disguising(character: char) -> bool {
     character.is_control() || matches!(character, '\u{61C}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }

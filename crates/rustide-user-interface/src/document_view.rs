@@ -8,7 +8,7 @@ use rustide_platform::PathDestination;
 use rustide_text::{LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
 use serde_json::Value;
 
-use crate::{DocumentVisibility, TextStep, TextSurfaceHandle, UndoDirection};
+use crate::{DocumentVisibility, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection};
 
 /// The view of an open document, implemented by every document editor. The document well shows it under a tab.
 ///
@@ -181,6 +181,18 @@ pub trait DocumentView: Render + Focusable {
     ///
     /// Returns why nothing was changed, such as that the document was edited since the change was worked out.
     fn put_change(&mut self, _change: PreparedChange, _name: SharedString, _context: &mut Context<'_, Self>) -> Result<Option<StepId>, String> {
+        Err("This document has no text that can be changed.".to_owned())
+    }
+
+    /// Puts the text in place that the file has on the disk now, as one step of the document's history called "Load from Disk", which takes the encoding and
+    /// the line breaks along in both directions. The document counts as saved then. Several of these with no edit between them are one step. Nothing else
+    /// happens: the carets, the selections and what is in view stay at their text, the document does not take the focus, and it is no jump for the navigation
+    /// history (specs/shell/changes-outside.md, OUTSIDE-011 to OUTSIDE-016). An editor that has no text keeps the default.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was changed, such as that the document was edited since the text was read.
+    fn take_from_disk(&mut self, _text: TextFromDisk, _context: &mut Context<'_, Self>) -> Result<(), String> {
         Err("This document has no text that can be changed.".to_owned())
     }
 

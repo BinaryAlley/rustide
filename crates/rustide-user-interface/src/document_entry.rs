@@ -14,7 +14,8 @@ use rustide_text::{LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
 use serde_json::Value;
 
 use crate::{
-    DocumentEdits, DocumentView, DocumentVisibility, FileAccess, TextStep, TextSurfaceHandle, UndoDirection, WorkInProgress, document_changer::DocumentChanger,
+    DocumentEdits, DocumentView, DocumentVisibility, FileAccess, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection, WorkInProgress,
+    document_changer::DocumentChanger,
 };
 
 /// Reads something from a document's view.
@@ -373,6 +374,17 @@ impl DocumentEntry {
     pub fn put_change(&self, change: PreparedChange, name: SharedString, app: &mut App) -> Result<Option<StepId>, String> {
         self.check_access(app)?;
         (self.changer.put_change)((change, name), app)
+    }
+
+    /// Puts `text` in place, the one that the file has on the disk, as [`crate::DocumentView::take_from_disk`] says.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was changed: the document was edited since the text was read, it has no text, or it is closed to whoever wants that
+    /// ([`DocumentEntry::check_access`]).
+    pub(crate) fn take_from_disk(&self, text: TextFromDisk, app: &mut App) -> Result<(), String> {
+        self.check_access(app)?;
+        (self.changer.take_from_disk)(text, app)
     }
 
     /// Takes `change` back, which was made in the file before the document was opened, and has it as the step called `name` that Redo makes next.

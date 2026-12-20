@@ -2,12 +2,16 @@
 
 mod bias;
 mod byte_offset;
+mod compared_row;
 mod edit_composition;
 mod edited_text;
+mod edits_between;
 mod error;
+mod line_comparison;
 mod line_ending;
 mod line_index;
 mod reversible_edits;
+mod shortest_changes;
 mod text_buffer;
 mod text_change;
 mod text_edit;
@@ -18,9 +22,12 @@ mod text_version;
 
 pub use bias::Bias;
 pub use byte_offset::ByteOffset;
+pub use compared_row::ComparedRow;
 pub use edit_composition::compose_edits;
 pub use edited_text::EditedText;
+pub use edits_between::edits_between;
 pub use error::TextError;
+pub use line_comparison::LineComparison;
 pub use line_ending::LineEnding;
 pub use line_index::LineIndex;
 pub use reversible_edits::{ReversibleEdits, apply_edits};

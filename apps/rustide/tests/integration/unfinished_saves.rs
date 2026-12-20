@@ -25,7 +25,7 @@ use tempfile::TempDir;
 use crate::workbench::{git_that_reads_nothing, open_solution_as_a_person, read_state, run_command, tree_row_key, wait_until_loaded};
 
 /// The state that tells what became of the saves that were cut off.
-const UNFINISHED_SAVES: &str = "files.unfinished-saves";
+pub(crate) const UNFINISHED_SAVES: &str = "files.unfinished-saves";
 
 /// The output that names them.
 const FILES: &str = "Files";
@@ -37,9 +37,9 @@ const PATIENCE: Duration = Duration::from_secs(20);
 const COMPLETE_STEPS: [SaveStep; 3] = [SaveStep::Written, SaveStep::MarkedComplete, SaveStep::NameMissing];
 
 /// The files of a solution `Work/Shop.slnx` with the project `App`, a folder `Elsewhere` beside it and one for the settings, which no Rustide has opened yet.
-struct Desk {
+pub(crate) struct Desk {
     /// The temporary folder.
-    folder: TempDir,
+    pub(crate) folder: TempDir,
 }
 
 /// Every file of the solution and beside it, written with `/`.
@@ -52,7 +52,7 @@ impl Desk {
     /// # Errors
     ///
     /// Returns why they could not be written.
-    fn new() -> io::Result<Self> {
+    pub(crate) fn new() -> io::Result<Self> {
         let desk = Self { folder: tempfile::tempdir()? };
         fs::create_dir_all(desk.path("Settings"))?;
         for name in FILES_ON_THE_DESK {
@@ -65,7 +65,7 @@ impl Desk {
     }
 
     /// Returns the path of `name`, which is written with `/`.
-    fn path(&self, name: &str) -> PathBuf {
+    pub(crate) fn path(&self, name: &str) -> PathBuf {
         path_below(self.folder.path(), name)
     }
 
@@ -74,7 +74,7 @@ impl Desk {
     /// # Errors
     ///
     /// Returns why the save could not come that far.
-    fn cut_off(&self, name: &str, until: SaveStep) -> io::Result<PathBuf> {
+    pub(crate) fn cut_off(&self, name: &str, until: SaveStep) -> io::Result<PathBuf> {
         start_whole_file(&self.path(name), b"new", until).map(|held| held.temporary_path().to_path_buf())
     }
 
@@ -83,13 +83,13 @@ impl Desk {
     /// # Errors
     ///
     /// Returns why the save could not come that far.
-    fn cut_off_in_saves(&self, name: &str, until: SaveStep) -> io::Result<PathBuf> {
+    pub(crate) fn cut_off_in_saves(&self, name: &str, until: SaveStep) -> io::Result<PathBuf> {
         let saves = SavesFolder::new(&self.path("Work"), &self.path("Work/.rt/saves"));
         start_whole_file_through(&saves, &self.path(name), b"new", until).map(|held| held.temporary_path().to_path_buf())
     }
 
     /// Returns the names in the folder `name`, or none when it cannot be read.
-    fn names_in(&self, name: &str) -> Vec<String> {
+    pub(crate) fn names_in(&self, name: &str) -> Vec<String> {
         let entries = fs::read_dir(self.path(name)).into_iter().flatten().flatten();
         let mut names: Vec<String> = entries.map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
         names.sort();
@@ -103,11 +103,11 @@ fn path_below(folder: &Path, name: &str) -> PathBuf {
 }
 
 /// The workbench with the solution of a [`Desk`] open.
-struct Session {
+pub(crate) struct Session {
     /// The application.
-    context: TestAppContext,
+    pub(crate) context: TestAppContext,
     /// What the window shows.
-    _workbench: Workbench,
+    pub(crate) workbench: Workbench,
     /// The language host that reports the project.
     _host: FakeHostProgram,
 }
@@ -118,7 +118,7 @@ impl Session {
     /// # Errors
     ///
     /// Returns why the workbench could not be made or the solution not be opened.
-    fn open(desk: &Path, files: &[PathBuf]) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn open(desk: &Path, files: &[PathBuf]) -> Result<Self, Box<dyn Error>> {
         let project = path_below(desk, "Work/App/App.csproj");
         let host = FakeHostProgram::reporting(&[(&project, files.iter().map(PathBuf::as_path).collect())])?;
         let context = TestAppContext::single();
@@ -130,11 +130,11 @@ impl Session {
         }
         wait_until_loaded(&context, &workbench);
         context.run_until_parked();
-        Ok(Self { context, _workbench: workbench, _host: host })
+        Ok(Self { context, workbench, _host: host })
     }
 
     /// Runs the command `id` with the arguments `pairs` for `origin`, and lets what it started settle.
-    fn run(&self, origin: CommandOrigin, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+    pub(crate) fn run(&self, origin: CommandOrigin, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
         let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
         let outcome =
             self.context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| CommandDispatcher::run(CommandId::new(id), &arguments, origin_app)));
@@ -143,12 +143,12 @@ impl Session {
     }
 
     /// Opens the file at `path` as a person does.
-    fn open_file(&self, path: &Path) -> CommandOutcome {
+    pub(crate) fn open_file(&self, path: &Path) -> CommandOutcome {
         self.run(CommandOrigin::User, "file.open-file", &[("path", &path.to_string_lossy())])
     }
 
     /// Returns the text of the document of the file at `path`, as an agent reads it, or `None` when it is not open or has no text.
-    fn text_of(&self, path: &Path) -> Option<String> {
+    pub(crate) fn text_of(&self, path: &Path) -> Option<String> {
         let state = read_state(&self.context, "shell.documents");
         let documents = state.get("documents").and_then(Value::as_array)?;
         let document =
@@ -157,7 +157,7 @@ impl Session {
     }
 
     /// Returns what became of the save of the file at `path` and where its temporary file is or was, as an agent reads it, for each entry about that file.
-    fn results_for(&self, path: &Path) -> Vec<(String, PathBuf)> {
+    pub(crate) fn results_for(&self, path: &Path) -> Vec<(String, PathBuf)> {
         let state = read_state(&self.context, UNFINISHED_SAVES);
         let text = |entry: &Value, name: &str| entry.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         let entries = state.as_array().cloned().unwrap_or_default();
@@ -167,7 +167,7 @@ impl Session {
 
     /// Returns what `read` finds once that is something, or nothing after [`PATIENCE`]. A save beside its file is found by a thread that looks through the
     /// folders when the solution is loaded already, and the Output window shows what is written to it a moment later.
-    fn wait_for<Found>(&self, read: impl Fn(&Self) -> Vec<Found>) -> Vec<Found> {
+    pub(crate) fn wait_for<Found>(&self, read: impl Fn(&Self) -> Vec<Found>) -> Vec<Found> {
         let start = Instant::now();
         loop {
             self.context.executor().advance_clock(Duration::from_secs(1));
@@ -181,12 +181,12 @@ impl Session {
     }
 
     /// Returns what [`Session::results_for`] does once there is something.
-    fn wait_for_results(&self, path: &Path) -> Vec<(String, PathBuf)> {
+    pub(crate) fn wait_for_results(&self, path: &Path) -> Vec<(String, PathBuf)> {
         self.wait_for(|session| session.results_for(path))
     }
 
     /// Returns what the pane "Files" of the Output window says about the file at `path`, once it says something.
-    fn output_about(&self, path: &Path) -> Vec<String> {
+    pub(crate) fn output_about(&self, path: &Path) -> Vec<String> {
         self.wait_for(|session| session.shown_output_about(path))
     }
 

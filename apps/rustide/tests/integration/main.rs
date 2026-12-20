@@ -2,6 +2,7 @@
 
 mod building;
 mod changing_large_texts;
+mod choosing_versions;
 mod closed_folders;
 mod dangerous_commands;
 mod dialogs_that_fail;
@@ -32,6 +33,7 @@ mod quick_find_order;
 mod quick_find_output;
 mod quick_find_places;
 mod start_or_exit;
+mod undecided_versions;
 mod undo_redo;
 mod unfinished_saves;
 mod visible_build;

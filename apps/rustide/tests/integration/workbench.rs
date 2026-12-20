@@ -915,7 +915,7 @@ fn answer_request_when_the_next_tree_is_being_built_should_show_the_latest_finis
 }
 
 /// Opens the main window of `workbench`, lets it draw and returns it, or `None` when it did not open.
-fn open_window(context: &TestAppContext, workbench: &Workbench) -> Option<VisualTestContext> {
+pub(crate) fn open_window(context: &TestAppContext, workbench: &Workbench) -> Option<VisualTestContext> {
     context.update(|app| {
         let bounds = main_window_bounds(app, false);
         open_main_window(app, workbench, bounds);

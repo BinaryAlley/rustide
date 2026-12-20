@@ -4,7 +4,7 @@ use std::fmt;
 
 use gpui::App;
 
-use crate::{Question, question_service::Answered};
+use crate::{Question, VersionComparison, question_service::Answered};
 
 /// A question that Rustide asks by itself, as a feature hands it over when it is about to open ([`crate::QuestionService::ask_when_quiet`]).
 pub struct PreparedQuestion {
@@ -12,17 +12,25 @@ pub struct PreparedQuestion {
     pub(crate) question: Question,
     /// What the feature does with the answer.
     pub(crate) answered: Answered,
+    /// The two versions of a file that it is about.
+    pub(crate) comparison: Option<VersionComparison>,
 }
 
 impl PreparedQuestion {
     /// Creates one that asks `question`; `answered` gets the identifier of the answer, as with [`crate::QuestionService::ask`].
     pub fn new(question: Question, answered: impl FnOnce(&'static str, &mut App) + 'static) -> Self {
-        Self { question, answered: Box::new(answered) }
+        Self { question, answered: Box::new(answered), comparison: None }
+    }
+
+    /// Returns it with `comparison` in place of the list of items, for a question about two versions of one file (QUESTION-010).
+    #[must_use]
+    pub fn with_comparison(self, comparison: VersionComparison) -> Self {
+        Self { comparison: Some(comparison), ..self }
     }
 }
 
 impl fmt::Debug for PreparedQuestion {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("PreparedQuestion").field("question", &self.question).finish_non_exhaustive()
+        formatter.debug_struct("PreparedQuestion").field("question", &self.question).field("comparison", &self.comparison).finish_non_exhaustive()
     }
 }

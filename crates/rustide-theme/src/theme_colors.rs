@@ -298,6 +298,12 @@ pub struct ThemeColors {
     pub dialog_fill: ThemeColor,
     /// The 1 px border of a dialog's list box (EDITOR-121).
     pub dialog_list_border: ThemeColor,
+    /// The fill of a line that only the left one of two versions has (FILECMD-043).
+    pub comparison_removed_fill: ThemeColor,
+    /// The fill of a line that only the right one of two versions has (FILECMD-043).
+    pub comparison_added_fill: ThemeColor,
+    /// The fill of a gap where the other one of two versions has a line (FILECMD-043).
+    pub comparison_gap_fill: ThemeColor,
     /// The fill of a dialog button other than the default one (EDITOR-121).
     pub dialog_button_fill: ThemeColor,
     /// The fill of a dialog's default button, the one Enter presses (EDITOR-121).

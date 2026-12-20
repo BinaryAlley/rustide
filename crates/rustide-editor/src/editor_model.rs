@@ -1193,13 +1193,45 @@ impl EditorModel {
             return Ok(None);
         }
         let begins_at = |edits: &[TextEdit], offset: ByteOffset| edits.binary_search_by_key(&offset, |edit| edit.range.start).is_ok();
-        let (step, other_side) = self.take_over(change, |edits, offset| if begins_at(edits, offset) { Bias::Left } else { Bias::Right })?;
+        let (step, other_side) = self.take_over(change, |edits, offset| EndPlace::Beside(if begins_at(edits, offset) { Bias::Left } else { Bias::Right }))?;
         self.history.name_next(name);
         self.history.record(step, EditKind::Other);
         if let Some(kept) = other_side {
             self.history.keep_other_side(HistoryDirection::Undo, kept);
         }
         Ok(self.history.newest())
+    }
+
+    /// Takes the text of the file on the disk over, which `change` makes of this one, with `line_ending` for new lines, as one undoable step called `name`. The
+    /// document counts as saved then (OUTSIDE-013, OUTSIDE-014). When the step before this one did the same, both are one step. Ends of selections stay at
+    /// their text, and those inside of replaced text at their line and column (OUTSIDE-011, OUTSIDE-012). Returns which step it is, or `None` when the text
+    /// was that already and there is none.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::ChangeOutdated`] when the document does not take the change any more ([`Self::takes`]); nothing changes then.
+    pub fn put_loaded_text(&mut self, change: PreparedChange, line_ending: LineEnding, name: &'static str) -> Result<Option<StepId>, EditorError> {
+        if !self.takes(&change) {
+            return Err(EditorError::ChangeOutdated);
+        }
+        self.line_ending = line_ending;
+        if change.edits.is_empty() || !change.changes_text {
+            self.history.mark_saved();
+            return Ok(None);
+        }
+        let before = self.buffer.snapshot();
+        let (step, other_side) = self.take_over(change, |edits, offset| place_after_loading(edits, offset, &before))?;
+        let is_new_step = self.history.record_loading(step, name)?;
+        if let Some(kept) = other_side.filter(|_| is_new_step) {
+            self.history.keep_other_side(HistoryDirection::Undo, kept);
+        }
+        self.history.mark_saved();
+        Ok(self.history.newest())
+    }
+
+    /// Sets the line ending that new lines get from now on, such as when the step is undone that brought another one.
+    pub const fn set_line_ending(&mut self, line_ending: LineEnding) {
+        self.line_ending = line_ending;
     }
 
     /// Takes `change` back, which was made in the file before it was opened, and records it as the step called `name` that Redo makes next. The document counts
@@ -1215,7 +1247,7 @@ impl EditorModel {
         }
         let back = self.text_to_change().change(change.inverse().to_vec())?;
         self.inserted_pairs.clear();
-        let (UndoStep { edits, inverse, before, after }, other_side) = self.take_over(back, |_, _| Bias::Left)?;
+        let (UndoStep { edits, inverse, before, after }, other_side) = self.take_over(back, |_, _| EndPlace::Beside(Bias::Left))?;
         let id = self.history.record_undone(UndoStep { edits: inverse, inverse: edits, before: after, after: before }, name);
         if let Some(kept) = other_side {
             self.history.keep_other_side(HistoryDirection::Redo, kept);
@@ -1313,19 +1345,27 @@ impl EditorModel {
         Ok(())
     }
 
-    /// Makes the text of `change` the text, with every end of a selection at its text, on the side that `bias_of` says for it and the edits. Returns the step
-    /// that this was, and the side that was left when the edits are so many that it is worth keeping.
-    fn take_over(&mut self, change: PreparedChange, bias_of: impl Fn(&[TextEdit], ByteOffset) -> Bias) -> Result<(UndoStep, Option<OtherSide>), EditorError> {
+    /// Makes the text of `change` the text, with every end of a selection where `place_of` says for it and the edits. Returns the step that this was, and the
+    /// side that was left when the edits are so many that it is worth keeping.
+    fn take_over(
+        &mut self,
+        change: PreparedChange,
+        place_of: impl Fn(&[TextEdit], ByteOffset) -> EndPlace,
+    ) -> Result<(UndoStep, Option<OtherSide>), EditorError> {
         let PreparedChange { edits, inverse, edited, followers, was_classified, .. } = change;
-        let version = self.buffer.version();
-        self.buffer.put(&edited)?;
+        let before_change = self.buffer.snapshot();
+        let version = before_change.version();
+        let text = self.buffer.put(&edited)?;
         let left_followers = mem::replace(&mut self.followers, followers);
         if !was_classified {
             self.whole_to_classify_since = Some(self.buffer.version());
         }
         self.move_inserted_pairs(&edits, version);
         let before = self.selections.without_goals();
-        let place = |offset: ByteOffset| self.buffer.map_offset(offset, version, bias_of(&edits, offset)).unwrap_or(offset);
+        let place = |offset: ByteOffset| match place_of(&edits, offset) {
+            EndPlace::Beside(bias) => self.buffer.map_offset(offset, version, bias).unwrap_or(offset),
+            EndPlace::SameLineAndColumn => text.offset_of(before_change.position_of(offset)),
+        };
         let moved = self.selections.all().map(|selection| Selection::new(place(selection.anchor), place(selection.head)));
         self.replace_selections(Selections::from_selections(moved, self.selections.primary_index()));
         let other_side = (edits.len() >= EDITS_OF_A_LARGE_CHANGE).then_some(OtherSide { edited, followers: left_followers });
@@ -2306,6 +2346,29 @@ fn moved_before_insertions(offset: ByteOffset, edits: &[TextEdit]) -> ByteOffset
 /// Returns whether `outer` holds `inner` and is larger.
 fn contains_strictly(outer: &Range<ByteOffset>, inner: &Range<ByteOffset>) -> bool {
     outer.start <= inner.start && inner.end <= outer.end && outer != inner
+}
+
+/// Where an end of a selection goes when the text under it changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EndPlace {
+    /// It stays at its text, and where that changes, on this side of the new one.
+    Beside(Bias),
+    /// It has the same line and column, or the nearest there are.
+    SameLineAndColumn,
+}
+
+/// Returns where an end of a selection at `offset` of the text `before` goes when `edits` put the text of the disk in place (OUTSIDE-011, OUTSIDE-012).
+fn place_after_loading(edits: &[TextEdit], offset: ByteOffset, before: &TextSnapshot) -> EndPlace {
+    let next = edits.partition_point(|edit| edit.range.end < offset);
+    let Some(edit) = edits.get(next).filter(|edit| edit.range.start <= offset) else { return EndPlace::Beside(Bias::Right) };
+    let is_at_start_of_line = || offset != before.length() && before.position_of(offset).offset_in_line == ByteOffset::default();
+    if edit.range.start < offset && offset < edit.range.end {
+        EndPlace::SameLineAndColumn
+    } else if edit.range.start < offset || (edit.range.is_empty() && is_at_start_of_line()) {
+        EndPlace::Beside(Bias::Right)
+    } else {
+        EndPlace::Beside(Bias::Left)
+    }
 }
 
 #[cfg(test)]

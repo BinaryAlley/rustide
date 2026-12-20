@@ -2,7 +2,7 @@
 
 use std::{mem, ops::Range, sync::Arc};
 
-use rustide_text::{EditedText, TextEdit};
+use rustide_text::{EditedText, TextEdit, TextError, compose_edits};
 
 use crate::{SavePoint, Selections, StepId, text_followers::TextFollowers};
 
@@ -39,7 +39,7 @@ impl UndoHistory {
         let can_join = match kind {
             EditKind::Typing => self.can_merge,
             EditKind::Continuation => true,
-            EditKind::Other => false,
+            EditKind::Loading | EditKind::Other => false,
         };
         let saved = self.saved;
         let joins = |last: &UndoEntry| (kind == EditKind::Continuation || last.kind == EditKind::Typing) && Some(last.id) != saved;
@@ -52,6 +52,28 @@ impl UndoHistory {
         let entry = self.new_entry(step, self.next_name, kind);
         self.undo.push(entry);
         self.can_merge = kind == EditKind::Typing;
+    }
+
+    /// Records `step`, which put the text of the disk in place, as the action called `name`. When the newest action did that too, both become one that goes
+    /// back to the text before the first of them (OUTSIDE-013). Returns whether it is an action of its own.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`TextError`] when the steps do not follow each other; nothing is recorded then.
+    pub(crate) fn record_loading(&mut self, step: UndoStep, name: &'static str) -> Result<bool, TextError> {
+        let Some(last) = self.undo.last_mut().filter(|last| last.kind == EditKind::Loading) else {
+            self.name_next(name);
+            self.record(step, EditKind::Loading);
+            return Ok(true);
+        };
+        let edits = compose_edits(last.steps.iter().map(|earlier| earlier.edits.as_slice()).chain([step.edits.as_slice()]))?;
+        let inverse = compose_edits([step.inverse.as_slice()].into_iter().chain(last.steps.iter().rev().map(|earlier| earlier.inverse.as_slice())))?;
+        last.after = step.after.clone();
+        last.steps = vec![Arc::new(UndoStep { edits, inverse, before: last.before.clone(), after: step.after })];
+        last.other_side = None;
+        self.discarded.extend(self.redo.drain(..).filter(|entry| entry.other_side.is_some()));
+        self.can_merge = false;
+        Ok(false)
     }
 
     /// Keeps `other_side` with the next action in `direction`, so that going through it takes over what is there already.
@@ -281,6 +303,8 @@ pub(crate) struct UndoStep {
 pub(crate) enum EditKind {
     /// Characters typed one after another.
     Typing,
+    /// The text of the disk was put in place, because something else has changed the file.
+    Loading,
     /// Anything else: deleting, pasting, indenting, a new line.
     Other,
     /// The second change of the action whose change was recorded just before, such as the indentation Enter writes

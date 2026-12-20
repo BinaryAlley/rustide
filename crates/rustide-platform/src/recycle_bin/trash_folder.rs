@@ -10,7 +10,7 @@ use std::{
 
 use jiff::Zoned;
 
-use crate::{RecycleBinError, temporary_file::is_short_enough};
+use crate::{RecycleBinError, marked_name::marked_name, temporary_file::is_short_enough};
 
 /// The name of the folder for what was thrown away.
 const FILES_FOLDER: &str = "files";
@@ -23,12 +23,6 @@ const INFORMATION_ENDING: &str = ".trashinfo";
 
 /// How many names are tried for an item. As many items of one name mean that something else is wrong.
 const MOST_NAMES: u32 = 10_000;
-
-/// How much shorter a name that is too long gets at once.
-const SHORTENING: usize = 8;
-
-/// How many bytes an ending can have that a name keeps when it gets shorter. A longer one is no ending that says what a file is.
-const LONGEST_ENDING: usize = 32;
 
 /// The signs that stand for themselves in the path of an item, besides letters and digits.
 const PLAIN_SIGNS: &[u8] = b"-_.!~*'()/";
@@ -186,15 +180,8 @@ fn numbered(name: &OsStr, number: u32) -> OsString {
     if number == 1 && fits(&shown) {
         return name.to_os_string();
     }
-    let path = Path::new(&*shown);
-    let ending = path.extension().map(|extension| format!(".{}", extension.to_string_lossy())).filter(|text| text.len() <= LONGEST_ENDING).unwrap_or_default();
     let mark = if number == 1 { String::new() } else { format!(" ({number})") };
-    let mut beginning: String = shown.strip_suffix(&ending).unwrap_or(&shown).to_owned();
-    while !fits(&format!("{beginning}{mark}{ending}")) && !beginning.is_empty() {
-        let kept = beginning.chars().count().saturating_sub(SHORTENING);
-        beginning = beginning.chars().take(kept).collect();
-    }
-    format!("{beginning}{mark}{ending}").into()
+    marked_name(name, &mark, fits)
 }
 
 /// Returns `path` as it stands in an address: each byte that is not a letter, a digit or one of [`PLAIN_SIGNS`] as a sign `%` and two digits.

@@ -67,6 +67,11 @@ pub struct PreparedChange {
 }
 
 impl PreparedChange {
+    /// Returns whether there is nothing to change.
+    pub const fn is_empty(&self) -> bool {
+        self.edits.is_empty()
+    }
+
     /// Returns the text before the change.
     pub const fn before(&self) -> &TextSnapshot {
         self.edited.before()

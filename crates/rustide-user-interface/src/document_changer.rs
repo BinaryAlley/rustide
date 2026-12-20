@@ -6,7 +6,7 @@ use gpui::{App, Entity, SharedString};
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_text::ReversibleEdits;
 
-use crate::{DocumentView, TextStep};
+use crate::{DocumentView, TextFromDisk, TextStep};
 
 /// Makes a step of something and returns which one it is, or `None` when the text was that already.
 type StepMaker<Change> = Rc<dyn Fn(Change, &mut App) -> Result<Option<StepId>, String>>;
@@ -20,6 +20,9 @@ type TextReader = Rc<dyn Fn(&App) -> Option<TextToChange>>;
 /// Takes back a change that was made before the document was opened.
 type ChangeReverser = Rc<dyn Fn(&ReversibleEdits, SharedString, &mut App) -> Result<StepId, String>>;
 
+/// Puts the text in place that the file of a document has on the disk.
+type DiskTextTaker = Rc<dyn Fn(TextFromDisk, &mut App) -> Result<(), String>>;
+
 /// The ways in which the text of a document changes as one step, whatever kind of editor shows it. [`crate::DocumentEntry`] says who may use them.
 #[derive(Clone)]
 pub(crate) struct DocumentChanger {
@@ -31,6 +34,8 @@ pub(crate) struct DocumentChanger {
     pub(crate) takes_change: ChangeCheck,
     /// Puts such a change in place, as a step with this name.
     pub(crate) put_change: StepMaker<(PreparedChange, SharedString)>,
+    /// Puts the text in place that the file has on the disk.
+    pub(crate) take_from_disk: DiskTextTaker,
     /// Takes back a change that was made before the document was opened.
     pub(crate) take_back_change: ChangeReverser,
 }
@@ -38,12 +43,13 @@ pub(crate) struct DocumentChanger {
 impl DocumentChanger {
     /// Creates what changes the text of the document shown by `view`.
     pub(crate) fn new<V: DocumentView>(view: &Entity<V>) -> Self {
-        let [changed, read, checked, placed, reversed] = [(); 5].map(|()| view.clone());
+        let [changed, read, checked, placed, loaded, reversed] = [(); 6].map(|()| view.clone());
         Self {
             change_text: Rc::new(move |step, app| changed.update(app, |document, context| document.change_text(step, context))),
             text_to_change: Rc::new(move |app| read.read(app).text_to_change()),
             takes_change: Rc::new(move |change, app| checked.read(app).takes_change(change)),
             put_change: Rc::new(move |(change, name), app| placed.update(app, |document, context| document.put_change(change, name, context))),
+            take_from_disk: Rc::new(move |text, app| loaded.update(app, |document, context| document.take_from_disk(text, context))),
             take_back_change: Rc::new(move |change, name, app| reversed.update(app, |document, context| document.take_back_change(change, name, context))),
         }
     }

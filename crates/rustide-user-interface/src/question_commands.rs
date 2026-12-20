@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::App;
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, ParameterKind};
 
-use crate::{AgentPermissions, CommandDispatcher, CommandHandler, QuestionService, StateRegistry};
+use crate::{AgentPermissions, CommandDispatcher, CommandHandler, QuestionService, StateRegistry, comparison_commands::register_comparison_commands};
 
 /// Answers the open question, as its buttons do.
 pub const ANSWER_QUESTION: CommandId = CommandId::new("window.answer-question");
@@ -34,8 +34,8 @@ const ANSWER_ACCESS: AgentAccess = AgentAccess::DependsOnState {
     explanation: "What an AI agent needs for it depends on the open question: read the state shell.question, which lists the permissions of each answer and whether an agent may give it now.",
 };
 
-/// Registers the command that answers the open question and the state `shell.question`. The shell does this with its other commands, before any feature
-/// registers its kinds of questions.
+/// Registers the command that answers the open question, those that go through the differences between two versions that it shows, and the state
+/// `shell.question`. The shell does this with its other commands, before any feature registers its kinds of questions.
 ///
 /// # Errors
 ///
@@ -48,10 +48,11 @@ pub fn register_question_commands(app: &mut App) -> Result<(), CommandError> {
     let command = Command::new(ANSWER_QUESTION, "Answer Question").with_parameters(ANSWER_PARAMETERS).with_agent_access(ANSWER_ACCESS);
     CommandDispatcher::register(app, command, Some(answer))?;
     CommandDispatcher::set_agent_needs(app, ANSWER_QUESTION, Rc::new(QuestionService::agent_needs));
+    register_comparison_commands(app)?;
     StateRegistry::register_long(
         app,
         QUESTION_STATE,
-        "The open question, which every other window waits for: its number, kind, title, text and note, its answers with what an AI agent needs for each, who caused it, and its items. Every field is null or empty while no question is open.",
+        "The open question, which every other window waits for: its number, kind, title, text and note, its answers with what an AI agent needs for each, who caused it, its items, and, when it is about two versions of a file, their comparison, of which start and count choose the rows. Every field is null or empty while no question is open.",
         Rc::new(|reader_app, part| QuestionService::state(reader_app, part, &|permission| AgentPermissions::is_on(reader_app, permission))),
     )
     .map_err(|id| CommandError::DuplicateId { id: CommandId::new(id) })
