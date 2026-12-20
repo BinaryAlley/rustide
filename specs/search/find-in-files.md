@@ -146,8 +146,9 @@ Examples use the solution `Shop`.
   (decision, 2026-12-19).
 
   **While a search runs** (observed, 2026-12-20) a thin line between the line that repeats the search and the headings has
-  a part in the accent color that moves from left to right again and again, and the last line is empty, as how long it
-  takes is not known. The numbers come at the end. Results show as they are found. In the product they stand in one flat
+  a part in the accent color that moves, and the last line is empty, as how long it takes is not known. In Rustide it goes
+  from left to right and back, without a pause until the very end of the search, and the same line runs along the lower
+  edge of the window "Find and Replace" (operator, 2026-12-20). The numbers come at the end. Results show as they are found. In the product they stand in one flat
   list until the end and are grouped then; Rustide groups them from the start, so that none moves (FINDFILES-041,
   decision). While results are appended, the last line keeps the numbers of the search before.
 - **FINDFILES-032** (stage 1, or the stage in the table) — **Toolbar** (observed, names are the tooltips). "|" marks a

@@ -71,7 +71,9 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   From left to right the first row holds the button that switches to Replace, the search text, Find Next with its arrow,
   and Close. The second row begins under the search text: Match case, Match whole word, Use regular expressions, then
   where to search, whose arrow stands under the one of Find Next. Along the bottom edge runs a line in the accent color
-  while the focus is in the box; without the focus the line is gone and the box keeps its height.
+  while the focus is in the box; without the focus the line is gone and the box keeps its height. While a search or a
+  replacement that was started in the box runs, and it takes longer than a moment, only a part of that line has the accent
+  color and goes from left to right and back until the end, with the focus or without it (operator, 2026-12-20).
 
   With Replace (stage 2) a row for the new text stands between the two: its box under the search text and as wide, then
   Replace Next and Replace All. The options move down, the box grows by that much, and everything else keeps its place.
@@ -155,14 +157,16 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
 - **QUICKFIND-012** (stage 1) — **Find Next Selected** (Ctrl+F3) and **Find Previous Selected** (Ctrl+Shift+F3) search for the
   selected text or the word at the caret, without opening the box (public documentation for the commands). It goes by
   the options, but never takes the text for an expression. An open box then shows the text (decision).
-- **QUICKFIND-013** (stage 1) — **How many**: the box shows which match is selected and how many there are, such as
-  "3 of 17", or "17 matches" while none is exactly the selection, and "..." until the whole text has been searched
-  (decision; the product shows no number, observed). When nothing is found in the current document, the current block or the
+- **QUICKFIND-013** (stage 1) — **How many**: the status bar shows which match is selected and how many there are, such
+  as "3 of 17", or "17 matches" while none is exactly the selection, and "..." until the whole text has been searched
+  (decision; the product shows no number, observed). It stands there and not in the box, where it took the room of a
+  longer search text (operator, 2026-12-20). When nothing is found in the current document, the current block or the
   selection, the search text has a red border, already while the user types (observed, 2026-12-20), and "No matches"
-  stands in the place of the number; after a command the status bar says it too (decision; the product shows a message
+  stands in the place of the number, also after a command (decision; the product shows a message
   box as well, observed). With a wider place the border never gets red, also after a step that found nothing (observed,
   2026-12-20). The selection in the editor stays as it was (observed).
-  The number stands inside the search text, in front of the cross. A wrong expression has the same red border (observed);
+  The number follows the box that has the focus, or was used last, and goes away when that box closes. A message that a
+  step has, such as that the search began again, stands behind it. A wrong expression has the same red border (observed);
   it differs by its tooltip on the search text, which is the reason why it is wrong, and by having no "No matches"
   (decision).
 - **QUICKFIND-014** (stage 1) — **Marks** show behind the text and as small marks in the vertical scroll bar (observed).
