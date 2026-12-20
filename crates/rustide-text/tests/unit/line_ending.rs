@@ -37,6 +37,19 @@ fn as_str_and_name_when_called_should_match_the_line_ending() {
 }
 
 #[test]
+fn apply_to_when_line_breaks_are_mixed_should_make_them_all_this_one() {
+    for line_ending in [LineEnding::LineFeed, LineEnding::CarriageReturnLineFeed, LineEnding::CarriageReturn] {
+        for text in ["a\r\nb\rc\n\nd", "a\nb\nc\n\nd"] {
+            // Act
+            let applied = line_ending.apply_to(text);
+
+            // Assert
+            assert_eq!(applied, ["a", "b", "c", "", "d"].join(line_ending.as_str()), "{line_ending:?}, text: {text:?}");
+        }
+    }
+}
+
+#[test]
 fn of_system_when_called_should_be_the_one_new_files_get_here() {
     // Act
     let line_ending = LineEnding::of_system();

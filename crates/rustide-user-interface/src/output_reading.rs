@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use rustide_editor::{Movement, offset_at_column, text_columns, word_length_after, word_length_before, word_lengths_around};
+use rustide_editor::{Movement, home_offset, offset_at_column, text_columns, word_length_after, word_length_before, word_lengths_around};
 use rustide_workspace::{OUTPUT_TAB_SIZE, OutputSnapshot};
 
 use crate::{OutputPlace, OutputScroll, OutputViewport, to_count, to_float};
@@ -345,8 +345,7 @@ fn target_of(movement: Movement, head: OutputPlace, goal_column: Option<usize>, 
         Movement::Row(row) => vertical(row.get()),
         Movement::LineStart => {
             let text = snapshot.line(head.line).map_or("", |line| line.text);
-            let indentation = text.len().saturating_sub(text.trim_start_matches([' ', '\t']).len());
-            (OutputPlace { offset: if head.offset == indentation { 0 } else { indentation }, ..head }, None)
+            (OutputPlace { offset: home_offset(text.chars(), head.offset), ..head }, None)
         }
         Movement::LineEnd => (end_of_line(head.line, snapshot), None),
         Movement::DocumentStart => (OutputPlace::default(), None),

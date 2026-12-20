@@ -35,6 +35,14 @@ impl LineEnding {
         }
     }
 
+    /// Returns `text` with all its line breaks, of every kind, made this one.
+    pub fn apply_to(self, text: &str) -> String {
+        if !text.contains('\r') && self == Self::LineFeed {
+            return text.to_owned();
+        }
+        text.replace("\r\n", "\n").replace('\r', "\n").replace('\n', self.as_str())
+    }
+
     /// Returns the line ending of the first line of `text`, or `None` when it has a single line.
     pub fn detect(text: &str) -> Option<Self> {
         let position = text.find(['\n', '\r'])?;

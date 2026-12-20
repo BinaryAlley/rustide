@@ -1,8 +1,11 @@
 //! Unit tests for [`TextField`].
 
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{cell::RefCell, ops::Range, rc::Rc, time::Duration};
 
-use gpui::{ClipboardItem, Entity, Focusable as _, Hsla, Modifiers, MouseButton, Subscription, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    Bounds, ClipboardItem, Entity, EntityInputHandler as _, Focusable as _, Hsla, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Subscription,
+    TestAppContext, VisualTestContext, point, px, size,
+};
 
 use super::{TextField, TextFieldEvent, TextFieldStyle};
 use crate::UndoDirection;
@@ -43,6 +46,13 @@ impl FieldFixture {
     /// Returns the field's text and selection.
     fn read(&mut self) -> (String, Range<usize>) {
         self.field.read_with(&self.window, |field, _| (field.text().to_owned(), field.selection()))
+    }
+
+    /// Returns where the characters `range` are drawn, where every one of them has one byte, or `None` before the first frame.
+    fn place_of(&mut self, range: Range<usize>) -> Option<Bounds<Pixels>> {
+        let field = self.field.clone();
+        let element = Bounds::new(point(px(0.0), px(0.0)), size(px(100.0), px(20.0)));
+        self.window.update(|window, app| field.update(app, |shown, context| shown.bounds_for_range(range, element, window, context)))
     }
 
     /// Forgets what the field reported so far.
@@ -480,4 +490,190 @@ fn was_extended_when_the_text_changes_should_be_so_only_after_typing_at_its_end(
         // Assert
         assert_eq!((before, fixture.field.read_with(&fixture.window, |field, _| field.was_extended())), (false, expected), "{keys}");
     }
+}
+
+/// Covers TEXTFIELD-002: a click on the left half of a character puts the caret before it and one on the right half behind it, also for the last character.
+/// Right of the text it goes to the end.
+#[test]
+fn pointer_down_when_on_one_half_of_a_character_should_put_the_caret_at_that_side() {
+    // Arrange
+    let mut fixture = FieldFixture::new("one");
+
+    for index in 0..3_usize {
+        for (share, expected) in [(0.25, index), (0.75, index + 1)] {
+            let character = fixture.place_of(index..index + 1).expect("the text is drawn");
+            let position = point(character.left() + character.size.width * share, character.center().y);
+
+            // Act
+            fixture.window.simulate_click(position, Modifiers::none());
+
+            // Assert
+            assert_eq!(fixture.read().1, expected..expected, "{share} of the character at {index}");
+        }
+    }
+    fixture.window.simulate_click(point(px(90.0), px(10.0)), Modifiers::none());
+    assert_eq!(fixture.read().1, 3..3, "right of the text");
+}
+
+/// Covers TEXTFIELD-001 and EDITOR-051: with Ctrl the arrow keys go by words, and with Shift too they select them.
+#[test]
+fn key_down_when_control_and_an_arrow_are_pressed_should_go_by_words() {
+    // Arrange
+    let mut fixture = FieldFixture::new("one  two_b, three");
+    let steps = [
+        ("ctrl-left", 12..12),
+        ("ctrl-left", 10..10),
+        ("ctrl-left", 5..5),
+        ("right ctrl-left", 5..5),
+        ("ctrl-left ctrl-left", 0..0),
+        ("ctrl-right", 5..5),
+        ("ctrl-right ctrl-right", 12..12),
+        ("ctrl-right ctrl-right", 17..17),
+        ("ctrl-shift-left", 12..17),
+        ("home ctrl-shift-right", 0..5),
+    ];
+
+    for (index, (keys, expected)) in steps.into_iter().enumerate() {
+        // Act
+        fixture.window.simulate_keystrokes(keys);
+
+        // Assert
+        assert_eq!(fixture.read().1, expected, "step {index}: {keys}");
+    }
+}
+
+/// Covers TEXTFIELD-001, EDITOR-065, UNDOREDO-012 and UNDOREDO-030: Ctrl+Backspace and Ctrl+Delete delete a word in one step, or just what is selected.
+#[test]
+fn key_down_when_control_and_a_deleting_key_are_pressed_should_delete_a_word() {
+    // Arrange
+    let cases = [
+        ("ctrl-backspace", ("one two ", 8)),
+        ("left left ctrl-backspace", ("one two ee", 8)),
+        ("ctrl-left ctrl-delete", ("one two ", 8)),
+        ("left left ctrl-delete", ("one two thr", 11)),
+        ("shift-left ctrl-backspace", ("one two thre", 12)),
+        ("home shift-right ctrl-delete", ("ne two three", 0)),
+    ];
+
+    for (keys, (text, caret)) in cases {
+        let mut fixture = FieldFixture::new("one two three");
+
+        // Act
+        fixture.window.simulate_keystrokes(keys);
+        let deleted = fixture.read();
+        let names = fixture.field.read_with(&fixture.window, |field, _| field.step_names(UndoDirection::Undo, 0..9));
+        fixture.window.simulate_keystrokes("ctrl-z");
+
+        // Assert
+        assert_eq!(deleted, (text.to_owned(), caret..caret), "case: {keys}");
+        assert_eq!(names, ["Delete Word"], "case: {keys}");
+        assert_eq!(fixture.read().0, "one two three", "case: {keys}");
+    }
+}
+
+/// Covers TEXTFIELD-001 and EDITOR-050: Home goes to the first character that is not blank, then to the start, and back again. In a text of blanks it goes to
+/// the start at once.
+#[test]
+fn key_down_when_home_is_pressed_should_stop_at_the_first_character_that_is_not_blank() {
+    // Arrange
+    let mut fixture = FieldFixture::new("  one");
+    let mut blanks = FieldFixture::new("   ");
+
+    // Act
+    let steps = ["home", "home", "home", "end shift-home"].map(|keys| {
+        fixture.window.simulate_keystrokes(keys);
+        fixture.read().1
+    });
+    blanks.window.simulate_keystrokes("home");
+
+    // Assert
+    assert_eq!(steps, [2..2, 0..0, 2..2, 2..5]);
+    assert_eq!(blanks.read().1, 0..0);
+}
+
+/// Covers TEXTFIELD-003: dragging selects character by character from where the button went down, also to the left. Once it is up, the pointer selects nothing.
+#[test]
+fn pointer_down_when_the_pointer_is_dragged_should_select_up_to_it() {
+    for (from, to, expected) in [(1, 4, 1..4), (4, 1, 1..4), (2, 2, 2..2)] {
+        // Arrange
+        let mut fixture = FieldFixture::new("one two");
+        let [start, end, far] = [from, to, 6].map(|index| fixture.place_of(index..index).expect("the text is drawn").center());
+
+        // Act
+        fixture.window.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        fixture.window.simulate_mouse_move(far, Some(MouseButton::Left), Modifiers::none());
+        fixture.window.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::none());
+        let dragged = fixture.read().1;
+        fixture.window.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+        fixture.window.simulate_mouse_move(far, None, Modifiers::none());
+
+        // Assert
+        assert_eq!(dragged, expected, "from {from} to {to}");
+        assert_eq!(fixture.read().1, expected, "after the button is up, from {from} to {to}");
+    }
+}
+
+/// Covers TEXTFIELD-003: the text scrolls along while the pointer is dragged out of the field at either side.
+#[test]
+fn pointer_down_when_the_pointer_is_dragged_out_of_the_field_should_scroll_the_text() {
+    // Arrange
+    let mut fixture = FieldFixture::new(&"x".repeat(60));
+    fixture.window.simulate_resize(size(px(100.0), px(20.0)));
+    let left = Some(MouseButton::Left);
+
+    for (key, from, to) in [("home", 50.0, 140.0), ("end", 50.0, -40.0)] {
+        fixture.window.simulate_keystrokes(key);
+        fixture.window.run_until_parked();
+
+        // Act
+        fixture.window.simulate_mouse_down(point(px(from), px(10.0)), MouseButton::Left, Modifiers::none());
+        fixture.window.simulate_mouse_move(point(px(to), px(10.0)), left, Modifiers::none());
+        fixture.window.run_until_parked();
+        let at_first = fixture.read().1;
+        for step in 0..20_u8 {
+            fixture.window.simulate_mouse_move(point(px(to + f32::from(step % 2)), px(10.0)), left, Modifiers::none());
+            fixture.window.executor().advance_clock(Duration::from_millis(100));
+            fixture.window.run_until_parked();
+        }
+        let in_the_end = fixture.read().1;
+        fixture.window.simulate_mouse_up(point(px(to), px(10.0)), MouseButton::Left, Modifiers::none());
+
+        // Assert
+        assert!(in_the_end.len() > at_first.len() && !at_first.is_empty(), "from {key}: {at_first:?}, then {in_the_end:?}");
+    }
+}
+
+/// Covers TEXTFIELD-003 and EDITOR-060: a double click selects the word under the pointer.
+#[test]
+fn pointer_down_when_clicked_twice_should_select_the_word() {
+    // Arrange
+    let mut fixture = FieldFixture::new("one two_b, six");
+    let position = fixture.place_of(5..6).expect("the text is drawn").center();
+
+    // Act
+    for click_count in [1, 2] {
+        let modifiers = Modifiers::none();
+        fixture.window.simulate_event(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count, first_mouse: false });
+        fixture.window.simulate_event(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count });
+    }
+
+    // Assert
+    assert_eq!(fixture.read().1, 4..9);
+}
+
+/// Covers TEXTFIELD-003 and TEXTFIELD-010: a pasted tab stays in the text and is as wide as four spaces, while a line break beside it becomes a space.
+#[test]
+fn key_down_when_text_with_a_tab_is_pasted_should_keep_the_tab() {
+    // Arrange
+    let mut fixture = FieldFixture::new("");
+    fixture.window.write_to_clipboard(ClipboardItem::new_string("a\tb\nc".to_owned()));
+
+    // Act
+    fixture.window.simulate_keystrokes("ctrl-v");
+    fixture.window.run_until_parked();
+
+    // Assert
+    assert_eq!(fixture.read(), ("a\tb c".to_owned(), 5..5));
+    let [tab, space] = [1..2, 3..4].map(|range| fixture.place_of(range).expect("the text is drawn").size.width);
+    assert!((tab - space * 4.0).abs() < px(1.0), "tab: {tab:?}, space: {space:?}");
 }

@@ -1,0 +1,38 @@
+//! Unit tests for the caret step functions.
+
+use super::{character_length_after, character_length_before, home_offset, indentation_length, word_step_after, word_step_before};
+
+#[test]
+fn character_lengths_when_called_should_count_a_crlf_as_one_character() {
+    for (text, after, before) in [("", 0, 0), ("a", 1, 1), ("\u{e9}x\u{1f600}", 2, 4), ("\r\n", 2, 2), ("\n\r", 1, 1), ("\rx\n", 1, 1)] {
+        // Act
+        let lengths = (character_length_after(text.chars()), character_length_before(text.chars().rev()));
+
+        // Assert
+        assert_eq!(lengths, (after, before), "text: {text:?}");
+    }
+}
+
+#[test]
+fn word_steps_when_called_should_pass_a_word_with_its_spaces_or_one_line_break() {
+    let cases = [("", 0, 0), ("one  two", 5, 3), ("one two ", 4, 4), ("\r\none\r\n", 2, 2), ("\n\n", 1, 1), ("  \nx,", 2, 1), ("x\n  ", 1, 2)];
+    for (text, after, before) in cases {
+        // Act
+        let steps = (word_step_after(text.chars()), word_step_before(text.chars().rev()));
+
+        // Assert
+        assert_eq!(steps, (after, before), "text: {text:?}");
+    }
+}
+
+#[test]
+fn home_offset_when_called_should_go_to_the_text_first_and_then_to_the_start() {
+    for (line, caret, expected) in [("  \tone", 5, 3), ("  \tone", 3, 0), ("  \tone", 1, 3), ("one", 2, 0), ("one", 0, 0), ("   ", 3, 0), ("", 0, 0)] {
+        // Act
+        let offset = home_offset(line.chars(), caret);
+
+        // Assert
+        assert_eq!(offset, expected, "line: {line:?}, caret: {caret}");
+        assert!([0, indentation_length(line.chars())].contains(&offset), "line: {line:?}, caret: {caret}");
+    }
+}

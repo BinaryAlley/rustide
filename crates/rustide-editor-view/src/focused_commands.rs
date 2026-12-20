@@ -58,6 +58,7 @@ impl FocusedAction {
             Some(EditTarget::TextField(field)) => {
                 let field = field.read(app);
                 match self {
+                    _ if !field.is_enabled() => false,
                     Self::Cut | Self::Copy => !field.selection().is_empty(),
                     Self::Delete => !field.text().is_empty(),
                     Self::Paste | Self::SelectAll => true,

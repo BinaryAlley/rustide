@@ -20,6 +20,7 @@ use crate::{
     Selections, StepId, StructureKind, StructureRegion, TextToChange, UpdatedClassification, VirtualSpace, ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_left, word_right},
+    caret_steps::home_offset,
     classification_map::overlay,
     classification_to_update::moved_to_current,
     indentation_provider::{block_indentation, line_indentation},
@@ -428,7 +429,7 @@ impl EditorModel {
             return self.type_with_pairs(character);
         }
         let record = if typed.is_some() { EditRecord::TYPING } else { EditRecord::step("Typing") };
-        let text = self.with_line_ending(text);
+        let text = self.line_ending.apply_to(text);
         self.type_at_carets(record, |_| text.clone())
     }
 
@@ -725,7 +726,7 @@ impl EditorModel {
     /// Returns [`EditorError::EditRejected`] when the buffer rejects the edit.
     pub fn paste(&mut self, copied: &CopiedText) -> Result<(), EditorError> {
         let record = EditRecord::step("Paste");
-        let text = self.with_line_ending(&copied.text);
+        let text = self.line_ending.apply_to(&copied.text);
         let lines: Vec<&str> = text.split(self.line_ending.as_str()).collect();
         let carets = self.selections.count();
         if carets > 1 && !copied.is_whole_line && lines.len() == carets {
@@ -1629,8 +1630,9 @@ impl EditorModel {
             Movement::WordLeft => (word_left(snapshot, head), None),
             Movement::WordRight => (word_right(snapshot, head), None),
             Movement::LineStart => {
-                let first = first_non_space(snapshot, line);
-                (if head == first { snapshot.line_start(line).unwrap_or_default() } else { first }, None)
+                let start = snapshot.line_start(line).unwrap_or_default().get();
+                let home = snapshot.line_text(line).map_or(0, |text| home_offset(text.chars(), head.get().saturating_sub(start)));
+                (ByteOffset::new(start.saturating_add(home)), None)
             }
             Movement::LineEnd => (snapshot.line_end(line).unwrap_or(head), None),
             Movement::DocumentStart => (ByteOffset::default(), None),
@@ -1837,14 +1839,6 @@ impl EditorModel {
             Indentation::Tabs => "\t".to_owned(),
             Indentation::Spaces => " ".repeat(self.settings.indent_size.max(1)),
         }
-    }
-
-    /// Returns `text` with its line breaks made this document's.
-    fn with_line_ending(&self, text: &str) -> String {
-        if !text.contains('\r') && self.line_ending == LineEnding::LineFeed {
-            return text.to_owned();
-        }
-        text.replace("\r\n", "\n").replace('\r', "\n").replace('\n', self.line_ending.as_str())
     }
 
     /// Deletes as Backspace (`is_backward`) or Delete does, with `range_of` giving the text an empty selection

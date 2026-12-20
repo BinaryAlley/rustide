@@ -122,8 +122,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
   their **keys** (`ListRows`), so that the selection and the place on the screen stay while rows come and go.
 - **List selection**: which rows of a list are selected (`ListSelection`). The **anchor** is the row a range starts from, the
   **current row** the one the keys go on from.
-- **Text field**: a one-line box the user types into, such as the editor's zoom box (`TextField`); Enter and Esc
-  report to the view that owns it.
+- **Text field**: a box the user types into (`TextField`), with one line, such as the editor's zoom box, or with several.
+  In one with one line, Enter and Esc report to the view that owns it. A long line of one with several lines wraps: its
+  text goes on in the next **row** (`TextRows`), without a line break.
 - **Row source**: what a tree control asks for the rows it is about to draw (`TreeView::set_row_source`), so that rows
   out of view are never built.
 - **State**: what a feature shows, registered under a stable identifier so that agents and tests can read it

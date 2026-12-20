@@ -2,11 +2,12 @@
 
 use std::{fs, ops::Range, sync::Arc};
 
-use rustide_commands::CommandOutcome;
+use gpui::{ClipboardItem, Focusable as _, hsla, px};
+use rustide_commands::{CommandId, CommandOutcome};
 use rustide_language::{LanguageServiceError, fixtures::FakeLanguageService};
 use rustide_syntax::{Classification, fixtures::FakeClassifier};
 use rustide_text::{ByteOffset, LineIndex, TextChange, TextPosition};
-use rustide_user_interface::open_at_place;
+use rustide_user_interface::{CommandDispatcher, TextField, TextFieldStyle, open_at_place};
 use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
 
@@ -205,6 +206,37 @@ fn copy_cut_and_paste_when_nothing_is_selected_should_move_whole_lines() {
     assert_eq!(after_cut, "first\nthird\n", "EDITOR-071");
     assert_eq!(after_paste, "second\nfirst\nthird\n", "a whole line pastes above the caret's line");
     assert_eq!(after_copy, "second\nfirst\nfirst\nthird\n");
+}
+
+/// Covers MENUBAR-030 and the disabled field among the edge cases of specs/shell/text-field.md: the commands that change or select the text are for enabled
+/// fields only, and never go to the document instead.
+#[test]
+fn edit_commands_when_the_focused_text_field_is_disabled_should_be_disabled() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("lines.cs", "first\n").expect("the file opens");
+    let black = hsla(0.0, 0.0, 0.0, 1.0);
+    let style = TextFieldStyle { caret: black, caret_width: px(1.0), selection: black };
+    let mut context = fixture.context.clone();
+    let (field, window) = context.add_window_view(|_, field_context| TextField::new("text", style, field_context));
+    window.update(|shown, app| {
+        app.write_to_clipboard(ClipboardItem::new_string("pasted".to_owned()));
+        shown.focus(&field.focus_handle(app), app);
+    });
+    field.update(window, TextField::select_all);
+    window.run_until_parked();
+
+    let enabled = [true, false].map(|is_enabled| {
+        // Act
+        field.update(window, |changed, field_context| changed.set_enabled(is_enabled, field_context));
+        window.run_until_parked();
+        ["edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select-all"]
+            .map(|id| fixture.context.read(|app| CommandDispatcher::is_enabled(app, CommandId::new(id))))
+    });
+
+    // Assert
+    assert_eq!(enabled, [[true; 5], [false; 5]], "while the field is enabled, and while it is not");
+    assert_eq!(fixture.text(), "first\n");
 }
 
 #[test]
