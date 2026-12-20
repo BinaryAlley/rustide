@@ -1,15 +1,20 @@
-//! The [`TreeView`] type: a virtualized tree that builds and draws only its visible rows (SETREE-005 to SETREE-014, SETREE-031).
+//! The [`TreeView`] type: a virtualized tree that builds and draws only its visible rows (SETREE-005 to SETREE-014, SETREE-031, GITCHANGES-045 to
+//! GITCHANGES-055).
 
-use std::{collections::BTreeSet, fmt, ops::Range, rc::Rc};
+use std::{cell::Cell, collections::BTreeSet, fmt, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy, Styled as _, StyledText, UniformListScrollHandle, Window, div,
-    prelude::FluentBuilder as _, px, transparent_black, uniform_list,
+    AnyElement, App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy, SharedString, Stateful,
+    StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText, UniformListScrollHandle, Window, canvas, div, prelude::FluentBuilder as _,
+    px, transparent_black, uniform_list,
 };
+use rustide_commands::CommandId;
 use rustide_theme::Theme;
 
-use crate::{ActiveTheme, RowExpansion, TreeRow, icon, list_scroll_bar::ListScrollBar, to_color};
+use crate::{
+    ActiveTheme, CommandDispatcher, RowExpansion, ToolbarButtonBounds, TooltipView, TreeRow, TreeRowButton, icon, list_scroll_bar::ListScrollBar, to_color,
+};
 
 /// The space left of the chevron slot of a row at depth 0.
 const ROW_LEFT: f32 = 2.0;
@@ -23,15 +28,34 @@ const STATUS_SLOT: f32 = 6.0;
 /// The space between the icon and the text.
 const ICON_TEXT_GAP: f32 = 6.0;
 
+/// The width of a button at the right end of a row.
+const BUTTON_WIDTH: f32 = 18.0;
+
+/// The width of the column of letters at the right end of a row, which keeps the letters in line and the buttons in their places (GITCHANGES-048).
+const LETTER_SLOT: f32 = 20.0;
+
+/// The thickness of the line through a struck-through text.
+const STRIKETHROUGH_THICKNESS: f32 = 1.0;
+
+/// How many rows the parent of a row is looked for at a time when Left is pressed.
+const PARENT_SCAN: usize = 64;
+
 /// What a tree view tells its owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TreeViewEvent {
     /// The row at this index was clicked.
     Selected(usize),
-    /// The chevron of the row at this index was clicked.
+    /// The row at this index is to expand or collapse: its chevron was clicked, or Right was pressed on it while collapsed or Left while expanded.
     Toggled(usize),
-    /// The row at this index was double-clicked.
+    /// The row at this index was double-clicked, or Enter was pressed on it.
     Activated(usize),
+    /// The button that stands for `command` on the row at `index` was pressed.
+    ButtonPressed {
+        /// The row's index.
+        index: usize,
+        /// The command the button stands for.
+        command: CommandId,
+    },
     /// The row at `index` was right-clicked at `position` in the window.
     ContextMenuRequested {
         /// The row's index.
@@ -72,6 +96,10 @@ struct RowMarks {
     not_implemented: Rc<BTreeSet<usize>>,
     /// Whether the rows have names only.
     has_names_only: bool,
+    /// The row the pointer is over.
+    hovered_row: Option<usize>,
+    /// Whether the row under the pointer is drawn with a fill.
+    marks_row_under_pointer: bool,
 }
 
 /// A tree whose rows the owner flattens. The owner either hands all of them over or says how to build those at a range of
@@ -81,6 +109,8 @@ struct RowMarks {
 pub struct TreeView {
     /// The rows, in display order.
     rows: RowSource,
+    /// The name that tells the tree, its rows, their parts and its scroll bar apart in debug selectors; `tree` unless [`Self::with_name`] changed it.
+    name: SharedString,
     /// The selected row.
     selected: Option<usize>,
     /// The row a context menu is open on.
@@ -89,6 +119,12 @@ pub struct TreeView {
     not_implemented: Rc<BTreeSet<usize>>,
     /// Whether the rows have names only.
     has_names_only: bool,
+    /// The row the pointer is over.
+    hovered_row: Option<usize>,
+    /// Whether the row under the pointer is drawn with a fill.
+    marks_row_under_pointer: bool,
+    /// Where the rows were drawn last in the window, for finding the row under the pointer.
+    viewport_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The focus that the selected row's look follows; `None` draws it as if the tree always had the focus.
     focus_handle: Option<FocusHandle>,
     /// The list's scroll position.
@@ -110,10 +146,14 @@ impl TreeView {
     pub fn new() -> Self {
         Self {
             rows: RowSource { row_count: 0, build_rows: Rc::new(|_, _| Vec::new()) },
+            name: SharedString::new_static("tree"),
             selected: None,
             context_row: None,
             not_implemented: Rc::default(),
             has_names_only: false,
+            hovered_row: None,
+            marks_row_under_pointer: false,
+            viewport_bounds: Rc::default(),
             focus_handle: None,
             scroll: UniformListScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
@@ -136,6 +176,23 @@ impl TreeView {
         self
     }
 
+    /// Returns the view called `name`, which tells the trees, their rows, their parts and their scroll bars apart in debug selectors (AGENTS.md rule 45): the
+    /// row 0 of a tree called `some-tree` is `some-tree-row-0`, its chevron `some-tree-row-0-chevron`, its text `some-tree-row-0-text`, its letter
+    /// `some-tree-row-0-letter`, the button for the command `git.stage` `some-tree-row-0-stage` and its scroll bar `some-tree-scroll-bar`. Without a name the
+    /// tree is called `tree`.
+    #[must_use]
+    pub fn with_name(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    /// Draws the row under the pointer with the highlight fill across the tree, as the trees of the Git Changes window do (GITCHANGES-052, THEMEDARK-167).
+    /// Trees that do not ask for it keep their rows as they are.
+    pub fn mark_row_under_pointer(&mut self, context: &mut Context<'_, Self>) {
+        self.marks_row_under_pointer = true;
+        context.notify();
+    }
+
     /// Shows `rows`, with `selected` selected.
     pub fn set_rows(&mut self, rows: Vec<TreeRow>, selected: Option<usize>, context: &mut Context<'_, Self>) {
         self.set_row_source(rows.len(), move |range, _| rows.get(range).unwrap_or_default().to_vec(), selected, context);
@@ -154,6 +211,7 @@ impl TreeView {
         self.selected = selected.filter(|index| *index < row_count);
         self.context_row = None;
         self.not_implemented = Rc::default();
+        self.hovered_row = self.hovered_row.filter(|index| *index < row_count);
         context.notify();
     }
 
@@ -176,6 +234,44 @@ impl TreeView {
         context.notify();
     }
 
+    /// Does what the key of `event` means in the tree, and returns whether the tree used it. The keys that move the selection emit [`TreeViewEvent::Selected`]
+    /// for the row to select and scroll it into view; Enter emits [`TreeViewEvent::Activated`] for the selected row; Right on a collapsed row and Left on an
+    /// expanded one emit [`TreeViewEvent::Toggled`]; Right on an expanded row selects its first child, and Left on a row that is not expanded selects its
+    /// parent. The tree changes nothing itself: its owner changes the selection or what is expanded when it handles the event. Keys with modifiers, keys the
+    /// tree does not use, Left and Right without a selected row, and any key while the tree has no rows, are left to the owner.
+    pub fn key_down(&mut self, event: &KeyDownEvent, context: &mut Context<'_, Self>) -> bool {
+        if event.keystroke.modifiers.modified() || self.rows.row_count == 0 {
+            return false;
+        }
+        let last = self.rows.row_count.saturating_sub(1);
+        let current = self.selected.filter(|index| *index <= last);
+        let page = self.page(context);
+        let step = |distance: usize, is_down: bool| match current {
+            Some(position) if is_down => position.saturating_add(distance).min(last),
+            Some(position) => position.saturating_sub(distance),
+            None => 0,
+        };
+        let target = match event.keystroke.key.as_str() {
+            "up" => step(1, false),
+            "down" => step(1, true),
+            "pageup" => step(page, false),
+            "pagedown" => step(page, true),
+            "home" => 0,
+            "end" => last,
+            "enter" => {
+                if let Some(index) = current {
+                    context.emit(TreeViewEvent::Activated(index));
+                }
+                return true;
+            }
+            "left" => return self.arrow_key(false, context),
+            "right" => return self.arrow_key(true, context),
+            _ => return false,
+        };
+        self.select_key(target, context);
+        true
+    }
+
     /// Scrolls just as far as it takes to show the row at `index`.
     pub fn scroll_to_row(&self, index: usize) {
         self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
@@ -194,62 +290,91 @@ impl TreeView {
         state.base_handle.set_offset(offset);
     }
 
-    /// Returns the row `row` at `index`, drawn.
-    fn render_row(entity: &Entity<Self>, index: usize, row: &TreeRow, marks: &RowMarks, theme: &Theme, window: &Window) -> AnyElement {
-        let colors = &theme.colors;
-        let metrics = &theme.metrics;
-        let depth = f32::from(u16::try_from(row.depth).unwrap_or(u16::MAX));
-        let chevron = match row.expansion {
-            RowExpansion::None => None,
-            RowExpansion::Collapsed => Some("chevron-collapsed"),
-            RowExpansion::Expanded => Some("chevron-expanded"),
-        };
-        let is_implemented = !marks.not_implemented.contains(&index);
-        let (row_height, indent) =
-            if marks.has_names_only { (metrics.options_tree_row_height, metrics.options_tree_indent) } else { (metrics.tree_row_height, metrics.tree_indent) };
-        let toggle_entity = entity.clone();
-        let mut chevron_slot = div().id("chevron").w(px(CHEVRON_SLOT)).h_full().flex().items_center().justify_center().flex_none();
-        if let Some(name) = chevron {
-            let wash = to_color(colors.not_implemented_icon_wash);
-            let glyph = div().relative().child(icon(name, window)).when(!is_implemented, |washed| washed.child(div().absolute().inset_0().bg(wash)));
-            chevron_slot = chevron_slot.child(glyph).on_mouse_down(MouseButton::Left, move |_, _, app| {
-                app.stop_propagation();
-                toggle_entity.update(app, |_, context| context.emit(TreeViewEvent::Toggled(index)));
-            });
+    /// Returns how many rows Page Up and Page Down go: as many as fit in the tree, and at least one.
+    fn page(&self, app: &App) -> usize {
+        let theme = ActiveTheme::of(app);
+        let row_height = if self.has_names_only { theme.metrics.options_tree_row_height } else { theme.metrics.tree_row_height };
+        usize::from(px(self.scroll.0.borrow().base_handle.bounds().size.height / px(row_height.get()))).max(1)
+    }
+
+    /// Reports the row at `index` as the one a key selected, and scrolls it into view, without changing the tree's selection.
+    fn select_key(&self, index: usize, context: &mut Context<'_, Self>) {
+        self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        context.emit(TreeViewEvent::Selected(index));
+        context.notify();
+    }
+
+    /// Does what Left, when `is_right` is false, or Right does from the selected row, and returns whether the tree used the key. The tree changes nothing
+    /// itself.
+    fn arrow_key(&self, is_right: bool, context: &mut Context<'_, Self>) -> bool {
+        let Some(index) = self.selected.filter(|index| *index < self.rows.row_count) else { return false };
+        let app: &App = context;
+        let rows = (self.rows.build_rows)(index..index.saturating_add(1).min(self.rows.row_count), app);
+        let Some((expansion, depth)) = rows.first().map(|row| (row.expansion, row.depth)) else { return true };
+        match (expansion, is_right) {
+            (RowExpansion::Collapsed, true) | (RowExpansion::Expanded, false) => {
+                context.emit(TreeViewEvent::Toggled(index));
+            }
+            (RowExpansion::Expanded, true) => {
+                if let Some(child) = self.child_of(index, depth, app) {
+                    self.select_key(child, context);
+                }
+            }
+            (RowExpansion::Collapsed | RowExpansion::None, false) => {
+                if let Some(parent) = self.parent_of(index, depth, app) {
+                    self.select_key(parent, context);
+                }
+            }
+            (RowExpansion::None, true) => {}
         }
-        let click_entity = entity.clone();
-        let menu_entity = entity.clone();
-        let mut element = div()
-            .id(ElementId::Integer(u64::try_from(index).unwrap_or(u64::MAX)))
-            .debug_selector(move || format!("tree-row-{index}"))
-            .h(px(row_height.get()))
-            .w_full()
-            .flex()
-            .flex_row()
-            .items_center()
-            .overflow_hidden()
-            .border_1()
-            .border_color(transparent_black())
-            .pl(px(ROW_LEFT + depth * indent.get() - 1.0))
-            .child(chevron_slot)
-            .when(marks.has_names_only, |names| names.child(div().w(px(metrics.options_tree_name_gap.get())).flex_none()))
-            .when(!marks.has_names_only, |with_icon| {
-                with_icon.child(div().w(px(STATUS_SLOT)).flex_none()).child(icon(row.icon, window)).child(div().w(px(ICON_TEXT_GAP)).flex_none())
-            })
-            .child(render_text(row, theme).when(!is_implemented, |text| text.text_color(to_color(colors.not_implemented_text))))
-            .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, app| {
-                let tree_event = if event.click_count >= 2 { TreeViewEvent::Activated(index) } else { TreeViewEvent::Selected(index) };
-                click_entity.update(app, |_, context| context.emit(tree_event));
-            })
-            .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, app| {
-                menu_entity.update(app, |_, context| context.emit(TreeViewEvent::ContextMenuRequested { index, position: event.position }));
-            });
-        if marks.context_row == Some(index) || (marks.context_row.is_none() && marks.selected == Some(index) && marks.is_focused) {
-            element = element.bg(to_color(colors.highlight_fill)).border_color(to_color(colors.highlight_border));
-        } else if marks.context_row.is_none() && marks.selected == Some(index) {
-            element = element.bg(to_color(colors.unfocused_selection_fill));
+        true
+    }
+
+    /// Updates the row under the pointer from `event`, for the tree drawn at the recorded viewport bounds.
+    fn pointer_moved(&mut self, event: &MouseMoveEvent, _window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(bounds) = self.viewport_bounds.get() else { return };
+        if !bounds.contains(&event.position) {
+            self.set_hovered_row(None, context);
+            return;
         }
-        element.into_any_element()
+        let theme = ActiveTheme::of(context);
+        let row_height = if self.has_names_only { theme.metrics.options_tree_row_height } else { theme.metrics.tree_row_height }.get();
+        let from_top = f32::from(event.position.y - bounds.top() - self.scroll_offset().y);
+        if from_top < 0.0 || row_height <= 0.0 {
+            self.set_hovered_row(None, context);
+            return;
+        }
+        let index = usize::from(px(from_top / row_height));
+        self.set_hovered_row((index < self.rows.row_count).then_some(index), context);
+    }
+
+    /// Sets the row under the pointer to `hovered` and draws the tree again when it changed.
+    fn set_hovered_row(&mut self, hovered: Option<usize>, context: &mut Context<'_, Self>) {
+        if self.hovered_row != hovered {
+            self.hovered_row = hovered;
+            context.notify();
+        }
+    }
+
+    /// Returns the row that is the first child of the row at `index` at `depth`, when it is shown.
+    fn child_of(&self, index: usize, depth: usize, app: &App) -> Option<usize> {
+        let child = index.checked_add(1).filter(|child| *child < self.rows.row_count)?;
+        let rows = (self.rows.build_rows)(child..child.saturating_add(1), app);
+        rows.first().filter(|row| row.depth > depth).map(|_| child)
+    }
+
+    /// Returns the row of the parent of the row at `index` at `depth`: the nearest row above it that is shallower.
+    fn parent_of(&self, index: usize, depth: usize, app: &App) -> Option<usize> {
+        let mut end = index;
+        while end > 0 {
+            let start = end.saturating_sub(PARENT_SCAN);
+            let rows = (self.rows.build_rows)(start..end, app);
+            if let Some(offset) = rows.iter().rposition(|row| row.depth < depth) {
+                return Some(start + offset);
+            }
+            end = start;
+        }
+        None
     }
 }
 
@@ -265,41 +390,279 @@ impl Render for TreeView {
             is_focused,
             not_implemented: Rc::clone(&self.not_implemented),
             has_names_only: self.has_names_only,
+            hovered_row: self.hovered_row,
+            marks_row_under_pointer: self.marks_row_under_pointer,
         };
         let background = if self.has_names_only { theme.colors.dialog_fill } else { theme.colors.tool_window_background };
         let list_theme = theme.clone();
+        let name = self.name.clone();
+        let rows_name = name.clone();
+        let scroll_bar_selector = format!("{name}-scroll-bar");
         let scroll_bar = self
             .scroll_bar
             .is_needed(&self.scroll.0.borrow().base_handle)
-            .then(|| self.scroll_bar.render(&self.scroll.0.borrow().base_handle, "tree-scroll-bar", |view: &mut Self| &mut view.scroll_bar, &theme, context));
-        let list = uniform_list("tree-rows", self.rows.row_count, move |range, list_window, app| {
+            .then(|| self.scroll_bar.render(&self.scroll.0.borrow().base_handle, scroll_bar_selector, |view: &mut Self| &mut view.scroll_bar, &theme, context));
+        let list = uniform_list(SharedString::from(format!("{name}-rows")), self.rows.row_count, move |range, list_window, app| {
             let rows = build_rows(range.clone(), app);
-            range.zip(&rows).map(|(index, row)| Self::render_row(&entity, index, row, &marks, &list_theme, list_window)).collect()
+            let renderer = RowRenderer { entity: &entity, name: &rows_name, marks: &marks, theme: &list_theme, window: list_window, app };
+            range.zip(&rows).map(|(index, row)| renderer.render(index, row)).collect()
         })
         .track_scroll(&self.scroll)
         .size_full();
         let in_step = self.scroll_bar.keep_in_step(&self.scroll.0.borrow().base_handle, scroll_bar.is_some(), context);
         let list_area = div().size_full().pr(px(if scroll_bar.is_some() { ListScrollBar::WIDTH } else { 0.0 })).child(list);
+        let recorded_bounds = Rc::clone(&self.viewport_bounds);
+        let row_area = canvas(move |drawn, _, _| recorded_bounds.set(Some(drawn)), |_, (), _, _| {})
+            .absolute()
+            .top_0()
+            .left_0()
+            .bottom_0()
+            .right(px(if scroll_bar.is_some() { ListScrollBar::WIDTH } else { 0.0 }));
         div()
-            .id("tree-view")
+            .id(SharedString::from(format!("{name}-view")))
             .relative()
             .size_full()
             .bg(to_color(background))
             .text_color(to_color(theme.colors.text_primary))
+            .on_mouse_move(context.listener(Self::pointer_moved))
+            .on_hover(context.listener(|view: &mut Self, is_inside: &bool, _, context| {
+                if !*is_inside {
+                    view.set_hovered_row(None, context);
+                }
+            }))
+            .child(row_area)
             .child(list_area)
             .child(in_step)
             .children(scroll_bar)
     }
 }
 
-/// Returns the text of `row`, drawn, with a fill behind the parts that a search found.
-fn render_text(row: &TreeRow, theme: &Theme) -> Div {
-    let fill = HighlightStyle { background_color: Some(to_color(theme.colors.search_match_fill)), ..HighlightStyle::default() };
-    let highlights = row.highlights.iter().map(|range| (range.start.get()..range.end.get(), fill));
-    let mut text =
-        div().whitespace_nowrap().line_height(px(theme.metrics.search_match_height.get())).child(StyledText::new(row.text.clone()).with_highlights(highlights));
-    if row.is_bold {
-        text = text.font_weight(FontWeight::BOLD);
+/// Draws the rows of a tree that are in view, and attaches what the pointer and clicks do on them.
+struct RowRenderer<'render> {
+    /// The tree view that owns the rows.
+    entity: &'render Entity<TreeView>,
+    /// The tree's name, for debug selectors.
+    name: &'render str,
+    /// The selected row, the focused tree and the rows that stand out.
+    marks: &'render RowMarks,
+    /// The theme the rows are drawn with.
+    theme: &'render Theme,
+    /// The window the rows are drawn in.
+    window: &'render Window,
+    /// The application, for whether the commands of buttons are implemented.
+    app: &'render App,
+}
+
+impl RowRenderer<'_> {
+    /// Draws the row `row` at `index`.
+    fn render(&self, index: usize, row: &TreeRow) -> AnyElement {
+        let depth = f32::from(u16::try_from(row.depth).unwrap_or(u16::MAX));
+        let metrics = &self.theme.metrics;
+        let (row_height, indent) = if self.marks.has_names_only {
+            (metrics.options_tree_row_height, metrics.options_tree_indent)
+        } else {
+            (metrics.tree_row_height, metrics.tree_indent)
+        };
+        let is_implemented = !self.marks.not_implemented.contains(&index);
+        let is_hovered = self.marks.hovered_row == Some(index);
+        let shows_buttons = is_hovered || (self.marks.is_focused && self.marks.selected == Some(index));
+        let selector_name = SharedString::from(self.name);
+        let element = div()
+            .id(ElementId::Integer(u64::try_from(index).unwrap_or(u64::MAX)))
+            .debug_selector(move || format!("{selector_name}-row-{index}"))
+            .relative()
+            .h(px(row_height.get()))
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .overflow_hidden()
+            .border_1()
+            .border_color(transparent_black())
+            .pl(px(ROW_LEFT + depth * indent.get() - 1.0))
+            .child(self.chevron_slot(index, row))
+            .when(self.marks.has_names_only, |names| names.child(div().w(px(metrics.options_tree_name_gap.get())).flex_none()))
+            .when(!self.marks.has_names_only, |with_icon| {
+                with_icon.child(div().w(px(STATUS_SLOT)).flex_none()).child(icon(row.icon, self.window)).child(div().w(px(ICON_TEXT_GAP)).flex_none())
+            })
+            .child(self.text_area(index, row, is_implemented))
+            .when(!row.buttons.is_empty(), |with_buttons| with_buttons.child(self.buttons_slot(index, row, shows_buttons)))
+            .when(!row.buttons.is_empty() || row.letter.is_some(), |with_right| with_right.child(self.letter_slot(index, row)));
+        let element = self.with_clicks(element, index);
+        let element = attach_tooltip(element, row);
+        self.with_look(element, index, is_hovered).into_any_element()
     }
-    text
+
+    /// Returns the slot of the row's chevron, with the chevron, its not-implemented wash and its click handler when the row has one.
+    fn chevron_slot(&self, index: usize, row: &TreeRow) -> Div {
+        let chevron = match row.expansion {
+            RowExpansion::None => None,
+            RowExpansion::Collapsed => Some("chevron-collapsed"),
+            RowExpansion::Expanded => Some("chevron-expanded"),
+        };
+        let mut slot = div().w(px(CHEVRON_SLOT)).h_full().flex().items_center().justify_center().flex_none();
+        let Some(name) = chevron else { return slot };
+        let wash = to_color(self.theme.colors.not_implemented_icon_wash);
+        let selector_name = SharedString::from(self.name);
+        let mut glyph = div().relative().debug_selector(move || format!("{selector_name}-row-{index}-chevron")).child(icon(name, self.window));
+        if self.marks.not_implemented.contains(&index) {
+            glyph = glyph.child(div().absolute().inset_0().bg(wash));
+        }
+        let toggle_entity = self.entity.clone();
+        slot = slot.child(glyph).on_mouse_down(MouseButton::Left, move |_, _, app| {
+            app.stop_propagation();
+            toggle_entity.update(app, |_, context| context.emit(TreeViewEvent::Toggled(index)));
+        });
+        slot
+    }
+
+    /// Returns the text of the row at `index`, with the space it may take and its not-implemented look when `is_implemented` is false.
+    fn text_area(&self, index: usize, row: &TreeRow, is_implemented: bool) -> Div {
+        let colors = &self.theme.colors;
+        let color = if is_implemented {
+            if row.is_dimmed || row.is_struck_through { colors.text_secondary } else { colors.text_primary }
+        } else {
+            colors.not_implemented_text
+        };
+        let text_color = to_color(color);
+        let strike = row.is_struck_through.then(|| StrikethroughStyle { thickness: px(STRIKETHROUGH_THICKNESS), color: Some(text_color) });
+        let highlights = text_highlights(row, self.theme, strike);
+        let selector_name = SharedString::from(self.name);
+        let mut text = div()
+            .debug_selector(move || format!("{selector_name}-row-{index}-text"))
+            .min_w_0()
+            .truncate()
+            .line_height(px(self.theme.metrics.search_match_height.get()))
+            .text_color(text_color)
+            .child(StyledText::new(row.text.clone()).with_highlights(highlights));
+        if row.is_bold {
+            text = text.font_weight(FontWeight::BOLD);
+        }
+        div().flex_1().min_w_0().flex().flex_row().items_center().child(text)
+    }
+
+    /// Returns the slot of the row's buttons, with the buttons in it while `is_shown` is true.
+    fn buttons_slot(&self, index: usize, row: &TreeRow, is_shown: bool) -> Div {
+        let width = f32::from(u16::try_from(row.buttons.len()).unwrap_or(u16::MAX)) * BUTTON_WIDTH;
+        let slot = div().w(px(width)).h_full().flex_none().flex().flex_row().items_center();
+        if is_shown { slot.children(row.buttons.iter().map(|button| self.button(index, button))) } else { slot }
+    }
+
+    /// Returns the button `button` of the row at `index`.
+    fn button(&self, index: usize, button: &TreeRowButton) -> AnyElement {
+        let command = button.command();
+        let name = self.name;
+        let part = command_selector_part(command);
+        let selector_name = SharedString::from(self.name);
+        let wash = to_color(self.theme.colors.not_implemented_icon_wash);
+        let mut glyph = div().relative().flex().items_center().justify_center().child(icon(button.icon(), self.window));
+        if !CommandDispatcher::is_implemented(self.app, command) {
+            glyph = glyph.child(div().absolute().inset_0().bg(wash));
+        }
+        let click_entity = self.entity.clone();
+        let bounds = ToolbarButtonBounds::default();
+        let bounds_cell = Rc::clone(&bounds);
+        let tooltip = button.tooltip().clone();
+        let recorder = canvas(move |drawn, _, _| bounds_cell.set(Some(drawn)), |_, (), _, _| {}).absolute().top_0().left_0().size_full();
+        div()
+            .id(ElementId::Name(format!("{name}-row-{index}-{part}").into()))
+            .debug_selector(move || format!("{selector_name}-row-{index}-{part}"))
+            .relative()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .w(px(BUTTON_WIDTH))
+            .h(px(self.theme.metrics.icon_size.get()))
+            .on_mouse_down(MouseButton::Left, move |_, _, app| {
+                app.stop_propagation();
+                click_entity.update(app, |_, context| context.emit(TreeViewEvent::ButtonPressed { index, command }));
+            })
+            .child(glyph)
+            .child(recorder)
+            .tooltip(TooltipView::builder_below(move |_| tooltip.clone(), bounds, false))
+            .into_any_element()
+    }
+
+    /// Returns the slot of the row's letter, which stays as wide as a letter when the row has none so that the buttons keep their places.
+    fn letter_slot(&self, index: usize, row: &TreeRow) -> Div {
+        let slot = div().w(px(LETTER_SLOT)).h_full().flex_none().flex().items_center().justify_center();
+        if let Some(letter) = &row.letter {
+            let selector_name = SharedString::from(self.name);
+            slot.debug_selector(move || format!("{selector_name}-row-{index}-letter")).child(letter.clone())
+        } else {
+            slot
+        }
+    }
+
+    /// Returns `element` with what the mouse buttons do on the row at `index`.
+    fn with_clicks(&self, element: Stateful<Div>, index: usize) -> Stateful<Div> {
+        let click_entity = self.entity.clone();
+        let menu_entity = self.entity.clone();
+        element
+            .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, click_app| {
+                let tree_event = if event.click_count >= 2 { TreeViewEvent::Activated(index) } else { TreeViewEvent::Selected(index) };
+                click_entity.update(click_app, |_, context| context.emit(tree_event));
+            })
+            .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, menu_app| {
+                menu_entity.update(menu_app, |_, context| context.emit(TreeViewEvent::ContextMenuRequested { index, position: event.position }));
+            })
+    }
+
+    /// Returns `element` with the look of the selected or context row, or of the row under the pointer when the tree marks it.
+    fn with_look(&self, mut element: Stateful<Div>, index: usize, is_hovered: bool) -> Stateful<Div> {
+        let colors = &self.theme.colors;
+        if self.marks.context_row == Some(index) || (self.marks.context_row.is_none() && self.marks.selected == Some(index) && self.marks.is_focused) {
+            element = element.bg(to_color(colors.highlight_fill)).border_color(to_color(colors.highlight_border));
+        } else if self.marks.context_row.is_none() && self.marks.selected == Some(index) {
+            element = element.bg(to_color(colors.unfocused_selection_fill));
+        } else if self.marks.marks_row_under_pointer && is_hovered {
+            element = element.bg(to_color(colors.highlight_fill));
+        }
+        element
+    }
+}
+
+/// Returns the parts of the row's text that have a style behind or through them: a fill where a search found the text, and a line when `strike` is set.
+fn text_highlights(row: &TreeRow, theme: &Theme, strike: Option<StrikethroughStyle>) -> Vec<(Range<usize>, HighlightStyle)> {
+    let colors = &theme.colors;
+    let style = |is_match: bool| HighlightStyle {
+        background_color: is_match.then(|| to_color(colors.search_match_fill)),
+        strikethrough: strike,
+        ..HighlightStyle::default()
+    };
+    if strike.is_none() {
+        return row.highlights.iter().map(|range| (range.start.get()..range.end.get(), style(true))).collect();
+    }
+    let end = row.text.len();
+    let mut offsets = vec![0];
+    for range in &row.highlights {
+        offsets.extend([range.start.get().min(end), range.end.get().min(end)]);
+    }
+    offsets.push(end);
+    offsets.sort_unstable();
+    offsets.dedup();
+    offsets
+        .windows(2)
+        .filter_map(|pair| {
+            let [start, stop] = pair else { return None };
+            let is_match = row.highlights.iter().any(|range| range.start.get() <= *start && *stop <= range.end.get());
+            (*start < *stop).then(|| (*start..*stop, style(is_match)))
+        })
+        .collect()
+}
+
+/// Returns the last part of the command identifier `command`, which names its button in debug selectors: `stage` for `git.stage`.
+fn command_selector_part(command: CommandId) -> &'static str {
+    command.as_str().rsplit_once('.').map_or(command.as_str(), |(_, part)| part)
+}
+
+/// Returns `element` with the row's tooltip below it while the pointer rests on it, when the row has one.
+fn attach_tooltip(element: Stateful<Div>, row: &TreeRow) -> Stateful<Div> {
+    let Some(tooltip) = row.tooltip.clone() else { return element };
+    let bounds = ToolbarButtonBounds::default();
+    let bounds_cell = Rc::clone(&bounds);
+    let recorder = canvas(move |drawn, _, _| bounds_cell.set(Some(drawn)), |_, (), _, _| {}).absolute().top_0().left_0().size_full();
+    element.child(recorder).tooltip(TooltipView::builder_below(move |_| tooltip.clone(), bounds, false))
 }

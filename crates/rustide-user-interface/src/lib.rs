@@ -227,6 +227,7 @@ mod tools_menu;
 mod tooltip_memory;
 mod tooltip_view;
 mod tree_row;
+mod tree_row_button;
 mod tree_view;
 mod triangle;
 mod typing_receiver;
@@ -427,6 +428,7 @@ pub use toolbar_search_box::ToolbarSearchBox;
 pub use tooltip_memory::TooltipMemory;
 pub use tooltip_view::{TooltipShape, TooltipView};
 pub use tree_row::{RowExpansion, TreeRow};
+pub use tree_row_button::TreeRowButton;
 pub use tree_view::{TreeView, TreeViewEvent};
 pub use typing_receiver::TypingReceiver;
 pub use undo_commands::{

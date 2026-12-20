@@ -255,10 +255,13 @@ impl SolutionExplorer {
 
     /// Reacts to a click in the tree control by running the command a user's click stands for (AGENTS.md rule 22).
     fn handle_tree_event(&mut self, event: TreeViewEvent, context: &mut Context<'_, Self>) {
-        let (TreeViewEvent::Selected(index)
-        | TreeViewEvent::Toggled(index)
-        | TreeViewEvent::Activated(index)
-        | TreeViewEvent::ContextMenuRequested { index, .. }) = event;
+        let index = match event {
+            TreeViewEvent::Selected(index)
+            | TreeViewEvent::Toggled(index)
+            | TreeViewEvent::Activated(index)
+            | TreeViewEvent::ContextMenuRequested { index, .. } => index,
+            TreeViewEvent::ButtonPressed { .. } => return,
+        };
         let Some((tree, node_id)) = self.shown_tree().and_then(|tree| tree.node_at(index).map(|node_id| (tree, node_id))) else { return };
         let toggle = if tree.is_expanded(node_id) { COLLAPSE_NODE } else { EXPAND_NODE };
         let commands = match event {
@@ -270,6 +273,7 @@ impl SolutionExplorer {
                 context.notify();
                 vec![SELECT_NODE]
             }
+            TreeViewEvent::ButtonPressed { .. } => return,
         };
         self.run_on_node(commands, node_id, context);
     }

@@ -1,22 +1,20 @@
 //! Integration tests for [`TreeView`], drawn in a headless window.
 
-use std::{cell::RefCell, collections::BTreeSet, ops::Range, rc::Rc};
+use std::{cell::RefCell, collections::BTreeSet, ops::Range, rc::Rc, time::Duration};
 
-use gpui::{Bounds, Modifiers, MouseButton, ScaledPixels, TestAppContext, VisualTestContext, point, px};
+use gpui::{Bounds, KeyDownEvent, Keystroke, Modifiers, MouseButton, ScaledPixels, TestAppContext, VisualTestContext, point, px, size};
+use rustide_commands::{Command, CommandId};
 use rustide_text::ByteOffset;
 use rustide_theme::{Theme, ThemeColor};
-use rustide_user_interface::{RowExpansion, TreeRow, TreeView, TreeViewEvent, to_color};
+use rustide_user_interface::{CommandDispatcher, RowExpansion, TreeRow, TreeRowButton, TreeView, TreeViewEvent, to_color};
 
 /// Returns `count` rows at alternating depths.
 fn rows(count: usize) -> Vec<TreeRow> {
     (0..count)
         .map(|index| TreeRow {
-            depth: index % 3,
-            text: format!("Row {index}").into(),
-            icon: "file",
             expansion: if index % 2 == 0 { RowExpansion::Collapsed } else { RowExpansion::Expanded },
             is_bold: index == 0,
-            highlights: Vec::new(),
+            ..TreeRow::new(index % 3, format!("Row {index}"), "file")
         })
         .collect()
 }
@@ -240,4 +238,78 @@ fn set_rows_when_the_rows_stop_fitting_should_show_the_scroll_bar_at_once() {
 
     // Assert
     assert_eq!(shown, [false, true, false]);
+}
+
+/// Covers GITCHANGES-053 and SETREE-034: Left and Right expand and collapse the selected row, go to its first child and to its parent, and do nothing on a leaf
+/// towards its children.
+#[test]
+fn key_down_when_left_or_right_is_pressed_should_toggle_or_select_related_rows() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (tree_view, window) = context.add_window_view(|_, _| TreeView::new());
+    let rows = vec![
+        TreeRow { expansion: RowExpansion::Expanded, ..TreeRow::new(0, "root", "file") },
+        TreeRow::new(1, "child", "file"),
+        TreeRow { expansion: RowExpansion::Collapsed, ..TreeRow::new(1, "folder", "file") },
+    ];
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::clone(&events);
+    window.update(|_, app| {
+        app.subscribe(&tree_view, move |_, event: &TreeViewEvent, _| recorded.borrow_mut().push(*event)).detach();
+        tree_view.update(app, |view, view_context| view.set_rows(rows, Some(0), view_context));
+    });
+    window.run_until_parked();
+    let steps = [
+        ("right", 0, Some(TreeViewEvent::Selected(1))),
+        ("left", 1, Some(TreeViewEvent::Selected(0))),
+        ("left", 0, Some(TreeViewEvent::Toggled(0))),
+        ("right", 2, Some(TreeViewEvent::Toggled(2))),
+        ("left", 2, Some(TreeViewEvent::Selected(0))),
+        ("right", 1, None),
+    ];
+
+    for (key, selected, expected) in steps {
+        window.update(|_, app| tree_view.update(app, |view, view_context| view.set_selected(Some(selected), view_context)));
+        window.run_until_parked();
+        events.borrow_mut().clear();
+
+        // Act
+        let keystroke = Keystroke::parse(key).expect("the key is written right");
+        let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
+        let is_taken = window.update(|_, app| tree_view.update(app, |view, view_context| view.key_down(&event, view_context)));
+
+        // Assert
+        assert!(is_taken, "key: {key}");
+        let expected_events: Vec<TreeViewEvent> = expected.into_iter().collect();
+        assert_eq!(*events.borrow(), expected_events, "key: {key}");
+    }
+}
+
+/// Covers GITCHANGES-007 and MAINWIN-042: a row button's tooltip opens below the row while the pointer rests on the button.
+#[test]
+fn render_when_the_pointer_rests_on_a_row_button_should_show_its_tooltip_below_the_row() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (tree_view, window) = context.add_window_view(|_, _| TreeView::new());
+    let stage = CommandId::new("test.stage");
+    let row = TreeRow::new(0, "one", "file").with_buttons(vec![TreeRowButton::new(stage, "new-view", "Stage")]);
+    window.update(|_, app| {
+        CommandDispatcher::register(app, Command::new(stage, "Stage"), Some(Rc::new(|_, _| Ok(())))).expect("the command is new");
+        tree_view.update(app, |view, view_context| view.set_rows(vec![row], None, view_context));
+    });
+    window.simulate_resize(size(px(400.0), px(400.0)));
+    window.run_until_parked();
+    let row_bounds = window.debug_bounds("tree-row-0").expect("the row is drawn");
+    window.simulate_mouse_move(row_bounds.center(), None, Modifiers::none());
+    window.run_until_parked();
+
+    // Act
+    let button = window.debug_bounds("tree-row-0-stage").expect("the button is shown");
+    window.simulate_mouse_move(button.center(), None, Modifiers::none());
+    window.executor().advance_clock(Duration::from_secs(2));
+    window.run_until_parked();
+
+    // Assert
+    let tooltip = window.debug_bounds("tooltip").expect("the button has a tooltip");
+    assert!(tooltip.top() >= row_bounds.bottom(), "{tooltip:?} below {row_bounds:?}");
 }

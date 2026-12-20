@@ -125,7 +125,7 @@ impl OptionsDialog {
         let (index, is_toggled) = match event {
             TreeViewEvent::Selected(index) => (index, false),
             TreeViewEvent::Toggled(index) | TreeViewEvent::Activated(index) => (index, true),
-            TreeViewEvent::ContextMenuRequested { .. } => return,
+            TreeViewEvent::ContextMenuRequested { .. } | TreeViewEvent::ButtonPressed { .. } => return,
         };
         let Some(id) = self.row_ids.get(index).copied() else { return };
         if !is_toggled {
@@ -309,7 +309,7 @@ fn tree_row(node: &OptionsNode, app: &App) -> TreeRow {
         (true, false) => RowExpansion::Collapsed,
         (true, true) => RowExpansion::Expanded,
     };
-    TreeRow { depth: node.depth, text: node.name.into(), icon: "", expansion, is_bold: false, highlights: Vec::new() }
+    TreeRow { expansion, is_bold: false, ..TreeRow::new(node.depth, node.name, "") }
 }
 
 /// Returns the search box, which shows only its placeholder while searching is not implemented (OPTIONS-060, NOTDONE-004).

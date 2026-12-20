@@ -93,6 +93,7 @@ mod text_surface_handle;
 mod tool_window_edit_commands;
 mod tool_window_title_and_place;
 mod toolbar_groups;
+mod tree_row_details;
 mod tree_view;
 mod typing_receiver;
 mod undo_commands;

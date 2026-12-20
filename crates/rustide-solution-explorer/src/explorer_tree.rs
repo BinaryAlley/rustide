@@ -208,12 +208,10 @@ impl ExplorerTree {
     /// Returns the row `row`, which shows `node`, as the tree control draws it.
     fn tree_row(&self, row: VisibleNode, node: &SolutionNode) -> TreeRow {
         TreeRow {
-            depth: row.depth,
-            text: node.text().to_owned().into(),
-            icon: node_icon(node.kind()),
             expansion: self.row_expansion(row),
             is_bold: node.kind() == NodeKind::Solution,
             highlights: self.searched().and_then(|searched| searched.highlights(row.node_id)).unwrap_or_default().to_vec(),
+            ..TreeRow::new(row.depth, node.text().to_owned(), node_icon(node.kind()))
         }
     }
 
