@@ -412,7 +412,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
 - **QUICKFIND-040** (stage 1 to 3, with what they control) — The settings of Environment > Find and Replace
   (OPTENV-006): the two above; "Keep search results by default" belongs to FINDFILES-037; "Display informational
   messages" and "Display warning messages" switch the notes in the status bar about beginning again and about nothing
-  found (decision).
+  found (decision). "Keep search results by default" shows the setting `find-in-files.keep-results-by-default`, which
+  agents may change too; without Find in Files it is red (decision, 2026-12-20).
 - **QUICKFIND-041** — Every command works headless and through MCP (AGENTS.md rules 22, 61 and 62). The **state** names
   for each editor whether the box is open, the text, the options, the place, the number of matches and the selected one.
   Replacing in an open document is harmless for agents, since Undo takes it back (FINDFILES-063). An agent's search does
