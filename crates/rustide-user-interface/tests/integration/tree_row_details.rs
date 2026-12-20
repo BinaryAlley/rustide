@@ -13,6 +13,7 @@ use gpui::{
     size,
 };
 use rustide_commands::{Command, CommandError, CommandId};
+use rustide_text::ByteOffset;
 use rustide_theme::{Theme, ThemeColor};
 use rustide_user_interface::{ActiveTheme, CommandDispatcher, RowExpansion, TreeRow, TreeRowButton, TreeView, TreeViewEvent, to_color};
 
@@ -490,4 +491,20 @@ fn render_when_there_are_several_trees_should_tell_their_rows_apart() {
         let (Some(of_first), Some(of_second)) = (left, right) else { panic!("every part is drawn in both: {first:?}, {second:?}") };
         assert!(of_first.right() <= px(200.0) && of_second.left() >= px(200.0), "one beside the other: {of_first:?}, {of_second:?}");
     }
+}
+
+/// Covers GITCONFLICT-011: a dimmed suffix is appended to the row's text and its start is marked, while an empty suffix changes nothing.
+#[test]
+fn with_dimmed_suffix_when_called_should_append_the_suffix_and_mark_its_start() {
+    // Arrange
+    let row = TreeRow::new(0, "Clash.cs", "file").with_dimmed_suffix(" [both modified]");
+    let empty = TreeRow::new(0, "Clash.cs", "file").with_dimmed_suffix("");
+
+    // Act
+    let with_suffix = (row.text.to_string(), row.dimmed_suffix_start);
+    let without_suffix = (empty.text.to_string(), empty.dimmed_suffix_start);
+
+    // Assert
+    assert_eq!(with_suffix, ("Clash.cs [both modified]".to_owned(), Some(ByteOffset::new(8))));
+    assert_eq!(without_suffix, ("Clash.cs".to_owned(), None));
 }

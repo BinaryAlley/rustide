@@ -3,11 +3,14 @@
 use std::time::Duration;
 
 use gpui::px;
-use rustide_git::{FailureReason, GitMessage, OperationOutcome};
+use rustide_git::{FailureReason, GitMessage, OperationOutcome, RepositoryReading};
 use rustide_user_interface::{OutputService, ToolWindowId};
 use serde_json::{Value, json};
 
-use crate::changes_window::{BRANCH_BOX, CONTENT, ChangesWindow, MESSAGE_BAR, modified, snapshot_with};
+use crate::{
+    changes_window::{BRANCH_BOX, CONTENT, ChangesWindow, MESSAGE_BAR, PROGRESS_LINE, modified, snapshot_with},
+    git_shell::work_folder,
+};
 
 /// The link in the message bar that stops the operation.
 const CANCEL: &str = "git-message-bar-cancel";
@@ -177,4 +180,24 @@ fn message_bar_when_a_commit_has_run_less_than_two_seconds_should_not_be_drawn()
     assert_eq!(at_start, (false, false), "no message yet");
     assert_eq!(before_named, (false, false, String::new()), "still none before two seconds");
     assert_eq!(named, (true, "Committing...".to_owned()), "then the bar names the commit");
+}
+
+/// Covers GITBASE-015, GITBASE-031 and GITBASE-032: an operation of the repository that was opened before keeps its name and its Cancel link out of the Git
+/// Changes window of the repository opened meanwhile.
+#[test]
+fn message_bar_when_an_operation_of_a_closed_repository_takes_long_should_not_name_it_in_the_new_repository() {
+    // Arrange
+    let mut changes = while_committing().expect("the window opens");
+    let mut other = snapshot_with(vec![modified("one.txt")]);
+    other.top_folder = work_folder().join("Other");
+    changes.git.shell.close_solution();
+    changes.git.shell.open_solution(&other.top_folder);
+    changes.git.shell.answer_next(RepositoryReading::Ready(Box::new(other))).expect("the other repository is read");
+
+    // Act
+    changes.git.shell.pass(Duration::from_millis(2_100));
+    let named = (changes.bar_text(), changes.is_drawn(CANCEL), changes.is_drawn(PROGRESS_LINE));
+
+    // Assert
+    assert_eq!(named, (String::new(), false, false), "the other repository shows no operation of the closed one");
 }

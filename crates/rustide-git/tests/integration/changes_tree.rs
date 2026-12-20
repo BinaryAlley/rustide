@@ -580,3 +580,22 @@ fn toggle_changes_section_when_there_is_no_repository_should_refuse() {
     // Assert
     assert!(matches!(outcome, CommandOutcome::Failed { .. }), "there is no section to toggle: {outcome:?}");
 }
+
+/// Covers GITCHANGES-051 and the edge case of a name with characters that cannot be shown: a renamed file whose old name holds a line break keeps the three
+/// lines of its tooltip, with a replacement character where the line break was.
+#[test]
+fn rows_when_a_renamed_file_old_name_holds_a_line_break_should_keep_the_three_lines_of_the_tooltip() {
+    // Arrange
+    let renamed = ChangedFile {
+        old_path: Some(RepositoryPath::from_bytes(b"src/old\nname.txt".to_vec())),
+        ..changed("src/new.txt", ChangeSection::Staged, ChangeKind::Renamed)
+    };
+    let changes = ChangesWindow::with_files(vec![renamed]).expect("the window opens");
+
+    // Act
+    let tooltip = changes.row("staged", "new.txt", "tooltip").and_then(|value| value.as_str().map(str::to_owned)).unwrap_or_default();
+
+    // Assert
+    assert_eq!(tooltip.lines().count(), 3, "tooltip: {tooltip:?}");
+    assert!(tooltip.contains("old\u{FFFD}name.txt"), "the line break is a replacement character: {tooltip:?}");
+}

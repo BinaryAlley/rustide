@@ -3,14 +3,17 @@
 
 use std::fs;
 
-use gpui::{Bounds, KeyDownEvent, Keystroke, Modifiers, Pixels, VisualTestContext, px};
+use gpui::{Bounds, KeyDownEvent, Keystroke, Modifiers, Pixels, VisualTestContext, px, size};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandOrigin, CommandOutcome, PermissionNeed};
 use rustide_git::{
-    COMMIT, ChangeKind, ChangeSection, ChangedFile, CommitScope, FailureReason, GitMessage, GitOperation, IdentityScope, OperationOutcome, RepositorySnapshot,
+    COMMIT, ChangeKind, ChangeSection, ChangedFile, CommitScope, FailureReason, GitMessage, GitOperation, IdentityScope, OperationOutcome, RepositoryReading,
+    RepositorySnapshot,
     fixtures::{RepositorySnapshotFixture, RepositorySnapshotOverrides, TestRepository},
+    register_git_changes_window,
 };
 use rustide_testkit::Override;
-use rustide_user_interface::{CommandDispatcher, StateRegistry};
+use rustide_theme::Theme;
+use rustide_user_interface::{CommandDispatcher, StateRegistry, to_color};
 use serde_json::{Value, json};
 
 use crate::{
@@ -829,4 +832,159 @@ fn confirm_identity_when_opened_by_command_and_the_message_is_empty_should_ask_f
     assert!(identity(&shell).is_object(), "the dialog stays open");
     assert_eq!(field(&shell.repository(), "/operations"), Some(json!([])));
     assert!(shell.next_operation().is_none());
+}
+
+/// Covers GITBASE-043 and QUESTION-025: Left and Right move the focus from button to button and wrap around, and Enter then presses the focused one.
+#[test]
+fn dialog_window_arrow_keys_when_pressed_should_move_between_the_buttons_and_wrap() {
+    // Arrange
+    let snapshot = snapshot_of(vec![modified()]);
+    let mut git = window_with(&snapshot, "the message").expect("the main window opens");
+    fail_commit(&mut git, &snapshot).expect("the commit fails");
+    let mut dialog = dialog_window(&mut git).expect("the dialog opens in a window of its own");
+    dialog.simulate_input("Ada Example");
+    dialog.simulate_keystrokes("tab");
+    dialog.simulate_input("ada@example.invalid");
+    dialog.simulate_keystrokes("tab tab tab");
+
+    // Act
+    dialog.simulate_keystrokes("left right enter");
+    git.shell.context.run_until_parked();
+
+    // Assert
+    let saved = git.shell.next_operation().expect("Save and Commit starts").operation().clone();
+    let expected = GitOperation::SetIdentity { name: "Ada Example".to_owned(), email: "ada@example.invalid".to_owned(), scope: IdentityScope::AllRepositories };
+    assert_eq!(saved, expected);
+}
+
+/// Covers GITBASE-043, GITBASE-015 and GITBASE-080: opening another solution closes the dialog and starts nothing.
+#[test]
+fn open_solution_when_the_identity_dialog_is_open_should_close_it_and_start_nothing() {
+    // Arrange
+    let snapshot = snapshot_of(vec![modified()]);
+    let mut git = window_with(&snapshot, "the message").expect("the main window opens");
+    fail_commit(&mut git, &snapshot).expect("the commit fails");
+    let _dialog = dialog_window(&mut git).expect("the dialog opens in a window of its own");
+    git.shell.run(SET_NAME, &[("name", "Ada Example")]);
+    git.shell.run(SET_EMAIL, &[("email", "ada@example.invalid")]);
+    let other = RepositorySnapshot { top_folder: work_folder().join("Other"), ..snapshot.clone() };
+
+    // Act
+    git.shell.open_solution(&other.top_folder);
+    git.shell.answer_next(RepositoryReading::Ready(Box::new(other))).expect("the other repository is read");
+    git.window.run_until_parked();
+
+    // Assert
+    assert_eq!(identity(&git.shell), Value::Null);
+    assert_eq!(window_count(&git), 1);
+    assert!(git.shell.next_operation().is_none());
+}
+
+/// Covers GITBASE-043 and GITCHANGES-037: when Git still does not know the author after the identity was saved, the dialog opens again and a second
+/// Save and Commit writes the identity and tries the commit once more.
+#[test]
+fn commit_when_git_still_does_not_know_the_author_should_open_the_dialog_again_and_retry_the_commit() {
+    // Arrange
+    let snapshot = snapshot_of(vec![modified()]);
+    let mut shell = shell_with(&snapshot, "the message").expect("the repository is read");
+    refused_commit(&mut shell, &snapshot, "git.commit-all").expect("the commit fails");
+    shell.run(SET_NAME, &[("name", "Ada Example")]);
+    shell.run(SET_EMAIL, &[("email", "ada@example.invalid")]);
+    shell.run(CONFIRM, &[]);
+    let first_write = shell.next_operation().expect("the identity is written");
+    assert!(first_write.end(DONE));
+    shell.answer_reads(&snapshot);
+    let first_retry = shell.next_operation().expect("the commit is tried again");
+    assert!(first_retry.end(unknown_author()));
+    shell.answer_reads(&snapshot);
+
+    // Act
+    let reopened = identity(&shell);
+    shell.run(SET_NAME, &[("name", "Grace Example")]);
+    shell.run(SET_EMAIL, &[("email", "grace@example.invalid")]);
+    let second = shell.run(CONFIRM, &[]);
+    let second_write = shell.next_operation().expect("the identity is written again");
+    assert!(second_write.end(DONE));
+    shell.answer_reads(&snapshot);
+    let second_retry = shell.next_operation().expect("the commit is tried once more");
+
+    // Assert
+    assert!(reopened.is_object(), "the dialog is open again: {reopened}");
+    assert_eq!(reopened.get("scope"), Some(&json!("all")));
+    assert!(number(&second).is_some(), "{second:?}");
+    assert_eq!(*second_retry.operation(), GitOperation::Commit { message: "the message".to_owned(), scope: CommitScope::AllChanges });
+}
+
+/// Covers GITBASE-043 and GITBASE-015: when another solution is opened while the identity is being written, the refused commit is not tried again in it.
+#[test]
+fn confirm_identity_when_another_solution_is_opened_meanwhile_should_not_commit_in_it() {
+    // Arrange
+    let snapshot = snapshot_of(vec![modified()]);
+    let mut shell = shell_with(&snapshot, "the message").expect("the repository is read");
+    refused_commit(&mut shell, &snapshot, "git.commit-all").expect("the commit fails");
+    shell.run(SET_NAME, &[("name", "Ada Example")]);
+    shell.run(SET_EMAIL, &[("email", "ada@example.invalid")]);
+    let confirmed = shell.run(CONFIRM, &[]);
+    let write = shell.next_operation().expect("the identity is written");
+    let other = RepositorySnapshot { top_folder: work_folder().join("Other"), ..snapshot.clone() };
+
+    // Act
+    shell.open_solution(&other.top_folder);
+    shell.answer_next(RepositoryReading::Ready(Box::new(other.clone()))).expect("the other repository is read");
+    assert!(write.end(DONE));
+    let _answered = shell.answer_reads(&other);
+
+    // Assert
+    assert!(number(&confirmed).is_some(), "{confirmed:?}");
+    assert!(shell.next_operation().is_none(), "no commit in the repository opened meanwhile");
+}
+
+/// Covers GITBASE-064, THEMEDARK-185 and QUESTION-016: the dialog is drawn with the theme's dialog colors, its title bar included.
+#[test]
+fn dialog_window_when_shown_should_draw_its_parts_with_the_colors_of_dialogs() {
+    // Arrange
+    let snapshot = snapshot_of(vec![modified()]);
+    let mut git = window_with(&snapshot, "the message").expect("the main window opens");
+    fail_commit(&mut git, &snapshot).expect("the commit fails");
+    let mut dialog = dialog_window(&mut git).expect("the dialog opens in a window of its own");
+    let theme = Theme::dark();
+
+    // Act
+    let painted: Vec<_> = dialog.update(|window, _| window.painted_quads().into_iter().filter_map(|quad| quad.background.as_solid()).collect());
+
+    // Assert
+    for (part, color) in
+        [("title bar", theme.colors.dialog_title_bar_fill), ("body", theme.colors.dialog_fill), ("text boxes", theme.colors.dialog_text_box_fill)]
+    {
+        assert!(painted.contains(&to_color(color)), "{part} has its theme color");
+    }
+}
+
+/// Covers GITBASE-043 and QUESTION-035: while the dialog is open, the main window takes no clicks, and does again once the dialog is closed.
+#[test]
+fn dialog_window_when_open_should_keep_the_main_window_from_taking_clicks() {
+    // Arrange
+    let snapshot = snapshot_of(vec![modified()]);
+    let shell = shell_with(&snapshot, "the message").expect("the repository is read");
+    let mut git =
+        GitWindow::with_tool_windows(shell, |app, service, docking| register_git_changes_window(app, service, docking).map_err(|error| error.to_string()))
+            .expect("the main window opens");
+    git.window.simulate_resize(size(px(1_800.0), px(1_000.0)));
+    git.window.run_until_parked();
+    fail_commit(&mut git, &snapshot).expect("the commit fails");
+    let mut dialog = dialog_window(&mut git).expect("the dialog opens in a window of its own");
+
+    // Act
+    let clicked_during = git.click("git-commit-button");
+    let started_during = git.shell.next_operation().is_some();
+    dialog.simulate_keystrokes("escape");
+    git.shell.context.run_until_parked();
+    git.window.run_until_parked();
+    let clicked_after = git.click("git-commit-button");
+    let started_after = git.shell.next_operation().is_some();
+
+    // Assert
+    assert_eq!((clicked_during, clicked_after), (true, true), "the commit button was there to be clicked");
+    assert!(!started_during, "the click did not reach the main window while the dialog was open");
+    assert!(started_after, "it works again after the dialog closed");
 }

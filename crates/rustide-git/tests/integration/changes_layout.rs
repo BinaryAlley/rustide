@@ -339,3 +339,25 @@ fn header_when_the_pointer_rests_on_it_should_mark_its_top_across_the_window() {
     assert!((line.left() - content.left()).abs() <= px(1.0), "it starts at the window's left border: {line:?}, {content:?}");
     assert!((line.right() - content.right()).abs() <= px(1.0), "it ends at the window's right border: {line:?}, {content:?}");
 }
+
+/// Covers THEMEDARK-168 and GITCHANGES-007: a header button under the pointer gets the lighter fill and border, and loses them when the pointer leaves it.
+#[test]
+fn header_button_when_the_pointer_rests_on_it_should_show_its_hover_fill_and_border() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample_files()).expect("the window opens");
+    changes.show();
+    let theme = Theme::dark();
+    let button = changes.bounds("git.stage-all-button");
+
+    // Act
+    changes.git.point_at("git.stage-all-button");
+    let hovered = [
+        changes.git.boxes_painted(theme.colors.git_header_button_hover_fill).iter().any(|fill| fill.intersects(&button)),
+        changes.git.boxes_painted(theme.colors.git_header_button_hover_border).iter().any(|border| border.intersects(&button)),
+    ];
+    changes.git.point_at(MESSAGE_BOX);
+    let left = changes.git.boxes_painted(theme.colors.git_header_button_hover_fill).iter().any(|fill| fill.intersects(&button));
+
+    // Assert
+    assert_eq!((hovered, left), ([true, true], false), "the hover fill and border belong to the button under the pointer");
+}

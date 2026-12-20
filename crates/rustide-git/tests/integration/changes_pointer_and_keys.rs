@@ -458,3 +458,26 @@ fn context_menu_when_a_file_in_conflict_is_right_clicked_should_offer_open_and_s
     assert!(chosen, "the menu holds Stage");
     assert_eq!(started(&changes), Some(("stage", vec!["clash.txt".to_owned()])));
 }
+
+/// Covers GITCHANGES-052 and THEMEDARK-167: the row under the pointer has the fill of the Git changes tree across the row, and no other row has it.
+#[test]
+fn row_when_the_pointer_rests_on_it_should_have_the_fill_of_the_changes_tree() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(vec![modified("src/one.txt")]).expect("the window opens");
+    let file = changes.index_of("changes", "one.txt").expect("the row is in the tree");
+    let selector = row_selector("changes", file);
+    let row = changes.bounds(selector);
+
+    // Act
+    changes.git.point_at(selector);
+    let fills = changes.git.boxes_painted(Theme::dark().colors.git_tree_row_hover_fill);
+
+    // Assert
+    assert!(
+        fills.iter().any(|fill| fill.intersects(&row)
+            && fill.size.width >= row.size.width - px(2.0)
+            && fill.top() >= row.top() - px(1.0)
+            && fill.bottom() <= row.bottom() + px(1.0)),
+        "the row has the fill across it: {row:?}, {fills:?}"
+    );
+}

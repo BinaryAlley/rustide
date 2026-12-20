@@ -1,23 +1,24 @@
 //! Behavior tests for the parts of the Git Changes window above its sections: the branch, the line below it, the message box and the Commit button
 //! (specs/git/git-changes.md, GITCHANGES-001, GITCHANGES-002, GITCHANGES-010 and GITCHANGES-020 to GITCHANGES-040).
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use gpui::{AppContext as _, MouseButton, point, px};
-use rustide_commands::{CommandId, CommandOutcome};
+use rustide_commands::{Command, CommandId, CommandOutcome};
 use rustide_git::{
     COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitCounts, CommitScope, GitMessage, GitOperation, GitVersion, OngoingOperation,
-    OngoingOperationKind, OperationOutcome, OperationStep, RepositoryReading, fixtures::RepositorySnapshotOverrides, register_git_changes_window,
+    OngoingOperationKind, OperationOutcome, OperationStep, RepositoryReading, RepositorySnapshot, fixtures::RepositorySnapshotOverrides,
+    register_git_changes_window,
 };
 use rustide_testkit::Override;
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, DockingService, EditTarget, SettingsRegistry, StateRegistry};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, CommandHandler, DockingService, EditTarget, SettingsRegistry, StateRegistry};
 use serde_json::{Value, json};
 
 use crate::{
     changes_window::{
-        BRANCH_BOX, COMMIT_BUTTON, COMMIT_MENU_BUTTON, ChangesWindow, LINK, MESSAGE_BOX, MESSAGE_PLACEHOLDER, MESSAGE_SCROLL_BAR, SHOW, TEXT, WINDOW, entries,
-        in_conflict, modified, snapshot_of, snapshot_with, staged,
+        BRANCH_BOX, COMMIT_BUTTON, COMMIT_MENU_BUTTON, ChangesWindow, DONE, LINK, MESSAGE_BOX, MESSAGE_PLACEHOLDER, MESSAGE_SCROLL_BAR, SHOW, TEXT, WINDOW,
+        entries, in_conflict, modified, snapshot_of, snapshot_with, staged,
     },
     git_shell::{GitShell, changed, work_folder, work_path},
 };
@@ -823,4 +824,171 @@ fn message_box_when_it_is_disabled_should_not_take_the_focus_and_be_left_out_by_
 
     // Assert
     assert_eq!((after_show, after_tab, changes.message()), (false, false, String::new()), "the disabled field takes neither the focus nor the keys");
+}
+
+/// Covers GITCHANGES-007 and GITCHANGES-036: only the Commit button that is disabled because new files are left out has a tooltip, as the Commit button has
+/// none otherwise.
+#[test]
+fn commit_button_when_disabled_for_another_reason_should_have_no_tooltip() {
+    // Arrange
+    let rebase = OngoingOperation {
+        kind: OngoingOperationKind::Rebase,
+        step: Some(OperationStep { number: 1, count: 2 }),
+        current: "topic".to_owned(),
+        incoming: "main".to_owned(),
+    };
+    let rebasing = snapshot_of(RepositorySnapshotOverrides {
+        ongoing_operation: Override::Fixed(Some(rebase)),
+        files: Override::Fixed(vec![staged("b.txt")]),
+        ..RepositorySnapshotOverrides::default()
+    });
+    let have = |changes: &mut ChangesWindow| {
+        changes.show();
+        changes.git.point_at(COMMIT_BUTTON);
+        changes.git.shell.pass(Duration::from_secs(2));
+        changes.is_drawn("tooltip")
+    };
+    let mut nothing_changed = ChangesWindow::with_files(Vec::new()).expect("the window opens");
+    let mut conflicting = ChangesWindow::with_files(vec![in_conflict("clash.txt")]).expect("the window opens");
+    let mut while_rebasing = ChangesWindow::with_snapshot(&rebasing).expect("the window opens");
+
+    // Act
+    let tooltips = [have(&mut nothing_changed), have(&mut conflicting), have(&mut while_rebasing)];
+
+    // Assert
+    assert_eq!(tooltips, [false; 3], "no tooltip on the Commit button");
+}
+
+/// Covers GITCONFLICT-003 and GITBASE-034: while a rebase is in progress, the message bar keeps saying that it has to be finished in a terminal, also after
+/// another operation ran and ended.
+#[test]
+fn message_bar_when_staging_during_a_rebase_should_keep_saying_it_finishes_in_a_terminal() {
+    // Arrange
+    let rebase = OngoingOperation {
+        kind: OngoingOperationKind::Rebase,
+        step: Some(OperationStep { number: 1, count: 2 }),
+        current: "topic".to_owned(),
+        incoming: "main".to_owned(),
+    };
+    let snapshot = snapshot_of(RepositorySnapshotOverrides {
+        ongoing_operation: Override::Fixed(Some(rebase)),
+        files: Override::Fixed(vec![modified("a.txt")]),
+        ..RepositorySnapshotOverrides::default()
+    });
+    let mut changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
+    let before = changes.bar_text();
+
+    // Act
+    changes.run("git.stage-all", &[]);
+    changes.git.shell.end_next_operation(DONE, &snapshot).expect("staging ran");
+    let after = changes.bar_text();
+
+    // Assert
+    assert!(before.to_lowercase().contains("terminal"), "the bar names the rebase before: {before:?}");
+    assert!(after.to_lowercase().contains("terminal"), "the bar still names the rebase after staging: {after:?}");
+}
+
+/// Covers GITREMOTE-003, NOTDONE-002 and NOTDONE-005: the "..." button beside the branch box is marked as not implemented exactly while no row of its menu
+/// works, and turns normal by itself when one does.
+#[test]
+fn additional_operations_when_a_row_of_its_menu_is_implemented_should_no_longer_be_marked() {
+    // Arrange
+    let mut changes = ChangesWindow::with_files(sample()).expect("the window opens");
+    changes.show();
+    let wash = Theme::dark().colors.not_implemented_icon_wash;
+    let button = changes.bounds("git-additional-operations-button");
+    let is_marked = |shown: &mut ChangesWindow| shown.git.boxes_painted(wash).iter().any(|mark| mark.intersects(&button));
+    let before = (changes.field("/toolbar/4/isImplemented"), is_marked(&mut changes));
+
+    // Act
+    changes
+        .git
+        .shell
+        .context
+        .update(|app| {
+            let handler: CommandHandler = Rc::new(|_, _| Ok(()));
+            CommandDispatcher::register(app, Command::new(CommandId::new("git.manage-branches"), "Manage Branches"), Some(handler))
+        })
+        .expect("the placeholder gives way to the command");
+    changes.show();
+    let after = (changes.field("/toolbar/4/isImplemented"), is_marked(&mut changes));
+
+    // Assert
+    assert_eq!(before, (Some(json!(false)), true), "no row of the menu works yet");
+    assert_eq!(after, (Some(json!(true)), false), "one row works now, so the button is no longer red");
+}
+
+/// Covers GITCONFLICT-003: the rebase notice goes away when the rebase ends, stays closed once the user closed it, and comes back for a later rebase.
+#[test]
+fn message_bar_when_a_rebase_notice_is_closed_or_ends_should_stay_or_return_as_the_rebase_says() {
+    // Arrange
+    let rebase = OngoingOperation {
+        kind: OngoingOperationKind::Rebase,
+        step: Some(OperationStep { number: 1, count: 2 }),
+        current: "topic".to_owned(),
+        incoming: "main".to_owned(),
+    };
+    let rebasing = snapshot_of(RepositorySnapshotOverrides {
+        ongoing_operation: Override::Fixed(Some(rebase)),
+        files: Override::Fixed(vec![modified("a.txt")]),
+        ..RepositorySnapshotOverrides::default()
+    });
+    let mut changes = ChangesWindow::with_snapshot(&rebasing).expect("the window opens");
+    let shown = changes.bar_text();
+    changes.run("git.close-message", &[]);
+
+    // Act
+    changes.git.shell.refresh();
+    changes.git.shell.answer_next(RepositoryReading::Ready(Box::new(rebasing.clone()))).expect("the repository is read");
+    let after_closing = changes.bar_text();
+    changes.read_again(vec![modified("a.txt")]).expect("the repository is read");
+    let after_ending = changes.bar_text();
+    changes.git.shell.refresh();
+    changes.git.shell.answer_next(RepositoryReading::Ready(Box::new(rebasing))).expect("the repository is read");
+    let after_starting_again = changes.bar_text();
+
+    // Assert
+    assert!(shown.to_lowercase().contains("terminal"), "the rebase is named at first: {shown:?}");
+    assert_eq!(after_closing, "", "a closed notice stays closed while the rebase goes on");
+    assert_eq!(after_ending, "", "it is gone when the rebase is over");
+    assert!(after_starting_again.to_lowercase().contains("terminal"), "a later rebase says it again: {after_starting_again:?}");
+}
+
+/// Covers GITCONFLICT-003 and GITBASE-015: what is in progress belongs to the repository of the solution, so another solution shows its own notice.
+#[test]
+fn message_bar_when_another_solution_is_opened_should_show_the_rebase_notice_of_its_own_repository() {
+    // Arrange
+    let rebase = OngoingOperation {
+        kind: OngoingOperationKind::Rebase,
+        step: Some(OperationStep { number: 1, count: 2 }),
+        current: "topic".to_owned(),
+        incoming: "main".to_owned(),
+    };
+    let rebasing = snapshot_of(RepositorySnapshotOverrides {
+        ongoing_operation: Override::Fixed(Some(rebase.clone())),
+        files: Override::Fixed(vec![modified("a.txt")]),
+        ..RepositorySnapshotOverrides::default()
+    });
+    let other_folder = work_folder().join("Other");
+    let plain = snapshot_of(RepositorySnapshotOverrides {
+        top_folder: Override::Fixed(other_folder.clone()),
+        files: Override::Fixed(vec![modified("b.txt")]),
+        ..RepositorySnapshotOverrides::default()
+    });
+    let other_rebasing = RepositorySnapshot { ongoing_operation: Some(rebase), ..plain.clone() };
+    let mut changes = ChangesWindow::with_snapshot(&rebasing).expect("the window opens");
+    let first = changes.bar_text();
+
+    // Act
+    changes.git.shell.close_solution();
+    changes.git.shell.open_solution(&other_folder);
+    changes.git.shell.answer_next(RepositoryReading::Ready(Box::new(plain))).expect("the other repository is read");
+    let without_rebase = changes.bar_text();
+    changes.git.shell.refresh();
+    changes.git.shell.answer_next(RepositoryReading::Ready(Box::new(other_rebasing))).expect("the repository is read");
+
+    // Assert
+    assert!(first.to_lowercase().contains("terminal"), "the first repository names its rebase: {first:?}");
+    assert_eq!(without_rebase, "", "the other repository has no rebase");
+    assert!(changes.bar_text().to_lowercase().contains("terminal"), "then its own rebase is named: {:?}", changes.bar_text());
 }

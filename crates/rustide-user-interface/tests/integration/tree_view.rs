@@ -5,8 +5,8 @@ use std::{cell::RefCell, collections::BTreeSet, ops::Range, rc::Rc, time::Durati
 use gpui::{Bounds, KeyDownEvent, Keystroke, Modifiers, MouseButton, ScaledPixels, TestAppContext, VisualTestContext, point, px, size};
 use rustide_commands::{Command, CommandId};
 use rustide_text::ByteOffset;
-use rustide_theme::{Theme, ThemeColor};
-use rustide_user_interface::{CommandDispatcher, RowExpansion, TreeRow, TreeRowButton, TreeView, TreeViewEvent, to_color};
+use rustide_theme::{LogicalPixels, Theme, ThemeColor};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, RowExpansion, TreeRow, TreeRowButton, TreeView, TreeViewEvent, to_color};
 
 /// Returns `count` rows at alternating depths.
 fn rows(count: usize) -> Vec<TreeRow> {
@@ -330,4 +330,55 @@ fn render_when_the_pointer_rests_on_a_row_button_should_show_its_tooltip_below_t
     // Assert
     let tooltip = window.debug_bounds("tooltip").expect("the button has a tooltip");
     assert!(tooltip.top() >= row_bounds.bottom(), "{tooltip:?} below {row_bounds:?}");
+}
+
+/// Covers GITCHANGES-045 and GITCHANGES-053: a tree asked for the sizes of the Git Changes tree draws, hit-tests, scrolls and pages its rows with them.
+#[test]
+fn render_when_a_tree_has_row_geometry_should_draw_hit_test_and_page_with_it() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    context.update(|app| app.set_global(ActiveTheme(Theme::dark())));
+    let (tree_view, window) =
+        context.add_window_view(|_, _| TreeView::new().with_name("geometry").with_row_geometry(LogicalPixels::new(30.0), LogicalPixels::new(10.0)));
+    let rows = (0..20).map(|index| TreeRow::new(index % 2, format!("Row {index}"), "file")).collect::<Vec<_>>();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::clone(&events);
+    window.update(|_, app| {
+        app.subscribe(&tree_view, move |_, event: &TreeViewEvent, _| recorded.borrow_mut().push(*event)).detach();
+        tree_view.update(app, |view, view_context| view.set_rows(rows, Some(0), view_context));
+    });
+    window.simulate_resize(size(px(400.0), px(200.0)));
+    window.run_until_parked();
+    let first = window.debug_bounds("geometry-row-0").expect("the first row is drawn");
+    let second = window.debug_bounds("geometry-row-1").expect("the second row is drawn");
+    let texts = ["geometry-row-0-text", "geometry-row-1-text"].map(|selector| window.debug_bounds(selector).expect("the text is drawn"));
+
+    // Act
+    window.simulate_mouse_move(point(px(120.0), second.center().y), None, Modifiers::none());
+    window.run_until_parked();
+    let hovered = window.update(|_, app| format!("{:?}", tree_view.read(app)));
+    let keystroke = Keystroke::parse("pagedown").expect("the key is written right");
+    let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
+    window.update(|_, app| {
+        tree_view.update(app, |view, view_context| {
+            let _is_taken = view.key_down(&event, view_context);
+        });
+    });
+    window.run_until_parked();
+    let paged = events.borrow().clone();
+    window.update(|_, app| {
+        tree_view.update(app, |view, view_context| {
+            view.scroll_to_row(10);
+            view_context.notify();
+        });
+    });
+    window.run_until_parked();
+    let scrolled = window.debug_bounds("geometry-row-10");
+
+    // Assert
+    assert_eq!((second.top() - first.top(), texts[1].left() - texts[0].left()), (px(30.0), px(10.0)), "the given height and indent");
+    assert!(hovered.contains("hovered_row: Some(1)"), "the row at the pointer is the one drawn there: {hovered}");
+    assert_eq!(paged, [TreeViewEvent::Selected(6)], "Page Down goes by as many rows as the taller tree holds");
+    let row = scrolled.expect("the row scrolled to is drawn");
+    assert!(row.top() >= px(0.0) && row.bottom() <= px(200.0), "row 10 is in view: {row:?}");
 }

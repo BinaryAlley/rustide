@@ -6,7 +6,7 @@ use gpui::{
     Context, InteractiveElement as _, IntoElement, Modifiers, MouseButton, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window,
     div, px,
 };
-use rustide_commands::{Command, CommandId};
+use rustide_commands::{Command, CommandId, MenuItem};
 use rustide_theme::{LogicalPixels, Theme};
 use serde_json::json;
 
@@ -310,4 +310,58 @@ fn of_tool_window_when_the_command_acts_on_another_window_should_answer_for_its_
     // Assert
     assert_eq!(answers, [[Some(true), Some(true), Some(true), None], [Some(false), Some(false), Some(false), None]]);
     assert_eq!((run_count.get(), used.get()), (1, own), "one click is enough");
+}
+
+/// Covers GITREMOTE-001, GITREMOTE-003 and NOTDONE-006: a button whose press opens a menu keeps its own command in the state and lists the rows under it.
+#[test]
+fn toolbar_state_when_a_button_opens_a_menu_should_keep_its_command_and_list_the_rows_under_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    let menu = CommandId::new("test.menu");
+    let row = CommandId::new("test.row");
+    let items = [ToolbarItem::Button(
+        ToolbarButton::new(menu, "additional-operations", "Additional operations").with_menu(vec![MenuItem::Command(row), MenuItem::Separator]),
+    )];
+
+    // Act
+    let state = context.read(|app| toolbar_state(&items, app));
+
+    // Assert
+    let button = state.get(0).cloned().unwrap_or_default();
+    assert_eq!(button.get("command"), Some(&json!("test.menu")));
+    assert_eq!(button.get("isImplemented"), Some(&json!(false)));
+    assert_eq!(button.pointer("/dropDown/command"), Some(&json!("test.menu")));
+    assert_eq!(button.pointer("/dropDown/isOpen"), Some(&json!(false)));
+    assert_eq!(button.pointer("/dropDown/rows/0/command"), Some(&json!("test.row")));
+    assert_eq!(button.pointer("/dropDown/rows/1/kind"), Some(&json!("separator")));
+}
+
+/// Covers GITREMOTE-001: a button that opens a menu runs no command itself and has no drop-down part.
+#[test]
+fn click_when_a_button_opens_a_menu_should_not_run_its_command_or_show_a_drop_down_part() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let command = CommandId::new("test.menu");
+    let run_count = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&run_count);
+    context.update(|app| {
+        let handler: CommandHandler = Rc::new(move |_, _| {
+            counted.set(counted.get() + 1);
+            Ok(())
+        });
+        CommandDispatcher::register(app, Command::new(command, "Menu"), Some(handler)).expect("the id is new");
+    });
+    let button = ToolbarButton::new(command, "additional-operations", "Additional operations").with_menu(vec![MenuItem::Command(CommandId::new("test.row"))]);
+    let owner = ButtonOwner { button, press_count: Rc::new(Cell::new(0)) };
+    let (_view, window) = context.add_window_view(|_, _| owner);
+    let position = window.debug_bounds("test.menu-button").expect("the button is drawn").center();
+
+    // Act
+    window.simulate_click(position, Modifiers::none());
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(run_count.get(), 0, "the button itself runs no command");
+    assert!(window.debug_bounds("test.menu-drop-down").is_none(), "there is no drop-down part");
+    assert!(window.debug_bounds("test.menu-button").is_some(), "the button is drawn");
 }
