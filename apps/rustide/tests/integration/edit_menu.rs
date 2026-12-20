@@ -435,9 +435,10 @@ fn is_enabled_when_the_focus_is_in_different_places_should_follow_what_the_rows_
         assert_eq!(FOCUSED_COMMANDS.map(|command| is_enabled(&shell, command)), expected.map(Some), "case: {case}");
         for row in SUBMENU_ROWS.iter().flat_map(|(_, rows)| *rows) {
             let Row::Runs(command, ..) = *row else { continue };
-            // Find in Files and Replace in Files open a window and need neither a document nor the focus (FINDFILES-001).
-            let is_expected = matches!(command, "edit.find-in-files" | "edit.replace-in-files")
-                || is_editor_enabled && !ROWS_WITH_A_CONDITION.iter().any(|(conditional, _)| *conditional == command);
+            // Find in Files and Replace in Files open a window and need neither a document nor the focus (FINDFILES-001). Without a document Quick Find and
+            // Quick Replace open the same window (QUICKFIND-001).
+            let opens_the_window = matches!(command, "edit.find-in-files" | "edit.replace-in-files" | "edit.quick-find" | "edit.quick-replace");
+            let is_expected = opens_the_window || is_editor_enabled && !ROWS_WITH_A_CONDITION.iter().any(|(conditional, _)| *conditional == command);
             assert_eq!(is_enabled(&shell, command), Some(is_expected), "case: {case}: {command}");
         }
     }

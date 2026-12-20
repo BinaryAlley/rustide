@@ -2,6 +2,7 @@
 //! options and the results, and Solution Explorer, whose window may have the focus (QUICKFIND-005, QUICKFIND-006, QUICKFIND-011, QUICKFIND-017).
 
 use gpui::{Modifiers, VisualTestContext, px};
+use rustide_user_interface::ToolWindowId;
 use serde_json::{Value, json};
 
 use crate::edit_shell::{EditShell, Place};
@@ -21,6 +22,36 @@ fn shown(shell: &EditShell) -> Value {
 fn selection(shell: &EditShell) -> [Value; 2] {
     let editor = shell.editor();
     ["/selection/anchor", "/selection/head"].map(|end| editor.pointer(end).cloned().unwrap_or_default())
+}
+
+/// Covers QUICKFIND-001: without a document Ctrl+F opens the window of Find in Files and Ctrl+H its page for replacing. With one they open the box and leave
+/// the window alone.
+#[test]
+fn ctrl_f_when_no_document_is_open_should_open_the_window_of_find_in_files() {
+    for (keys, page) in [("ctrl-f", "find"), ("ctrl-h", "replace")] {
+        for has_document in [false, true] {
+            // Arrange
+            let mut shell = EditShell::new().expect("the workbench opens");
+            if has_document {
+                shell.open("Shop.txt", SHOP).expect("the file opens");
+                shell.focus(Place::Document);
+            }
+            let page_of_window = |shell: &EditShell| {
+                let window = ToolWindowId::new("find-in-files");
+                let is_open = shell.context.read(|app| shell.workbench.docking.read(app).layout().is_open(window));
+                is_open.then(|| shell.state("find-in-files.window")["page"].clone())
+            };
+            let before = page_of_window(&shell);
+
+            // Act
+            shell.press(keys);
+
+            // Assert
+            let after = page_of_window(&shell);
+            assert_eq!((before, after), (None, (!has_document).then(|| json!(page))), "{keys}, document: {has_document}");
+            assert_eq!(shown(&shell)["isOpen"], if has_document { json!(true) } else { Value::Null }, "{keys}, document: {has_document}");
+        }
+    }
 }
 
 /// Covers QUICKFIND-017: the matches of the document, and of no other file, are in the results of Find in Files.

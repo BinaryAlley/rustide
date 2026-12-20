@@ -107,7 +107,13 @@ pub(crate) fn register_find_commands(app: &mut App, quick_find: &Entity<QuickFin
         let (id, opened) = (command.id, quick_find.clone());
         let open: CommandHandler = Rc::new(move |_, handler_app| open_box(&opened, shows_replace, handler_app));
         CommandDispatcher::register(app, command, Some(open))?;
-        enable_with_a_text(app, id, quick_find);
+        // Without a text they open the window of Find in Files for the user.
+        let enabled: fn(&QuickFind, &App) -> bool = if shows_replace {
+            |this, enabled_app| this.text_in_use(enabled_app).is_some() || (!is_for_an_agent(enabled_app) && has_replace_in_files(enabled_app))
+        } else {
+            |this, enabled_app| this.text_in_use(enabled_app).is_some() || (!is_for_an_agent(enabled_app) && has_find_in_files(enabled_app))
+        };
+        enable_while(app, id, quick_find, enabled);
     }
     let steps = [
         (Command::new(FIND_NEXT, "Find Next").with_shortcut("F3").with_icon("find-next"), StepDirection::Next),
@@ -232,10 +238,14 @@ fn is_at_end_of_tool_window(search: &DocumentSearch, app: &App) -> bool {
 }
 
 /// Opens the box of the text in use (QUICKFIND-003, QUICKFIND-036), in the form that `shows_replace` says (QUICKFIND-023). For an agent it is not filled from
-/// the editor and does not get the focus, and one that is open stays as it is (QUICKFIND-044).
+/// the editor and does not get the focus, and one that is open stays as it is (QUICKFIND-044). Without a text the user gets the window of Find in Files, on the
+/// page that fits (QUICKFIND-001).
 fn open_box(quick_find: &Entity<QuickFind>, shows_replace: bool, app: &mut App) -> Result<(), String> {
-    let search = QuickFind::search_text_in_use(quick_find, app)?;
     let is_user = !is_for_an_agent(app);
+    if is_user && quick_find.read(app).text_in_use(app).is_none() {
+        return show_in_find_in_files(if shows_replace { SHOW_REPLACE_IN_FILES } else { SHOW_FIND_IN_FILES }, [], app);
+    }
+    let search = QuickFind::search_text_in_use(quick_find, app)?;
     // A command of the user has ended that search.
     if search.read(app).incremental.is_some() {
         return Err(USER_IS_SEARCHING.to_owned());

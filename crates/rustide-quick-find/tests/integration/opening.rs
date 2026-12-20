@@ -3,8 +3,9 @@
 use rustide_commands::CommandOutcome;
 use serde_json::json;
 
-use crate::quick_find_shell::{
-    BOXES, CLOSE, FIND_ALL, FIND_NEXT, FIND_NEXT_SELECTED, FIND_PREVIOUS, FIND_PREVIOUS_SELECTED, QUICK_FIND, QuickFindShell, SET_CHOICE,
+use crate::{
+    find_box::register_find_in_files,
+    quick_find_shell::{BOXES, CLOSE, FIND_ALL, FIND_NEXT, FIND_NEXT_SELECTED, FIND_PREVIOUS, FIND_PREVIOUS_SELECTED, QUICK_FIND, QuickFindShell, SET_CHOICE},
 };
 
 /// A text with words, an empty line and a line of signs.
@@ -148,6 +149,24 @@ fn close_document_when_its_box_is_open_should_close_the_box_for_good() {
     assert_eq!(shell.state(BOXES), json!([]));
     shell.run("file.open-file", &[("path", &path)]);
     assert_eq!(shell.box_of(&path)["isOpen"], false);
+}
+
+/// Covers QUICKFIND-001: without a document the user gets the window of Find in Files, once, and an agent the answer that no document is open.
+#[test]
+fn quick_find_when_no_document_is_open_should_open_find_in_files_for_the_user_alone() {
+    // Arrange
+    let shell = QuickFindShell::new().expect("the shell can be set up");
+    let commands_run = register_find_in_files(&shell).expect("the commands are free");
+
+    // Act
+    let by_an_agent = shell.run_as_an_agent(QUICK_FIND, &[]);
+    let run_for_the_agent = commands_run.take();
+    let by_the_user = shell.run(QUICK_FIND, &[]);
+
+    // Assert
+    assert!(matches!(by_an_agent, CommandOutcome::Failed { .. }), "{by_an_agent:?}");
+    assert_eq!((run_for_the_agent, by_the_user), (Vec::new(), CommandOutcome::Completed));
+    assert_eq!(commands_run.take(), ["edit.find-in-files"]);
 }
 
 /// Covers QUICKFIND-006: there is nothing to search in without a document.

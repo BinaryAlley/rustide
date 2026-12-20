@@ -36,6 +36,8 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   upper right corner of the active editor (observed); **Quick Replace** and Ctrl+H open it with a second row for the new
   text (observed for the row, public documentation for the command). A button in front of the search text (observed)
   switches between both forms (public documentation). It lies over the text, which does not move (observed).
+  **Without a document** and without an output in use, Ctrl+F opens the window "Find and Replace" instead (operator,
+  2026-12-20), and Ctrl+H its page for replacing (decision). An agent gets the answer that no document is open.
 - **QUICKFIND-002** (stage 1) — **Controls**: the search text with a list of earlier ones, Find Next
   with a list of Find Previous, Find Next and Find All, Close; below them Match case (Alt+C), Match whole word (Alt+W),
   Use regular expressions (Alt+E) and where to search. With Replace: the new text with a list of earlier ones, Replace
