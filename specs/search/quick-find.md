@@ -347,6 +347,13 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
     what it does (decision).
   - If the box is open and the focus is in the text, the box becomes the small form and is closed at the end. While the
     focus is in the box, the keys do nothing. They work in the Output window too.
+  - The small form keeps the arrow of the earlier texts; its cross, which ends the search and leaves the match selected,
+    as every command does; and the switch in front, which opens Quick Replace (decision, 2026-12-20).
+  - The focus going to another tool window does not end it, and what is typed there goes there. Back in the text, typing
+    goes on with it (decision, 2026-12-20).
+  - Enter while the match of the last letter is not known yet, as in a very large file, ends it too and leaves the caret
+    and the selection as they are, so that nothing is selected later under what the user types next (decision,
+    2026-12-20).
   - The mouse pointer over the text changes while it runs: a pair of binoculars with a small green arrow, which points down
     for forwards and up for backwards. What Rustide shows is open question 8.
   - When somebody else edits the text meanwhile, or it is loaded again, the search goes on in the new text
