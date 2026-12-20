@@ -7,7 +7,7 @@ use rustide_commands::CommandId;
 use serde_json::{Value, json};
 
 use crate::{
-    DefaultPlace, DockLayout, DockTarget, DockingError, FloatingBounds, GroupId, SavableCheck, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
+    DefaultPlace, DockLayout, DockTarget, DockingError, FloatingBounds, GroupId, MonitorId, SavableCheck, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
     ToolWindowSaving, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
 };
 
@@ -356,6 +356,19 @@ impl DockingService {
         Ok(())
     }
 
+    /// Floats `id` at `bounds` of `monitor`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`DockLayout::float`].
+    pub fn float_on(&mut self, id: ToolWindowId, bounds: FloatingBounds, monitor: MonitorId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        self.float(id, bounds, context)?;
+        match self.layout.group_of(id).map(|group| group.id) {
+            Some(group) => self.layout.set_monitor(group, monitor),
+            None => Ok(()),
+        }
+    }
+
     /// Docks a floating `id` back where it came from.
     ///
     /// # Errors
@@ -377,6 +390,15 @@ impl DockingService {
     /// Returns the errors of [`DockLayout::move_floating`].
     pub fn move_floating(&mut self, group: GroupId, bounds: FloatingBounds) -> Result<(), DockingError> {
         self.layout.move_floating(group, bounds)
+    }
+
+    /// Records the monitor that the window of a floating group is on.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`DockLayout::set_monitor`].
+    pub fn set_monitor(&mut self, group: GroupId, monitor: MonitorId) -> Result<(), DockingError> {
+        self.layout.set_monitor(group, monitor)
     }
 
     /// Moves a splitter.

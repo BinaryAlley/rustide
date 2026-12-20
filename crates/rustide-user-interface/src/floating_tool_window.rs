@@ -3,11 +3,12 @@
 use std::fmt;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div, point, px,
+    App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
+    WindowBounds, WindowKind, WindowOptions, div, point, px, size,
 };
 
 use crate::{
-    ActiveTheme, DockingEvent, DockingService, FloatingBounds, GroupId, MenuPopup, MenuPopupEvent, ToolWindowId, WindowActivation,
+    ActiveTheme, DockingEvent, DockingService, FloatingBounds, FloatingGroup, GroupId, MenuPopup, MenuPopupEvent, Monitor, ToolWindowId, WindowActivation,
     focus_holder::FocusHolder,
     key_bindings::run_shortcut,
     modal_dialog::modal_blocker,
@@ -73,8 +74,14 @@ impl FloatingToolWindow {
                     width: f32::from(bounds.size.width),
                     height: f32::from(bounds.size.height),
                 };
+                let monitors = Monitor::all(context);
+                let monitor = Monitor::of(window, &monitors, context).map(|found| found.id.clone());
                 let moved_group = this.group;
-                if let Err(error) = this.docking.update(context, |service, _| service.move_floating(moved_group, floating)) {
+                let recorded = this.docking.update(context, |service, _| {
+                    service.move_floating(moved_group, floating)?;
+                    monitor.map_or(Ok(()), |id| service.set_monitor(moved_group, id))
+                });
+                if let Err(error) = recorded {
                     tracing::debug!(%error, "a floating window moved after its group docked");
                 }
             }),
@@ -152,5 +159,19 @@ impl Render for FloatingToolWindow {
             .children(frame)
             .children(self.position_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(modal_blocker(window, context))
+    }
+}
+
+/// Returns how to open the window of the floating `group`: at its place, on the monitor of `monitors` that the place is on, and with the keys when
+/// `is_in_front`. gpui opens a window on the first monitor unless it is told the monitor, also when the place is on another one (DOCK-043).
+pub fn floating_window_options(group: &FloatingGroup, is_in_front: bool, monitors: &[Monitor]) -> WindowOptions {
+    let FloatingBounds { x, y, width, height } = group.bounds;
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(x), px(y)), size(px(width), px(height))))),
+        titlebar: None,
+        focus: is_in_front,
+        kind: WindowKind::Floating,
+        display_id: Monitor::at(group.bounds, group.monitor.as_ref(), monitors).map(|monitor| monitor.display),
+        ..WindowOptions::default()
     }
 }

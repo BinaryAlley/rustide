@@ -1,9 +1,10 @@
 //! Unit tests for the docking commands' argument parsing.
 
+use gpui::{Bounds, DisplayId, point, px, size};
 use rustide_commands::CommandArguments;
 
-use super::{floating_bounds, parse_split_path};
-use crate::FloatingBounds;
+use super::{floating_bounds, floating_bounds_on, parse_split_path};
+use crate::{FloatingBounds, Monitor, MonitorId};
 
 #[test]
 fn parse_split_path_when_the_text_is_empty_should_name_the_root() {
@@ -65,4 +66,27 @@ fn floating_bounds_when_a_value_is_wrong_should_fail() {
         // Assert
         assert!(bounds.is_err(), "{name}={value}");
     }
+}
+
+/// Covers DOCK-043 for agents: a window opens on the monitor that is named, also when nothing says where on it.
+#[test]
+fn floating_bounds_on_when_a_part_of_the_place_is_left_out_should_count_it_from_the_corner_of_the_monitor() {
+    // Arrange
+    let usable = Bounds::new(point(px(1920.0), px(-400.0)), size(px(2560.0), px(1400.0)));
+    let monitor = Monitor { id: MonitorId::new("second"), display: DisplayId::new(2), usable, scale_factor: 1.0 };
+    let nothing = CommandArguments::default();
+    let only_x = CommandArguments::default().with("x", "2000");
+    let both = CommandArguments::default().with("x", "2000").with("y", "30");
+
+    // Act
+    let [on_first, unplaced, half_placed, placed] =
+        [(&nothing, None), (&nothing, Some(&monitor)), (&only_x, Some(&monitor)), (&both, Some(&monitor))].map(|(arguments, named)| {
+            let bounds = floating_bounds_on(arguments, named).expect("the arguments are numbers");
+            (bounds.x, bounds.y)
+        });
+
+    // Assert
+    assert_eq!(unplaced, (on_first.0 + 1920.0, on_first.1 - 400.0));
+    assert_eq!(half_placed, (2000.0, on_first.1 - 400.0));
+    assert_eq!(placed, (2000.0, 30.0));
 }

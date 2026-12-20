@@ -8,8 +8,8 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
-    DefaultPlace, DockNode, DockSide, DockSplit, DockTarget, DockingError, FloatingBounds, FloatingGroup, GroupId, GroupPlace, GroupPosition, SplitAxis,
-    SplitChild, ToolWindowGroup, ToolWindowId, dock_node::FLOATING_ORIGIN,
+    DefaultPlace, DockNode, DockSide, DockSplit, DockTarget, DockingError, FloatingBounds, FloatingGroup, GroupId, GroupPlace, GroupPosition, MonitorId,
+    SplitAxis, SplitChild, ToolWindowGroup, ToolWindowId, dock_node::FLOATING_ORIGIN,
 };
 
 /// The smallest share of two neighbors' space a splitter leaves either of them.
@@ -318,7 +318,7 @@ impl DockLayout {
         self.tabs_after.remove(&id);
         self.closed.remove(&id);
         let group = self.new_group(id);
-        self.floating.push(FloatingGroup { group, bounds });
+        self.floating.push(FloatingGroup { group, bounds, monitor: None });
         Ok(())
     }
 
@@ -353,8 +353,17 @@ impl DockLayout {
     ///
     /// Returns [`DockingError::UnknownGroup`] when no floating group has this number.
     pub fn move_floating(&mut self, group: GroupId, bounds: FloatingBounds) -> Result<(), DockingError> {
-        let floating = self.floating.iter_mut().find(|floating| floating.group.id == group).ok_or(DockingError::UnknownGroup { group: group.0 })?;
-        floating.bounds = bounds;
+        self.floating_group_mut(group)?.bounds = bounds;
+        Ok(())
+    }
+
+    /// Records that the window of the floating group `group` is on `monitor`, whose logical pixels its place counts in (DOCK-043).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownGroup`] when no floating group has this number.
+    pub fn set_monitor(&mut self, group: GroupId, monitor: MonitorId) -> Result<(), DockingError> {
+        self.floating_group_mut(group)?.monitor = Some(monitor);
         Ok(())
     }
 
@@ -397,6 +406,7 @@ impl DockLayout {
             "floating": self.floating.iter().map(|floating| json!({
                 "group": self.group_json(&floating.group),
                 "bounds": { "x": floating.bounds.x, "y": floating.bounds.y, "width": floating.bounds.width, "height": floating.bounds.height },
+                "monitor": floating.monitor.as_ref().map(MonitorId::as_str),
             })).collect::<Vec<_>>(),
             "autoHidden": self.auto_hidden().into_iter().map(|(side, windows)| (side.name().to_owned(), json!(windows.iter().map(|id| id.as_str()).collect::<Vec<_>>()))).collect::<serde_json::Map<_, _>>(),
             "closed": self.closed.iter().map(|id| id.as_str()).collect::<Vec<_>>(),
@@ -456,6 +466,11 @@ impl DockLayout {
             Some(DockNode::Group(group)) => Some(group),
             Some(DockNode::DocumentWell | DockNode::Split(_)) | None => None,
         }
+    }
+
+    /// Returns the floating group `group`, for changing it.
+    fn floating_group_mut(&mut self, group: GroupId) -> Result<&mut FloatingGroup, DockingError> {
+        self.floating.iter_mut().find(|floating| floating.group.id == group).ok_or(DockingError::UnknownGroup { group: group.0 })
     }
 
     /// Returns the path of the docked group `group`.
@@ -543,7 +558,7 @@ impl DockLayout {
         let group = self.new_group(id);
         let [width, height] = [width, height].map(|pixels| f32::from(u16::try_from(pixels).unwrap_or(u16::MAX)));
         let bounds = FloatingBounds { x: FLOATING_ORIGIN.0, y: FLOATING_ORIGIN.1, width, height };
-        self.floating.push(FloatingGroup { group, bounds });
+        self.floating.push(FloatingGroup { group, bounds, monitor: None });
         self.closed.insert(id);
     }
 

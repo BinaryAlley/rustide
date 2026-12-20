@@ -49,6 +49,7 @@ mod menu_places;
 mod menu_popup;
 mod message_place;
 mod modal_dialog;
+mod monitor;
 mod navigation_commands;
 mod navigation_service;
 mod new_text;

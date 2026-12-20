@@ -8,7 +8,7 @@ use rustide_commands::{CommandArguments, CommandError, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DOCK_TOOL_WINDOW, DockArea, DockNode, DockTarget, DockingService, DocumentWell, FLOAT,
-    GroupPosition, POSITION_MENU, SHOW_TOOL_WINDOW, SLIDE_IN, ToolWindowId,
+    GroupPosition, Monitor, POSITION_MENU, SHOW_TOOL_WINDOW, SLIDE_IN, ToolWindowId,
 };
 use serde_json::{Value, json};
 
@@ -134,6 +134,27 @@ fn render_when_a_title_bar_is_dropped_away_from_the_targets_should_float_the_win
         let pane_width = layout.width - layout.explorer_left - Theme::dark().metrics.frame_margin.get();
         assert!(bounds.is_some_and(|floating| (floating.width - pane_width).abs() < 1.0), "it keeps its pane's width: {bounds:?}");
         assert!(bounds.is_some_and(|floating| floating.x < layout.explorer_left), "it floats where it was dropped: {bounds:?}");
+    });
+}
+
+/// Covers DOCK-043: the window opens on the monitor where it was dropped, so the layout knows that one.
+#[test]
+fn render_when_a_title_bar_is_dropped_away_from_the_targets_should_keep_the_monitor_it_was_dropped_on() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let docking = docked_tool_windows(&context).expect("the commands are new");
+    let (docking, window, layout) = dock_area(&mut context, docking);
+    let away = point(px(layout.width / 3.0), px(layout.output_top / 3.0));
+
+    // Act
+    drag(window, point(px(layout.explorer_left + 40.0), px(8.0)), away);
+
+    // Assert
+    window.update(|_, app| {
+        let known = Monitor::all(app).first().map(|monitor| monitor.id.clone());
+        let kept = docking.read(app).layout().floating().first().map(|floating| floating.monitor.clone());
+        assert!(known.is_some());
+        assert_eq!(kept, Some(known));
     });
 }
 

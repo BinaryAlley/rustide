@@ -1,6 +1,6 @@
 //! The [`DockNode`] type and the parts of a docking layout tree.
 
-use crate::{SplitAxis, ToolWindowId};
+use crate::{MonitorId, SplitAxis, ToolWindowId};
 
 /// The number of a tab group, unique within its layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -53,8 +53,10 @@ pub struct ToolWindowGroup {
 pub struct FloatingGroup {
     /// The group.
     pub group: ToolWindowGroup,
-    /// Where its window is, in screen coordinates.
+    /// Where its window is, in logical pixels of its monitor.
     pub bounds: FloatingBounds,
+    /// The monitor that its window is on; `None` when only the place is known.
+    pub monitor: Option<MonitorId>,
 }
 
 /// Where a floating window opens when nobody says where.

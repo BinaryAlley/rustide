@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    DefaultPlace, DockLayout, DockNode, DockSide, DockTarget, DockingError, FloatingBounds, GroupId, GroupPlace, GroupPosition, SplitAxis, ToolWindowId,
+    DefaultPlace, DockLayout, DockNode, DockSide, DockTarget, DockingError, FloatingBounds, GroupId, GroupPlace, GroupPosition, MonitorId, SplitAxis,
+    ToolWindowId,
 };
 
 /// A tool window the tests dock.
@@ -958,4 +959,26 @@ fn dock_group_when_the_group_is_docked_should_move_it_as_a_whole() {
     let found = areas(&layout);
     assert!(found.get(&None).is_some_and(|[left, _, right, bottom]| (right - left - 1.0).abs() < 0.001 && *bottom < 1.0), "{found:?}");
     assert_eq!(found.len(), 2, "{found:?}");
+}
+
+/// Covers DOCK-043: the monitor of a floating group is known once somebody has said it, and stays when the window moves.
+#[test]
+fn set_monitor_when_called_should_name_the_monitor_of_a_floating_group_only() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.show(EXPLORER, DockSide::Right);
+    let docked_group = group_number(&layout, EXPLORER).expect("the window is docked");
+    layout.float(EXPLORER, BOUNDS).expect("the window is in the layout");
+    let floating_group = group_number(&layout, EXPLORER).expect("the window floats");
+    let monitor_of = |of: &DockLayout| of.floating().first().and_then(|floating| floating.monitor.clone());
+    let at_first = monitor_of(&layout);
+
+    // Act
+    let set = layout.set_monitor(floating_group, MonitorId::new("second"));
+
+    // Assert
+    assert_eq!((at_first, set), (None, Ok(())));
+    assert_eq!(layout.move_floating(floating_group, FloatingBounds { x: 5.0, ..BOUNDS }), Ok(()));
+    assert_eq!(monitor_of(&layout), Some(MonitorId::new("second")));
+    assert_eq!(layout.set_monitor(docked_group, MonitorId::new("first")), Err(DockingError::UnknownGroup { group: docked_group.0 }));
 }

@@ -9,9 +9,9 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, AnyWindowHandle, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement, Modifiers, ModifiersChangedEvent, MouseButton,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TextRun,
-    WeakEntity, Window, WindowBounds, WindowKind, WindowOptions, canvas, deferred, div, font, point, px, size, svg,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement, Modifiers, ModifiersChangedEvent,
+    MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, TextRun, WeakEntity, Window, canvas, deferred, div, font, point, px, svg,
 };
 use rustide_commands::CommandArguments;
 use rustide_platform::NativeWindow;
@@ -19,14 +19,16 @@ use rustide_theme::{Theme, ThemeMetrics};
 
 use crate::{
     ActiveTheme, CommandDispatcher, DOCK_TOOL_WINDOW, DockCross, DockNode, DockPane, DockSide, DockTarget, DockingEvent, DockingService, DocumentWell,
-    DocumentWellView, FLOAT, FloatingMove, FloatingToolWindow, GroupId, MenuPopup, MenuPopupEvent, RESIZE_PANE, SHOW_TOOL_WINDOW, SLIDE_IN, SettingsRegistry,
-    SplitAxis, ToolWindowId, cross_guides,
+    DocumentWellView, FLOAT, FloatingBounds, FloatingGroup, FloatingMove, FloatingToolWindow, GroupId, MenuPopup, MenuPopupEvent, Monitor, RESIZE_PANE,
+    SHOW_TOOL_WINDOW, SLIDE_IN, SettingsRegistry, SplitAxis, ToolWindowId, cross_guides,
     dock_guides::DockGuides,
     dock_overlay::{ShownGuides, render_dock_overlay},
-    docking_commands::SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER,
+    docking_commands::{FLOATING_SIZE, SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER},
     drop_preview, edge_guides,
     floating_drag::FloatingDragWatch,
+    floating_window_options,
     guide_window::GuideWindow,
+    place_on_monitor,
     pointer_capture::{DRAG_THRESHOLD, pointer_capture},
     to_color,
     tool_window_frame::{FramePlace, TitlePress, position_menu_items, render_group_frame, run_for},
@@ -248,14 +250,9 @@ impl DockArea {
             self.end_floating_drag(context);
         }
         let service = self.docking.read(context);
-        let wanted: Vec<(GroupId, crate::FloatingBounds)> = service
-            .layout()
-            .floating()
-            .iter()
-            .filter(|floating| !service.layout().open_windows(&floating.group).is_empty())
-            .map(|floating| (floating.group.id, floating.bounds))
-            .collect();
-        let stale: Vec<GroupId> = self.floating_windows.keys().copied().filter(|group| !wanted.iter().any(|(wanted_group, _)| wanted_group == group)).collect();
+        let is_open = |floating: &&FloatingGroup| !service.layout().open_windows(&floating.group).is_empty();
+        let wanted: Vec<FloatingGroup> = service.layout().floating().iter().filter(is_open).cloned().collect();
+        let stale: Vec<GroupId> = self.floating_windows.keys().copied().filter(|group| !wanted.iter().any(|floating| floating.group.id == *group)).collect();
         for group in stale {
             if let Some(OpenFloatingWindow { window: handle, .. }) = self.floating_windows.remove(&group) {
                 if context.active_window() == Some(handle) {
@@ -267,25 +264,19 @@ impl DockArea {
                 }
             }
         }
-        for (group, bounds) in wanted {
-            if self.floating_windows.contains_key(&group) || self.opening.contains(&group) {
+        for floating in wanted {
+            if self.floating_windows.contains_key(&floating.group.id) || self.opening.contains(&floating.group.id) {
                 continue;
             }
-            self.open_floating_window(group, bounds, context);
+            self.open_floating_window(&floating, context);
         }
     }
 
-    /// Opens the window of the floating group `group` at `bounds`. It closes again when the main window is gone before it is there.
-    fn open_floating_window(&mut self, group: GroupId, bounds: crate::FloatingBounds, context: &mut Context<'_, Self>) {
+    /// Opens the window of the `floating` group at its place. It closes again when the main window is gone before it is there.
+    fn open_floating_window(&mut self, floating: &FloatingGroup, context: &mut Context<'_, Self>) {
         let docking = self.docking.clone();
-        let window_bounds = Bounds::new(point(px(bounds.x), px(bounds.y)), size(px(bounds.width), px(bounds.height)));
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(window_bounds)),
-            titlebar: None,
-            focus: self.docking.read(context).takes_focus_when_opened(group),
-            kind: WindowKind::Floating,
-            ..WindowOptions::default()
-        };
+        let group = floating.group.id;
+        let options = floating_window_options(floating, docking.read(context).takes_focus_when_opened(group), &Monitor::all(context));
         let opening = context.open_window(options, move |window, window_context| {
             window_context.new(|view_context| FloatingToolWindow::new(docking, group, window, view_context))
         });
@@ -343,7 +334,7 @@ impl DockArea {
     }
 
     /// Returns whether `group` floats and has an open tool window.
-    fn floats(&self, group: GroupId, app: &gpui::App) -> bool {
+    fn floats(&self, group: GroupId, app: &App) -> bool {
         let layout = self.docking.read(app).layout();
         layout.floating().iter().any(|floating| floating.group.id == group && !layout.open_windows(&floating.group).is_empty())
     }
@@ -405,7 +396,7 @@ impl DockArea {
     }
 
     /// Returns the window of the guides as the system knows it, while a floating window is dragged.
-    pub(crate) fn guide_window(&self, app: &gpui::App) -> Option<NativeWindow> {
+    pub(crate) fn guide_window(&self, app: &App) -> Option<NativeWindow> {
         match &self.drag {
             Some(Drag::Floating { guides, .. }) => guides.read(app).native(),
             Some(Drag::Splitter { .. } | Drag::Pressed { .. } | Drag::Window { .. }) | None => None,
@@ -455,9 +446,8 @@ impl DockArea {
     }
 
     /// Ends a drag: a window dropped on a guide docks there (DOCK-026); dropped anywhere else, or with Ctrl held, it
-    /// floats where it was dropped, keeping its size (DOCK-027, DOCK-043). `window_origin` is where the main window
-    /// is on the screen.
-    fn drag_ended(&mut self, window_origin: Point<Pixels>, context: &mut Context<'_, Self>) {
+    /// floats where it was dropped, keeping its size (DOCK-027, DOCK-043). `window` is the main window.
+    fn drag_ended(&mut self, window: &Window, context: &mut Context<'_, Self>) {
         let target = self.target(&ActiveTheme::of(context).metrics);
         let drag = self.drag.take();
         context.notify();
@@ -465,15 +455,9 @@ impl DockArea {
         let (command, arguments) = if let Some(target) = target {
             (DOCK_TOOL_WINDOW, CommandArguments::default().with("toolWindow", id.as_str()).with("target", target.to_string()))
         } else {
-            let corner = window_origin + position - grab;
-            let mut arguments = CommandArguments::default()
-                .with("toolWindow", id.as_str())
-                .with("x", f32::from(corner.x).to_string())
-                .with("y", f32::from(corner.y).to_string());
-            if let Some(size) = pane_size {
-                arguments = arguments.with("width", f32::from(size.width).to_string()).with("height", f32::from(size.height).to_string());
-            }
-            (FLOAT, arguments)
+            let corner = window.bounds().origin + position - grab;
+            let (width, height) = pane_size.map_or(FLOATING_SIZE, |size| (f32::from(size.width), f32::from(size.height)));
+            (FLOAT, float_arguments(id, FloatingBounds { x: f32::from(corner.x), y: f32::from(corner.y), width, height }, window, context))
         };
         let outcome = CommandDispatcher::run(command, &arguments, context);
         tracing::debug!(?outcome, "tool window dropped");
@@ -621,7 +605,7 @@ impl DockArea {
     /// Returns the auto-hide strip of `side` with a tab for each of `windows` (DOCK-012, DOCK-039, DOCK-040): each
     /// tab is its label, as long as the label, with a bar on the strip's outer side; tabs start at the strip's start,
     /// with a gap between them.
-    fn render_strip(&self, side: DockSide, windows: &[ToolWindowId], theme: &Theme, window: &Window, app: &gpui::App) -> AnyElement {
+    fn render_strip(&self, side: DockSide, windows: &[ToolWindowId], theme: &Theme, window: &Window, app: &App) -> AnyElement {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
         let strip = metrics.auto_hide_strip.get();
@@ -764,6 +748,24 @@ impl Render for DockArea {
     }
 }
 
+/// Returns the arguments of Float for the tool window `id` that was dropped at `dropped`, which counts as `main` does (DOCK-043).
+fn float_arguments(id: ToolWindowId, dropped: FloatingBounds, main: &Window, app: &App) -> CommandArguments {
+    let monitors = Monitor::all(app);
+    let scale_factor = Monitor::of(main, &monitors, app).map_or(1.0, |monitor| monitor.scale_factor);
+    let placed = place_on_monitor(dropped, scale_factor, &monitors);
+    let (monitor, bounds) = placed.map_or((None, dropped), |(monitor, bounds)| (Some(monitor), bounds));
+    let arguments = CommandArguments::default()
+        .with("toolWindow", id.as_str())
+        .with("x", bounds.x.to_string())
+        .with("y", bounds.y.to_string())
+        .with("width", bounds.width.to_string())
+        .with("height", bounds.height.to_string());
+    match monitor {
+        Some(monitor) => arguments.with("monitor", monitor.as_str()),
+        None => arguments,
+    }
+}
+
 /// Returns an element that follows the pointer anywhere in the window while a drag is in progress.
 fn drag_listener(area: WeakEntity<DockArea>) -> AnyElement {
     let moved_area = area.clone();
@@ -774,10 +776,9 @@ fn drag_listener(area: WeakEntity<DockArea>) -> AnyElement {
             }
         },
         move |event: &MouseUpEvent, released_window, app| {
-            let window_origin = released_window.bounds().origin;
             let ended = area.update(app, |this, context| {
                 this.modifiers_changed(event.modifiers, context);
-                this.drag_ended(window_origin, context);
+                this.drag_ended(released_window, context);
             });
             if ended.is_err() {
                 tracing::debug!("the dock area is gone");

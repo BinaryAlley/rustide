@@ -7,8 +7,8 @@ use gpui::{App, Entity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 
 use crate::{
-    CommandDispatcher, CommandHandler, DefaultPlace, DockTarget, DockingService, FloatingBounds, NavigationService, RegisteredToolWindow, Setting,
-    SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId, dock_node::FLOATING_ORIGIN, save_service::SaveService,
+    CommandDispatcher, CommandHandler, DefaultPlace, DockTarget, DockingService, FloatingBounds, Monitor, MonitorId, NavigationService, RegisteredToolWindow,
+    Setting, SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId, dock_node::FLOATING_ORIGIN, save_service::SaveService,
     tool_window_in_use::ToolWindowInUse,
 };
 
@@ -36,7 +36,7 @@ pub const RESIZE_PANE: CommandId = CommandId::new("window.resize-pane");
 pub const SLIDE_IN: CommandId = CommandId::new("window.slide-in");
 
 /// The size a tool window gets when it floats from a menu or command that gives none.
-const FLOATING_SIZE: (f32, f32) = (360.0, 520.0);
+pub(crate) const FLOATING_SIZE: (f32, f32) = (360.0, 520.0);
 
 /// The optional tool window argument of the commands that act on the active tool window by default.
 const TOOL_WINDOW_PARAMETERS: &[CommandParameter] = &[CommandParameter {
@@ -68,6 +68,12 @@ const FLOAT_PARAMETERS: &[CommandParameter] = &[
     },
     CommandParameter { name: "width", description: "The width of the floating window, in logical pixels.", kind: ParameterKind::Text, is_required: false },
     CommandParameter { name: "height", description: "The height of the floating window, in logical pixels.", kind: ParameterKind::Text, is_required: false },
+    CommandParameter {
+        name: "monitor",
+        description: "The monitor that the window opens on, as the state shell.docking names it for a floating window. x and y count in the logical pixels of this monitor. The monitor that the place is on when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
 ];
 
 /// The argument of the command that shows a tool window.
@@ -138,8 +144,13 @@ pub fn register_docking_commands(app: &mut App, docking: &Entity<DockingService>
     let float_docking = docking.clone();
     let float: CommandHandler = Rc::new(move |arguments, handler_app| {
         let id = resolve_tool_window(&float_docking, arguments, handler_app)?;
-        let bounds = floating_bounds(arguments)?;
-        float_docking.update(handler_app, |service, context| service.float(id, bounds, context)).map_err(|error| error.to_string())
+        let monitor = named_monitor(arguments, handler_app)?;
+        let bounds = floating_bounds_on(arguments, monitor.as_ref())?;
+        let floated = float_docking.update(handler_app, |service, context| match monitor {
+            Some(Monitor { id: on_monitor, .. }) => service.float_on(id, bounds, on_monitor, context),
+            None => service.float(id, bounds, context),
+        });
+        floated.map_err(|error| error.to_string())
     });
     CommandDispatcher::register(app, Command::new(FLOAT, "Float").with_parameters(FLOAT_PARAMETERS), Some(float))?;
     CommandDispatcher::register(app, Command::new(DOCK, "Dock").with_parameters(TOOL_WINDOW_PARAMETERS), Some(on_window(DockingService::dock_back)))?;
@@ -317,6 +328,15 @@ fn slide_in_without_focus(app: &mut App, docking: &Entity<DockingService>) {
     .detach();
 }
 
+/// Returns the monitor that the `monitor` argument names, or `None` when it is left out.
+fn named_monitor(arguments: &CommandArguments, app: &App) -> Result<Option<Monitor>, String> {
+    let Some(name) = arguments.get("monitor") else { return Ok(None) };
+    let monitors = Monitor::all(app);
+    let names = monitors.iter().map(|monitor| monitor.id.as_str()).collect::<Vec<_>>().join(", ");
+    let found = monitors.into_iter().find(|monitor| monitor.id == MonitorId::new(name));
+    found.map(Some).ok_or_else(|| format!("no monitor is called {name}; there are: {names}"))
+}
+
 /// Returns the floating window's bounds from the `x`, `y`, `width` and `height` arguments, each defaulting when left
 /// out.
 fn floating_bounds(arguments: &CommandArguments) -> Result<FloatingBounds, String> {
@@ -330,6 +350,20 @@ fn floating_bounds(arguments: &CommandArguments) -> Result<FloatingBounds, Strin
         return Err("width and height must be more than 0".to_owned());
     }
     Ok(FloatingBounds { x: read("x", FLOATING_ORIGIN.0)?, y: read("y", FLOATING_ORIGIN.1)?, width, height })
+}
+
+/// Returns [`floating_bounds`] for a window on `monitor`, where what is left out of the place is counted from the corner of that monitor.
+fn floating_bounds_on(arguments: &CommandArguments, monitor: Option<&Monitor>) -> Result<FloatingBounds, String> {
+    let mut bounds = floating_bounds(arguments)?;
+    if let Some(Monitor { usable, .. }) = monitor {
+        if arguments.get("x").is_none() {
+            bounds.x += f32::from(usable.left());
+        }
+        if arguments.get("y").is_none() {
+            bounds.y += f32::from(usable.top());
+        }
+    }
+    Ok(bounds)
 }
 
 /// Returns the tool window the `toolWindow` argument names, or the active one when it is left out.
