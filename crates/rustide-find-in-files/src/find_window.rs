@@ -1,6 +1,6 @@
 //! The [`FindWindow`] type: the window "Find and Replace" (FINDFILES-001 to FINDFILES-007).
 
-use gpui::{AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Pixels, Subscription, Window, point, px};
+use gpui::{AnyView, AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable, Pixels, Subscription, Window, point, px};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_text_search::{SearchOption, TextPattern, TextQuery};
 use rustide_user_interface::{
@@ -63,6 +63,8 @@ pub(crate) struct OpenList {
     pub(crate) control: FindControl,
     /// The list.
     pub(crate) popup: AnyView,
+    /// The window that it is in.
+    pub(crate) window: AnyWindowHandle,
     /// The subscription to its events.
     pub(crate) _subscription: Subscription,
 }
@@ -218,9 +220,24 @@ impl FindWindow {
             self.pattern_message = TextPattern::new(&query).err().filter(|_| !query.text.is_empty());
             self.query = Some(query);
         }
-        self.withdraw_expressions(context);
+        self.withdraw_list(context);
         self.message = self.pattern_message.clone().or_else(|| new_text.and_then(|shown| shown.check().err())).or_else(|| file_types.check().err());
         context.notify();
+    }
+
+    /// Closes the open list when the control that it hangs from is not there any more. The box beside that control gets the focus, or the search text when the
+    /// box is gone too (FINDFILES-087).
+    fn withdraw_list(&mut self, context: &mut Context<'_, Self>) {
+        let controls = self.controls(context);
+        let Some(withdrawn) = self.open_list.take_if(|open| !controls.contains(&open.control)) else { return };
+        let is_of_new_text = withdrawn.control == FindControl::Expressions(ExpressionTarget::NewText) && self.page(context) == FindPage::Replace;
+        let remaining = if is_of_new_text { &self.new_text_box } else { &self.text_box };
+        let handle = remaining.field.focus_handle(context);
+        context.defer(move |app| {
+            if withdrawn.window.update(app, |_, window, window_app| window.focus(&handle, window_app)).is_err() {
+                tracing::debug!("the window closed before its list");
+            }
+        });
     }
 
     /// Reacts to what the user does in the box of `choice` by running the commands that it stands for (AGENTS.md rule 22). They run after the current update.
@@ -350,7 +367,8 @@ impl FindWindow {
                 popup_context.notify();
             }
         });
-        self.open_list = Some(OpenList { control: FindControl::Choice(choice), popup: popup.into(), _subscription: subscription });
+        self.open_list =
+            Some(OpenList { control: FindControl::Choice(choice), popup: popup.into(), window: window.window_handle(), _subscription: subscription });
         context.notify();
     }
 

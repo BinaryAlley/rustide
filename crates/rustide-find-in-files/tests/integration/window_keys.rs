@@ -50,7 +50,7 @@ fn usable(windows: &WindowShell) -> Vec<Value> {
 /// # Panics
 ///
 /// Panics when Tab does not reach it, which makes the test fail.
-fn tab_to(windows: &WindowShell, find_window: &mut VisualTestContext, id: &str) {
+pub(crate) fn tab_to(windows: &WindowShell, find_window: &mut VisualTestContext, id: &str) {
     let is_reached = (0..MANY).any(|_| {
         if windows.find_window("focusedControl") == id {
             return true;

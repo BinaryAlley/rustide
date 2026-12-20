@@ -88,6 +88,7 @@ pub(crate) fn summary(search: &ActiveSearch, results: &ResultList) -> String {
         SearchStatus::Running { .. } => format!("{doing}...  {numbers}"),
         SearchStatus::Finished => numbers,
         SearchStatus::Stopped => format!("{numbers}  The {action} was stopped."),
+        SearchStatus::Refused => format!("{numbers}  Nothing was searched."),
     };
     if results.has_left_out() { format!("{with_status}  Only the first {} are listed, the others are left out.", results.count()) } else { with_status }
 }

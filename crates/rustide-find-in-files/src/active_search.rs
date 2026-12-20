@@ -19,6 +19,8 @@ pub(crate) struct ActiveSearch {
     pub(crate) new_text: Option<NewText>,
     /// Where it looks.
     pub(crate) place: SearchPlace,
+    /// Whether another search went before it as part of the same operation, which Refresh does (FINDFILES-073).
+    pub(crate) is_continued: bool,
     /// Whether the user started it, and no agent.
     pub(crate) is_of_the_user: bool,
 }
@@ -37,6 +39,8 @@ pub(crate) enum SearchStatus {
     Finished,
     /// It was ended before that (FINDFILES-021).
     Stopped,
+    /// It was refused before it began, for example because a folder is missing (FINDFILES-083).
+    Refused,
 }
 
 impl ActiveSearch {
@@ -54,7 +58,7 @@ impl ActiveSearch {
     pub(crate) const fn run(&self) -> Option<&SearchRun> {
         match &self.status {
             SearchStatus::Running { run, .. } => Some(run),
-            SearchStatus::Finished | SearchStatus::Stopped => None,
+            SearchStatus::Finished | SearchStatus::Stopped | SearchStatus::Refused => None,
         }
     }
 
@@ -63,7 +67,7 @@ impl ActiveSearch {
         let status = match self.status {
             SearchStatus::Running { .. } => "running",
             SearchStatus::Finished => "finished",
-            SearchStatus::Stopped => "stopped",
+            SearchStatus::Stopped | SearchStatus::Refused => "stopped",
         };
         let query = &self.choices.query;
         let mut state = json!({

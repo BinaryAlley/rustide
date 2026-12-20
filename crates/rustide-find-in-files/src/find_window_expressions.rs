@@ -23,14 +23,6 @@ impl FindWindow {
         ExpressionTarget::ALL.into_iter().find(|target| open == FindControl::Expressions(*target))
     }
 
-    /// Closes an open list of expressions when its button is not there any more.
-    pub(crate) fn withdraw_expressions(&self, context: &mut Context<'_, Self>) {
-        let Some(open) = self.open_list.as_ref().filter(|open| !self.controls(context).contains(&open.control)) else { return };
-        if let Ok(list) = open.popup.clone().downcast::<ExpressionList>() {
-            list.update(context, |withdrawn, list_context| withdrawn.withdraw(list_context));
-        }
-    }
-
     /// Opens the list of expressions for `target` below its button.
     pub(crate) fn open_expressions(&mut self, target: ExpressionTarget, window: &mut Window, context: &mut Context<'_, Self>) {
         let text_box = self.box_for(target);
@@ -43,7 +35,8 @@ impl FindWindow {
                 list_context.notify();
             }
         });
-        self.open_list = Some(OpenList { control: FindControl::Expressions(target), popup: list.into(), _subscription: subscription });
+        self.open_list =
+            Some(OpenList { control: FindControl::Expressions(target), popup: list.into(), window: window.window_handle(), _subscription: subscription });
         context.notify();
     }
 

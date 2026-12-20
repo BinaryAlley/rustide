@@ -179,6 +179,11 @@ impl MenuPopup {
         self
     }
 
+    /// Returns whether this is the list of choices of a box.
+    const fn is_of_box(&self) -> bool {
+        matches!(&self.content, MenuContent::Choices { minimum_width, .. } if *minimum_width > 0.0)
+    }
+
     /// Returns how wide a label can be in a list of choices that is `list_width` wide, beside the room for the check marks and the edges. A longer label makes
     /// the list wider.
     pub fn label_room(list_width: Pixels, app: &App) -> f32 {
@@ -264,11 +269,20 @@ impl MenuPopup {
     }
 
     /// Handles a key: Up and Down go from row to row, passing over those that do nothing, Enter takes the highlighted row, and Esc closes the menu
-    /// (NAVHIST-013, QUICKFIND-056).
+    /// (NAVHIST-013, QUICKFIND-056). Tab takes the row of the list of a box and closes it. Then it goes on to what is around the box, whose focus it moves
+    /// (FINDFILES-084). In every other list and menu it does nothing, as the focus would leave it.
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         let actions = self.row_actions(context);
         match event.keystroke.key.as_str() {
             "escape" => self.dismiss(window, context),
+            "tab" if self.is_of_box() => {
+                match self.highlight.row() {
+                    Some(row) => self.choose_choice(row, window, context),
+                    None => self.dismiss(window, context),
+                }
+                return;
+            }
+            "tab" => {}
             "enter" => match self.highlight.row().and_then(|row| Some((row, *actions.get(row)?))) {
                 Some((row, RowAction::Run)) => self.choose((self.open_path.len(), row), window, context),
                 Some((_, RowAction::Choose(choice))) => self.choose_choice(choice, window, context),

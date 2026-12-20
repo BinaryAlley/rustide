@@ -225,3 +225,38 @@ fn simulate_keystrokes_when_a_list_of_choices_is_open_should_go_on_from_the_chec
         assert_eq!(chosen.borrow().as_slice(), [expected.to_string()], "{checked:?}, {keys}");
     }
 }
+
+/// Covers FINDFILES-084: in the list of a box Tab and Shift+Tab take the row that Enter would take, or none, close the list, and go on to what is around the
+/// box. In a menu, and in a list that belongs to no box, they do nothing.
+#[test]
+fn simulate_keystrokes_when_tab_is_pressed_should_leave_only_the_list_of_a_box() {
+    for (is_of_box, keys, expected) in
+        [(true, "down tab", (1, 1)), (true, "down shift-tab", (1, 1)), (true, "tab", (0, 1)), (false, "down tab", (0, 0)), (false, "shift-tab", (0, 0))]
+    {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let chosen = Rc::new(RefCell::new(0));
+        let counted = Rc::clone(&chosen);
+        let choose: CommandHandler = Rc::new(move |_, _| {
+            *counted.borrow_mut() += 1;
+            Ok(())
+        });
+        context.update(|app| CommandDispatcher::register(app, Command::new(CommandId::new("test.choose"), "Choose"), Some(choose))).expect("the id is new");
+        let choice = MenuChoice { label: "Row".into(), is_checked: false, command: CommandId::new("test.choose"), arguments: CommandArguments::default() };
+        let (popup, window) = context.add_window_view(|window, popup_context| {
+            let list = MenuPopup::with_choices(vec![choice], point(px(10.0), px(10.0)), window, popup_context);
+            if is_of_box { list.of_box(px(100.0), "test-list-row") } else { list }
+        });
+        let events = Rc::new(RefCell::new(0));
+        let recorded = Rc::clone(&events);
+        window.update(|_, app| app.subscribe(&popup, move |_, _: &MenuPopupEvent, _| *recorded.borrow_mut() += 1).detach());
+        window.run_until_parked();
+
+        // Act
+        window.simulate_keystrokes(keys);
+        window.run_until_parked();
+
+        // Assert
+        assert_eq!((*chosen.borrow(), *events.borrow()), expected, "in the list of a box: {is_of_box}, {keys}");
+    }
+}

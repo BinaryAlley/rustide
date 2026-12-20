@@ -259,7 +259,7 @@ impl ResultSet {
         let is_of_the_user = !matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_));
         let status = Self::running(run, context);
         let PlannedSearch { choices, place } = planned;
-        self.search = Some(ActiveSearch { operation, status, choices, new_text, place, is_of_the_user });
+        self.search = Some(ActiveSearch { operation, status, choices, new_text, place, is_continued: false, is_of_the_user });
         context.notify();
     }
 
@@ -315,7 +315,7 @@ impl ResultSet {
             }
             Err(message) => {
                 StatusMessage::set(context, message);
-                SearchStatus::Stopped
+                if self.search.as_ref().is_some_and(|search| search.is_continued) { SearchStatus::Stopped } else { SearchStatus::Refused }
             }
         };
         self.end_search(status, context);
@@ -325,6 +325,9 @@ impl ResultSet {
 
     /// Looks for what `planned` says, too, as part of the same operation.
     fn go_on_with(&mut self, (planned, access): (PlannedSearch, Arc<SearchAccess>), context: &mut Context<'_, Self>) -> Result<(), String> {
+        if let Some(search) = &mut self.search {
+            search.is_continued = true;
+        }
         let run = self.begin_run(&planned, TextPattern::new(&planned.choices.query)?, access, context)?;
         self.results.begin_part(self.edits.next_number());
         let status = Self::running(run, context);
