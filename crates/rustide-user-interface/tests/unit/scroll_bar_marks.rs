@@ -10,7 +10,7 @@ use crate::TextMarkKind;
 
 /// The kind of the marks in these tests.
 static KIND: TextMarkKind =
-    TextMarkKind { id: "test.mark", order: 1, fill: |colors| colors.find_match, scroll_bar: Some(|colors| colors.find_match_scroll_bar) };
+    TextMarkKind { id: "test.mark", order: 1, fill: |colors| colors.find_match, border: None, scroll_bar: Some(|colors| colors.find_match_scroll_bar) };
 
 /// The height of the scroll bar.
 const BAR: f32 = 300.0;

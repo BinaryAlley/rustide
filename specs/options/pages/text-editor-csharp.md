@@ -101,7 +101,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Using Directives | Suggest usings for types in .NET Framework assemblies | check box | on | — | offers to add the directive for an unknown type | not decided |
   | Using Directives | Suggest usings for types in NuGet packages | check box | on | — | offers to install the package and add the directive | not decided |
   | Using Directives | Add missing using directives on paste | check box | off | — | — | not decided |
-  | Highlighting | Highlight references to symbol under cursor | check box | on | — | marks the other uses of the name at the caret | **differs**: not there yet |
+  | Highlighting | Highlight references to symbol under cursor | check box | on | — | marks the other uses of the name at the caret | `editor.highlight-symbol-references` (SYMHIGH-021) |
   | Highlighting | Highlight related keywords under cursor | check box | on | — | — | **differs**: not there yet |
   | Outlining | Enter outlining mode when files open | check box | on | — | code can be collapsed from the start | as on (EDITOR-013) |
   | Outlining | ↳ Collapse #regions on file open | check box | on | depends on the one above (inferred) | — | not decided by EDITOR-089 |

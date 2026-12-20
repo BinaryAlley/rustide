@@ -63,6 +63,7 @@ impl EditorView {
         }
         model.set_selection(Selection::new(anchor, head));
         self.show_place(PlaceToShow::Caret);
+        self.follow_highlights(context);
         self.follow_navigation(NavigationReport::Edits, context);
         self.restart_caret_blink(context);
         context.notify();

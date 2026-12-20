@@ -22,13 +22,13 @@ pub(crate) const BOX: &str = "stand-in-box";
 pub(crate) const BOX_CONTEXT: &str = "StandInBox";
 
 /// Marks that lie under those of [`UPPER`]. All kinds have colors that nothing else is drawn in, so that the tests find them.
-pub(crate) static LOWER: TextMarkKind = TextMarkKind { id: "test.lower", order: 1, fill: lower_fill, scroll_bar: Some(lower_scroll_bar) };
+pub(crate) static LOWER: TextMarkKind = TextMarkKind { id: "test.lower", order: 11, fill: lower_fill, border: None, scroll_bar: Some(lower_scroll_bar) };
 
 /// Marks that lie over those of [`LOWER`].
-pub(crate) static UPPER: TextMarkKind = TextMarkKind { id: "test.upper", order: 2, fill: upper_fill, scroll_bar: Some(upper_scroll_bar) };
+pub(crate) static UPPER: TextMarkKind = TextMarkKind { id: "test.upper", order: 12, fill: upper_fill, border: None, scroll_bar: Some(upper_scroll_bar) };
 
 /// Marks that have none in the scroll bar.
-pub(crate) static TEXT_ONLY: TextMarkKind = TextMarkKind { id: "test.text-only", order: 3, fill: upper_fill, scroll_bar: None };
+pub(crate) static TEXT_ONLY: TextMarkKind = TextMarkKind { id: "test.text-only", order: 13, fill: upper_fill, border: None, scroll_bar: None };
 
 /// What gives a kind of marks one of its colors.
 pub(crate) type ColorOf = fn(&ThemeColors) -> ThemeColor;

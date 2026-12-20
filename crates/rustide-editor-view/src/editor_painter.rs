@@ -107,9 +107,7 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
         let text_bounds = rectangle(geometry.text_left, 0.0, area_width, f32::from(area.size.height));
         window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| paint_searched_area(paint, &at, window));
         paint_fills(&paint.frame.selection, to_color(colors.selection_fill), &at, geometry.text_left, window);
-        for marks in &paint.marks {
-            paint_fills(&marks.places, to_color(marks.color), &at, geometry.text_left, window);
-        }
+        window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| paint_marks(paint, &at, window));
         window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| {
             paint_rows(paint, &at, window, app);
             paint_hints(paint, &at, window, app);
@@ -141,17 +139,27 @@ fn paint_fills(rectangles: &[FrameRectangle], color: Hsla, at: &impl Fn(f32, f32
     }
 }
 
+/// Paints the marks behind the text, each kind over those before it.
+fn paint_marks(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window) {
+    for marks in &paint.marks {
+        match marks.border {
+            None => paint_fills(&marks.places, to_color(marks.color), at, paint.geometry.text_left, window),
+            Some(border) => paint_bordered(&marks.places, (to_color(marks.color), to_color(border)), at, window),
+        }
+    }
+}
+
 /// Paints the part of the text that a search is limited to: a rectangle with a border of its own for each line (THEMEDARK-328).
 fn paint_searched_area(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window) {
-    for line in &paint.searched_area {
-        window.paint_quad(quad(
-            Bounds::new(at(line.left, line.top), size(px(line.width), px(line.height))),
-            px(0.0),
-            to_color(paint.colors.searched_area),
-            px(1.0),
-            to_color(paint.colors.searched_area_border),
-            BorderStyle::Solid,
-        ));
+    let colors = (to_color(paint.colors.searched_area), to_color(paint.colors.searched_area_border));
+    paint_bordered(&paint.searched_area, colors, at, window);
+}
+
+/// Paints `rectangles` in the first color with a border of 1 px in the second one inside their edges.
+fn paint_bordered(rectangles: &[FrameRectangle], (color, border): (Hsla, Hsla), at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window) {
+    for rectangle in rectangles {
+        let bounds = Bounds::new(at(rectangle.left, rectangle.top), size(px(rectangle.width), px(rectangle.height)));
+        window.paint_quad(quad(bounds, px(0.0), color, px(1.0), border, BorderStyle::Solid));
     }
 }
 

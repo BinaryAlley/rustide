@@ -9,10 +9,12 @@ pub struct TextMarkKind {
     pub id: &'static str,
     /// Its place among the kinds: where marks cover each other, those with the higher number are drawn over the others, behind the text and in the scroll bar
     /// alike. So the selected match, which is one of the matches too, needs a kind of its own with a higher number. Behind the text all marks lie over the
-    /// fill of the selection.
+    /// fill of the selection. Those below 10 are for the marks that the editor itself makes, which lie under those of features.
     pub order: u32,
     /// The theme token of the fill behind the text, such as [`ThemeColors::find_match`]. An empty mark is a line as thin as the caret.
     pub fill: fn(&ThemeColors) -> ThemeColor,
+    /// The theme token of a border of 1 px inside the edges of the fill, such as [`ThemeColors::symbol_reference_border`], or `None` when it has none.
+    pub border: Option<fn(&ThemeColors) -> ThemeColor>,
     /// The theme token of its marks in the vertical scroll bar, such as [`ThemeColors::find_match_scroll_bar`], or `None` when it has none there.
     pub scroll_bar: Option<fn(&ThemeColors) -> ThemeColor>,
 }

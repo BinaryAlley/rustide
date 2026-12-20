@@ -4821,6 +4821,7 @@ dependencies = [
  "rustide-syntax",
  "rustide-testkit",
  "rustide-text",
+ "rustide-text-search",
  "rustide-theme",
  "rustide-user-interface",
  "rustide-workspace",

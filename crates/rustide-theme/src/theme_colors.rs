@@ -214,6 +214,18 @@ pub struct ThemeColors {
     pub find_match_scroll_bar: ThemeColor,
     /// The mark behind the match that is selected, in place of [`Self::find_match`] (THEMEDARK-326).
     pub find_match_selected: ThemeColor,
+    /// The mark behind the declaration of the symbol at the caret (THEMEDARK-329).
+    pub symbol_definition: ThemeColor,
+    /// The border of that mark (THEMEDARK-329).
+    pub symbol_definition_border: ThemeColor,
+    /// The mark behind every other place where that symbol is used (THEMEDARK-330).
+    pub symbol_reference: ThemeColor,
+    /// The border of that mark (THEMEDARK-330).
+    pub symbol_reference_border: ThemeColor,
+    /// The mark over the other places of a text that is selected, through which what is behind it shows (THEMEDARK-331).
+    pub selected_text_match: ThemeColor,
+    /// The mark of such a place in the vertical scroll bar (THEMEDARK-332).
+    pub selected_text_match_scroll_bar: ThemeColor,
     /// The mark behind a match of a search in the Output window (QUICKFIND-036).
     pub output_find_match: ThemeColor,
     /// The mark behind the match there that is selected, in place of [`Self::output_find_match`] (QUICKFIND-036).

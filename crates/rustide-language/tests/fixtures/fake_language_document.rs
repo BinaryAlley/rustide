@@ -12,10 +12,10 @@ use parking_lot::Mutex;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
-    CompletionItemId, CompletionTrigger, LanguageDocument, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription, PendingReferenceCount,
-    SemanticClassification,
+    CompletionItemId, CompletionTrigger, LanguageDocument, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription, PendingHighlights,
+    PendingReferenceCount, SemanticClassification,
     fixtures::fake_language_service::{
-        FakeCall, FakeCallKind, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeLanguageServiceShared,
+        FakeCall, FakeCallKind, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeHighlightRequest, FakeLanguageServiceShared,
     },
 };
 
@@ -69,6 +69,14 @@ impl LanguageDocument for FakeLanguageDocument {
         let call = shared.count_calls.len();
         shared.count_calls.push(FakeCall::new(self.document, FakeCountRequest { snapshot: snapshot.clone(), name, limit }, answer));
         Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::count_calls_mut, call })
+    }
+
+    fn highlight_symbol(&mut self, snapshot: &TextSnapshot, position: ByteOffset) -> PendingHighlights {
+        let mut shared = self.shared.lock();
+        let answer = (!shared.is_held(FakeCallKind::Highlight)).then(|| Ok(shared.highlights_of(snapshot, position)));
+        let call = shared.highlight_calls.len();
+        shared.highlight_calls.push(FakeCall::new(self.document, FakeHighlightRequest { snapshot: snapshot.clone(), position }, answer));
+        Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::highlight_calls_mut, call })
     }
 
     fn complete(&mut self, snapshot: &TextSnapshot, caret: ByteOffset, trigger: CompletionTrigger) -> PendingCompletion {

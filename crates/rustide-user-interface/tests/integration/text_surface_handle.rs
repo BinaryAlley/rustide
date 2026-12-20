@@ -10,7 +10,7 @@ use rustide_user_interface::{CornerBox, DocumentEntry, ScrollPlace, TextMarkKind
 use crate::fake_document_view::FakeDocumentView;
 
 /// A kind of marks.
-static KIND: TextMarkKind = TextMarkKind { id: "test.mark", order: 1, fill: |colors| colors.find_match, scroll_bar: None };
+static KIND: TextMarkKind = TextMarkKind { id: "test.mark", order: 1, fill: |colors| colors.find_match, border: None, scroll_bar: None };
 
 /// A surface that writes down what it is asked to do.
 struct FakeSurface {

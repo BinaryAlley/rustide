@@ -134,10 +134,15 @@ impl CSharpShell {
 
     /// Returns the hints in view above the declarations of the active document (REFHINT-041).
     fn reference_hints(&self) -> Value {
+        self.active_state("referenceHints")
+    }
+
+    /// Returns what the state of the active document has under `name`.
+    fn active_state(&self, name: &str) -> Value {
         let documents = self.context.read(|app| StateRegistry::read(app, "shell.documents")).unwrap_or_default();
         let all = documents.get("documents").and_then(Value::as_array);
         let active = all.and_then(|entries| entries.iter().find(|document| document.get("path") == documents.get("active")));
-        active.and_then(|document| document.pointer("/state/referenceHints")).cloned().unwrap_or_default()
+        active.and_then(|document| document.get("state")?.get(name)).cloned().unwrap_or_default()
     }
 
     /// Returns whether a type on the 1-based `line` has the color of `classification`.
@@ -421,4 +426,32 @@ fn reference_hint_when_the_real_host_has_loaded_the_solution_should_have_the_num
     load.release().expect("the host reads");
     let expected = json!([{ "line": 3, "text": "2 references", "count": 2 }, { "line": 5, "text": "1 reference", "count": 1 }]);
     assert!(shell.wait_until(|waiting| waiting.reference_hints() == expected), "{}", shell.reference_hints());
+}
+
+/// Covers SYMHIGH-001, SYMHIGH-010, SYMHIGH-022 and SYMHIGH-030 with the real host: a click on a parameter marks its declaration and its uses, also the one in
+/// the documentation comment, and a double click marks the same letters elsewhere too.
+#[test]
+fn symbol_highlights_when_a_parameter_is_clicked_with_the_real_host_should_be_its_declaration_and_uses() {
+    // Arrange
+    let host = real_host().expect("the host was built");
+    let language_host = host.clone();
+    let text = "/// <summary>Text.</summary>\npublic class Shelf\n{\n    /// <param name=\"wide\">How Wide.</param>\n    public int Twice(int wide) => wide + wide;\n}\n";
+    let shell = CSharpShell::new(move || language_host.spawn(), host, &[("Shelf.cs", text)]).expect("the shell can be set up");
+    shell.open_file("Shelf.cs");
+    let places: Vec<usize> = text.match_indices("wide").map(|(place, _)| place).collect();
+    let [comment, parameter, first, second] = places.try_into().expect("the text has the name four times in small letters");
+    let place = |start: usize, kind: &str| json!({ "start": start, "end": start + 4, "kind": kind });
+    let symbol = json!([place(comment, "reference"), place(parameter, "definition"), place(first, "reference"), place(second, "reference")]);
+    let select = |anchor: usize, head: usize| {
+        let arguments = CommandArguments::default().with("anchor", anchor.to_string()).with("head", head.to_string());
+        shell.context.update(|app| CommandDispatcher::run(CommandId::new("editor.set-selection"), &arguments, app))
+    };
+
+    // Act and Assert
+    select(first, first);
+    let clicked = json!({ "symbol": symbol, "selection": { "count": 0 } });
+    assert!(shell.wait_until(|waiting| waiting.active_state("symbolHighlights") == clicked), "{}", shell.active_state("symbolHighlights"));
+    select(first, first + 4);
+    let selected = json!({ "symbol": symbol, "selection": { "count": 4 } });
+    assert!(shell.wait_until(|waiting| waiting.active_state("symbolHighlights") == selected), "{}", shell.active_state("symbolHighlights"));
 }

@@ -58,7 +58,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Display | Highlight current line | check box | on | — | — | as on (EDITOR-032) |
   | Display | Show structure guide lines | check box | on | — | — | as on (EDITOR-020) |
   | Display | Show error squiggles | check box | on | — | — | planned (ERRORLIST-050) |
-  | Display | Show selection matches | check box | on | — | marks the other places with the selected text | **differs**: not there yet |
+  | Display | Show selection matches | check box | on | — | marks the other places with the selected text | `editor.show-selection-matches` (SYMHIGH-021) |
   | Display | Show file health indicator | check box | on | — | — | as on (EDITOR-045) |
   | Display | Line spacing | list | 1.0 | — | — | as seen; other values are not decided |
   | Display | Show editing context in the editor | check box as a heading | on | — | — | as on (EDITOR-041) |

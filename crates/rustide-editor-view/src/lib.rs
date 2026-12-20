@@ -26,6 +26,8 @@ mod language_support;
 mod reference_counting;
 mod reference_hints;
 mod scrolled_rows;
+mod selected_text;
+mod symbol_highlights;
 mod text_editor;
 
 pub use editor_view::EditorView;

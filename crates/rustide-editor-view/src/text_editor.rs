@@ -16,6 +16,7 @@ use crate::{
     language_support::{data_file_contents, has_slash_line_comments, is_brace_language, is_data_file},
     reference_hints::register_reference_hints,
     register_language,
+    symbol_highlights::register_highlights,
 };
 
 /// The text editor's identifier among the document editors.
@@ -34,6 +35,7 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
     register_completion_preferences(app)?;
     SettingsRegistry::register(app, &HORIZONTAL_SCROLL_BAR_LOCATION).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
     register_reference_hints(app)?;
+    register_highlights(app)?;
     register_language(
         app,
         LanguageSupport {

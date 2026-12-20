@@ -84,6 +84,7 @@ impl TextSurface for EditorView {
         }
         model.set_selection(Selection::new(range.start, range.end));
         self.show_text(range);
+        self.follow_highlights(context);
         self.follow_navigation(NavigationReport::MovementsAndEdits, context);
         self.restart_caret_blink(context);
         context.notify();
@@ -105,6 +106,7 @@ impl TextSurface for EditorView {
 
     fn set_marks(&mut self, kind: &'static TextMarkKind, marks: Option<TextMarks>, context: &mut Context<'_, Self>) {
         self.marks.set(kind, marks);
+        self.follow_selected_text(context);
         context.notify();
     }
 

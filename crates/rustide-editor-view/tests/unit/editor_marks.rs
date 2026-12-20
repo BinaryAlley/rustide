@@ -14,7 +14,7 @@ use crate::{
 };
 
 /// The kind of the marks in these tests.
-static KIND: TextMarkKind = TextMarkKind { id: "test.mark", order: 1, fill: caret_color, scroll_bar: Some(caret_color) };
+static KIND: TextMarkKind = TextMarkKind { id: "test.mark", order: 1, fill: caret_color, border: None, scroll_bar: Some(caret_color) };
 
 /// The width of a character.
 const CHARACTER: f32 = 8.0;

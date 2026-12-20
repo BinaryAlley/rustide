@@ -638,6 +638,13 @@ are there.
   #12202A over the editor's background, so that the frame of the current line shows through; border #81858D, 1 px
   (observed for a block, inferred for a selection). Letters keep their colors; structure lines, marks (THEMEDARK-324) and
   the selected match (THEMEDARK-326) are drawn over it.
+- **THEMEDARK-329** — Mark behind the declaration of the symbol at the caret (SYMHIGH-002): #406F11, border #7C9761, 1 px.
+  Letters keep their colors.
+- **THEMEDARK-330** — Mark behind every other place of that symbol (SYMHIGH-002): #113D6F, border #537294, 1 px.
+- **THEMEDARK-331** — Mark over the other places of a selected text (SYMHIGH-011): #3D3D3D at 80% opacity, without a border,
+  which gives #373737 over the editor's background and #343D47 over THEMEDARK-330. Marks of a search (THEMEDARK-324)
+  are drawn over it.
+- **THEMEDARK-332** — Mark of such a place in the vertical scroll bar (SYMHIGH-011): #B2B2B2, as large as THEMEDARK-325.
 
 ## Measurements
 
@@ -663,6 +670,7 @@ are there.
 | Change marks, THEMEDARK-291 | as listed | blue: pixel columns, operator's capture; green and red: center pixel in a published screenshot |
 | Search box in the editor, THEMEDARK-324 to THEMEDARK-327 | as listed | pixel runs, operator's captures; the opacity of THEMEDARK-324 calculated from the two values, which agree in all three channels |
 | Area that a search is limited to, THEMEDARK-328 | as listed | pixel runs, operator's capture; the opacity is calculated from a second capture, where the fill lies over the frame of the current line. The border lies between pixels in most places; the value is that of a fully covered pixel |
+| Marks of a symbol and of a selected text, THEMEDARK-329 to THEMEDARK-332 | as listed | pixel runs, operator's captures; the borders are approximate; the opacity of THEMEDARK-331 calculated from its look on two backgrounds |
 | Code coverage, THEMEDARK-260 to THEMEDARK-262 | as listed | #108718 and #FFA500: pixels of the margin bars in a published picture; the others not measured |
 
 ## Edge cases

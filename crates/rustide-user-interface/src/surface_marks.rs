@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use rustide_editor::TextMarks;
+use rustide_text::ByteOffset;
 use rustide_theme::{ThemeColor, ThemeColors};
 
 use crate::{MarkedText, ShownLine, TextMarkKind, scroll_bar_marks::ScrollBarMarks};
@@ -24,6 +25,8 @@ pub struct SurfaceMarks {
 pub struct ColoredMarks<Place> {
     /// The color.
     pub color: ThemeColor,
+    /// The color of the border inside their edges, if they have one.
+    pub border: Option<ThemeColor>,
     /// Where they are.
     pub places: Vec<Place>,
 }
@@ -53,6 +56,12 @@ impl SurfaceMarks {
         self.area = area;
     }
 
+    /// Returns whether a kind that is drawn over those with `order` has a mark exactly at `range` of `text`.
+    pub fn has_mark_over(&self, text: &impl MarkedText, range: &Range<ByteOffset>, order: u32) -> bool {
+        let over = self.kinds.iter().filter(|(kind, marks)| kind.order > order && text.knows(marks));
+        over.into_iter().any(|(_, marks)| marks.touching(range.clone(), text.map_from(marks)).contains(range))
+    }
+
     /// Returns what that part covers in each of `lines` of `text`, which are in view, with what tells the line.
     pub fn searched_area<Row: Copy>(&self, text: &impl MarkedText, lines: impl IntoIterator<Item = (Row, ShownLine)>) -> Vec<(Row, AreaColumns)> {
         let Some(area) = self.area.as_ref().filter(|marks| text.knows(marks)) else { return Vec::new() };
@@ -76,8 +85,10 @@ impl SurfaceMarks {
         colors: &ThemeColors,
     ) -> Vec<ColoredMarks<(Row, Range<usize>)>> {
         let known: Vec<_> = self.kinds.iter().filter(|(_, marks)| text.knows(marks)).map(|(kind, marks)| (kind, marks, text.map_from(marks))).collect();
-        let mut drawn: Vec<ColoredMarks<(Row, Range<usize>)>> =
-            known.iter().map(|(kind, ..)| ColoredMarks { color: (kind.fill)(colors), places: Vec::new() }).collect();
+        let mut drawn: Vec<ColoredMarks<(Row, Range<usize>)>> = known
+            .iter()
+            .map(|(kind, ..)| ColoredMarks { color: (kind.fill)(colors), border: kind.border.map(|border| border(colors)), places: Vec::new() })
+            .collect();
         if known.is_empty() {
             return drawn;
         }
@@ -101,6 +112,10 @@ impl SurfaceMarks {
     /// Returns the marks in the scroll bar, from their top to their bottom, as they were worked out last, in the order in which they are drawn.
     pub fn in_scroll_bar(&self, colors: &ThemeColors) -> Vec<ColoredMarks<Range<f32>>> {
         let kinds = self.scroll_bar.iter().flat_map(ScrollBarMarks::places);
-        kinds.filter_map(|(kind, places)| Some(ColoredMarks { color: kind.scroll_bar?(colors), places })).collect()
+        kinds.filter_map(|(kind, places)| Some(ColoredMarks { color: kind.scroll_bar?(colors), border: None, places })).collect()
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/surface_marks.rs"]
+mod tests;

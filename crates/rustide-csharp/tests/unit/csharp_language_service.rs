@@ -807,7 +807,7 @@ fn highlight_symbol_when_a_range_does_not_fit_the_text_should_not_return_it() {
 
         // Assert
         assert!(
-            matches!(&result, Some(Err(_))) || matches!(&result, Some(Ok(highlights)) if highlights.is_empty()),
+            matches!(&result, Some(Err(_))) || matches!(&result, Some(Ok(found)) if found.is_empty()),
             "case: a range that {case}, unexpected result: {result:?}"
         );
     }

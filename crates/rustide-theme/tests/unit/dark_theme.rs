@@ -425,7 +425,13 @@ fn dark_theme_when_called_should_mark_what_is_not_implemented_in_red() {
 #[test]
 fn dark_theme_when_called_should_color_the_matches_of_a_search_with_their_measured_values() {
     // Arrange
-    let cases: [(&str, ColorToken, ThemeColor); 20] = [
+    let cases: [(&str, ColorToken, ThemeColor); 26] = [
+        ("THEMEDARK-329 symbol definition", |colors| colors.symbol_definition, ThemeColor::rgb(0x40, 0x6F, 0x11)),
+        ("THEMEDARK-329 symbol definition border", |colors| colors.symbol_definition_border, ThemeColor::rgb(0x7C, 0x97, 0x61)),
+        ("THEMEDARK-330 symbol reference", |colors| colors.symbol_reference, ThemeColor::rgb(0x11, 0x3D, 0x6F)),
+        ("THEMEDARK-330 symbol reference border", |colors| colors.symbol_reference_border, ThemeColor::rgb(0x53, 0x72, 0x94)),
+        ("THEMEDARK-331 selected text match", |colors| colors.selected_text_match, ThemeColor::rgba(0x3D, 0x3D, 0x3D, 0xCC)),
+        ("THEMEDARK-332 selected text match scroll bar", |colors| colors.selected_text_match_scroll_bar, ThemeColor::rgb(0xB2, 0xB2, 0xB2)),
         ("THEMEDARK-324 mark behind a match, 80% of 255 is 204", |colors| colors.find_match, ThemeColor::rgba(0x77, 0x38, 0x00, 0xCC)),
         ("THEMEDARK-325 mark in the scroll bar", |colors| colors.find_match_scroll_bar, ThemeColor::rgb(0x77, 0x38, 0x00)),
         ("THEMEDARK-326 the match that is selected", |colors| colors.find_match_selected, ThemeColor::rgb(0x26, 0x4F, 0x78)),

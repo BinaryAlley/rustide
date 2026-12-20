@@ -128,6 +128,8 @@ pub struct EditorView {
     _knowledge_subscription: Subscription,
     /// Shows or hides the reference hints when the setting changes.
     _hint_subscription: Subscription,
+    /// Shows or takes away the marks of the symbol and of the selected text when their settings change.
+    _highlight_subscription: Subscription,
     /// Loads the file.
     load_task: Option<Task<()>>,
     /// Closes when the save that was started last has ended. The next one waits for that.
@@ -151,7 +153,7 @@ pub struct EditorView {
     pub(crate) navigation_point: Option<(TextSnapshot, TextPosition)>,
     /// Whether the pointer is dragging a selection, whose many small moves are not caret movements to report.
     pub(crate) is_following_pointer: bool,
-    /// The marks that features have put on the text.
+    /// The marks on the text, those of features and the editor's own.
     pub(crate) marks: EditorMarks,
     /// How often the user has clicked into the text.
     pub(crate) click_count: u64,
@@ -318,6 +320,7 @@ impl EditorView {
                 visibility: DocumentVisibility::Hidden,
                 _knowledge_subscription: Self::follow_knowledge(context),
                 _hint_subscription: Self::follow_hint_setting(context),
+                _highlight_subscription: Self::follow_highlight_settings(context),
                 load_task: None,
                 last_save: None,
                 destination: None,
@@ -505,10 +508,12 @@ impl EditorView {
     /// Gives the language document the current text when it changed, and keeps the semantic pass classifying the whole
     /// text (SYNTAX-008): when the text changed, or the view shows text that is neither classified nor asked about,
     /// drops the request under way and asks for the lines in view after [`SEMANTIC_DELAY`]. When the language services
-    /// know something else than for the last answers, it asks at once (SYNTAX-083).
+    /// know something else than for the last answers, it asks at once (SYNTAX-083). The counting of references and the marks of the symbol and the selected
+    /// text follow too.
     pub(crate) fn refresh_semantics(&mut self, context: &mut Context<'_, Self>) {
         self.request_semantics(SEMANTIC_DELAY, context);
         self.follow_counting(context);
+        self.follow_highlights(context);
     }
 
     /// Returns whether the document is on screen.
@@ -1189,6 +1194,7 @@ impl EditorView {
                     "classifiedLines": self.classified_lines(model, &snapshot),
                     "firstVisibleLine": outlining.display_map().line_of_row(self.row_at_top()).get().saturating_add(1),
                     "referenceHints": self.hints_state(),
+                    "symbolHighlights": self.highlights_state(),
                     "visibleRowCount": self.rows_below_top().saturating_add(1),
                     "completionMode": completion_mode_name(app),
                     "completionList": self.completion_state(),
@@ -1512,6 +1518,7 @@ impl rustide_user_interface::DocumentView for EditorView {
         match visibility {
             DocumentVisibility::Shown => self.refresh_semantics(context),
             DocumentVisibility::Hidden => {
+                self.pause_symbol();
                 // A request that waits to be repeated after a failure can wait until the document is shown.
                 if let Some(semantics) = self.semantics.as_mut().filter(|semantics| !semantics.is_sent && semantics.failed.are_there()) {
                     semantics.drop_request();

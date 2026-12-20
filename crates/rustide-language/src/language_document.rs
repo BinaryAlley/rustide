@@ -9,7 +9,9 @@ use std::{
 use rustide_syntax::ClassificationUpdate;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
-use crate::{CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, LanguageServiceError, ReferenceCount};
+use crate::{
+    CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, LanguageServiceError, ReferenceCount, SymbolHighlight,
+};
 
 /// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the
 /// request.
@@ -28,6 +30,9 @@ pub type PendingCommit = Pin<Box<dyn Future<Output = Result<CompletionCommit, La
 /// The answer to [`LanguageDocument::count_references`]: the number, or `None` when nothing is declared at the place. Dropping it before it is ready cancels
 /// the request.
 pub type PendingReferenceCount = Pin<Box<dyn Future<Output = Result<Option<ReferenceCount>, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::highlight_symbol`], in the order of the text and without overlaps. Dropping it before it is ready cancels the request.
+pub type PendingHighlights = Pin<Box<dyn Future<Output = Result<Vec<SymbolHighlight>, LanguageServiceError>> + Send>>;
 
 /// One open document, as a [`crate::LanguageService`] follows it. Dropping it tells the language service that the
 /// document was closed.
@@ -69,6 +74,15 @@ pub trait LanguageDocument: Send {
     fn count_references(&mut self, snapshot: &TextSnapshot, name: ByteOffset, limit: u32) -> PendingReferenceCount {
         _ = (snapshot, name, limit);
         Box::pin(ready(Ok(None)))
+    }
+
+    /// Finds every place in `snapshot`, the version last given, that means the same as the name at `position`, which is in the name or directly behind it
+    /// (specs/editor/symbol-highlights.md). The list is empty where there is no symbol.
+    ///
+    /// A language that marks nothing leaves the default, which answers an empty list.
+    fn highlight_symbol(&mut self, snapshot: &TextSnapshot, position: ByteOffset) -> PendingHighlights {
+        _ = (snapshot, position);
+        Box::pin(ready(Ok(Vec::new())))
     }
 
     /// Asks for the description of the item `item` of the latest completion list (COMPLETION-143 to COMPLETION-147).

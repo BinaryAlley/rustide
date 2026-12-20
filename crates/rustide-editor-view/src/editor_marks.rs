@@ -3,26 +3,37 @@
 use std::ops::Range;
 
 use rustide_editor::{EditorModel, TextMarks};
-use rustide_text::LineIndex;
+use rustide_text::{ByteOffset, LineIndex};
 use rustide_theme::ThemeColors;
 use rustide_user_interface::{AreaColumns, ColoredMarks, ShownLine, SurfaceMarks, TextMarkKind};
 
 use crate::{
     editor_frame::{EditorFrame, FrameRectangle, FrameRow, Viewport},
     editor_geometry::{EditorGeometry, to_count, to_float},
+    selected_text::SelectedText,
+    symbol_highlights::SymbolHighlights,
 };
 
-/// The marks that features have put on the text and the area that a search is limited to, as the editor draws them.
+/// The marks on the text, those of features and the editor's own, and the area that a search is limited to, as the editor draws them.
 #[derive(Debug, Default)]
 pub(crate) struct EditorMarks {
-    /// What features have set.
+    /// The marks to draw.
     marks: SurfaceMarks,
+    /// The marked symbol at the caret.
+    pub(crate) symbol: SymbolHighlights,
+    /// The marked places of the selected text.
+    pub(crate) selected_text: SelectedText,
 }
 
 impl EditorMarks {
     /// Shows `marks` as those of `kind`, in place of the ones before, or takes these away.
     pub(crate) fn set(&mut self, kind: &'static TextMarkKind, marks: Option<TextMarks>) {
         self.marks.set(kind, marks);
+    }
+
+    /// Returns whether a kind that is drawn over those with `order` has a mark exactly at `range` of the text of `model`.
+    pub(crate) fn has_mark_over(&self, model: &EditorModel, range: &Range<ByteOffset>, order: u32) -> bool {
+        self.marks.has_mark_over(model, range, order)
     }
 
     /// Makes `area` the part of the text that a search is limited to, or none.
@@ -57,7 +68,10 @@ impl EditorMarks {
             let rectangle = rectangle_of(&columns, row, (geometry, viewport));
             if columns.is_empty() { FrameRectangle { width: line_width, ..rectangle } } else { rectangle }
         };
-        covered.into_iter().map(|ColoredMarks { color, places }| ColoredMarks { color, places: places.into_iter().map(in_pixels).collect() }).collect()
+        covered
+            .into_iter()
+            .map(|ColoredMarks { color, border, places }| ColoredMarks { color, border, places: places.into_iter().map(in_pixels).collect() })
+            .collect()
     }
 
     /// Brings the places of the marks in the scroll bar up to date, which is `height` high. A mark is `mark_height` high.

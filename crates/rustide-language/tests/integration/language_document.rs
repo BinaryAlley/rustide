@@ -70,3 +70,18 @@ fn count_references_when_the_language_counts_nothing_should_answer_none_at_once(
     let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
     assert!(matches!(answer, Poll::Ready(Ok(None))), "unexpected answer: {answer:?}");
 }
+
+/// Covers SYMHIGH-001: a language that marks no symbols says so at once.
+#[test]
+fn highlight_symbol_when_the_language_marks_nothing_should_answer_an_empty_list_at_once() {
+    // Arrange
+    let mut document = FakeLanguageDocumentWithoutCompletion;
+    let snapshot = TextSnapshot::new("class Garden\n", TextVersion::new(1));
+
+    // Act
+    let mut pending = document.highlight_symbol(&snapshot, ByteOffset::new(6));
+
+    // Assert
+    let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert_eq!(answer, Poll::Ready(Ok(Vec::new())));
+}

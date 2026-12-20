@@ -9,18 +9,24 @@ use crate::box_place::BoxPlace;
 
 /// The marks of all matches in a document (QUICKFIND-014).
 static MATCHES: TextMarkKind =
-    TextMarkKind { id: "quick-find.match", order: 1, fill: |colors| colors.find_match, scroll_bar: Some(|colors| colors.find_match_scroll_bar) };
+    TextMarkKind { id: "quick-find.match", order: 11, fill: |colors| colors.find_match, border: None, scroll_bar: Some(|colors| colors.find_match_scroll_bar) };
 
 /// The mark of the match that is selected. In the scroll bar it looks as the others do, which have a mark there already.
-static SELECTED_MATCH: TextMarkKind = TextMarkKind { id: "quick-find.selected-match", order: 2, fill: |colors| colors.find_match_selected, scroll_bar: None };
+static SELECTED_MATCH: TextMarkKind =
+    TextMarkKind { id: "quick-find.selected-match", order: 12, fill: |colors| colors.find_match_selected, border: None, scroll_bar: None };
 
 /// The marks of all matches in a tool window, which have a fill of their own there (QUICKFIND-036).
-static MATCHES_IN_TOOL_WINDOW: TextMarkKind =
-    TextMarkKind { id: "quick-find.match", order: 1, fill: |colors| colors.output_find_match, scroll_bar: Some(|colors| colors.find_match_scroll_bar) };
+static MATCHES_IN_TOOL_WINDOW: TextMarkKind = TextMarkKind {
+    id: "quick-find.match",
+    order: 11,
+    fill: |colors| colors.output_find_match,
+    border: None,
+    scroll_bar: Some(|colors| colors.find_match_scroll_bar),
+};
 
 /// The mark of the match there that is selected.
 static SELECTED_MATCH_IN_TOOL_WINDOW: TextMarkKind =
-    TextMarkKind { id: "quick-find.selected-match", order: 2, fill: |colors| colors.output_find_match_selected, scroll_bar: None };
+    TextMarkKind { id: "quick-find.selected-match", order: 12, fill: |colors| colors.output_find_match_selected, border: None, scroll_bar: None };
 
 /// A text that has a box of Quick Find of its own.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
