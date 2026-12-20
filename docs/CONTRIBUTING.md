@@ -29,7 +29,8 @@ Most of Rustide's code is expected to be written by AI agents, and agent-written
 - Point your agent at [AGENTS.md](../AGENTS.md). Most agent tools read it automatically.
 - Review the change yourself before submitting it.
 - Include the agent's report (AGENTS.md rule 54): what changed, which spec requirements it covers, which checks ran and what is uncertain.
-- Keep the Observer, Test author and Implementer roles in separate sessions (AGENTS.md rules 11 to 13 and 48).
+- Keep the Observer and the Implementer in separate sessions, and also the Test author for security and the language host
+  protocol, and the Sweep reviewer of a finished feature (AGENTS.md rules 11 to 13 and 48).
 
 ## Behavior spec template
 

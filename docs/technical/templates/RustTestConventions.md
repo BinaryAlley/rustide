@@ -9,11 +9,13 @@ description: Exact conventions and reference templates for Rust tests and fixtur
 
 ## Testing is mandatory, and behavior is tested first
 
-Every behavior is tested (AGENTS.md rule 40), and no crate's line coverage drops below 90%. For spec requirements, bug fixes, protocol messages, extension point contracts and hostile inputs, the test comes first, and it is written by a different session from the one that writes the code (AGENTS.md rule 48):
+Every behavior is tested (AGENTS.md rule 40), and no crate's line coverage drops below 90%. For spec requirements, bug fixes, protocol messages, extension point contracts and hostile inputs, the test comes first (AGENTS.md rule 48). For security and the language host protocol, the author of the tests is a separate session, which never reads an implementation; everywhere else the implementer is the author too, and takes these steps in the same order:
 
-1. **The test author** writes the tests from the spec requirement or the bug report, before any implementation exists, and never reads an implementation of it. Tests are named after the behavior the spec describes, not after the code the author expects. The author may define the public signatures the tests call, as the spec implies them; it writes no implementation.
-2. **The test author** runs the tests and sees each one fail for the expected reason: an assertion that does not hold, or a missing item the test names. A test that fails for another reason (a typo, a wrong import) has not been seen failing yet. The failing run goes in the author's report.
-3. **The implementer**, in a separate session, writes the least code that makes the tests pass, then refactors with the tests green. It never changes, weakens or deletes a test-author test; a test that looks wrong is reported, not edited.
+1. **The test author** writes the tests from the spec requirement or the bug report, before any implementation exists. Tests are named after the behavior the spec describes, not after the code the author expects. The author may define the public signatures the tests call, as the spec implies them; it writes no implementation.
+2. **The test author** runs the tests and sees each one fail for the expected reason: an assertion that does not hold, or a missing item the test names. A test that fails for another reason (a typo, a wrong import) has not been seen failing yet. The failing run goes in the report.
+3. **The implementer** writes the least code that makes the tests pass, then refactors with the tests green. It never changes, weakens or deletes a test that another session wrote; one that looks wrong is reported, not edited.
+
+When all parts of a feature are done, a session that wrote none of it sweeps through the whole feature and adds the tests that are missing (AGENTS.md rule 48).
 
 Tests written first, from the spec, check what the code must do. Tests written after, from the code, tend to restate what the code happens to do, and pass whether or not it is right. Tests for internal functions that emerge while implementing may be written alongside the code, in the same change; they still follow every rule in this file.
 
