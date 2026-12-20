@@ -219,7 +219,7 @@ fn state_when_no_solution_is_open_should_still_list_the_toolbar_buttons_with_whe
         marks,
         [
             ("solution-explorer.switch-views", Some("Switch between the solution and the other available views"), Some(false)),
-            ("solution-explorer.pending-changes-filter", Some("Pending Changes Filter (Ctrl+[, P)"), Some(false)),
+            ("solution-explorer.pending-changes-filter", Some("Pending Changes Filter (Ctrl+[, P)"), Some(true)),
             ("solution-explorer.sync-with-active-document", Some("Sync with Active Document (Ctrl+[, S)"), Some(false)),
             ("solution-explorer.collapse-all", Some("Collapse All"), Some(true)),
             ("solution-explorer.show-all-files", Some("Show All Files"), Some(false)),
@@ -362,7 +362,11 @@ fn state_when_a_solution_is_open_should_list_the_toolbar_buttons_with_whether_ea
     assert_eq!(properties.get("tooltip"), Some(&serde_json::json!("Properties (Alt+Enter)")), "button: {properties}");
     assert_eq!(properties.get("isImplemented"), Some(&serde_json::json!(false)), "button: {properties}");
     let not_implemented = buttons.iter().filter(|button| button.get("isImplemented") == Some(&serde_json::json!(false))).count();
-    assert_eq!(not_implemented, buttons.len().saturating_sub(1), "every button but Collapse All runs a command that does nothing yet: {state}");
+    assert_eq!(
+        not_implemented,
+        buttons.len().saturating_sub(2),
+        "every button but Pending Changes Filter and Collapse All runs a command that does nothing yet: {state}"
+    );
 }
 
 /// A document view for any file, with nothing in it.

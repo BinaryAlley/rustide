@@ -10,6 +10,7 @@ mod changes_window;
 mod commit_commands;
 mod exiting;
 mod following_changes;
+mod git_links;
 mod git_menu;
 mod git_operations;
 mod git_program;

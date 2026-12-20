@@ -1,6 +1,6 @@
 //! Unit tests for [`SearchedTree`].
 
-use std::{ops::Range, sync::Arc};
+use std::{collections::HashSet, ops::Range, sync::Arc};
 
 use rustide_text::ByteOffset;
 
@@ -312,6 +312,27 @@ fn advance_when_the_search_has_finished_should_change_nothing() {
     assert!(searched.is_finished());
     assert_eq!(outline(&searched), finished);
     assert_eq!(searched.match_count(), 7);
+}
+
+/// Covers GITLINK-024: a search limited to a set of nodes examines those nodes alone, and skips everything below a node that is not among them.
+#[test]
+fn advance_when_limited_to_some_nodes_should_search_only_them_and_nothing_below_the_others() {
+    // Arrange
+    let tree = Arc::new(SampleSolutionLoad::new().tree());
+    let find = |text: &str| {
+        nodes_in_order(&tree).into_iter().find(|node_id| tree.node(*node_id).is_some_and(|node| node.text() == text)).expect("the sample tree has the node")
+    };
+    let included: HashSet<NodeId> =
+        [tree.root(), find("Sample.App"), find("Models"), find("CustomerOrder.cs"), find("Big Customer Notes.txt")].into_iter().collect();
+    let query = SearchQuery::parse("customer").expect("the text is not only white space");
+
+    // Act
+    let mut searched = SearchedTree::within(Arc::clone(&tree), query, Arc::new(included));
+    searched.advance(tree.node_count());
+
+    // Assert
+    assert_eq!(outline(&searched), ["Solution 'SampleSolution' (3 of 3 projects)", "  Sample.App", "    Models", "      [Customer]Order.cs",]);
+    assert_eq!(searched.match_count(), 1, "a node below one that is not included is not searched");
 }
 
 /// Covers SESEARCH-057: projects that are still loading are matched by the text of their rows.

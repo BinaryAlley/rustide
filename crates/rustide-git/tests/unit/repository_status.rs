@@ -170,7 +170,7 @@ fn read_when_entries_come_in_any_order_should_sort_them_by_path_and_section() {
     assert_eq!(order, expected.map(|(path, section)| (path.to_owned(), section)));
 }
 
-/// Covers GITBASE-013: ignored folders are kept, ignored files are not, and their number is limited.
+/// Covers GITBASE-013 and GITLINK-020: ignored folders are kept up to a limit, and ignored files are kept apart from them.
 #[test]
 fn read_when_folders_are_ignored_should_keep_a_limited_number_of_them() {
     // Arrange
@@ -255,4 +255,18 @@ fn read_when_100_000_files_changed_should_list_them_all() {
     // Assert
     assert_eq!(status.files.len(), count);
     assert!(status.files.is_sorted_by(|earlier, later| earlier.path < later.path));
+}
+
+/// Covers GITLINK-020: ignored files that Git names one by one are kept apart from the ignored folders, sorted by path.
+#[test]
+fn read_when_files_are_ignored_should_keep_them_sorted_apart_from_the_folders() {
+    // Act
+    let status = read(&["! src/obj/", "! z.log", "! a.log", "! bin/"]).expect("the output is complete");
+
+    // Assert
+    let ignored_files: Vec<String> = status.ignored_files.iter().map(RepositoryPath::to_text).collect();
+    let folders: Vec<String> = status.ignored_folders.iter().map(RepositoryPath::to_text).collect();
+    assert_eq!(ignored_files, ["a.log", "z.log"]);
+    assert_eq!(folders, ["bin", "src/obj"]);
+    assert_eq!(files(&status), []);
 }

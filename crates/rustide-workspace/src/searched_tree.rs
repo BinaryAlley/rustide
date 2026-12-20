@@ -1,6 +1,10 @@
 //! The [`SearchedTree`] type.
 
-use std::{collections::HashMap, ops::Range, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    sync::Arc,
+};
 
 use rustide_text::ByteOffset;
 
@@ -27,13 +31,27 @@ pub struct SearchedTree {
     highlights: Vec<Range<ByteOffset>>,
     /// The topmost match.
     first_match: Option<NodeId>,
+    /// The nodes that may be examined, when the search is limited to them, such as the nodes the pending changes filter shows (GITLINK-024). A node that
+    /// is not among them is skipped with everything below it.
+    included: Option<Arc<HashSet<NodeId>>>,
 }
 
 impl SearchedTree {
     /// Creates a search for `query` in `tree` that has not examined anything yet.
     pub fn new(tree: Arc<SolutionTree>, query: SearchQuery) -> Self {
+        Self::with_included(tree, query, None)
+    }
+
+    /// Creates a search for `query` among the nodes of `tree` that are in `included`, and nothing else. A node that is not included is skipped with
+    /// everything below it.
+    pub fn within(tree: Arc<SolutionTree>, query: SearchQuery, included: Arc<HashSet<NodeId>>) -> Self {
+        Self::with_included(tree, query, Some(included))
+    }
+
+    /// Creates a search for `query` in `tree`, limited to `included` when it is there.
+    fn with_included(tree: Arc<SolutionTree>, query: SearchQuery, included: Option<Arc<HashSet<NodeId>>>) -> Self {
         let pending = vec![tree.root()];
-        Self { tree, query, pending, children: HashMap::new(), matches: HashMap::new(), highlights: Vec::new(), first_match: None }
+        Self { tree, query, pending, children: HashMap::new(), matches: HashMap::new(), highlights: Vec::new(), first_match: None, included }
     }
 
     /// Goes on with the search for `node_count` nodes, or until every node was examined.
@@ -41,6 +59,9 @@ impl SearchedTree {
         let tree = Arc::clone(&self.tree);
         for _ in 0..node_count {
             let Some(node_id) = self.pending.pop() else { break };
+            if self.included.as_ref().is_some_and(|included| !included.contains(&node_id)) {
+                continue;
+            }
             let Some(node) = tree.node(node_id) else { continue };
             if let Some(found) = self.query.find_in(node.text()) {
                 self.add_match(node_id, found);

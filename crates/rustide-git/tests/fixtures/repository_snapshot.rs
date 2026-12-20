@@ -40,6 +40,7 @@ impl RepositorySnapshotFixture {
                 (0..count).map(|index| modified_file(&format!("{index}-{}.txt", self.random.identifier(1..=8)))).collect()
             }),
             ignored_folders: overrides.ignored_folders.resolve(Vec::new),
+            ignored_files: overrides.ignored_files.resolve(Vec::new),
             branch,
             top_folder,
         }
@@ -80,4 +81,6 @@ pub struct RepositorySnapshotOverrides {
     pub files: Override<Vec<ChangedFile>>,
     /// The folders that hold nothing but ignored files.
     pub ignored_folders: Override<Vec<RepositoryPath>>,
+    /// The files that Git ignores.
+    pub ignored_files: Override<Vec<RepositoryPath>>,
 }

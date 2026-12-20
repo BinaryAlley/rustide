@@ -89,6 +89,7 @@ impl RepositoryRead {
             prepared_message,
             files: status.files,
             ignored_folders: status.ignored_folders,
+            ignored_files: status.ignored_files,
         })
     }
 

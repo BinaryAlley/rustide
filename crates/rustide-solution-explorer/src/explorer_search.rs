@@ -385,11 +385,11 @@ impl SolutionExplorer {
         }
     }
 
-    /// Clears the search before the node whose key is `key` is selected, when the results do not have it and the full tree does (SESEARCH-055).
+    /// Clears the search before the node whose key is `key` is selected, when the results do not have it and the tree beneath them does (SESEARCH-055).
     pub(crate) fn clear_search_hiding(&mut self, key: &str, context: &mut Context<'_, Self>) {
         let key = NodeKey::from(key);
         let is_hidden = self.search.results().is_some_and(|results| results.find(&key).is_none());
-        if is_hidden && self.full_tree.as_ref().is_some_and(|tree| tree.find(&key).is_some()) {
+        if is_hidden && self.base_tree().is_some_and(|tree| tree.find(&key).is_some()) {
             self.clear_search(context);
         }
     }
@@ -400,9 +400,14 @@ impl SolutionExplorer {
         if self.search.is_running() || self.search.update.is_some() {
             return;
         }
-        let Some((tree, results)) = self.full_tree.as_ref().map(ExplorerTree::solution_tree).zip(self.search.results()) else { return };
+        let Some(base) = self.base_tree() else { return };
+        let (tree, included) = (base.solution_tree(), base.filtered_included().cloned());
+        let Some(results) = self.search.results() else { return };
         let Some(query) = results.searched().map(SearchedTree::query).filter(|_| !Arc::ptr_eq(tree, results.solution_tree())) else { return };
-        let mut searched = SearchedTree::new(Arc::clone(tree), query.clone());
+        let mut searched = match included {
+            Some(included) => SearchedTree::within(Arc::clone(tree), query.clone(), included),
+            None => SearchedTree::new(Arc::clone(tree), query.clone()),
+        };
         let expansion = results.expansion().clone();
         let executor = context.background_executor().clone();
         self.search.update = Some(context.spawn(async move |explorer, task_context| {
@@ -483,8 +488,12 @@ impl SolutionExplorer {
         let stopped = self.search.running.take();
         let is_repeated = is_again && stopped.is_none_or(|running| running.is_shown || running.is_repeated);
         self.search.update = None;
-        let Some(tree) = self.full_tree.as_ref().map(ExplorerTree::solution_tree) else { return };
-        let mut searched = SearchedTree::new(Arc::clone(tree), query.clone());
+        let Some(base) = self.base_tree() else { return };
+        let (tree, included) = (Arc::clone(base.solution_tree()), base.filtered_included().cloned());
+        let mut searched = match included {
+            Some(included) => SearchedTree::within(tree, query.clone(), included),
+            None => SearchedTree::new(tree, query.clone()),
+        };
         let executor = context.background_executor().clone();
         let delay = executor.timer(PROGRESS_DELAY);
         let search = context.spawn(async move |explorer, task_context| {
@@ -574,20 +583,28 @@ impl SolutionExplorer {
         self.search.running = None;
         self.search.update = None;
         let Some(results) = self.search.results.take() else { return };
-        if let Some(tree) = &mut self.full_tree
+        if let Some(tree) = self.base_tree_mut()
             && let Some(node_id) = results.selected_key().and_then(|key| tree.find(key))
         {
             tree.select(node_id);
         }
         self.follow_selection(context);
         self.refresh_rows(context);
-        let selected_row = self.full_tree.as_ref().and_then(ExplorerTree::selected_row);
+        let selected_row = self.base_tree().and_then(ExplorerTree::selected_row);
         let tree_view = self.tree_view.read(context);
         tree_view.set_scroll_offset(self.search.full_tree_scroll);
         if let Some(row) = selected_row {
             tree_view.scroll_to_row(row);
         }
         drop_in_background(results, context);
+    }
+
+    /// Runs the search shown again when the tree beneath it changed, such as when the pending changes filter rebuilt it or the provider changed what
+    /// it names as changed (GITLINK-024). Nothing happens when no search is shown or runs.
+    pub(crate) fn refresh_search_for_base(&mut self, context: &mut Context<'_, Self>) {
+        if let Some(query) = self.search.query().cloned() {
+            self.run_search(query, true, context);
+        }
     }
 }
 

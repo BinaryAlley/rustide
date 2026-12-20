@@ -1,8 +1,8 @@
 //! The [`RepositoryState`] type.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
-use rustide_platform::FolderWatchEvent;
+use rustide_platform::{FolderWatchEvent, normalize_lexically, path_from_bytes};
 use rustide_user_interface::StatePart;
 use serde_json::{Value, json};
 
@@ -27,6 +27,8 @@ pub(crate) enum RepositoryState {
         counts: Option<FileCounts>,
         /// The changed files as the trees of the Git Changes window, built from the snapshot away from the user interface thread (GITCHANGES-045).
         trees: Option<Arc<ChangeTrees>>,
+        /// The absolute paths of the changed files, once each, built from the snapshot away from the user interface thread (GITLINK-024).
+        changed_paths: Arc<[PathBuf]>,
     },
 }
 
@@ -61,7 +63,8 @@ impl RepositoryState {
         }
         let counts = found.snapshot().map(|snapshot| FileCounts::new(&snapshot.files));
         let trees = found.snapshot().map(|snapshot| Arc::new(ChangeTrees::new(snapshot)));
-        Some(Self::Read { reading: found, counts, trees })
+        let changed_paths = found.snapshot().map_or_else(|| Arc::from([]), changed_file_paths);
+        Some(Self::Read { reading: found, counts, trees, changed_paths })
     }
 
     /// Returns whether a change on disk can change this state. Where no repository was found, only the user makes Rustide look again (GITBASE-005).
@@ -212,6 +215,15 @@ impl RepositoryState {
         }
     }
 
+    /// Returns the absolute paths of the files with changes, once each, when the repository was read, or `None` while there is no state to show
+    /// (GITLINK-024).
+    pub(crate) fn changed_paths(&self) -> Option<Arc<[PathBuf]>> {
+        match self {
+            Self::Read { reading: RepositoryReading::Ready(_), changed_paths, .. } => Some(Arc::clone(changed_paths)),
+            Self::NoSolution | Self::Reading | Self::Read { .. } => None,
+        }
+    }
+
     /// Returns how many files have changed, when the repository is there and can be read.
     pub(crate) const fn counts(&self) -> Option<FileCounts> {
         match self {
@@ -267,4 +279,15 @@ fn file_json(file: &ChangedFile) -> Value {
     };
     let old_path = file.old_path.as_ref().map(RepositoryPath::to_text);
     json!({ "path": file.path.to_text(), "section": section, "letter": letter, "oldPath": old_path, "conflict": conflict })
+}
+
+/// Returns the absolute paths of the files with changes in `snapshot`, once each, sorted.
+fn changed_file_paths(snapshot: &RepositorySnapshot) -> Arc<[PathBuf]> {
+    let mut paths: BTreeSet<PathBuf> = BTreeSet::new();
+    for file in &snapshot.files {
+        if let Some(relative) = path_from_bytes(file.path.as_bytes()) {
+            paths.insert(normalize_lexically(&snapshot.top_folder.join(relative)));
+        }
+    }
+    paths.into_iter().collect()
 }

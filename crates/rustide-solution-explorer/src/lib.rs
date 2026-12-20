@@ -6,6 +6,7 @@ mod explorer_commands;
 mod explorer_search;
 mod explorer_tree;
 mod file_operations;
+mod filtered_tree;
 mod item_adding;
 mod item_creation;
 mod new_item_dialog;
@@ -18,6 +19,7 @@ mod search_history;
 mod selection_saving;
 mod shown_tree;
 mod solution_explorer;
+mod tree_changes;
 mod tree_paths;
 mod visible_rows;
 

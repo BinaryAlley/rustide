@@ -1,0 +1,385 @@
+//! Integration tests for the Git links of the Solution Explorer (specs/git/connections-to-other-features.md, GITLINK-001 to GITLINK-025): status glyphs, the
+//! pending changes filter and the Git submenu of the context menus, through the provider extension point.
+
+use std::{path::PathBuf, rc::Rc};
+
+use gpui::AppContext as _;
+use rustide_commands::{Command, CommandOutcome};
+use rustide_user_interface::{CommandDispatcher, TreeStatus};
+use serde_json::{Value, json};
+
+use crate::{
+    search_shell::{CLEAR_SEARCH, SOLUTION_ROW, SearchShell, rows_of},
+    source_control_shell::{FakeSource, STAGE, SourceControlShell, UNDO, project_file, register_source, sample_path, solution_file},
+};
+
+/// Returns the sample solution's children expanded so that the files named are visible.
+fn expand_all(shell: &SourceControlShell) {
+    for node in ["docs", "Sample.App", "Models", "Sample.Library", "Services", "Sample.Library.Tests"] {
+        shell.expand(node);
+    }
+}
+
+/// Returns the status of the row whose text is `text`, or `None` when the row is not there.
+fn status_of(shell: &SourceControlShell, text: &str) -> Option<Value> {
+    shell.shell.row(text).and_then(|row| row.get("status").cloned())
+}
+
+/// Returns a provider source with a changed file of each kind in the sample solution.
+fn sample_source() -> FakeSource {
+    let statuses = [
+        (project_file("Sample.Library", "Services/OrderService.cs"), TreeStatus::Modified),
+        (project_file("Sample.App", "Program.cs"), TreeStatus::New),
+        (project_file("Sample.App", "Models/Customer.cs"), TreeStatus::InConflict),
+        (project_file("Sample.Library", "customer.json"), TreeStatus::Ignored),
+        (project_file("Sample.Library", "CUSTOMERUPPER.txt"), TreeStatus::Unchanged),
+        (project_file("Sample.Library.Tests", "OrderServiceTests.cs"), TreeStatus::Unchanged),
+        (sample_path("readme.md"), TreeStatus::Unchanged),
+    ];
+    let changed = vec![
+        project_file("Sample.Library", "Services/OrderService.cs"),
+        project_file("Sample.App", "Program.cs"),
+        project_file("Sample.App", "Models/Customer.cs"),
+    ];
+    FakeSource::with(statuses, changed)
+}
+
+/// Covers GITLINK-020, GITLINK-021 and GITLINK-023: status glyphs on files, the nodes above them judged by what is under them in the tree, no glyph on
+/// other kinds of node, and the state carried in `status`.
+#[test]
+fn state_when_a_provider_gives_statuses_should_show_them_on_files_and_on_the_nodes_above_them() {
+    // Arrange
+    let shell = SourceControlShell::with_source(sample_source()).expect("the shell can be set up");
+    expand_all(&shell);
+
+    // Act
+    let cases = [
+        ("OrderService.cs", Some(json!("modified"))),
+        ("Program.cs", Some(json!("new"))),
+        ("Customer.cs", Some(json!("conflict"))),
+        ("customer.json", Some(json!("ignored"))),
+        ("CUSTOMERUPPER.txt", Some(json!("unchanged"))),
+        ("OrderServiceTests.cs", Some(json!("unchanged"))),
+        ("readme.md", Some(json!("unchanged"))),
+        ("Services", Some(json!("modified"))),
+        ("Models", Some(json!("modified"))),
+        ("Sample.App", Some(json!("modified"))),
+        ("Sample.Library", Some(json!("modified"))),
+        ("Sample.Library.Tests", Some(json!("unchanged"))),
+        ("docs", Some(json!("unchanged"))),
+        (SOLUTION_ROW, Some(json!("modified"))),
+    ];
+
+    // Assert
+    for (text, expected) in cases {
+        assert_eq!(status_of(&shell, text), expected, "{text}");
+    }
+    let dependencies = shell.shell.row("Dependencies").unwrap_or_default();
+    assert_eq!(dependencies.get("status"), Some(&Value::Null), "a node that is no file or folder has no glyph: {dependencies}");
+}
+
+/// Covers GITLINK-021: a project and the solution are judged by what is under them in the tree, so a changed file on disk that is not in the tree leaves them
+/// with the padlock.
+#[test]
+fn state_when_a_changed_file_is_not_in_the_tree_should_keep_the_padlock() {
+    // Arrange
+    let source = FakeSource::with([], vec![sample_path("outside.txt")]);
+    let shell = SourceControlShell::with_source(source).expect("the shell can be set up");
+    expand_all(&shell);
+
+    // Act
+    let statuses: Vec<Value> = [SOLUTION_ROW, "docs", "Sample.App", "Sample.Library", "Sample.Library.Tests", "CUSTOMERUPPER.txt"]
+        .into_iter()
+        .map(|text| status_of(&shell, text).unwrap_or(Value::Null))
+        .collect();
+
+    // Assert
+    assert_eq!(statuses, vec![json!("unchanged"); 6]);
+}
+
+/// Covers GITLINK-022: while the first state is being read, every status slot stays empty.
+#[test]
+fn state_when_the_provider_has_not_read_should_have_no_statuses() {
+    // Arrange
+    let source = FakeSource { is_ready: false, ..FakeSource::default() };
+    let shell = SourceControlShell::with_source(source).expect("the shell can be set up");
+    expand_all(&shell);
+
+    // Act
+    let statuses: Vec<Value> = [SOLUTION_ROW, "docs", "Sample.App", "Sample.Library", "CUSTOMERUPPER.txt"]
+        .into_iter()
+        .map(|text| status_of(&shell, text).unwrap_or(Value::Null))
+        .collect();
+
+    // Assert
+    assert_eq!(statuses, vec![Value::Null; 5]);
+}
+
+/// Covers GITLINK-023: a staged file looks like any other changed file of its kind, and its row carries that state.
+#[test]
+fn state_when_a_file_is_staged_should_show_the_same_status_as_an_unstaged_one() {
+    // Arrange
+    let staged = project_file("Sample.Library", "Services/OrderService.cs");
+    let unstaged = project_file("Sample.Library", "CUSTOMERUPPER.txt");
+    let source = FakeSource::with([(staged.clone(), TreeStatus::Modified), (unstaged.clone(), TreeStatus::Modified)], vec![staged, unstaged]);
+    let shell = SourceControlShell::with_source(source).expect("the shell can be set up");
+    expand_all(&shell);
+
+    // Act
+    let statuses: Vec<Value> = ["OrderService.cs", "CUSTOMERUPPER.txt"].into_iter().map(|text| status_of(&shell, text).unwrap_or(Value::Null)).collect();
+
+    // Assert
+    assert_eq!(statuses[0], statuses[1], "both are modified");
+    assert_eq!(statuses, vec![json!("modified"); 2]);
+}
+
+/// Covers GITLINK-022: only the visible rows ask for their glyph, and a state read asks only for the rows of its part.
+#[test]
+fn state_when_a_project_holds_many_files_should_ask_the_provider_only_for_visible_rows() {
+    // Arrange
+    let mut shell = SearchShell::new().expect("the shell can be set up");
+    let source = shell.context.update(|app| app.new(|_| FakeSource::default()));
+    shell.context.update(|app| register_source(app, &source)).expect("the provider is new");
+    shell.open_solution();
+    let names: Vec<String> = (0..400).map(|index| format!("Invoice{index:03}.cs")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    shell.load.read_solution();
+    shell.load.evaluate_project_with("Sample.Library", &names);
+    shell.load.evaluate_project("Sample.App");
+    shell.load.evaluate_project("Sample.Library.Tests");
+    shell.load.finish();
+    shell.context.run_until_parked();
+    shell.run_on("solution-explorer.expand-node", "Sample.Library");
+    shell.context.run_until_parked();
+    let row_count = shell.state().get("rowCount").and_then(Value::as_u64).unwrap_or_default();
+    source.update(&mut shell.context, |source, _| source.reset_queries());
+
+    // Act
+    let window = shell.open_window();
+    window.run_until_parked();
+    let on_screen = shell.context.read(|app| source.read(app).query_count());
+    let asked: Vec<PathBuf> = shell.context.read(|app| source.read(app).queried.borrow().iter().cloned().collect());
+    source.update(&mut shell.context, |source, _| source.reset_queries());
+    let part = shell.part(Some(4), Some(20));
+    let in_part = shell.context.read(|app| source.read(app).query_count());
+
+    // Assert
+    assert!(row_count > 400, "the tree holds the project's files: {row_count}");
+    assert!(on_screen > 0, "the rows on screen ask for their glyphs");
+    let row_count = usize::try_from(row_count).unwrap_or_default();
+    assert!(asked.len() < row_count / 4, "only the rows on screen asked: {} distinct of {row_count}", asked.len());
+    assert!(
+        !asked.iter().any(|path| path.file_name().is_some_and(|name| name == "Invoice399.cs")),
+        "a row far below the screen did not ask: {} asked",
+        asked.len()
+    );
+    assert!(in_part > 0 && in_part <= 20, "the part of twenty rows asked only for its own rows: {in_part}");
+    assert_eq!(rows_of(&part).len(), 20);
+}
+
+/// Covers GITLINK-024: the glyphs and the nodes above them follow the provider as the files change.
+#[test]
+fn state_when_the_provider_changes_should_update_the_glyphs_and_the_nodes_above_them() {
+    // Arrange
+    let shell = SourceControlShell::with_source(FakeSource::default()).expect("the shell can be set up");
+    expand_all(&shell);
+    let before = [status_of(&shell, "OrderService.cs"), status_of(&shell, "Sample.Library"), status_of(&shell, SOLUTION_ROW)];
+
+    // Act
+    shell.change_source(|state| {
+        state.statuses.insert(project_file("Sample.Library", "Services/OrderService.cs"), TreeStatus::Modified);
+        state.changed.push(project_file("Sample.Library", "Services/OrderService.cs"));
+    });
+    let after = [status_of(&shell, "OrderService.cs"), status_of(&shell, "Sample.Library"), status_of(&shell, SOLUTION_ROW)];
+
+    // Assert
+    assert_eq!(before, [Some(json!("unchanged")), Some(json!("unchanged")), Some(json!("unchanged"))]);
+    assert_eq!(after, [Some(json!("modified")), Some(json!("modified")), Some(json!("modified"))]);
+}
+
+/// Covers GITLINK-024 and SETOOL-011: the pending changes filter shows only the files with changes and the nodes above them, follows the state, and the
+/// toolbar button says whether it is on.
+#[test]
+fn run_when_the_pending_changes_filter_is_toggled_should_show_only_changed_files_and_the_nodes_above_them() {
+    // Arrange
+    let source = sample_source();
+    let shell = SourceControlShell::with_source(source).expect("the shell can be set up");
+    let full_rows = shell.shell.rows();
+    let off_button = shell.toolbar_button("solution-explorer.pending-changes-filter");
+
+    // Act
+    let turned_on = shell.shell.run("solution-explorer.pending-changes-filter", &[]);
+    let filtered = shell.shell.rows();
+    let on_button = shell.toolbar_button("solution-explorer.pending-changes-filter");
+    shell.change_source(|state| {
+        state.changed = vec![project_file("Sample.App", "Program.cs")];
+        state.statuses.insert(project_file("Sample.Library", "Services/OrderService.cs"), TreeStatus::Unchanged);
+        state.statuses.insert(project_file("Sample.App", "Program.cs"), TreeStatus::New);
+    });
+    let followed = shell.shell.rows();
+    let turned_off = shell.shell.run("solution-explorer.pending-changes-filter", &[]);
+    let restored = shell.shell.rows();
+    let off_again = shell.toolbar_button("solution-explorer.pending-changes-filter");
+
+    // Assert
+    assert_eq!(turned_on, CommandOutcome::Completed);
+    assert_eq!(
+        filtered,
+        [SOLUTION_ROW, "  Sample.App", "    Models", "      Customer.cs", "    Program.cs", "  Sample.Library", "    Services", "      OrderService.cs",],
+        "the changed files with the nodes above them"
+    );
+    assert_eq!(off_button.get("isChecked"), Some(&json!(false)), "the button says whether it is on: {off_button}");
+    assert_eq!(on_button.get("isChecked"), Some(&json!(true)), "{on_button}");
+    assert_eq!(on_button.get("isImplemented"), Some(&json!(true)), "the filter works: {on_button}");
+    assert_eq!(followed, [SOLUTION_ROW, "  Sample.App", "    Program.cs"], "the filter follows the state");
+    assert_eq!(turned_off, CommandOutcome::Completed);
+    assert_eq!(restored, full_rows, "turning the filter off shows the full tree again");
+    assert_eq!(off_again.get("isChecked"), Some(&json!(false)), "{off_again}");
+    shell.expand("Sample.Library");
+    shell.expand("Services");
+    assert_eq!(status_of(&shell, "OrderService.cs"), Some(json!("unchanged")), "glyphs follow the state while the filter is off too");
+    assert_eq!(status_of(&shell, "Sample.App"), Some(json!("modified")), "and show what changed");
+}
+
+/// Covers GITLINK-024: with the pending changes filter on, a search looks only among the files that have changes and the nodes above them.
+#[test]
+fn search_for_when_the_pending_changes_filter_is_on_should_find_only_changed_files() {
+    // Arrange
+    let source = FakeSource::with(
+        [(project_file("Sample.Library", "Services/OrderService.cs"), TreeStatus::Modified)],
+        vec![project_file("Sample.Library", "Services/OrderService.cs")],
+    );
+    let shell = SourceControlShell::with_source(source).expect("the shell can be set up");
+    let unfiltered = shell.shell.rows();
+    shell.shell.run("solution-explorer.pending-changes-filter", &[]);
+    let filtered = shell.shell.rows();
+
+    // Act
+    let found = shell.shell.search_for("Order");
+    let matching = shell.shell.rows();
+    let missing = shell.shell.search_for("Customer");
+    let none = shell.shell.rows();
+    let message = shell.shell.state().pointer("/search/message").cloned().unwrap_or(Value::Null);
+    shell.shell.run(CLEAR_SEARCH, &[]);
+    let cleared = shell.shell.rows();
+    shell.shell.run("solution-explorer.pending-changes-filter", &[]);
+    let full = shell.shell.rows();
+
+    // Assert
+    assert_eq!(found, CommandOutcome::Completed);
+    assert_eq!(matching, [SOLUTION_ROW, "  Sample.Library", "    Services", "      [Order]Service.cs"], "the changed file that matches");
+    assert_eq!(missing, CommandOutcome::Completed);
+    assert_eq!(none, Vec::<String>::new(), "no unchanged file is found inside the filter");
+    assert_eq!(message, json!("No matching items"));
+    assert_eq!(cleared, filtered, "clearing the search shows the filtered tree again");
+    assert_eq!(full, unfiltered, "and turning the filter off shows the whole solution");
+    assert!(full.iter().any(|row| row.contains("Sample.Library")), "rows: {full:?}");
+}
+
+/// Covers GITLINK-025 and GITLINK-001: the rows a provider gives fill the "Git" submenu of the node's context menu, in the state and with each command's
+/// implementation; without a provider the submenu stays empty.
+#[test]
+fn state_when_a_provider_gives_menu_rows_should_fill_the_git_submenu_of_the_nodes_menu() {
+    // Arrange
+    let shell = SourceControlShell::with_source(FakeSource::default()).expect("the shell can be set up");
+    shell
+        .shell
+        .context
+        .update(|app| {
+            CommandDispatcher::register(app, Command::new(STAGE, "Stage"), Some(Rc::new(|_, _| Ok(()))))?;
+            CommandDispatcher::register_placeholder(app, Command::new(UNDO, "Undo Changes"))
+        })
+        .expect("the test commands are new");
+    for node in ["Sample.App", "Models"] {
+        shell.expand(node);
+    }
+    shell.select("Customer.cs");
+    drop(shell.shell.context.read(|app| shell.source.read(app).take_menu_queries()));
+
+    // Act
+    let file_menu = shell.git_submenu();
+    let file_queries = shell.shell.context.read(|app| shell.source.read(app).take_menu_queries());
+    shell.select("Models");
+    drop(shell.shell.context.read(|app| shell.source.read(app).take_menu_queries()));
+    let folder_menu = shell.git_submenu();
+    let folder_queries = shell.shell.context.read(|app| shell.source.read(app).take_menu_queries());
+    shell.select("Sample.App");
+    drop(shell.shell.context.read(|app| shell.source.read(app).take_menu_queries()));
+    let project_menu = shell.git_submenu();
+    let project_queries = shell.shell.context.read(|app| shell.source.read(app).take_menu_queries());
+    shell.select(SOLUTION_ROW);
+    drop(shell.shell.context.read(|app| shell.source.read(app).take_menu_queries()));
+    let solution_menu = shell.git_submenu();
+    let solution_queries = shell.shell.context.read(|app| shell.source.read(app).take_menu_queries());
+    let whole = shell.shell.state();
+
+    // Assert
+    let commands = |rows: &[Value]| -> Vec<Option<String>> { rows.iter().map(|row| row.get("command").and_then(Value::as_str).map(str::to_owned)).collect() };
+    assert_eq!(commands(&file_menu), [Some(STAGE.as_str().to_owned()), None, Some(UNDO.as_str().to_owned())], "file rows: {file_menu:?}");
+    assert_eq!(file_menu[0].get("isImplemented"), Some(&json!(true)), "an implemented command: {file_menu:?}");
+    assert_eq!(file_menu[1].get("kind"), Some(&json!("separator")));
+    assert_eq!(file_menu[2].get("isImplemented"), Some(&json!(false)), "a command that does nothing yet: {file_menu:?}");
+    assert_eq!(file_menu[2].get("label"), Some(&json!("Undo Changes")));
+    assert_eq!(
+        file_queries,
+        [(rustide_workspace::NodeKind::File(rustide_workspace::FileKind::CSharp), Some(project_file("Sample.App", "Models/Customer.cs")))]
+    );
+    assert_eq!(commands(&folder_menu), [Some(STAGE.as_str().to_owned())], "folder rows: {folder_menu:?}");
+    assert_eq!(folder_queries.iter().map(|(kind, _)| *kind).collect::<Vec<_>>(), [rustide_workspace::NodeKind::Folder]);
+    assert_eq!(folder_queries.first().and_then(|(_, path)| path.clone()), Some(sample_path("Sample.App/Models")));
+    assert_eq!(commands(&project_menu), [Some(STAGE.as_str().to_owned())], "project rows: {project_menu:?}");
+    assert_eq!(project_queries.iter().map(|(kind, _)| format!("{kind:?}")).collect::<Vec<_>>(), ["Project(Web)"]);
+    assert_eq!(project_queries.first().and_then(|(_, path)| path.clone()), Some(sample_path("Sample.App/Sample.App.csproj")));
+    assert_eq!(commands(&solution_menu), [Some(STAGE.as_str().to_owned())], "solution rows: {solution_menu:?}");
+    assert_eq!(solution_queries.iter().map(|(kind, _)| format!("{kind:?}")).collect::<Vec<_>>(), ["Solution"]);
+    assert_eq!(solution_queries.first().and_then(|(_, path)| path.clone()), Some(solution_file()));
+    let git_row = whole
+        .get("contextMenu")
+        .and_then(Value::as_array)
+        .and_then(|rows| rows.iter().find(|entry| entry.get("label") == Some(&json!("Git"))))
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(git_row.get("isImplemented"), Some(&json!(true)), "the submenu holds a command that works: {git_row}");
+}
+
+/// Covers GITLINK-001: without a provider, Solution Explorer shows no statuses and its "Git" submenu has no rows and is drawn as not implemented.
+#[test]
+fn state_when_no_provider_is_registered_should_show_no_status_and_an_empty_git_submenu() {
+    // Arrange
+    let shell = SourceControlShell::without_provider().expect("the shell can be set up");
+    for node in ["Sample.App", "Models"] {
+        shell.expand(node);
+    }
+    shell.select("Customer.cs");
+
+    // Act
+    let menu = shell.git_submenu();
+    let row = shell.shell.row("Customer.cs").unwrap_or_default();
+    let git_row = shell
+        .shell
+        .state()
+        .get("contextMenu")
+        .and_then(Value::as_array)
+        .and_then(|rows| rows.iter().find(|entry| entry.get("label") == Some(&json!("Git"))))
+        .cloned()
+        .unwrap_or_default();
+
+    // Assert
+    assert_eq!(row.get("status"), Some(&Value::Null), "no glyphs without a provider: {row}");
+    assert_eq!(menu, Vec::<Value>::new());
+    assert_eq!(git_row.get("isImplemented"), Some(&json!(false)), "an empty Git submenu offers nothing that works: {git_row}");
+}
+
+/// Covers GITLINK-024: a pending changes filter with no provider shows no files.
+#[test]
+fn run_when_the_pending_changes_filter_is_on_without_a_provider_should_show_no_rows() {
+    // Arrange
+    let shell = SourceControlShell::without_provider().expect("the shell can be set up");
+
+    // Act
+    shell.shell.run("solution-explorer.pending-changes-filter", &[]);
+    let rows = shell.shell.rows();
+
+    // Assert
+    assert_eq!(rows, Vec::<String>::new(), "no provider gives no changed files");
+}

@@ -32,6 +32,9 @@ pub struct RepositorySnapshot {
     /// Folders that hold nothing but ignored files, such as build output: a change in them changes nothing here. There are at most
     /// [`RepositorySnapshot::MAXIMUM_IGNORED_FOLDERS`]; those beyond are left out, which only costs reads (GITBASE-013).
     pub ignored_folders: Vec<RepositoryPath>,
+    /// The files that Git ignores, when Git names them one by one, sorted by path (GITLINK-020). Ignored folders and what lies in them are in
+    /// [`Self::ignored_folders`].
+    pub ignored_files: Vec<RepositoryPath>,
 }
 
 impl RepositorySnapshot {

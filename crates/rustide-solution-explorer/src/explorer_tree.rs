@@ -1,13 +1,14 @@
 //! The [`ExplorerTree`] type.
 
-use std::{mem, ops::Range, sync::Arc};
+use std::{collections::HashSet, mem, ops::Range, sync::Arc};
 
-use rustide_user_interface::{RowExpansion, StatePart, TreeRow};
+use rustide_user_interface::{RowExpansion, StatePart, TreeRow, TreeStatus};
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SearchedTree, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
 
 use crate::{
     expansion::Expansion,
+    filtered_tree::FilteredTree,
     node_icon::node_icon,
     shown_tree::ShownTree,
     visible_rows::{VisibleNode, VisibleRows},
@@ -56,9 +57,14 @@ impl ExplorerTree {
     /// Returns what the search found, when this is the results of one.
     pub(crate) fn searched(&self) -> Option<&SearchedTree> {
         match self.rows.tree() {
-            ShownTree::Full(_) => None,
+            ShownTree::Full(_) | ShownTree::Filtered(_) => None,
             ShownTree::Results(searched) => Some(searched),
         }
+    }
+
+    /// Returns the nodes that the pending changes filter shows, when this tree is its result (GITLINK-024).
+    pub(crate) fn filtered_included(&self) -> Option<&Arc<HashSet<NodeId>>> {
+        self.rows.tree().filtered().map(FilteredTree::included)
     }
 
     /// Returns the visible rows.
@@ -150,6 +156,11 @@ impl ExplorerTree {
         }
     }
 
+    /// Selects nothing.
+    pub(crate) fn clear_selected(&mut self) {
+        self.selected = None;
+    }
+
     /// Selects the node `node_id`, expanding its ancestors so that it is visible.
     pub(crate) fn select(&mut self, node_id: NodeId) {
         let mut ancestor = self.rows.tree().parent(node_id);
@@ -195,28 +206,43 @@ impl ExplorerTree {
         }
     }
 
-    /// Returns the rows at the indices `range`, as the tree control draws them.
+    /// Returns the rows at the indices `range`, as the tree control draws them, without status glyphs.
     pub(crate) fn tree_rows(&self, range: Range<usize>) -> Vec<TreeRow> {
-        self.rows.rows_from(range.start).take(range.len()).filter_map(|row| self.node(row.node_id).map(|node| self.tree_row(row, node))).collect()
+        self.tree_rows_with_status(range, |_, _| None)
     }
 
-    /// Returns the visible rows of `part` as state, and whether each is a match with its highlighted parts (SESEARCH-082).
-    pub(crate) fn rows_state(&self, part: StatePart) -> Vec<Value> {
-        self.rows.rows_from(part.start()).take(part.count()).filter_map(|row| self.node(row.node_id).map(|node| self.row_state(row, node))).collect()
+    /// Returns the rows at the indices `range`, as the tree control draws them, asking `status_of` for the status glyph of each row (GITLINK-020, GITLINK-022).
+    pub(crate) fn tree_rows_with_status(&self, range: Range<usize>, status_of: impl Fn(NodeId, &SolutionNode) -> Option<TreeStatus>) -> Vec<TreeRow> {
+        self.rows
+            .rows_from(range.start)
+            .take(range.len())
+            .filter_map(|row| self.node(row.node_id).map(|node| self.tree_row(row, node, status_of(row.node_id, node))))
+            .collect()
+    }
+
+    /// Returns the visible rows of `part` as state, and whether each is a match with its highlighted parts (SESEARCH-082), asking `status_of` for each row's
+    /// status (GITLINK-023).
+    pub(crate) fn rows_state(&self, part: StatePart, status_of: &impl Fn(NodeId, &SolutionNode) -> Option<TreeStatus>) -> Vec<Value> {
+        self.rows
+            .rows_from(part.start())
+            .take(part.count())
+            .filter_map(|row| self.node(row.node_id).map(|node| self.row_state(row, node, status_of(row.node_id, node))))
+            .collect()
     }
 
     /// Returns the row `row`, which shows `node`, as the tree control draws it.
-    fn tree_row(&self, row: VisibleNode, node: &SolutionNode) -> TreeRow {
+    fn tree_row(&self, row: VisibleNode, node: &SolutionNode, status: Option<TreeStatus>) -> TreeRow {
         TreeRow {
             expansion: self.row_expansion(row),
             is_bold: node.kind() == NodeKind::Solution,
             highlights: self.searched().and_then(|searched| searched.highlights(row.node_id)).unwrap_or_default().to_vec(),
+            status,
             ..TreeRow::new(row.depth, node.text().to_owned(), node_icon(node.kind()))
         }
     }
 
     /// Returns the row `row`, which shows `node`, as state.
-    fn row_state(&self, row: VisibleNode, node: &SolutionNode) -> Value {
+    fn row_state(&self, row: VisibleNode, node: &SolutionNode, status: Option<TreeStatus>) -> Value {
         let expansion = match (row.depth, self.row_expansion(row)) {
             (0, _) => "root",
             (_, RowExpansion::None) => "none",
@@ -235,6 +261,7 @@ impl ExplorerTree {
             "isSelected": self.selected.as_ref() == Some(node.key()),
             "isMatch": highlights.is_some(),
             "highlights": highlight_states,
+            "status": status.map(TreeStatus::name),
         })
     }
 

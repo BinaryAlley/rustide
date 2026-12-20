@@ -4,21 +4,22 @@ use std::{iter, ops::Range, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, Pixels, Point, Render, Styled as _, Subscription, Window, div, px,
+    ParentElement as _, Pixels, Point, Render, Styled as _, Subscription, Task, Window, div, px,
 };
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuItem};
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, GroupPlace, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, OptionsEntry,
-    OptionsItem, OptionsPage, OptionsSetting, RegistrationError, SelectedItems, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry,
-    StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeView, TreeViewEvent,
-    drop_in_background, menu_rows_state, moving_line, register_exit_work, register_options_page, register_tool_window, tool_window, tool_window_toolbar,
-    toolbar_state,
+    OptionsItem, OptionsPage, OptionsSetting, RegistrationError, SelectedItems, Setting, SettingsRegistry, SolutionExplorerProviders, SolutionService,
+    StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton, ToolbarItem, TreeMenuNode,
+    TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line, register_exit_work, register_options_page,
+    register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
 
 use crate::{
     context_menu::context_menu,
+    expansion::Expansion,
     explorer_commands::{
         ADD_NEW_FOLDER, ADD_NEW_ITEM, BACK, CANCEL_NEW_ITEM, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE,
         CONFIRM_NEW_ITEM, COPY_FULL_PATH, EDIT_PROJECT_FILE, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER,
@@ -28,11 +29,15 @@ use crate::{
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
     explorer_tree::{ArrowStep, ExplorerTree},
     file_operations::FileOperations,
+    filtered_tree::FilteredTree,
     item_adding::NewSelection,
     new_item_form::NewItemForm,
     search_box::run_later,
     search_history::SearchHistoryDirection,
     selection_saving::SelectionSaving,
+    shown_tree::ShownTree,
+    tree_changes::TreeChanges,
+    visible_rows::VisibleRows,
 };
 
 /// Whether Enter and a double click on a project open its project file, instead of expanding or collapsing the project (SETREE-034).
@@ -56,6 +61,20 @@ pub struct SolutionExplorer {
     pub(crate) search: ExplorerSearch,
     /// What saving the selected node saves; `None` while no node of the tree is selected.
     selection_saving: Option<SelectionSaving>,
+    /// The providers of statuses, changed files and Git menu rows (GITLINK-001).
+    providers: Entity<SolutionExplorerProviders>,
+    /// Whether the pending changes filter is on (GITLINK-024).
+    is_pending_changes_filter_on: bool,
+    /// The tree the pending changes filter shows, also kept while the filter is off and updated as the providers change.
+    filtered_tree: Option<ExplorerTree>,
+    /// The changed file nodes of the tree shown and the nodes above them, or `None` while no provider has a state to show.
+    changes: Option<TreeChanges>,
+    /// What the providers said last, so that a notification that says the same changes nothing.
+    last_sources: Option<SourcesSignature>,
+    /// The number of the latest changes worked out, so that an older result is dropped.
+    changes_generation: u64,
+    /// Works out the changed nodes and the filtered tree.
+    changes_task: Option<Task<()>>,
     /// The tree control.
     pub(crate) tree_view: Entity<TreeView>,
     /// The open context menu and the subscription to its events.
@@ -87,18 +106,27 @@ impl SolutionExplorer {
                 tracing::warn!(name, "the Solution Explorer's setting is already registered");
             }
         }
+        let providers = SolutionExplorerProviders::global(app);
         let explorer = app.new(|context: &mut Context<'_, Self>| {
             let focus_handle = context.focus_handle();
             let tree_view = context.new(|_| TreeView::new().with_focus_handle(focus_handle.clone()));
             let subscriptions = vec![
                 context.observe(solution, |this, changed_solution, context| this.show_tree(changed_solution.read(context).tree(), context)),
                 context.subscribe(&tree_view, |this, _, event: &TreeViewEvent, context| this.handle_tree_event(*event, context)),
+                context.observe(&providers, |this, _, context| this.refresh_sources(context)),
             ];
             Self {
                 solution: solution.clone(),
                 full_tree: None,
                 search: ExplorerSearch::new(context),
                 selection_saving: None,
+                providers: providers.clone(),
+                is_pending_changes_filter_on: false,
+                filtered_tree: None,
+                changes: None,
+                last_sources: None,
+                changes_generation: 0,
+                changes_task: None,
                 tree_view,
                 context_menu: None,
                 pending_context_menu: None,
@@ -176,10 +204,11 @@ impl SolutionExplorer {
             let asked = explorer.clone();
             CommandDispatcher::set_run_check(app, id, Rc::new(move |asked_app| check(asked.read(asked_app), asked_app)));
         }
-        let enablements: [(CommandId, ExplorerEnablement); 3] = [
+        let enablements: [(CommandId, ExplorerEnablement); 4] = [
             (ADD_NEW_ITEM, Self::can_add_item_here),
             (ADD_NEW_FOLDER, Self::can_add_folder_here),
             (CONFIRM_NEW_ITEM, |this, enabled_app| this.check_can_confirm(enabled_app).is_ok()),
+            (PENDING_CHANGES_FILTER, |this, _enabled_app| this.full_tree.is_some()),
         ];
         for (id, is_enabled) in enablements {
             let enabled = explorer.clone();
@@ -187,14 +216,27 @@ impl SolutionExplorer {
         }
     }
 
-    /// Returns the tree shown: the results of a search, or else the full tree, if a solution is open.
+    /// Returns the tree that the view without a search starts from: the filtered tree while the pending changes filter is on, otherwise the full tree.
+    pub(crate) fn base_tree(&self) -> Option<&ExplorerTree> {
+        if self.is_pending_changes_filter_on { self.filtered_tree.as_ref() } else { self.full_tree.as_ref() }
+    }
+
+    /// Returns the tree that the view without a search starts from, to change what is selected or expanded in it.
+    pub(crate) fn base_tree_mut(&mut self) -> Option<&mut ExplorerTree> {
+        if self.is_pending_changes_filter_on { self.filtered_tree.as_mut() } else { self.full_tree.as_mut() }
+    }
+
+    /// Returns the tree shown: the results of a search, or else the tree beneath them, if a solution is open.
     pub(crate) fn shown_tree(&self) -> Option<&ExplorerTree> {
-        self.search.results().or(self.full_tree.as_ref())
+        self.search.results().or_else(|| self.base_tree())
     }
 
     /// Returns the tree shown, to change what is selected or expanded in it.
     fn shown_tree_mut(&mut self) -> Result<&mut ExplorerTree, String> {
-        self.search.results_mut().or(self.full_tree.as_mut()).ok_or_else(no_solution)
+        if self.search.results().is_some() {
+            return self.search.results_mut().ok_or_else(no_solution);
+        }
+        self.base_tree_mut().ok_or_else(no_solution)
     }
 
     /// Shows the tree snapshot `tree`, keeping the expansion and selection of nodes that are still there. The results of a search follow it, and end with the
@@ -206,6 +248,14 @@ impl SolutionExplorer {
             (None, None) => {}
             (None, full_tree) => {
                 let closed = full_tree.take();
+                let filtered = self.filtered_tree.take();
+                self.changes = None;
+                self.last_sources = None;
+                self.changes_task = None;
+                self.changes_generation = self.changes_generation.saturating_add(1);
+                if let Some(filtered) = filtered {
+                    drop_in_background(filtered, context);
+                }
                 self.abandon_adding(context);
                 self.clear_search(context);
                 self.search.forget_history();
@@ -214,23 +264,222 @@ impl SolutionExplorer {
                 drop_in_background(closed, context);
             }
             (Some(tree), None) => {
+                let filtered = self.is_pending_changes_filter_on.then(|| Arc::clone(&tree));
                 self.full_tree = Some(ExplorerTree::full(tree));
+                if let Some(solution) = filtered {
+                    self.filtered_tree = Some(empty_filtered_tree(solution));
+                }
                 self.refresh_rows(context);
+                self.refresh_sources(context);
             }
             (Some(tree), Some(full_tree)) => {
                 if Arc::ptr_eq(&tree, full_tree.solution_tree()) {
                     return;
                 }
+                let replacement = Arc::clone(&tree);
                 let replaced = full_tree.follow(tree);
+                let is_filtered = self.is_pending_changes_filter_on;
+                if is_filtered {
+                    self.filtered_tree = Some(empty_filtered_tree(replacement));
+                }
                 if self.search.results().is_none() {
                     self.follow_selection(context);
                     self.refresh_rows(context);
                 }
                 drop_in_background(replaced, context);
-                self.update_results(context);
-                self.select_new_item(context);
+                if is_filtered {
+                    self.refresh_sources(context);
+                } else {
+                    self.update_results(context);
+                    self.select_new_item(context);
+                    self.refresh_sources(context);
+                }
             }
         }
+    }
+
+    /// Reads what the providers say changed in the tree, and works out the changed nodes and the pending changes filter from it in the background
+    /// (GITLINK-021, GITLINK-024).
+    pub(crate) fn refresh_sources(&mut self, context: &mut Context<'_, Self>) {
+        let Some(tree) = self.full_tree.as_ref().map(ExplorerTree::solution_tree).cloned() else {
+            self.changes_generation = self.changes_generation.saturating_add(1);
+            self.changes_task = None;
+            self.changes = None;
+            self.last_sources = None;
+            self.filtered_tree = None;
+            self.refresh_rows(context);
+            return;
+        };
+        let registered = self.providers.read(context).all().to_vec();
+        let mut providers = Vec::with_capacity(registered.len());
+        for provider in &registered {
+            let paths = (provider.changed_files)(context);
+            providers.push((provider.id, paths));
+        }
+        if self.last_sources.as_ref().is_some_and(|last| last.is_same(&tree, &providers)) {
+            return;
+        }
+        let changed: Vec<Arc<[PathBuf]>> = providers.iter().filter_map(|(_, paths)| paths.clone()).collect();
+        self.last_sources = Some(SourcesSignature { tree: Arc::clone(&tree), providers });
+        let is_ready = !changed.is_empty();
+        self.changes_generation = self.changes_generation.saturating_add(1);
+        let generation = self.changes_generation;
+        if !is_ready {
+            self.changes_task = None;
+            self.changes = None;
+            self.filtered_tree = self.is_pending_changes_filter_on.then(|| empty_filtered_tree(Arc::clone(&tree)));
+            if self.is_pending_changes_filter_on {
+                self.refresh_search_for_base(context);
+                self.follow_selection(context);
+            }
+            self.refresh_rows(context);
+            context.notify();
+            return;
+        }
+        if self.is_pending_changes_filter_on && self.filtered_tree.is_none() {
+            self.filtered_tree = Some(empty_filtered_tree(Arc::clone(&tree)));
+        }
+        let computing = context.background_spawn(async move { compute_changes(tree, &changed) });
+        self.changes_task = Some(context.spawn(async move |explorer, task_context| {
+            let computed = computing.await;
+            if explorer.update(task_context, |this, update_context| this.finish_changes(generation, computed, update_context)).is_err() {
+                tracing::debug!("the Solution Explorer was gone before the changed files were ready");
+            }
+        }));
+    }
+
+    /// Takes over what the background work worked out for the changed files, unless a newer one was asked for or the solution changed meanwhile.
+    fn finish_changes(&mut self, generation: u64, computed: ComputedChanges, context: &mut Context<'_, Self>) {
+        if generation != self.changes_generation {
+            drop_in_background(computed, context);
+            return;
+        }
+        let Some(tree) = self.full_tree.as_ref().map(ExplorerTree::solution_tree).cloned() else {
+            drop_in_background(computed, context);
+            return;
+        };
+        if !computed.changes.is_for(&tree) {
+            drop_in_background(computed, context);
+            return;
+        }
+        let selected_key = self.filtered_tree.as_ref().and_then(ExplorerTree::selected_key).cloned();
+        let mut filtered = ExplorerTree::results(computed.rows);
+        if let Some(key) = selected_key
+            && let Some(node_id) = filtered.find(&key)
+        {
+            filtered.select(node_id);
+        }
+        if let Some(replaced) = self.filtered_tree.replace(filtered) {
+            drop_in_background(replaced, context);
+        }
+        if let Some(replaced) = self.changes.replace(computed.changes) {
+            drop_in_background(replaced, context);
+        }
+        if self.is_pending_changes_filter_on {
+            self.refresh_search_for_base(context);
+            self.follow_selection(context);
+        }
+        self.refresh_rows(context);
+        context.notify();
+    }
+
+    /// Turns the pending changes filter on or off (GITLINK-024, SETOOL-011).
+    pub(crate) fn toggle_pending_changes_filter(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if self.full_tree.is_none() {
+            return Err(no_solution());
+        }
+        let selected = self.shown_tree().and_then(ExplorerTree::selected_key).cloned();
+        self.is_pending_changes_filter_on = !self.is_pending_changes_filter_on;
+        if self.is_pending_changes_filter_on {
+            if self.filtered_tree.is_none()
+                && let Some(tree) = self.full_tree.as_ref()
+            {
+                self.filtered_tree = Some(empty_filtered_tree(Arc::clone(tree.solution_tree())));
+            }
+            if let Some(tree) = self.filtered_tree.as_mut() {
+                tree.clear_selected();
+                if let Some(key) = selected.as_ref()
+                    && let Some(node_id) = tree.find(key)
+                {
+                    tree.select(node_id);
+                }
+            }
+        } else if let Some(tree) = self.full_tree.as_mut()
+            && let Some(key) = selected.as_ref()
+            && let Some(node_id) = tree.find(key)
+        {
+            tree.select(node_id);
+        }
+        self.refresh_search_for_base(context);
+        self.follow_selection(context);
+        self.refresh_rows(context);
+        context.notify();
+        Ok(())
+    }
+
+    /// Returns the status glyph of the node `node` of the tree `shown`: the first provider's status for a file, the red check mark for a node above changed
+    /// files and the padlock otherwise, and none for other kinds of node or while no provider has a state (GITLINK-020, GITLINK-021, GITLINK-022).
+    fn node_status(&self, shown: &ExplorerTree, node_id: NodeId, node: &SolutionNode, app: &App) -> Option<TreeStatus> {
+        match node.kind() {
+            NodeKind::File(_) => {
+                let path = node.path()?;
+                self.providers.read(app).all().iter().find_map(|provider| (provider.file_status)(path, app))
+            }
+            NodeKind::Solution
+            | NodeKind::SolutionFolder
+            | NodeKind::Project(_)
+            | NodeKind::FailedProject
+            | NodeKind::Folder
+            | NodeKind::PropertiesFolder
+            | NodeKind::WebRootFolder => {
+                let changes = self.changes.as_ref().filter(|changes| changes.is_for(shown.solution_tree()))?;
+                Some(if changes.contains(node_id) { TreeStatus::Modified } else { TreeStatus::Unchanged })
+            }
+            NodeKind::Dependencies | NodeKind::DependencyGroup(_) | NodeKind::Dependency(_) => None,
+        }
+    }
+
+    /// Returns the rows at `range` of the tree shown, with their status glyphs (GITLINK-022).
+    fn tree_rows(&self, range: Range<usize>, app: &App) -> Vec<TreeRow> {
+        let Some(shown) = self.shown_tree() else { return Vec::new() };
+        if self.providers.read(app).all().is_empty() {
+            return shown.tree_rows(range);
+        }
+        shown.tree_rows_with_status(range, |node_id, node| self.node_status(shown, node_id, node, app))
+    }
+
+    /// Returns the context menu of `node`, with the "Git" submenu filled by what the providers give it (GITLINK-025).
+    fn context_menu_for(&self, node: &SolutionNode, is_expanded: bool, app: &App) -> Vec<MenuItem> {
+        let items = context_menu(node.kind(), is_expanded);
+        if !items.iter().any(|item| matches!(item, MenuItem::Submenu { label: "Git", .. })) {
+            return items;
+        }
+        let menu_node = TreeMenuNode { kind: node.kind(), path: node.path().map(PathBuf::as_path) };
+        let registry = self.providers.read(app);
+        let mut git_rows = Vec::new();
+        for provider in registry.all() {
+            let rows = (provider.context_menu_rows)(menu_node, app);
+            if rows.is_empty() {
+                continue;
+            }
+            if !git_rows.is_empty() {
+                git_rows.push(MenuItem::Separator);
+            }
+            git_rows.extend(rows);
+        }
+        if git_rows.is_empty() {
+            return items;
+        }
+        let mut pending = Some(git_rows);
+        items
+            .into_iter()
+            .map(|item| match item {
+                MenuItem::Submenu { label: "Git", .. } => MenuItem::Submenu { label: "Git", items: pending.take().unwrap_or_default() },
+                other @ (MenuItem::Command(_) | MenuItem::DisabledCommand(_) | MenuItem::CommandRow(_) | MenuItem::Submenu { .. } | MenuItem::Separator) => {
+                    other
+                }
+            })
+            .collect()
     }
 
     /// Works out what saving the selected node saves, and tells the shell that it changed (FILECMD-037).
@@ -246,9 +495,7 @@ impl SolutionExplorer {
         let selected = self.shown_tree().and_then(ExplorerTree::selected_row);
         let explorer = context.entity().downgrade();
         self.tree_view.update(context, |tree_view, tree_context| {
-            let build_rows = move |range: Range<usize>, app: &App| {
-                explorer.upgrade().and_then(|shown| shown.read(app).shown_tree().map(|tree| tree.tree_rows(range))).unwrap_or_default()
-            };
+            let build_rows = move |range: Range<usize>, app: &App| explorer.upgrade().map_or_default(|shown| shown.read(app).tree_rows(range, app));
             tree_view.set_row_source(row_count, build_rows, selected, tree_context);
         });
     }
@@ -371,25 +618,25 @@ impl SolutionExplorer {
     fn state(&self, part: StatePart, app: &App) -> Value {
         let tree = self.shown_tree();
         let selected = tree.and_then(|shown| shown.selected().and_then(|node_id| shown.node(node_id).map(|node| (node, shown.is_expanded(node_id)))));
+        let rows = tree.map_or_default(|shown| shown.rows_state(part, &|node_id, node| self.node_status(shown, node_id, node, app)));
         json!({
             "toolbar": toolbar_state(&self.toolbar_items(), app),
             "search": self.search_state(app),
-            "rows": tree.map_or_default(|shown| shown.rows_state(part)),
+            "rows": rows,
             "firstRow": part.start(),
             "rowCount": tree.map_or(0, |shown| shown.rows().row_count()),
             "selectedNode": selected.map(|(node, _)| node.key().as_str()),
             "selectedRow": tree.and_then(ExplorerTree::selected_row),
-            "contextMenu": selected.map(|(node, is_expanded)| menu_rows_state(&context_menu(node.kind(), is_expanded), app)),
+            "contextMenu": selected.map(|(node, is_expanded)| menu_rows_state(&self.context_menu_for(node, is_expanded, app), app)),
             "isContextMenuOpen": self.context_menu.is_some(),
         })
     }
 
     /// Opens the context menu of the row at `index` at `position` in the window (SECTX-001).
     fn open_context_menu(&mut self, index: usize, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
-        let shown =
-            self.shown_tree().and_then(|tree| tree.node_at(index).and_then(|node_id| tree.node(node_id).map(|node| (node.kind(), tree.is_expanded(node_id)))));
-        let Some((kind, is_expanded)) = shown else { return };
-        let items = context_menu(kind, is_expanded);
+        let shown = self.shown_tree().and_then(|tree| tree.node_at(index).and_then(|node_id| tree.node(node_id).map(|node| (node, tree.is_expanded(node_id)))));
+        let Some((node, is_expanded)) = shown else { return };
+        let items = self.context_menu_for(node, is_expanded, context);
         if items.is_empty() {
             return;
         }
@@ -467,9 +714,59 @@ impl SolutionExplorer {
             ];
             items.extend(buttons.map(|button| ToolbarItem::Button(button.keeping_focus())));
         }
-        items.extend(usual_toolbar_items());
+        items.extend(usual_toolbar_items(self.is_pending_changes_filter_on));
         items
     }
+}
+
+/// What the providers last said, to tell whether a notification says anything new (GITLINK-002, GITLINK-024).
+#[derive(Debug)]
+struct SourcesSignature {
+    /// The tree the answers belong to.
+    tree: Arc<SolutionTree>,
+    /// The providers' identifiers and changed files, in the order they registered.
+    providers: Vec<(&'static str, Option<Arc<[PathBuf]>>)>,
+}
+
+impl SourcesSignature {
+    /// Returns whether `tree` and what `providers` answer is what was said before. Shared values that are the same count as the same, so nothing is copied
+    /// while the state stays the same.
+    fn is_same(&self, tree: &Arc<SolutionTree>, providers: &[(&'static str, Option<Arc<[PathBuf]>>)]) -> bool {
+        Arc::ptr_eq(&self.tree, tree)
+            && self.providers.len() == providers.len()
+            && self.providers.iter().zip(providers).all(|((known_id, known_paths), (id, paths))| {
+                known_id == id
+                    && match (known_paths, paths) {
+                        (Some(known), Some(next)) => Arc::ptr_eq(known, next),
+                        (None, None) => true,
+                        (Some(_), None) | (None, Some(_)) => false,
+                    }
+            })
+    }
+}
+
+/// What the background work worked out from the files with changes: the changed nodes and the filtered tree (GITLINK-021, GITLINK-024).
+#[derive(Debug)]
+struct ComputedChanges {
+    /// The changed file nodes and the nodes above them.
+    changes: TreeChanges,
+    /// The rows of the pending changes filter.
+    rows: VisibleRows,
+}
+
+/// Works out the changed nodes and the filtered rows of `tree` for the files with changes `changed_files`. This walks the tree, so it belongs on a
+/// background thread.
+fn compute_changes(tree: Arc<SolutionTree>, changed_files: &[Arc<[PathBuf]>]) -> ComputedChanges {
+    let changes = TreeChanges::compute(Arc::clone(&tree), changed_files);
+    let filtered = Arc::new(FilteredTree::new(tree, Arc::clone(changes.nodes())));
+    let rows = VisibleRows::new(ShownTree::Filtered(filtered), &Expansion::all());
+    ComputedChanges { changes, rows }
+}
+
+/// Returns an empty filtered tree over `tree`, which shows no rows until the changed files are worked out.
+fn empty_filtered_tree(tree: Arc<SolutionTree>) -> ExplorerTree {
+    let filtered = Arc::new(FilteredTree::new(tree, Arc::default()));
+    ExplorerTree::results(VisibleRows::new(ShownTree::Filtered(filtered), &Expansion::all()))
 }
 
 /// What a command opens the file of.
@@ -508,12 +805,16 @@ fn open_node(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, 
     }
 }
 
-/// Returns the toolbar's buttons and separators that are always there, in the order they are drawn (SETOOL-001 to SETOOL-005).
-fn usual_toolbar_items() -> [ToolbarItem; 11] {
+/// Returns the toolbar's buttons and separators that are always there, in the order they are drawn (SETOOL-001 to SETOOL-005, GITLINK-024).
+fn usual_toolbar_items(is_pending_changes_filter_on: bool) -> [ToolbarItem; 11] {
     [
         ToolbarItem::Button(ToolbarButton::new(SWITCH_VIEWS, "switch-views", "Switch between the solution and the other available views")),
         ToolbarItem::Separator,
-        ToolbarItem::Button(ToolbarButton::new(PENDING_CHANGES_FILTER, "pending-changes-filter", "Pending Changes Filter (Ctrl+[, P)").with_drop_down()),
+        ToolbarItem::Button(
+            ToolbarButton::new(PENDING_CHANGES_FILTER, "pending-changes-filter", "Pending Changes Filter (Ctrl+[, P)")
+                .with_drop_down()
+                .checked(is_pending_changes_filter_on),
+        ),
         ToolbarItem::Button(ToolbarButton::new(SYNC_WITH_ACTIVE_DOCUMENT, "sync-with-active-document", "Sync with Active Document (Ctrl+[, S)")),
         ToolbarItem::Button(ToolbarButton::new(COLLAPSE_ALL, "collapse-all", "Collapse All")),
         ToolbarItem::Button(ToolbarButton::new(SHOW_ALL_FILES, "show-all-files", "Show All Files")),
@@ -607,6 +908,7 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         }
         CANCEL_NEW_ITEM => Rc::new(move |_, app| cancel_new_item(&explorer, app)),
         STOP_FILE_OPERATION => Rc::new(move |arguments, app| explorer.read(app).stop_file_operation(arguments.get("number"))),
+        PENDING_CHANGES_FILTER => Rc::new(move |_, app| explorer.update(app, SolutionExplorer::toggle_pending_changes_filter)),
         _ => return None,
     };
     Some(handler)

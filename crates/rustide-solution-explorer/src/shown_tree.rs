@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use rustide_workspace::{NodeId, SearchedTree, SolutionNode, SolutionTree};
 
+use crate::filtered_tree::FilteredTree;
+
 /// The tree the Solution Explorer shows: all of the solution, or what a search found in it. Everything that works with rows takes either.
 #[derive(Debug, Clone)]
 pub(crate) enum ShownTree {
@@ -11,6 +13,8 @@ pub(crate) enum ShownTree {
     Full(Arc<SolutionTree>),
     /// The matches of a search, with their parents.
     Results(Arc<SearchedTree>),
+    /// The files with changes and the nodes above them, while the pending changes filter is on (GITLINK-024).
+    Filtered(Arc<FilteredTree>),
 }
 
 impl ShownTree {
@@ -19,6 +23,7 @@ impl ShownTree {
         match self {
             Self::Full(tree) => tree,
             Self::Results(searched) => searched.tree(),
+            Self::Filtered(filtered) => filtered.solution_tree(),
         }
     }
 
@@ -32,6 +37,7 @@ impl ShownTree {
         match self {
             Self::Full(tree) => tree.node(node_id).is_some(),
             Self::Results(searched) => searched.contains(node_id),
+            Self::Filtered(filtered) => filtered.contains(node_id),
         }
     }
 
@@ -40,6 +46,15 @@ impl ShownTree {
         match self {
             Self::Full(tree) => tree.node(node_id).map_or(&[], SolutionNode::children),
             Self::Results(searched) => searched.children(node_id),
+            Self::Filtered(filtered) => filtered.children(node_id),
+        }
+    }
+
+    /// Returns the filtered tree, when this is what the pending changes filter shows.
+    pub(crate) fn filtered(&self) -> Option<&FilteredTree> {
+        match self {
+            Self::Filtered(filtered) => Some(filtered),
+            Self::Full(_) | Self::Results(_) => None,
         }
     }
 

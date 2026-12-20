@@ -38,6 +38,7 @@ use crate::{
     operation_list::{OperationList, RequestedOperation},
     repository_state::RepositoryState,
     saving_before_operation::{CANCEL, SAVE, WantedOperation, paths_of, register_saving_questions},
+    solution_explorer as solution_explorer_provider,
 };
 
 /// How long nothing has to change before the repository is read again (GITBASE-013).
@@ -262,10 +263,19 @@ impl GitService {
         register_git_settings(app);
         Self::register_states(&service, app);
         register_git_status_bar(app, &service)?;
-        register_git_menu(app, &service)?;
+        Self::register_menu_and_provider(&service, app)?;
         Self::register_exit(&service, app);
         service.update(app, |this, context| this.follow_solution(solution, context));
         Ok(service)
+    }
+
+    /// Registers the Git menu and the Solution Explorer's provider, which shows Git in the rest of the IDE (GITLINK-001, GITLINK-002).
+    fn register_menu_and_provider(service: &Entity<Self>, app: &mut App) -> Result<(), CommandError> {
+        register_git_menu(app, service)?;
+        if let Err(error) = solution_explorer_provider::register(app, service) {
+            tracing::warn!(%error, "the Solution Explorer shows nothing of Git");
+        }
+        Ok(())
     }
 
     /// Returns whether a read is running.
