@@ -8,7 +8,6 @@ use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{popup_backdrop, popup_panel, to_color, to_pixels};
 
 use crate::{
-    box_look::BoxLook,
     find_box::{BoxList, FindBox, ListRow},
     find_commands::{FIND_IN_FILES, REPLACE_IN_FILES},
 };
@@ -53,7 +52,7 @@ impl FindBox {
         deferred(panel).with_priority(2).into_any_element()
     }
 
-    /// Returns the list of the places that can be searched, as wide as their control.
+    /// Returns the list of the places that can be searched, as wide as its longest row, but never narrower than its control (QUICKFIND-030).
     pub(crate) fn render_place_list(&self, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
         let rows = self.rows_of(BoxList::Places, context).into_iter().enumerate();
         let list = popup_panel(theme)
@@ -62,7 +61,7 @@ impl FindBox {
             .absolute()
             .top(to_pixels(theme.metrics.find_box_option_size))
             .left_0()
-            .right_0()
+            .min_w_full()
             .border_color(to_color(theme.colors.find_box_place_list_border))
             .flex()
             .flex_col()
@@ -85,7 +84,7 @@ impl FindBox {
         };
         let (is_red, is_chosen) = match row {
             ListRow::Text(_) | ListRow::FindInFiles | ListRow::NewText(_) | ListRow::ReplaceInFiles => (false, false),
-            ListRow::Place(place) => (!place.is_implemented(), place == BoxLook::place()),
+            ListRow::Place(place) => (!place.is_implemented(), place == self.place(context)),
         };
         let (selector, red_selector) = (name.clone(), format!("{name}-not-implemented"));
         row_shape(height, inset)
@@ -109,5 +108,5 @@ pub(crate) fn render_backdrop(window: &Window, context: &Context<'_, FindBox>) -
 
 /// Returns the shape of a row of a list, `height` high, whose text begins after `inset`.
 fn row_shape(height: LogicalPixels, inset: LogicalPixels) -> Div {
-    div().flex_none().h(to_pixels(height)).pl(to_pixels(inset)).flex().items_center().overflow_hidden().whitespace_nowrap()
+    div().flex_none().h(to_pixels(height)).px(to_pixels(inset)).flex().items_center().overflow_hidden().whitespace_nowrap()
 }

@@ -8,8 +8,8 @@ use rustide_commands::{CommandError, CommandId, CommandOrigin};
 use rustide_text::{TextEdit, TextVersion};
 use rustide_text_search::{TextPattern, quoted};
 use rustide_user_interface::{
-    CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentWell, NewText, Setting, SettingsRegistry, SharedSearch, SolutionService, StatePart,
-    StateRegistry, StatusMessage, TextStep, open_at_place,
+    CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentFocus, DocumentWell, FileSearchOutcome, FileSearches, NewText, Setting, SettingsRegistry,
+    SharedSearch, SolutionService, StatePart, StateRegistry, StatusMessage, TextStep, go_to_place,
 };
 use rustide_workspace::EditLog;
 use serde_json::{Value, json};
@@ -20,7 +20,7 @@ use crate::{
     file_types::FileTypes,
     find_commands::register_find_commands,
     find_page::FindPage,
-    find_step::{FindStep, FoundMatch, StepDirection, StepStart},
+    find_step::{FindStep, FoundMatch, OtherStart, StepCourse, StepDirection, StepStart},
     grouping::{GROUP_BY_SETTING, LIST_VIEW_SETTING},
     path_key::PathKey,
     places_to_look_in::{PlacesToLookIn, key_of},
@@ -29,6 +29,7 @@ use crate::{
     result_set::{EarlierResults, PlannedSearch, ResultSet},
     search_choices::SearchChoices,
     search_place::SearchPlace,
+    search_request::SearchRequest,
     selected_match::SelectedMatch,
 };
 
@@ -241,17 +242,16 @@ impl FindInFiles {
         self.used_last.read(app).is_replacing()
     }
 
-    /// Starts the search for every match of `choices` and returns the number of the operation (FINDFILES-020). The results are added to those of the window
+    /// Starts the search for every match of `request` and returns the number of the operation (FINDFILES-020). The results are added to those of the window
     /// `append_to`, if one is given, and have a window of their own otherwise.
     ///
     /// # Errors
     ///
     /// Returns why nothing was started.
-    pub(crate) fn find_all(&mut self, choices: SearchChoices, append_to: Option<&Entity<ResultSet>>, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        let pattern = TextPattern::new(&choices.query)?;
-        choices.file_types.check()?;
-        let place = self.places.place(&choices.look_in, context)?;
-        self.keep(&choices, &place, context);
+    pub(crate) fn find_all(&mut self, request: SearchRequest, append_to: Option<&Entity<ResultSet>>, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        let (pattern, place) = self.checked(&request, context)?;
+        self.keep(&request, &place, context);
+        let choices = request.choices;
         self.start_search((PlannedSearch { choices, place }, pattern), append_to, context)
     }
 
@@ -267,43 +267,60 @@ impl FindInFiles {
         Ok(operation)
     }
 
-    /// Looks for the match of `choices` that `direction` leads to, goes there once it is found, and returns the number of the operation (FINDFILES-023).
+    /// Returns the pattern and the place of `request`.
     ///
     /// # Errors
     ///
-    /// Returns why nothing was started.
-    pub(crate) fn find_match(&mut self, choices: SearchChoices, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        let pattern = TextPattern::new(&choices.query)?;
-        choices.file_types.check()?;
-        let place = self.places.place(&choices.look_in, context)?;
-        self.keep(&choices, &place, context);
-        self.start_step(choices, pattern, (&place, direction), context)
+    /// Returns why it cannot be carried out.
+    fn checked(&self, request: &SearchRequest, app: &App) -> Result<(TextPattern, SearchPlace), String> {
+        let pattern = TextPattern::new(&request.choices.query)?;
+        request.choices.file_types.check()?;
+        Ok((pattern, self.places.place(&request.choices.look_in, app)?))
     }
 
-    /// Replaces every match of `choices` by `new_text`, and returns the number of the operation (FINDFILES-051).
+    /// Looks for the match of `request` that `direction` leads to, goes there once it is found, and returns the number of the operation (FINDFILES-023).
     ///
     /// # Errors
     ///
     /// Returns why nothing was started.
-    pub(crate) fn replace_all(&mut self, choices: SearchChoices, new_text: NewText, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        let pattern = TextPattern::new(&choices.query)?;
-        choices.file_types.check()?;
+    pub(crate) fn find_match(&mut self, request: SearchRequest, direction: StepDirection, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        let (pattern, place) = self.checked(&request, context)?;
+        self.keep(&request, &place, context);
+        let operation = self.next_operation();
+        let course = StepCourse { direction, start: self.places.step_start(context), other_start: self.other_start(&request, context) };
+        self.begin_step(operation, (request.choices, pattern), &place, (course, request.focus), context)
+    }
+
+    /// Returns where in the active document a step of `request` starts if that is not the selection.
+    fn other_start(&self, request: &SearchRequest, app: &App) -> Option<OtherStart> {
+        let offset = request.start_at?;
+        self.places.active_text(app).map(|(_, text)| OtherStart { text, offset })
+    }
+
+    /// Replaces every match of `request` by `new_text`, and returns the number of the operation (FINDFILES-051).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was started.
+    pub(crate) fn replace_all(&mut self, request: SearchRequest, new_text: NewText, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        let (pattern, place) = self.checked(&request, context)?;
         new_text.check()?;
-        let place = self.places.place(&choices.look_in, context)?;
-        let request = ReplacementRequest {
+        let searched = &request.choices;
+        let replacement = ReplacementRequest {
             pattern,
-            new_text: new_text.for_query(&choices.query),
-            files: self.places.files_in(&place, &choices, context)?,
+            new_text: new_text.for_query(&searched.query),
+            files: self.places.files_in(&place, searched, context)?,
             access: self.places.access(&place, context)?,
-            may_write_closed_files: choices.look_in.has_closed_files(),
+            may_write_closed_files: searched.look_in.has_closed_files(),
             origin: CommandDispatcher::origin(context),
-            description: describe(&choices, &new_text),
+            description: describe(searched, &new_text),
         };
-        self.keep(&choices, &place, context);
-        self.keep_new_text(&new_text, context);
+        self.keep(&request, &place, context);
+        self.keep_new_text(&request, &new_text, context);
+        let choices = request.choices;
         let set = self.set_for_next_search(context);
         set.update(context, ResultSet::begin_replacement);
-        let (run, ended) = start_replacing(context.weak_entity(), request, self.replacing.take(), context);
+        let (run, ended) = start_replacing(context.weak_entity(), replacement, self.replacing.take(), context);
         self.replacing = Some(ended);
         let operation = self.next_operation();
         set.update(context, |shown, set_context| shown.follow_replacement(run, operation, (PlannedSearch { choices, place }, new_text), set_context));
@@ -311,29 +328,29 @@ impl FindInFiles {
         Ok(operation)
     }
 
-    /// Replaces what is selected in the active document by `new_text` if it is a match of `choices`, and then looks for the next match and goes there. Returns
+    /// Replaces what is selected in the active document by `new_text` if it is a match of `request`, and then looks for the next match and goes there. Returns
     /// the number of the operation (FINDFILES-050).
     ///
     /// # Errors
     ///
     /// Returns why nothing was started.
-    pub(crate) fn replace_next(&mut self, choices: SearchChoices, new_text: &NewText, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        let pattern = TextPattern::new(&choices.query)?;
-        choices.file_types.check()?;
+    pub(crate) fn replace_next(&mut self, request: SearchRequest, new_text: &NewText, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        let (pattern, place) = self.checked(&request, context)?;
         new_text.check()?;
-        let place = self.places.place(&choices.look_in, context)?;
-        let files = self.places.files_in(&place, &choices, context)?;
+        let files = self.places.files_in(&place, &request.choices, context)?;
         let access = self.places.access(&place, context)?;
-        let description = describe(&choices, new_text);
+        let description = describe(&request.choices, new_text);
         let selected = self.places.step_start(context).zip(self.places.active_text(context)).map(|(start, (path, text))| {
-            let replacement = new_text.for_query(&choices.query);
+            let replacement = new_text.for_query(&request.choices.query);
             SelectedMatch { start, path, text, pattern: pattern.clone(), new_text: replacement, files, access }
         });
-        self.keep(&choices, &place, context);
-        self.keep_new_text(new_text, context);
+        self.keep(&request, &place, context);
+        self.keep_new_text(&request, new_text, context);
         let operation = self.next_operation();
+        let (other_start, focus, choices) = (self.other_start(&request, context), request.focus, request.choices);
+        let course = |start, instead| StepCourse { direction: StepDirection::Next, start, other_start: instead };
         let Some(selected_match) = selected else {
-            return self.begin_step(operation, choices, pattern, (&place, StepDirection::Next, None), context);
+            return self.begin_step(operation, (choices, pattern), &place, (course(None, None), focus), context);
         };
         let origin = CommandDispatcher::origin(context);
         let (key, version) = (selected_match.start.key.clone(), selected_match.text.version());
@@ -345,8 +362,11 @@ impl FindInFiles {
                 CommandDispatcher::run_for(app, origin, |step_app| {
                     let start = edit.and_then(|made| replace_selected(&this, made, (&key, version), description, step_app));
                     let outcome = this.update(step_app, |updated, update_context| {
-                        let from = start.or_else(|| updated.places.step_start(update_context));
-                        updated.begin_step(operation, choices, pattern, (&place, StepDirection::Next, from), update_context)
+                        let taken = match start {
+                            Some(behind) => course(Some(behind), None),
+                            None => course(updated.places.step_start(update_context), other_start),
+                        };
+                        updated.begin_step(operation, (choices, pattern), &place, (taken, focus), update_context)
                     });
                     if let Err(message) = outcome {
                         Self::stop_step(&this, message, step_app);
@@ -354,9 +374,17 @@ impl FindInFiles {
                 });
             });
         });
-        self.step = Some(ActiveStep { operation, status: StepStatus::Running { step: None, _going: going } });
-        context.notify();
+        self.follow_step(ActiveStep { operation, status: StepStatus::Running { step: None, _going: going } }, context);
         Ok(operation)
+    }
+
+    /// Makes `step` the one that runs. Another one that runs ends by that.
+    fn follow_step(&mut self, step: ActiveStep, context: &mut Context<'_, Self>) {
+        if self.step.as_ref().is_none_or(|earlier| earlier.operation != step.operation) {
+            self.end_step(context);
+        }
+        self.step = Some(step);
+        context.notify();
     }
 
     /// Ends the search in the window that was used last, and the find step (FINDFILES-021). What was found stays. A replacement ends a moment later, with the
@@ -374,8 +402,25 @@ impl FindInFiles {
                 set.stop(set_context);
             }
         });
-        self.end_step();
+        self.end_step(context);
         context.notify();
+        Ok(())
+    }
+
+    /// Ends the operation with the number `operation`, whichever window it is in. A replacement ends a moment later, with the files that it is changing.
+    ///
+    /// # Errors
+    ///
+    /// Returns that it does not run.
+    pub(crate) fn stop_operation(&mut self, operation: u64, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if self.step.as_ref().is_some_and(|step| step.is_running() && step.operation == operation) {
+            self.end_step(context);
+            context.notify();
+            return Ok(());
+        }
+        let is_it = |set: &&Entity<ResultSet>| set.read(context).search.as_ref().is_some_and(|search| search.is_running() && search.operation == operation);
+        let set = self.sets.iter().find(is_it).cloned().ok_or("That search is not running.")?;
+        set.update(context, ResultSet::stop);
         Ok(())
     }
 
@@ -403,20 +448,21 @@ impl FindInFiles {
         self.last_operation
     }
 
-    /// Keeps `choices`, which search `place`, for the next time, when it is the user who chose them (FINDFILES-007, FINDFILES-064).
-    fn keep(&mut self, choices: &SearchChoices, place: &SearchPlace, context: &mut Context<'_, Self>) {
-        if matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_)) {
+    /// Keeps the choices of `request`, which searches `place`, for the next time, when it is the user who chose them in the window (FINDFILES-007,
+    /// FINDFILES-064).
+    fn keep(&mut self, request: &SearchRequest, place: &SearchPlace, context: &mut Context<'_, Self>) {
+        if request.is_apart || matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_)) {
             return;
         }
-        choices.keep(context);
+        request.choices.keep(context);
         self.typed_text = None;
         self.typed_file_types = None;
         self.places.remember(place);
     }
 
-    /// Keeps `new_text` for the next time, when it is the user who chose it.
-    fn keep_new_text(&mut self, new_text: &NewText, context: &mut Context<'_, Self>) {
-        if !matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_)) {
+    /// Keeps `new_text` for the next time, when it is the user who chose it for `request` in the window.
+    fn keep_new_text(&mut self, request: &SearchRequest, new_text: &NewText, context: &mut Context<'_, Self>) {
+        if !request.is_apart && !matches!(CommandDispatcher::origin(context), CommandOrigin::Agent(_)) {
             new_text.keep(context);
             self.typed_new_text = None;
         }
@@ -476,33 +522,21 @@ impl FindInFiles {
         self.sets.iter().filter(|set| set.read(app).is_kept).count() < MOST_KEPT_WINDOWS
     }
 
-    /// Starts looking in `place` for the match of `pattern`, as `choices` say, that `direction` leads to from the caret on, in place of the find step that
-    /// runs.
-    fn start_step(
-        &mut self,
-        choices: SearchChoices,
-        pattern: TextPattern,
-        (place, direction): (&SearchPlace, StepDirection),
-        context: &mut Context<'_, Self>,
-    ) -> Result<u64, String> {
-        let operation = self.next_operation();
-        let start = self.places.step_start(context);
-        self.begin_step(operation, choices, pattern, (place, direction, start), context)
-    }
-
-    /// Does the same from `start` on, as the operation with the number `operation`, which it returns.
-    fn begin_step(
+    /// Starts looking in `place` for a match of `pattern`, as `choices` say, on `course`, in place of the find step that runs, as the operation with the number
+    /// `operation`, which it returns. Once the match is found, `focus` says what happens to the focus.
+    pub(crate) fn begin_step(
         &mut self,
         operation: u64,
-        choices: SearchChoices,
-        pattern: TextPattern,
-        (place, direction, start): (&SearchPlace, StepDirection, Option<StepStart>),
+        (choices, pattern): (SearchChoices, TextPattern),
+        place: &SearchPlace,
+        (course, focus): (StepCourse, DocumentFocus),
         context: &mut Context<'_, Self>,
     ) -> Result<u64, String> {
+        let direction = course.direction;
         let files = self.places.files_in(place, &choices, context)?;
         let origin = CommandDispatcher::origin(context);
         let access = self.places.access(place, context)?;
-        let (step, finding) = FindStep::begin(pattern, files, (direction, start), access, context.background_executor());
+        let (step, finding) = FindStep::begin(pattern, files, course, access, context.background_executor());
         let first_edit = self.edits.next_number();
         let going = context.spawn(async move |service, task_context| {
             let outcome = finding.await;
@@ -510,24 +544,24 @@ impl FindInFiles {
             // Opening the file is still what was asked for then, by whoever asked.
             task_context.update(|app| {
                 CommandDispatcher::run_for(app, origin, |step_app| match outcome {
-                    Ok(Some(found)) => Self::go_to_match(&this, &found, (first_edit, direction), step_app),
+                    Ok(Some(found)) => Self::go_to_match(&this, &found, (first_edit, direction, focus), step_app),
                     Ok(None) => {
                         SharedSearch::warn(step_app, format!("\"{}\" was not found.", choices.query.quoted()));
-                        this.update(step_app, |updated, update_context| updated.finish_step(StepStatus::NotFound, update_context));
+                        Self::finish_step(&this, (StepStatus::NotFound, FileSearchOutcome::NotFound), step_app);
                     }
                     Err(message) => Self::stop_step(&this, message, step_app),
                 });
             });
         });
-        self.step = Some(ActiveStep { operation, status: StepStatus::Running { step: Some(step), _going: going } });
-        context.notify();
+        self.follow_step(ActiveStep { operation, status: StepStatus::Running { step: Some(step), _going: going } }, context);
         Ok(operation)
     }
 
     /// Ends the find step, if it runs. It opens nothing.
-    fn end_step(&mut self) {
+    fn end_step(&mut self, context: &mut Context<'_, Self>) {
         if let Some(step) = self.step.as_mut().filter(|step| step.is_running()) {
             step.status = StepStatus::Stopped;
+            FileSearches::report(context, step.operation, FileSearchOutcome::Stopped);
         }
     }
 
@@ -539,7 +573,7 @@ impl FindInFiles {
         }
         let was_open = mem::replace(&mut self.solution_path, open_path).is_some();
         if was_open {
-            self.end_step();
+            self.end_step(context);
             for set in &self.sets {
                 set.update(context, |shown, set_context| {
                     shown.is_kept = false;
@@ -575,40 +609,47 @@ impl FindInFiles {
         }
     }
 
-    /// Ends the find step, which went in `direction` and began when `first_edit` was the number of the next edit, by going to the match that it found.
-    fn go_to_match(service: &Entity<Self>, found: &FoundMatch, (first_edit, direction): (u64, StepDirection), app: &mut App) {
+    /// Ends the find step, which went in `direction` and began when `first_edit` was the number of the next edit, by going to the match that it found, with
+    /// the focus as `focus` says.
+    fn go_to_match(service: &Entity<Self>, found: &FoundMatch, (first_edit, direction, focus): (u64, StepDirection, DocumentFocus), app: &mut App) {
         let this = service.read(app);
         let [start, end] =
             [found.place.start, found.place.end].map(|position| this.edits.map(found.key.as_path(), position, found.first_edit.unwrap_or(first_edit)));
         let path = this.places.open_path(&found.path, app).unwrap_or_else(|| found.path.clone());
         let documents = this.places.documents().clone();
-        let outcome = open_at_place(&documents, &path, Some(start..end), app);
+        let opened = go_to_place(&documents, &path, Some(start..end), focus, app);
         let begun_again = match direction {
             StepDirection::Next | StepDirection::SkipFile => "The search went on from the first file, because it had reached the end.",
             StepDirection::Previous => "The search went on from the last file, because it had reached the beginning.",
         };
-        if let Err(message) = outcome {
+        let outcome = if opened.is_ok() { FileSearchOutcome::WentTo(&path) } else { FileSearchOutcome::Stopped };
+        if let Err(message) = opened {
             StatusMessage::set(app, message);
         } else if found.has_begun_again {
             SharedSearch::inform(app, begun_again);
         }
-        let status = StepStatus::Found { path, position: start, has_begun_again: found.has_begun_again };
-        service.update(app, |updated, context| updated.finish_step(status, context));
+        let status = StepStatus::Found { path: path.clone(), position: start, has_begun_again: found.has_begun_again };
+        Self::finish_step(service, (status, outcome), app);
     }
 
     /// Ends the find step, which could not look everywhere, and says why with `message` in the status bar.
     fn stop_step(service: &Entity<Self>, message: String, app: &mut App) {
         StatusMessage::set(app, message);
-        service.update(app, |updated, context| updated.finish_step(StepStatus::Stopped, context));
+        Self::finish_step(service, (StepStatus::Stopped, FileSearchOutcome::Stopped), app);
     }
 
-    /// Ends the find step with `status`.
-    fn finish_step(&mut self, status: StepStatus, context: &mut Context<'_, Self>) {
-        if let Some(step) = &mut self.step {
+    /// Ends the find step with `status`, and tells whoever started it what came of it.
+    fn finish_step(service: &Entity<Self>, (status, outcome): (StepStatus, FileSearchOutcome<'_>), app: &mut App) {
+        let operation = service.update(app, |updated, context| {
+            updated.edits.forget_saved();
+            context.notify();
+            let step = updated.step.as_mut()?;
             step.status = status;
+            Some(step.operation)
+        });
+        if let Some(ended) = operation {
+            FileSearches::report(app, ended, outcome);
         }
-        self.edits.forget_saved();
-        context.notify();
     }
 
     /// Returns the state of the results in the window that was used last, with those of `part` (FINDFILES-062).

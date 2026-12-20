@@ -25,6 +25,9 @@ pub struct Command {
     pub preferred_context: Option<&'static str>,
     /// The inputs the command takes when an agent or a test runs it. A user gives them by where they click.
     pub parameters: &'static [CommandParameter],
+    /// The inputs that only Rustide's own features give when they run the command, such as Quick Find when it searches in files. Automation neither offers
+    /// them to AI agents nor takes them from one, so they can say what an agent has no say in (AGENTS.md rule 63).
+    pub feature_parameters: &'static [CommandParameter],
     /// The name of the icon menus show next to the label, such as `folder-open`.
     pub icon: Option<&'static str>,
     /// Whether the command does something yet.
@@ -45,6 +48,7 @@ impl Command {
             shortcut_context: None,
             preferred_context: None,
             parameters: &[],
+            feature_parameters: &[],
             icon: None,
             availability: CommandAvailability::Available,
             agent_access: AgentAccess::Harmless,
@@ -101,6 +105,13 @@ impl Command {
         self
     }
 
+    /// Returns the command taking `parameters` from Rustide's own features too.
+    #[must_use]
+    pub const fn with_feature_parameters(mut self, parameters: &'static [CommandParameter]) -> Self {
+        self.feature_parameters = parameters;
+        self
+    }
+
     /// Checks that `arguments` give every required parameter and nothing the command does not take.
     ///
     /// # Errors
@@ -108,10 +119,11 @@ impl Command {
     /// Returns [`CommandError::UnknownArgument`] for an argument no parameter names, and
     /// [`CommandError::MissingArgument`] for a required parameter without an argument.
     pub fn check_arguments(&self, arguments: &CommandArguments) -> Result<(), CommandError> {
-        if let Some(name) = arguments.names().find(|name| !self.parameters.iter().any(|parameter| parameter.name == *name)) {
+        let taken = || self.parameters.iter().chain(self.feature_parameters);
+        if let Some(name) = arguments.names().find(|name| !taken().any(|parameter| parameter.name == *name)) {
             return Err(CommandError::UnknownArgument { id: self.id, name: name.to_owned() });
         }
-        match self.parameters.iter().find(|parameter| parameter.is_required && arguments.get(parameter.name).is_none()) {
+        match taken().find(|parameter| parameter.is_required && arguments.get(parameter.name).is_none()) {
             Some(parameter) => Err(CommandError::MissingArgument { id: self.id, name: parameter.name }),
             None => Ok(()),
         }

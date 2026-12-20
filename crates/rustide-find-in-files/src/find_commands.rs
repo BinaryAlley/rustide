@@ -1,6 +1,6 @@
 //! The commands of Find in Files and what they take.
 
-use std::rc::Rc;
+use std::{rc::Rc, str::FromStr};
 
 use gpui::{App, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
@@ -11,7 +11,7 @@ use rustide_user_interface::{
 
 use crate::{
     FindInFiles, file_types::FileTypes, find_step::StepDirection, look_in::LookIn, result_set::ResultSet, results_windows::results_in,
-    search_choices::SearchChoices,
+    search_choices::SearchChoices, search_request::SearchRequest,
 };
 
 /// Lists every match (FINDFILES-020).
@@ -68,6 +68,40 @@ const SEARCH_PARAMETERS: [CommandParameter; 7] = {
     };
     [text, match_case, match_whole_word, use_regular_expressions, look_in, file_types, include_miscellaneous_files]
 };
+
+/// What other features say when they search for themselves, as Quick Find does (QUICKFIND-035).
+const FEATURE_PARAMETERS: [CommandParameter; 1] = [CommandParameter {
+    name: "isApart",
+    description: "Whether the search has nothing to do with the choices in the window Find and Replace: true or false; false when left out. With true, the file types and the open documents of no project that are left out are as Rustide begins with, the results are never added to others unless that is said, and nothing is kept for the next search there.",
+    kind: ParameterKind::Text,
+    is_required: false,
+}];
+
+/// What they say besides to go from match to match.
+const FEATURE_STEP_PARAMETERS: [CommandParameter; 3] = {
+    let [is_apart] = FEATURE_PARAMETERS;
+    let start_at = CommandParameter {
+        name: "startAt",
+        description: "Where in the active document the search begins, as a number of bytes from its start; at the selection when left out, and also when a match is selected.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    };
+    let move_focus = CommandParameter {
+        name: "moveFocus",
+        description: "Whether the keyboard focus moves into the document of the match: true or false. It is true when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    };
+    [is_apart, start_at, move_focus]
+};
+
+/// What other features say to [`STOP`].
+const STOP_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "operation",
+    description: "The number of the operation to end, whichever window it is in; what runs in the window that was used last, and the last step, when left out.",
+    kind: ParameterKind::Text,
+    is_required: false,
+}];
 
 /// The input of [`FIND_ALL`].
 const FIND_ALL_PARAMETERS: [CommandParameter; 9] = {
@@ -131,8 +165,15 @@ pub(crate) fn register_find_commands(app: &mut App, service: &Entity<FindInFiles
     register_searches(app, service)?;
     register_replacements(app, service)?;
     let stopped = service.clone();
-    let stop: CommandHandler = Rc::new(move |_, handler_app| stopped.update(handler_app, FindInFiles::stop));
-    let stop_command = Command::new(STOP, "Stop Find").with_shortcut("Alt+F3, S").with_more_shortcuts(&["Ctrl+Break"]).with_preferred_context(FIND_KEY_CONTEXT);
+    let stop: CommandHandler = Rc::new(move |arguments, handler_app| match number_of::<u64>(arguments, "operation")? {
+        Some(operation) => stopped.update(handler_app, |find, context| find.stop_operation(operation, context)),
+        None => stopped.update(handler_app, FindInFiles::stop),
+    });
+    let stop_command = Command::new(STOP, "Stop Find")
+        .with_feature_parameters(STOP_PARAMETERS)
+        .with_shortcut("Alt+F3, S")
+        .with_more_shortcuts(&["Ctrl+Break"])
+        .with_preferred_context(FIND_KEY_CONTEXT);
     CommandDispatcher::register(app, stop_command, Some(stop))?;
     enable_while(app, STOP, service, |find, set, _| find.can_stop(set));
     let chosen = service.clone();
@@ -168,18 +209,26 @@ fn register_searches(app: &mut App, service: &Entity<FindInFiles>) -> Result<(),
     ];
     let searched = service.clone();
     let find_all: StartingCommandHandler = Rc::new(move |arguments, handler_app| {
-        let choices = choices_of(arguments, handler_app)?;
-        let append_to = window_to_append_to(&searched, arguments, handler_app)?;
-        searched.update(handler_app, |find, context| find.find_all(choices, append_to.as_ref(), context))
+        let request = request_of(arguments, handler_app)?;
+        let append_to = window_to_append_to(&searched, (arguments, request.is_apart), handler_app)?;
+        searched.update(handler_app, |find, context| find.find_all(request, append_to.as_ref(), context))
     });
-    CommandDispatcher::register_starting(app, Command::new(FIND_ALL, "Find All in Files").with_parameters(&FIND_ALL_PARAMETERS), find_all)?;
+    CommandDispatcher::register_starting(
+        app,
+        Command::new(FIND_ALL, "Find All in Files").with_parameters(&FIND_ALL_PARAMETERS).with_feature_parameters(&FEATURE_PARAMETERS),
+        find_all,
+    )?;
     for (id, label, direction) in steps {
         let stepping = service.clone();
         let step: StartingCommandHandler = Rc::new(move |arguments, handler_app| {
-            let choices = choices_of(arguments, handler_app)?;
-            stepping.update(handler_app, |find, context| find.find_match(choices, direction, context))
+            let request = request_of(arguments, handler_app)?;
+            stepping.update(handler_app, |find, context| find.find_match(request, direction, context))
         });
-        CommandDispatcher::register_starting(app, Command::new(id, label).with_parameters(&SEARCH_PARAMETERS), step)?;
+        CommandDispatcher::register_starting(
+            app,
+            Command::new(id, label).with_parameters(&SEARCH_PARAMETERS).with_feature_parameters(&FEATURE_STEP_PARAMETERS),
+            step,
+        )?;
     }
     let refreshed = service.clone();
     let refresh: StartingCommandHandler = Rc::new(move |_, handler_app| refreshed.update(handler_app, FindInFiles::refresh));
@@ -198,17 +247,24 @@ fn register_replacements(app: &mut App, service: &Entity<FindInFiles>) -> Result
     CommandDispatcher::set_agent_needs(app, REPLACE_ALL, needs);
     let replaced = service.clone();
     let replace_all: StartingCommandHandler = Rc::new(move |arguments, handler_app| {
-        let (choices, new_text) = (choices_of(arguments, handler_app)?, NewText::from_arguments(arguments, handler_app)?);
-        replaced.update(handler_app, |find, context| find.replace_all(choices, new_text, context))
+        let (request, new_text) = (request_of(arguments, handler_app)?, NewText::from_arguments(arguments, handler_app)?);
+        replaced.update(handler_app, |find, context| find.replace_all(request, new_text, context))
     });
-    let all_command = Command::new(REPLACE_ALL, "Replace All in Files").with_parameters(&REPLACE_PARAMETERS).with_agent_access(REPLACE_ACCESS);
+    let all_command = Command::new(REPLACE_ALL, "Replace All in Files")
+        .with_parameters(&REPLACE_PARAMETERS)
+        .with_feature_parameters(&FEATURE_PARAMETERS)
+        .with_agent_access(REPLACE_ACCESS);
     CommandDispatcher::register_starting(app, all_command, replace_all)?;
     let stepping = service.clone();
     let replace_next: StartingCommandHandler = Rc::new(move |arguments, handler_app| {
-        let (choices, new_text) = (choices_of(arguments, handler_app)?, NewText::from_arguments(arguments, handler_app)?);
-        stepping.update(handler_app, |find, context| find.replace_next(choices, &new_text, context))
+        let (request, new_text) = (request_of(arguments, handler_app)?, NewText::from_arguments(arguments, handler_app)?);
+        stepping.update(handler_app, |find, context| find.replace_next(request, &new_text, context))
     });
-    CommandDispatcher::register_starting(app, Command::new(REPLACE_NEXT, "Replace Next in Files").with_parameters(&REPLACE_PARAMETERS), replace_next)
+    CommandDispatcher::register_starting(
+        app,
+        Command::new(REPLACE_NEXT, "Replace Next in Files").with_parameters(&REPLACE_PARAMETERS).with_feature_parameters(&FEATURE_STEP_PARAMETERS),
+        replace_next,
+    )
 }
 
 /// Enables the command `id`, which acts on a window with results, while `condition` holds for `service` and the results there (FINDFILES-073).
@@ -236,13 +292,33 @@ fn document_focus(arguments: &CommandArguments) -> Result<DocumentFocus, String>
     }
 }
 
-/// Returns what `arguments` choose, and for the rest what the user chose last.
+/// Returns the number that the argument `name` is, or `None` when it is left out.
+///
+/// # Errors
+///
+/// Returns that it is none.
+fn number_of<N: FromStr>(arguments: &CommandArguments, name: &str) -> Result<Option<N>, String> {
+    arguments.get(name).map(|text| text.parse().map_err(|_| format!("{name} is a number, not \"{text}\"."))).transpose()
+}
+
+/// Returns what `arguments` ask for.
 ///
 /// # Errors
 ///
 /// Returns which argument makes no sense.
-fn choices_of(arguments: &CommandArguments, app: &App) -> Result<SearchChoices, String> {
-    let mut choices = SearchChoices::chosen_last(app);
+fn request_of(arguments: &CommandArguments, app: &App) -> Result<SearchRequest, String> {
+    let is_apart = flag_of(arguments, "isApart")?.unwrap_or_default();
+    let chosen_last = SearchChoices::chosen_last(app);
+    let base = if is_apart { chosen_last.with_first_files() } else { chosen_last };
+    Ok(SearchRequest { choices: choices_of(arguments, base)?, is_apart, start_at: number_of(arguments, "startAt")?, focus: document_focus(arguments)? })
+}
+
+/// Returns what `arguments` choose, and for the rest what is in `choices`.
+///
+/// # Errors
+///
+/// Returns which argument makes no sense.
+fn choices_of(arguments: &CommandArguments, mut choices: SearchChoices) -> Result<SearchChoices, String> {
     choices.query = SharedSearch::query_with(choices.query, arguments)?;
     if let Some(name) = arguments.get("lookIn") {
         choices.look_in = LookIn::from_argument(name)?;
@@ -257,14 +333,18 @@ fn choices_of(arguments: &CommandArguments, app: &App) -> Result<SearchChoices, 
 }
 
 /// Returns the results of the window to which `arguments` say that those of a search are added, with what the user chose last for what they leave out, or
-/// `None` when they have a window of their own.
+/// `None` when they have a window of their own. A search that `is_apart` has one unless the arguments say otherwise.
 ///
 /// # Errors
 ///
 /// Returns which argument makes no sense, or that the window is not there.
-fn window_to_append_to(service: &Entity<FindInFiles>, arguments: &CommandArguments, app: &App) -> Result<Option<Entity<ResultSet>>, String> {
+fn window_to_append_to(
+    service: &Entity<FindInFiles>,
+    (arguments, is_apart): (&CommandArguments, bool),
+    app: &App,
+) -> Result<Option<Entity<ResultSet>>, String> {
     let find = service.read(app);
-    if !flag_of(arguments, "appendResults")?.unwrap_or(find.should_append) {
+    if !flag_of(arguments, "appendResults")?.unwrap_or(find.should_append && !is_apart) {
         return Ok(None);
     }
     arguments.get("appendWindow").map_or_else(|| Ok(find.window_to_append_to(app)), |number| find.open_set_named(number, app).map(Some))

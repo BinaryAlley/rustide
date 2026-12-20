@@ -8,11 +8,12 @@ use rustide_user_interface::CommandDispatcher;
 
 use crate::quick_find_shell::{FIND_ALL, QuickFindShell};
 
-/// The names of what the command of Find in Files takes.
+/// The names of what the command of Find in Files takes and the tests look at.
 const NAMES: [&str; 5] = ["text", "matchCase", "matchWholeWord", "useRegularExpressions", "lookIn"];
 
-/// What the command of Find in Files takes.
-const PARAMETERS: &[CommandParameter] = &[parameter(NAMES[0]), parameter(NAMES[1]), parameter(NAMES[2]), parameter(NAMES[3]), parameter(NAMES[4])];
+/// What the command of Find in Files takes. With `isApart` it leaves the window "Find and Replace" alone (QUICKFIND-035), which is tested in `rustide`.
+const PARAMETERS: &[CommandParameter] =
+    &[parameter(NAMES[0]), parameter(NAMES[1]), parameter(NAMES[2]), parameter(NAMES[3]), parameter(NAMES[4]), parameter("isApart")];
 
 /// Returns the parameter `name`.
 const fn parameter(name: &'static str) -> CommandParameter {

@@ -124,6 +124,30 @@ fn answer_request_when_running_commands_should_report_each_outcome() {
     assert_eq!(unknown, AutomationResponse::CommandRun { outcome: RunOutcome::UnknownCommand });
 }
 
+/// Covers AGENTS.md rule 63: an input that only features give is neither offered to an agent nor taken from one.
+#[test]
+fn answer_request_when_an_input_is_only_for_features_should_refuse_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    context
+        .update(|app| {
+            let command = Command::new(CommandId::new("test.search"), "Search").with_feature_parameters(PATH_PARAMETERS);
+            CommandDispatcher::register(app, command, Some(Rc::new(|_, _| Ok(()))))
+        })
+        .expect("the id is new");
+    let arguments = BTreeMap::from([("path".to_owned(), "/a".to_owned())]);
+
+    // Act
+    let listed = context.update(|app| answer_request(AutomationRequest::ListCommands, app));
+    let run = context.update(|app| answer_request(AutomationRequest::RunCommand { command: "test.search".to_owned(), arguments: arguments.clone() }, app));
+    let by_a_feature = context.update(|app| CommandDispatcher::run(CommandId::new("test.search"), &arguments.into_iter().collect(), app));
+
+    // Assert
+    assert!(matches!(listed, AutomationResponse::Commands { commands } if commands.iter().all(|command| command.parameters.is_empty())));
+    assert!(matches!(run, AutomationResponse::CommandRun { outcome: RunOutcome::Failed { message } } if message.contains("path")));
+    assert_eq!(by_a_feature, CommandOutcome::Completed);
+}
+
 #[test]
 fn answer_request_when_reading_states_should_return_the_value_or_an_error() {
     // Arrange

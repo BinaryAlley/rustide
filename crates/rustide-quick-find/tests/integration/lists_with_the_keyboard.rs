@@ -2,6 +2,8 @@
 //!
 //! The spec does not say which row an open list begins with, so the tests compare what more and more presses of arrow down lead to.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 
 use crate::{
@@ -208,17 +210,17 @@ fn find_next_menu_when_enter_is_pressed_should_run_the_command_of_the_row() {
     assert_eq!(commands.get(first..first + 3), Some(&["next", "previous", "all"][..]), "{commands:?}");
 }
 
-/// Covers QUICKFIND-030, QUICKFIND-056 and AGENTS.md rule 30: Enter takes the document in the list of places, which closes it, and never a place that does
-/// nothing yet. Nothing is searched for by that, and the document keeps its selection.
+/// Covers QUICKFIND-030, QUICKFIND-056 and AGENTS.md rule 30: Enter takes a place in the list, which closes it, and never one that does nothing yet. Nothing is
+/// searched for by that, and the document keeps its selection.
 #[test]
 fn place_list_when_enter_is_pressed_should_take_only_a_place_that_works() {
     // Arrange
-    let mut closed_count = 0;
+    let mut taken = BTreeSet::new();
 
     for count in 0..MANY_ROWS {
         let mut shell = opened().expect("the box opens");
         register_find_in_files(&shell).expect("the commands are free");
-        let before = (shown(&shell, "place"), shown(&shell, "text"), shell.selection());
+        let before = (shown(&shell, "text"), shell.selection());
         click(&mut shell, PLACE);
 
         // Act
@@ -226,11 +228,18 @@ fn place_list_when_enter_is_pressed_should_take_only_a_place_that_works() {
         shell.press("enter");
 
         // Assert
-        assert_eq!((shown(&shell, "place"), shown(&shell, "text"), shell.selection()), before, "{count}");
+        let (place, places) = (shown(&shell, "place"), shown(&shell, "places"));
+        assert_eq!((shown(&shell, "text"), shell.selection()), before, "{count}");
         assert_eq!(shown(&shell, "openList").is_null(), !is_drawn(&mut shell, PLACE_LIST), "{count}");
-        closed_count += usize::from(shown(&shell, "openList").is_null());
+        let is_working = |known: &Value| known["name"] == place && known["isImplemented"] == true;
+        assert!(places.as_array().is_some_and(|all| all.iter().any(is_working)), "{count}: {place} of {places}");
+        if shown(&shell, "openList").is_null() {
+            taken.insert(place.as_str().unwrap_or_default().to_owned());
+        }
     }
-    assert!(closed_count > 0, "Enter never takes a place");
+    for place in ["current-document", "all-open-documents"] {
+        assert!(taken.contains(place), "Enter never takes {place}, only {taken:?}");
+    }
 }
 
 /// Covers QUICKFIND-006 and QUICKFIND-056: a list belongs to the box of its document, so that of another document says that none is open.

@@ -6,7 +6,7 @@ use gpui::{App, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandOutcome, CommandParameter, ParameterKind};
 use rustide_editor::place_at_hand;
 use rustide_text::ByteOffset;
-use rustide_text_search::{MAXIMUM_TEXT_LENGTH, SearchOption, TextPattern, TextQuery};
+use rustide_text_search::{MAXIMUM_TEXT_LENGTH, TextPattern, TextQuery};
 use rustide_user_interface::{
     CommandDispatcher, CommandEnablement, CommandHandler, DocumentEntry, MaybeStartingCommandHandler, NewText, SharedSearch, StartingCommandHandler,
 };
@@ -18,6 +18,7 @@ use crate::{
     quick_find::QuickFind,
     quick_find_settings::keep_box_width,
     search_step::{Replacement, ReplacementScope, StepDirection, StepGoal, StepStart},
+    wider_search::{find_in_place, list_in_place, replace_all_in_place, replace_next_in_place, stop_outdated_steps},
 };
 
 /// Edit > Find and Replace > Quick Find: opens the box (QUICKFIND-001).
@@ -147,7 +148,7 @@ fn register_replacements(app: &mut App, quick_find: &Entity<QuickFind>) -> Resul
 /// Registers the commands that the box has besides.
 fn register_box_commands(app: &mut App, quick_find: &Entity<QuickFind>) -> Result<(), CommandError> {
     let listed = quick_find.clone();
-    let find_all: MaybeStartingCommandHandler = Rc::new(move |_, handler_app| find_all_in_document(&listed, handler_app));
+    let find_all: MaybeStartingCommandHandler = Rc::new(move |_, handler_app| find_all_matches(&listed, handler_app));
     CommandDispatcher::register_maybe_starting(app, Command::new(FIND_ALL, "Find All").with_icon("search"), find_all)?;
     enable_while(app, FIND_ALL, quick_find, |this, enabled_app| {
         this.active_document(enabled_app).is_some() && CommandDispatcher::is_implemented(enabled_app, FIND_ALL_IN_FILES)
@@ -222,10 +223,18 @@ fn open_box(quick_find: &Entity<QuickFind>, shows_replace: bool, app: &mut App) 
         Some((text, (start, _))) => (TextQuery { text, ..last }, Some(start)),
         None => (last, None),
     };
+    let was_open = search.read(app).box_query().is_some();
+    let last_place = quick_find.read(app).last_place;
+    // An open box keeps its own place. Where the last one is not offered, a box begins with the document.
+    let place = Some(last_place).filter(|place| !was_open && search.read(app).offered_places(app).contains(place));
     search.update(app, |this, context| {
         this.open(query, start, is_user, context);
         this.show_replace(shows_replace, context);
+        if let Some(chosen) = place {
+            this.set_place(chosen, context);
+        }
     });
+    stop_outdated_steps(quick_find, app);
     Ok(())
 }
 
@@ -238,11 +247,12 @@ fn close_box(quick_find: &Entity<QuickFind>, app: &mut App) -> Result<(), String
         SharedSearch::keep_text(app, &text);
     }
     search.update(app, |this, context| this.close(is_user, context));
+    stop_outdated_steps(quick_find, app);
     Ok(())
 }
 
 /// Goes to a match of what `arguments` say, and for the rest of what is in the box or was searched for last. It returns the number of the operation. What an
-/// agent looks for changes nothing that the user has.
+/// agent looks for changes nothing that the user has, and stays in the document whatever place the box has (QUICKFIND-035).
 fn find_match(quick_find: &Entity<QuickFind>, direction: StepDirection, arguments: &CommandArguments, app: &mut App) -> Result<u64, String> {
     let (_, search) = QuickFind::search_active_document(quick_find, app)?;
     let in_box = search.read(app).box_query().cloned();
@@ -254,6 +264,9 @@ fn find_match(quick_find: &Entity<QuickFind>, direction: StepDirection, argument
     SharedSearch::keep_text(app, &query.text);
     SharedSearch::keep_options(app, &query);
     search.update(app, |this, context| this.look_for(query.clone(), false, context));
+    if let Some(place) = search.read(app).place().filter(|place| place.is_wider()) {
+        return find_in_place(quick_find, &search, direction, (query, place), app);
+    }
     let start = if search.read(app).box_query().is_some() { StepStart::Box } else { StepStart::Caret };
     Ok(start_step(quick_find, &search, select(direction), (query, pattern, start), app))
 }
@@ -281,6 +294,13 @@ fn replace_matches(quick_find: &Entity<QuickFind>, scope: ReplacementScope, argu
             this.look_for(query.clone(), false, context);
             this.set_new_text(new_text.text.clone(), context);
         });
+        if let Some(place) = search.read(app).place().filter(|place| place.is_wider()) {
+            NewText::keep_text(app, &new_text.text);
+            return match scope {
+                ReplacementScope::Selected => replace_next_in_place(quick_find, &search, &new_text, (query, place), app),
+                ReplacementScope::All => replace_all_in_place(quick_find, &search, &new_text, (query, place), app),
+            };
+        }
     }
     let goal = |operation, origin| StepGoal::Replace(Box::new(Replacement { operation, origin, new_text: new_text.for_query(&query), scope }));
     let start = if is_agent { StepStart::Caret } else { StepStart::Box };
@@ -323,20 +343,14 @@ fn start_step(
     operation
 }
 
-/// Lists the matches of the active document in the results of Find in Files (QUICKFIND-017), and returns the number of that operation if there is one.
-fn find_all_in_document(quick_find: &Entity<QuickFind>, app: &mut App) -> Result<Option<u64>, String> {
+/// Lists the matches in the place of the box in the results of Find in Files (QUICKFIND-017), and returns the number of that operation if there is one. For an
+/// agent it is always the document.
+fn find_all_matches(quick_find: &Entity<QuickFind>, app: &mut App) -> Result<Option<u64>, String> {
     let (_, search) = QuickFind::search_active_document(quick_find, app)?;
     let query = search.read(app).box_query().cloned().unwrap_or_else(|| SharedSearch::last_query(app));
     TextPattern::new(&query)?;
-    let named = CommandArguments::default().with("text", query.text.clone()).with("lookIn", BoxPlace::CurrentDocument.name());
-    let arguments = SearchOption::ALL.into_iter().fold(named, |given, option| given.with(option.name(), query.is_on(option).to_string()));
-    let outcome = CommandDispatcher::run(FIND_ALL_IN_FILES, &arguments, app);
-    let operation = match outcome {
-        CommandOutcome::Started { operation } => Some(operation),
-        CommandOutcome::Completed | CommandOutcome::Asked { .. } => None,
-        CommandOutcome::Failed { message } | CommandOutcome::NotImplemented { message } => return Err(message),
-        CommandOutcome::Unknown => return Err("Find in Files is not there.".to_owned()),
-    };
+    let of_box = if is_for_an_agent(app) { None } else { search.read(app).place() };
+    let operation = list_in_place(quick_find, &search, (query.clone(), of_box.unwrap_or(BoxPlace::CurrentDocument)), app)?;
     if !is_for_an_agent(app) {
         SharedSearch::keep_text(app, &query.text);
     }
@@ -379,7 +393,7 @@ fn show_in_find_in_files(show: CommandId, texts: impl IntoIterator<Item = (&'sta
 ///
 /// # Errors
 ///
-/// Returns that there is no such box.
+/// Returns that there is no such box, or that the place is not offered.
 fn change_choice(quick_find: &Entity<QuickFind>, choice: BoxChoice, app: &mut App) -> Result<(), String> {
     let (_, search) = QuickFind::search_active_document(quick_find, app)?;
     let query = search.read(app).box_query().cloned().ok_or("The box of Quick Find is not open.")?;
@@ -390,8 +404,15 @@ fn change_choice(quick_find: &Entity<QuickFind>, choice: BoxChoice, app: &mut Ap
         BoxChoice::NewText(text) => search.update(app, |this, context| this.set_new_text(text, context)),
         BoxChoice::PreserveCase(is_on) => NewText::keep_preserve_case(app, is_on),
         BoxChoice::ReplaceShown(is_shown) => search.update(app, |this, context| this.show_replace(is_shown, context)),
-        BoxChoice::Place(place) => tracing::debug!(place = place.name(), "Quick Find searches there already"),
+        BoxChoice::Place(place) => {
+            if !search.read(app).offered_places(app).contains(&place) {
+                return Err(format!("\"{}\" is not there to search in.", place.label()));
+            }
+            quick_find.update(app, |this, _| this.last_place = place);
+            search.update(app, |this, context| this.set_place(place, context));
+        }
         BoxChoice::Width(width) => keep_box_width(app, width),
     }
+    stop_outdated_steps(quick_find, app);
     Ok(())
 }

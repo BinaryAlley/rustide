@@ -15,12 +15,14 @@ use rustide_editor::{TextMarks, ZoomLevel};
 use rustide_text::{Bias, ByteOffset, TextVersion};
 use rustide_text_search::{SnapshotSearch, TextPattern, TextQuery};
 use rustide_user_interface::{
-    CommandDispatcher, CornerBox, DocumentEntry, DocumentWell, ExpressionTarget, NewText, SettingsRegistry, SharedSearch, TextMarkKind, TextSurfaceFocus,
-    TextSurfaceHandle, drop_in_background,
+    CommandDispatcher, CornerBox, DocumentEntry, DocumentWell, EditTarget, ExpressionTarget, NewText, SettingsRegistry, SharedSearch, TextMarkKind,
+    TextSurfaceFocus, TextSurfaceHandle, drop_in_background,
 };
 
 use crate::{
     box_look::{BoxLook, MatchNumber},
+    box_place::BoxPlace,
+    file_operation::FocusPlace,
     find_box::FindBox,
     found::{Found, Matches},
     last_step::{LastStep, LastStepStatus},
@@ -125,6 +127,57 @@ impl DocumentSearch {
         self.open.as_ref().map(|open| &open.query)
     }
 
+    /// Returns where the open box looks, or `None` while it is closed.
+    pub(crate) fn place(&self) -> Option<BoxPlace> {
+        self.open.as_ref().map(|open| open.place)
+    }
+
+    /// Returns whether the open box looks for `query` in `place`.
+    pub(crate) fn looks_for(&self, query: &TextQuery, place: BoxPlace) -> bool {
+        self.open.as_ref().is_some_and(|open| open.query == *query && open.place == place)
+    }
+
+    /// Returns where the search of the open box begins, or `None` while it is closed.
+    pub(crate) fn box_start(&self) -> Option<ByteOffset> {
+        self.open.as_ref().map(|open| open.start)
+    }
+
+    /// Makes the open box look in `place`. Marks and number stay those of the document (QUICKFIND-030).
+    pub(crate) fn set_place(&mut self, place: BoxPlace, context: &mut Context<'_, Self>) {
+        if let Some(open) = self.open.as_mut().filter(|open| open.place != place) {
+            open.place = place;
+            open.is_nowhere = false;
+            context.notify();
+        }
+    }
+
+    /// Takes note that a command has found nothing in all of the place in which the open box looks.
+    pub(crate) fn note_found_nowhere(&mut self, context: &mut Context<'_, Self>) {
+        if let Some(open) = &mut self.open {
+            open.is_nowhere = true;
+            context.notify();
+        }
+    }
+
+    /// Returns where the focus is.
+    pub(crate) fn focus_place(&self, app: &App) -> FocusPlace {
+        match EditTarget::current(app) {
+            Some(EditTarget::Document(_)) | None => FocusPlace::Document,
+            Some(EditTarget::ToolWindow(_)) => FocusPlace::Elsewhere,
+            Some(EditTarget::TextField(field)) => self.open.as_ref().map_or(FocusPlace::Elsewhere, |open| open.view.read(app).focus_place(&field)),
+        }
+    }
+
+    /// Gives the focus to the part of the open box that is `place`, if it is one, with all the search text selected.
+    pub(crate) fn focus_box(&self, place: FocusPlace, context: &mut Context<'_, Self>) {
+        let Some(open) = self.open.as_ref().filter(|_| matches!(place, FocusPlace::SearchText | FocusPlace::NewText)) else { return };
+        open.view.update(context, |view, box_context| {
+            view.select_text(&open.query.text, box_context);
+            view.is_new_text_wanted = place == FocusPlace::NewText;
+        });
+        self.surface.focus(TextSurfaceFocus::CornerBox, context);
+    }
+
     /// Returns what the state calls the open list of the box, or `None` when none is open.
     pub(crate) fn open_list_name(&self, app: &App) -> Option<&'static str> {
         self.open.as_ref()?.view.read(app).open_list_name(app)
@@ -159,7 +212,17 @@ impl DocumentSearch {
             self.surface.set_corner_box(Some(corner_box), context);
             let nothing = TextQuery { text: String::new(), ..query };
             let pattern = TextPattern::new(&nothing);
-            self.open = Some(OpenBox { pattern, query: nothing, new_text, is_replace_shown: false, start: begin, found: None, view });
+            self.open = Some(OpenBox {
+                pattern,
+                query: nothing,
+                new_text,
+                is_replace_shown: false,
+                place: BoxPlace::CurrentDocument,
+                is_nowhere: false,
+                start: begin,
+                found: None,
+                view,
+            });
         }
         if let Some(open) = &mut self.open {
             open.start = begin;
@@ -177,6 +240,7 @@ impl DocumentSearch {
         let pattern = TextPattern::new(&query);
         open.pattern.clone_from(&pattern);
         open.query.clone_from(&query);
+        open.is_nowhere = false;
         self.end_steps_of_the_user();
         self.collecting_edits = None;
         match pattern {
@@ -232,13 +296,18 @@ impl DocumentSearch {
                 is_complete: matches.rest().is_none(),
             })
         };
-        Some(BoxLook { query: open.query.clone(), error, number, has_lines_selected: self.has_lines_selected(app) })
+        let (query, place, is_nowhere) = (open.query.clone(), open.place, open.is_nowhere);
+        Some(BoxLook { query, error, number, has_selection: self.has_selection(app), place, is_nowhere })
     }
 
-    /// Returns whether several lines are selected.
-    pub(crate) fn has_lines_selected(&self, app: &App) -> bool {
-        let Some((text, selected)) = self.surface.text_snapshot(app).zip(self.surface.selected_range(app)) else { return false };
-        text.line_of(selected.start) != text.line_of(selected.end)
+    /// Returns whether something is selected.
+    pub(crate) fn has_selection(&self, app: &App) -> bool {
+        self.surface.selected_range(app).is_some_and(|selected| !selected.is_empty())
+    }
+
+    /// Returns the places that are offered now.
+    pub(crate) fn offered_places(&self, app: &App) -> Vec<BoxPlace> {
+        BoxPlace::offered(&self.path, self.has_selection(app), app)
     }
 
     /// Takes note of what changed in the text: edits, after which it is searched again in a moment, and movements of the caret, which is then where the search

@@ -14,8 +14,12 @@ pub(crate) struct BoxLook {
     pub(crate) error: Option<String>,
     /// How many matches there are, or `None` while they are counted or there is nothing to look for.
     pub(crate) number: Option<MatchNumber>,
-    /// Whether several lines are selected, so that the selection is offered as a place.
-    pub(crate) has_lines_selected: bool,
+    /// Whether something is selected, so that the selection is offered as a place.
+    pub(crate) has_selection: bool,
+    /// Where it is looked for.
+    pub(crate) place: BoxPlace,
+    /// Whether a command has found nothing in all of that place, which can be wider than the document.
+    pub(crate) is_nowhere: bool,
 }
 
 /// Which match is selected and how many there are (QUICKFIND-013).
@@ -39,12 +43,8 @@ pub(crate) struct ReplaceLook {
 }
 
 impl BoxLook {
-    /// Returns where the box searches. There is no choice yet.
-    pub(crate) const fn place() -> BoxPlace {
-        BoxPlace::CurrentDocument
-    }
-
-    /// Returns what the box says about the number of matches, which is nothing without a text that can be looked for.
+    /// Returns what the box says about the number of matches in the document, which is nothing without a text that can be looked for. Where a wider place is
+    /// searched, others can have some, so it says that there are none at all only when that is known (QUICKFIND-035).
     pub(crate) fn number_text(&self) -> String {
         if self.query.text.is_empty() || self.error.is_some() {
             return String::new();
@@ -53,6 +53,7 @@ impl BoxLook {
         let total = format!("{}{}", with_commas(count), if is_complete { "" } else { "+" });
         match (selected, count) {
             (Some(index), _) => format!("{} of {total}", with_commas(index)),
+            (None, 0) if self.place.is_wider() && !self.is_nowhere => "No matches in this document".to_owned(),
             (None, 0) => "No matches".to_owned(),
             (None, 1) => "1 match".to_owned(),
             (None, _) => format!("{total} matches"),

@@ -4,11 +4,16 @@ use std::time::Duration;
 
 use gpui::{AppContext as _, Entity, TestAppContext};
 use rustide_text_search::{TextPattern, TextQuery};
-use rustide_user_interface::{DocumentWell, SolutionService, StatePart, StatusMessage};
+use rustide_user_interface::{DocumentFocus, DocumentWell, SolutionService, StatePart, StatusMessage};
 use rustide_workspace::HostLaunchOptions;
 
 use crate::{
-    file_types::FileTypes, find_in_files::FindInFiles, find_step::StepDirection, look_in::LookIn, result_set::PlannedSearch, search_choices::SearchChoices,
+    file_types::FileTypes,
+    find_in_files::FindInFiles,
+    find_step::{StepCourse, StepDirection},
+    look_in::LookIn,
+    result_set::PlannedSearch,
+    search_choices::SearchChoices,
     search_place::SearchPlace,
 };
 
@@ -57,14 +62,15 @@ fn start_search_when_the_pattern_cannot_be_used_should_stop_and_say_why() {
 
 /// Covers FINDFILES-017 and FINDFILES-023, the same for a find step.
 #[test]
-fn start_step_when_the_pattern_cannot_be_used_should_end_and_say_why() {
+fn begin_step_when_the_pattern_cannot_be_used_should_end_and_say_why() {
     // Arrange
     let context = TestAppContext::single();
     let (find, choices, pattern) = find_with_a_pattern_that_is_too_large(&context);
 
     // Act
     let started = context.update(|app| {
-        find.update(app, |this, find_context| this.start_step(choices, pattern, (&SearchPlace::OpenDocuments, StepDirection::Next), find_context))
+        let course = StepCourse { direction: StepDirection::Next, start: None, other_start: None };
+        find.update(app, |this, find_context| this.begin_step(1, (choices, pattern), &SearchPlace::OpenDocuments, (course, DocumentFocus::Moves), find_context))
     });
     settle(&context);
 

@@ -72,9 +72,9 @@ pub(crate) const BOTTOM_BAR: &str = "editor-bottom-bar";
 /// How far apart two edges may be that count as one: borders and rounding.
 const TOLERANCE: f32 = 2.5;
 
-/// What the search of Find in Files takes.
+/// What the search of Find in Files takes. With `isApart` it leaves the window "Find and Replace" and its results to be added to alone (QUICKFIND-035).
 const SEARCH_PARAMETERS: &[CommandParameter] =
-    &[parameter("text"), parameter("matchCase"), parameter("matchWholeWord"), parameter("useRegularExpressions"), parameter("lookIn")];
+    &[parameter("text"), parameter("matchCase"), parameter("matchWholeWord"), parameter("useRegularExpressions"), parameter("lookIn"), parameter("isApart")];
 
 /// What the command takes that changes a choice of Find in Files.
 const CHOICE_PARAMETERS: &[CommandParameter] = &[parameter("choice"), parameter("value")];

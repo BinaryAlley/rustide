@@ -3,6 +3,7 @@
 use rustide_text_search::TextQuery;
 
 use super::{BoxLook, MatchNumber};
+use crate::box_place::BoxPlace;
 
 /// Returns the query for `text` without options.
 fn query_for(text: &str) -> TextQuery {
@@ -11,7 +12,7 @@ fn query_for(text: &str) -> TextQuery {
 
 /// Returns the look of a box with a text and the number `number`.
 fn look_with(number: Option<MatchNumber>) -> BoxLook {
-    BoxLook { query: query_for("cart"), error: None, number, has_lines_selected: false }
+    BoxLook { query: query_for("cart"), error: None, number, has_selection: false, place: BoxPlace::CurrentDocument, is_nowhere: false }
 }
 
 #[test]
@@ -36,6 +37,26 @@ fn number_text_when_the_matches_are_counted_should_say_how_many_and_which() {
 
         // Assert
         assert_eq!(text, expected);
+    }
+}
+
+/// Covers QUICKFIND-035: where a wider place is searched, no match here says nothing about the others until a command found none anywhere.
+#[test]
+fn number_text_when_the_document_has_no_match_should_say_where_there_are_none() {
+    for (place, is_nowhere, count, expected) in [
+        (BoxPlace::EntireSolution, false, 0, "No matches in this document"),
+        (BoxPlace::EntireSolution, true, 0, "No matches"),
+        (BoxPlace::EntireSolution, false, 2, "2 matches"),
+        (BoxPlace::CurrentDocument, false, 0, "No matches"),
+    ] {
+        // Arrange
+        let look = BoxLook { place, is_nowhere, ..look_with(Some(MatchNumber { selected: None, count, is_complete: true })) };
+
+        // Act
+        let text = look.number_text();
+
+        // Assert
+        assert_eq!(text, expected, "{look:?}");
     }
 }
 

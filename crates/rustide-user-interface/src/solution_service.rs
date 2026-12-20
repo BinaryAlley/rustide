@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{AppContext as _, AsyncApp, Context, SharedString, Task, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, SharedString, Task, WeakEntity};
 use rustide_host_protocol::ProjectEvaluationOutcome;
 use rustide_platform::PathSet;
 use rustide_workspace::{
@@ -21,6 +21,11 @@ const EVENTS_PER_TURN: usize = 64;
 
 /// The type of the items that the language services compile.
 const COMPILED_ITEM: &str = "Compile";
+
+/// The application's solution service.
+struct MainSolution(Entity<SolutionService>);
+
+impl Global for MainSolution {}
 
 /// The open solution, its latest tree snapshot and its load. Features observe it.
 ///
@@ -69,6 +74,16 @@ impl SolutionService {
             workspace_task: None,
             readings: HashMap::new(),
         }
+    }
+
+    /// Makes `solution` the service that [`Self::main`] returns.
+    pub(crate) fn set_main(app: &mut App, solution: &Entity<Self>) {
+        app.set_global(MainSolution(solution.clone()));
+    }
+
+    /// Returns the service of `app`, or `None` when no shell has been set up.
+    pub fn main(app: &App) -> Option<Entity<Self>> {
+        app.try_global::<MainSolution>().map(|main| main.0.clone())
     }
 
     /// Returns the open solution, if any.

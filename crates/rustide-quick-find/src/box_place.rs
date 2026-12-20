@@ -1,8 +1,10 @@
 //! The [`BoxPlace`] type.
 
+use std::path::Path;
+
 use gpui::App;
 use rustide_commands::CommandId;
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{CommandDispatcher, SolutionService};
 use serde_json::{Value, json};
 
 /// The command of Find in Files that searches many files, without which only the document can be searched (QUICKFIND-030).
@@ -27,14 +29,30 @@ impl BoxPlace {
     /// Every place, in the order of the list.
     const ALL: [Self; 5] = [Self::Selection, Self::CurrentDocument, Self::AllOpenDocuments, Self::CurrentProject, Self::EntireSolution];
 
-    /// Returns the places that there are now. `has_lines_selected` says whether several lines are selected.
-    pub(crate) fn available(has_lines_selected: bool, app: &App) -> impl Iterator<Item = Self> + use<> {
-        let has_files = CommandDispatcher::is_implemented(app, FIND_ALL_IN_FILES);
-        Self::ALL.into_iter().filter(move |place| match place {
-            Self::Selection => has_lines_selected,
+    /// Returns the places that are offered now for the document at `path`. `has_selection` says whether something is selected in it.
+    pub(crate) fn offered(path: &Path, has_selection: bool, app: &App) -> Vec<Self> {
+        Self::ALL.into_iter().filter(|place| place.is_offered(path, has_selection, app)).collect()
+    }
+
+    /// Returns whether the place is offered now for the document at `path`: the project and the solution only while there is one (QUICKFIND-035).
+    pub(crate) fn is_offered(self, path: &Path, has_selection: bool, app: &App) -> bool {
+        let has_files = || CommandDispatcher::is_implemented(app, FIND_ALL_IN_FILES);
+        let tree = || SolutionService::main(app)?.read(app).tree();
+        match self {
+            Self::Selection => has_selection,
             Self::CurrentDocument => true,
-            Self::AllOpenDocuments | Self::CurrentProject | Self::EntireSolution => has_files,
-        })
+            Self::AllOpenDocuments => has_files(),
+            Self::CurrentProject => has_files() && tree().is_some_and(|known| known.project_of(path).is_some()),
+            Self::EntireSolution => has_files() && tree().is_some(),
+        }
+    }
+
+    /// Returns whether the place has other files than the document, so that Find in Files searches it.
+    pub(crate) const fn is_wider(self) -> bool {
+        match self {
+            Self::Selection | Self::CurrentDocument => false,
+            Self::AllOpenDocuments | Self::CurrentProject | Self::EntireSolution => true,
+        }
     }
 
     /// Returns the place that commands call `name`.
@@ -67,8 +85,8 @@ impl BoxPlace {
     /// Returns whether the place can be searched yet (AGENTS.md rule 30).
     pub(crate) const fn is_implemented(self) -> bool {
         match self {
-            Self::CurrentDocument => true,
-            Self::Selection | Self::AllOpenDocuments | Self::CurrentProject | Self::EntireSolution => false,
+            Self::CurrentDocument | Self::AllOpenDocuments | Self::CurrentProject | Self::EntireSolution => true,
+            Self::Selection => false,
         }
     }
 

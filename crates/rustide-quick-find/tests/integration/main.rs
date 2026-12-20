@@ -19,6 +19,7 @@ mod lists;
 mod lists_with_the_keyboard;
 mod marks;
 mod new_text;
+mod number_text;
 mod opening;
 mod options_page;
 mod places;

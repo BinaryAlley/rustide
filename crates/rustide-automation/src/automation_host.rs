@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use gpui::App;
 use rustide_commands::{
-    AgentAccess, AgentConnectionId, Command, CommandArguments, CommandAvailability, CommandOrigin, CommandOutcome, ParameterKind, PermissionNeed,
+    AgentAccess, AgentConnectionId, Command, CommandArguments, CommandAvailability, CommandError, CommandOrigin, CommandOutcome, ParameterKind, PermissionNeed,
 };
 use rustide_user_interface::{ANSWER_QUESTION, AgentPermissions, CommandDispatcher, StatePart, StateRegistry, StatusMessage};
 
@@ -39,6 +39,10 @@ fn answer(agent: CommandOrigin, request: AutomationRequest, app: &mut App) -> Au
             let Some(registered) = CommandDispatcher::commands(app).into_iter().find(|registered| registered.id.as_str() == command) else {
                 return AutomationResponse::CommandRun { outcome: RunOutcome::UnknownCommand };
             };
+            if let Some(name) = arguments.keys().find(|name| registered.feature_parameters.iter().any(|parameter| parameter.name == name.as_str())) {
+                let message = CommandError::UnknownArgument { id: registered.id, name: name.clone() }.to_string();
+                return AutomationResponse::CommandRun { outcome: RunOutcome::Failed { message } };
+            }
             let arguments: CommandArguments = arguments.into_iter().collect();
             let outcome = CommandDispatcher::run_for(app, agent, |agent_app| CommandDispatcher::run(registered.id, &arguments, agent_app));
             AutomationResponse::CommandRun { outcome: run_outcome(outcome, app) }

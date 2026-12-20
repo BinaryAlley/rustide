@@ -3,6 +3,7 @@
 
 use std::fs;
 
+use rustide_commands::CommandOutcome;
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
@@ -109,4 +110,44 @@ fn serve_mcp_when_an_agent_replaces_in_the_document_should_replace_and_take_it_b
     let (undone, undo_failed) = shared.agent_call("command_edit_undo", json!({}));
     assert!(!undo_failed, "{undone}");
     assert_eq!(text(), Some(Value::from(SHOP)));
+}
+
+/// Covers QUICKFIND-035, QUICKFIND-042 and AGENTS.md rule 63: agents use Find in Files for more than the document. Whatever place the box of the user has, the
+/// commands of Quick Find act on the document alone when an agent runs them, so they open, list and write no other file.
+#[test]
+fn serve_mcp_when_the_user_chose_a_wider_place_should_keep_an_agent_in_the_document() {
+    // Arrange
+    let mut files = SolutionOnDisk::new();
+    let path = files.write("Shop/App/Cart.cs", SHOP).to_string_lossy().into_owned();
+    let other = files.write("Shop/App/Price.cs", "rare total\n");
+    files.add_project("App", &["Shop/App/Cart.cs", "Shop/App/Price.cs"]);
+    let shared = SharedWorkbench::new(&files, Vec::new()).expect("the workbench can be made");
+    shared.person_runs("file.open-file", &[("path", &path)]);
+    shared.person_runs("edit.quick-replace", &[]);
+    for (choice, value) in [("text", "total"), ("place", "entire-solution")] {
+        let chosen = shared.person_runs("quick-find.set-choice", &[("choice", choice), ("value", value)]);
+        assert_eq!(chosen, CommandOutcome::Completed, "{choice} does not become {value}");
+    }
+    let of_the_user = || {
+        let (boxes, _) = shared.agent_call(BOXES, json!({}));
+        ["isOpen", "text", "newText", "place"].map(|field| boxes[0][field].clone())
+    };
+    let before = of_the_user();
+
+    // Act
+    let (found, could_not_find) = shared.agent_call(FIND_NEXT, json!({ "text": "rare" }));
+    let (listed, could_not_list) = shared.agent_call("command_quick-find_find-all", json!({}));
+    let found_files = shared.found_files();
+    let (replaced, could_not_replace) = shared.agent_call("command_quick-find_replace-all", json!({ "text": "total", "newText": "sum" }));
+
+    // Assert
+    let (boxes, _) = shared.agent_call(BOXES, json!({}));
+    let (documents, _) = shared.agent_call("state_shell_documents", json!({}));
+    assert!(could_not_find || found.to_string().contains("started"), "{found}");
+    assert!(!could_not_list && !could_not_replace, "{listed}, {replaced}");
+    assert_eq!(found_files, ["Cart.cs", "Cart.cs"]);
+    assert_eq!(shared.open_documents(), [path], "another file was opened");
+    assert_eq!(documents["documents"][0]["state"]["text"], "cart sum\ncart sum\n");
+    assert_eq!(fs::read_to_string(&other).ok().as_deref(), Some("rare total\n"), "another file was written");
+    assert_eq!((boxes.as_array().map(Vec::len), of_the_user()), (Some(1), before), "{boxes}");
 }

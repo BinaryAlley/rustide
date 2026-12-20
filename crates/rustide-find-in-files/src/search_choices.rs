@@ -58,6 +58,11 @@ impl SearchChoices {
         }
     }
 
+    /// Returns the choices with the files of a place that are searched until the user chooses others: the default file types, and open documents of no project.
+    pub(crate) fn with_first_files(self) -> Self {
+        Self { file_types: FileTypes::DEFAULT, should_include_miscellaneous_files: INCLUDE_MISCELLANEOUS_FILES.default, ..self }
+    }
+
     /// Keeps `look_in` as the user's last choice.
     pub(crate) fn keep_look_in(app: &mut App, look_in: LookIn) {
         SettingsRegistry::set(app, &LOOK_IN, look_in);

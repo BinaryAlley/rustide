@@ -13,9 +13,10 @@ use rustide_user_interface::{
 
 use crate::{
     box_choice::BoxChoice,
-    box_look::{BoxLook, ReplaceLook},
+    box_look::ReplaceLook,
     box_place::BoxPlace,
     document_search::DocumentSearch,
+    file_operation::FocusPlace,
     find_commands::{
         CLOSE, FIND_ALL, FIND_IN_FILES, FIND_NEXT, FIND_PREVIOUS, REPLACE_ALL, REPLACE_IN_FILES, REPLACE_NEXT, SET_CHOICE, has_find_in_files,
         has_replace_in_files,
@@ -45,6 +46,8 @@ pub(crate) struct FindBox {
     pub(crate) expressions: Option<(Entity<ExpressionList>, Subscription)>,
     /// The drag of the grip that is under way.
     pub(crate) drag: Option<GripDrag>,
+    /// Whether the focus that comes to the box next is for the new text.
+    pub(crate) is_new_text_wanted: bool,
     /// Where the box was drawn last.
     pub(crate) bounds: ToolbarButtonBounds,
     /// Where the arrow of the menu of Find Next was drawn last.
@@ -161,6 +164,7 @@ impl FindBox {
             highlight: RowHighlight::default(),
             menu: None,
             expressions: None,
+            is_new_text_wanted: false,
             drag: None,
             bounds: ToolbarButtonBounds::default(),
             menu_button_bounds: ToolbarButtonBounds::default(),
@@ -200,7 +204,10 @@ impl FindBox {
         self.open_list = if self.open_list == Some(list) { None } else { Some(list) };
         self.highlight = match list {
             BoxList::EarlierTexts | BoxList::EarlierNewTexts => RowHighlight::default(),
-            BoxList::Places => RowHighlight::starting_at(self.rows_of(list, context).iter().position(|row| *row == ListRow::Place(BoxLook::place()))),
+            BoxList::Places => {
+                let present = ListRow::Place(self.place(context));
+                RowHighlight::starting_at(self.rows_of(list, context).iter().position(|row| *row == present))
+            }
         };
         context.notify();
     }
@@ -217,8 +224,8 @@ impl FindBox {
                 earlier.texts().iter().cloned().map(ListRow::NewText).chain(has_replace_in_files(app).then_some(ListRow::ReplaceInFiles)).collect()
             }
             BoxList::Places => {
-                let has_lines_selected = self.search.upgrade().is_some_and(|search| search.read(app).has_lines_selected(app));
-                BoxPlace::available(has_lines_selected, app).map(ListRow::Place).collect()
+                let places = self.search.upgrade().map_or_default(|search| search.read(app).offered_places(app));
+                places.into_iter().map(ListRow::Place).collect()
             }
         }
     }
@@ -340,6 +347,30 @@ impl FindBox {
             window.prevent_default();
         }
         context.stop_propagation();
+    }
+
+    /// Returns which place `field` is, which has the focus.
+    pub(crate) fn focus_place(&self, field: &Entity<TextField>) -> FocusPlace {
+        if *field == self.text.field {
+            FocusPlace::SearchText
+        } else if *field == self.new_text.field {
+            FocusPlace::NewText
+        } else {
+            FocusPlace::Elsewhere
+        }
+    }
+
+    /// Gives the focus on to the new text when it has come to the box for that (QUICKFIND-035). The text below can only give it to the search text.
+    pub(crate) fn pass_focus_on(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        if self.is_new_text_wanted && self.text.is_focused(window, context) {
+            self.is_new_text_wanted = false;
+            window.focus(&self.new_text.field.focus_handle(context), context);
+        }
+    }
+
+    /// Returns where the box looks.
+    pub(crate) fn place(&self, app: &App) -> BoxPlace {
+        self.search.upgrade().and_then(|search| search.read(app).place()).unwrap_or(BoxPlace::CurrentDocument)
     }
 
     /// Returns whether the box has the row for the new text.

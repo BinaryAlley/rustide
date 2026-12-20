@@ -17,6 +17,8 @@ use rustide_workspace::{
     fixtures::{FakeLanguageHost, FakeSolutionLoad},
 };
 
+use crate::document_well::shell;
+
 /// Returns a service whose language host cannot start.
 fn service(context: &TestAppContext) -> Entity<SolutionService> {
     let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
@@ -39,6 +41,21 @@ fn open_and_wait(context: &mut TestAppContext, service: &Entity<SolutionService>
     let outcome = context.foreground_executor().block_test(done.recv());
     assert!(matches!(outcome, Err(async_channel::RecvError)), "the signal is only ever closed");
     drop(subscription);
+}
+
+/// Features that belong to no tool window, such as Quick Find, ask the application for its solution.
+#[test]
+fn main_when_the_shell_is_set_up_should_return_its_service() {
+    // Arrange
+    let context = TestAppContext::single();
+    let before = context.read(SolutionService::main);
+    let (solution, _documents, _created) = shell(&context, |_| false).expect("the shell can be set up");
+
+    // Act
+    let main = context.read(SolutionService::main);
+
+    // Assert
+    assert_eq!((before, main), (None, Some(solution)));
 }
 
 #[test]

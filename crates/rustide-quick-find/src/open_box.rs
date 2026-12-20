@@ -5,6 +5,7 @@ use rustide_text::{ByteOffset, TextVersion};
 use rustide_text_search::{TextPattern, TextQuery};
 
 use crate::{
+    box_place::BoxPlace,
     find_box::FindBox,
     found::{Found, Matches},
 };
@@ -20,6 +21,10 @@ pub(crate) struct OpenBox {
     pub(crate) new_text: String,
     /// Whether it has the row for that (QUICKFIND-023).
     pub(crate) is_replace_shown: bool,
+    /// Where it looks (QUICKFIND-030).
+    pub(crate) place: BoxPlace,
+    /// Whether a command has found nothing in all of that place, since what the box looks for changed last (QUICKFIND-035).
+    pub(crate) is_nowhere: bool,
     /// Where the search begins (QUICKFIND-010, QUICKFIND-018), in the text as the search saw it last.
     pub(crate) start: ByteOffset,
     /// What was found last, which can be for another query or an older text.

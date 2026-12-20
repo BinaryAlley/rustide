@@ -4,6 +4,7 @@ use std::{
     error::Error,
     fs,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use gpui::{ClipboardItem, Modifiers, TestAppContext, VisualTestContext, Window};
@@ -116,6 +117,13 @@ impl EditShell {
         let outcome = self.context.update(|app| CommandDispatcher::run(CommandId::new(id), &arguments, app));
         self.context.run_until_parked();
         outcome
+    }
+
+    /// Lets everything that waits happen, also what waits for a moment, such as searching again after an edit.
+    pub(crate) fn settle(&self) {
+        self.context.run_until_parked();
+        self.context.executor().advance_clock(Duration::from_secs(2));
+        self.context.run_until_parked();
     }
 
     /// Moves the keyboard focus to `place`.

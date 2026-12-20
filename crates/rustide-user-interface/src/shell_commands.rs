@@ -100,6 +100,7 @@ const VIEW_SOLUTION_EXPLORER: CommandId = CommandId::new("view.solution-explorer
 /// Returns [`CommandError::DuplicateId`] when one of the commands or settings is already registered, and [`CommandError::DuplicatePermission`] when one of the
 /// permissions is.
 pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
+    SolutionService::set_main(app, solution);
     register_question_commands(app)?;
     register_new_project_commands(app)?;
     register_document_commands(app, documents, solution)?;

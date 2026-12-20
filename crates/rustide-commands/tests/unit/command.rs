@@ -78,6 +78,23 @@ fn check_arguments_when_arguments_do_not_fit_should_name_the_problem() {
     assert!(missing.is_err_and(|error| error.to_string().contains("path")));
 }
 
+/// Covers AGENTS.md rule 63: what only features give is checked like everything else.
+#[test]
+fn with_feature_parameters_when_called_should_let_the_command_take_them() {
+    // Arrange
+    const FROM_FEATURES: &[CommandParameter] = &[CommandParameter { name: "isApart", description: "Whether.", kind: ParameterKind::Text, is_required: false }];
+    let command = Command::new(CommandId::new("test.open"), "Open").with_parameters(PARAMETERS);
+    let arguments = CommandArguments::default().with("path", "/a.sln").with("isApart", "true");
+
+    // Act
+    let without = command.check_arguments(&arguments);
+    let with = command.with_feature_parameters(FROM_FEATURES).check_arguments(&arguments);
+
+    // Assert
+    assert_eq!(without, Err(CommandError::UnknownArgument { id: CommandId::new("test.open"), name: "isApart".to_owned() }));
+    assert_eq!(with, Ok(()));
+}
+
 /// Covers ADR 0006, points 2 and 7: a command is harmless unless it says otherwise.
 #[test]
 fn new_when_called_should_create_a_command_agents_may_run() {

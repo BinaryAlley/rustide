@@ -50,6 +50,7 @@ mod search_access;
 mod search_choices;
 mod search_place;
 mod search_progress;
+mod search_request;
 mod search_result;
 mod search_run;
 mod searched_file;

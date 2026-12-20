@@ -41,6 +41,7 @@ mod selected_rows;
 mod set_choice;
 mod stand_ins;
 mod text_pattern;
+mod told_ends;
 mod undo_question;
 mod undo_replacement;
 mod window_keys;

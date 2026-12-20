@@ -5,6 +5,7 @@ mod box_look;
 mod box_place;
 mod document_replacement;
 mod document_search;
+mod file_operation;
 mod find_box;
 mod find_box_expressions;
 mod find_box_lists;
@@ -18,5 +19,6 @@ mod quick_find;
 mod quick_find_settings;
 mod running_search;
 mod search_step;
+mod wider_search;
 
 pub use quick_find::{register_quick_find, register_quick_find_options};

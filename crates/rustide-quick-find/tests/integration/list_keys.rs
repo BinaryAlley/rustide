@@ -120,13 +120,22 @@ fn arrow_keys_when_the_menu_of_find_next_is_open_should_choose_its_rows() {
     }
 }
 
-/// Covers QUICKFIND-030 and QUICKFIND-056: the list of places begins at the present choice. A place that does nothing yet can be reached, and says so.
+/// Covers QUICKFIND-030 and QUICKFIND-056: the list of places begins at the present choice, and Enter takes the row that the arrow keys went to. A place that
+/// does nothing yet can be reached, and says so.
 #[test]
 fn arrow_keys_when_the_list_of_places_is_open_should_begin_at_the_present_choice() {
-    for (keys, is_told) in [("", false), ("down", true), ("down up", false), ("up", false)] {
+    for keys in ["", "down", "down up", "up"] {
         // Arrange
         let mut shell = opened_after_searches().expect("the box opens");
         register_find_in_files(&shell).expect("the commands are free");
+        let offered = shell.active_box()["places"].as_array().cloned().unwrap_or_default();
+        let present = offered.iter().position(|place| place["name"] == "current-document").expect("the document is offered");
+        let row = match keys {
+            "down" => present + 1,
+            "up" => present.saturating_sub(1),
+            _ => present,
+        };
+        let is_working = offered[row]["isImplemented"] == true;
         click(&mut shell, PLACE);
 
         // Act
@@ -135,8 +144,9 @@ fn arrow_keys_when_the_list_of_places_is_open_should_begin_at_the_present_choice
 
         // Assert
         let shown = shell.active_box();
-        assert_eq!((&shown["place"], &shown["openList"]), (&json!("current-document"), &Value::Null), "{keys}");
-        assert_eq!(shell.status().contains("not implemented"), is_told, "{keys}: {}", shell.status());
+        let expected = if is_working { &offered[row]["name"] } else { &offered[present]["name"] };
+        assert_eq!((&shown["place"], &shown["openList"]), (expected, &Value::Null), "{keys}");
+        assert_eq!(shell.status().contains("not implemented"), !is_working, "{keys}: {}", shell.status());
     }
 }
 

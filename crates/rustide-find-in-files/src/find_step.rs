@@ -13,6 +13,7 @@ use std::{
 use gpui::{BackgroundExecutor, Task};
 use parking_lot::Mutex;
 use regex::Regex;
+use rustide_text::TextSnapshot;
 use rustide_text_search::TextPattern;
 use rustide_workspace::SourcePosition;
 
@@ -46,6 +47,27 @@ pub(crate) struct StepStart {
     pub(crate) key: PathKey,
     /// What is selected at its caret, in bytes.
     pub(crate) selection: Range<usize>,
+}
+
+/// Which way a find step goes, and from where.
+#[derive(Debug, Clone)]
+pub(crate) struct StepCourse {
+    /// Which match it goes to.
+    pub(crate) direction: StepDirection,
+    /// Where it starts.
+    pub(crate) start: Option<StepStart>,
+    /// Where it starts instead, unless a match is selected.
+    pub(crate) other_start: Option<OtherStart>,
+}
+
+/// A place in the active document where a find step starts although the caret is elsewhere, as the box of Quick Find wants it (QUICKFIND-011): from there it
+/// shows the first match while the user types.
+#[derive(Debug, Clone)]
+pub(crate) struct OtherStart {
+    /// The text of the document.
+    pub(crate) text: TextSnapshot,
+    /// The place, in bytes.
+    pub(crate) offset: usize,
 }
 
 /// The match that a find step goes to.
@@ -115,12 +137,12 @@ enum WantedMatch {
 }
 
 impl FindStep {
-    /// Starts looking for `pattern` in `files`, as far as `access` allows, from `start` on as `direction` says. The task ends with the match, or `None` when
+    /// Starts looking for `pattern` in `files`, as far as `access` allows, on `course`. The task ends with the match, or `None` when
     /// there is none, or with why the search could not begin. A step that was dropped finds nothing.
     pub(crate) fn begin(
         pattern: TextPattern,
         files: FilesToSearch,
-        (direction, start): (StepDirection, Option<StepStart>),
+        course: StepCourse,
         access: Arc<SearchAccess>,
         executor: &BackgroundExecutor,
     ) -> (Self, Task<Result<Option<FoundMatch>, String>>) {
@@ -133,7 +155,8 @@ impl FindStep {
             access.prepare();
             files.check(&access)?;
             let ordered: Vec<FileToSearch> = files.into_ordered(&stopping).collect();
-            let looks = looks(&ordered, direction, start);
+            let direction = course.direction;
+            let looks = looks(&ordered, direction, course.start_of(&ready_pattern));
             let shared = Arc::new(SharedStep {
                 is_stopped: stopping,
                 files: ordered,
@@ -158,6 +181,23 @@ impl FindStep {
     /// Takes note of what the file with the key `key` is now, because it was edited.
     pub(crate) fn set_edited(&self, key: &PathKey, file: EditedFile) {
         self.edited_files.set(key, file);
+    }
+}
+
+impl StepCourse {
+    /// Returns where a step for `pattern` starts. It reads the text, so it runs off the user interface thread.
+    fn start_of(self, pattern: &Regex) -> Option<StepStart> {
+        let start = self.start?;
+        let Some(OtherStart { text, offset }) = self.other_start else { return Some(start) };
+        let searched = text.to_text();
+        let selection = &start.selection;
+        let first = searched.is_char_boundary(selection.start).then(|| pattern.find_at(&searched, selection.start)).flatten();
+        if !selection.is_empty() && first.is_some_and(|found| found.range() == *selection) {
+            return Some(start);
+        }
+        // The selection can begin before that place, and a match in it does not come before it.
+        let place = if self.direction == StepDirection::Previous { offset.min(selection.start) } else { offset };
+        Some(StepStart { selection: place..place, ..start })
     }
 }
 

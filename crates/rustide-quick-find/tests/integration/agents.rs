@@ -3,12 +3,21 @@
 
 use rustide_commands::{AgentAccess, CommandId, CommandOutcome};
 use rustide_user_interface::{ClosedFolder, ClosedFolders, CommandDispatcher, StateRegistry};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::quick_find_shell::{BOXES, FIND_ALL, FIND_NEXT, FIND_NEXT_SELECTED, FIND_PREVIOUS, FIND_PREVIOUS_SELECTED, QuickFindShell, SET_CHOICE, places_of};
 
 /// A text with a word that the user looks for and another one.
 const SHOP: &str = "cart total\ncart Total\ncart total\n";
+
+/// Returns the box of the user without the places that it offers, because Selection is one of them as soon as a step has selected something (QUICKFIND-030).
+fn choices_of_the_user(shell: &QuickFindShell) -> Value {
+    let mut shown = shell.box_of_the_user();
+    if let Some(fields) = shown.as_object_mut() {
+        fields.remove("places");
+    }
+    shown
+}
 
 /// Covers QUICKFIND-041 and QUICKFIND-042: the agent's own text and options move the selection and nothing of the user's.
 #[test]
@@ -18,7 +27,7 @@ fn find_next_when_an_agent_gives_a_text_should_select_it_and_leave_the_box_of_th
         let shell = QuickFindShell::new().expect("the shell can be set up");
         shell.open("Shop.txt", SHOP).expect("the file opens");
         shell.find("cart");
-        let (before, earlier_texts) = (shell.box_of_the_user(), shell.earlier_texts());
+        let (before, earlier_texts) = (choices_of_the_user(&shell), shell.earlier_texts());
 
         // Act
         let outcome = shell.run_as_an_agent(command, &[("text", "T.tal"), ("matchCase", "true"), ("useRegularExpressions", "true")]);
@@ -26,7 +35,7 @@ fn find_next_when_an_agent_gives_a_text_should_select_it_and_leave_the_box_of_th
         // Assert
         assert!(!matches!(outcome, CommandOutcome::Failed { .. } | CommandOutcome::Unknown), "{command}: {outcome:?}");
         assert_eq!(shell.selection(), places_of("Total", SHOP)[0], "{command}");
-        assert_eq!((shell.box_of_the_user(), shell.earlier_texts()), (before, earlier_texts), "{command}");
+        assert_eq!((choices_of_the_user(&shell), shell.earlier_texts()), (before, earlier_texts), "{command}");
     }
 }
 

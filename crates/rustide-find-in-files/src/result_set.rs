@@ -11,7 +11,10 @@ use gpui::{AppContext as _, Context, Subscription, Task};
 use rustide_commands::CommandOrigin;
 use rustide_text::TextSnapshot;
 use rustide_text_search::TextPattern;
-use rustide_user_interface::{CommandDispatcher, DocumentEditsEvent, ListSelection, NewText, SettingsRegistry, StatePart, StatusMessage, drop_in_background};
+use rustide_user_interface::{
+    CommandDispatcher, DocumentEditsEvent, FileSearchOutcome, FileSearches, ListSelection, NewText, SettingsRegistry, StatePart, StatusMessage,
+    drop_in_background,
+};
 use rustide_workspace::EditLog;
 use serde_json::Value;
 
@@ -341,9 +344,19 @@ impl ResultSet {
         {
             run.stop();
             drop(following);
+            let (operation, is_finished) = (search.operation, matches!(search.status, SearchStatus::Finished));
             // What the threads have not handed over yet can be much.
             drop_in_background(run, context);
+            let outcome = if is_finished { self.outcome() } else { FileSearchOutcome::Stopped };
+            FileSearches::report(context, operation, outcome);
         }
+    }
+
+    /// Returns what came of a search or a replacement that has gone through all files. Matches that could not be replaced are there all the same.
+    fn outcome(&self) -> FileSearchOutcome<'static> {
+        let listed = self.results.replaced().map_or_else(|| self.results.count(), |files| usize::try_from(files.replacement_count).unwrap_or(usize::MAX));
+        let has_unwritten = self.results.replaced().is_some_and(|files| files.unwritten_count > 0);
+        if listed == 0 && !has_unwritten { FileSearchOutcome::NotFound } else { FileSearchOutcome::Listed(listed) }
     }
 
     /// Ends the search, empties the results and forgets the filters.

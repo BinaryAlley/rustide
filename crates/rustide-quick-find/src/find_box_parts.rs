@@ -13,6 +13,7 @@ use rustide_user_interface::{ActiveTheme, ToolbarButton, ToolbarButtonBounds, To
 use crate::{
     box_choice::BoxChoice,
     box_look::BoxLook,
+    box_place::BoxPlace,
     find_box::{BoxList, FindBox, set_choice_later},
     find_box_lists::render_backdrop,
     find_commands::{CLOSE, FIND_NEXT, QUICK_REPLACE, REPLACE_ALL, REPLACE_NEXT},
@@ -164,11 +165,11 @@ impl FindBox {
             .pr(to_pixels(metrics.find_box_place_right))
             .when(!is_replace_shown, |row| row.gap(to_pixels(metrics.find_box_button_gap)))
             .child(options)
-            .child(self.render_place(theme, window, context))
+            .child(self.render_place(look.place, theme, window, context))
     }
 
-    /// Returns the control that says where to search, with its list while that is open.
-    fn render_place(&self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Stateful<Div> {
+    /// Returns the control that says that `place` is searched, with the list of the places while that is open.
+    fn render_place(&self, place: BoxPlace, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Stateful<Div> {
         let (colors, metrics) = (&theme.colors, &theme.metrics);
         let is_open = self.open_list == Some(BoxList::Places);
         let (fill, arrow_fill) =
@@ -184,7 +185,7 @@ impl FindBox {
             .pl(to_pixels(metrics.find_box_place_inset))
             .bg(to_color(fill))
             .text_color(to_color(colors.find_box_text))
-            .child(BoxLook::place().label());
+            .child(place.label());
         let arrow = centered("quick-find-place-arrow", metrics.find_box_arrow_width)
             .debug_selector(|| "quick-find-place-arrow".to_owned())
             .bg(to_color(arrow_fill))
@@ -224,6 +225,7 @@ impl FindBox {
 
 impl Render for FindBox {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        self.pass_focus_on(window, context);
         let factor = self.zoom(context).factor();
         let theme = ActiveTheme::of(context).over_text_at(factor);
         let (colors, metrics) = (&theme.colors, &theme.metrics);
