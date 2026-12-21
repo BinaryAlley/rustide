@@ -77,6 +77,41 @@ fn parse_refs_when_git_prints_local_and_remote_branches_should_read_their_fields
     assert_eq!((remote.follows.clone(), remote.outgoing, remote.incoming), (None, None, None));
 }
 
+/// Covers GITBRANCH-003, GITBRANCH-004 and GITBRANCH-071: a commit subject that holds the field separator 0x1f keeps its whole message, and the branches
+/// around it keep their upstream and stay in the list.
+#[test]
+fn parse_refs_when_a_subject_holds_the_field_separator_should_keep_the_message_and_follows() {
+    // Arrange
+    let text = [
+        ref_line(&[
+            "refs/heads/main",
+            "aaaa",
+            "Ada",
+            "ada@example.invalid",
+            "2026-12-18T09:00:00+00:00",
+            "first\u{1f}second",
+            "refs/remotes/origin/main",
+            "[ahead 1]",
+            "",
+        ]),
+        ref_line(&["refs/heads/topic", "bbbb", "Ada", "ada@example.invalid", "2026-12-18T09:00:00+00:00", "left\u{1f}right", "", "", ""]),
+    ]
+    .join("\0\n");
+
+    // Act
+    let branches = parse_refs(&text);
+    let main = branches.iter().find(|branch| branch.name == "main");
+    let topic = branches.iter().find(|branch| branch.name == "topic");
+
+    // Assert
+    let main = main.expect("the branch with an upstream stays in the list");
+    assert!(main.message.contains("first") && main.message.contains("second"), "the first part and the second are kept: {:?}", main.message);
+    assert_eq!(main.follows.as_deref(), Some("origin/main"));
+    let topic = topic.expect("the other branch stays in the list");
+    assert!(topic.message.contains("left") && topic.message.contains("right"), "the whole message is kept: {:?}", topic.message);
+    assert_eq!(topic.follows, None);
+}
+
 #[test]
 fn parse_refs_when_a_branch_follows_its_upstream_exactly_should_have_zero_counts() {
     // Arrange

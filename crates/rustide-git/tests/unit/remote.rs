@@ -78,6 +78,29 @@ fn redact_address_when_the_address_holds_secrets_should_remove_them() {
     }
 }
 
+/// Covers GITREMOTE-021 and GITBASE-091: a remote whose fetching address has a query or a fragment still opens its page, and both addresses stay redacted.
+#[test]
+fn web_page_url_when_the_fetching_address_has_a_query_or_fragment_should_drop_it() {
+    // Arrange
+    let cases = [
+        ("https://example.invalid/shop.git?token=abc", "https://example.invalid/shop.git"),
+        ("https://example.invalid/shop.git#top", "https://example.invalid/shop.git"),
+        ("ssh://git@example.invalid/owner/shop.git?token=abc", "https://example.invalid/owner/shop.git"),
+    ];
+
+    for (address, expected) in cases {
+        // Act
+        let remote = Remote::new("origin", address, None);
+        let url = remote.web_page_url();
+        let addresses = (remote.fetch_address, remote.push_address);
+
+        // Assert
+        assert_eq!(url.as_deref(), Some(expected), "case: {address}");
+        assert!(!addresses.0.contains("token") && !addresses.1.contains("token"), "case: {address}: {addresses:?}");
+        assert_eq!(addresses.0, addresses.1, "case: {address}");
+    }
+}
+
 /// Covers GITREMOTE-021 and GITREMOTE-060: a remote's page comes from its fetching address, and secrets are gone from its addresses.
 #[test]
 fn web_page_url_when_the_remote_was_made_with_credentials_should_use_the_fetching_address_without_the_user() {

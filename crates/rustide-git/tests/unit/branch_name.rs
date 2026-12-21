@@ -1,5 +1,7 @@
 //! Unit tests for the rules of branch names.
 
+use rustide_platform::ignores_letter_case;
+
 use crate::branch_name::{branch_name_problem, name_rules_problem, typed_name};
 
 #[test]
@@ -60,6 +62,34 @@ fn name_rules_problem_when_the_name_breaks_git_rules_should_say_what_is_wrong() 
             assert!(problem.is_some_and(|problem| problem.contains(expected)), "case: {name:?}: {problem:?}");
         }
     }
+}
+
+/// Covers GITBRANCH-041: Git does not accept HEAD as a branch name, so the dialog says what is wrong instead of letting Create fail in Git.
+#[test]
+fn name_rules_problem_when_the_name_is_head_should_say_what_is_wrong() {
+    // Arrange
+    let name = "HEAD";
+
+    // Act
+    let problem = name_rules_problem(name);
+
+    // Assert
+    assert!(problem.is_some(), "Git rejects HEAD as a branch name");
+}
+
+/// Covers GITBRANCH-041: where the file system ignores letter case, an existing branch whose name differs from another part's prefix only in case stands in
+/// the way, as Git refuses to create the ref.
+#[test]
+fn branch_name_problem_when_another_branch_stands_in_the_way_only_in_case_should_say_so() {
+    // Arrange
+    let existing = ["Feature/x"];
+    let expected = ignores_letter_case().then(|| "Another branch's name stands in the way of this one.".to_owned());
+
+    // Act
+    let problem = branch_name_problem("feature", &existing, None);
+
+    // Assert
+    assert_eq!(problem, expected, "letter case counts only where the file system ignores it");
 }
 
 #[test]
