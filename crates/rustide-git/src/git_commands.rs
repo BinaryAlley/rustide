@@ -27,6 +27,18 @@ pub(crate) const SHOW_BRANCH_PICKER: CommandId = CommandId::new("git.show-branch
 /// Opens the list of the repositories that Rustide knows above the status bar (GITBAR-013).
 pub(crate) const SHOW_REPOSITORY_PICKER: CommandId = CommandId::new("git.show-repository-picker");
 
+/// Closes the repository picker (GITBAR-013).
+pub(crate) const CLOSE_REPOSITORY_PICKER: CommandId = CommandId::new("git.close-repository-picker");
+
+/// Switches the Git parts to one of the repositories that Rustide knows (GITBAR-013).
+pub(crate) const SWITCH_REPOSITORY: CommandId = CommandId::new("git.switch-repository");
+
+/// The command of Git > Local Repositories... (GITMENU-005).
+pub(crate) const SHOW_LOCAL_REPOSITORIES: CommandId = CommandId::new("git.show-local-repositories");
+
+/// The label of Git > Local Repositories... and of its command (GITMENU-001).
+pub(crate) const LOCAL_REPOSITORIES_LABEL: &str = "Local Repositories...";
+
 /// Making, changing and removing commits (ADR 0006, MCPOPTIONS-022).
 pub const COMMIT: AgentPermission = AgentPermission {
     name: "Commit",

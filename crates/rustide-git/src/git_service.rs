@@ -15,11 +15,11 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
     AgentPermissions, BackgroundDrop, CHANGE_CLOSED_FILES, ClosedFolder, ClosedFolders, CommandAgentNeeds, CommandDispatcher, CommandHandler, CommandRunCheck,
-    DocumentEntry, DocumentWell, ExitWork, GIT_FOLDER_REFUSAL, OutputService, Question, QuestionId, QuestionService, RenamedFiles, SettingsRegistry,
-    SolutionService, StatePart, StateRegistry, StatusMessage, drop_in_background, follow_changed_files, register_exit_work,
+    DocumentEntry, DocumentWell, ExitWork, GIT_FOLDER_REFUSAL, OutputService, Question, QuestionId, QuestionService, RecentSolutions, RenamedFiles,
+    SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, drop_in_background, follow_changed_files, register_exit_work,
 };
 use rustide_workspace::{OutputEntry, OutputText};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitScope, FailureReason, GitOperation, GitServiceOptions,
@@ -37,10 +37,12 @@ use crate::{
     git_status_bar::register_git_status_bar,
     identity::{IdentityState, register_identity_commands},
     identity_form::PendingCommit,
+    known_repository::{KnownRepository, is_same_repository, scan_known_repositories},
     operation_command::{OperationCommand, OperationContext, OperationProblem},
     operation_kind::OperationKind,
     operation_list::{OperationList, RequestedOperation},
     program_starter::ProgramStarter,
+    repository_picker::register_repository_picker,
     repository_state::RepositoryState,
     saving_before_operation::{CANCEL, SAVE, WantedOperation, paths_of, register_saving_questions},
     solution_explorer as solution_explorer_provider,
@@ -177,6 +179,16 @@ pub struct GitService {
     pending_rename: Option<PendingRename>,
     /// Goes up with each rename that is reported, so that a read that began before it does not judge the offer from a state that cannot know it.
     rename_epoch: u64,
+    /// The repository the user chose to see instead of the solution's, while it is another one (GITBAR-013).
+    chosen_repository: Option<PathBuf>,
+    /// The top folder of the open solution's own repository, found in the background (GITBAR-013).
+    solution_repository: Option<PathBuf>,
+    /// The repositories Rustide knows about, in the order the repository picker lists them (GITBAR-013).
+    known_repositories: Vec<KnownRepository>,
+    /// The task that looks for the repositories Rustide knows about, while one runs.
+    repository_scan: Option<Task<()>>,
+    /// Whether the repository picker is open (GITBAR-013).
+    is_repository_picker_open: bool,
 }
 
 /// Whether the Amend check box is ticked, and what ticking it put into the message box (GITCHANGES-070, GITCHANGES-071).
@@ -329,10 +341,16 @@ impl GitService {
                 filter_text: String::new(),
                 pending_rename: None,
                 rename_epoch: 0,
+                chosen_repository: None,
+                solution_repository: None,
+                known_repositories: Vec::new(),
+                repository_scan: None,
+                is_repository_picker_open: false,
             }
         });
         Self::follow_renames(&service, app);
         Self::register_parts(&service, app, marks_reader)?;
+        service.update(app, Self::start_repository_scan);
         service.update(app, |this, context| this.follow_solution(solution, context));
         Ok(service)
     }
@@ -351,6 +369,7 @@ impl GitService {
                     let _closed = written.recv().await;
                 }
             }),
+            context.observe_global::<RecentSolutions>(Self::start_repository_scan),
         ]
     }
 
@@ -358,6 +377,7 @@ impl GitService {
     /// provider (GITLINK-001, GITLINK-002), and its change marks provider, which reads committed files with `reader`.
     fn register_parts(service: &Entity<Self>, app: &mut App, reader: Arc<dyn RepositoryReader>) -> Result<(), CommandError> {
         Self::register_commands(service, app)?;
+        register_repository_picker(service, app)?;
         register_git_settings(app);
         Self::register_states(service, app);
         register_git_status_bar(app, service)?;
@@ -388,6 +408,86 @@ impl GitService {
     /// Returns what is known about the repository. Whoever shows it observes the service, or reads it anew each time.
     pub(crate) fn state(&self) -> &RepositoryState {
         &self.state
+    }
+
+    /// Returns the repositories Rustide knows about, in the order the repository picker lists them (GITBAR-013).
+    pub(crate) fn known_repositories(&self) -> &[KnownRepository] {
+        &self.known_repositories
+    }
+
+    /// Returns whether the repository picker is open (GITBAR-013).
+    pub(crate) const fn is_repository_picker_open(&self) -> bool {
+        self.is_repository_picker_open
+    }
+
+    /// Returns whether `top_folder` is the repository that the Git parts show now (GITBAR-013).
+    pub(crate) fn is_active_repository(&self, top_folder: &Path) -> bool {
+        if let Some(chosen) = &self.chosen_repository {
+            return is_same_repository(chosen, top_folder);
+        }
+        if let Some(snapshot) = self.state.snapshot() {
+            return is_same_repository(&snapshot.top_folder, top_folder);
+        }
+        self.solution_repository.as_ref().is_some_and(|solution| is_same_repository(solution, top_folder))
+    }
+
+    /// Returns the state `git.repositories` (GITBAR-013).
+    pub(crate) fn repositories_json(&self) -> Value {
+        let repositories: Vec<Value> = self
+            .known_repositories
+            .iter()
+            .map(|known| json!({ "name": known.name, "path": known.top_folder.to_string_lossy(), "isActive": self.is_active_repository(&known.top_folder) }))
+            .collect();
+        json!({ "repositories": repositories, "isPickerOpen": self.is_repository_picker_open })
+    }
+
+    /// Opens the repository picker and looks for the repositories Rustide knows about anew (GITBAR-013).
+    pub(crate) fn show_repository_picker(&mut self, context: &mut Context<'_, Self>) {
+        self.start_repository_scan(context);
+        if !self.is_repository_picker_open {
+            self.is_repository_picker_open = true;
+            context.notify();
+        }
+    }
+
+    /// Closes the repository picker (GITBAR-013).
+    pub(crate) fn close_repository_picker(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if !self.is_repository_picker_open {
+            return Err("The repository picker is not open.".to_owned());
+        }
+        self.is_repository_picker_open = false;
+        context.notify();
+        Ok(())
+    }
+
+    /// Switches the Git parts to the repository whose top folder is at `path`, which has to be absolute and known to Rustide (GITBAR-013, GITBASE-093).
+    /// Choosing the solution's own repository switches back to it; choosing another repository closes the picker and reads it anew.
+    pub(crate) fn switch_repository(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let requested = Path::new(path);
+        if !requested.is_absolute() {
+            return Err(format!("The path has to be absolute, and \"{path}\" is not."));
+        }
+        if self.folder.is_none() {
+            return Err("No solution is open.".to_owned());
+        }
+        let Some(known) = self.known_repositories.iter().find(|known| is_same_repository(&known.top_folder, requested)).cloned() else {
+            return Err(format!("There is no repository known to Rustide at {path}."));
+        };
+        self.is_repository_picker_open = false;
+        let is_solution_repository = self.solution_repository.as_ref().is_some_and(|top| is_same_repository(top, &known.top_folder));
+        let chosen = if is_solution_repository { None } else { Some(known.top_folder.clone()) };
+        let is_same_chosen = match (&self.chosen_repository, &chosen) {
+            (None, None) => true,
+            (Some(one), Some(other)) => is_same_repository(one, other),
+            (None, Some(_)) | (Some(_), None) => false,
+        };
+        if is_same_chosen && self.state.snapshot().is_some_and(|snapshot| is_same_repository(&snapshot.top_folder, &known.top_folder)) {
+            context.notify();
+            return Ok(());
+        }
+        self.chosen_repository = chosen;
+        self.show_repository(&known.top_folder, context);
+        Ok(())
     }
 
     /// Returns the text of the message box, as it was typed (GITCHANGES-030).
@@ -672,7 +772,19 @@ impl GitService {
             "The dialog for the name and e-mail address of commits, or null while it is closed: the name and e-mail address typed, the scope they are stored in (all for every repository, repository for this one only), and whether Save and Commit can be pressed.",
             identity_reader,
         );
-        for id in [repository, files, identity].into_iter().filter_map(Result::err) {
+        let listed_repositories = service.downgrade();
+        let repositories_reader = Rc::new(move |reader_app: &App| {
+            listed_repositories
+                .upgrade()
+                .map_or_else(|| json!({ "repositories": [], "isPickerOpen": false }), |upgraded| upgraded.read(reader_app).repositories_json())
+        });
+        let repositories = StateRegistry::register(
+            app,
+            "git.repositories",
+            "The repositories Rustide knows about, to switch between (GITBAR-013): the open solution's repository, when it is in one, and those of the solutions Rustide has seen, each once, with its name, the absolute path of its top folder and whether it is the one the Git parts show; and whether the repository picker is open.",
+            repositories_reader,
+        );
+        for id in [repository, files, identity, repositories].into_iter().filter_map(Result::err) {
             tracing::warn!(id, "a state of Git is already registered");
         }
     }
@@ -708,7 +820,8 @@ impl GitService {
         Ok(())
     }
 
-    /// Reads the repository of `solution` when that is another one than before.
+    /// Reads the repository of `solution` when that is another one than before. A repository the user chose before belongs to the solution before, and is
+    /// left for the new solution's own (GITBAR-013).
     fn follow_solution(&mut self, solution: &Entity<SolutionService>, context: &mut Context<'_, Self>) {
         let is_loading = solution.read(context).is_loading();
         let folder = solution.read(context).session().map(|session| session.solution().folder());
@@ -719,6 +832,56 @@ impl GitService {
             return;
         }
         self.folder = folder.map(Path::to_owned);
+        self.chosen_repository = None;
+        self.solution_repository = None;
+        self.known_repositories.clear();
+        self.leave_repository(context);
+        self.close_operation(context);
+        // Which operations that waited still belong to the new solution's repository is known once it has been read (GITBASE-015, GITBASE-030). Opening
+        // a solution closes the one before it first, which drops nothing.
+        if self.folder.is_none() && !is_loading {
+            self.drop_waiting_operations(None);
+        }
+        // Until the first read says what else has to be followed, changes near the solution are not missed.
+        self.follow_folders(self.folder.iter().cloned().collect());
+        self.show(if self.folder.is_some() { RepositoryState::Reading } else { RepositoryState::NoSolution }, context);
+        if self.folder.is_none() {
+            self.take_over_operations(true, context);
+        }
+        self.start_repository_scan(context);
+        self.start_read(context);
+        context.notify();
+    }
+
+    /// Returns the folder whose repository is read: the chosen repository's top folder, or else the solution's folder (GITBAR-013).
+    fn read_folder(&self) -> Option<PathBuf> {
+        self.chosen_repository.clone().or_else(|| self.folder.clone())
+    }
+
+    /// Looks for the repositories Rustide knows about away from the user interface thread, and keeps what it finds when it arrives (GITBAR-013). A look that
+    /// is under way is dropped, since the newer one knows everything it does.
+    fn start_repository_scan(&mut self, context: &mut Context<'_, Self>) {
+        let solution_folder = self.folder.clone();
+        let recent_solutions = RecentSolutions::paths(context).to_vec();
+        let chosen_repository = self.chosen_repository.clone();
+        let scan =
+            context.background_spawn(async move { scan_known_repositories(solution_folder.as_deref(), &recent_solutions, chosen_repository.as_deref()) });
+        self.repository_scan = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let found = scan.await;
+            let updated = service.update(task_context, |this, update_context| {
+                this.solution_repository = found.solution_repository;
+                this.known_repositories = found.repositories;
+                update_context.notify();
+            });
+            if updated.is_err() {
+                tracing::debug!("the repositories were found after the Git service was gone");
+            }
+        }));
+    }
+
+    /// Clears what belongs to the repository that was shown, so that another one can be shown: the read, the message bar, the identity dialog and the question
+    /// that is open. The dialog is closed, since the names and address it sets are for this repository (GITBASE-043).
+    fn leave_repository(&mut self, context: &mut Context<'_, Self>) {
         self.read = None;
         self.is_refresh_wanted = false;
         self.changes = None;
@@ -732,9 +895,7 @@ impl GitService {
         self.running_changed_paths.clear();
         self.filter_text.clear();
         self.pending_rename = None;
-        self.progress.read_is_long = false;
-        self.progress.running_is_long = false;
-        self.progress.running_is_named = false;
+        self.progress = ServiceProgress::default();
         self.read_progress = None;
         self.naming = None;
         self.bar_naming = None;
@@ -745,21 +906,20 @@ impl GitService {
         self.identity.retry = None;
         self.identity.refused_commit = None;
         self.identity.running_commit = None;
-        self.close_operation(context);
         if let Some(question) = self.question.take() {
             QuestionService::withdraw(context, question);
         }
-        // Which operations that waited still belong to the new solution's repository is known once it has been read (GITBASE-015, GITBASE-030). Opening
-        // a solution closes the one before it first, which drops nothing.
-        if self.folder.is_none() && !is_loading {
-            self.drop_waiting_operations(None);
+    }
+
+    /// Shows the repository with the top folder `top_folder`, which the user chose, and reads it anew: operations that waited for another repository are
+    /// dropped, and the state is shown as being read until the answer is there (GITBAR-013, GITBASE-015).
+    fn show_repository(&mut self, top_folder: &Path, context: &mut Context<'_, Self>) {
+        self.leave_repository(context);
+        self.drop_waiting_operations(Some(top_folder));
+        if let Some(folder) = self.read_folder() {
+            self.follow_folders(vec![folder]);
         }
-        // Until the first read says what else has to be followed, changes near the solution are not missed.
-        self.follow_folders(self.folder.iter().cloned().collect());
-        self.show(if self.folder.is_some() { RepositoryState::Reading } else { RepositoryState::NoSolution }, context);
-        if self.folder.is_none() {
-            self.take_over_operations(true, context);
-        }
+        self.show(RepositoryState::Reading, context);
         self.start_read(context);
         context.notify();
     }
@@ -802,9 +962,9 @@ impl GitService {
         }));
     }
 
-    /// Starts reading the repository of the open solution, if any. All changes up to now are read with it.
+    /// Starts reading the repository of the open solution, or the repository the user chose (GITBAR-013), if any. All changes up to now are read with it.
     fn start_read(&mut self, context: &mut Context<'_, Self>) {
-        let Some(folder) = &self.folder else { return };
+        let Some(folder) = self.read_folder() else { return };
         self.is_refresh_wanted = false;
         self.changes = None;
         self.pause = None;
@@ -825,7 +985,7 @@ impl GitService {
                 tracing::debug!("the Git service was gone before a read took long");
             }
         }));
-        let running = self.reader.start_read(folder);
+        let running = self.reader.start_read(&folder);
         let known = Arc::clone(&self.state);
         let executor = context.background_executor().clone();
         let started = executor.now();

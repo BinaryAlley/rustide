@@ -49,15 +49,14 @@ const BRANCH_NAME_LENGTH: u8 = 40;
 /// How many characters a commit's short id has (GITBAR-005).
 const SHORT_ID_LENGTH: usize = 8;
 
-/// Adds the items for the repository of `service` to the right end of the status bar, and lists the two pickers that they open as not implemented
-/// (GITBAR-001, GITBAR-021). It does not keep `service` alive.
+/// Adds the items for the repository of `service` to the right end of the status bar, and lists the branch picker that the branch opens as not implemented
+/// (GITBAR-001, GITBAR-021). The repository picker is registered with its commands in `repository_picker`. It does not keep `service` alive.
 ///
 /// # Errors
 ///
-/// Returns [`CommandError::DuplicateId`] when one of the pickers is listed already.
+/// Returns [`CommandError::DuplicateId`] when the branch picker is listed already.
 pub(crate) fn register_git_status_bar(app: &mut App, service: &Entity<GitService>) -> Result<(), CommandError> {
     CommandDispatcher::register_placeholder(app, Command::new(SHOW_BRANCH_PICKER, "Show Branch Picker").with_shortcut("Ctrl+Alt+F3"))?;
-    CommandDispatcher::register_placeholder(app, Command::new(SHOW_REPOSITORY_PICKER, "Show Repository Picker").with_shortcut("Ctrl+Alt+F4"))?;
     let shown = service.downgrade();
     let items = Rc::new(move |shown_app: &App| status_bar_items(&shown, shown_app));
     let group = StatusBarGroup { id: "git.repository", side: StatusBarSide::Right, place: GroupPlace::new(100), items };
@@ -96,13 +95,15 @@ fn status_bar_items(service: &WeakEntity<GitService>, app: &App) -> Vec<StatusBa
             .with_priority(BRANCH_PRIORITY)
             .with_tooltip(tooltip(service, |shown| shown.snapshot().and_then(branch_tooltip)))
     });
+    let opened = service.clone();
     let repository = StatusBarItem::new(repository_text(snapshot))
         .with_id("git.repository")
         .with_icon(REPOSITORY_ICON)
         .with_triangle()
         .with_command(SHOW_REPOSITORY_PICKER)
         .with_priority(REPOSITORY_PRIORITY)
-        .with_tooltip(tooltip(service, |shown| shown.snapshot().map(|known| format!("Repository: {}", known.top_folder.display()))));
+        .with_tooltip(tooltip(service, |shown| shown.snapshot().map(|known| format!("Repository: {}", known.top_folder.display()))))
+        .with_fill_while(move |shown_app| opened.upgrade().is_some_and(|upgraded| upgraded.read(shown_app).is_repository_picker_open()));
     [commits, Some(changed_files), branch, Some(repository)].into_iter().flatten().collect()
 }
 

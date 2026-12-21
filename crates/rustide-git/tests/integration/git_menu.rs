@@ -289,8 +289,8 @@ fn git_menu_when_no_solution_is_open_or_the_repository_is_still_read_should_disa
     }
 }
 
-/// Covers GITMENU-005 and AGENTS.md rule 30: every command of the menu is registered with the label, shortcut, icon and agent access of its spec, and none does
-/// anything yet: running one says so.
+/// Covers GITMENU-005 and AGENTS.md rule 30: every command of the menu is registered with the label, shortcut, icon and agent access of its spec; the rows
+/// of later stages do nothing yet and say so, and Local Repositories... opens the repository picker.
 #[test]
 fn git_menu_when_a_row_is_activated_should_report_that_its_command_is_not_implemented() {
     // Arrange
@@ -305,6 +305,18 @@ fn git_menu_when_a_row_is_activated_should_report_that_its_command_is_not_implem
         assert_eq!(registered.agent_access, expected.access, "command: {}", expected.id);
         if matches!(expected.id, "git.open-in-file-manager" | "git.open-in-terminal") {
             assert_eq!((registered.availability, is_implemented), (CommandAvailability::Available, true), "command: {}", expected.id);
+            continue;
+        }
+        if expected.id == "git.show-local-repositories" {
+            let outcome = shell.run(expected.id, &[]);
+            let is_picker_open = shell.context.read(|app| StateRegistry::read(app, "git.repositories")).and_then(|state| state.get("isPickerOpen").cloned());
+            assert_eq!(
+                (registered.availability, is_implemented, outcome),
+                (CommandAvailability::Available, true, CommandOutcome::Completed),
+                "command: {}",
+                expected.id
+            );
+            assert_eq!(is_picker_open, Some(json!(true)), "the command opens the repository picker");
             continue;
         }
         let outcome = shell.run(expected.id, &[]);

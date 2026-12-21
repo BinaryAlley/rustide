@@ -129,8 +129,9 @@ fn text_of(shell: &GitShell, id: &str, field: &str) -> Option<String> {
     items(shell).iter().find(|item| item.get("id") == Some(&json!(id)))?.get(field)?.as_str().map(str::to_owned)
 }
 
-/// Covers GITBAR-001, GITBAR-002, GITBAR-006, GITBAR-014 and GITBAR-021 with the example of the spec. Nothing registers the windows and lists that the items
-/// open here, so every item says that its command is not implemented, with the right value.
+/// Covers GITBAR-001, GITBAR-002, GITBAR-006, GITBAR-014 and GITBAR-021 with the example of the spec. Nothing registers the windows that the commits and
+/// the changed files open here, so those say that their command is not implemented; the repository picker is registered with the Git service, with the right
+/// value.
 #[test]
 fn status_bar_when_the_repository_was_read_should_show_the_four_items_in_their_order() {
     // Arrange
@@ -148,7 +149,7 @@ fn status_bar_when_the_repository_was_read_should_show_the_four_items_in_their_o
             [COMMITS, "right", "3 / 0", "view.git-repository", false],
             [CHANGED_FILES, "right", "12", SHOW_CHANGES, false],
             [BRANCH, "right", "feature/cart-total", "git.show-branch-picker", false],
-            [REPOSITORY, "right", "Shop", "git.show-repository-picker", false],
+            [REPOSITORY, "right", "Shop", "git.show-repository-picker", true],
         ])
     );
     assert_eq!(text_of(&shell, COMMITS, "tooltip").as_deref(), Some("3 outgoing and 0 incoming commits"));
@@ -285,21 +286,23 @@ fn status_bar_when_an_operation_is_in_progress_should_name_it_after_the_branch()
     }
 }
 
-/// Covers GITBAR-006 and GITBAR-021: the pickers have their names and shortcuts before they exist, so that a person sees them in red.
+/// Covers GITBAR-006 and GITBAR-021: the branch picker has its name and shortcut before it exists, so that a person sees it in red; the repository picker
+/// works since stage 7.
 #[test]
-fn create_when_called_should_register_the_pickers_as_not_implemented() {
+fn create_when_called_should_register_the_pickers_with_their_names_and_shortcuts() {
     // Arrange
     let shell = GitShell::new().expect("the service is created");
-    let expected = [("git.show-branch-picker", "Show Branch Picker", "Ctrl+Alt+F3"), ("git.show-repository-picker", "Show Repository Picker", "Ctrl+Alt+F4")];
+    let expected =
+        [("git.show-branch-picker", "Show Branch Picker", "Ctrl+Alt+F3", false), ("git.show-repository-picker", "Show Repository Picker", "Ctrl+Alt+F4", true)];
 
-    for (id, label, shortcut) in expected {
+    for (id, label, shortcut, is_implemented_expected) in expected {
         // Act
         let (command, is_implemented) =
             shell.context.read(|app| (CommandDispatcher::command(app, CommandId::new(id)), CommandDispatcher::is_implemented(app, CommandId::new(id))));
 
         // Assert
         let registered = command.expect("the command is registered");
-        assert_eq!((registered.label, registered.shortcut, is_implemented), (label, Some(shortcut), false), "case: {id}");
+        assert_eq!((registered.label, registered.shortcut, is_implemented), (label, Some(shortcut), is_implemented_expected), "case: {id}");
     }
 }
 
@@ -396,10 +399,10 @@ fn render_when_the_repository_was_read_should_draw_the_items_at_the_right_end() 
     assert!(order.iter().zip(order.iter().skip(1)).all(|(left, right)| left.right() <= right.left()), "left to right: {order:?}");
     assert!(commits.left() > window_width / 2.0 && repository.right() <= window_width, "at the right end: {order:?}");
     assert_eq!(changed_files_triangle, None, "it opens no list");
-    for (item, triangle) in [commits, branch, repository].into_iter().zip(triangle_places) {
+    for ((item, triangle), is_marked) in [commits, branch, repository].into_iter().zip(triangle_places).zip([true, true, false]) {
         let place = triangle.expect("the triangle is drawn");
         assert!(place.left() > item.left() && place.right() <= item.right(), "in its item: {place:?}, {item:?}");
-        assert!(washes.iter().any(|wash| wash.intersects(&place)), "the triangle is marked: {washes:?}");
+        assert_eq!(washes.iter().any(|wash| wash.intersects(&place)), is_marked, "the triangle is marked while its command is not implemented: {washes:?}");
     }
     for (item, fill) in order.into_iter().zip(hover_fills) {
         assert_eq!(fill, [item], "only the item under the pointer is filled, and all of it");
@@ -407,8 +410,8 @@ fn render_when_the_repository_was_read_should_draw_the_items_at_the_right_end() 
     }
 }
 
-/// Covers GITBAR-010, GITBAR-012 and GITBAR-014: a click on the changed files shows the window as soon as there is one, and the others say that they do nothing
-/// yet.
+/// Covers GITBAR-010, GITBAR-012, GITBAR-013 and GITBAR-014: a click on the changed files shows the window as soon as there is one, the repository item opens
+/// the repository picker, and the others say that they do nothing yet.
 #[test]
 fn click_when_an_item_is_clicked_should_show_the_changes_or_say_that_nothing_is_there_yet() {
     // Arrange
@@ -423,13 +426,15 @@ fn click_when_an_item_is_clicked_should_show_the_changes_or_say_that_nothing_is_
     let [commits, changed_files, branch, repository] = DRAWN;
 
     // Act
-    let messages = [commits, branch, repository].map(|selector| {
+    let messages = [commits, branch].map(|selector| {
         git.shell.context.update(|app| StatusMessage::set(app, "untouched"));
         let was_drawn = git.click(selector);
         (was_drawn, git.state("shell.status-bar").get("text").and_then(Value::as_str).unwrap_or_default().to_owned())
     });
     let was_open_then = git.is_open(CHANGES_WINDOW);
     git.click(changed_files);
+    git.click(repository);
+    let is_picker_open = git.state("git.repositories").get("isPickerOpen") == Some(&json!(true));
 
     // Assert
     assert_eq!((before, after), (Some(json!(false)), Some(json!(true))), "the mark goes with the command");
@@ -437,6 +442,7 @@ fn click_when_an_item_is_clicked_should_show_the_changes_or_say_that_nothing_is_
         assert!(was_drawn && message.contains("not available"), "the status bar says: {message}");
     }
     assert_eq!((was_open, was_open_then, git.is_open(CHANGES_WINDOW)), (false, false, true));
+    assert!(is_picker_open, "the repository item opens the repository picker");
 }
 
 /// Covers the edge case of a narrow window: the items leave one after the other, the branch last, and all before what belongs to something that runs.

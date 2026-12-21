@@ -4,11 +4,14 @@ use std::rc::Rc;
 
 use gpui::{App, Entity};
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, MenuCommandRow, MenuItem, PermissionNeed};
-use rustide_user_interface::{CommandDispatcher, CommandEnablement, GroupPlace, MenuGroup, PUSH as PUSH_PERMISSION, RUN_PROGRAMS, register_menu_group};
+use rustide_user_interface::{
+    CommandDispatcher, CommandEnablement, GroupPlace, MenuGroup, PUSH as PUSH_PERMISSION, RUN_PROGRAMS, SubmenuRowsReader, register_menu_group,
+    register_submenu_rows,
+};
 
 use crate::{
     COMMIT, GitService,
-    git_commands::{NEEDS_COMMIT, VIEW_GIT_REPOSITORY},
+    git_commands::{LOCAL_REPOSITORIES_LABEL, NEEDS_COMMIT, SWITCH_REPOSITORY, VIEW_GIT_REPOSITORY},
     git_service::handler,
 };
 
@@ -20,9 +23,6 @@ const CLONE_REPOSITORY: CommandId = CommandId::new("file.clone-repository");
 
 /// Row 2: Create Git Repository... (GITMENU-001, GITMENU-004).
 const CREATE_REPOSITORY: CommandId = CommandId::new("git.create-repository");
-
-/// Row 3: Local Repositories... (GITMENU-001, GITMENU-005).
-const SHOW_LOCAL_REPOSITORIES: CommandId = CommandId::new("git.show-local-repositories");
 
 /// Row 4: Commit or Stash... (GITMENU-001).
 const COMMIT_OR_STASH: CommandId = CommandId::new("git.commit-or-stash");
@@ -57,9 +57,6 @@ const MANAGE_REMOTES: CommandId = CommandId::new("git.manage-remotes");
 /// Row 15: Settings (GITMENU-001).
 const SHOW_SETTINGS: CommandId = CommandId::new("git.show-settings");
 
-/// The label of row 3 and of its command.
-const LOCAL_REPOSITORIES_LABEL: &str = "Local Repositories...";
-
 /// The label of [`OPEN_IN_FILE_MANAGER`] on this system (GITMENU-001, GITREMOTE-022).
 const OPEN_IN_FILE_MANAGER_LABEL: &str = if cfg!(windows) { "Open in File Explorer" } else { "Open in File Manager" };
 
@@ -79,9 +76,8 @@ const NEEDS_RUN_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[Permissi
 const OPTIONS_WINDOW_ONLY: AgentAccess = AgentAccess::UserOnly { reason: "Only the user can use the Options window." };
 
 /// The commands of the menu's rows that do nothing yet, with their labels, icons and what agents need (GITMENU-002, GITMENU-005).
-const NOT_IMPLEMENTED_COMMANDS: [Command; 11] = [
+const NOT_IMPLEMENTED_COMMANDS: [Command; 10] = [
     Command::new(CREATE_REPOSITORY, "Create Git Repository...").with_icon("create-repository"),
-    Command::new(SHOW_LOCAL_REPOSITORIES, LOCAL_REPOSITORIES_LABEL),
     Command::new(COMMIT_OR_STASH, "Commit or Stash..."),
     Command::new(FETCH, "Fetch").with_icon("fetch"),
     Command::new(PULL, "Pull").with_icon("pull").with_agent_access(NEEDS_COMMIT),
@@ -109,6 +105,7 @@ const CHANGES_REPOSITORY: [CommandId; 5] = [FETCH, PULL, PUSH, SYNC, NEW_BRANCH]
 /// Returns [`CommandError::DuplicateId`] when one of the commands is registered already.
 pub(crate) fn register_git_menu(app: &mut App, service: &Entity<GitService>) -> Result<(), CommandError> {
     register_menu_commands(app, service)?;
+    register_local_repositories_rows(app, service);
     set_row_states(app, service);
     for (place, (id, items)) in (1_u32..).zip(menu_groups()) {
         let group = MenuGroup { id, menu: GIT_MENU, place: GroupPlace::new(place.saturating_mul(100)), items };
@@ -131,6 +128,26 @@ fn register_menu_commands(app: &mut App, service: &Entity<GitService>) -> Result
     let terminal = Command::new(OPEN_IN_TERMINAL, OPEN_IN_TERMINAL_LABEL).with_icon("terminal").with_agent_access(NEEDS_RUN_PROGRAMS);
     let open_terminal = handler(service, |this, _, context| this.open_in_terminal(context));
     CommandDispatcher::register(app, terminal, Some(open_terminal))
+}
+
+/// Makes the Local Repositories submenu list the repositories Rustide knows about, each a row that runs [`SWITCH_REPOSITORY`] with the repository's top folder
+/// (GITBAR-013, GITMENU-005). It does not keep `service` alive.
+fn register_local_repositories_rows(app: &mut App, service: &Entity<GitService>) {
+    let shown = service.downgrade();
+    let rows: SubmenuRowsReader = Rc::new(move |rows_app: &App| {
+        let Some(upgraded) = shown.upgrade() else { return Vec::new() };
+        let git = upgraded.read(rows_app);
+        git.known_repositories()
+            .iter()
+            .map(|known| {
+                let row = MenuCommandRow::new(SWITCH_REPOSITORY).with_argument("path", &known.top_folder.to_string_lossy()).with_own_label(known.name.clone());
+                MenuItem::CommandRow(row)
+            })
+            .collect()
+    });
+    if let Err(error) = register_submenu_rows(app, LOCAL_REPOSITORIES_LABEL, rows) {
+        tracing::warn!(%error, "the Local Repositories submenu lists no repositories");
+    }
 }
 
 /// Makes row 2 visible while the solution is in no repository, and the rows that need a repository enabled while there is a usable one (GITMENU-002).

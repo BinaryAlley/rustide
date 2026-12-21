@@ -108,6 +108,7 @@ fn create_when_called_should_register_the_built_in_features_once() {
             "git.changed-files",
             "git.changes",
             "git.identity",
+            "git.repositories",
             "git.repository",
             "mcp.connections",
             "mcp.permissions",

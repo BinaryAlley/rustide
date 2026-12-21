@@ -31,6 +31,7 @@ mod open_programs;
 mod operation_commands;
 mod questions_about_unsaved_files;
 mod reading;
+mod repository_picker;
 mod repository_states;
 mod stage2_repair;
 mod stage2_sweep;
