@@ -792,7 +792,7 @@ impl GitRepositoryWindow {
         let known = KnownHistory {
             top_folder: Some(top_folder.clone()),
             source_refs: source_refs.clone(),
-            source_path: source_path.clone(),
+            source_path: source_path.as_ref().map(RepositoryPath::to_text),
             is_first_parent_only: self.first_parent_only,
             has_more: self.has_more || stored.len() < self.commits.len(),
             refs: self.refs.clone(),

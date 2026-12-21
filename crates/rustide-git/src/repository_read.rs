@@ -12,8 +12,8 @@ use std::{
 
 use crate::{
     ChangeSection, CommitCounts, FollowedBranch, GitMessage, GitProgram, GitVersion, LastCommit, OngoingOperation, OngoingOperationKind, Remote, RemoteAhead,
-    RepositoryReading, RepositorySnapshot, ServerCommit, Stash, TagInfo, commit_files::count_listing, git_message::redact_address, history_read,
-    operation_files::OperationFiles, repository_status::RepositoryStatus, running_program::RunningProgram, stash::stash_message_and_branch,
+    RepositoryReading, RepositorySnapshot, ServerCommit, Stash, TagInfo, commit_files::count_listing, history_read, operation_files::OperationFiles,
+    repository_status::RepositoryStatus, running_program::RunningProgram, stash::stash_message_and_branch,
 };
 
 /// How many bytes of what Git prints are taken over at once. A repository with 100,000 changed files has a status of about 15 MB.
