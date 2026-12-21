@@ -1,18 +1,28 @@
-//! The question before deleting a branch (GITBRANCH-052, GITBASE-060, GITBASE-061, GITBASE-063, GITBASE-084).
+//! The questions before deleting a branch (GITBRANCH-052) and before checking out a branch while commits on no branch would be lost (GITBRANCH-033),
+//! with GITBASE-060, GITBASE-061, GITBASE-063 and GITBASE-084.
 
 use std::path::PathBuf;
 
 use gpui::{App, SharedString};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
-use rustide_user_interface::{Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService};
+use rustide_user_interface::{DISCARD_UNSAVED_WORK, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService};
 
 use crate::{BranchList, COMMIT, RepositorySnapshot, UniqueCommits};
 
 /// The identifier of the question before deleting a branch (GITBRANCH-052).
 pub(crate) const DELETE_BRANCH_KIND: &str = "git.delete-branch";
 
+/// The identifier of the question before checking out a branch while commits on no branch would be lost (GITBRANCH-033).
+pub(crate) const CHECKOUT_LEAVING_COMMITS_KIND: &str = "git.checkout-leaving-commits";
+
 /// The answer that deletes the branch.
 pub(crate) const DELETE_ANSWER: &str = "delete";
+
+/// The answer that opens the New Branch dialog for the commits on no branch (GITBRANCH-033).
+pub(crate) const NEW_BRANCH_ANSWER: &str = "new-branch";
+
+/// The answer that checks out the branch and leaves the commits on no branch behind (GITBRANCH-033).
+pub(crate) const CHECKOUT_LEAVING_ANSWER: &str = "checkout";
 
 /// The answer that deletes nothing.
 pub(crate) const CANCEL_ANSWER: &str = "cancel";
@@ -34,13 +44,78 @@ const DELETE_BRANCH: QuestionKind = QuestionKind {
     user_only: None,
 };
 
-/// Registers the question before deleting a branch.
+/// The answer that opens the New Branch dialog for the commits on no branch; it changes nothing by itself (GITBRANCH-033).
+const NEW_BRANCH: QuestionAnswer = QuestionAnswer { id: NEW_BRANCH_ANSWER, permissions: &[], is_default: false, is_way_out: false };
+
+/// The answer that checks out the branch and leaves the commits on no branch behind. For an agent it needs Discard Unsaved Work (GITBASE-087).
+const CHECKOUT_LEAVING: QuestionAnswer =
+    QuestionAnswer { id: CHECKOUT_LEAVING_ANSWER, permissions: &[&DISCARD_UNSAVED_WORK], is_default: false, is_way_out: false };
+
+/// The question before checking out a branch while commits that belong to no branch would be lost (GITBRANCH-033).
+const CHECKOUT_LEAVING_COMMITS: QuestionKind = QuestionKind {
+    id: CHECKOUT_LEAVING_COMMITS_KIND,
+    description: "Whether a branch is checked out while commits that belong to no branch would be left behind, or a new branch is made for them first.",
+    answers: &[NEW_BRANCH, CHECKOUT_LEAVING, CANCEL],
+    user_only: None,
+};
+
+/// Registers the questions of this file.
 ///
 /// # Errors
 ///
-/// Returns [`CommandError::DuplicateId`] when it is registered already.
+/// Returns [`CommandError::DuplicateId`] when one of them is registered already.
 pub(crate) fn register_branch_questions(app: &mut App) -> Result<(), CommandError> {
-    QuestionService::register(app, DELETE_BRANCH).map_err(|_| CommandError::DuplicateId { id: CommandId::new(DELETE_BRANCH_KIND) })
+    [DELETE_BRANCH, CHECKOUT_LEAVING_COMMITS]
+        .into_iter()
+        .try_for_each(|kind| QuestionService::register(app, kind).map_err(|_| CommandError::DuplicateId { id: CommandId::new(kind.id) }))
+}
+
+/// The commits on no branch at the commit that is checked out (GITBRANCH-033).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NoBranchCount {
+    /// The repository's top folder.
+    pub(crate) top_folder: PathBuf,
+    /// The commit that is checked out.
+    pub(crate) commit: String,
+    /// How many commits it has that are on no branch and no branch of the server.
+    pub(crate) count: u64,
+}
+
+/// What the question before checking out a branch names, and what a question that was answered must find again (GITBRANCH-033, GITBASE-063).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LeavingCommitsFacts {
+    /// The repository's top folder.
+    pub(crate) top_folder: PathBuf,
+    /// The commit that is checked out, which belongs to no branch.
+    pub(crate) commit: String,
+    /// The branch that would be checked out, as the user chose it.
+    pub(crate) target: String,
+    /// How many commits would be lost.
+    pub(crate) count: u64,
+}
+
+/// Returns the question before checking out the branch of `facts` while commits on no branch would be lost (GITBRANCH-033).
+pub(crate) fn checkout_leaving_commits_question(facts: &LeavingCommitsFacts, origin: CommandOrigin) -> Question {
+    let text = if facts.count == 1 {
+        format!(
+            "There is 1 commit that belongs to no branch at the commit that is checked out. If you check out {}, it would be lost unless you make a new branch for it first.",
+            facts.target
+        )
+    } else {
+        format!(
+            "There are {} commits that belong to no branch at the commit that is checked out. If you check out {}, they would be lost unless you make a new branch for them first.",
+            facts.count, facts.target
+        )
+    };
+    Question {
+        kind: CHECKOUT_LEAVING_COMMITS_KIND,
+        origin,
+        title: "Checkout Branch".into(),
+        text: text.into(),
+        items: Vec::new(),
+        note: None,
+        labels: vec![(NEW_BRANCH_ANSWER, "New Branch...".into()), (CHECKOUT_LEAVING_ANSWER, "Checkout".into()), (CANCEL_ANSWER, "Cancel".into())],
+    }
 }
 
 /// What the question before deleting a branch names, and what a question that was answered must find again (GITBRANCH-052, GITBASE-063).

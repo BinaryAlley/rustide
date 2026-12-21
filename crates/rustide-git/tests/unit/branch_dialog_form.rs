@@ -185,3 +185,62 @@ fn new_branch_without_a_listing_should_still_accept_a_base_that_is_the_current_b
     assert_eq!(state.get("isCreateEnabled"), Some(&serde_json::json!(true)));
     assert_eq!(wrong_base.as_deref(), Some("There is no branch named other."));
 }
+
+#[test]
+fn new_branch_when_a_pending_base_arrives_as_remote_should_show_track_and_accept_it() {
+    // Arrange
+    let snapshot = snapshot();
+    let listing = listing();
+    let mut form = BranchDialogForm::new_branch(None, &snapshot, Some(BranchReference::Local("origin/topic".to_owned())));
+    form.name = "topic".to_owned();
+    let before = form.to_json(None, &snapshot);
+
+    // Act
+    form.resolve_base(&listing, &snapshot);
+    let state = form.to_json(Some(&listing), &snapshot);
+
+    // Assert
+    assert_eq!(before.get("basedOn"), Some(&serde_json::json!("origin/topic")));
+    assert_eq!(state.get("isBaseRemote"), Some(&serde_json::json!(true)));
+    assert_eq!(state.get("isTrackVisible"), Some(&serde_json::json!(true)));
+    assert_eq!(state.get("isTrackChecked"), Some(&serde_json::json!(true)));
+    assert_eq!(state.get("isCreateEnabled"), Some(&serde_json::json!(true)));
+}
+
+#[test]
+fn new_branch_when_a_pending_base_is_no_branch_should_treat_it_as_a_revision() {
+    // Arrange
+    let snapshot = snapshot();
+    let listing = listing();
+    let mut form = BranchDialogForm::new_branch(None, &snapshot, Some(BranchReference::Local("v1.0".to_owned())));
+    form.name = "release".to_owned();
+
+    // Act
+    form.resolve_base(&listing, &snapshot);
+    let state = form.to_json(Some(&listing), &snapshot);
+    let arguments = form.creation_arguments();
+
+    // Assert
+    assert_eq!(state.get("basedOn"), Some(&serde_json::json!("v1.0")));
+    assert_eq!(state.get("isBaseRemote"), Some(&serde_json::json!(false)));
+    assert_eq!(state.get("isTrackVisible"), Some(&serde_json::json!(false)));
+    assert_eq!(state.get("isCreateEnabled"), Some(&serde_json::json!(true)));
+    assert_eq!(arguments.get("based-on"), Some("v1.0"));
+}
+
+#[test]
+fn new_branch_when_given_a_revision_base_should_accept_it_as_it_is() {
+    // Arrange
+    let snapshot = snapshot();
+    let listing = listing();
+    let mut form = BranchDialogForm::new_branch(Some(&listing), &snapshot, Some(BranchReference::Revision("0123456789abcdef".to_owned())));
+    form.name = "saved".to_owned();
+
+    // Act
+    let state = form.to_json(Some(&listing), &snapshot);
+
+    // Assert
+    assert_eq!(state.get("basedOn"), Some(&serde_json::json!("0123456789abcdef")));
+    assert_eq!(state.get("isBaseRemote"), Some(&serde_json::json!(false)));
+    assert_eq!(state.get("isCreateEnabled"), Some(&serde_json::json!(true)));
+}

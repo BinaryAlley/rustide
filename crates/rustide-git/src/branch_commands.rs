@@ -8,18 +8,22 @@ use std::{
 use gpui::{App, AppContext as _, Context, Entity, WeakEntity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandParameter, ParameterKind};
 use rustide_user_interface::{
-    CommandAgentNeeds, CommandDispatcher, DISCARD_UNSAVED_WORK, MaybeStartingCommandHandler, StatePart, refresh_main_window_overlays,
+    CommandAgentNeeds, CommandDispatcher, DISCARD_UNSAVED_WORK, MaybeStartingCommandHandler, Question, QuestionService, StatePart, StatusMessage,
+    refresh_main_window_overlays,
 };
 use serde_json::{Value, json};
 
 use crate::{
-    BranchList, BranchListing, BranchReference, GitService, RepositorySnapshot,
-    branch_dialog_form::{BranchDialogForm, BranchDialogKind},
+    BranchList, BranchListing, BranchReference, GitOperation, GitService, RepositorySnapshot,
+    branch_dialog_form::{BranchBaseKind, BranchDialogForm, BranchDialogKind},
     branch_dialog_view::BranchDialogView,
     branch_name::{branch_name_problem, name_rules_problem, typed_name},
     branch_picker::context_menu_items,
     branch_picker_state::{BranchPickerPlace, BranchTab},
-    branch_question::{BRANCHES_STILL_READING, DeleteFacts, register_branch_questions},
+    branch_question::{
+        BRANCHES_STILL_READING, CANCEL_ANSWER, CHECKOUT_LEAVING_ANSWER, DeleteFacts, LeavingCommitsFacts, NEW_BRANCH_ANSWER, checkout_leaving_commits_question,
+        register_branch_questions,
+    },
     changes_commands::NEW_BRANCH as NEW_BRANCH_ID,
     git_commands::{
         CANCEL_BRANCH_DIALOG, CHECKOUT_BRANCH, CLOSE_BRANCH_PICKER, COMPARE_WITH_CURRENT_BRANCH, DELETE_BRANCH, MERGE_BRANCH, NEEDS_COMMIT, PIN_BRANCH,
@@ -325,7 +329,13 @@ impl GitService {
         if is_current {
             match listing {
                 Some(BranchListing::Ready(branches)) => {
-                    self.branches.take_listing(*branches);
+                    let read_branches = *branches;
+                    if let Some(form) = &mut self.branch_dialog
+                        && let Some(snapshot) = self.state.snapshot()
+                    {
+                        form.resolve_base(&read_branches, snapshot);
+                    }
+                    self.branches.take_listing(read_branches);
                     self.after_branches_changed(context);
                 }
                 Some(BranchListing::Unreadable { message }) => {
@@ -483,7 +493,8 @@ impl GitService {
         self.check_command(OperationCommand::NewBranch, context)?;
         let Some(name_argument) = arguments.get("name") else {
             self.close_picker_if_open(context);
-            self.show_new_branch_dialog(None, context)?;
+            let base = self.dialog_base(arguments);
+            self.show_new_branch_dialog(base, context)?;
             return Ok(None);
         };
         let from_dialog = matches!(&self.branch_dialog, Some(dialog) if matches!(dialog.kind, BranchDialogKind::New));
@@ -499,6 +510,20 @@ impl GitService {
                 Err(problem)
             }
         }
+    }
+
+    /// Returns the base that `git.new-branch` names for the dialog it opens, or `None` when it opens on the current branch (GITBRANCH-040, GITHISTORY-013,
+    /// GITHISTORY-014, GITHISTORY-060).
+    fn dialog_base(&self, arguments: &CommandArguments) -> Option<BranchReference> {
+        let base_name = arguments.get("based-on").map(str::trim).filter(|value| !value.is_empty())?;
+        let snapshot = self.state.snapshot()?;
+        Some(match self.branches.listing() {
+            Some(listing) => resolve_dialog_base(base_name, listing, snapshot),
+            None if snapshot.branch.as_deref() == Some(base_name) => BranchReference::Local(base_name.to_owned()),
+            None if is_commit_reference(base_name, snapshot.commit.as_deref()) => BranchReference::Revision(base_name.to_owned()),
+            // Whether it is a local or a remote branch, or another revision, is resolved when the branches arrive.
+            None => BranchReference::Local(base_name.to_owned()),
+        })
     }
 
     /// Returns the operation that creates a branch from the arguments of `git.new-branch`, or why they cannot be used (GITBRANCH-041).
@@ -542,10 +567,14 @@ impl GitService {
                             .map(|branch| BranchReference::Local(branch.name.clone()))
                             .or_else(|| listing.remote_named(&base_name).map(|branch| BranchReference::Remote(branch.name.clone())))
                     })
-                    .or_else(|| (snapshot.branch.as_deref() == Some(base_name.as_str())).then(|| BranchReference::Local(base_name.clone())));
+                    .or_else(|| (snapshot.branch.as_deref() == Some(base_name.as_str())).then(|| BranchReference::Local(base_name.clone())))
+                    .or_else(|| is_commit_reference(&base_name, snapshot.commit.as_deref()).then(|| BranchReference::Revision(base_name.clone())))
+                    .or_else(|| listing.map(|_| BranchReference::Revision(base_name.clone())));
                 match base {
+                    Some(base) if matches!(&base, BranchReference::Revision(revision) if revision.starts_with('-')) => {
+                        Err("A commit or tag name cannot start with a dash.".to_owned())
+                    }
                     Some(base) => Ok(base),
-                    None if listing.is_some() => Err(format!("There is no branch named {base_name}.")),
                     None => {
                         needs_read = true;
                         Err(BRANCHES_STILL_READING.to_owned())
@@ -579,7 +608,7 @@ impl GitService {
         let internal = CommandArguments::default()
             .with("name", name)
             .with("base", base.name().to_owned())
-            .with("base-remote", base.is_remote().to_string())
+            .with("base-kind", base.kind_name())
             .with("checkout", is_checked_out.to_string())
             .with("track", tracks_remote.to_string());
         self.wanted_operation(OperationCommand::NewBranch, internal, context, from_dialog)
@@ -783,6 +812,7 @@ impl GitService {
         let Some(form) = self.branch_dialog.as_mut() else { return Err("The branch dialog is not open.".to_owned()) };
         form.base = chosen.0;
         form.is_base_remote = chosen.1;
+        form.base_kind = BranchBaseKind::Branch;
         form.track_override = None;
         form.base_list.is_open = false;
         form.failure = None;
@@ -957,6 +987,139 @@ impl GitService {
             context.notify();
         }
     }
+
+    /// Returns what the question before checking out a branch of GITBRANCH-033 names for `operation` now, or `None` when it asks nothing.
+    pub(crate) fn leaving_commits_facts(&self, operation: &GitOperation) -> Option<LeavingCommitsFacts> {
+        let snapshot = self.state.snapshot()?;
+        if snapshot.branch.is_some() {
+            return None;
+        }
+        let commit = snapshot.commit.clone()?;
+        let target = if let GitOperation::CheckoutBranch { branch } = operation {
+            branch.clone()
+        } else if let GitOperation::CheckoutRemoteBranch { remote_branch, .. } = operation {
+            remote_branch.clone()
+        } else if let GitOperation::CreateBranch { is_checked_out: true, base, name, .. } = operation {
+            if matches!(base, BranchReference::Revision(revision) if is_commit_reference(revision, Some(commit.as_str()))) {
+                return None;
+            }
+            name.clone()
+        } else {
+            return None;
+        };
+        let count = self.commits_on_no_branch(snapshot);
+        (count > 0).then(|| LeavingCommitsFacts { top_folder: snapshot.top_folder.clone(), commit, target, count })
+    }
+
+    /// Returns how many commits the checked-out commit `snapshot` has on no branch and no branch of the server, as last counted (GITBRANCH-033).
+    fn commits_on_no_branch(&self, snapshot: &RepositorySnapshot) -> u64 {
+        self.no_branch_count
+            .as_ref()
+            .filter(|counted| counted.top_folder == snapshot.top_folder && snapshot.commit.as_deref() == Some(counted.commit.as_str()))
+            .map_or(0, |counted| counted.count)
+    }
+
+    /// Asks the question of GITBRANCH-033 before `wanted` leaves commits on no branch for a branch.
+    pub(crate) fn ask_leaving_commits(
+        &mut self,
+        wanted: WantedOperation,
+        facts: LeavingCommitsFacts,
+        saves_documents: bool,
+        context: &mut Context<'_, Self>,
+    ) -> Result<(), String> {
+        let question = checkout_leaving_commits_question(&facts, wanted.origin);
+        self.ask_leaving_commits_question(wanted, facts, saves_documents, question, context)
+    }
+
+    /// Asks `question` about the commits on no branch that `facts` names (GITBRANCH-033).
+    fn ask_leaving_commits_question(
+        &mut self,
+        wanted: WantedOperation,
+        asked: LeavingCommitsFacts,
+        saves_documents: bool,
+        question: Question,
+        context: &mut Context<'_, Self>,
+    ) -> Result<(), String> {
+        let service = context.weak_entity();
+        let answered = move |answer: &'static str, answer_app: &mut App| {
+            if service.update(answer_app, |this, update_context| this.follow_leaving_commits(wanted, &asked, saves_documents, answer, update_context)).is_err()
+            {
+                tracing::debug!("a question was answered after the Git service was gone");
+            }
+        };
+        self.question = Some(QuestionService::ask(context, question, answered).map_err(|error| error.to_string())?);
+        Ok(())
+    }
+
+    /// Carries out `answer` to the question before checking out a branch over commits on no branch (GITBRANCH-033, GITBASE-063).
+    fn follow_leaving_commits(
+        &mut self,
+        wanted: WantedOperation,
+        asked: &LeavingCommitsFacts,
+        saves_documents: bool,
+        answer: &str,
+        context: &mut Context<'_, Self>,
+    ) {
+        self.question = None;
+        if answer == CANCEL_ANSWER {
+            return;
+        }
+        let is_same_repository = self.state.usable_snapshot().is_ok_and(|snapshot| wanted.is_for(self.folder.as_deref(), &snapshot.top_folder));
+        if !is_same_repository {
+            StatusMessage::set(context, "Nothing was done, because another solution or repository was opened meanwhile.");
+            return;
+        }
+        let mut requested = match self.requested_now(&wanted, context) {
+            Ok(requested) => requested,
+            Err(problem) => {
+                StatusMessage::set(context, problem);
+                return;
+            }
+        };
+        if !saves_documents {
+            requested.documents.clear();
+        }
+        let current = self.leaving_commits_facts(&requested.operation);
+        if answer == NEW_BRANCH_ANSWER {
+            self.continue_with_new_branch(wanted, asked, current, saves_documents, context);
+            return;
+        }
+        if answer != CHECKOUT_LEAVING_ANSWER {
+            return;
+        }
+        match current {
+            Some(current) if current != *asked => {
+                if let Err(problem) = self.ask_leaving_commits(wanted, current, saves_documents, context) {
+                    StatusMessage::set(context, problem);
+                }
+            }
+            Some(_) | None => self.start_requested(requested, context),
+        }
+    }
+
+    /// Opens the New Branch dialog for the commits on no branch when "New Branch..." is answered (GITBRANCH-033, GITBASE-063).
+    fn continue_with_new_branch(
+        &mut self,
+        wanted: WantedOperation,
+        asked: &LeavingCommitsFacts,
+        current: Option<LeavingCommitsFacts>,
+        saves_documents: bool,
+        context: &mut Context<'_, Self>,
+    ) {
+        if let Some(current) = current
+            && current != *asked
+        {
+            if let Err(problem) = self.ask_leaving_commits(wanted, current, saves_documents, context) {
+                StatusMessage::set(context, problem);
+            }
+            return;
+        }
+        let base =
+            self.state.snapshot().and_then(|snapshot| if snapshot.branch.is_none() { snapshot.commit.clone().map(BranchReference::Revision) } else { None });
+        if let Err(problem) = self.show_new_branch_dialog(base, context) {
+            StatusMessage::set(context, problem);
+        }
+    }
 }
 
 /// What checking out a branch as the picker shows it leads to (GITBRANCH-020, GITBRANCH-023).
@@ -1008,6 +1171,26 @@ fn rename_target_problem(listing: &BranchList, branch: &str) -> Result<(), Strin
 /// Returns the part of a remote branch's name after the remote's name: `main` for `origin/main`, and `feature/x` for `origin/feature/x`.
 pub(crate) fn remote_short_name(remote_branch: &str) -> &str {
     remote_branch.split_once('/').map_or(remote_branch, |(_, rest)| rest)
+}
+
+/// Returns the base that `base_name` names in `snapshot`, with the branches `listing`: a local branch, one on a server, or another revision (GITHISTORY-013,
+/// GITHISTORY-014, GITHISTORY-060).
+fn resolve_dialog_base(base_name: &str, listing: &BranchList, snapshot: &RepositorySnapshot) -> BranchReference {
+    if let Some(branch) = listing.local_named(base_name) {
+        return BranchReference::Local(branch.name.clone());
+    }
+    if let Some(branch) = listing.remote_named(base_name) {
+        return BranchReference::Remote(branch.name.clone());
+    }
+    if snapshot.branch.as_deref() == Some(base_name) {
+        return BranchReference::Local(base_name.to_owned());
+    }
+    BranchReference::Revision(base_name.to_owned())
+}
+
+/// Returns whether `base_name` names the commit `commit`, in whole or as a short id of at least four characters.
+fn is_commit_reference(base_name: &str, commit: Option<&str>) -> bool {
+    commit.is_some_and(|commit| commit == base_name || (base_name.len() >= 4 && commit.starts_with(base_name)))
 }
 
 /// Returns the tab that `arguments["tab"]` names.

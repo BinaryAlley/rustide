@@ -548,20 +548,23 @@ impl GitOperation {
     }
 }
 
-/// A branch that an operation starts at: one of the repository, or one last seen on a server (GITBRANCH-040).
+/// A branch, or another revision, that an operation starts at: one of the repository, one last seen on a server, or a tag or commit that Git resolves
+/// (GITBRANCH-040, GITHISTORY-014, GITHISTORY-060).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BranchReference {
     /// A local branch, named as the picker shows it.
     Local(String),
     /// A branch on a server, named as the picker shows it, such as `origin/main`.
     Remote(String),
+    /// A tag, a commit or another revision that Git resolves, as Git names it; used when no branch has that name (GITHISTORY-014, GITHISTORY-060).
+    Revision(String),
 }
 
 impl BranchReference {
     /// Returns its name as the picker shows it.
     pub(crate) fn name(&self) -> &str {
         match self {
-            Self::Local(name) | Self::Remote(name) => name,
+            Self::Local(name) | Self::Remote(name) | Self::Revision(name) => name,
         }
     }
 
@@ -575,6 +578,26 @@ impl BranchReference {
         match self {
             Self::Local(name) => format!("refs/heads/{name}"),
             Self::Remote(name) => format!("refs/remotes/{name}"),
+            Self::Revision(revision) => revision.clone(),
+        }
+    }
+
+    /// Returns the name of its kind, as the operation that creates a branch takes it.
+    pub(crate) const fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Local(_) => "local",
+            Self::Remote(_) => "remote",
+            Self::Revision(_) => "revision",
+        }
+    }
+
+    /// Returns the reference of `kind` with `name`, or `None` when `kind` names none.
+    pub(crate) fn from_kind_and_name(kind: &str, name: String) -> Option<Self> {
+        match kind {
+            "local" => Some(Self::Local(name)),
+            "remote" => Some(Self::Remote(name)),
+            "revision" => Some(Self::Revision(name)),
+            _ => None,
         }
     }
 }
@@ -698,3 +721,7 @@ pub enum FailureReason {
     /// Anything else.
     Other,
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/git_operation.rs"]
+mod tests;

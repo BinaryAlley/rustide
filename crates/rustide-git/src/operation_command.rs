@@ -1489,8 +1489,8 @@ fn checkout_remote_branch_operation(arguments: &CommandArguments) -> Result<GitO
 fn new_branch_operation(arguments: &CommandArguments) -> Result<GitOperation, String> {
     let name = required_argument(arguments, "name")?;
     let base_name = required_argument(arguments, "base")?;
-    let is_remote = bool_argument(arguments, "base-remote")?;
-    let base = if is_remote { BranchReference::Remote(base_name) } else { BranchReference::Local(base_name) };
+    let kind = required_argument(arguments, "base-kind")?;
+    let base = BranchReference::from_kind_and_name(&kind, base_name).ok_or_else(|| format!("{kind} is not a kind of base. Use local, remote or revision."))?;
     Ok(GitOperation::CreateBranch { name, base, is_checked_out: bool_argument(arguments, "checkout")?, tracks_remote: bool_argument(arguments, "track")? })
 }
 

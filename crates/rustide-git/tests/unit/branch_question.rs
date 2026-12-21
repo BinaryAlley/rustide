@@ -7,7 +7,10 @@ use rustide_testkit::Override;
 
 use crate::{
     Branch, BranchCommit, BranchList, UniqueCommits,
-    branch_question::{BRANCHES_STILL_READING, CANCEL_ANSWER, DELETE_ANSWER, DeleteFacts, delete_question},
+    branch_question::{
+        BRANCHES_STILL_READING, CANCEL_ANSWER, CHECKOUT_LEAVING_ANSWER, CHECKOUT_LEAVING_COMMITS_KIND, DELETE_ANSWER, DeleteFacts, LeavingCommitsFacts,
+        NEW_BRANCH_ANSWER, checkout_leaving_commits_question, delete_question,
+    },
     fixtures::{RepositorySnapshotFixture, RepositorySnapshotOverrides},
 };
 
@@ -133,4 +136,34 @@ fn delete_question_when_no_commit_is_lost_should_say_so_and_not_mention_a_branch
     assert!(question.text.contains("No commit is lost"), "{}", &question.text);
     assert_eq!(question.note.as_deref(), Some("Only the local branch is deleted."));
     assert_eq!(question.items.len(), 0);
+}
+
+#[test]
+fn checkout_leaving_commits_question_when_one_commit_is_lost_should_name_it_and_offer_new_branch() {
+    // Arrange
+    let facts = LeavingCommitsFacts { top_folder: PathBuf::from("/work/Shop"), commit: "commit".to_owned(), target: "main".to_owned(), count: 1 };
+
+    // Act
+    let question = checkout_leaving_commits_question(&facts, CommandOrigin::User);
+    let labels: Vec<(&str, &str)> = question.labels.iter().map(|(id, label)| (*id, label.as_ref())).collect();
+
+    // Assert
+    assert_eq!(question.kind, CHECKOUT_LEAVING_COMMITS_KIND);
+    assert_eq!(question.title.as_ref(), "Checkout Branch");
+    assert!(question.text.contains("1 commit") && question.text.contains("main"), "{}", question.text);
+    assert!(question.text.contains("lost"), "{}", question.text);
+    assert_eq!(labels, [(NEW_BRANCH_ANSWER, "New Branch..."), (CHECKOUT_LEAVING_ANSWER, "Checkout"), (CANCEL_ANSWER, "Cancel")]);
+}
+
+#[test]
+fn checkout_leaving_commits_question_when_several_commits_are_lost_should_name_their_count() {
+    // Arrange
+    let facts = LeavingCommitsFacts { top_folder: PathBuf::from("/work/Shop"), commit: "commit".to_owned(), target: "feature".to_owned(), count: 3 };
+
+    // Act
+    let question = checkout_leaving_commits_question(&facts, CommandOrigin::User);
+
+    // Assert
+    assert!(question.text.contains("3 commits") && question.text.contains("feature"), "{}", question.text);
+    assert!(question.text.contains("them"), "{}", question.text);
 }

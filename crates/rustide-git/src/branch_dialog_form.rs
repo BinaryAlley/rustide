@@ -21,6 +21,17 @@ pub(crate) enum BranchDialogKind {
     },
 }
 
+/// What the base chosen in "Based on:" is (GITBRANCH-040, GITHISTORY-014, GITHISTORY-060).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BranchBaseKind {
+    /// A branch of this repository, or the current branch.
+    Branch,
+    /// A base chosen before the branches were read, so that whether it is a local or a remote branch is not known yet (GITBRANCH-072).
+    Pending,
+    /// A tag, a commit or another revision that Git resolves.
+    Revision,
+}
+
 /// The drop-down list of "Based on:" of the New Branch dialog (GITBRANCH-040).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BranchBaseList {
@@ -49,6 +60,8 @@ pub(crate) struct BranchDialogForm {
     pub(crate) base: String,
     /// Whether the chosen base is a branch on a server.
     pub(crate) is_base_remote: bool,
+    /// Whether the chosen base is a branch, a base whose branches have not been read yet, or another revision (GITHISTORY-014, GITHISTORY-060).
+    pub(crate) base_kind: BranchBaseKind,
     /// Whether "Checkout branch" is ticked.
     pub(crate) is_checkout_checked: bool,
     /// Whether "Track remote branch" was ticked or unticked by the user; `None` follows whether the names match.
@@ -64,13 +77,18 @@ pub(crate) struct BranchDialogForm {
 impl BranchDialogForm {
     /// Creates the form of the dialog to create a branch, based on `base` or else the current branch of `snapshot` (GITBRANCH-040).
     pub(crate) fn new_branch(listing: Option<&BranchList>, snapshot: &RepositorySnapshot, base: Option<BranchReference>) -> Self {
-        let (base_name, is_base_remote) = match base {
-            Some(BranchReference::Remote(name)) => (name, true),
-            Some(BranchReference::Local(name)) => (name, false),
+        let (base_name, is_base_remote, base_kind) = match base {
+            Some(BranchReference::Remote(name)) => (name, true, BranchBaseKind::Branch),
+            Some(BranchReference::Local(name)) => {
+                let kind =
+                    if listing.is_none() && snapshot.branch.as_deref() != Some(name.as_str()) { BranchBaseKind::Pending } else { BranchBaseKind::Branch };
+                (name, false, kind)
+            }
+            Some(BranchReference::Revision(name)) => (name, false, BranchBaseKind::Revision),
             None => {
                 let current = snapshot.branch.clone().unwrap_or_default();
                 let is_remote = listing.is_some_and(|listing| listing.remote_named(&current).is_some() && listing.local_named(&current).is_none());
-                (current, is_remote)
+                (current, is_remote, BranchBaseKind::Branch)
             }
         };
         Self {
@@ -78,6 +96,7 @@ impl BranchDialogForm {
             name: String::new(),
             base: base_name,
             is_base_remote,
+            base_kind,
             is_checkout_checked: true,
             track_override: None,
             base_list: BranchBaseList::default(),
@@ -94,12 +113,30 @@ impl BranchDialogForm {
             name: branch.to_owned(),
             base: String::new(),
             is_base_remote: false,
+            base_kind: BranchBaseKind::Branch,
             is_checkout_checked: false,
             track_override: None,
             base_list: BranchBaseList::default(),
             failure: None,
             window: None,
         }
+    }
+
+    /// Resolves a base that was chosen before the branches were read against `listing` and `snapshot` once they arrive (GITBRANCH-040, GITBRANCH-072).
+    pub(crate) fn resolve_base(&mut self, listing: &BranchList, snapshot: &RepositorySnapshot) {
+        if self.base_kind != BranchBaseKind::Pending {
+            return;
+        }
+        if listing.local_named(&self.base).is_some() || snapshot.branch.as_deref() == Some(self.base.as_str()) {
+            self.base_kind = BranchBaseKind::Branch;
+            return;
+        }
+        if listing.remote_named(&self.base).is_some() {
+            self.is_base_remote = true;
+            self.base_kind = BranchBaseKind::Branch;
+            return;
+        }
+        self.base_kind = BranchBaseKind::Revision;
     }
 
     /// Closes the dialog's window, when it has one.
@@ -179,8 +216,17 @@ impl BranchDialogForm {
         if self.base.is_empty() {
             return false;
         }
-        let is_in_listing = listing
-            .is_some_and(|listing| if self.is_base_remote { listing.remote_named(&self.base).is_some() } else { listing.local_named(&self.base).is_some() });
+        match self.base_kind {
+            BranchBaseKind::Revision => return true,
+            BranchBaseKind::Pending if listing.is_none() => return true,
+            BranchBaseKind::Branch | BranchBaseKind::Pending => {}
+        }
+        let is_in_listing = listing.is_some_and(|listing| match self.base_kind {
+            BranchBaseKind::Pending => listing.local_named(&self.base).is_some() || listing.remote_named(&self.base).is_some(),
+            BranchBaseKind::Revision => true,
+            BranchBaseKind::Branch if self.is_base_remote => listing.remote_named(&self.base).is_some(),
+            BranchBaseKind::Branch => listing.local_named(&self.base).is_some(),
+        });
         is_in_listing || (!self.is_base_remote && snapshot.branch.as_deref() == Some(self.base.as_str()))
     }
 

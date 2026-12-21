@@ -32,7 +32,7 @@ use crate::{
     branch_dialog_form::BranchDialogForm,
     branch_picker::{BranchPicker, register_overlay as register_branch_picker_overlay},
     branch_picker_state::BranchPickerState,
-    branch_question::{CANCEL_ANSWER as BRANCH_CANCEL_ANSWER, DELETE_ANSWER, DeleteFacts, delete_question},
+    branch_question::{CANCEL_ANSWER as BRANCH_CANCEL_ANSWER, DELETE_ANSWER, DeleteFacts, NoBranchCount, delete_question},
     branches_data::BranchesData,
     change_marks,
     changes_commands::{MANAGE_REMOTES, OPEN_IN_BROWSER, STAGE_RENAME},
@@ -163,8 +163,8 @@ pub struct GitService {
     operations: OperationList,
     /// How many operations start once the documents are saved that the user wanted to save for them.
     prepared_count: usize,
-    /// The last question about unsaved documents, so that it can be taken back when another solution is opened.
-    question: Option<QuestionId>,
+    /// The question that the service asked last, so that it can be taken back when another solution is opened.
+    pub(crate) question: Option<QuestionId>,
     /// Follows the operation that runs. Dropping it does not end the operation.
     operation_task: Option<Task<()>>,
     /// Names the operation that runs in the status bar when it takes long.
@@ -261,8 +261,19 @@ pub struct GitService {
     pub(crate) branch_box_bounds: ToolbarButtonBounds,
     /// How many commits a reset would take off the branch, read in the background for the question before it (GITHISTORY-061).
     reset_count: Option<ResetCount>,
+    /// The commits on no branch at the commit that is checked out, with the repository and commit they were counted at (GITBRANCH-033).
+    pub(crate) no_branch_count: Option<NoBranchCount>,
     /// The Git Repository window, while it is registered, whose branch filter the command `git.set-branch-filter` also sets (GITHISTORY-016).
     pub(crate) git_repository_window: Option<WeakEntity<GitRepositoryWindow>>,
+}
+
+/// What the read of the repository counted of the commits on no branch (GITBRANCH-033).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CountedNoBranch {
+    /// Whether the read ended with a reading; when it did not, what was counted before stays.
+    has_reading: bool,
+    /// The count, when a commit is checked out instead of a branch.
+    count: Option<NoBranchCount>,
 }
 
 /// How many commits a reset to a commit would take off the branch (GITHISTORY-061).
@@ -626,6 +637,7 @@ impl GitService {
             commit_files: CommitFilesState::default(),
             commit_files_generation: 0,
             reset_count: None,
+            no_branch_count: None,
             git_repository_window: None,
         }
     }
@@ -1461,6 +1473,7 @@ impl GitService {
         self.viewed_stash = None;
         self.commit_files = CommitFilesState::default();
         self.commit_files_generation = self.commit_files_generation.saturating_add(1);
+        self.no_branch_count = None;
         self.progress.read_is_long = false;
         self.progress.running_is_long = false;
         self.progress.running_is_named = false;
@@ -1564,6 +1577,7 @@ impl GitService {
         }));
         let running = self.reader.start_read(&folder);
         let known = Arc::clone(&self.state);
+        let counting_reader = Arc::clone(&self.reader);
         let executor = context.background_executor().clone();
         let started = executor.now();
         let read_rename_epoch = self.rename_epoch;
@@ -1572,15 +1586,16 @@ impl GitService {
             // Naming the whole value here keeps what ends the read until the result is there.
             drop(running);
             let data_folders = reading.as_ref().map_or_else(Vec::new, closed_folders);
-            (data_folders, BackgroundDrop::new(known.after_read(reading), executor))
+            let no_branch = count_no_branch(counting_reader.as_ref(), reading.as_ref());
+            (data_folders, BackgroundDrop::new(known.after_read(reading), executor), no_branch)
         });
         self.read = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-            let (data_folders, mut state) = read.await;
+            let (data_folders, mut state, no_branch) = read.await;
             let finished = service.update(task_context, |this, update_context| {
                 for data_folder in data_folders {
                     ClosedFolders::close(update_context, data_folder);
                 }
-                this.finish_read(state.take().flatten(), started, read_rename_epoch, update_context);
+                this.finish_read(state.take().flatten(), started, read_rename_epoch, no_branch, update_context);
             });
             if finished.is_err() {
                 tracing::debug!("the repository was read after the Git service was gone");
@@ -1591,12 +1606,22 @@ impl GitService {
 
     /// Takes over the result of the read that was started at `started`, when the last rename report had the epoch `read_rename_epoch`: `state`, or nothing
     /// when it is the same as before.
-    fn finish_read(&mut self, state: Option<RepositoryState>, started: Instant, read_rename_epoch: u64, context: &mut Context<'_, Self>) {
+    fn finish_read(
+        &mut self,
+        state: Option<RepositoryState>,
+        started: Instant,
+        read_rename_epoch: u64,
+        no_branch: CountedNoBranch,
+        context: &mut Context<'_, Self>,
+    ) {
         let now = context.background_executor().now();
         self.read = None;
         self.progress.read_is_long = false;
         self.read_progress = None;
         self.last_read = Some((now, now.saturating_duration_since(started)));
+        if no_branch.has_reading {
+            self.no_branch_count = no_branch.count;
+        }
         if let Some(state) = state {
             self.show(state, context);
         }
@@ -1779,6 +1804,11 @@ impl GitService {
                 return self.read_reset_count(wanted, commit.clone(), context);
             }
         }
+        if let Some(facts) = self.leaving_commits_facts(&requested.operation) {
+            let saves_documents = !requested.documents.is_empty();
+            self.ask_leaving_commits(wanted, facts, saves_documents, context)?;
+            return Ok(None);
+        }
         if let Some(confirmation) = self.confirmation_of(&requested) {
             let saves_documents = !requested.documents.is_empty();
             self.ask_confirmation(wanted, confirmation, saves_documents, context)?;
@@ -1787,6 +1817,17 @@ impl GitService {
         let number = self.operations.add(requested);
         self.start_next_operation(context);
         Ok(Some(number))
+    }
+
+    /// Returns the operation that `wanted` stands for in the repository as it is now, for a question that was answered (GITBASE-063).
+    pub(crate) fn requested_now(&mut self, wanted: &WantedOperation, context: &mut Context<'_, Self>) -> Result<RequestedOperation, String> {
+        self.check_command(wanted.command, context).and_then(|()| self.request(wanted, context))
+    }
+
+    /// Starts `requested`, whose question was answered and whose facts did not change (GITBASE-063).
+    pub(crate) fn start_requested(&mut self, requested: RequestedOperation, context: &mut Context<'_, Self>) {
+        self.operations.add(requested);
+        self.start_next_operation(context);
     }
 
     /// Reads in the background how many commits a reset to `commit` takes off the branch, and then asks the question before the reset (GITHISTORY-061).
@@ -3255,6 +3296,25 @@ fn success_message_of(operation: &GitOperation, snapshot: &RepositorySnapshot) -
         | GitOperation::AmendMessage { .. }
         | GitOperation::UndoBranchChange { .. } => None,
     }
+}
+
+/// Returns what the read `reading` counted of the commits that the checked-out commit has on no branch and no branch of the server (GITBRANCH-033).
+fn count_no_branch(reader: &dyn RepositoryReader, reading: Option<&RepositoryReading>) -> CountedNoBranch {
+    let Some(snapshot) = reading.and_then(RepositoryReading::snapshot) else {
+        return CountedNoBranch { has_reading: reading.is_some(), count: None };
+    };
+    let count = if snapshot.branch.is_none() {
+        snapshot.commit.as_deref().and_then(|commit| match reader.count_commits_on_no_branch(&snapshot.top_folder) {
+            Ok(count) => Some(NoBranchCount { top_folder: snapshot.top_folder.clone(), commit: commit.to_owned(), count }),
+            Err(error) => {
+                tracing::warn!(%error, "the commits on no branch could not be counted");
+                None
+            }
+        })
+    } else {
+        None
+    };
+    CountedNoBranch { has_reading: true, count }
 }
 
 /// Returns the folders that hold the data of the repository that `reading` found, closed to agents by the name Git has for them and by the one behind links
