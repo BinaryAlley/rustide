@@ -43,7 +43,7 @@ impl GitMessage {
     pub(crate) fn reason(&self) -> &str {
         let lines = || self.text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with("hint:"));
         let first_with = |beginnings: [&str; 2]| lines().find(|line| beginnings.iter().any(|beginning| line.starts_with(beginning)));
-        let rejected = lines().find(|line| line.contains("[rejected]"));
+        let rejected = lines().find(|line| line.contains("[rejected]") || line.contains("[remote rejected]"));
         // When there is nothing to commit, Git says so without calling it an error, after a line that only names the branch.
         rejected.or_else(|| first_with(["fatal:", "error:"])).or_else(|| first_with(["nothing ", "no changes "])).or_else(|| lines().next()).unwrap_or_default()
     }

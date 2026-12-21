@@ -292,6 +292,33 @@ fn push_when_the_server_has_no_branch_yet_should_create_it_and_follow_it() {
     assert_eq!(state.pointer("/outgoingCount"), Some(&json!(0_u64)));
 }
 
+/// Covers GITREMOTE-041: Push uses the remote that the user's configuration names for pushing.
+#[test]
+fn push_when_configuration_names_a_push_remote_should_send_there() {
+    // Arrange
+    let repository = repository_with_initial_commit().expect("git works");
+    let origin = add_bare_remote(&repository, "origin").expect("git works");
+    let backup = repository.root().join("backup.git");
+    fs::create_dir_all(&backup).expect("the folder is writable");
+    repository.git_in(&backup, ["init", "--bare", "--quiet"], b"").expect("git works");
+    repository.git(["remote", "add", "backup", &url_of(&backup)]).expect("git works");
+    repository.git(["config", "remote.pushDefault", "backup"]).expect("git works");
+    commit_in(&repository, &repository.folder(), "b.txt", "local work\n", "local work", false).expect("git works");
+    let mut shell = shell_for(&repository);
+
+    // Act
+    let outcome = shell.run("git.push", &[]);
+    shell.finish_reading();
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Started { .. }), "{outcome:?}");
+    let on_backup = repository.git_in(&backup, ["log", "--format=%s", "main"], b"").expect("git works");
+    let on_origin = repository.git_in(&origin, ["log", "--format=%s", "main"], b"").expect("git works");
+    assert!(on_backup.contains("local work"), "{on_backup}");
+    assert!(!on_origin.contains("local work"), "origin is not the push remote: {on_origin}");
+    assert_eq!(bar_text(&shell), "Pushed main to backup.");
+}
+
 /// Covers GITREMOTE-042 and GITREMOTE-072: a push the server refuses opens the Push failed dialog as a question, and Pull then Push brings both sides together.
 #[test]
 fn push_when_the_server_is_ahead_should_offer_pull_then_push_and_do_it() {

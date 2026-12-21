@@ -176,6 +176,63 @@ fn rebase_conflict_when_keep_current_is_run_should_keep_the_users_commit_and_con
     assert_eq!(subjects.lines().collect::<Vec<_>>(), ["mine", "upstream"]);
 }
 
+/// Covers GITCONFLICT-003 and GITCONFLICT-050: Skip leaves the commit the rebase stopped at out and finishes the rebase.
+#[test]
+fn rebase_conflict_when_skip_is_run_should_leave_the_commit_out() {
+    // Arrange
+    let repository = repository_with_initial_commit().expect("git works");
+    let remote = add_bare_remote(&repository, "origin").expect("git works");
+    let other = clone_remote(&repository, &remote, "Other").expect("git works");
+    commit_in(&repository, &other, "a.txt", "upstream\n", "upstream", true).expect("git works");
+    commit_in(&repository, &repository.folder(), "a.txt", "mine\n", "mine", false).expect("git works");
+    repository.git(["config", "pull.rebase", "true"]).expect("git works");
+    let mut shell = shell_for(&repository);
+    shell.run("git.pull", &[]);
+    shell.finish_reading();
+
+    // Act
+    let skipped = shell.run("git.skip-commit", &[]);
+    shell.finish_reading();
+
+    // Assert
+    assert!(matches!(skipped, CommandOutcome::Started { .. }), "{skipped:?}");
+    let state = shell.repository();
+    assert_eq!(state.pointer("/ongoingOperation"), Some(&Value::Null), "{state}");
+    assert_eq!(fs::read_to_string(repository.path("a.txt")).ok().as_deref(), Some("upstream\n"));
+    let subjects = repository.git(["log", "--format=%s"]).expect("git works");
+    assert_eq!(subjects.lines().next(), Some("upstream"), "{subjects}");
+    assert!(!subjects.lines().any(|line| line == "mine"), "the skipped commit is left out: {subjects}");
+}
+
+/// Covers GITCONFLICT-022: where one side deleted the file in conflict, Keep Current deletes it and Take Incoming brings it back.
+#[test]
+fn conflict_when_one_side_deleted_the_file_should_delete_or_restore_it() {
+    for (command, is_deleted) in [("git.keep-current", true), ("git.take-incoming", false)] {
+        // Arrange
+        let repository = repository_with_initial_commit().expect("git works");
+        let remote = add_bare_remote(&repository, "origin").expect("git works");
+        let other = clone_remote(&repository, &remote, "Other").expect("git works");
+        commit_in(&repository, &other, "a.txt", "incoming\n", "incoming", true).expect("git works");
+        fs::remove_file(repository.path("a.txt")).expect("the folder is writable");
+        repository.git(["add", "--all"]).expect("git works");
+        repository.git(["commit", "--quiet", "-m", "delete a"]).expect("git works");
+        let mut shell = shell_for(&repository);
+        shell.run("git.pull", &[]);
+        shell.finish_reading();
+        let path = path_of(&repository, "a.txt");
+
+        // Act
+        let resolved = shell.run(command, &[("path", &path)]);
+        shell.finish_reading();
+
+        // Assert
+        assert!(matches!(resolved, CommandOutcome::Started { .. }), "case: {command}: {resolved:?}");
+        let exists = repository.path("a.txt").exists();
+        assert_eq!(!exists, is_deleted, "case: {command}");
+        assert_eq!(shell.repository().pointer("/fileCounts/unmerged"), Some(&json!(0_u64)), "case: {command}");
+    }
+}
+
 /// Covers GITCONFLICT-030 and GITBASE-060: Abort asks first, with Cancel as the default, and puts the branch back.
 #[test]
 fn abort_when_asked_should_keep_the_conflict_on_cancel_and_put_the_branch_back_on_abort() {
@@ -338,6 +395,72 @@ fn commit_and_push_when_run_should_commit_push_and_empty_the_message() {
     assert!(on_server.lines().any(|line| line == "Add the total"), "{on_server}");
     let text = bar_text(&shell);
     assert!(text.contains("was created") && text.contains("Pushed main to origin."), "{text}");
+    assert_eq!(shell.commit_message(), "", "the message box is emptied");
+}
+
+/// Covers GITCHANGES-039 and GITREMOTE-050: Commit and Sync commits, pulls the server's commits and pushes the result, and empties the message box.
+#[test]
+fn commit_and_sync_when_run_should_commit_pull_and_push() {
+    // Arrange
+    let repository = repository_with_initial_commit().expect("git works");
+    let remote = add_bare_remote(&repository, "origin").expect("git works");
+    let other = clone_remote(&repository, &remote, "Other").expect("git works");
+    commit_in(&repository, &other, "a.txt", "from elsewhere\n", "elsewhere", true).expect("git works");
+    repository.write("b.txt", "new work\n").expect("git works");
+    let mut shell = shell_for(&repository);
+    shell.run("git.set-commit-message", &[("text", "Add b")]);
+
+    // Act
+    let outcome = shell.run("git.commit-and-sync", &[]);
+    shell.finish_reading();
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Started { .. }), "{outcome:?}");
+    let on_server = repository.git_in(&remote, ["log", "--format=%s", "main"], b"").expect("git works");
+    assert!(on_server.lines().any(|line| line == "Add b") && on_server.lines().any(|line| line == "elsewhere"), "{on_server}");
+    assert_eq!(fs::read_to_string(repository.path("a.txt")).ok().as_deref(), Some("from elsewhere\n"));
+    let text = bar_text(&shell);
+    assert!(text.contains("was created") && text.contains("Pushed main to origin."), "{text}");
+    assert_eq!(shell.commit_message(), "", "the message box is emptied");
+}
+
+/// Makes `path` executable on Unix, where Git runs a hook only when it is; other systems need nothing.
+#[cfg(unix)]
+fn make_executable(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+}
+
+/// Covers GITCHANGES-039, GITREMOTE-045 and GITBASE-035: when the server refuses the push after a commit, the commit stays, the bar names the part that
+/// failed with the server's message, and no question about pulling opens.
+#[test]
+fn commit_and_push_when_the_server_refuses_the_push_should_keep_the_commit_and_say_so() {
+    // Arrange
+    let repository = repository_with_initial_commit().expect("git works");
+    let remote = add_bare_remote(&repository, "origin").expect("git works");
+    let hook = remote.join("hooks").join("pre-receive");
+    fs::write(&hook, "#!/bin/sh\necho 'protected branch hook declined'\nexit 1\n").expect("the remote is writable");
+    #[cfg(unix)]
+    make_executable(&hook).expect("the remote is writable");
+    repository.write("b.txt", "new work\n").expect("git works");
+    let mut shell = shell_for(&repository);
+    shell.run("git.set-commit-message", &[("text", "Add b")]);
+
+    // Act
+    let outcome = shell.run("git.commit-and-push", &[]);
+    shell.finish_reading();
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Started { .. }), "{outcome:?}");
+    let local = repository.git(["log", "--format=%s", "-1"]).expect("git works");
+    assert_eq!(local.trim(), "Add b", "the commit stays");
+    let on_server = repository.git_in(&remote, ["log", "--format=%s", "main"], b"").expect("git works");
+    assert!(!on_server.lines().any(|line| line == "Add b"), "the server refused it: {on_server}");
+    let text = bar_text(&shell);
+    assert!(text.contains("The commit was created, but the push failed"), "{text}");
+    assert!(text.contains("declined"), "Git's own message is passed on: {text}");
+    assert_eq!(question(&shell).get("id"), Some(&Value::Null), "no pull question opens for another refusal");
     assert_eq!(shell.commit_message(), "", "the message box is emptied");
 }
 
