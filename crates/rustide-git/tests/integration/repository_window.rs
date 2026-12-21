@@ -282,6 +282,10 @@ fn open_when_called_should_show_the_branches_history_and_title() {
     assert!(repository.git.bounds("git-history-row-2").is_some(), "the newest commit is drawn below the two bands");
     assert!(repository.git.bounds("git-history-band-local").is_some(), "the Local History band is drawn");
     assert!(repository.git.bounds("git-history-band-incoming").is_some(), "the Incoming band is drawn");
+    for part in ["labels", "graph", "message", "author", "date", "id"] {
+        let selector: &'static str = Box::leak(format!("git-history-row-2-{part}").into_boxed_str());
+        assert!(repository.git.bounds(selector).is_some(), "the commit row draws its {part}");
+    }
     let is_file = documents
         .get("documents")
         .and_then(Value::as_array)
@@ -925,6 +929,10 @@ fn history_should_separate_incoming_and_outgoing_commits_and_filter_the_unsynced
     let filtered = window.state();
     let _back = window.run("git.toggle-unsynced-only", &[]);
     let toolbar = window.state().get("toolbar").cloned().unwrap_or_default();
+    drop(window.run("git.toggle-history-band", &[("band", "incoming")]));
+    let band_collapsed = window.state();
+    drop(window.run("git.toggle-history-band", &[("band", "incoming")]));
+    let band_open = window.state();
 
     // Assert
     assert_eq!(state.get("bands").and_then(|bands| bands.get("incomingCount")), Some(&json!(1)), "{state}");
@@ -972,6 +980,8 @@ fn history_should_separate_incoming_and_outgoing_commits_and_filter_the_unsynced
             .all(|commit| commit.get("isOutgoing") == Some(&json!(true)) || commit.get("isIncoming") == Some(&json!(true)))),
         "{filtered}"
     );
+    assert_eq!(band_collapsed.get("bands").and_then(|bands| bands.get("isIncomingCollapsed")), Some(&json!(true)), "the band's chevron collapses it");
+    assert_eq!(band_open.get("bands").and_then(|bands| bands.get("isIncomingCollapsed")), Some(&json!(false)), "and opens it again");
     assert_eq!(
         toolbar
             .as_array()
@@ -1002,6 +1012,10 @@ fn context_menus_should_offer_the_rows_of_the_spec_with_later_stages_not_impleme
     window.right_click("git-history-row-3");
     let older_commit_menu = window.context_menu();
     window.press("escape");
+    drop(window.run("git.toggle-branch-folder", &[("folder", "tags")]));
+    window.git.window.run_until_parked();
+    window.right_click("git-branches-row-5");
+    let tag_menu = window.context_menu();
     drop(window.run("git.toggle-commit-details-full-height", &[]));
     drop(window.run("git.toggle-tag-labels", &[]));
 
@@ -1062,6 +1076,21 @@ fn context_menus_should_offer_the_rows_of_the_spec_with_later_stages_not_impleme
     );
     assert_eq!(row_of(&commit_menu, "git.compare-commits").get("isImplemented"), Some(&json!(false)), "Compare belongs to L1: {commit_menu:?}");
     assert_eq!(row_of(&commit_menu, "git.compare-commits").get("isEnabled"), Some(&json!(false)), "{commit_menu:?}");
+    let tag_labels: Vec<String> = tag_menu.iter().filter_map(|row| row.get("label")?.as_str().map(str::to_owned)).collect();
+    for label in [
+        "Checkout Tip Commit (--detach)",
+        "New Local Branch From...",
+        "Rebase the current branch onto it",
+        "Reset",
+        "Cherry-Pick",
+        "Delete",
+        "View History",
+        "Push",
+    ] {
+        assert!(tag_labels.iter().any(|shown| shown == label), "the tag menu has {label}: {tag_labels:?}");
+    }
+    assert_eq!(row_of(&tag_menu, "git.push-tag").get("isImplemented"), Some(&json!(true)), "{tag_menu:?}");
+    assert_eq!(row_of(&tag_menu, "git.delete-tag").get("isImplemented"), Some(&json!(true)), "{tag_menu:?}");
 }
 
 /// Covers GITHISTORY-017: a double click on a branch only selects it unless the setting is on, and with the setting on it checks the branch out; a double
