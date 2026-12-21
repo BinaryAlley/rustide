@@ -194,6 +194,9 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Language services | Highlight references to symbol under cursor | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYMHIGH-021 | on | on | setting exists | `editor.highlight-symbol-references` |
 | Language services | Highlight related keywords under cursor | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | — |
 | Language services | Enable reference hints | [Text Editor > Reference Hints](pages/text-editor.md), OPTEDITOR-006 | REFHINT-040 | on | on | fixed in the spec | `editor.show-reference-hints` |
+| Inheritance margin | Show inheritance margin | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | INHERIT-040 | on | on | fixed in the spec | `editor.show-inheritance-margin` |
+| Inheritance margin | Combine inheritance margin with indicator margin | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | INHERIT-008, INHERIT-040 | off | off | fixed in the spec | `editor.combine-inheritance-margin-with-indicator-margin` |
+| Inheritance margin | Include global imports | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | INHERIT-022, INHERIT-040 | on | on | fixed in the spec | `editor.include-global-imports-in-inheritance-margin` |
 | Language services | Show Inlay hints | [Text Editor > Inlay Hints](pages/text-editor.md), OPTEDITOR-005 | — | — | While Pressing Alt+F1 | behavior missing | — |
 | Language services | Place 'System' directives first when sorting usings | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | off | behavior missing | — |
 | Language services | Add missing using directives on paste | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | off | behavior missing | — |

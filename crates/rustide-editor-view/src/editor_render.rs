@@ -40,7 +40,7 @@ impl EditorView {
         let font_size = px(theme.fonts.editor_size.get() * zoom.factor());
         let cell_width = character_width(&font, font_size, window);
         let snapshot = model.snapshot();
-        let geometry = EditorGeometry::new(&theme.metrics, model.settings(), zoom, cell_width, snapshot.line_count());
+        let geometry = EditorGeometry::new(&theme.metrics, model.settings(), zoom, cell_width, snapshot.line_count(), self.inheritance.place());
         let scroll_bar_width = theme.metrics.editor_scroll_bar_width.get();
         let size_now = self.text_area_size(theme, window);
         let viewport =
@@ -80,7 +80,8 @@ impl EditorView {
             typing_receiver: self.typing_receiver.clone(),
             focus_handle: self.focus_handle.clone(),
         };
-        self.render_text_container(paint, scroll_bar_width, mark_tooltips, context)
+        let icons = self.render_inheritance_icons(&paint, theme, window, context);
+        self.render_text_container(paint, scroll_bar_width, mark_tooltips, icons, context)
     }
 
     /// Returns the change marks of the margin and of the scroll bar for the frame, and an invisible element with a tooltip over each margin mark
@@ -114,6 +115,7 @@ impl EditorView {
         paint: EditorPaint,
         scroll_bar_width: f32,
         mark_tooltips: Vec<AnyElement>,
+        icons: Vec<AnyElement>,
         context: &mut Context<'_, Self>,
     ) -> AnyElement {
         self.geometry = Some(paint.geometry);
@@ -126,7 +128,8 @@ impl EditorView {
             .on_mouse_down(MouseButton::Left, context.listener(Self::pointer_down))
             .on_scroll(context.listener(Self::wheel))
             .child(text_canvas(paint, recorded, scroll_bar_width))
-            .children(mark_tooltips);
+            .children(mark_tooltips)
+            .children(icons);
         let text = self.with_key_contexts(text);
         let shown = context.entity();
         let corner = self.corner.render(scroll_bar_width, move |app| {
@@ -322,6 +325,7 @@ impl Render for EditorView {
         self.refresh_semantics(context);
         self.follow_window(window.is_window_active(), context);
         self.take_wanted_focus(window, context);
+        self.sync_inheritance_menu(window, context);
         let theme = ActiveTheme::of(context);
         let root = div().size_full().flex().flex_col().bg(to_color(theme.colors.editor_surface));
         let message = self.load_error().map(ToOwned::to_owned).or_else(|| self.model().is_none().then(|| format!("Opening {}...", self.file_path().display())));
@@ -345,7 +349,13 @@ impl Render for EditorView {
         let bars = self.model().map_or_default(|model| self.render_bars(model, &theme, window, context));
         let completion_list = self.render_completion_list(&theme, window);
         let information = self.render_information(&theme, window, context);
-        root.child(text_area).children(bars).children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone())).children(completion_list).children(information)
+        let inheritance_menu = self.inheritance_menu.as_ref().map(|(popup, _)| popup.clone());
+        root.child(text_area)
+            .children(bars)
+            .children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone()))
+            .children(completion_list)
+            .children(information)
+            .children(inheritance_menu)
     }
 }
 

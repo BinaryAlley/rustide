@@ -919,3 +919,45 @@ fn dark_theme_when_called_should_size_the_branch_picker_and_its_dialogs_as_measu
     assert_eq!((metrics.git_branch_rename_dialog_width, metrics.git_branch_rename_dialog_height), (pixels(484.0), pixels(111.0)), "GITBRANCH-050");
     assert!(metrics.git_branch_dialog_base_list_min_height < metrics.git_branch_dialog_base_list_max_height);
 }
+
+/// Covers THEMEDARK-334 and the measurements of specs/editor/inheritance-margin.md: the inheritance margin's size, its list's rows and insets, and its
+/// colors.
+#[test]
+fn dark_theme_when_called_should_size_and_color_the_inheritance_margin_and_its_list() {
+    // Arrange
+    let theme = dark_theme();
+    let metrics = theme.metrics;
+    let colors = theme.colors;
+    let pixels = LogicalPixels::new;
+
+    // Assert
+    assert_eq!((metrics.editor_inheritance_margin, metrics.editor_inheritance_border), (pixels(18.0), pixels(1.0)), "INHERIT-001, INHERIT-007");
+    assert_eq!(metrics.inheritance_menu_max_height, pixels(400.0), "INHERIT-010");
+    assert_eq!(metrics.inheritance_menu_padding, pixels(2.0), "INHERIT-011");
+    assert_eq!(
+        (
+            metrics.inheritance_menu_heading_icon_left,
+            metrics.inheritance_menu_heading_text_left,
+            metrics.inheritance_menu_target_icon_left,
+            metrics.inheritance_menu_target_text_left
+        ),
+        (pixels(7.0), pixels(31.0), pixels(22.0), pixels(46.0)),
+        "INHERIT-011"
+    );
+    assert_eq!(
+        (
+            metrics.inheritance_menu_scroll_column,
+            metrics.inheritance_menu_scroll_width,
+            metrics.inheritance_menu_scroll_inset,
+            metrics.inheritance_menu_scroll_arrow_width,
+            metrics.inheritance_menu_scroll_arrow_height
+        ),
+        (pixels(18.0), pixels(9.0), pixels(5.0), pixels(7.0), pixels(4.0)),
+        "INHERIT-010"
+    );
+    assert_eq!(colors.inheritance_menu_heading_fill, ThemeColor::rgb(0x33, 0x33, 0x33), "THEMEDARK-334");
+    assert_eq!(colors.inheritance_menu_scroll_arrow, ThemeColor::rgb(0x99, 0x99, 0x99), "THEMEDARK-334");
+    assert_eq!(colors.scroll_bar_thumb, ThemeColor::rgb(0x4D, 0x4D, 0x4D), "the list's thumb is the scroll bar thumb");
+    assert_eq!(colors.menu_fill, ThemeColor::rgb(0x2E, 0x2E, 0x2E), "the hover box and list use the menu fill");
+    assert_eq!(colors.menu_border, ThemeColor::rgb(0x42, 0x42, 0x42), "the hover box and list use the menu border");
+}

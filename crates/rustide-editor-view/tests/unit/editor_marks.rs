@@ -10,7 +10,7 @@ use rustide_user_interface::{MarkTrack, TextMarkKind};
 use super::EditorMarks;
 use crate::{
     editor_frame::{EditorFrame, FrameRectangle, Viewport},
-    editor_geometry::EditorGeometry,
+    editor_geometry::{EditorGeometry, InheritanceMarginPlace},
 };
 
 /// The kind of the marks in these tests.
@@ -57,7 +57,8 @@ fn marks(model: &EditorModel, places: impl IntoIterator<Item = Range<usize>>) ->
 /// their width in columns, rounded.
 fn behind_text(marks: &EditorMarks, model: &EditorModel, scroll_left: f32) -> Vec<(f32, f32, f32)> {
     let theme = Theme::dark();
-    let geometry = EditorGeometry::new(&theme.metrics, model.settings(), ZoomLevel::NORMAL, CHARACTER, model.snapshot().line_count());
+    let geometry =
+        EditorGeometry::new(&theme.metrics, model.settings(), ZoomLevel::NORMAL, CHARACTER, model.snapshot().line_count(), InheritanceMarginPlace::Hidden);
     let viewport = Viewport { scroll_top: 0.0, scroll_left, width: 800.0, height: 600.0 };
     let frame = EditorFrame::build(model, &geometry, viewport);
     let colored = marks.behind_text(model, &frame, (&geometry, viewport), 1.0, &theme.colors);
@@ -70,7 +71,8 @@ fn behind_text(marks: &EditorMarks, model: &EditorModel, scroll_left: f32) -> Ve
 /// Returns the rectangles of the area at `places` in a view of `model` that is scrolled `scroll_left` columns to the right, as [`behind_text`] does.
 fn searched_area(model: &EditorModel, places: &[(usize, usize)], scroll_left: f32) -> Vec<(f32, f32, f32)> {
     let theme = Theme::dark();
-    let geometry = EditorGeometry::new(&theme.metrics, model.settings(), ZoomLevel::NORMAL, CHARACTER, model.snapshot().line_count());
+    let geometry =
+        EditorGeometry::new(&theme.metrics, model.settings(), ZoomLevel::NORMAL, CHARACTER, model.snapshot().line_count(), InheritanceMarginPlace::Hidden);
     let viewport = Viewport { scroll_top: 0.0, scroll_left, width: 800.0, height: 600.0 };
     let frame = EditorFrame::build(model, &geometry, viewport);
     let ranges: Arc<[Range<ByteOffset>]> = places.iter().map(|(start, end)| ByteOffset::new(*start)..ByteOffset::new(*end)).collect();

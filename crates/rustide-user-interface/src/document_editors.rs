@@ -21,6 +21,11 @@ pub(crate) fn set_main_document_well(app: &mut App, documents: &Entity<DocumentW
     app.set_global(MainDocumentWell(documents.clone()));
 }
 
+/// Returns the main window's document well, or `None` when no document well has been set up.
+pub(crate) fn main_document_well(app: &App) -> Option<Entity<DocumentWell>> {
+    app.try_global::<MainDocumentWell>().map(|main| main.0.clone())
+}
+
 /// Returns the active document of the main window's document well, or `None` when no document is open or no
 /// document well has been set up.
 pub fn active_document(app: &App) -> Option<DocumentEntry> {

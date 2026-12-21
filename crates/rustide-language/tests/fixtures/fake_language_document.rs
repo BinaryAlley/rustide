@@ -12,11 +12,11 @@ use parking_lot::Mutex;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
-    CompletionItemId, CompletionTrigger, LanguageDocument, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription, PendingHighlights,
-    PendingInformation, PendingReferenceCount, SemanticClassification,
+    CompletionItemId, CompletionTrigger, GlobalImports, LanguageDocument, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription,
+    PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingReferenceCount, SemanticClassification,
     fixtures::fake_language_service::{
         FakeCall, FakeCallKind, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeHighlightRequest, FakeInformationRequest,
-        FakeLanguageServiceShared,
+        FakeInheritanceRequest, FakeLanguageServiceShared,
     },
 };
 
@@ -70,6 +70,14 @@ impl LanguageDocument for FakeLanguageDocument {
         let call = shared.count_calls.len();
         shared.count_calls.push(FakeCall::new(self.document, FakeCountRequest { snapshot: snapshot.clone(), name, limit }, answer));
         Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::count_calls_mut, call })
+    }
+
+    fn inheritance_margin(&mut self, snapshot: &TextSnapshot, range: Range<ByteOffset>, global_imports: GlobalImports) -> PendingInheritanceMargin {
+        let mut shared = self.shared.lock();
+        let answer = (!shared.is_held(FakeCallKind::InheritanceMargin)).then(|| Ok(shared.inheritance_of(snapshot, range.clone(), global_imports)));
+        let call = shared.inheritance_calls.len();
+        shared.inheritance_calls.push(FakeCall::new(self.document, FakeInheritanceRequest { snapshot: snapshot.clone(), range, global_imports }, answer));
+        Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::inheritance_calls_mut, call })
     }
 
     fn highlight_symbol(&mut self, snapshot: &TextSnapshot, position: ByteOffset) -> PendingHighlights {

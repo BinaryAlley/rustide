@@ -3,7 +3,9 @@
 
 use std::task::{Context, Poll, Waker};
 
-use rustide_language::{CompletionItemId, CompletionTrigger, LanguageDocument, LanguageServiceError, fixtures::FakeLanguageDocumentWithoutCompletion};
+use rustide_language::{
+    CompletionItemId, CompletionTrigger, GlobalImports, LanguageDocument, LanguageServiceError, fixtures::FakeLanguageDocumentWithoutCompletion,
+};
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
 
 #[test]
@@ -99,4 +101,19 @@ fn describe_symbol_when_the_language_describes_nothing_should_answer_none_at_onc
     // Assert
     let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
     assert_eq!(answer, Poll::Ready(Ok(None)));
+}
+
+/// Covers INHERIT-030: a language that finds no inheritance relationships says so at once.
+#[test]
+fn inheritance_margin_when_the_language_finds_nothing_should_answer_an_empty_list_at_once() {
+    // Arrange
+    let mut document = FakeLanguageDocumentWithoutCompletion;
+    let snapshot = TextSnapshot::new("class Garden\n", TextVersion::new(1));
+
+    // Act
+    let mut pending = document.inheritance_margin(&snapshot, ByteOffset::new(0)..snapshot.length(), GlobalImports::Included);
+
+    // Assert
+    let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    assert!(matches!(&answer, Poll::Ready(Ok(items)) if items.is_empty()), "unexpected answer: {answer:?}");
 }

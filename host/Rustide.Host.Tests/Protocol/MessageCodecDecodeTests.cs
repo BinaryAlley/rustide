@@ -455,4 +455,33 @@ public sealed class MessageCodecDecodeTests
             Assert.Equal([solutionFolder, "a.csproj"], request.ProjectPaths);
         }
     }
+    [Fact]
+    public void DecodeMessageToHost_WhenLineIsInheritanceMarginRequest_ShouldReturnTheRequest()
+    {
+        // Arrange
+        const string Line = """{"type":"inheritanceMarginRequest","body":{"requestId":9,"path":"C:/Sample/Shelf.cs","version":4,"start":10,"end":152,"includeGlobalImports":true}}""";
+
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost(Line);
+
+        // Assert
+        Assert.Equal(new InheritanceMarginRequest(9, "C:/Sample/Shelf.cs", 4, 10, 152, true), message);
+    }
+
+    [Theory]
+    [InlineData("without includeGlobalImports", """{"type":"inheritanceMarginRequest","body":{"requestId":9,"path":"p","version":4,"start":10,"end":152}}""")]
+    [InlineData("without end", """{"type":"inheritanceMarginRequest","body":{"requestId":9,"path":"p","version":4,"start":10}}""")]
+    [InlineData("with an unknown relationship", """{"type":"inheritanceMarginRequest","body":{"requestId":9,"path":"p","version":4,"start":10,"end":152,"includeGlobalImports":false,"relationship":"x"}}""")]
+    [InlineData("with includeGlobalImports as a number", """{"type":"inheritanceMarginRequest","body":{"requestId":9,"path":"p","version":4,"start":10,"end":152,"includeGlobalImports":1}}""")]
+    [InlineData("with an end past 32 bits", """{"type":"inheritanceMarginRequest","body":{"requestId":9,"path":"p","version":4,"start":10,"end":4294967296,"includeGlobalImports":false}}""")]
+    public void DecodeMessageToHost_WhenInheritanceMarginRequestIsMalformed_ShouldThrowInvalidMessage(string kind, string line)
+    {
+        // Act
+        void Act() => MessageCodec.DecodeMessageToHost(line);
+
+        // Assert
+        InvalidMessageException exception = Assert.Throws<InvalidMessageException>(Act);
+        Assert.False(string.IsNullOrWhiteSpace(exception.Message), kind);
+    }
+
 }

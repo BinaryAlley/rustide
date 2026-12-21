@@ -8,7 +8,7 @@ use rustide_theme::Theme;
 
 use crate::{
     editor_frame::{EditorFrame, Viewport},
-    editor_geometry::EditorGeometry,
+    editor_geometry::{EditorGeometry, InheritanceMarginPlace},
 };
 
 /// The text the tests show: a class with a method, and a call whose arguments span lines.
@@ -24,7 +24,7 @@ fn model(text: &str) -> EditorModel {
 
 /// Returns the geometry of `model` at 100% with 8 px characters.
 fn geometry(model: &EditorModel) -> EditorGeometry {
-    EditorGeometry::new(&Theme::dark().metrics, model.settings(), ZoomLevel::NORMAL, 8.0, model.snapshot().line_count())
+    EditorGeometry::new(&Theme::dark().metrics, model.settings(), ZoomLevel::NORMAL, 8.0, model.snapshot().line_count(), InheritanceMarginPlace::Hidden)
 }
 
 /// Returns a viewport scrolled to `scroll_top` rows, 800 by 600 pixels.

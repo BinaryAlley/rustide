@@ -651,6 +651,12 @@ are there.
   THEMEDARK-101. Text 12 px from the left edge, lines 15 px apart, 8 px before each further part, at most 1,250 px wide, 1 px
   below the line of the name; 7.5 px above the first line and below the last, from the height of a box with two lines (45 px).
   The space right of the text is as wide as the one left of it (decision).
+- **THEMEDARK-334** — Inheritance margin and its list (INHERIT-001 to INHERIT-042, observed in the operator's captures
+  of 2026-12-21): the icon's hover box uses the menu fill and border (THEMEDARK-099's #2E2E2E and #424242), 18 px
+  square. The list uses the menu fill and border with a shadow as menus have (THEMEDARK-104), at most 400 px tall; its
+  heading rows are filled #333333 (THEMEDARK-052) with labels in THEMEDARK-050's #D6D6D6, and its target rows have
+  labels in the same gray and the highlighted fill and border of menu rows (THEMEDARK-103) under the pointer. Its scroll
+  bar thumb is #4D4D4D and its arrows #999999.
 
 ## Measurements
 

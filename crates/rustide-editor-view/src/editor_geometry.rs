@@ -17,6 +17,12 @@ pub(crate) struct EditorGeometry {
     pub(crate) character_width: f32,
     /// The right edge of the indicator margin (EDITOR-003).
     pub(crate) indicator_right: f32,
+    /// The left edge of the inheritance margin (INHERIT-001).
+    pub(crate) inheritance_left: f32,
+    /// The width of the inheritance margin where it has a strip of its own, or 0 (INHERIT-001, INHERIT-008).
+    pub(crate) inheritance_width: f32,
+    /// Where the inheritance margin is drawn, if at all (INHERIT-001, INHERIT-008).
+    pub(crate) inheritance_place: InheritanceMarginPlace,
     /// Where the line numbers end, right-aligned (EDITOR-004).
     pub(crate) line_numbers_right: f32,
     /// The left edge of the change mark column (EDITOR-007).
@@ -42,24 +48,46 @@ pub(crate) enum EditorArea {
     SelectionMargin,
     /// The outlining margin: clicking a glyph collapses or expands its region (EDITOR-014).
     Outlining,
+    /// The inheritance margin: clicking an icon opens its list (INHERIT-010).
+    InheritanceMargin,
     /// The text.
     Text,
 }
 
+/// Where the inheritance margin is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InheritanceMarginPlace {
+    /// Not shown, because its setting is off (INHERIT-008).
+    Hidden,
+    /// A strip of its own between the indicator margin and the line numbers (INHERIT-001).
+    Separate,
+    /// No strip of its own: the icons are centered in the indicator margin (INHERIT-008).
+    Combined,
+}
+
 impl EditorGeometry {
     /// Returns the geometry at `zoom` for a text of `line_count` lines, whose characters are `character_width` wide at
-    /// that zoom.
-    pub(crate) fn new(metrics: &ThemeMetrics, settings: &EditorSettings, zoom: ZoomLevel, character_width: f32, line_count: usize) -> Self {
+    /// that zoom, with the inheritance margin as `inheritance` says.
+    pub(crate) fn new(
+        metrics: &ThemeMetrics,
+        settings: &EditorSettings,
+        zoom: ZoomLevel,
+        character_width: f32,
+        line_count: usize,
+        inheritance: InheritanceMarginPlace,
+    ) -> Self {
         let scale = zoom.factor();
         let scaled = |length: f32| length * scale;
         let indicator_right = scaled(metrics.editor_indicator_margin.get());
+        let inheritance_left = indicator_right;
+        let inheritance_width = if inheritance == InheritanceMarginPlace::Separate { scaled(metrics.editor_inheritance_margin.get()) } else { 0.0 };
         let digits = line_count.max(1).ilog10().saturating_add(1).max(4);
         let numbers_width = if settings.should_show_line_numbers {
             scaled(metrics.editor_line_number_leading.get()) + character_width * to_float(usize::try_from(digits).unwrap_or(usize::MAX))
         } else {
             0.0
         };
-        let line_numbers_right = indicator_right + numbers_width;
+        let line_numbers_right = inheritance_left + inheritance_width + numbers_width;
         let change_mark_left = line_numbers_right + scaled(metrics.editor_line_number_gap.get());
         let change_mark_width = scaled(metrics.editor_change_mark_width.get());
         let outlining_left = change_mark_left + change_mark_width;
@@ -71,6 +99,9 @@ impl EditorGeometry {
             hint_height,
             character_width: character_width.max(1.0),
             indicator_right,
+            inheritance_left,
+            inheritance_width,
+            inheritance_place: inheritance,
             line_numbers_right,
             change_mark_left,
             change_mark_width,
@@ -89,8 +120,21 @@ impl EditorGeometry {
             EditorArea::Outlining
         } else if x >= self.line_numbers_right {
             EditorArea::SelectionMargin
+        } else if self.inheritance_place == InheritanceMarginPlace::Separate && x >= self.inheritance_left && x < self.inheritance_left + self.inheritance_width
+        {
+            EditorArea::InheritanceMargin
         } else {
             EditorArea::Numbers
+        }
+    }
+
+    /// Returns the left edge of an inheritance icon's box of side `side`, in pixels from the editor's left edge: at the
+    /// left edge of its own margin, or centered in the indicator margin when combined (INHERIT-002, INHERIT-008).
+    pub(crate) fn inheritance_icon_left(&self, side: f32) -> f32 {
+        match self.inheritance_place {
+            InheritanceMarginPlace::Separate => self.inheritance_left,
+            InheritanceMarginPlace::Combined => (self.indicator_right - side) / 2.0,
+            InheritanceMarginPlace::Hidden => -side,
         }
     }
 

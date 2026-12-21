@@ -4,8 +4,13 @@ mod completion_item;
 mod fake_language_document;
 mod fake_language_document_without_completion;
 mod fake_language_service;
+mod inheritance_margin_item;
 
 pub use completion_item::{CompletionItemFixture, CompletionItemOverrides};
 pub use fake_language_document::FakeLanguageDocument;
 pub use fake_language_document_without_completion::FakeLanguageDocumentWithoutCompletion;
 pub use fake_language_service::FakeLanguageService;
+pub use inheritance_margin_item::{
+    InheritanceMarginItemFixture, InheritanceMarginItemOverrides, InheritancePlaceFixture, InheritancePlaceOverrides, InheritanceTargetFixture,
+    InheritanceTargetOverrides,
+};

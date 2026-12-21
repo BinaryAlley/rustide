@@ -3,15 +3,22 @@
 use rustide_editor::{DisplayRow, EditorSettings, ZoomLevel};
 use rustide_theme::Theme;
 
-use crate::editor_geometry::{EditorArea, EditorGeometry, horizontal_thumb, mark_top, row_thumb, scroll_for_thumb, to_count, to_float, vertical_thumb};
+use crate::editor_geometry::{
+    EditorArea, EditorGeometry, InheritanceMarginPlace, horizontal_thumb, mark_top, row_thumb, scroll_for_thumb, to_count, to_float, vertical_thumb,
+};
 
 /// The character width the tests use at 100%.
 const CHARACTER_WIDTH: f32 = 7.6;
 
 /// Returns the geometry of the Dark theme at `percent` zoom for a text of `lines` lines.
 fn geometry(percent: u16, lines: usize, settings: &EditorSettings) -> EditorGeometry {
+    geometry_with(percent, lines, settings, InheritanceMarginPlace::Separate)
+}
+
+/// Returns the geometry of the Dark theme at `percent` zoom for a text of `lines` lines with the inheritance margin as `place` says.
+fn geometry_with(percent: u16, lines: usize, settings: &EditorSettings, place: InheritanceMarginPlace) -> EditorGeometry {
     let zoom = ZoomLevel::new(percent);
-    EditorGeometry::new(&Theme::dark().metrics, settings, zoom, CHARACTER_WIDTH * zoom.factor(), lines)
+    EditorGeometry::new(&Theme::dark().metrics, settings, zoom, CHARACTER_WIDTH * zoom.factor(), lines, place)
 }
 
 #[test]
@@ -220,4 +227,86 @@ fn row_thumb_when_the_track_is_short_or_the_list_is_scrolled_to_its_ends_should_
     }
     let (last_top, height) = row_thumb(91, 100, 9, 600.0, 10.0);
     assert!((last_top + height - 600.0).abs() < 0.01, "COMPLETION-106: at the last row the thumb touches the end");
+}
+
+/// Covers INHERIT-001: the inheritance margin lies between the indicator margin and the line numbers, 18 px wide at 100%, and moves them right.
+#[test]
+fn new_with_the_inheritance_margin_should_put_it_between_the_indicator_and_the_numbers() {
+    // Arrange
+    let metrics = Theme::dark().metrics;
+    let settings = EditorSettings::default();
+
+    // Act
+    let layout = geometry(100, 48, &settings);
+    let without = geometry_with(100, 48, &settings, InheritanceMarginPlace::Hidden);
+
+    // Assert
+    let margin = metrics.editor_inheritance_margin.get();
+    assert!((layout.inheritance_width - margin).abs() < f32::EPSILON, "INHERIT-001: {} is not {margin}", layout.inheritance_width);
+    assert!((layout.inheritance_left - layout.indicator_right).abs() < f32::EPSILON, "the margin starts at the indicator margin");
+    assert!(layout.line_numbers_right > without.line_numbers_right, "the line numbers move right");
+    assert!((layout.text_left - without.text_left - margin).abs() < f32::EPSILON, "the text moves right by the margin's width");
+    assert_eq!(layout.area_at(layout.inheritance_left + margin / 2.0), EditorArea::InheritanceMargin);
+    assert_eq!(layout.area_at(layout.inheritance_left + margin + 1.0), EditorArea::Numbers, "the line numbers are right of the margin");
+    assert_eq!(layout.area_at(layout.indicator_right / 2.0), EditorArea::Numbers, "the indicator margin is left of the margin");
+}
+
+/// Covers INHERIT-001 and EDITOR-043: the inheritance margin scales with the editor zoom.
+#[test]
+fn new_with_the_inheritance_margin_when_zoomed_should_scale_its_width() {
+    // Arrange
+    let metrics = Theme::dark().metrics;
+    let margin = metrics.editor_inheritance_margin.get();
+
+    // Act
+    let half = geometry(50, 48, &EditorSettings::default());
+    let normal = geometry(100, 48, &EditorSettings::default());
+    let double = geometry(200, 48, &EditorSettings::default());
+
+    // Assert
+    assert!((half.inheritance_width - margin * 0.5).abs() < 0.01, "{}", half.inheritance_width);
+    assert!((normal.inheritance_width - margin).abs() < f32::EPSILON);
+    assert!((double.inheritance_width - margin * 2.0).abs() < 0.01, "{}", double.inheritance_width);
+}
+
+/// Covers INHERIT-001 and INHERIT-008: without its own margin there is no strip, and the icons have nowhere of their own.
+#[test]
+fn new_with_the_inheritance_margin_hidden_or_combined_should_take_no_width() {
+    // Arrange
+    let settings = EditorSettings::default();
+
+    // Act
+    let separate = geometry(100, 48, &settings);
+    let hidden = geometry_with(100, 48, &settings, InheritanceMarginPlace::Hidden);
+    let combined = geometry_with(100, 48, &settings, InheritanceMarginPlace::Combined);
+
+    // Assert
+    for layout in [hidden, combined] {
+        assert!(layout.inheritance_width.abs() < f32::EPSILON, "INHERIT-001: {}", layout.inheritance_width);
+        assert!((layout.text_left - hidden.text_left).abs() < f32::EPSILON, "no width is taken");
+        assert!((layout.text_left - combined.text_left).abs() < f32::EPSILON, "the combined margin takes no width");
+        assert_eq!(layout.area_at(layout.indicator_right + 1.0), EditorArea::Numbers, "no strip of its own");
+    }
+    assert!(hidden.text_left < separate.text_left, "the margin is not reserved");
+    assert!((combined.inheritance_left - combined.indicator_right).abs() < f32::EPSILON, "the combined icons center on the indicator margin");
+}
+
+/// Covers INHERIT-002, INHERIT-007 and INHERIT-008: an icon sits centered in its own margin, or centered in the indicator margin when combined.
+#[test]
+fn inheritance_icon_left_should_center_the_icon_in_its_margin() {
+    // Arrange
+    let metrics = Theme::dark().metrics;
+    let side = metrics.editor_inheritance_margin.get();
+    let settings = EditorSettings::default();
+
+    // Act
+    let separate = geometry_with(100, 48, &settings, InheritanceMarginPlace::Separate);
+    let combined = geometry_with(100, 48, &settings, InheritanceMarginPlace::Combined);
+    let zoomed = geometry_with(200, 48, &settings, InheritanceMarginPlace::Separate);
+
+    // Assert
+    assert!((separate.inheritance_icon_left(side) - separate.inheritance_left).abs() < f32::EPSILON);
+    assert!((zoomed.inheritance_icon_left(side * 2.0) - zoomed.inheritance_left).abs() < f32::EPSILON);
+    let centered = combined.inheritance_icon_left(side) + side / 2.0;
+    assert!((centered - combined.indicator_right / 2.0).abs() < 0.01, "the combined icon is centered in the indicator margin: {centered}");
 }

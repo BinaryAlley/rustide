@@ -10,7 +10,7 @@ use rustide_user_interface::{ChangeMarkKind, LineChange};
 use crate::{
     change_tracking::{ChangeTracking, ComparedWith, FrameChangeMark, ResolvedChange, SavedDiff, ScrollBarLayout},
     editor_frame::{EditorFrame, Viewport},
-    editor_geometry::{EditorGeometry, mark_top},
+    editor_geometry::{EditorGeometry, InheritanceMarginPlace, mark_top},
 };
 
 /// The width of a character in the drawn tests.
@@ -26,7 +26,14 @@ fn model(text: &str) -> EditorModel {
 
 /// Returns the geometry of the Dark theme at 100% zoom for `model`.
 fn geometry(model: &EditorModel) -> EditorGeometry {
-    EditorGeometry::new(&Theme::dark().metrics, model.settings(), ZoomLevel::NORMAL, CHARACTER_WIDTH, model.snapshot().line_count())
+    EditorGeometry::new(
+        &Theme::dark().metrics,
+        model.settings(),
+        ZoomLevel::NORMAL,
+        CHARACTER_WIDTH,
+        model.snapshot().line_count(),
+        InheritanceMarginPlace::Hidden,
+    )
 }
 
 /// Returns the tracking of a text with `marks` compared with `compared_with`.

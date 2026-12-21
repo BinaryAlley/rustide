@@ -10,8 +10,8 @@ use rustide_syntax::ClassificationUpdate;
 use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
-    CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, LanguageServiceError, ReferenceCount, SymbolHighlight,
-    SymbolInformation,
+    CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, GlobalImports, InheritanceMarginItem, LanguageServiceError,
+    ReferenceCount, SymbolHighlight, SymbolInformation,
 };
 
 /// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the
@@ -37,6 +37,9 @@ pub type PendingHighlights = Pin<Box<dyn Future<Output = Result<Vec<SymbolHighli
 
 /// The answer to [`LanguageDocument::describe_symbol`], or `None` where there is nothing to describe. Dropping it before it is ready cancels the request.
 pub type PendingInformation = Pin<Box<dyn Future<Output = Result<Option<SymbolInformation>, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::inheritance_margin`]. Dropping it before it is ready cancels the request.
+pub type PendingInheritanceMargin = Pin<Box<dyn Future<Output = Result<Vec<InheritanceMarginItem>, LanguageServiceError>> + Send>>;
 
 /// One open document, as a [`crate::LanguageService`] follows it. Dropping it tells the language service that the
 /// document was closed.
@@ -96,6 +99,17 @@ pub trait LanguageDocument: Send {
     fn describe_symbol(&mut self, snapshot: &TextSnapshot, position: ByteOffset) -> PendingInformation {
         _ = (snapshot, position);
         Box::pin(ready(Ok(None)))
+    }
+
+    /// Asks for the declarations in `range` of `snapshot`, the version last given, that take part in an inheritance
+    /// relationship, and what they are related to (specs/editor/inheritance-margin.md, INHERIT-030, INHERIT-031). A
+    /// declaration is included when its name begins inside `range`; the global imports in scope at the top of the
+    /// document are listed when `global_imports` is [`GlobalImports::Included`] and their place is inside `range`.
+    ///
+    /// A language whose declarations have no inheritance margin leaves the default, which answers an empty list.
+    fn inheritance_margin(&mut self, snapshot: &TextSnapshot, range: Range<ByteOffset>, global_imports: GlobalImports) -> PendingInheritanceMargin {
+        _ = (snapshot, range, global_imports);
+        Box::pin(ready(Ok(Vec::new())))
     }
 
     /// Asks for the description of the item `item` of the latest completion list (COMPLETION-143 to COMPLETION-147).

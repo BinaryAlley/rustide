@@ -2106,3 +2106,240 @@ fn commit_completion_when_answer_is_dropped_before_it_arrives_should_cancel_the_
     let message = host.receive();
     assert_eq!(message, Some(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id: request.request_id })));
 }
+
+/// Covers INHERIT-030 and INHERIT-031.
+#[test]
+#[expect(clippy::too_many_lines, reason = "the test checks the request the host receives and every mapped item and target of its answer in order")]
+fn inheritance_margin_when_called_should_ask_the_host_for_the_utf16_range_and_map_its_answer() {
+    // Arrange
+    use rustide_host_protocol::{
+        InheritanceMarginItem as ProtocolItem, InheritanceMarginOutcome, InheritanceMarginRequest, InheritanceMarginResponse,
+        InheritanceRelationship as ProtocolRelationship, InheritanceTarget as ProtocolTarget,
+    };
+    use rustide_language::{GlobalImports, InheritanceMarginItem, InheritancePlace, InheritanceRelationship, InheritanceTarget, Utf16Column};
+    use rustide_text::LineIndex;
+
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let text = "// é𝄞\nclass Shelf : Base { }\n";
+    let snapshot = TextSnapshot::new(text, TextVersion::new(4));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let range = ByteOffset::new(16)..ByteOffset::new(snapshot.length().get());
+
+    // Act
+    let mut pending = document.inheritance_margin(&snapshot, range, GlobalImports::Included);
+
+    // Assert
+    assert!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::InheritanceMarginRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::InheritanceMarginRequest(_)))
+    else {
+        panic!("the service asks the host for the inheritance margin");
+    };
+    assert_eq!(
+        request,
+        InheritanceMarginRequest {
+            request_id: request.request_id,
+            path: path.to_string_lossy().into_owned(),
+            version: 4,
+            start: Utf16Offset::new(13),
+            end: Utf16Offset::new(30),
+            include_global_imports: true,
+        }
+    );
+    host.send(&MessageFromHost::InheritanceMarginResponse(InheritanceMarginResponse {
+        request_id: request.request_id,
+        outcome: InheritanceMarginOutcome::Completed {
+            items: vec![ProtocolItem {
+                line: 2,
+                name: "Shelf".to_owned(),
+                kind: CompletionEntryKind::Class,
+                title: None,
+                targets: vec![
+                    ProtocolTarget {
+                        relationship: ProtocolRelationship::BaseType,
+                        name: "Base".to_owned(),
+                        kind: CompletionEntryKind::Class,
+                        path: Some("C:/Sample/Models.cs".to_owned()),
+                        line: Some(1),
+                        column: Some(14),
+                    },
+                    ProtocolTarget {
+                        relationship: ProtocolRelationship::InheritedImport,
+                        name: "System".to_owned(),
+                        kind: CompletionEntryKind::Namespace,
+                        path: None,
+                        line: None,
+                        column: None,
+                    },
+                ],
+            }],
+        },
+    }))
+    .expect("the client reads the host's messages");
+    let answer = fake_host.wait_for(pending);
+
+    // Assert
+    assert_eq!(
+        answer,
+        Some(Ok(vec![InheritanceMarginItem {
+            line: LineIndex::new(1),
+            name: "Shelf".to_owned(),
+            kind: CompletionItemKind::Class,
+            title: None,
+            targets: vec![
+                InheritanceTarget {
+                    relationship: InheritanceRelationship::BaseType,
+                    name: "Base".to_owned(),
+                    kind: CompletionItemKind::Class,
+                    place: Some(InheritancePlace { path: "C:/Sample/Models.cs".into(), line: LineIndex::new(0), column: Utf16Column::new(13) }),
+                },
+                InheritanceTarget {
+                    relationship: InheritanceRelationship::InheritedImport,
+                    name: "System".to_owned(),
+                    kind: CompletionItemKind::Namespace,
+                    place: None,
+                },
+            ],
+        }]))
+    );
+}
+
+/// Covers INHERIT-030 and INHERIT-031.
+#[test]
+fn inheritance_margin_when_global_imports_are_left_out_should_ask_the_host_not_to_list_them() {
+    // Arrange
+    use rustide_host_protocol::{InheritanceMarginOutcome, InheritanceMarginResponse};
+    use rustide_language::GlobalImports;
+
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let cases = [
+        ("cancelled", InheritanceMarginOutcome::Cancelled, Err(LanguageServiceError::Outdated)),
+        (
+            "failed",
+            InheritanceMarginOutcome::Failed { message: "no compilation".to_owned() },
+            Err(LanguageServiceError::Failed { message: "no compilation".to_owned() }),
+        ),
+    ];
+
+    for (case, outcome, expected) in cases {
+        // Act
+        let mut pending = document.inheritance_margin(&snapshot, ByteOffset::new(0)..snapshot.length(), GlobalImports::LeftOut);
+
+        // Assert
+        assert!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+        let Some(MessageToHost::InheritanceMarginRequest(request)) =
+            host.receive_until(|message| matches!(message, MessageToHost::InheritanceMarginRequest(_)))
+        else {
+            panic!("the service asks the host for the inheritance margin");
+        };
+        assert!(!request.include_global_imports, "case: {case}");
+        host.send(&MessageFromHost::InheritanceMarginResponse(InheritanceMarginResponse { request_id: request.request_id, outcome }))
+            .expect("the client reads the host's messages");
+        assert_eq!(fake_host.wait_for(pending), Some(expected), "case: {case}");
+    }
+}
+
+/// Covers INHERIT-031: an answer with lines that cannot exist is refused, and one whose place does not fit leaves the target unplaceable.
+#[test]
+#[expect(clippy::too_many_lines, reason = "the test sends one hostile answer with every impossible line and place and checks each mapped target")]
+fn inheritance_margin_when_lines_or_columns_are_impossible_should_leave_them_out() {
+    // Arrange
+    use rustide_host_protocol::{
+        InheritanceMarginItem as ProtocolItem, InheritanceMarginOutcome, InheritanceMarginResponse, InheritanceRelationship as ProtocolRelationship,
+        InheritanceTarget as ProtocolTarget,
+    };
+    use rustide_language::{GlobalImports, InheritanceMarginItem, InheritancePlace, InheritanceRelationship, InheritanceTarget, Utf16Column};
+    use rustide_text::LineIndex;
+
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let pending = document.inheritance_margin(&snapshot, ByteOffset::new(0)..snapshot.length(), GlobalImports::Included);
+    let Some(MessageToHost::InheritanceMarginRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::InheritanceMarginRequest(_)))
+    else {
+        panic!("the service asks the host for the inheritance margin");
+    };
+    host.send(&MessageFromHost::InheritanceMarginResponse(InheritanceMarginResponse {
+        request_id: request.request_id,
+        outcome: InheritanceMarginOutcome::Completed {
+            items: vec![
+                ProtocolItem { line: 0, name: "Zero".to_owned(), kind: CompletionEntryKind::Class, title: None, targets: Vec::new() },
+                ProtocolItem {
+                    line: 1,
+                    name: "Shelf".to_owned(),
+                    kind: CompletionEntryKind::Class,
+                    title: None,
+                    targets: vec![
+                        ProtocolTarget {
+                            relationship: ProtocolRelationship::BaseType,
+                            name: "NoLine".to_owned(),
+                            kind: CompletionEntryKind::Class,
+                            path: Some("C:/Sample/Models.cs".to_owned()),
+                            line: Some(0),
+                            column: Some(1),
+                        },
+                        ProtocolTarget {
+                            relationship: ProtocolRelationship::BaseType,
+                            name: "NoColumn".to_owned(),
+                            kind: CompletionEntryKind::Class,
+                            path: Some("C:/Sample/Models.cs".to_owned()),
+                            line: Some(1),
+                            column: Some(0),
+                        },
+                        ProtocolTarget {
+                            relationship: ProtocolRelationship::BaseType,
+                            name: "First".to_owned(),
+                            kind: CompletionEntryKind::Class,
+                            path: Some("C:/Sample/Models.cs".to_owned()),
+                            line: Some(1),
+                            column: Some(1),
+                        },
+                    ],
+                },
+            ],
+        },
+    }))
+    .expect("the client reads the host's messages");
+
+    // Act
+    let answer = fake_host.wait_for(pending);
+
+    // Assert
+    assert_eq!(
+        answer,
+        Some(Ok(vec![InheritanceMarginItem {
+            line: LineIndex::new(0),
+            name: "Shelf".to_owned(),
+            kind: CompletionItemKind::Class,
+            title: None,
+            targets: vec![
+                InheritanceTarget { relationship: InheritanceRelationship::BaseType, name: "NoLine".to_owned(), kind: CompletionItemKind::Class, place: None },
+                InheritanceTarget {
+                    relationship: InheritanceRelationship::BaseType,
+                    name: "NoColumn".to_owned(),
+                    kind: CompletionItemKind::Class,
+                    place: None
+                },
+                InheritanceTarget {
+                    relationship: InheritanceRelationship::BaseType,
+                    name: "First".to_owned(),
+                    kind: CompletionItemKind::Class,
+                    place: Some(InheritancePlace { path: "C:/Sample/Models.cs".into(), line: LineIndex::new(0), column: Utf16Column::new(0) }),
+                },
+            ],
+        }]))
+    );
+}

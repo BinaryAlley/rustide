@@ -491,6 +491,14 @@ public sealed class MessageCodecEncodeTests
             new DescribeSymbolResponse(23, new DescribeSymbolOutcome.Described(null)),
             new DescribeSymbolResponse(24, new DescribeSymbolOutcome.Cancelled()),
             new DescribeSymbolResponse(25, new DescribeSymbolOutcome.Failed("é𝄞")),
+            new InheritanceMarginResponse(26, new InheritanceMarginOutcome.Completed(
+            [
+                new InheritanceMarginItem(28, "Artist", "class", null, [new InheritanceTarget(InheritanceRelationships.BaseType, "AggregateRoot<ArtistId>", "class", "C:/Sample/Models.cs", 12, 18)]),
+                new InheritanceMarginItem(1, "Global using directives", "namespace", "Global using directives",
+                    [new InheritanceTarget(InheritanceRelationships.InheritedImport, "System", "namespace", null, null, null)]),
+            ])),
+            new InheritanceMarginResponse(27, new InheritanceMarginOutcome.Cancelled()),
+            new InheritanceMarginResponse(28, new InheritanceMarginOutcome.Failed("é𝄞")),
         ];
 
         foreach (IMessageFromHost message in messages)
@@ -503,6 +511,28 @@ public sealed class MessageCodecEncodeTests
             // Assert
             Assert.Equal(line, Encode(readBack));
         }
+    }
+
+    [Fact]
+    public void EncodeLine_WhenMessageIsInheritanceMarginResponse_ShouldProduceTheWireFormat()
+    {
+        // Arrange
+        InheritanceMarginResponse response = new(9, new InheritanceMarginOutcome.Completed(
+        [
+            new InheritanceMarginItem(28, "Artist", "class", null,
+                [new InheritanceTarget(InheritanceRelationships.BaseType, "AggregateRoot<ArtistId>", "class", "C:/Sample/Models.cs", 12, 18)]),
+            new InheritanceMarginItem(1, "Global using directives", "namespace", "Global using directives",
+                [new InheritanceTarget(InheritanceRelationships.InheritedImport, "System", "namespace", null, null, null)]),
+        ]));
+
+        // Act
+        string line = Encode(response);
+
+        // Assert
+        Assert.Equal(
+            """{"type":"inheritanceMarginResponse","body":{"requestId":9,"outcome":{"kind":"completed","items":[{"line":28,"name":"Artist","kind":"class","title":null,"targets":[{"relationship":"baseType","name":"AggregateRoot<ArtistId>","kind":"class","path":"C:/Sample/Models.cs","line":12,"column":18}]},{"line":1,"name":"Global using directives","kind":"namespace","title":"Global using directives","targets":[{"relationship":"inheritedImport","name":"System","kind":"namespace","path":null,"line":null,"column":null}]}]}}}"""
+            + "\n",
+            line);
     }
 
     private static string Encode(IMessageFromHost message) => Encoding.UTF8.GetString(MessageCodec.EncodeLine(message));
@@ -523,6 +553,7 @@ public sealed class MessageCodecEncodeTests
             "describeSymbolResponse" => body.Deserialize(HostOutput.TypeInfoOf<DescribeSymbolResponse>()),
             "countReferencesResponse" => body.Deserialize(HostOutput.TypeInfoOf<CountReferencesResponse>()),
             "completionCommitResponse" => body.Deserialize(HostOutput.TypeInfoOf<CompletionCommitResponse>()),
+            "inheritanceMarginResponse" => body.Deserialize(HostOutput.TypeInfoOf<InheritanceMarginResponse>()),
             _ => null,
         };
         Assert.NotNull(message);

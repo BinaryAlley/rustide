@@ -3,3 +3,4 @@
 mod completion_item;
 mod fake_language_service;
 mod language_document;
+mod utf16_column;

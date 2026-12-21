@@ -155,9 +155,9 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Inline Hints | ↳ Show hints for lambda parameter types | check box | on, disabled | as above | — | not decided |
   | Inline Hints | ↳ Show hints for implicit object creation | check box | on, disabled | as above | — | not decided |
   | Inline Hints | ↳ Show hints for collection expressions | check box | on, disabled | as above | — | not decided |
-  | Inheritance Margin | Show inheritance margin | check box | on | — | icons in the margin for members that implement or override others, with a list to go there | not decided |
-  | Inheritance Margin | Combine inheritance margin with indicator margin | check box | off | — | — | not decided |
-  | Inheritance Margin | Include global imports | check box | on | — | — | not decided |
+  | Inheritance Margin | Show inheritance margin | check box | on | — | icons in the margin for members that implement or override others, with a list to go there | `editor.show-inheritance-margin` (INHERIT-040) |
+  | Inheritance Margin | Combine inheritance margin with indicator margin | check box | off | — | — | `editor.combine-inheritance-margin-with-indicator-margin` (INHERIT-008, INHERIT-040) |
+  | Inheritance Margin | Include global imports | check box | on | — | — | `editor.include-global-imports-in-inheritance-margin` (INHERIT-022, INHERIT-040) |
   | Stack Trace Explorer | Automatically open Stack Trace Explorer on focus | check box | off | — | — | not decided |
   | Document Outline | Enable document outline (experimental, requires restart) | check box | on | — | — | not decided |
 

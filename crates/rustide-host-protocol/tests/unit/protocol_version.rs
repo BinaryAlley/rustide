@@ -3,10 +3,10 @@
 use crate::PROTOCOL_VERSION;
 
 #[test]
-fn protocol_version_when_read_should_be_the_version_that_describes_symbols() {
+fn protocol_version_when_read_should_be_the_version_that_describes_inheritance() {
     // Act
     let version = PROTOCOL_VERSION;
 
     // Assert
-    assert_eq!(version, 9);
+    assert_eq!(version, 10);
 }

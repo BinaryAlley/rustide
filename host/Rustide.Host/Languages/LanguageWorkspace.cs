@@ -592,6 +592,65 @@ internal sealed class LanguageWorkspace : IDisposable
         }
     }
 
+    /// <summary>
+    /// Finds the declarations in <paramref name="start"/>..<paramref name="end"/> of the open document at
+    /// <paramref name="path"/> that take part in an inheritance relationship, and what they are related to (INHERIT-030,
+    /// INHERIT-031). It reads the texts as they are when it is called, holds no lock while it searches, and gives way to
+    /// other work (<see cref="BackgroundWork"/>).
+    /// </summary>
+    /// <param name="path">The document's absolute path.</param>
+    /// <param name="version">The version of the text the range refers to.</param>
+    /// <param name="start">Where the range starts, in UTF-16 code units.</param>
+    /// <param name="end">Where the range ends, in UTF-16 code units.</param>
+    /// <param name="includeGlobalImports">Whether the global imports in scope at the top of the document are listed too.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>
+    /// The declarations and global import groups; or cancelled when the document is not open at that version or the
+    /// request was cancelled; or failed when the range is inverted or past the end of the text.
+    /// </returns>
+    public async Task<InheritanceMarginOutcome> InheritanceMarginAsync(
+        string path,
+        ulong version,
+        uint start,
+        uint end,
+        bool includeGlobalImports,
+        CancellationToken cancellationToken)
+    {
+        Document? roslynDocument;
+        bool isLoose;
+        lock (_lock)
+        {
+            if (!_documents.TryGetValue(path, out MirroredDocument? document) || document.Version != version)
+            {
+                return new InheritanceMarginOutcome.Cancelled();
+            }
+            if (start > end || end > document.Text.Length)
+            {
+                return new InheritanceMarginOutcome.Failed($"the range {start}..{end} does not fit the text, which is {document.Text.Length} code units long");
+            }
+            isLoose = document.IsLoose;
+            roslynDocument = (isLoose ? _looseSolution : _solution)?.GetDocument(document.Id);
+        }
+        if (roslynDocument is null)
+        {
+            return new InheritanceMarginOutcome.Cancelled();
+        }
+        // The document is read: the rest runs off the thread that reads the frontend's messages.
+        await Task.Yield();
+        try
+        {
+            return await _backgroundWork
+                .RunAsync(
+                    stopToken => InheritanceMargin.FindAsync(roslynDocument, (int)start, (int)end, includeGlobalImports, isLoose, stopToken),
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new InheritanceMarginOutcome.Cancelled();
+        }
+    }
+
     /// <inheritdoc/>
     public void Dispose()
     {

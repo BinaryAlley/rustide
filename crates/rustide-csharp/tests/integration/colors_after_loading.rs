@@ -40,13 +40,13 @@ const USE: &str = "class Use\n{\n    Shelf Own;\n}\n";
 const REAL_USE: &str = "using System.Text;\n\nnamespace Shop;\n\npublic class Use\n{\n    public Kind Near;\n    public Shelf? Own;\n    public StringBuilder? Library;\n}\n\npublic enum Kind\n{\n    Small,\n}\n";
 
 /// The application with the text editor, C# and a solution that can be opened.
-struct CSharpShell {
+pub(crate) struct CSharpShell {
     /// The application.
-    context: TestAppContext,
+    pub(crate) context: TestAppContext,
     /// The open solution.
-    solution: Entity<SolutionService>,
+    pub(crate) solution: Entity<SolutionService>,
     /// The folder of the solution; removed when the shell is dropped.
-    folder: TempDir,
+    pub(crate) folder: TempDir,
 }
 
 impl CSharpShell {
@@ -56,7 +56,7 @@ impl CSharpShell {
     /// # Errors
     ///
     /// Returns why something could not be set up.
-    fn new(
+    pub(crate) fn new(
         connect: impl Fn() -> Result<HostConnection, WorkspaceError> + Send + Sync + 'static,
         project_options: HostLaunchOptions,
         files: &[(&str, &str)],
@@ -84,12 +84,12 @@ impl CSharpShell {
     }
 
     /// Returns the path of `name` in the solution's folder, whose parts `/` separates, with the separators of the operating system, as the host names it.
-    fn path_of(&self, name: &str) -> PathBuf {
+    pub(crate) fn path_of(&self, name: &str) -> PathBuf {
         name.split('/').fold(self.folder.path().to_path_buf(), |path, part| path.join(part))
     }
 
     /// Opens the file `name`, as a person does.
-    fn open_file(&self, name: &str) -> CommandOutcome {
+    pub(crate) fn open_file(&self, name: &str) -> CommandOutcome {
         let arguments = CommandArguments::default().with("path", self.path_of(name).to_string_lossy());
         let outcome = self.context.update(|app| CommandDispatcher::run(CommandId::new("file.open-file"), &arguments, app));
         self.context.run_until_parked();
@@ -97,7 +97,7 @@ impl CSharpShell {
     }
 
     /// Runs the command `id` without arguments, as a person does.
-    fn run(&self, id: &'static str) -> CommandOutcome {
+    pub(crate) fn run(&self, id: &'static str) -> CommandOutcome {
         let outcome = self.context.update(|app| CommandDispatcher::run(CommandId::new(id), &CommandArguments::default(), app));
         self.context.run_until_parked();
         outcome
@@ -110,7 +110,7 @@ impl CSharpShell {
     }
 
     /// Starts opening the solution, and returns whether its tree was complete in time.
-    fn open_solution(&self) -> bool {
+    pub(crate) fn open_solution(&self) -> bool {
         let path = self.path_of("Shop.slnx");
         self.context.update(|app| self.solution.update(app, |service, context| service.open(path, context)));
         self.wait_until(|shell| {
@@ -138,7 +138,7 @@ impl CSharpShell {
     }
 
     /// Returns what the state of the active document has under `name`.
-    fn active_state(&self, name: &str) -> Value {
+    pub(crate) fn active_state(&self, name: &str) -> Value {
         let documents = self.context.read(|app| StateRegistry::read(app, "shell.documents")).unwrap_or_default();
         let all = documents.get("documents").and_then(Value::as_array);
         let active = all.and_then(|entries| entries.iter().find(|document| document.get("path") == documents.get("active")));
@@ -151,7 +151,7 @@ impl CSharpShell {
     }
 
     /// Lets the application work until `is_met` holds, and returns whether that happened. Timers run on as real time passes.
-    fn wait_until(&self, is_met: impl Fn(&Self) -> bool) -> bool {
+    pub(crate) fn wait_until(&self, is_met: impl Fn(&Self) -> bool) -> bool {
         let deadline = Instant::now() + WAIT_LIMIT;
         while Instant::now() < deadline {
             self.context.run_until_parked();
@@ -165,7 +165,7 @@ impl CSharpShell {
     }
 
     /// Lets a few seconds pass for the application and a moment for its threads, so that what must not happen has had the time to.
-    fn settle(&self) {
+    pub(crate) fn settle(&self) {
         for _ in 0..8 {
             self.context.run_until_parked();
             thread::park_timeout(Duration::from_millis(5));
@@ -330,7 +330,7 @@ fn list_members_when_the_host_that_failed_is_replaced_should_color_the_file_agai
 /// # Errors
 ///
 /// Returns what to do when there is none.
-fn real_host() -> Result<HostLaunchOptions, String> {
+pub(crate) fn real_host() -> Result<HostLaunchOptions, String> {
     let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../host/Rustide.Host/bin/Debug/net11.0/Rustide.Host.dll");
     let assembly = env::var_os("RUSTIDE_HOST_PATH").map_or(built, PathBuf::from);
     if !assembly.exists() {
@@ -340,7 +340,7 @@ fn real_host() -> Result<HostLaunchOptions, String> {
 }
 
 /// Returns the `dotnet` program to use.
-fn dotnet() -> PathBuf {
+pub(crate) fn dotnet() -> PathBuf {
     env::var_os("RUSTIDE_DOTNET").map_or_else(|| PathBuf::from("dotnet"), PathBuf::from)
 }
 
@@ -349,7 +349,7 @@ fn dotnet() -> PathBuf {
 /// # Errors
 ///
 /// Returns why it failed.
-fn restore(shell: &CSharpShell) -> Result<(), String> {
+pub(crate) fn restore(shell: &CSharpShell) -> Result<(), String> {
     let output = Command::new(dotnet())
         .arg("restore")
         .arg(shell.path_of("Shop.slnx"))

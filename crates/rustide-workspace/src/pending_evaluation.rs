@@ -43,6 +43,7 @@ impl Future for PendingEvaluation {
             | MessageFromHost::CountReferencesResponse(_)
             | MessageFromHost::HighlightSymbolResponse(_)
             | MessageFromHost::DescribeSymbolResponse(_)
+            | MessageFromHost::InheritanceMarginResponse(_)
             | MessageFromHost::BuildStartedNotification(_)
             | MessageFromHost::ProjectBuildStartedNotification(_)
             | MessageFromHost::BuildOutputNotification(_)

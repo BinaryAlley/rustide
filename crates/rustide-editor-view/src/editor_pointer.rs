@@ -33,6 +33,7 @@ impl EditorView {
         }
         let Some(line) = self.line_at(event.position) else { return };
         let result = match geometry.area_at(local_x) {
+            EditorArea::InheritanceMargin => Ok(()),
             EditorArea::Outlining => self.click_outlining(line, context),
             EditorArea::SelectionMargin | EditorArea::Numbers => {
                 self.drag = Some(PointerDrag::Lines(line));

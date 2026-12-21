@@ -1,4 +1,4 @@
-using Rustide.Host.Evaluation;
+﻿using Rustide.Host.Evaluation;
 using Rustide.Host.Languages;
 using Rustide.Host.Protocol;
 
@@ -98,6 +98,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
                 break;
             case DescribeSymbolRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerDescribeSymbolAsync(request, cancellationToken), readsDocuments: true);
+                break;
+            case InheritanceMarginRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerInheritanceMarginAsync(request, cancellationToken), readsDocuments: true);
                 break;
             case WorkspaceClosedNotification:
                 _workspace.CloseSolution();
@@ -213,6 +216,20 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             outcome = new HighlightSymbolOutcome.Failed(exception.Message);
         }
         output.Write(new HighlightSymbolResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerInheritanceMarginAsync(InheritanceMarginRequest request, CancellationToken cancellationToken)
+    {
+        InheritanceMarginOutcome outcome;
+        try
+        {
+            outcome = await _workspace.InheritanceMarginAsync(request.Path, request.Version, request.Start, request.End, request.IncludeGlobalImports, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new InheritanceMarginOutcome.Failed(exception.Message);
+        }
+        output.Write(new InheritanceMarginResponse(request.RequestId, outcome));
     }
 
     private async Task AnswerDescribeSymbolAsync(DescribeSymbolRequest request, CancellationToken cancellationToken)

@@ -16,6 +16,7 @@ use crate::{
     editor_commands::register_editor_commands,
     go_to_line::register_go_to_line,
     horizontal_scroll_bar::HORIZONTAL_SCROLL_BAR_LOCATION,
+    inheritance_margin::register_inheritance_margin,
     language_support::{data_file_contents, has_slash_line_comments, is_brace_language, is_data_file},
     reference_hints::register_reference_hints,
     register_language,
@@ -105,6 +106,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_reference_hints(app)?;
     register_highlights(app)?;
     register_symbol_information(app)?;
+    register_inheritance_margin(app)?;
     register_go_to_line(app)?;
     register_csharp_options(app)
 }

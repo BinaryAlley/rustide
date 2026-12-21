@@ -11,6 +11,11 @@ mod completion_trigger;
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
+mod global_imports;
+mod inheritance_margin_item;
+mod inheritance_place;
+mod inheritance_relationship;
+mod inheritance_target;
 mod language_document;
 mod language_service;
 mod language_service_error;
@@ -18,15 +23,21 @@ mod new_file_place;
 mod reference_count;
 mod symbol_highlight;
 mod symbol_information;
+mod utf16_column;
 
 pub use completion_commit::CompletionCommit;
 pub use completion_description::{CompletionDescription, DescriptionPart};
 pub use completion_item::{Accessibility, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind};
 pub use completion_list::CompletionList;
 pub use completion_trigger::CompletionTrigger;
+pub use global_imports::GlobalImports;
+pub use inheritance_margin_item::InheritanceMarginItem;
+pub use inheritance_place::InheritancePlace;
+pub use inheritance_relationship::InheritanceRelationship;
+pub use inheritance_target::InheritanceTarget;
 pub use language_document::{
-    LanguageDocument, PendingCommit, PendingCompletion, PendingDescription, PendingHighlights, PendingInformation, PendingReferenceCount,
-    SemanticClassification,
+    LanguageDocument, PendingCommit, PendingCompletion, PendingDescription, PendingHighlights, PendingInformation, PendingInheritanceMargin,
+    PendingReferenceCount, SemanticClassification,
 };
 pub use language_service::LanguageService;
 pub use language_service_error::LanguageServiceError;
@@ -34,3 +45,4 @@ pub use new_file_place::NewFilePlace;
 pub use reference_count::ReferenceCount;
 pub use symbol_highlight::{SymbolHighlight, SymbolHighlightKind};
 pub use symbol_information::{InformationSection, InformationSectionKind, SymbolInformation};
+pub use utf16_column::Utf16Column;

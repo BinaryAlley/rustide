@@ -11,16 +11,19 @@ use rustide_host_protocol::{
     ClassifyOutcome, ClassifyRequest, CompletionCommitOutcome, CompletionCommitRequest, CompletionDescriptionOutcome, CompletionDescriptionRequest,
     CompletionEntry, CompletionEntryKind, CompletionOutcome, CompletionRequest, CountReferencesOutcome, CountReferencesRequest, DescribeSymbolOutcome,
     DescribeSymbolRequest, DescriptionSection, DescriptionSectionKind, DocumentChange, EntryAccessibility, HighlightKind, HighlightSymbolOutcome,
-    HighlightSymbolRequest, HighlightedRange, MessageFromHost, MessageToHost, SymbolDescription, Utf16Offset,
+    HighlightSymbolRequest, HighlightedRange, InheritanceMarginItem as ProtocolInheritanceMarginItem, InheritanceMarginOutcome, InheritanceMarginRequest,
+    InheritanceRelationship as ProtocolInheritanceRelationship, InheritanceTarget as ProtocolInheritanceTarget, MessageFromHost, MessageToHost,
+    SymbolDescription, Utf16Offset,
 };
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
-    CompletionTrigger, DescriptionPart, InformationSection, InformationSectionKind, LanguageDocument, LanguageService, LanguageServiceError, PendingCommit,
-    PendingCompletion, PendingDescription, PendingHighlights, PendingInformation, PendingReferenceCount, ReferenceCount, SemanticClassification,
-    SymbolHighlight, SymbolHighlightKind, SymbolInformation,
+    CompletionTrigger, DescriptionPart, GlobalImports, InformationSection, InformationSectionKind, InheritanceMarginItem, InheritancePlace,
+    InheritanceRelationship, InheritanceTarget, LanguageDocument, LanguageService, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription,
+    PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingReferenceCount, ReferenceCount, SemanticClassification, SymbolHighlight,
+    SymbolHighlightKind, SymbolInformation, Utf16Column,
 };
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
-use rustide_text::{ByteOffset, TextBuffer, TextChange, TextEdit, TextSnapshot};
+use rustide_text::{ByteOffset, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot};
 use rustide_workspace::{LanguageHostClient, PendingResponse};
 
 /// The C# language services: the semantic pass of coloring (specs/editor/syntax-coloring.md) and the completion list
@@ -160,6 +163,25 @@ impl LanguageDocument for CSharpLanguageDocument {
         })
     }
 
+    fn inheritance_margin(&mut self, snapshot: &TextSnapshot, range: Range<ByteOffset>, global_imports: GlobalImports) -> PendingInheritanceMargin {
+        let path = self.path.to_string_lossy().into_owned();
+        let version = snapshot.version().get();
+        let start = utf16_offset(snapshot, range.start);
+        let end = utf16_offset(snapshot, range.end);
+        let include_global_imports = global_imports == GlobalImports::Included;
+        let pending = self.host.request(|request_id| {
+            MessageToHost::InheritanceMarginRequest(InheritanceMarginRequest { request_id, path, version, start, end, include_global_imports })
+        });
+        answer(pending, |answered| {
+            let MessageFromHost::InheritanceMarginResponse(response) = answered else { return None };
+            Some(match response.outcome {
+                InheritanceMarginOutcome::Completed { items } => Ok(items.into_iter().filter_map(inheritance_item_of).collect()),
+                InheritanceMarginOutcome::Cancelled => Err(LanguageServiceError::Outdated),
+                InheritanceMarginOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
+            })
+        })
+    }
+
     fn describe_completion(&mut self, item: CompletionItemId) -> PendingDescription {
         let path = self.path.to_string_lossy().into_owned();
         let entry_id = item.get();
@@ -251,6 +273,41 @@ fn highlight_of(snapshot: &TextSnapshot, found: &HighlightedRange) -> Option<Sym
 /// character.
 fn exact_range(snapshot: &TextSnapshot, start: Utf16Offset, end: Utf16Offset) -> Option<Range<ByteOffset>> {
     byte_range(snapshot, start, end).filter(|range| utf16_offset(snapshot, range.start) == start && utf16_offset(snapshot, range.end) == end)
+}
+
+/// Returns the item the host's `item` describes, or `None` when its line cannot exist (line 0).
+fn inheritance_item_of(item: ProtocolInheritanceMarginItem) -> Option<InheritanceMarginItem> {
+    let line = usize::try_from(item.line.checked_sub(1)?).ok()?;
+    let targets = item.targets.into_iter().map(inheritance_target_of).collect();
+    Some(InheritanceMarginItem { line: LineIndex::new(line), name: item.name, kind: kind_of(item.kind), title: item.title, targets })
+}
+
+/// Returns the target the host's `target` describes. A place that is missing or starts before line 1 or column 1 leaves
+/// the target unplaceable.
+fn inheritance_target_of(target: ProtocolInheritanceTarget) -> InheritanceTarget {
+    let place = match (target.path, target.line, target.column) {
+        (Some(path), Some(line), Some(column)) => line.checked_sub(1).zip(column.checked_sub(1)).and_then(|(line, column)| {
+            Some(InheritancePlace { path: path.into(), line: LineIndex::new(usize::try_from(line).ok()?), column: Utf16Column::new(column) })
+        }),
+        _ => None,
+    };
+    InheritanceTarget { relationship: inheritance_relationship_of(target.relationship), name: target.name, kind: kind_of(target.kind), place }
+}
+
+/// Returns the relationship that the host's `relationship` names.
+const fn inheritance_relationship_of(relationship: ProtocolInheritanceRelationship) -> InheritanceRelationship {
+    match relationship {
+        ProtocolInheritanceRelationship::ImplementedInterface => InheritanceRelationship::ImplementedInterface,
+        ProtocolInheritanceRelationship::BaseType => InheritanceRelationship::BaseType,
+        ProtocolInheritanceRelationship::DerivedType => InheritanceRelationship::DerivedType,
+        ProtocolInheritanceRelationship::InheritedInterface => InheritanceRelationship::InheritedInterface,
+        ProtocolInheritanceRelationship::ImplementingType => InheritanceRelationship::ImplementingType,
+        ProtocolInheritanceRelationship::ImplementedMember => InheritanceRelationship::ImplementedMember,
+        ProtocolInheritanceRelationship::OverriddenMember => InheritanceRelationship::OverriddenMember,
+        ProtocolInheritanceRelationship::OverridingMember => InheritanceRelationship::OverridingMember,
+        ProtocolInheritanceRelationship::ImplementingMember => InheritanceRelationship::ImplementingMember,
+        ProtocolInheritanceRelationship::InheritedImport => InheritanceRelationship::InheritedImport,
+    }
 }
 
 /// Returns what the host's `description` tells about a name in `snapshot`, or `None` when the name's place does not fit the text.

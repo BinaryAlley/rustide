@@ -71,6 +71,10 @@ pub struct ThemeColors {
     pub menu_border: ThemeColor,
     /// The shadow on the right and bottom of menus, next to the border.
     pub menu_shadow: ThemeColor,
+    /// The fill of a heading row in the list that opens from an inheritance margin icon (THEMEDARK-334).
+    pub inheritance_menu_heading_fill: ThemeColor,
+    /// The arrows of that list's scroll bar (THEMEDARK-334).
+    pub inheritance_menu_scroll_arrow: ThemeColor,
     /// The scroll bar track.
     pub scroll_bar_track: ThemeColor,
     /// The scroll bar thumb.

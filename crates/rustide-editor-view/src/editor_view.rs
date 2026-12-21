@@ -48,6 +48,8 @@ use crate::{
     failed_requests::FailedRequests,
     go_to_line::GoToLineForm,
     horizontal_scroll_bar::HorizontalScrollBarPlace,
+    inheritance_margin::InheritanceMargin,
+    inheritance_menu::InheritanceMenu,
     language_support::{
         bracket_pairs_for, classifier_for, indentation_provider_for, language_service_for, line_comment_for, opening_brace_style_for, structure_provider_for,
     },
@@ -127,8 +129,8 @@ pub struct EditorView {
     semantics: Option<DocumentSemantics>,
     /// Whether the document is on screen, as the active one, so that its answers are kept up to date without anyone asking (SYNTAX-083).
     visibility: DocumentVisibility,
-    /// Follows what the language services know, and the settings of the hints, of the marks and of the box about a symbol.
-    _subscriptions: [Subscription; 4],
+    /// Follows what the language services know, and the settings of the hints, of the marks, of the box about a symbol and of the inheritance margin.
+    _subscriptions: [Subscription; 5],
     /// Loads the file.
     load_task: Option<Task<()>>,
     /// Closes when the save that was started last has ended. The next one waits for that.
@@ -158,6 +160,10 @@ pub struct EditorView {
     pub(crate) change_tracking: ChangeTracking,
     /// The box about the symbol under the pointer or at the caret.
     pub(crate) information: InformationBox,
+    /// The inheritance margin: its icons, its request and the list open from them.
+    pub(crate) inheritance: InheritanceMargin,
+    /// The popup that shows the list open from an inheritance icon, while it has one.
+    pub(crate) inheritance_menu: Option<(Entity<InheritanceMenu>, Subscription)>,
     /// The dialog that asks for a line number, while it is open.
     pub(crate) go_to_line: Option<GoToLineForm>,
     /// How often the user has clicked into the text.
@@ -289,6 +295,7 @@ impl fmt::Debug for EditorView {
 impl EditorView {
     /// Opens the file at `path` in a new editor view, which shows that it is loading until the file has been read on
     /// a background thread.
+    #[expect(clippy::too_many_lines, reason = "the view's fields and their subscriptions are set up in one place, which reads best in order")]
     pub fn open(path: PathBuf, app: &mut App) -> Entity<Self> {
         let structure_provider = structure_provider_for(app, &path);
         let line_comment = line_comment_for(app, &path);
@@ -339,6 +346,8 @@ impl EditorView {
                 marks: EditorMarks::default(),
                 change_tracking: ChangeTracking::new(context),
                 information: InformationBox::default(),
+                inheritance: InheritanceMargin::new(context),
+                inheritance_menu: None,
                 go_to_line: None,
                 click_count: 0,
                 corner: SurfaceCorner::default(),
@@ -510,12 +519,13 @@ impl EditorView {
     }
 
     /// Follows what changes outside the document, while the returned subscriptions are kept.
-    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 4] {
+    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 5] {
         [
             Self::follow_knowledge(context),
             Self::follow_hint_setting(context),
             Self::follow_highlight_settings(context),
             Self::follow_information_settings(context),
+            Self::follow_inheritance_settings(context),
         ]
     }
 
@@ -538,6 +548,7 @@ impl EditorView {
         self.follow_counting(context);
         self.follow_highlights(context);
         self.follow_information(context);
+        self.refresh_inheritance(context);
     }
 
     /// Returns whether the document is on screen.
@@ -548,6 +559,11 @@ impl EditorView {
     /// Returns in which run the language service is, or 0 when the file has none.
     pub(crate) fn service_run(&self) -> u64 {
         self.semantics.as_ref().map_or(0, |semantics| semantics.document.service_run())
+    }
+
+    /// Returns whether a language service's view of the document exists, which alone can answer questions about its meaning.
+    pub(crate) fn has_language_document(&self) -> bool {
+        self.semantics.is_some()
     }
 
     /// Returns whether the text in view has the colors by meaning that it can get for now, of a language service that can be asked.
@@ -1251,7 +1267,16 @@ impl EditorView {
                 })
             }
         };
-        self.with_change_tracking(state)
+        self.with_inheritance(self.with_change_tracking(state))
+    }
+
+    /// Returns `state` with the inheritance margin's fields added (INHERIT-041).
+    fn with_inheritance(&self, mut state: Value) -> Value {
+        if let Some(fields) = state.as_object_mut() {
+            fields.insert("inheritanceMargin".to_owned(), json!(self.inheritance_state()));
+            fields.insert("inheritanceMarginMenu".to_owned(), self.inheritance_menu_state());
+        }
+        state
     }
 
     /// Returns `state` with the change tracking fields added (EDITOR-135).
@@ -1578,8 +1603,12 @@ impl rustide_user_interface::DocumentView for EditorView {
     fn set_visibility(&mut self, visibility: DocumentVisibility, context: &mut Context<'_, Self>) {
         self.visibility = visibility;
         match visibility {
-            DocumentVisibility::Shown => self.refresh_semantics(context),
+            DocumentVisibility::Shown => {
+                self.resume_inheritance();
+                self.refresh_semantics(context);
+            }
             DocumentVisibility::Hidden => {
+                self.pause_inheritance();
                 self.pause_symbol();
                 self.close_information(context);
                 // A request that waits to be repeated after a failure can wait until the document is shown.

@@ -304,3 +304,22 @@ fn serialize_when_message_is_about_a_build_should_name_its_type() {
         assert_eq!(serde_json::from_str::<MessageFromHost>(&json).expect("serialized output always deserializes"), build_answer);
     }
 }
+
+/// Covers INHERIT-031.
+#[test]
+fn serialize_when_message_is_an_inheritance_margin_response_should_name_its_type_and_carry_its_body() {
+    // Arrange
+    use crate::{InheritanceMarginOutcome, InheritanceMarginResponse};
+    let message = MessageFromHost::InheritanceMarginResponse(InheritanceMarginResponse {
+        request_id: RequestId::new(2),
+        outcome: InheritanceMarginOutcome::Completed { items: Vec::new() },
+    });
+
+    // Act
+    let json = serde_json::to_string(&message).expect("a message always serializes");
+
+    // Assert
+    assert_eq!(json, r#"{"type":"inheritanceMarginResponse","body":{"requestId":2,"outcome":{"kind":"completed","items":[]}}}"#);
+    let round_tripped: MessageFromHost = serde_json::from_str(&json).expect("serialized output always deserializes");
+    assert_eq!(round_tripped, message);
+}

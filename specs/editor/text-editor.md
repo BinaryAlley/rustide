@@ -85,13 +85,16 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   to right: the left margins (EDITOR-002), the text area, and the vertical scroll bar (EDITOR-036). Below them runs
   the editor's bottom bar (EDITOR-041) across the full width of the well, holding the zoom box, the horizontal scroll
   bar and the caret position (capture).
-- **EDITOR-002** — The left margins are, from left to right: the indicator margin (EDITOR-003), the line number margin
-  (EDITOR-004), a selection margin holding the change marks (EDITOR-007, EDITOR-008), and the outlining margin
-  (EDITOR-010). There are no lines or fills between them; all but the indicator margin share the editor background
-  (capture). At 90% zoom the text area starts 123 px from the well's left border (about 137 px at 100%).
+- **EDITOR-002** — The left margins are, from left to right: the indicator margin (EDITOR-003), the inheritance margin
+  when it is shown (INHERIT-001), the line number margin (EDITOR-004), a selection margin holding the change marks
+  (EDITOR-007, EDITOR-008), and the outlining margin (EDITOR-010). There are no lines or fills between them; all but the
+  indicator margin share the editor background (capture). At 90% zoom, without the inheritance margin, the text area
+  starts 123 px from the well's left border (about 137 px at 100%); the inheritance margin adds its width to that
+  (INHERIT-001).
 - **EDITOR-003** — The indicator margin is a strip along the editor's left edge, 15 px wide at 90% (about 17 px at
   100%), filled a lighter gray than the editor (THEMEDARK-052). It holds glyphs such as breakpoints and bookmarks
-  (public documentation: options page, "Indicator margin"). In the captures it is empty.
+  (public documentation: options page, "Indicator margin"). In the captures it is empty; when the inheritance margin
+  is combined with it, the inheritance icons are drawn there (INHERIT-008).
 
 ### Line numbers
 

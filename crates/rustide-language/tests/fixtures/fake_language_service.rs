@@ -14,8 +14,8 @@ use rustide_text::{ByteOffset, TextChange, TextEdit, TextSnapshot};
 
 use crate::{
     CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart,
-    LanguageDocument, LanguageService, LanguageServiceError, ReferenceCount, SymbolHighlight, SymbolHighlightKind, SymbolInformation,
-    fixtures::FakeLanguageDocument,
+    GlobalImports, InheritanceMarginItem, InheritanceRelationship, LanguageDocument, LanguageService, LanguageServiceError, ReferenceCount, SymbolHighlight,
+    SymbolHighlightKind, SymbolInformation, fixtures::FakeLanguageDocument,
 };
 
 /// A [`LanguageService`] that records every document it opened, every version and change each document was given,
@@ -110,6 +110,50 @@ impl FakeLanguageService {
     /// Answers the describe symbol call numbered `call` with `answer`. A call whose future was dropped never gives it.
     pub fn answer_information_with(&self, call: usize, answer: Result<Option<SymbolInformation>, LanguageServiceError>) {
         let waker = self.shared.lock().information_calls.get_mut(call).and_then(|found| found.give(answer));
+        wake(waker);
+    }
+
+    /// Makes every later inheritance margin call answer `items` that begin inside the range asked for, leaving out
+    /// global imports when the call asks for none.
+    pub fn inherit(&self, items: Vec<InheritanceMarginItem>) {
+        self.shared.lock().inheritance_items = items;
+    }
+
+    /// Makes every later inheritance margin call wait until the test answers it.
+    pub fn hold_inheritance(&self) {
+        self.shared.lock().held_kinds.push(FakeCallKind::InheritanceMargin);
+    }
+
+    /// Returns every inheritance margin call, oldest first, as the document number, the text, the range and what it
+    /// asked about global imports.
+    pub fn inheritance_calls(&self) -> Vec<(usize, TextSnapshot, Range<ByteOffset>, GlobalImports)> {
+        let shared = self.shared.lock();
+        shared
+            .inheritance_calls
+            .iter()
+            .map(|call| (call.document, call.request.snapshot.clone(), call.request.range.clone(), call.request.global_imports))
+            .collect()
+    }
+
+    /// Returns whether the future of the inheritance margin call numbered `call` was dropped before it gave its
+    /// answer, which cancels the call.
+    pub fn is_inheritance_cancelled(&self, call: usize) -> bool {
+        self.shared.lock().inheritance_calls.get(call).is_some_and(FakeCall::is_cancelled)
+    }
+
+    /// Answers the inheritance margin call numbered `call` as an unheld call is answered.
+    pub fn answer_inheritance(&self, call: usize) {
+        let answer = {
+            let shared = self.shared.lock();
+            let Some(found) = shared.inheritance_calls.get(call) else { return };
+            shared.inheritance_of(&found.request.snapshot, found.request.range.clone(), found.request.global_imports)
+        };
+        self.answer_inheritance_with(call, Ok(answer));
+    }
+
+    /// Answers the inheritance margin call numbered `call` with `answer`. A call whose future was dropped never gives it.
+    pub fn answer_inheritance_with(&self, call: usize, answer: Result<Vec<InheritanceMarginItem>, LanguageServiceError>) {
+        let waker = self.shared.lock().inheritance_calls.get_mut(call).and_then(|found| found.give(answer));
         wake(waker);
     }
 
@@ -413,6 +457,10 @@ pub(crate) struct FakeLanguageServiceShared {
     pub(crate) counts: Vec<(String, ReferenceCount)>,
     /// Every count call, oldest first.
     pub(crate) count_calls: Vec<FakeCall<FakeCountRequest, Option<ReferenceCount>>>,
+    /// The items inheritance margin calls answer with.
+    pub(crate) inheritance_items: Vec<InheritanceMarginItem>,
+    /// Every inheritance margin call, oldest first.
+    pub(crate) inheritance_calls: Vec<FakeCall<FakeInheritanceRequest, Vec<InheritanceMarginItem>>>,
     /// The names that are symbols.
     pub(crate) symbols: Vec<String>,
     /// Every highlight call, oldest first.
@@ -449,6 +497,24 @@ impl FakeLanguageServiceShared {
     /// Returns the count calls, for the future of one of them.
     pub(crate) const fn count_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeCountRequest, Option<ReferenceCount>>> {
         &mut self.count_calls
+    }
+
+    /// Returns the inheritance margin calls, for the future of one of them.
+    pub(crate) const fn inheritance_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeInheritanceRequest, Vec<InheritanceMarginItem>>> {
+        &mut self.inheritance_calls
+    }
+
+    /// Returns the configured inheritance margin items that begin inside `range`, leaving out global imports when
+    /// `global_imports` is [`GlobalImports::LeftOut`].
+    pub(crate) fn inheritance_of(&self, snapshot: &TextSnapshot, range: Range<ByteOffset>, global_imports: GlobalImports) -> Vec<InheritanceMarginItem> {
+        self.inheritance_items
+            .iter()
+            .filter(|item| snapshot.line_start(item.line).is_some_and(|start| start >= range.start && start < range.end))
+            .filter(|item| {
+                global_imports == GlobalImports::Included || !item.targets.iter().all(|target| target.relationship == InheritanceRelationship::InheritedImport)
+            })
+            .cloned()
+            .collect()
     }
 
     /// Returns the highlight calls, for the future of one of them.
@@ -603,6 +669,8 @@ pub(crate) enum FakeCallKind {
     Count,
     /// [`LanguageDocument::highlight_symbol`].
     Highlight,
+    /// [`LanguageDocument::inheritance_margin`].
+    InheritanceMargin,
     /// [`LanguageDocument::describe_symbol`].
     DescribeSymbol,
     /// [`LanguageDocument::complete`].
@@ -622,6 +690,17 @@ pub(crate) struct FakeCountRequest {
     pub(crate) name: ByteOffset,
     /// The number after which counting may stop.
     pub(crate) limit: u32,
+}
+
+/// What an inheritance margin call asked.
+#[derive(Debug)]
+pub(crate) struct FakeInheritanceRequest {
+    /// The text it was made for.
+    pub(crate) snapshot: TextSnapshot,
+    /// The range of the text it asked about.
+    pub(crate) range: Range<ByteOffset>,
+    /// Whether it asked for the global imports in scope at the top of the document.
+    pub(crate) global_imports: GlobalImports,
 }
 
 /// What a highlight call asked.

@@ -195,6 +195,10 @@ pub struct ThemeMetrics {
     pub document_tab_list_shadow: LogicalPixels,
     /// The width of the editor's indicator margin.
     pub editor_indicator_margin: LogicalPixels,
+    /// The width of the editor's inheritance margin, and the side of the hover box of its icons (INHERIT-001, INHERIT-007).
+    pub editor_inheritance_margin: LogicalPixels,
+    /// The thickness of the border of the hover box of an inheritance margin icon (INHERIT-007).
+    pub editor_inheritance_border: LogicalPixels,
     /// The selection margin between the line numbers and the change mark column (EDITOR-002, EDITOR-009).
     pub editor_line_number_gap: LogicalPixels,
     /// The width of the change mark column.
@@ -255,6 +259,30 @@ pub struct ThemeMetrics {
     pub editor_scroll_mark_width: LogicalPixels,
     /// The height of such a mark.
     pub editor_scroll_mark_height: LogicalPixels,
+    /// The most height the list that opens from an inheritance margin icon takes (INHERIT-010).
+    pub inheritance_menu_max_height: LogicalPixels,
+    /// The space above and below the rows of that list (INHERIT-010).
+    pub inheritance_menu_padding: LogicalPixels,
+    /// Where the icon of a heading row of that list starts, from the list's left border (INHERIT-011).
+    pub inheritance_menu_heading_icon_left: LogicalPixels,
+    /// Where the label of a heading row of that list starts, from the list's left border (INHERIT-011).
+    pub inheritance_menu_heading_text_left: LogicalPixels,
+    /// Where the symbol icon of a target row of that list starts, from the list's left border (INHERIT-011).
+    pub inheritance_menu_target_icon_left: LogicalPixels,
+    /// Where the label of a target row of that list starts, from the list's left border (INHERIT-011).
+    pub inheritance_menu_target_text_left: LogicalPixels,
+    /// The width the list keeps at its right for the scroll bar when it shows one (INHERIT-010).
+    pub inheritance_menu_scroll_column: LogicalPixels,
+    /// The width of the scroll bar's thumb of that list (INHERIT-010).
+    pub inheritance_menu_scroll_width: LogicalPixels,
+    /// How far the scroll bar's thumb is from the list's inner right edge (INHERIT-010).
+    pub inheritance_menu_scroll_inset: LogicalPixels,
+    /// The width of an arrow of that list's scroll bar (INHERIT-010).
+    pub inheritance_menu_scroll_arrow_width: LogicalPixels,
+    /// The height of an arrow of that list's scroll bar (INHERIT-010).
+    pub inheritance_menu_scroll_arrow_height: LogicalPixels,
+    /// The room after the longest row of that list (INHERIT-010).
+    pub inheritance_menu_trailing_space: LogicalPixels,
     /// The height of a completion list row (COMPLETION-103).
     pub completion_row_height: LogicalPixels,
     /// The most height the completion list's rows take before it scrolls: 8½ rows (COMPLETION-103).
