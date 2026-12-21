@@ -132,3 +132,42 @@ fn render_when_two_windows_share_a_pane_should_draw_them_as_tabs() {
     });
     assert!(!side_line_beside_tabs, "no pane side border runs beside the tab strip: tabs {explorer:?}/{changes:?}, borders {borders:?}");
 }
+
+/// Covers DOCK-006: a selected tab header is outlined on both sides and its bottom, also when it is the first tab, while an unselected tab has no side
+/// border of its own.
+#[test]
+fn render_when_the_first_tab_is_selected_should_outline_it_on_both_sides() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let docking = docking_with_shared_pane(&context).expect("the commands are new");
+    let mut window = draw(&mut context, &docking);
+    assert_eq!(run_for(&context, SHOW_TOOL_WINDOW, CHANGES), CommandOutcome::Completed);
+    assert_eq!(run_for(&context, SHOW_TOOL_WINDOW, EXPLORER), CommandOutcome::Completed);
+    window.run_until_parked();
+    let explorer = window.debug_bounds("tool-window-tab-explorer").expect("the selected first tab is drawn");
+    let changes = window.debug_bounds("tool-window-tab-changes").expect("the unselected second tab is drawn");
+    let border = to_color(Theme::dark().colors.pane_border);
+
+    // Act
+    let borders = lines_painted(&mut window, border);
+
+    // Assert
+    let outline_at = |edge: Pixels| {
+        borders.iter().any(|bounds| {
+            bounds.size.width <= px(1.5)
+                && (bounds.center().x - edge).abs() <= px(1.0)
+                && spans_height(*bounds, explorer)
+                && bounds.size.height <= explorer.size.height + px(1.5)
+        })
+    };
+    assert!(outline_at(explorer.left() + px(0.5)), "the selected first tab has a left outline: {explorer:?}, borders {borders:?}");
+    assert!(outline_at(explorer.right() - px(0.5)), "the selected first tab has a right outline: {explorer:?}, borders {borders:?}");
+    let bottom = borders
+        .iter()
+        .any(|bounds| bounds.size.height <= px(1.5) && (bounds.center().y - (explorer.bottom() - px(0.5))).abs() <= px(1.0) && spans_width(*bounds, explorer));
+    assert!(bottom, "the selected first tab has a line along its bottom: {explorer:?}, borders {borders:?}");
+    let unselected_right = borders
+        .iter()
+        .any(|bounds| bounds.size.width <= px(1.5) && (bounds.center().x - (changes.right() - px(0.5))).abs() <= px(1.0) && spans_height(*bounds, changes));
+    assert!(!unselected_right, "an unselected tab has no side border of its own: {changes:?}, borders {borders:?}");
+}

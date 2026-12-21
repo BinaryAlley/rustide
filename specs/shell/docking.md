@@ -40,16 +40,16 @@ questions.
 
 - **DOCK-005** — When several tool windows share one pane, a strip of tabs runs along the bottom of the pane, one tab
   per window, labeled with the window's title (for example "Solution Explorer", "Git Changes", "Notifications").
-  Tabs are as wide as their label plus 5 px padding on each side, left-aligned, and each tab has a 1 px right border in
-  the pane border color that sets it off from the next one (operator capture, 2026-12-21). The strip has the pane's
-  fill, a 1 px line in the pane border color runs between the content and the unselected tabs and continues to the right
-  edge past the last tab, and the strip is 20 px high including its lines (capture, 2026-12-21).
-- **DOCK-006** — The selected tab is joined to the pane's content: there is no line between them, and the tab is
-  outlined by 1 px lines along its left and right sides and its bottom (operator capture, 2026-12-21). Unselected tabs
-  sit below the one-pixel line that separates them from the content. A docked pane with a tab strip has no bottom border
-  of its own below the tabs: there is no horizontal line under the unselected tabs, only the selected tab's bottom line,
-  and the pane's left and right borders end at the top of the strip, so no side lines run beside the tabs (operator
-  capture, 2026-12-21).
+  Tabs are as wide as their label plus 5 px padding on each side and left-aligned. The strip starts at the pane's left
+  border, has the pane's fill, and is 20 px high including its lines; unselected tabs carry no side border of their own
+  (operator capture, 2026-12-21). A 1 px line in the pane border color runs over the top of every unselected tab and
+  continues to the right edge past the last tab (operator capture, 2026-12-21).
+- **DOCK-006** — The selected tab is a proper tab header joined to the pane's content: there is no line at its top, and
+  it is outlined by 1 px lines along its left and right sides and its bottom in the pane border color, also when it is
+  the first tab (operator capture, 2026-12-21). Unselected tabs sit below the one-pixel line that separates them from
+  the content. A docked pane with a tab strip has no bottom border of its own below the tabs: there is no horizontal
+  line under the unselected tabs, only the selected tab's bottom line, and the pane's left and right borders end at the
+  top of the strip, so no side lines run beside the tabs (operator capture, 2026-12-21).
 - **DOCK-007** — The selected tab's label is near-white; unselected labels are a dimmer gray.
 - **DOCK-008** — The tab group shows the selected window's content; its title bar shows the selected window's title.
 

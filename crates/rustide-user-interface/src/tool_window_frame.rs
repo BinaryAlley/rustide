@@ -105,10 +105,7 @@ pub(crate) fn render_group_frame(
         })
         .on_key_down(|event, _, key_app| press_key(event, key_app))
         .child(content)
-        .when(has_tabs, |frame| {
-            let strip = div().when(place == FramePlace::Docked, |strip| strip.mx(px(1.0))).child(render_tab_strip(&titles, shown, &theme));
-            frame.child(strip)
-        });
+        .when(has_tabs, |frame| frame.child(render_tab_strip(&titles, shown, &theme)));
     Some(frame.into_any_element())
 }
 
@@ -238,9 +235,13 @@ fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: Too
             .flex()
             .items_center()
             .px(px(metrics.tab_padding.get()))
-            .border_r_1()
-            .border_color(line)
-            .when(is_selected, |tab| tab.bg(to_color(colors.tool_window_background)).child(div().absolute().bottom_0().left_0().right_0().h(px(1.0)).bg(line)))
+            .when(is_selected, |tab| {
+                tab.bg(to_color(colors.tool_window_background))
+                    .border_l_1()
+                    .border_r_1()
+                    .border_color(line)
+                    .child(div().absolute().bottom_0().left_0().right_0().h(px(1.0)).bg(line))
+            })
             .when(!is_selected, |tab| tab.child(div().absolute().top_0().left_0().right_0().h(px(1.0)).bg(line)))
             .text_color(to_color(if is_selected { colors.text_primary } else { colors.text_dim }))
             .child(title.clone())
