@@ -5,6 +5,18 @@
 //! one [`RepositorySnapshot`], so all parts show the same state (GITBASE-010).
 
 mod bar_message;
+mod branch;
+mod branch_commands;
+mod branch_dialog_form;
+mod branch_dialog_view;
+mod branch_list;
+mod branch_name;
+mod branch_picker;
+mod branch_picker_state;
+mod branch_question;
+mod branch_read;
+mod branch_reading;
+mod branches_data;
 mod change_marks;
 mod changed_file;
 mod changes_commands;
@@ -67,12 +79,17 @@ mod stash_questions;
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 
+pub use branch::{Branch, BranchCommit, UniqueCommits};
+pub use branch_list::BranchList;
+pub use branch_reading::BranchListing;
 pub use changed_file::{ChangeKind, ChangeSection, ChangedFile, ConflictKind};
 pub use changes_window::{GIT_CHANGES_WINDOW, register_git_changes_window};
 pub use commit_file::CommitFile;
 pub use git_commands::COMMIT;
 pub use git_message::GitMessage;
-pub use git_operation::{CommitScope, FailureReason, GitOperation, IdentityScope, OperationOutcome, StashApplyMode, StashKind, StashReapply, SwitchKind};
+pub use git_operation::{
+    BranchReference, CommitScope, FailureReason, GitOperation, IdentityScope, OperationOutcome, StashApplyMode, StashKind, StashReapply, SwitchKind,
+};
 pub use git_program::GitProgram;
 pub use git_service::GitService;
 pub use git_service_options::GitServiceOptions;
@@ -84,7 +101,7 @@ pub use operation_runner::{OperationRunner, RunningOperation};
 pub use perf::{StateTakeoverWork, measure_state_takeover};
 pub use program_starter::{ProgramStarter, SystemProgramStarter};
 pub use repository_path::RepositoryPath;
-pub use repository_reader::{RepositoryReader, RunningRead};
+pub use repository_reader::{RepositoryReader, RunningBranchRead, RunningRead};
 pub use repository_reading::RepositoryReading;
 pub use repository_snapshot::{CommitCounts, FollowedBranch, LastCommit, RepositorySnapshot};
 pub use stash::Stash;

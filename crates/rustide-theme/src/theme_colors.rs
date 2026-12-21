@@ -483,4 +483,32 @@ pub struct ThemeColors {
     pub git_message_bar_fill: ThemeColor,
     /// The text of the message bar of the Git Changes window (THEMEDARK-184).
     pub git_message_bar_text: ThemeColor,
+    /// The fill of the branch picker (THEMEDARK-172).
+    pub git_branch_picker_fill: ThemeColor,
+    /// The 1 px border of the branch picker (THEMEDARK-172).
+    pub git_branch_picker_border: ThemeColor,
+    /// The 1 px line across the branch picker above its list (THEMEDARK-172).
+    pub git_branch_picker_list_line: ThemeColor,
+    /// The labels of the tabs of the branch picker (THEMEDARK-172).
+    pub git_branch_picker_tab_text: ThemeColor,
+    /// The names of the branches in the branch picker (THEMEDARK-172).
+    pub git_branch_picker_branch_text: ThemeColor,
+    /// The label of a tab of the branch picker under the pointer (THEMEDARK-172).
+    pub git_branch_picker_tab_hover_text: ThemeColor,
+    /// The 2 px line under the selected tab of the branch picker (THEMEDARK-172).
+    pub git_branch_picker_tab_line: ThemeColor,
+    /// The fill of the highlighted row of the branch picker (THEMEDARK-172).
+    pub git_branch_picker_row_fill: ThemeColor,
+    /// The 1 px border of the highlighted row of the branch picker (THEMEDARK-172, THEMEDARK-048).
+    pub git_branch_picker_row_border: ThemeColor,
+    /// The light parts of the branch glyph (THEMEDARK-173).
+    pub git_branch_glyph: ThemeColor,
+    /// The darker parts of the branch glyph (THEMEDARK-173).
+    pub git_branch_glyph_dark: ThemeColor,
+    /// The blue badge of a branch on a server on the tool window background (THEMEDARK-173).
+    pub git_branch_badge_remote: ThemeColor,
+    /// The blue badge of a branch on a server on the menu fill (THEMEDARK-173).
+    pub git_branch_badge_remote_menu: ThemeColor,
+    /// The green badge of a branch that follows one on a server (THEMEDARK-173).
+    pub git_branch_badge_following: ThemeColor,
 }

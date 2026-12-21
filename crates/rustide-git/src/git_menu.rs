@@ -76,26 +76,25 @@ const NEEDS_RUN_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[Permissi
 const OPTIONS_WINDOW_ONLY: AgentAccess = AgentAccess::UserOnly { reason: "Only the user can use the Options window." };
 
 /// The commands of the menu's rows that do nothing yet, with their labels, icons and what agents need (GITMENU-002, GITMENU-005).
-const NOT_IMPLEMENTED_COMMANDS: [Command; 10] = [
+const NOT_IMPLEMENTED_COMMANDS: [Command; 9] = [
     Command::new(CREATE_REPOSITORY, "Create Git Repository...").with_icon("create-repository"),
     Command::new(COMMIT_OR_STASH, "Commit or Stash..."),
     Command::new(FETCH, "Fetch").with_icon("fetch"),
     Command::new(PULL, "Pull").with_icon("pull").with_agent_access(NEEDS_COMMIT),
     Command::new(PUSH, "Push").with_icon("push").with_agent_access(NEEDS_PUSH),
     Command::new(SYNC, "Sync (Pull then Push)").with_icon("sync").with_agent_access(NEEDS_COMMIT_AND_PUSH),
-    Command::new(NEW_BRANCH, "New Branch...").with_icon("new-branch"),
     Command::new(MANAGE_BRANCHES, "Manage Branches").with_icon("manage-branches"),
     Command::new(MANAGE_REMOTES, "Manage Remotes...").with_icon("gear").with_agent_access(OPTIONS_WINDOW_ONLY),
     Command::new(SHOW_SETTINGS, "Settings").with_icon("gear").with_agent_access(OPTIONS_WINDOW_ONLY),
 ];
 
 /// The commands that can run only while there is a usable repository (GITMENU-002).
-const ENABLED_WITH_REPOSITORY: [CommandId; 10] =
-    [COMMIT_OR_STASH, FETCH, PULL, PUSH, SYNC, NEW_BRANCH, VIEW_GIT_REPOSITORY, OPEN_IN_FILE_MANAGER, OPEN_IN_TERMINAL, MANAGE_REMOTES];
+const ENABLED_WITH_REPOSITORY: [CommandId; 9] =
+    [COMMIT_OR_STASH, FETCH, PULL, PUSH, SYNC, VIEW_GIT_REPOSITORY, OPEN_IN_FILE_MANAGER, OPEN_IN_TERMINAL, MANAGE_REMOTES];
 
 /// The commands that change the repository or talk to a server, which are disabled while a merge or the like is in progress
 /// (GITCONFLICT-004, GITREMOTE-010).
-const CHANGES_REPOSITORY: [CommandId; 5] = [FETCH, PULL, PUSH, SYNC, NEW_BRANCH];
+const CHANGES_REPOSITORY: [CommandId; 4] = [FETCH, PULL, PUSH, SYNC];
 
 /// Adds the Git feature's rows to the Git menu of the menu strip, with their commands, their red marks and when they show and can run. It does not keep
 /// `service` alive.

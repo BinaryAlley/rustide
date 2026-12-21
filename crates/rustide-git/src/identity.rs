@@ -193,13 +193,21 @@ impl GitService {
             top_folder: top_folder.clone(),
             origin,
             message: None,
+            from_dialog: false,
         };
         let started = self.start_or_ask(setting, None, context)?;
         let Some(number) = started else { return Err(NOT_STARTED.to_owned()) };
         let closed_form = self.identity.form.take().ok_or_else(|| NO_DIALOG.to_owned())?;
         closed_form.close(context);
-        let wanted =
-            WantedOperation { command, arguments: CommandArguments::default(), folder: self.folder.clone(), top_folder, origin, message: Some(message) };
+        let wanted = WantedOperation {
+            command,
+            arguments: CommandArguments::default(),
+            folder: self.folder.clone(),
+            top_folder,
+            origin,
+            message: Some(message),
+            from_dialog: false,
+        };
         self.identity.retry = Some(IdentityRetry { identity_operation: number, wanted });
         context.notify();
         Ok(Some(number))

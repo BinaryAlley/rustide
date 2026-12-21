@@ -264,6 +264,20 @@ const fn dark_colors() -> ThemeColors {
         git_section_hover_line: ThemeColor::rgb(0x83, 0xBE, 0xEB),              // THEMEDARK-170
         git_message_bar_fill: ThemeColor::rgb(0x43, 0x35, 0x19),                // THEMEDARK-184
         git_message_bar_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                // THEMEDARK-184
+        git_branch_picker_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),              // THEMEDARK-172
+        git_branch_picker_border: ThemeColor::rgb(0x42, 0x42, 0x42),            // THEMEDARK-172
+        git_branch_picker_list_line: ThemeColor::rgb(0x3D, 0x3D, 0x3D),         // THEMEDARK-172
+        git_branch_picker_tab_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),          // THEMEDARK-172
+        git_branch_picker_branch_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),       // THEMEDARK-172
+        git_branch_picker_tab_hover_text: ThemeColor::rgb(0x99, 0x99, 0x99),    // THEMEDARK-172
+        git_branch_picker_tab_line: ThemeColor::rgb(0x99, 0x99, 0x99),          // THEMEDARK-172
+        git_branch_picker_row_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),          // THEMEDARK-172
+        git_branch_picker_row_border: ThemeColor::rgb(0x70, 0x70, 0x70),        // THEMEDARK-172
+        git_branch_glyph: ThemeColor::rgb(0xE2, 0xE2, 0xE2),                    // THEMEDARK-173
+        git_branch_glyph_dark: ThemeColor::rgb(0xB8, 0xB8, 0xB8),               // THEMEDARK-173
+        git_branch_badge_remote: ThemeColor::rgb(0x51, 0xB4, 0xFF),             // THEMEDARK-173
+        git_branch_badge_remote_menu: ThemeColor::rgb(0x5D, 0xB9, 0xFF),        // THEMEDARK-173
+        git_branch_badge_following: ThemeColor::rgb(0x7E, 0xE0, 0x7E),          // THEMEDARK-173
     }
 }
 
@@ -605,6 +619,45 @@ const fn dark_metrics() -> ThemeMetrics {
         git_repository_picker_maximum_height: LogicalPixels::new(320.0),
         git_repository_picker_spacing: LogicalPixels::new(6.0),
         git_stash_title_size: LogicalPixels::new(18.0),
+        git_branch_picker_width: LogicalPixels::new(400.0),
+        git_branch_picker_height: LogicalPixels::new(425.0),
+        git_branch_picker_status_width: LogicalPixels::new(350.0),
+        git_branch_picker_status_height: LogicalPixels::new(320.0),
+        git_branch_picker_side_inset: LogicalPixels::new(7.0),
+        git_branch_picker_right_inset: LogicalPixels::new(13.0),
+        git_branch_picker_filter_height: LogicalPixels::new(22.0),
+        git_branch_picker_filter_text_inset: LogicalPixels::new(9.0),
+        git_branch_picker_filter_button_gap: LogicalPixels::new(6.0),
+        git_branch_picker_new_branch_width: LogicalPixels::new(78.0),
+        git_branch_picker_new_branch_height: LogicalPixels::new(23.0),
+        git_branch_picker_button_gap: LogicalPixels::new(6.0),
+        git_branch_picker_more_width: LogicalPixels::new(16.0),
+        git_branch_picker_tabs_height: LogicalPixels::new(31.0),
+        git_branch_picker_tabs_left: LogicalPixels::new(15.0),
+        git_branch_picker_second_tab_left: LogicalPixels::new(64.0),
+        git_branch_picker_tab_line_height: LogicalPixels::new(2.0),
+        git_branch_picker_list_line_height: LogicalPixels::new(1.0),
+        git_branch_picker_row_height: LogicalPixels::new(26.0),
+        git_branch_picker_row_glyph_left: LogicalPixels::new(11.0),
+        git_branch_picker_row_highlight_left: LogicalPixels::new(2.0),
+        git_branch_picker_row_highlight_right: LogicalPixels::new(18.0),
+        git_branch_picker_row_glyph_gap: LogicalPixels::new(4.0),
+        git_branch_picker_row_text_right_inset: LogicalPixels::new(4.0),
+        git_branch_picker_badge_size: LogicalPixels::new(8.0),
+        git_branch_picker_badge_mark: LogicalPixels::new(1.0),
+        git_branch_picker_empty_inset: LogicalPixels::new(11.0),
+        git_branch_create_dialog_width: LogicalPixels::new(500.0),
+        git_branch_create_dialog_height: LogicalPixels::new(239.0),
+        git_branch_rename_dialog_width: LogicalPixels::new(484.0),
+        git_branch_rename_dialog_height: LogicalPixels::new(111.0),
+        git_branch_dialog_top_inset: LogicalPixels::new(8.0),
+        git_branch_dialog_bottom_inset: LogicalPixels::new(8.0),
+        git_branch_dialog_gap: LogicalPixels::new(3.0),
+        git_branch_dialog_line_height: LogicalPixels::new(15.0),
+        git_branch_dialog_check_box_gap: LogicalPixels::new(6.0),
+        git_branch_dialog_check_box_gap_y: LogicalPixels::new(4.0),
+        git_branch_dialog_base_list_max_height: LogicalPixels::new(240.0),
+        git_branch_dialog_base_list_min_height: LogicalPixels::new(80.0),
         zoom_factor: 1.0,
     }
 }

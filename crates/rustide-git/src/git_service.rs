@@ -16,7 +16,8 @@ use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
     AgentPermissions, BackgroundDrop, CHANGE_CLOSED_FILES, ClosedFolder, ClosedFolders, CommandAgentNeeds, CommandDispatcher, CommandHandler, CommandRunCheck,
     DocumentEntry, DocumentWell, ExitWork, GIT_FOLDER_REFUSAL, OutputService, Question, QuestionId, QuestionService, RecentSolutions, RenamedFiles,
-    SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, drop_in_background, follow_changed_files, register_exit_work,
+    SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, ToolbarButtonBounds, drop_in_background, follow_changed_files,
+    refresh_main_window_overlays, register_exit_work,
 };
 use rustide_workspace::{OutputEntry, OutputText};
 use serde_json::{Value, json};
@@ -26,13 +27,19 @@ use crate::{
     OngoingOperation, OngoingOperationKind, OperationOutcome, OperationRunner, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, Stash,
     StashKind, StashReapply, SwitchKind, SystemProgramStarter,
     bar_message::{BarAction, BarMessage},
+    branch_commands::{DeletedBranch, register_branch_commands},
+    branch_dialog_form::BranchDialogForm,
+    branch_picker::{BranchPicker, register_overlay as register_branch_picker_overlay},
+    branch_picker_state::BranchPickerState,
+    branch_question::{CANCEL_ANSWER as BRANCH_CANCEL_ANSWER, DELETE_ANSWER, DeleteFacts, delete_question},
+    branches_data::BranchesData,
     change_marks,
     changes_commands::STAGE_RENAME,
     changes_questions::{AMEND_ANSWER, AmendFacts, CANCEL_ANSWER, UNDO_ANSWER, UndoFacts, amend_question, register_change_questions, undo_question},
     changes_selection::SelectedRows,
     commit_files_state::CommitFilesState,
     commit_messages::{CommitMessages, committed_text},
-    git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, COMMIT_ENTRY, COMMIT_FILES, NEEDS_COMMIT, REFRESH, SET_COMMIT_MESSAGE},
+    git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, COMMIT_ENTRY, COMMIT_FILES, NEEDS_COMMIT, REFRESH, RESTORE_DELETED_BRANCH, SET_COMMIT_MESSAGE},
     git_menu::register_git_menu,
     git_settings::{COMMIT_CHANGES_AFTER_MERGE, register_git_settings},
     git_status_bar::register_git_status_bar,
@@ -41,7 +48,7 @@ use crate::{
     known_repository::{KnownRepository, is_same_repository, scan_known_repositories},
     operation_command::{OperationCommand, OperationContext, OperationProblem, find_stash},
     operation_kind::OperationKind,
-    operation_list::{OperationList, RequestedOperation},
+    operation_list::{BranchOutcome, OperationList, RequestedOperation},
     program_starter::ProgramStarter,
     repository_picker::register_repository_picker,
     repository_state::RepositoryState,
@@ -110,7 +117,7 @@ const COMMIT_ARGUMENT: &[CommandParameter] =
 #[derive(Debug)]
 pub struct GitService {
     /// What reads the repository.
-    reader: Arc<dyn RepositoryReader>,
+    pub(crate) reader: Arc<dyn RepositoryReader>,
     /// The folder of the open solution.
     pub(crate) folder: Option<PathBuf>,
     /// What is known about the repository.
@@ -130,7 +137,7 @@ pub struct GitService {
     /// The paths of the open documents with unsaved changes.
     unsaved_documents: Vec<PathBuf>,
     /// The open documents.
-    documents: Entity<DocumentWell>,
+    pub(crate) documents: Entity<DocumentWell>,
     /// What changes the repository. Without it, Rustide only reads.
     operation_runner: Option<Arc<dyn OperationRunner>>,
     /// The operations.
@@ -215,6 +222,20 @@ pub struct GitService {
     commit_files: CommitFilesState,
     /// Goes up with each read of the files of a commit, so that a late answer is dropped.
     commit_files_generation: u64,
+    /// The read of the branches that runs. Dropping it ends the read (GITBRANCH-072).
+    pub(crate) branch_read: Option<Task<()>>,
+    /// The branches as they were last read, and how far reading them is (GITBRANCH-071, GITBRANCH-072).
+    pub(crate) branches: BranchesData,
+    /// Whether and where the branch picker is open, its tab and its filter (GITBRANCH-001, GITBRANCH-071).
+    pub(crate) picker: BranchPickerState,
+    /// The branch dialog that is open, if any (GITBRANCH-040, GITBRANCH-071).
+    pub(crate) branch_dialog: Option<BranchDialogForm>,
+    /// The branch that was deleted last and that Undo makes again until the next operation (GITBRANCH-054).
+    pub(crate) pending_deleted_branch: Option<DeletedBranch>,
+    /// The view of the branch picker, which the main window draws while the picker is open (GITBRANCH-001).
+    pub(crate) branch_picker_view: Option<Entity<BranchPicker>>,
+    /// The last bounds of the branch box of the Git Changes window, under which the picker opens (GITBRANCH-001).
+    pub(crate) branch_box_bounds: ToolbarButtonBounds,
 }
 
 /// What a new [`GitService`] works with, before it is put into its entity.
@@ -260,6 +281,8 @@ enum ConfirmationFacts {
     Undo(UndoFacts),
     /// The last commit of an amend that is on the server.
     Amend(AmendFacts),
+    /// The branch of a deletion and the commits only it has (GITBRANCH-052, GITBASE-063).
+    Delete(DeleteFacts),
     /// The stash of a drop.
     Drop(DropFacts),
     /// The stashes of a drop of all of them.
@@ -277,6 +300,7 @@ impl ConfirmationFacts {
             (self, other),
             (Self::Undo(_), Self::Undo(_))
                 | (Self::Amend(_), Self::Amend(_))
+                | (Self::Delete(_), Self::Delete(_))
                 | (Self::Drop(_), Self::Drop(_))
                 | (Self::DropAll(_), Self::DropAll(_))
                 | (Self::Merge(_), Self::Merge(_))
@@ -289,6 +313,7 @@ impl ConfirmationFacts {
         match self {
             Self::Undo(_) => UNDO_ANSWER,
             Self::Amend(_) => AMEND_ANSWER,
+            Self::Delete(_) => DELETE_ANSWER,
             Self::Drop(_) => DROP_ANSWER,
             Self::DropAll(_) => DROP_ALL_ANSWER,
             Self::Merge(_) => MERGE_ANSWER,
@@ -362,10 +387,12 @@ struct DroppedStash {
 struct PendingSwitch {
     /// The top folder of its repository.
     top_folder: PathBuf,
-    /// The branch to check out or rebase onto.
+    /// The branch to check out or rebase onto; for a branch of a server, its name as the picker shows it.
     branch: String,
     /// Which of the two.
     kind: SwitchKind,
+    /// The local branch that checking out a branch of a server makes, when it makes one (GITBRANCH-023).
+    local_branch: Option<String>,
 }
 
 /// The stash whose details the tool window shows (GITSTASH-026).
@@ -413,6 +440,7 @@ impl GitService {
     }
 
     /// Returns the service of a newly opened application, with `setup` as what it works with.
+    #[expect(clippy::too_many_lines, reason = "creating the service sets up all its parts in one place, which reads best in order")]
     fn new_service(setup: ServiceSetup, solution: &Entity<SolutionService>, documents: &Entity<DocumentWell>, context: &mut Context<'_, Self>) -> Self {
         let ServiceSetup { reader, operation_runner, message_folder, folder_watch, program_starter, output } = setup;
         let (followed_folders, wanted_folders) = async_channel::unbounded();
@@ -463,6 +491,13 @@ impl GitService {
             known_repositories: Vec::new(),
             repository_scan: None,
             is_repository_picker_open: false,
+            branch_read: None,
+            branches: BranchesData::default(),
+            picker: BranchPickerState::default(),
+            branch_dialog: None,
+            pending_deleted_branch: None,
+            branch_picker_view: None,
+            branch_box_bounds: ToolbarButtonBounds::default(),
             selected_stash: None,
             dropped_stash: None,
             pending_drop: None,
@@ -497,9 +532,10 @@ impl GitService {
     fn register_parts(service: &Entity<Self>, app: &mut App, reader: Arc<dyn RepositoryReader>) -> Result<(), CommandError> {
         Self::register_commands(service, app)?;
         register_repository_picker(service, app)?;
+        Self::register_branch_picker(service, app);
         register_git_settings(app);
         Self::register_states(service, app);
-        register_git_status_bar(app, service)?;
+        register_git_status_bar(app, service);
         register_git_menu(app, service)?;
         if let Err(error) = solution_explorer_provider::register(app, service) {
             tracing::warn!(%error, "the Solution Explorer shows nothing of Git");
@@ -863,10 +899,21 @@ impl GitService {
         register_identity_commands(service, app)?;
         let commit_files = Command::new(COMMIT_FILES, "Commit Files").with_parameters(COMMIT_ARGUMENT);
         CommandDispatcher::register(app, commit_files, Some(handler(service, Self::start_commit_files)))?;
+        register_branch_commands(service, app)?;
         Ok(())
     }
 
+    /// Creates the view of the branch picker and registers it as an overlay of the main window (GITBRANCH-001).
+    fn register_branch_picker(service: &Entity<Self>, app: &mut App) {
+        let picker = app.new(|context| BranchPicker::new(service, context));
+        service.update(app, |this, _| this.branch_picker_view = Some(picker.clone()));
+        if let Err(error) = register_branch_picker_overlay(app, &picker) {
+            tracing::warn!(%error, "the branch picker is not shown");
+        }
+    }
+
     /// Registers the states. They do not keep `service` alive.
+    #[expect(clippy::too_many_lines, reason = "the states of the Git feature are registered together so that their ids and parts can be compared")]
     fn register_states(service: &Entity<Self>, app: &mut App) {
         let shown = service.downgrade();
         let reader = Rc::new(move |reader_app: &App| shown.upgrade().map(|upgraded| upgraded.read(reader_app)).map_or_default(Self::to_repository_json));
@@ -925,7 +972,29 @@ impl GitService {
             "The files of the selected commit or stash, those from firstFile on out of fileCount, each with its path, the letter for what happened to it and the old path of a rename, with the commit they belong to and whether they are being read. Parts with the same stateNumber belong together.",
             commit_files_reader,
         );
-        for id in [repository, files, identity, repositories, stashes, commit_files].into_iter().filter_map(Result::err) {
+        let branches = service.downgrade();
+        let branches_reader = Rc::new(move |reader_app: &App, part: StatePart| {
+            branches.upgrade().map_or_else(
+                || json!({ "branchCount": 0, "firstBranch": 0, "branches": [] }),
+                |upgraded| upgraded.read(reader_app).branches_state(part, reader_app),
+            )
+        });
+        let branches_state = StateRegistry::register_long(
+            app,
+            "git.branches",
+            "The branches of the repository as they were last read: all local branches and then all remote ones, by name, whatever the filter; branchCount and firstBranch say how many there are and where the part begins. isReading says whether a read runs, and the picker fields say whether the branch picker is open, where, which tab it shows and what its filter box says.",
+            branches_reader,
+        );
+        let branch_dialog = service.downgrade();
+        let branch_dialog_reader =
+            Rc::new(move |reader_app: &App| branch_dialog.upgrade().map_or(Value::Null, |upgraded| upgraded.read(reader_app).branch_dialog_state()));
+        let branch_dialog_state = StateRegistry::register(
+            app,
+            "git.branch-dialog",
+            "The New Branch or Rename Branch dialog, or null while none is open: the name typed, the base branch of the New Branch dialog, its check boxes, the list of base branches and whether Create or Rename can be pressed.",
+            branch_dialog_reader,
+        );
+        for id in [repository, files, identity, repositories, stashes, commit_files, branches_state, branch_dialog_state].into_iter().filter_map(Result::err) {
             tracing::warn!(id, "a state of Git is already registered");
         }
     }
@@ -1051,6 +1120,15 @@ impl GitService {
         self.naming = None;
         self.bar_naming = None;
         self.restore_status_text(context);
+        let was_picker_open = self.picker.is_open;
+        self.picker = BranchPickerState::default();
+        self.branch_read = None;
+        self.branches.clear();
+        self.pending_deleted_branch = None;
+        if was_picker_open {
+            refresh_main_window_overlays(context);
+        }
+        self.close_branch_dialog(context);
         if let Some(form) = self.identity.form.take() {
             form.close(context);
         }
@@ -1189,6 +1267,7 @@ impl GitService {
         } else {
             self.read_after_pause(context);
         }
+        self.reload_branches_after_change(context);
         context.notify();
     }
 
@@ -1274,6 +1353,7 @@ impl GitService {
             top_folder: self.state.usable_snapshot()?.top_folder.clone(),
             origin: CommandDispatcher::origin(context),
             message: None,
+            from_dialog: false,
         };
         self.start_or_ask(wanted, None, context)
     }
@@ -1300,8 +1380,10 @@ impl GitService {
                 | GitOperation::PopStash { .. }
                 | GitOperation::Merge { .. }
                 | GitOperation::Rebase { .. }
-                | GitOperation::Checkout { .. }
                 | GitOperation::SwitchWithStash { .. }
+                | GitOperation::CheckoutBranch { .. }
+                | GitOperation::CheckoutRemoteBranch { .. }
+                | GitOperation::CreateBranch { is_checked_out: true, .. }
         );
         if !requested.documents.is_empty() && (always_asks || SettingsRegistry::get(context, &ASK_BEFORE_USING_UNSAVED_FILES)) {
             self.ask(wanted, &requested.documents, context)?;
@@ -1335,6 +1417,7 @@ impl GitService {
             })),
             GitOperation::Merge { branch, .. } => BranchQuestionFacts::of(snapshot, branch).map(ConfirmationFacts::Merge),
             GitOperation::Rebase { branch } => BranchQuestionFacts::of(snapshot, branch).map(ConfirmationFacts::Rebase),
+            GitOperation::DeleteBranch { branch, .. } => DeleteFacts::of(snapshot, self.branches.listing(), branch).ok().map(ConfirmationFacts::Delete),
             GitOperation::Stage { .. }
             | GitOperation::Unstage { .. }
             | GitOperation::Commit { .. }
@@ -1346,8 +1429,13 @@ impl GitService {
             | GitOperation::ApplyStash { .. }
             | GitOperation::PopStash { .. }
             | GitOperation::RestoreStash { .. }
-            | GitOperation::Checkout { .. }
-            | GitOperation::SwitchWithStash { .. } => None,
+            | GitOperation::SwitchWithStash { .. }
+            | GitOperation::CheckoutRemoteWithStash { .. }
+            | GitOperation::CheckoutBranch { .. }
+            | GitOperation::CheckoutRemoteBranch { .. }
+            | GitOperation::CreateBranch { .. }
+            | GitOperation::RenameBranch { .. }
+            | GitOperation::RestoreBranch { .. } => None,
         }
     }
 
@@ -1360,6 +1448,7 @@ impl GitService {
             ConfirmationFacts::DropAll(facts) => drop_all_question(snapshot, facts, origin),
             ConfirmationFacts::Merge(facts) => merge_question(facts, origin),
             ConfirmationFacts::Rebase(facts) => rebase_question(snapshot, facts, origin),
+            ConfirmationFacts::Delete(facts) => delete_question(facts, origin),
         }
     }
 
@@ -1400,7 +1489,7 @@ impl GitService {
         context: &mut Context<'_, Self>,
     ) {
         self.question = None;
-        if answer == CANCEL_ANSWER {
+        if answer == CANCEL_ANSWER || answer == BRANCH_CANCEL_ANSWER {
             return;
         }
         let is_same_repository = self.state.usable_snapshot().is_ok_and(|snapshot| wanted.is_for(self.folder.as_deref(), &snapshot.top_folder));
@@ -1419,9 +1508,13 @@ impl GitService {
             requested.documents.clear();
         }
         let Some(current) = self.confirmation_of(&requested) else {
-            // The question no longer applies, as the commit is no longer amended or is no longer on the server: what was asked for goes on.
-            self.operations.add(requested);
-            self.start_next_operation(context);
+            if matches!(requested.operation, GitOperation::DeleteBranch { .. }) {
+                StatusMessage::set(context, "Nothing was done, because the branch is no longer there to delete.");
+            } else {
+                // The question no longer applies, as the commit is no longer amended or is no longer on the server: what was asked for goes on.
+                self.operations.add(requested);
+                self.start_next_operation(context);
+            }
             return;
         };
         let is_an_answer = asked.is_same_kind(&current) && answer == current.action_answer();
@@ -1437,6 +1530,7 @@ impl GitService {
     }
 
     /// Returns the operation that `wanted` stands for in the repository as it is now, with the documents that have to be saved first.
+    #[expect(clippy::too_many_lines, reason = "the operation is built from all its arguments and checked in one place, which reads best in order")]
     fn request(&mut self, wanted: &WantedOperation, context: &mut Context<'_, Self>) -> Result<RequestedOperation, String> {
         let state = Arc::clone(&self.state);
         let snapshot = state.usable_snapshot()?;
@@ -1453,7 +1547,7 @@ impl GitService {
         let is_amend_ticked = self.is_amend_effective();
         let box_text = self.messages.text().to_owned();
         let stash_message = committed_text(&box_text);
-        let operation = wanted.command.operation(
+        let mut operation = wanted.command.operation(
             snapshot,
             &wanted.arguments,
             OperationContext {
@@ -1472,6 +1566,11 @@ impl GitService {
                 commits_after_merge: SettingsRegistry::get(context, &COMMIT_CHANGES_AFTER_MERGE),
             },
         )?;
+        if let GitOperation::DeleteBranch { branch, commit } = &mut operation
+            && let Ok(facts) = DeleteFacts::of(snapshot, self.branches.listing(), branch)
+        {
+            *commit = facts.commit;
+        }
         let typed_message = if is_commit {
             let typed = self.messages.text();
             Some(match &wanted.message {
@@ -1484,6 +1583,7 @@ impl GitService {
             None
         };
         let success_message = success_message_of(&operation, snapshot);
+        let branch_outcome = RequestedOperation::branch_outcome_of(&operation);
         Ok(RequestedOperation {
             documents: self.unsaved_documents_for(&operation, snapshot, context),
             operation,
@@ -1492,6 +1592,8 @@ impl GitService {
             typed_message,
             is_finishing: is_commit && snapshot.ongoing_operation.is_some(),
             success_message,
+            is_from_dialog: wanted.from_dialog,
+            branch_outcome,
         })
     }
 
@@ -1595,8 +1697,10 @@ impl GitService {
                 | GitOperation::PopStash { .. }
                 | GitOperation::Merge { .. }
                 | GitOperation::Rebase { .. }
-                | GitOperation::Checkout { .. }
-                | GitOperation::SwitchWithStash { .. } => true,
+                | GitOperation::SwitchWithStash { .. }
+                | GitOperation::CheckoutRemoteWithStash { .. }
+                | GitOperation::CheckoutBranch { .. }
+                | GitOperation::CheckoutRemoteBranch { .. } => true,
                 GitOperation::Commit { scope: CommitScope::Staged, .. }
                 | GitOperation::Amend { scope: CommitScope::Staged, .. }
                 | GitOperation::Unstage { .. }
@@ -1604,9 +1708,15 @@ impl GitService {
                 | GitOperation::DeleteFile { .. }
                 | GitOperation::DropStash { .. }
                 | GitOperation::DropAllStashes
-                | GitOperation::RestoreStash { .. } => false,
+                | GitOperation::RestoreStash { .. }
+                | GitOperation::RenameBranch { .. }
+                | GitOperation::DeleteBranch { .. }
+                | GitOperation::RestoreBranch { .. } => false,
                 GitOperation::UndoChanges { restore, delete } => restore.iter().chain(delete).any(|changed| changed.is_same_ignoring_case(&path)),
                 GitOperation::Ignore { .. } => path.is_same_ignoring_case(&gitignore),
+                GitOperation::CreateBranch { is_checked_out, base, .. } => {
+                    *is_checked_out && !matches!(base, crate::BranchReference::Local(name) if snapshot.branch.as_deref() == Some(name.as_str()))
+                }
             }
         };
         self.documents.read(app).documents().into_iter().filter(|entry| entry.is_dirty(app) && is_read(entry)).cloned().collect()
@@ -1621,6 +1731,7 @@ impl GitService {
         let Some((number, requested)) = self.operations.start_next() else { return };
         let RequestedOperation { operation, top_folder, documents, origin, .. } = requested;
         self.dropped_stash = None;
+        self.pending_deleted_branch = None;
         if self.bar_message.as_ref().is_some_and(|message| !message.is_warning()) {
             self.bar_message = None;
         }
@@ -1664,6 +1775,7 @@ impl GitService {
     }
 
     /// Has `operation` done in the repository with the top folder `top_folder`, and returns where its outcome arrives.
+    #[expect(clippy::too_many_lines, reason = "one place starts the operation, records what its outcome needs and matches every kind of operation")]
     fn run_operation(&mut self, top_folder: &Path, operation: GitOperation, context: &mut Context<'_, Self>) -> Option<Receiver<OperationOutcome>> {
         let commit = match &operation {
             GitOperation::Commit { message, scope } | GitOperation::Amend { message, scope } => {
@@ -1683,8 +1795,14 @@ impl GitService {
             | GitOperation::RestoreStash { .. }
             | GitOperation::Merge { .. }
             | GitOperation::Rebase { .. }
-            | GitOperation::Checkout { .. }
-            | GitOperation::SwitchWithStash { .. } => None,
+            | GitOperation::SwitchWithStash { .. }
+            | GitOperation::CheckoutBranch { .. }
+            | GitOperation::CheckoutRemoteBranch { .. }
+            | GitOperation::CreateBranch { .. }
+            | GitOperation::RenameBranch { .. }
+            | GitOperation::DeleteBranch { .. }
+            | GitOperation::RestoreBranch { .. }
+            | GitOperation::CheckoutRemoteWithStash { .. } => None,
         };
         self.pending_drop = None;
         self.pending_switch = None;
@@ -1694,11 +1812,21 @@ impl GitService {
                     self.pending_drop = Some(DroppedStash { top_folder: top_folder.to_path_buf(), stash: found.clone() });
                 }
             }
-            GitOperation::Checkout { branch } => {
-                self.pending_switch = Some(PendingSwitch { top_folder: top_folder.to_path_buf(), branch: branch.clone(), kind: SwitchKind::Checkout });
+            GitOperation::CheckoutBranch { branch } => {
+                self.pending_switch =
+                    Some(PendingSwitch { top_folder: top_folder.to_path_buf(), branch: branch.clone(), kind: SwitchKind::Checkout, local_branch: None });
+            }
+            GitOperation::CheckoutRemoteBranch { remote_branch, local_branch } => {
+                self.pending_switch = Some(PendingSwitch {
+                    top_folder: top_folder.to_path_buf(),
+                    branch: remote_branch.clone(),
+                    kind: SwitchKind::Checkout,
+                    local_branch: Some(local_branch.clone()),
+                });
             }
             GitOperation::Rebase { branch } => {
-                self.pending_switch = Some(PendingSwitch { top_folder: top_folder.to_path_buf(), branch: branch.clone(), kind: SwitchKind::Rebase });
+                self.pending_switch =
+                    Some(PendingSwitch { top_folder: top_folder.to_path_buf(), branch: branch.clone(), kind: SwitchKind::Rebase, local_branch: None });
             }
             GitOperation::Stage { .. }
             | GitOperation::Unstage { .. }
@@ -1714,7 +1842,12 @@ impl GitService {
             | GitOperation::DropAllStashes
             | GitOperation::RestoreStash { .. }
             | GitOperation::Merge { .. }
-            | GitOperation::SwitchWithStash { .. } => {}
+            | GitOperation::SwitchWithStash { .. }
+            | GitOperation::CheckoutRemoteWithStash { .. }
+            | GitOperation::CreateBranch { .. }
+            | GitOperation::RenameBranch { .. }
+            | GitOperation::DeleteBranch { .. }
+            | GitOperation::RestoreBranch { .. } => {}
         }
         self.running_changed_paths = operation.changed_paths(top_folder);
         let running = self.operation_runner.as_ref()?.start_operation(top_folder, operation);
@@ -1732,16 +1865,25 @@ impl GitService {
         self.operations.record(number, None, Some(message.text().to_owned()));
         if is_current {
             self.bar_message = Some(message);
+            if started.is_from_dialog {
+                self.finish_branch_dialog_operation(false, Some(problem), context);
+            }
         }
         self.go_on_after_operation(context);
     }
 
     /// Takes over that the operation that ran has ended with `outcome`, or that nobody knows how, and reads what it did.
+    #[expect(clippy::too_many_lines, reason = "the end of an operation updates everything it touched in one place, which reads best in order")]
     fn finish_operation(&mut self, outcome: Option<OperationOutcome>, context: &mut Context<'_, Self>) {
         let is_done = matches!(outcome, Some(OperationOutcome::Succeeded { .. }));
         let is_unknown_author = matches!(&outcome, Some(OperationOutcome::Failed { reason: FailureReason::UnknownAuthor, .. }));
-        let is_changes_in_the_way = matches!(&outcome, Some(OperationOutcome::Failed { reason: FailureReason::ChangesInTheWay, .. }));
+        let is_changes_in_the_way = matches!(&outcome, Some(OperationOutcome::Failed { reason: FailureReason::ChangesInTheWay { .. }, .. }));
         let kind = self.operations.running().map(|running| running.kind);
+        let failure_text = kind
+            .and_then(|kind| BarMessage::for_outcome(kind, outcome.as_ref(), false))
+            .filter(BarMessage::is_warning)
+            .map(|message| message.text().to_owned());
+        let finished_changes_worktree = self.operations.running().is_some_and(|running| running.changes_worktree);
         let is_commit = kind == Some(OperationKind::Commit);
         if kind == Some(OperationKind::DropStash) {
             if is_done {
@@ -1769,6 +1911,12 @@ impl GitService {
             self.identity.refused_commit = Some(commit);
         }
         let started_top = started.as_ref().map(|started| started.top_folder.clone());
+        if let Some(started) = started.as_ref().filter(|started| started.is_from_dialog) {
+            let is_for_shown = self.is_current_repository(&started.top_folder);
+            if is_for_shown {
+                self.finish_branch_dialog_operation(is_done, failure_text.as_deref(), context);
+            }
+        }
         if let Some(started) = started
             && let Some(typed) = started.typed_message.filter(|_| is_done)
         {
@@ -1781,6 +1929,21 @@ impl GitService {
         let changed_paths = mem::take(&mut self.running_changed_paths);
         if is_done && !changed_paths.is_empty() && started_top.as_deref().is_none_or(|top_folder| self.is_current_repository(top_folder)) {
             follow_changed_files(&self.documents, &changed_paths, context);
+        }
+        let changes_worktree = finished_changes_worktree && started_top.as_deref().is_none_or(|top_folder| self.is_current_repository(top_folder));
+        if is_done && changes_worktree {
+            let paths: Vec<PathBuf> = {
+                let documents = self.documents.read(context);
+                documents
+                    .documents()
+                    .iter()
+                    .filter(|entry| self.state.snapshot().is_some_and(|snapshot| snapshot.document_path(entry.path()).is_some()))
+                    .map(|entry| entry.path().to_path_buf())
+                    .collect()
+            };
+            if !paths.is_empty() {
+                follow_changed_files(&self.documents, &paths, context);
+            }
         }
         self.go_on_after_operation(context);
         if self.refresh(context).is_err() {
@@ -1803,12 +1966,25 @@ impl GitService {
     }
 
     /// Notes how the operations went whose effect is part of the state now, and with `is_unread_too` all others that have ended.
+    #[expect(clippy::too_many_lines, reason = "the outcome of each ended operation becomes its state, message and offers in one place")]
     fn take_over_operations(&mut self, is_unread_too: bool, context: &mut Context<'_, Self>) {
         let has_changes = self.state.counts().is_some_and(|counts| counts.changes > 0);
         for ended in self.operations.take_over(is_unread_too) {
             let is_current = self.is_current_repository(&ended.started.top_folder);
             let is_done = matches!(ended.outcome, Some(OperationOutcome::Succeeded { .. }));
             let mut message = BarMessage::for_outcome(ended.started.kind, ended.outcome.as_ref(), ended.started.is_finishing && has_changes);
+            match (&ended.started.branch_outcome, is_done && is_current) {
+                (Some(BranchOutcome::Deleted { branch, commit }), true) => {
+                    self.pending_deleted_branch =
+                        Some(DeletedBranch { top_folder: ended.started.top_folder.clone(), branch: branch.clone(), commit: commit.clone() });
+                    let action = BarAction { label: "Undo", command: RESTORE_DELETED_BRANCH, arguments: CommandArguments::default() };
+                    message = Some(BarMessage::information_with_action(format!("Branch {branch} was deleted."), action));
+                }
+                (Some(BranchOutcome::Restored { branch }), true) => {
+                    message = Some(BarMessage::information(format!("Branch {branch} was restored.")));
+                }
+                _ => {}
+            }
             if is_done && let Some(text) = ended.started.success_message.clone() {
                 let has_undo = ended.started.kind == OperationKind::DropStash
                     && self.dropped_stash.as_ref().is_some_and(|dropped| dropped.top_folder == ended.started.top_folder);
@@ -1821,7 +1997,7 @@ impl GitService {
                 });
             }
             let is_switch_refusal = matches!(ended.started.kind, OperationKind::Checkout | OperationKind::Rebase)
-                && matches!(&ended.outcome, Some(OperationOutcome::Failed { reason: FailureReason::ChangesInTheWay, .. }));
+                && matches!(&ended.outcome, Some(OperationOutcome::Failed { reason: FailureReason::ChangesInTheWay { .. }, .. }));
             if is_switch_refusal {
                 self.refused_switch = self.refused_switch.take().filter(|pending| pending.top_folder == ended.started.top_folder);
                 if !is_current {
@@ -1894,6 +2070,7 @@ impl GitService {
     }
 
     /// Carries out `answer` to the question about changes in the way of switching to a branch (GITBRANCH-022, GITBRANCH-063).
+    #[expect(clippy::too_many_lines, reason = "the answers and re-checks of the question about changes in the way are read together")]
     fn follow_switch_question(&mut self, switch: PendingSwitch, asked: &SwitchFacts, answer: &str, context: &mut Context<'_, Self>) {
         self.question = None;
         let is_reapply = answer == STASH_AND_REAPPLY_ANSWER;
@@ -1930,13 +2107,21 @@ impl GitService {
             return;
         }
         let operation = if is_clean {
-            match switch.kind {
-                SwitchKind::Checkout => GitOperation::Checkout { branch: switch.branch },
-                SwitchKind::Rebase => GitOperation::Rebase { branch: switch.branch },
+            match (switch.kind, &switch.local_branch) {
+                (SwitchKind::Checkout, Some(local_branch)) => {
+                    GitOperation::CheckoutRemoteBranch { remote_branch: switch.branch, local_branch: local_branch.clone() }
+                }
+                (SwitchKind::Checkout, None) => GitOperation::CheckoutBranch { branch: switch.branch },
+                (SwitchKind::Rebase, _) => GitOperation::Rebase { branch: switch.branch },
             }
         } else {
             let reapply = if is_reapply { StashReapply::Reapply } else { StashReapply::Leave };
-            GitOperation::SwitchWithStash { branch: switch.branch, kind: switch.kind, reapply }
+            match (switch.kind, &switch.local_branch) {
+                (SwitchKind::Checkout, Some(local_branch)) => {
+                    GitOperation::CheckoutRemoteWithStash { remote_branch: switch.branch, local_branch: local_branch.clone(), reapply }
+                }
+                _ => GitOperation::SwitchWithStash { branch: switch.branch, kind: switch.kind, reapply },
+            }
         };
         if let Err(problem) = self.operations.check_can_start(OperationKind::of(&operation)) {
             StatusMessage::set(context, problem);
@@ -1950,6 +2135,8 @@ impl GitService {
             typed_message: None,
             is_finishing: false,
             success_message: None,
+            is_from_dialog: false,
+            branch_outcome: None,
         };
         self.operations.add(requested);
         self.start_next_operation(context);
@@ -2366,8 +2553,14 @@ fn success_message_of(operation: &GitOperation, snapshot: &RepositorySnapshot) -
         | GitOperation::PopStash { .. }
         | GitOperation::Merge { .. }
         | GitOperation::Rebase { .. }
-        | GitOperation::Checkout { .. }
-        | GitOperation::SwitchWithStash { .. } => None,
+        | GitOperation::SwitchWithStash { .. }
+        | GitOperation::CheckoutRemoteWithStash { .. }
+        | GitOperation::CheckoutBranch { .. }
+        | GitOperation::CheckoutRemoteBranch { .. }
+        | GitOperation::CreateBranch { .. }
+        | GitOperation::RenameBranch { .. }
+        | GitOperation::DeleteBranch { .. }
+        | GitOperation::RestoreBranch { .. } => None,
     }
 }
 
@@ -2388,7 +2581,7 @@ pub(crate) fn handler(
 }
 
 /// Lets the command `id` run only while `check` finds nothing in the way on `service`, and makes its outcome say what is.
-fn set_check(app: &mut App, id: CommandId, service: &Entity<GitService>, check: impl Fn(&GitService, &App) -> Result<(), String> + 'static) {
+pub(crate) fn set_check(app: &mut App, id: CommandId, service: &Entity<GitService>, check: impl Fn(&GitService, &App) -> Result<(), String> + 'static) {
     let service = service.downgrade();
     let check: CommandRunCheck = Rc::new(move |check_app| {
         let checked = service.upgrade().ok_or("The Git service has ended.")?;

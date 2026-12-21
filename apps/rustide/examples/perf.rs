@@ -22,8 +22,8 @@ use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_csharp::register_csharp;
 use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
 use rustide_git::{
-    ChangeKind, ChangeSection, ChangedFile, CommitFile, GitMessage, GitProgram, GitService, GitServiceOptions, RepositoryPath, RepositoryReader, RepositoryReading,
-    RepositorySnapshot, RunningRead, fixtures::FakeRepositoryReader, measure_state_takeover, register_git_changes_window,
+    ChangeKind, ChangeSection, ChangedFile, CommitFile, GitMessage, GitProgram, GitService, GitServiceOptions, RepositoryPath, RepositoryReader,
+    RepositoryReading, RepositorySnapshot, RunningBranchRead, RunningRead, fixtures::FakeRepositoryReader, measure_state_takeover, register_git_changes_window,
 };
 use rustide_language::{LanguageService, fixtures::FakeLanguageService};
 use rustide_platform::{FolderChangeReporter, FolderWatch, resident_memory_bytes};
@@ -525,6 +525,10 @@ impl RepositoryReader for StartRecordingReader {
     fn start_read(&self, folder: &Path) -> RunningRead {
         self.is_started.store(true, Ordering::SeqCst);
         self.inner.start_read(folder)
+    }
+
+    fn start_branch_read(&self, top_folder: &Path) -> RunningBranchRead {
+        self.inner.start_branch_read(top_folder)
     }
 
     fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String> {

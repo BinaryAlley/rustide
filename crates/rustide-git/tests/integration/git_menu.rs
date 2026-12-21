@@ -90,7 +90,15 @@ const COMMANDS: [CommandExpectation; 15] = [
     CommandExpectation { id: "git.pull", label: "Pull", shortcut: None, icon: Some("pull"), access: NEEDS_COMMIT },
     CommandExpectation { id: "git.push", label: "Push", shortcut: None, icon: Some("push"), access: NEEDS_PUSH },
     CommandExpectation { id: "git.sync", label: "Sync (Pull then Push)", shortcut: None, icon: Some("sync"), access: NEEDS_COMMIT_AND_PUSH },
-    CommandExpectation { id: "git.new-branch", label: "New Branch...", shortcut: None, icon: Some("new-branch"), access: AgentAccess::Harmless },
+    CommandExpectation {
+        id: "git.new-branch",
+        label: "New Branch...",
+        shortcut: None,
+        icon: Some("new-branch"),
+        access: AgentAccess::DependsOnState {
+            explanation: "It needs the permission Discard Unsaved Work when the repository has changes that the checkout could touch.",
+        },
+    },
     CommandExpectation {
         id: "view.git-repository",
         label: "Git Repository",
@@ -199,7 +207,7 @@ fn is_as_expected(shell: &GitShell, row: &Value, expected: Row) -> bool {
         Row::Submenu(label) => row == &json!({ "kind": "submenu", "label": label, "isImplemented": false, "rows": [] }),
         Row::Command(id, label, shortcut, icon, is_enabled) => {
             let shown = ["kind", "command", "label", "shortcut", "isEnabled", "isImplemented"].map(|name| row.get(name).cloned().unwrap_or(Value::Null));
-            let is_implemented = matches!(id, "git.open-in-file-manager" | "git.open-in-terminal");
+            let is_implemented = matches!(id, "git.open-in-file-manager" | "git.open-in-terminal" | "git.new-branch");
             shown == [json!("command"), json!(id), json!(label), json!(shortcut), json!(is_enabled), json!(is_implemented)] && icon_of(shell, id) == icon
         }
     }
@@ -303,8 +311,12 @@ fn git_menu_when_a_row_is_activated_should_report_that_its_command_is_not_implem
         let registered = command.expect("the command of the menu is registered");
         assert_eq!((registered.label, registered.shortcut, registered.icon), (expected.label, expected.shortcut, expected.icon), "command: {}", expected.id);
         assert_eq!(registered.agent_access, expected.access, "command: {}", expected.id);
-        if matches!(expected.id, "git.open-in-file-manager" | "git.open-in-terminal") {
+        if matches!(expected.id, "git.open-in-file-manager" | "git.open-in-terminal" | "git.new-branch") {
             assert_eq!((registered.availability, is_implemented), (CommandAvailability::Available, true), "command: {}", expected.id);
+            if expected.id == "git.new-branch" {
+                let outcome = shell.run(expected.id, &[]);
+                assert_eq!(outcome, CommandOutcome::Completed, "New Branch... opens the dialog");
+            }
             continue;
         }
         if expected.id == "git.show-local-repositories" {

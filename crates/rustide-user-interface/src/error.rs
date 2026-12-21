@@ -294,6 +294,12 @@ pub enum RegistrationError {
         /// The identifier.
         id: &'static str,
     },
+    /// An overlay of the main window with this identifier is already registered.
+    #[error("an overlay with the id {id} is already registered")]
+    DuplicateOverlay {
+        /// The identifier.
+        id: &'static str,
+    },
     /// A Solution Explorer provider with this identifier is already registered.
     #[error("a Solution Explorer provider with the id {id} is already registered")]
     DuplicateProvider {
@@ -361,11 +367,5 @@ pub enum RegistrationError {
     DuplicateSubmenu {
         /// The label of the submenu.
         label: &'static str,
-    },
-    /// A window overlay with this identifier is already registered.
-    #[error("a window overlay with the id {id} is already registered")]
-    DuplicateOverlay {
-        /// The identifier.
-        id: &'static str,
     },
 }

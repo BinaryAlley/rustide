@@ -27,6 +27,7 @@ use rustide_user_interface::{
 use crate::{
     ChangeKind, ChangeSection, ChangedFile, GitService, OngoingOperation, OngoingOperationKind, RepositoryReading, Stash,
     bar_message::BarMessage,
+    branch_picker_state::BranchPickerPlace,
     changes_commands::{
         COLLAPSE_ALL_CHANGES, COMMIT_ALL, COMMIT_AND_PUSH, COMMIT_AND_SYNC, COMMIT_STAGED, CREATE_REPOSITORY, DROP_ALL_STASHES, DROP_STASH, EXPAND_ALL_CHANGES,
         FETCH, OPEN_CHANGED_FILE, PULL, PUSH_REMOTE, SELECT_CHANGE, SET_CHANGES_FILTER, STAGE_ALL, SYNC, TOGGLE_AMEND, TOGGLE_CHANGES_FILTER,
@@ -398,7 +399,7 @@ impl GitChangesWindow {
             context_row: None,
             scroll: ScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
-            branch_bounds: ToolbarButtonBounds::default(),
+            branch_bounds: Rc::clone(&service.read(context).branch_box_bounds),
             stashes_tree,
             stashes_focus,
             selected_stash: None,
@@ -2149,6 +2150,11 @@ impl GitChangesWindow {
     fn render_branch_box(&self, branch: &BranchInfo, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Stateful<Div> {
         let metrics = &theme.metrics;
         let colors = &theme.colors;
+        let is_open_here = {
+            let service = self.service.read(context);
+            service.picker.is_open && service.picker.place == BranchPickerPlace::BranchBox
+        };
+        let box_fill = if is_open_here { colors.git_branch_box_open_fill } else { colors.git_branch_box_fill };
         let full = branch.text.clone();
         let bounds = Rc::clone(&self.branch_bounds);
         let tip_bounds = Rc::clone(&bounds);
@@ -2171,7 +2177,7 @@ impl GitChangesWindow {
             .flex_1()
             .min_w_0()
             .h(to_pixels(metrics.git_changes_branch_box_height))
-            .bg(to_color(colors.git_branch_box_fill))
+            .bg(to_color(box_fill))
             .border_1()
             .border_color(to_color(colors.git_branch_box_border))
             .child(
@@ -2188,7 +2194,8 @@ impl GitChangesWindow {
             .child(record_bounds(Rc::clone(&bounds)))
             .tooltip(TooltipView::builder_below(move |_| SharedString::from(full.clone()), tip_bounds, false))
             .on_click(context.listener(move |_: &mut Self, _: &ClickEvent, _: &mut Window, context: &mut Context<'_, Self>| {
-                let outcome = CommandDispatcher::run(picker, &CommandArguments::default(), context);
+                let arguments = CommandArguments::default().with("place", "branch-box");
+                let outcome = CommandDispatcher::run(picker, &arguments, context);
                 tracing::debug!(?outcome, "branch box clicked");
             }))
     }

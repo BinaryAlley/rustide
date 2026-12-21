@@ -305,8 +305,14 @@ fn confirm_identity_when_the_message_changed_meanwhile_should_commit_the_attempt
         | GitOperation::RestoreStash { .. }
         | GitOperation::Merge { .. }
         | GitOperation::Rebase { .. }
-        | GitOperation::Checkout { .. }
-        | GitOperation::SwitchWithStash { .. }) => format!("{other:?}"),
+        | GitOperation::SwitchWithStash { .. }
+        | GitOperation::CheckoutRemoteWithStash { .. }
+        | GitOperation::CheckoutBranch { .. }
+        | GitOperation::CheckoutRemoteBranch { .. }
+        | GitOperation::CreateBranch { .. }
+        | GitOperation::RenameBranch { .. }
+        | GitOperation::DeleteBranch { .. }
+        | GitOperation::RestoreBranch { .. }) => format!("{other:?}"),
     };
     assert!(commit.end(OperationOutcome::Succeeded { commit: Some("1a2b3c4d".to_owned()) }));
     shell.answer_reads(&clean);

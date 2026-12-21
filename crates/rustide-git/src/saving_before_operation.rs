@@ -93,10 +93,11 @@ const SAVE_BEFORE_REBASE: QuestionKind = QuestionKind {
     user_only: None,
 };
 
-/// Whether documents are saved before a branch is checked out (GITBASE-051).
+/// Whether documents are saved before a branch is checked out or made (GITBASE-051). Going on loses nothing, because the documents keep their changes
+/// (GITBASE-084).
 const SAVE_BEFORE_CHECKOUT: QuestionKind = QuestionKind {
     id: "git.save-before-checkout",
-    description: "Whether documents with unsaved changes are saved before a branch is checked out.",
+    description: "Whether documents with unsaved changes are saved before a branch is checked out or created.",
     answers: &[SAVE, DO_NOT_SAVE, CANCEL],
     user_only: None,
 };
@@ -133,6 +134,8 @@ pub(crate) struct WantedOperation {
     /// The message that a commit takes instead of the message box: the message that was attempted when Git refused the commit for want of an author
     /// (GITBASE-043).
     pub(crate) message: Option<String>,
+    /// Whether the operation is the one that the open branch dialog asked for, which stays open and shows Git's message when it fails (GITBRANCH-042).
+    pub(crate) from_dialog: bool,
 }
 
 impl WantedOperation {
@@ -177,9 +180,27 @@ impl WantedOperation {
             OperationCommand::PopStash => QuestionWording::new(SAVE_BEFORE_POP_STASH, "Pop Stash", EDITS_REST, "Save and Pop", "Pop Without Saving"),
             OperationCommand::MergeBranch => QuestionWording::new(SAVE_BEFORE_MERGE, "Merge", MERGE_REST, "Save and Merge", "Merge Without Saving"),
             OperationCommand::RebaseBranch => QuestionWording::new(SAVE_BEFORE_REBASE, "Rebase", EDITS_REST, "Save and Rebase", "Rebase Without Saving"),
-            OperationCommand::CheckoutBranch => {
-                QuestionWording::new(SAVE_BEFORE_CHECKOUT, "Checkout", EDITS_REST, "Save and Checkout", "Checkout Without Saving")
-            }
+            OperationCommand::CheckoutBranch | OperationCommand::CheckoutRemoteBranch => QuestionWording::new(
+                SAVE_BEFORE_CHECKOUT,
+                "Checkout Branch",
+                "Without saving, they are not part of the checkout.",
+                "Save and Checkout",
+                "Checkout Without Saving",
+            ),
+            OperationCommand::NewBranch => QuestionWording::new(
+                SAVE_BEFORE_CHECKOUT,
+                "New Branch",
+                "Without saving, they are not part of the new branch.",
+                "Save and Create Branch",
+                "Create Branch Without Saving",
+            ),
+            OperationCommand::RenameBranch | OperationCommand::DeleteBranch | OperationCommand::RestoreBranch => QuestionWording::new(
+                SAVE_BEFORE_CHECKOUT,
+                "Branch",
+                "Without saving, the editors keep the edits that are not on disk.",
+                "Save and Continue",
+                "Continue Without Saving",
+            ),
             OperationCommand::Stage
             | OperationCommand::StageAll
             | OperationCommand::Unstage

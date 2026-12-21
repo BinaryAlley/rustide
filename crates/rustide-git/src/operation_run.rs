@@ -16,8 +16,8 @@ use std::{
 use rustide_platform::{RecycleBin, RecycleBinError, path_from_bytes, write_whole_file};
 
 use crate::{
-    CommitScope, FailureReason, GitMessage, GitOperation, GitProgram, IdentityScope, OngoingOperationKind, OperationOutcome, RepositoryPath, RepositoryReading,
-    StashApplyMode, StashKind, StashReapply, SwitchKind,
+    BranchReference, CommitScope, FailureReason, GitMessage, GitOperation, GitProgram, IdentityScope, OngoingOperationKind, OperationOutcome, RepositoryPath,
+    RepositoryReading, StashApplyMode, StashKind, StashReapply, SwitchKind,
     commit_cancellation::CommitCancellation,
     ignore_rules::with_entries,
     operation_files::OperationFiles,
@@ -111,8 +111,18 @@ impl OperationRun {
             GitOperation::RestoreStash { id, subject } => self.restore_stash(id, subject).map(|()| None),
             GitOperation::Merge { branch, is_commit_made } => self.merge(branch, *is_commit_made).map(|()| None),
             GitOperation::Rebase { branch } => self.rebase(branch).map(|()| None),
-            GitOperation::Checkout { branch } => self.checkout(branch).map(|()| None),
             GitOperation::SwitchWithStash { branch, kind, reapply } => self.switch_with_stash(branch, *kind, *reapply).map(|()| None),
+            GitOperation::CheckoutRemoteWithStash { remote_branch, local_branch, reapply } => {
+                self.checkout_remote_with_stash(remote_branch, local_branch, *reapply).map(|()| None)
+            }
+            GitOperation::CheckoutBranch { branch } => self.checkout_branch(branch).map(|()| None),
+            GitOperation::CheckoutRemoteBranch { remote_branch, local_branch } => self.checkout_remote_branch(remote_branch, local_branch).map(|()| None),
+            GitOperation::CreateBranch { name, base, is_checked_out, tracks_remote } => {
+                self.create_branch(name, base, *is_checked_out, *tracks_remote).map(|()| None)
+            }
+            GitOperation::RenameBranch { branch, new_name } => self.rename_branch(branch, new_name).map(|()| None),
+            GitOperation::DeleteBranch { branch, .. } => self.delete_branch(branch).map(|()| None),
+            GitOperation::RestoreBranch { branch, commit } => self.restore_branch(branch, commit).map(|()| None),
         };
         commit.map_or_else(|outcome| outcome, |commit| OperationOutcome::Succeeded { commit })
     }
@@ -214,20 +224,10 @@ impl OperationRun {
         let reason = if self.has_ongoing_rebase()? {
             FailureReason::Conflicts
         } else if is_rebase_refusal(run.message.as_str()) {
-            FailureReason::ChangesInTheWay
+            FailureReason::ChangesInTheWay { files: overwritten_files(run.message.as_str()) }
         } else {
             failure_reason(&run.message)
         };
-        Err(OperationOutcome::Failed { reason, message: run.message })
-    }
-
-    /// Checks out `branch` (GITBRANCH-020). A refusal because uncommitted changes are in the way is [`FailureReason::ChangesInTheWay`] (GITBRANCH-022).
-    fn checkout(&self, branch: &str) -> Result<(), OperationOutcome> {
-        let run = self.change_run(&["checkout", branch], b"")?;
-        if run.status.success() {
-            return Ok(());
-        }
-        let reason = if run.message.as_str().contains("would be overwritten") { FailureReason::ChangesInTheWay } else { failure_reason(&run.message) };
         Err(OperationOutcome::Failed { reason, message: run.message })
     }
 
@@ -241,9 +241,25 @@ impl OperationRun {
         self.stash(&message, StashKind::All)?;
         let stash = self.ask(&["rev-parse", "--verify", "--quiet", "refs/stash"], read_text).ok();
         let switched = match kind {
-            SwitchKind::Checkout => self.checkout(branch),
+            SwitchKind::Checkout => self.checkout_branch(branch),
             SwitchKind::Rebase => self.rebase(branch),
         };
+        self.after_switch_with_stash(switched, stash, reapply)
+    }
+
+    /// Stashes the changes, makes the local branch `local_branch` follow the remote branch `remote_branch` and checks it out, and applies the changes
+    /// again or leaves them in the stash (GITBRANCH-022, GITBRANCH-023).
+    fn checkout_remote_with_stash(&self, remote_branch: &str, local_branch: &str, reapply: StashReapply) -> Result<(), OperationOutcome> {
+        let message = format!("Changes before checking out {local_branch}");
+        self.stash(&message, StashKind::All)?;
+        let stash = self.ask(&["rev-parse", "--verify", "--quiet", "refs/stash"], read_text).ok();
+        let switched = self.checkout_remote_branch(remote_branch, local_branch);
+        self.after_switch_with_stash(switched, stash, reapply)
+    }
+
+    /// Applies the changes of `stash` again after a switch that stashed them, when `reapply` says so, and drops the stash when they applied cleanly
+    /// (GITBRANCH-022, GITSTASH-022).
+    fn after_switch_with_stash(&self, switched: Result<(), OperationOutcome>, stash: Option<String>, reapply: StashReapply) -> Result<(), OperationOutcome> {
         switched?;
         let Some(stash) = stash else { return Ok(()) };
         if reapply == StashReapply::Leave {
@@ -282,6 +298,55 @@ impl OperationRun {
     fn has_unmerged(&self) -> Result<bool, OperationOutcome> {
         let unmerged = self.ask(&["ls-files", "--unmerged", "-z"], |output| read_paths(output, |record| record.get(..)))?;
         Ok(!unmerged.is_empty())
+    }
+
+    /// Switches to the local branch `branch` (GITBRANCH-020).
+    fn checkout_branch(&self, branch: &str) -> Result<(), OperationOutcome> {
+        self.change(&["switch", "--no-guess", branch], b"").map_err(with_worktree_changes)
+    }
+
+    /// Makes the local branch `local_branch` follow the remote branch `remote_branch` and switches to it (GITBRANCH-023).
+    fn checkout_remote_branch(&self, remote_branch: &str, local_branch: &str) -> Result<(), OperationOutcome> {
+        let remote = format!("refs/remotes/{remote_branch}");
+        self.change(&["switch", "-c", local_branch, "--track", &remote], b"").map_err(with_worktree_changes)
+    }
+
+    /// Makes the branch `name` at `base`, and checks it out when `is_checked_out` says so (GITBRANCH-040 to GITBRANCH-042).
+    fn create_branch(&self, name: &str, base: &BranchReference, is_checked_out: bool, tracks_remote: bool) -> Result<(), OperationOutcome> {
+        let full_base = base.full_name();
+        let track_flag = match (base.is_remote(), tracks_remote) {
+            (true, true) => Some("--track"),
+            (true, false) => Some("--no-track"),
+            (false, _) => None,
+        };
+        let outcome = if is_checked_out {
+            let mut arguments = vec!["switch", "-c", name];
+            arguments.extend(track_flag);
+            arguments.push(full_base.as_str());
+            self.change(&arguments, b"")
+        } else {
+            let mut arguments = vec!["branch"];
+            arguments.extend(track_flag);
+            arguments.push(name);
+            arguments.push(full_base.as_str());
+            self.change(&arguments, b"")
+        };
+        outcome.map_err(with_worktree_changes)
+    }
+
+    /// Renames the local branch `branch` to `new_name`, leaving the branch on the server as it is (GITBRANCH-050).
+    fn rename_branch(&self, branch: &str, new_name: &str) -> Result<(), OperationOutcome> {
+        self.change(&["branch", "-m", branch, new_name], b"")
+    }
+
+    /// Deletes the local branch `branch` (GITBRANCH-052).
+    fn delete_branch(&self, branch: &str) -> Result<(), OperationOutcome> {
+        self.change(&["branch", "-D", branch], b"")
+    }
+
+    /// Makes the local branch `branch` again at `commit` (GITBRANCH-054).
+    fn restore_branch(&self, branch: &str, commit: &str) -> Result<(), OperationOutcome> {
+        self.change(&["branch", branch, commit], b"")
     }
 
     /// Puts the files of `restore` back to their staged or last committed content and deletes the new files of `delete`, into the recycle bin where there is
@@ -753,6 +818,48 @@ fn is_rebase_refusal(message: &str) -> bool {
 /// Returns the outcome of an operation that failed because of `problem`.
 fn failed(problem: &str) -> OperationOutcome {
     OperationOutcome::Failed { reason: FailureReason::Other, message: GitMessage::from_output(problem.as_bytes()) }
+}
+
+/// Returns `outcome`, the failure of a checkout-like operation, with the reason that changes are in the way when Git refused because of them
+/// (GITBRANCH-022).
+fn with_worktree_changes(outcome: OperationOutcome) -> OperationOutcome {
+    match outcome {
+        OperationOutcome::Failed { reason: FailureReason::Other, message } => {
+            let files = overwritten_files(message.as_str());
+            if files.is_empty() {
+                OperationOutcome::Failed { reason: FailureReason::Other, message }
+            } else {
+                OperationOutcome::Failed { reason: FailureReason::ChangesInTheWay { files }, message }
+            }
+        }
+        outcome @ (OperationOutcome::Failed { .. } | OperationOutcome::Cancelled | OperationOutcome::Succeeded { .. }) => outcome,
+    }
+}
+
+/// Returns the files that Git says would be overwritten, from the message of a refused checkout: the indented lines that follow the line that ends with a
+/// colon and says what would be overwritten (GITBRANCH-022).
+fn overwritten_files(text: &str) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut is_list = false;
+    for line in text.lines() {
+        if is_list {
+            if line.starts_with('\t') || line.starts_with("    ") {
+                let name = line.trim();
+                if !name.is_empty() {
+                    files.push(name.to_owned());
+                }
+                continue;
+            }
+            if line.trim().is_empty() {
+                continue;
+            }
+            is_list = false;
+        }
+        if line.contains("would be overwritten by") && line.trim_end().ends_with(':') {
+            is_list = true;
+        }
+    }
+    files
 }
 
 /// Puts `.gitignore` back as it was before an ignore whose index change failed: its old bytes, or no file when there was none.

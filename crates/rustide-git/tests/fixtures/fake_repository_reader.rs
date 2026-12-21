@@ -9,7 +9,7 @@ use std::{
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 
-use crate::{CommitFile, GitMessage, RepositoryPath, RepositoryReader, RepositoryReading, RunningRead};
+use crate::{BranchListing, CommitFile, GitMessage, RepositoryPath, RepositoryReader, RepositoryReading, RunningBranchRead, RunningRead};
 
 /// The text each committed file answers with, by commit and path.
 type CommittedAnswers = HashMap<(String, Vec<u8>), Option<String>>;
@@ -24,6 +24,10 @@ pub struct FakeRepositoryReader {
     started: Sender<FakeRead>,
     /// The reads that were started and that the test has not taken yet.
     reads: Receiver<FakeRead>,
+    /// Where started branch reads go.
+    branch_started: Sender<FakeBranchRead>,
+    /// The branch reads that were started and that the test has not taken yet.
+    branch_reads: Receiver<FakeBranchRead>,
     /// The committed files that were asked for, as the top folder, the commit and the path.
     committed_reads: Arc<Mutex<Vec<(PathBuf, String, RepositoryPath)>>>,
     /// The text each committed file answers with, by commit and path; a missing entry has none.
@@ -37,9 +41,12 @@ pub struct FakeRepositoryReader {
 impl Default for FakeRepositoryReader {
     fn default() -> Self {
         let (started, reads) = async_channel::unbounded();
+        let (branch_started, branch_reads) = async_channel::unbounded();
         Self {
             started,
             reads,
+            branch_started,
+            branch_reads,
             committed_reads: Arc::new(Mutex::new(Vec::new())),
             committed_answers: Arc::new(Mutex::new(HashMap::new())),
             commit_file_reads: Arc::new(Mutex::new(Vec::new())),
@@ -52,6 +59,11 @@ impl FakeRepositoryReader {
     /// Returns the next read that was started, or `None` when none was since the last call.
     pub fn next_read(&self) -> Option<FakeRead> {
         self.reads.try_recv().ok()
+    }
+
+    /// Returns the next branch read that was started, or `None` when none was since the last call.
+    pub fn next_branch_read(&self) -> Option<FakeBranchRead> {
+        self.branch_reads.try_recv().ok()
     }
 
     /// Makes every read of the file `path` in `commit` answer with `text`, or with no version when `None`.
@@ -88,6 +100,12 @@ impl RepositoryReader for FakeRepositoryReader {
         RunningRead { result, guard: None }
     }
 
+    fn start_branch_read(&self, top_folder: &Path) -> RunningBranchRead {
+        let (sender, result) = async_channel::bounded(1);
+        let _is_sent = self.branch_started.try_send(FakeBranchRead { top_folder: top_folder.to_owned(), sender }).is_ok();
+        RunningBranchRead { result, guard: None }
+    }
+
     fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String> {
         self.committed_reads.lock().push((top_folder.to_owned(), commit.to_owned(), path.clone()));
         self.committed_answers.lock().get(&(commit.to_owned(), path.as_bytes().to_vec())).cloned().flatten()
@@ -121,6 +139,32 @@ impl FakeRead {
     /// Ends the read with `reading`, and returns whether anybody still wanted it.
     pub fn answer(self, reading: RepositoryReading) -> bool {
         self.sender.try_send(reading).is_ok()
+    }
+
+    /// Returns whether whoever started the read does not want its result any more.
+    pub fn is_unwanted(&self) -> bool {
+        self.sender.is_closed()
+    }
+}
+
+/// A branch read that runs until it is answered. Dropping it without an answer is a branch read that could not finish.
+#[derive(Debug)]
+pub struct FakeBranchRead {
+    /// The top folder of the repository whose branches are read.
+    top_folder: PathBuf,
+    /// Where the answer goes.
+    sender: Sender<BranchListing>,
+}
+
+impl FakeBranchRead {
+    /// Returns the top folder of the repository whose branches are read.
+    pub fn top_folder(&self) -> &Path {
+        &self.top_folder
+    }
+
+    /// Ends the read with `listing`, and returns whether anybody still wanted it.
+    pub fn answer(self, listing: BranchListing) -> bool {
+        self.sender.try_send(listing).is_ok()
     }
 
     /// Returns whether whoever started the read does not want its result any more.

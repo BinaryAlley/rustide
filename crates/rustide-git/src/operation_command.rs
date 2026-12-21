@@ -4,8 +4,8 @@ use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, Comman
 use rustide_user_interface::{DELETE_FILES, DISCARD_UNSAVED_WORK};
 
 use crate::{
-    ChangeKind, ChangeSection, ChangedFile, CommitScope, GitOperation, IdentityScope, OngoingOperationKind, RepositoryPath, RepositorySnapshot, Stash,
-    StashApplyMode, StashKind,
+    BranchReference, ChangeKind, ChangeSection, ChangedFile, CommitScope, GitOperation, IdentityScope, OngoingOperationKind, RepositoryPath,
+    RepositorySnapshot, Stash, StashApplyMode, StashKind,
     changes_filter::ChangesFilter,
     changes_selection::{SelectedPath, SelectedRows},
     git_commands::NEEDS_COMMIT,
@@ -82,6 +82,33 @@ const STASH_AND_INDEX: &[CommandParameter] = &[
     },
 ];
 
+/// The branch that a command of the picker acts on, named as the picker shows it (GITBRANCH-070).
+pub(crate) const BRANCH: &[CommandParameter] =
+    &[CommandParameter { name: "branch", description: "The branch's name as the picker shows it.", kind: ParameterKind::Text, is_required: true }];
+
+/// The arguments of `git.new-branch`, all optional: without `name` the dialog opens (GITBRANCH-070).
+pub(crate) const NEW_BRANCH: &[CommandParameter] = &[
+    CommandParameter { name: "name", description: "The new branch's name; without it the dialog opens.", kind: ParameterKind::Text, is_required: false },
+    CommandParameter {
+        name: "based-on",
+        description: "The branch it starts at, as the picker shows it; the current branch when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "checkout",
+        description: "Whether the new branch is checked out: true (the default) or false.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "track",
+        description: "Whether it follows the remote branch it starts at; by default when its name matches that branch's name.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
 /// The stash that a command acts on, by its commit (GITSTASH-025).
 const STASH: &[CommandParameter] = &[CommandParameter {
     name: "stash",
@@ -90,9 +117,11 @@ const STASH: &[CommandParameter] = &[CommandParameter {
     is_required: false,
 }];
 
-/// The branch that a command acts on (GITBRANCH-070).
-const BRANCH: &[CommandParameter] =
-    &[CommandParameter { name: "branch", description: "The name of the branch.", kind: ParameterKind::Text, is_required: true }];
+/// The arguments of `git.rename-branch`: the branch, and its new name, without which the dialog opens (GITBRANCH-070).
+pub(crate) const RENAME_BRANCH: &[CommandParameter] = &[
+    CommandParameter { name: "branch", description: "The local branch's name as the picker shows it.", kind: ParameterKind::Text, is_required: true },
+    CommandParameter { name: "name", description: "The new name; without it the dialog opens.", kind: ParameterKind::Text, is_required: false },
+];
 
 /// The key context in which the Delete key drops the selected stash (GITSTASH-020).
 pub(crate) const STASHES_KEY_CONTEXT: &str = "GitStashes";
@@ -184,11 +213,21 @@ pub(crate) enum OperationCommand {
     RebaseBranch,
     /// Checks out a branch (GITBRANCH-020; the command is completed by stage 3).
     CheckoutBranch,
+    /// Checks out a branch on a server, making a local branch that follows it (GITBRANCH-023).
+    CheckoutRemoteBranch,
+    /// Makes a new branch (GITBRANCH-040).
+    NewBranch,
+    /// Renames a local branch (GITBRANCH-050).
+    RenameBranch,
+    /// Deletes a local branch (GITBRANCH-052).
+    DeleteBranch,
+    /// Makes a deleted local branch again (GITBRANCH-054).
+    RestoreBranch,
 }
 
 impl OperationCommand {
     /// Every command.
-    pub(crate) const ALL: [Self; 23] = [
+    pub(crate) const ALL: [Self; 22] = [
         Self::Stage,
         Self::StageAll,
         Self::Unstage,
@@ -211,10 +250,10 @@ impl OperationCommand {
         Self::RestoreDroppedStash,
         Self::MergeBranch,
         Self::RebaseBranch,
-        Self::CheckoutBranch,
     ];
 
     /// Returns the command as it is registered.
+    #[expect(clippy::too_many_lines, reason = "the definitions of all commands are listed together so that their labels, arguments and access can be compared")]
     pub(crate) fn command(self) -> Command {
         let (id, label, parameters, agent_access) = match self {
             Self::Stage => ("git.stage", "Stage", PATH, AgentAccess::Harmless),
@@ -243,15 +282,21 @@ impl OperationCommand {
             Self::RestoreDroppedStash => ("git.restore-dropped-stash", "Undo", NOTHING, AgentAccess::Harmless),
             Self::MergeBranch => ("git.merge-branch", "Merge into Current Branch", BRANCH, NEEDS_COMMIT),
             Self::RebaseBranch => ("git.rebase-onto-branch", "Rebase Current Branch onto", BRANCH, NEEDS_COMMIT),
-            Self::CheckoutBranch => ("git.checkout-branch", "Checkout", BRANCH, AgentAccess::Harmless),
+            Self::CheckoutBranch | Self::CheckoutRemoteBranch => ("git.checkout-branch", "Checkout Branch", BRANCH, AgentAccess::Harmless),
+            Self::NewBranch => ("git.new-branch", "New Branch...", NEW_BRANCH, AgentAccess::Harmless),
+            Self::RenameBranch => ("git.rename-branch", "Rename Branch", RENAME_BRANCH, AgentAccess::Harmless),
+            Self::DeleteBranch => ("git.delete-branch", "Delete Branch", BRANCH, NEEDS_COMMIT),
+            Self::RestoreBranch => ("git.restore-deleted-branch", "Restore Deleted Branch", NOTHING, AgentAccess::Harmless),
         };
         let command = Command::new(CommandId::new(id), label).with_parameters(parameters).with_agent_access(agent_access);
         match self {
             Self::CommitAll | Self::CommitStaged => command.with_shortcut("Ctrl+Enter").with_icon("commit"),
             Self::UndoChanges => command.with_icon("undo"),
-            Self::DeleteChangedFile => command.with_icon("remove"),
+            Self::DeleteChangedFile | Self::DeleteBranch => command.with_icon("remove"),
             Self::StashAll | Self::StashAllKeepStaged => command.with_icon("stash"),
             Self::DropStash => command.with_icon("remove").with_shortcut("Delete").with_shortcut_context(STASHES_KEY_CONTEXT),
+            Self::NewBranch => command.with_icon("new-branch"),
+            Self::RenameBranch => command.with_icon("rename"),
             Self::Stage
             | Self::StageAll
             | Self::Unstage
@@ -267,7 +312,9 @@ impl OperationCommand {
             | Self::RestoreDroppedStash
             | Self::MergeBranch
             | Self::RebaseBranch
-            | Self::CheckoutBranch => command,
+            | Self::CheckoutBranch
+            | Self::CheckoutRemoteBranch
+            | Self::RestoreBranch => command,
         }
     }
 
@@ -297,7 +344,11 @@ impl OperationCommand {
             Self::RestoreDroppedStash => OperationKind::RestoreStash,
             Self::MergeBranch => OperationKind::Merge,
             Self::RebaseBranch => OperationKind::Rebase,
-            Self::CheckoutBranch => OperationKind::Checkout,
+            Self::CheckoutBranch | Self::CheckoutRemoteBranch => OperationKind::Checkout,
+            Self::NewBranch => OperationKind::NewBranch,
+            Self::RenameBranch => OperationKind::RenameBranch,
+            Self::DeleteBranch => OperationKind::DeleteBranch,
+            Self::RestoreBranch => OperationKind::RestoreBranch,
         }
     }
 
@@ -308,6 +359,14 @@ impl OperationCommand {
             Ok(snapshot) => snapshot,
             Err(sentence) => return Some(OperationProblem::other(sentence)),
         };
+        if matches!(self, Self::CheckoutBranch | Self::CheckoutRemoteBranch | Self::NewBranch | Self::RenameBranch | Self::DeleteBranch)
+            && snapshot.ongoing_operation.is_some()
+        {
+            return Some(OperationProblem::other("A merge or the like is in progress."));
+        }
+        if matches!(self, Self::NewBranch) && snapshot.commit.is_none() {
+            return Some(OperationProblem::other("There are no commits yet."));
+        }
         let counts = state.counts()?;
         if let Some(problem) = self.commit_problem(snapshot, counts, includes_new_files, is_amend_ticked) {
             return Some(problem);
@@ -343,7 +402,12 @@ impl OperationCommand {
             | Self::RestoreDroppedStash
             | Self::MergeBranch
             | Self::RebaseBranch
-            | Self::CheckoutBranch => None,
+            | Self::CheckoutBranch
+            | Self::CheckoutRemoteBranch
+            | Self::NewBranch
+            | Self::RenameBranch
+            | Self::DeleteBranch
+            | Self::RestoreBranch => None,
         }
     }
 
@@ -375,7 +439,38 @@ impl OperationCommand {
         if matches!(self, Self::CommitStaged) && counts.staged == 0 && !is_in_progress(snapshot, OngoingOperationKind::Merge) {
             return Some(OperationProblem::other("Nothing is staged."));
         }
-        None
+        match self {
+            Self::StageAll if counts.changes == 0 => Some(OperationProblem::other("There are no changes to stage.")),
+            Self::UnstageAll if counts.staged == 0 => Some(OperationProblem::other("Nothing is staged.")),
+            Self::Stage
+            | Self::StageAll
+            | Self::Unstage
+            | Self::UnstageAll
+            | Self::SetIdentity
+            | Self::UndoChanges
+            | Self::IgnoreAndUntrack
+            | Self::IgnoreFile
+            | Self::IgnoreExtension
+            | Self::DeleteChangedFile
+            | Self::StageRename
+            | Self::CommitAll
+            | Self::CommitStaged
+            | Self::StashAll
+            | Self::StashAllKeepStaged
+            | Self::ApplyStash
+            | Self::PopStash
+            | Self::DropStash
+            | Self::DropAllStashes
+            | Self::RestoreDroppedStash
+            | Self::MergeBranch
+            | Self::RebaseBranch
+            | Self::CheckoutBranch
+            | Self::CheckoutRemoteBranch
+            | Self::NewBranch
+            | Self::RenameBranch
+            | Self::DeleteBranch
+            | Self::RestoreBranch => None,
+        }
     }
 
     /// Returns why a stash command has nothing to do in `snapshot`, with its counts `counts`, when it has not (GITSTASH-011, GITSTASH-021).
@@ -410,7 +505,7 @@ impl OperationCommand {
 
     /// Returns why a branch command has nothing to do in `snapshot`, when it has not (GITBRANCH-060, GITBRANCH-061, GITBRANCH-022).
     fn branch_problem(self, snapshot: &RepositorySnapshot) -> Option<OperationProblem> {
-        if !matches!(self, Self::MergeBranch | Self::RebaseBranch | Self::CheckoutBranch) {
+        if !matches!(self, Self::MergeBranch | Self::RebaseBranch | Self::CheckoutBranch | Self::CheckoutRemoteBranch) {
             return None;
         }
         if snapshot.ongoing_operation.is_some() {
@@ -473,7 +568,6 @@ impl OperationCommand {
                 }
                 Ok(GitOperation::Rebase { branch })
             }
-            Self::CheckoutBranch => Ok(GitOperation::Checkout { branch: branch_argument(arguments)? }),
             Self::Stage
             | Self::StageAll
             | Self::Unstage
@@ -486,7 +580,13 @@ impl OperationCommand {
             | Self::IgnoreFile
             | Self::IgnoreExtension
             | Self::DeleteChangedFile
-            | Self::StageRename => Err("The command starts no operation.".to_owned()),
+            | Self::StageRename
+            | Self::CheckoutBranch
+            | Self::CheckoutRemoteBranch
+            | Self::NewBranch
+            | Self::RenameBranch
+            | Self::DeleteBranch
+            | Self::RestoreBranch => Err("The command starts no operation.".to_owned()),
         }
     }
 
@@ -538,7 +638,12 @@ impl OperationCommand {
             | Self::RestoreDroppedStash
             | Self::MergeBranch
             | Self::RebaseBranch
-            | Self::CheckoutBranch => None,
+            | Self::CheckoutBranch
+            | Self::CheckoutRemoteBranch
+            | Self::NewBranch
+            | Self::RenameBranch
+            | Self::DeleteBranch
+            | Self::RestoreBranch => None,
         }
     }
 
@@ -578,6 +683,12 @@ impl OperationCommand {
                 Ok(GitOperation::DeleteFile { path: file.path })
             })),
             Self::StageRename => Some(stage_rename(snapshot, arguments)),
+            Self::CheckoutBranch => Some(required_argument(arguments, "branch").map(|branch| GitOperation::CheckoutBranch { branch })),
+            Self::CheckoutRemoteBranch => Some(checkout_remote_branch_operation(arguments)),
+            Self::NewBranch => Some(new_branch_operation(arguments)),
+            Self::RenameBranch => Some(rename_branch_operation(arguments)),
+            Self::DeleteBranch => Some(delete_branch_operation(arguments)),
+            Self::RestoreBranch => Some(restore_branch_operation(arguments)),
             Self::Stage
             | Self::StageAll
             | Self::Unstage
@@ -592,8 +703,7 @@ impl OperationCommand {
             | Self::DropAllStashes
             | Self::RestoreDroppedStash
             | Self::MergeBranch
-            | Self::RebaseBranch
-            | Self::CheckoutBranch => None,
+            | Self::RebaseBranch => None,
         }
     }
 }
@@ -632,6 +742,49 @@ fn branch_argument(arguments: &CommandArguments) -> Result<String, String> {
     if branch.is_empty() { Err("A branch is needed.".to_owned()) } else { Ok(branch.to_owned()) }
 }
 
+/// Returns the argument `name` of `arguments`, or a sentence that says that it is missing.
+fn required_argument(arguments: &CommandArguments, name: &str) -> Result<String, String> {
+    arguments.get(name).filter(|value| !value.is_empty()).map(str::to_owned).ok_or_else(|| format!("The argument {name} is missing."))
+}
+
+/// Returns the boolean text that the argument `name` of `arguments` holds: `true` or `false`.
+fn bool_argument(arguments: &CommandArguments, name: &str) -> Result<bool, String> {
+    match arguments.get(name).map(str::trim) {
+        Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        Some(other) => Err(format!("{other} is not true or false.")),
+        None => Err(format!("The argument {name} is missing.")),
+    }
+}
+
+/// Returns the operation of a checkout of a branch on a server, from its arguments (GITBRANCH-023, GITBRANCH-070).
+fn checkout_remote_branch_operation(arguments: &CommandArguments) -> Result<GitOperation, String> {
+    Ok(GitOperation::CheckoutRemoteBranch { remote_branch: required_argument(arguments, "branch")?, local_branch: required_argument(arguments, "local")? })
+}
+
+/// Returns the operation of `git.new-branch` from its arguments (GITBRANCH-040, GITBRANCH-070).
+fn new_branch_operation(arguments: &CommandArguments) -> Result<GitOperation, String> {
+    let name = required_argument(arguments, "name")?;
+    let base_name = required_argument(arguments, "base")?;
+    let is_remote = bool_argument(arguments, "base-remote")?;
+    let base = if is_remote { BranchReference::Remote(base_name) } else { BranchReference::Local(base_name) };
+    Ok(GitOperation::CreateBranch { name, base, is_checked_out: bool_argument(arguments, "checkout")?, tracks_remote: bool_argument(arguments, "track")? })
+}
+
+/// Returns the operation of `git.rename-branch` from its arguments (GITBRANCH-050, GITBRANCH-070).
+fn rename_branch_operation(arguments: &CommandArguments) -> Result<GitOperation, String> {
+    Ok(GitOperation::RenameBranch { branch: required_argument(arguments, "branch")?, new_name: required_argument(arguments, "name")? })
+}
+
+/// Returns the operation of `git.delete-branch` from its arguments (GITBRANCH-052, GITBRANCH-070).
+fn delete_branch_operation(arguments: &CommandArguments) -> Result<GitOperation, String> {
+    Ok(GitOperation::DeleteBranch { branch: required_argument(arguments, "branch")?, commit: required_argument(arguments, "commit")? })
+}
+
+/// Returns the operation of `git.restore-deleted-branch` from its arguments (GITBRANCH-054, GITBRANCH-070).
+fn restore_branch_operation(arguments: &CommandArguments) -> Result<GitOperation, String> {
+    Ok(GitOperation::RestoreBranch { branch: required_argument(arguments, "branch")?, commit: required_argument(arguments, "commit")? })
+}
 /// Why an operation cannot run right now, from [`OperationCommand::problem`] (GITCHANGES-035, GITCHANGES-036).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OperationProblem {

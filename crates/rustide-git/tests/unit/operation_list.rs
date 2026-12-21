@@ -30,6 +30,8 @@ fn requested(operation: GitOperation) -> RequestedOperation {
         typed_message: None,
         is_finishing: false,
         success_message: None,
+        is_from_dialog: false,
+        branch_outcome: None,
     }
 }
 

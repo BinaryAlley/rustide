@@ -130,8 +130,7 @@ fn text_of(shell: &GitShell, id: &str, field: &str) -> Option<String> {
 }
 
 /// Covers GITBAR-001, GITBAR-002, GITBAR-006, GITBAR-014 and GITBAR-021 with the example of the spec. Nothing registers the windows that the commits and
-/// the changed files open here, so those say that their command is not implemented; the repository picker is registered with the Git service, with the right
-/// value.
+/// the changed files open here, so those say that their command is not implemented; the branch picker and the repository picker work.
 #[test]
 fn status_bar_when_the_repository_was_read_should_show_the_four_items_in_their_order() {
     // Arrange
@@ -148,7 +147,7 @@ fn status_bar_when_the_repository_was_read_should_show_the_four_items_in_their_o
         json!([
             [COMMITS, "right", "3 / 0", "view.git-repository", false],
             [CHANGED_FILES, "right", "12", SHOW_CHANGES, false],
-            [BRANCH, "right", "feature/cart-total", "git.show-branch-picker", false],
+            [BRANCH, "right", "feature/cart-total", "git.show-branch-picker", true],
             [REPOSITORY, "right", "Shop", "git.show-repository-picker", true],
         ])
     );
@@ -286,23 +285,22 @@ fn status_bar_when_an_operation_is_in_progress_should_name_it_after_the_branch()
     }
 }
 
-/// Covers GITBAR-006 and GITBAR-021: the branch picker has its name and shortcut before it exists, so that a person sees it in red; the repository picker
-/// works since stage 7.
+/// Covers GITBAR-006 and GITBAR-021: both pickers have their names and shortcuts and both work.
 #[test]
 fn create_when_called_should_register_the_pickers_with_their_names_and_shortcuts() {
     // Arrange
     let shell = GitShell::new().expect("the service is created");
     let expected =
-        [("git.show-branch-picker", "Show Branch Picker", "Ctrl+Alt+F3", false), ("git.show-repository-picker", "Show Repository Picker", "Ctrl+Alt+F4", true)];
+        [("git.show-branch-picker", "Show Branch Picker", "Ctrl+Alt+F3", true), ("git.show-repository-picker", "Show Repository Picker", "Ctrl+Alt+F4", true)];
 
     for (id, label, shortcut, is_implemented_expected) in expected {
         // Act
-        let (command, is_implemented) =
+        let (command, implemented) =
             shell.context.read(|app| (CommandDispatcher::command(app, CommandId::new(id)), CommandDispatcher::is_implemented(app, CommandId::new(id))));
 
         // Assert
         let registered = command.expect("the command is registered");
-        assert_eq!((registered.label, registered.shortcut, is_implemented), (label, Some(shortcut), is_implemented_expected), "case: {id}");
+        assert_eq!((registered.label, registered.shortcut, implemented), (label, Some(shortcut), is_implemented_expected), "case: {id}");
     }
 }
 
@@ -399,7 +397,7 @@ fn render_when_the_repository_was_read_should_draw_the_items_at_the_right_end() 
     assert!(order.iter().zip(order.iter().skip(1)).all(|(left, right)| left.right() <= right.left()), "left to right: {order:?}");
     assert!(commits.left() > window_width / 2.0 && repository.right() <= window_width, "at the right end: {order:?}");
     assert_eq!(changed_files_triangle, None, "it opens no list");
-    for ((item, triangle), is_marked) in [commits, branch, repository].into_iter().zip(triangle_places).zip([true, true, false]) {
+    for ((item, triangle), is_marked) in [commits, branch, repository].into_iter().zip(triangle_places).zip([true, false, false]) {
         let place = triangle.expect("the triangle is drawn");
         assert!(place.left() > item.left() && place.right() <= item.right(), "in its item: {place:?}, {item:?}");
         assert_eq!(washes.iter().any(|wash| wash.intersects(&place)), is_marked, "the triangle is marked while its command is not implemented: {washes:?}");
@@ -426,12 +424,17 @@ fn click_when_an_item_is_clicked_should_show_the_changes_or_say_that_nothing_is_
     let [commits, changed_files, branch, repository] = DRAWN;
 
     // Act
-    let messages = [commits, branch].map(|selector| {
+    let messages = [commits].map(|selector| {
         git.shell.context.update(|app| StatusMessage::set(app, "untouched"));
         let was_drawn = git.click(selector);
         (was_drawn, git.state("shell.status-bar").get("text").and_then(Value::as_str).unwrap_or_default().to_owned())
     });
+    git.shell.context.update(|app| StatusMessage::set(app, "untouched"));
+    let was_branch_drawn = git.click(branch);
+    let branch_message = git.state("shell.status-bar").get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let was_picker_open = git.state("git.branches").get("isPickerOpen").cloned();
     let was_open_then = git.is_open(CHANGES_WINDOW);
+    git.shell.run("git.close-branch-picker", &[]);
     git.click(changed_files);
     git.click(repository);
     let is_picker_open = git.state("git.repositories").get("isPickerOpen") == Some(&json!(true));
@@ -441,6 +444,9 @@ fn click_when_an_item_is_clicked_should_show_the_changes_or_say_that_nothing_is_
     for (was_drawn, message) in messages {
         assert!(was_drawn && message.contains("not available"), "the status bar says: {message}");
     }
+    assert!(was_branch_drawn, "the branch item is drawn");
+    assert_eq!(branch_message, "untouched", "the branch item opens the picker and says nothing");
+    assert_eq!(was_picker_open, Some(json!(true)));
     assert_eq!((was_open, was_open_then, git.is_open(CHANGES_WINDOW)), (false, false, true));
     assert!(is_picker_open, "the repository item opens the repository picker");
 }

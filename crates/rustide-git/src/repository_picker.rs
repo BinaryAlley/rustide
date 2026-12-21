@@ -10,8 +10,8 @@ use gpui::{
 use rustide_commands::{Command, CommandArguments, CommandError, CommandParameter, ParameterKind};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, PopupFocus, RowHighlight, icon_of_size, popup_backdrop, popup_panel, register_window_overlay, shorten_in_middle,
-    text_width, to_color, to_pixels,
+    ActiveTheme, CommandDispatcher, GroupPlace, MainWindowOverlay, PopupFocus, RowHighlight, icon_of_size, popup_backdrop, popup_panel,
+    register_main_window_overlay, shorten_in_middle, text_width, to_color, to_pixels,
 };
 
 use crate::{
@@ -23,6 +23,9 @@ use crate::{
 
 /// The identifier of the picker among the overlays of the main window.
 const OVERLAY_ID: &str = "git.repository-picker";
+
+/// Where the picker stands among the overlays of the main window: the same place as the branch picker, ordered after it by its identifier.
+const OVERLAY_PLACE: GroupPlace = GroupPlace::new(200);
 
 /// The debug selector of the picker's panel.
 const PICKER: &str = "git-repository-picker";
@@ -71,7 +74,9 @@ pub(crate) fn register_repository_picker(service: &Entity<GitService>, app: &mut
         })),
     )?;
     let picker = app.new(|context| RepositoryPicker::new(service, context));
-    if let Err(error) = register_window_overlay(app, OVERLAY_ID, picker) {
+    let drawn = picker;
+    let draw = Rc::new(move |_window: &mut Window, _overlay_app: &App| -> Option<AnyElement> { Some(drawn.clone().into_any_element()) });
+    if let Err(error) = register_main_window_overlay(app, MainWindowOverlay { id: OVERLAY_ID, place: OVERLAY_PLACE, draw }) {
         tracing::warn!(%error, "the repository picker cannot be shown");
     }
     Ok(())

@@ -59,6 +59,40 @@ pub(crate) struct RequestedOperation {
     pub(crate) is_finishing: bool,
     /// What the message bar says when it succeeded, when it says something other than a commit (GITSTASH-011, GITSTASH-024).
     pub(crate) success_message: Option<String>,
+    /// Whether it is the operation that the open branch dialog asked for (GITBRANCH-042).
+    pub(crate) is_from_dialog: bool,
+    /// The branch that it deletes or restores, for the message bar and Undo (GITBRANCH-052, GITBRANCH-054).
+    pub(crate) branch_outcome: Option<BranchOutcome>,
+}
+
+impl RequestedOperation {
+    /// Returns the branch outcome of `operation`, if it has one.
+    pub(crate) fn branch_outcome_of(operation: &GitOperation) -> Option<BranchOutcome> {
+        if let GitOperation::DeleteBranch { branch, commit } = operation {
+            Some(BranchOutcome::Deleted { branch: branch.clone(), commit: commit.clone() })
+        } else if let GitOperation::RestoreBranch { branch, .. } = operation {
+            Some(BranchOutcome::Restored { branch: branch.clone() })
+        } else {
+            None
+        }
+    }
+}
+
+/// What a branch operation that succeeded leaves behind for the message bar (GITBRANCH-052, GITBRANCH-054).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BranchOutcome {
+    /// A branch was deleted, which Undo makes again at its commit.
+    Deleted {
+        /// The branch's name.
+        branch: String,
+        /// The whole id of the commit it pointed at.
+        commit: String,
+    },
+    /// A deleted branch was made again.
+    Restored {
+        /// The branch's name.
+        branch: String,
+    },
 }
 
 /// What is known about an operation from its start on.
@@ -78,6 +112,12 @@ pub(crate) struct StartedOperation {
     pub(crate) success_message: Option<String>,
     /// Who wants it, which a question asked after it still says (QUESTION-065).
     pub(crate) origin: CommandOrigin,
+    /// Whether it is the operation that the open branch dialog asked for (GITBRANCH-042).
+    pub(crate) is_from_dialog: bool,
+    /// The branch that it deletes or restores (GITBRANCH-052, GITBRANCH-054).
+    pub(crate) branch_outcome: Option<BranchOutcome>,
+    /// Whether it can replace files of the working folder, so that open documents follow them (GITBRANCH-024).
+    pub(crate) changes_worktree: bool,
 }
 
 /// The operation that runs.
@@ -167,6 +207,7 @@ impl OperationList {
             return None;
         }
         let (number, mut requested) = self.waiting.pop_front()?;
+        let branch_outcome = requested.branch_outcome.take();
         let started = StartedOperation {
             number,
             kind: OperationKind::of(&requested.operation),
@@ -175,6 +216,9 @@ impl OperationList {
             is_finishing: requested.is_finishing,
             success_message: requested.success_message.take(),
             origin: requested.origin,
+            is_from_dialog: requested.is_from_dialog,
+            branch_outcome,
+            changes_worktree: requested.operation.changes_worktree(),
         };
         self.running = Some(RunningEntry { started, canceller: None });
         Some((number, requested))

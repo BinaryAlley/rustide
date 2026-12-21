@@ -1,5 +1,10 @@
 //! Integration tests for the public API of `rustide-git`.
 
+mod branches_operations;
+mod branches_questions;
+mod branches_reading;
+mod branches_support;
+mod branches_window;
 mod change_marks;
 mod changed_files;
 mod changes_amend;

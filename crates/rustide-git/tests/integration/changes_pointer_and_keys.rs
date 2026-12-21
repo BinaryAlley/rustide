@@ -34,8 +34,14 @@ fn started(changes: &ChangesWindow) -> Option<(&'static str, Vec<String>)> {
         | GitOperation::RestoreStash { .. }
         | GitOperation::Merge { .. }
         | GitOperation::Rebase { .. }
-        | GitOperation::Checkout { .. }
-        | GitOperation::SwitchWithStash { .. } => None,
+        | GitOperation::SwitchWithStash { .. }
+        | GitOperation::CheckoutRemoteWithStash { .. }
+        | GitOperation::CheckoutBranch { .. }
+        | GitOperation::CheckoutRemoteBranch { .. }
+        | GitOperation::CreateBranch { .. }
+        | GitOperation::RenameBranch { .. }
+        | GitOperation::DeleteBranch { .. }
+        | GitOperation::RestoreBranch { .. } => None,
     }
 }
 

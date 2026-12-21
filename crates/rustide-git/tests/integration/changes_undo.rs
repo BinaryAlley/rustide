@@ -71,8 +71,14 @@ fn started_undo(changes: &ChangesWindow) -> Option<(Vec<String>, Vec<String>)> {
         | GitOperation::RestoreStash { .. }
         | GitOperation::Merge { .. }
         | GitOperation::Rebase { .. }
-        | GitOperation::Checkout { .. }
-        | GitOperation::SwitchWithStash { .. } => None,
+        | GitOperation::SwitchWithStash { .. }
+        | GitOperation::CheckoutRemoteWithStash { .. }
+        | GitOperation::CheckoutBranch { .. }
+        | GitOperation::CheckoutRemoteBranch { .. }
+        | GitOperation::CreateBranch { .. }
+        | GitOperation::RenameBranch { .. }
+        | GitOperation::DeleteBranch { .. }
+        | GitOperation::RestoreBranch { .. } => None,
     }
 }
 

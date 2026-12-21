@@ -14,7 +14,8 @@ use std::{
 use rustide_platform::{RecycleBin, ignores_letter_case};
 
 use crate::{
-    CommitFile, GitMessage, GitOperation, OperationRunner, RepositoryPath, RepositoryReader, RunningOperation, RunningRead,
+    CommitFile, GitMessage, GitOperation, OperationRunner, RepositoryPath, RepositoryReader, RunningBranchRead, RunningOperation, RunningRead,
+    branch_read::read_branch_list,
     commit_cancellation::CommitCancellation,
     commit_files, committed_file,
     operation_run::OperationRun,
@@ -165,6 +166,22 @@ impl RepositoryReader for GitProgram {
             tracing::error!(%error, "the repository cannot be read because no thread could be started");
         }
         RunningRead { result, guard: Some(Box::new(EndOnDrop::new(running))) }
+    }
+
+    fn start_branch_read(&self, top_folder: &Path) -> RunningBranchRead {
+        let (sender, result) = async_channel::bounded(1);
+        let running = Arc::new(RunningProgram::default());
+        let program = self.clone();
+        let folder = top_folder.to_owned();
+        let ending = Arc::clone(&running);
+        let spawned = thread::Builder::new().name("git branches".to_owned()).spawn(move || {
+            let listing = read_branch_list(program, folder, ending);
+            let _is_wanted: bool = sender.try_send(listing).is_ok();
+        });
+        if let Err(error) = spawned {
+            tracing::error!(%error, "the branches cannot be read because no thread could be started");
+        }
+        RunningBranchRead { result, guard: Some(Box::new(EndOnDrop::new(running))) }
     }
 
     fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String> {

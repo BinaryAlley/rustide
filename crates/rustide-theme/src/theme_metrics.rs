@@ -676,6 +676,84 @@ pub struct ThemeMetrics {
     pub git_repository_picker_spacing: LogicalPixels,
     /// The size of the first line of a stash's message in the stash details window (GITSTASH-026).
     pub git_stash_title_size: LogicalPixels,
+    /// The width of the branch picker that hangs under the branch box, borders included (GITBRANCH-001).
+    pub git_branch_picker_width: LogicalPixels,
+    /// The height of the branch picker that hangs under the branch box, borders included (GITBRANCH-001).
+    pub git_branch_picker_height: LogicalPixels,
+    /// The width of the branch picker above the status bar (GITBAR-011).
+    pub git_branch_picker_status_width: LogicalPixels,
+    /// The height of the branch picker above the status bar (GITBAR-011).
+    pub git_branch_picker_status_height: LogicalPixels,
+    /// The space between the branch picker's left border and its content (GITBRANCH-002).
+    pub git_branch_picker_side_inset: LogicalPixels,
+    /// The space between the branch picker's right border and its content (GITBRANCH-002).
+    pub git_branch_picker_right_inset: LogicalPixels,
+    /// The height of the filter box of the branch picker (GITBRANCH-002).
+    pub git_branch_picker_filter_height: LogicalPixels,
+    /// How far the text of the filter box of the branch picker begins from its left border (GITBRANCH-002).
+    pub git_branch_picker_filter_text_inset: LogicalPixels,
+    /// The space between the filter box and the New Branch button (GITBRANCH-002).
+    pub git_branch_picker_filter_button_gap: LogicalPixels,
+    /// The width of the New Branch button (GITBRANCH-002).
+    pub git_branch_picker_new_branch_width: LogicalPixels,
+    /// The height of the New Branch button (GITBRANCH-002).
+    pub git_branch_picker_new_branch_height: LogicalPixels,
+    /// The space between the New Branch button and the "..." button (GITBRANCH-002).
+    pub git_branch_picker_button_gap: LogicalPixels,
+    /// The width of the "..." button (GITBRANCH-002).
+    pub git_branch_picker_more_width: LogicalPixels,
+    /// The height of the tabs of the branch picker, from the filter row to the line above the list (GITBRANCH-002).
+    pub git_branch_picker_tabs_height: LogicalPixels,
+    /// How far the first tab begins from the branch picker's left border (GITBRANCH-002).
+    pub git_branch_picker_tabs_left: LogicalPixels,
+    /// How far the second tab begins from the branch picker's left border (GITBRANCH-002).
+    pub git_branch_picker_second_tab_left: LogicalPixels,
+    /// The height of the line under the selected tab (GITBRANCH-002).
+    pub git_branch_picker_tab_line_height: LogicalPixels,
+    /// The height of the line across the branch picker above the list (GITBRANCH-002).
+    pub git_branch_picker_list_line_height: LogicalPixels,
+    /// The height of a row of the branch picker (GITBRANCH-004).
+    pub git_branch_picker_row_height: LogicalPixels,
+    /// How far the glyph of a row of the branch picker begins from the picker's left border (GITBRANCH-004).
+    pub git_branch_picker_row_glyph_left: LogicalPixels,
+    /// How far the highlighted row of the branch picker begins inside its border (GITBRANCH-007).
+    pub git_branch_picker_row_highlight_left: LogicalPixels,
+    /// How far the highlighted row of the branch picker ends inside its border, leaving room for the scroll bar (GITBRANCH-007).
+    pub git_branch_picker_row_highlight_right: LogicalPixels,
+    /// The space between the glyph of a row and its name (GITBRANCH-004).
+    pub git_branch_picker_row_glyph_gap: LogicalPixels,
+    /// The space between the right end of a row's name and the highlighted row's right border (GITBRANCH-006).
+    pub git_branch_picker_row_text_right_inset: LogicalPixels,
+    /// The sides of the badge on the branch glyph of a remote branch (GITBRANCH-004).
+    pub git_branch_picker_badge_size: LogicalPixels,
+    /// The width of the marks of the blue badge (GITBRANCH-004).
+    pub git_branch_picker_badge_mark: LogicalPixels,
+    /// How far a message in place of the rows begins from the picker's left border (GITBRANCH-008).
+    pub git_branch_picker_empty_inset: LogicalPixels,
+    /// The width of the dialog to create a branch (GITBRANCH-040).
+    pub git_branch_create_dialog_width: LogicalPixels,
+    /// The height of the dialog to create a branch (GITBRANCH-040).
+    pub git_branch_create_dialog_height: LogicalPixels,
+    /// The width of the dialog to rename a branch (GITBRANCH-050).
+    pub git_branch_rename_dialog_width: LogicalPixels,
+    /// The height of the dialog to rename a branch (GITBRANCH-050).
+    pub git_branch_rename_dialog_height: LogicalPixels,
+    /// The space above the content of a branch dialog (GITBRANCH-040).
+    pub git_branch_dialog_top_inset: LogicalPixels,
+    /// The space below the buttons of a branch dialog (GITBRANCH-040).
+    pub git_branch_dialog_bottom_inset: LogicalPixels,
+    /// The space between the parts of a branch dialog (GITBRANCH-040).
+    pub git_branch_dialog_gap: LogicalPixels,
+    /// The height of a label or a message line of a branch dialog (GITBRANCH-040).
+    pub git_branch_dialog_line_height: LogicalPixels,
+    /// The space between a check box and its label in a branch dialog (GITBRANCH-040).
+    pub git_branch_dialog_check_box_gap: LogicalPixels,
+    /// The space between the two check box rows of the dialog to create a branch (GITBRANCH-040).
+    pub git_branch_dialog_check_box_gap_y: LogicalPixels,
+    /// The tallest the list of the Based on drop-down gets (GITBRANCH-040).
+    pub git_branch_dialog_base_list_max_height: LogicalPixels,
+    /// The shortest the list of the Based on drop-down gets where there is room (GITBRANCH-040).
+    pub git_branch_dialog_base_list_min_height: LogicalPixels,
     /// How many times as large as usual all this is, which is 1 but over a text that is zoomed ([`crate::Theme::over_text_at`]). For the few distances that
     /// are part of a drawing and no size of the theme.
     pub zoom_factor: f32,

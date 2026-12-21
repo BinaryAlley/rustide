@@ -77,8 +77,13 @@ fn described(operation: &FakeOperation) -> (&'static str, Vec<String>) {
         GitOperation::RestoreStash { .. } => ("restore-stash", Vec::new()),
         GitOperation::Merge { .. } => ("merge", Vec::new()),
         GitOperation::Rebase { .. } => ("rebase", Vec::new()),
-        GitOperation::Checkout { .. } => ("checkout", Vec::new()),
-        GitOperation::SwitchWithStash { .. } => ("switch-with-stash", Vec::new()),
+        GitOperation::SwitchWithStash { .. } | GitOperation::CheckoutRemoteWithStash { .. } => ("switch-with-stash", Vec::new()),
+        GitOperation::CheckoutBranch { .. }
+        | GitOperation::CheckoutRemoteBranch { .. }
+        | GitOperation::CreateBranch { .. }
+        | GitOperation::RenameBranch { .. }
+        | GitOperation::DeleteBranch { .. }
+        | GitOperation::RestoreBranch { .. } => ("branch", Vec::new()),
     }
 }
 

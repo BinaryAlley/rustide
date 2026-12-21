@@ -115,4 +115,4 @@ mod waiting_questions;
 mod window_activation;
 mod window_layout;
 
-mod window_overlay;
+mod main_window_overlay;

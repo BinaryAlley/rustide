@@ -139,7 +139,7 @@ fn link_when_clicked_should_try_to_read_the_repository_again() {
     assert_eq!(changes.field("/text"), Some(Value::Null));
 }
 
-/// Covers GITCHANGES-020: the branch, or the short id of the commit without one. The picker comes later, so the box is marked.
+/// Covers GITCHANGES-020: the branch, or the short id of the commit without one. The picker works since stage 3, so the box is not marked.
 #[test]
 fn branch_box_when_the_repository_was_read_should_name_what_is_checked_out() {
     // Arrange
@@ -157,7 +157,7 @@ fn branch_box_when_the_repository_was_read_should_name_what_is_checked_out() {
         let changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
 
         // Assert
-        assert_eq!((changes.text("/branchBox/text"), changes.field("/branchBox/isImplemented")), (expected.to_owned(), Some(json!(false))));
+        assert_eq!((changes.text("/branchBox/text"), changes.field("/branchBox/isImplemented")), (expected.to_owned(), Some(json!(true))));
         if branch.is_some() {
             assert_eq!(changes.text("/branchBox/tooltip"), expected);
         }
@@ -255,7 +255,10 @@ fn toolbar_when_the_window_opens_should_have_the_buttons_of_later_stages() {
 
     // Assert
     let expected_toolbar = [marked(names[0]), marked(names[1]), marked(names[2]), marked(names[3]), names[4].to_owned()];
-    let expected_menu = rows.iter().map(|name| if *name == file_manager || *name == terminal { (*name).to_owned() } else { marked(name) }).collect::<Vec<_>>();
+    let expected_menu = rows
+        .iter()
+        .map(|name| if *name == file_manager || *name == terminal || *name == "New Branch..." { (*name).to_owned() } else { marked(name) })
+        .collect::<Vec<_>>();
     assert_eq!(toolbar, expected_toolbar);
     assert_eq!(menu, expected_menu);
     assert!(changes.is_drawn("menu-0"), "the menu opens, so that its red rows can be seen");

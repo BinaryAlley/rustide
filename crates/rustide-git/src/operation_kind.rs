@@ -39,6 +39,14 @@ pub(crate) enum OperationKind {
     Checkout,
     /// It stashes changes and switches branches with them.
     SwitchWithStash,
+    /// It makes a branch.
+    NewBranch,
+    /// It renames a branch.
+    RenameBranch,
+    /// It deletes a branch.
+    DeleteBranch,
+    /// It makes a deleted branch again.
+    RestoreBranch,
 }
 
 impl OperationKind {
@@ -60,8 +68,12 @@ impl OperationKind {
             GitOperation::RestoreStash { .. } => Self::RestoreStash,
             GitOperation::Merge { .. } => Self::Merge,
             GitOperation::Rebase { .. } => Self::Rebase,
-            GitOperation::Checkout { .. } => Self::Checkout,
-            GitOperation::SwitchWithStash { .. } => Self::SwitchWithStash,
+            GitOperation::SwitchWithStash { .. } | GitOperation::CheckoutRemoteWithStash { .. } => Self::SwitchWithStash,
+            GitOperation::CheckoutBranch { .. } | GitOperation::CheckoutRemoteBranch { .. } => Self::Checkout,
+            GitOperation::CreateBranch { .. } => Self::NewBranch,
+            GitOperation::RenameBranch { .. } => Self::RenameBranch,
+            GitOperation::DeleteBranch { .. } => Self::DeleteBranch,
+            GitOperation::RestoreBranch { .. } => Self::RestoreBranch,
         }
     }
 
@@ -83,8 +95,12 @@ impl OperationKind {
             Self::RestoreStash => "restore-dropped-stash",
             Self::Merge => "merge",
             Self::Rebase => "rebase",
-            Self::Checkout => "checkout",
             Self::SwitchWithStash => "switch-with-stash",
+            Self::Checkout => "checkout",
+            Self::NewBranch => "new-branch",
+            Self::RenameBranch => "rename-branch",
+            Self::DeleteBranch => "delete-branch",
+            Self::RestoreBranch => "restore-branch",
         }
     }
 
@@ -106,8 +122,12 @@ impl OperationKind {
             Self::RestoreStash => "Restoring the dropped stash",
             Self::Merge => "Merging",
             Self::Rebase => "Rebasing",
-            Self::Checkout => "Checking out",
             Self::SwitchWithStash => "Stashing changes and switching",
+            Self::Checkout => "Checking out the branch",
+            Self::NewBranch => "Creating the branch",
+            Self::RenameBranch => "Renaming the branch",
+            Self::DeleteBranch => "Deleting the branch",
+            Self::RestoreBranch => "Restoring the branch",
         }
     }
 
@@ -129,8 +149,12 @@ impl OperationKind {
             Self::RestoreStash => "Could not restore the dropped stash",
             Self::Merge => "Could not merge",
             Self::Rebase => "Could not rebase",
-            Self::Checkout => "Could not check out the branch",
             Self::SwitchWithStash => "Could not switch with the changes",
+            Self::Checkout => "Could not check out the branch",
+            Self::NewBranch => "Could not create the branch",
+            Self::RenameBranch => "Could not rename the branch",
+            Self::DeleteBranch => "Could not delete the branch",
+            Self::RestoreBranch => "Could not restore the branch",
         }
     }
 

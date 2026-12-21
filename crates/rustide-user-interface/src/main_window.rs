@@ -1,8 +1,8 @@
 //! The [`MainWindow`] type: the frame around everything (MAINWIN-001 to MAINWIN-036).
 
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ModifiersChangedEvent,
-    MouseButton, NavigationDirection, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ModifiersChangedEvent, MouseButton,
+    NavigationDirection, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
@@ -11,11 +11,27 @@ use crate::{
     ActiveTheme, CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, CLOSE_NEW_PROJECT_LIST, CLOSE_REDO_LIST, CLOSE_UNDO_LIST, CommandDispatcher,
     DockArea, DockingEvent, DockingService, DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuStrip, ModalDialog, NAVIGATE_BACKWARD,
     NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT_LIST, NavigationService, QuestionId, QuestionService, REDO_LIST, SolutionService, StatusMessage,
-    ToolbarItem, UNDO_LIST, UndoDirection, WindowActivation, dot_grip, focus_holder::FocusHolder, icon, key_bindings::run_shortcut,
-    menu_group::menus_with_groups, modal_dialog::modal_blocker, new_project_commands::NewProjectList, question_dialog::QuestionDialog,
-    quiet_moment::QuietMoment, save_service::SaveService, shell_commands::EXIT, status_bar::render_status_bar, text_field_in_use::TextFieldInUse, to_color,
-    tool_window_in_use::ToolWindowInUse, toolbar_group::toolbar_with_groups, toolbar_list::ToolbarList, toolbar_separator, undo_list_popup::UndoListPopup,
-    undo_service::UndoService, window_overlay::window_overlays,
+    ToolbarItem, UNDO_LIST, UndoDirection, WindowActivation, dot_grip,
+    focus_holder::FocusHolder,
+    icon,
+    key_bindings::run_shortcut,
+    main_window_overlay::{MainWindowOverlays, main_window_overlays},
+    menu_group::menus_with_groups,
+    modal_dialog::modal_blocker,
+    new_project_commands::NewProjectList,
+    question_dialog::QuestionDialog,
+    quiet_moment::QuietMoment,
+    save_service::SaveService,
+    shell_commands::EXIT,
+    status_bar::render_status_bar,
+    text_field_in_use::TextFieldInUse,
+    to_color,
+    tool_window_in_use::ToolWindowInUse,
+    toolbar_group::toolbar_with_groups,
+    toolbar_list::ToolbarList,
+    toolbar_separator,
+    undo_list_popup::UndoListPopup,
+    undo_service::UndoService,
 };
 
 /// The window title when no solution is open.
@@ -62,8 +78,6 @@ pub struct MainWindow {
     focus_handle: FocusHandle,
     /// What held the focus last.
     focus_holder: FocusHolder,
-    /// The views that features draw over the window, such as lists that open above the status bar.
-    overlays: Vec<AnyView>,
     /// The subscriptions that keep the window up to date.
     _subscriptions: Vec<Subscription>,
 }
@@ -80,7 +94,7 @@ impl MainWindow {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) -> Self {
-        let (menus, overlays) = (menus_with_groups(context), window_overlays(context));
+        let menus = menus_with_groups(context);
         let menu_strip = context.new(|_| MenuStrip::new(menus));
         let focus_subscriptions = Self::watch_focus(&docking, window, context);
         let dock_area = context.new(|area_context| DockArea::new(docking, documents.clone(), window, area_context));
@@ -97,6 +111,7 @@ impl MainWindow {
                 context.notify();
             }),
             context.observe_global_in::<StatusMessage>(window, |_, _, context| context.notify()),
+            context.observe_global_in::<MainWindowOverlays>(window, |_, _, context| context.notify()),
             context.observe_global_in::<NewProjectList>(window, |this, window, context| {
                 this.sync_new_project_list(window, context);
                 context.notify();
@@ -124,7 +139,6 @@ impl MainWindow {
             documents,
             focus_handle,
             focus_holder: FocusHolder::default(),
-            overlays,
             _subscriptions: subscriptions,
         }
     }
@@ -370,7 +384,7 @@ impl Render for MainWindow {
             .children(self.new_project_list.popup())
             .children(self.undo_list.popup())
             .children(self.redo_list.popup())
-            .children(self.overlays.clone())
+            .children(main_window_overlays(window, context))
             .children(modal_blocker(window, context))
     }
 }

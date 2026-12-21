@@ -110,11 +110,6 @@ pub enum GitOperation {
         /// The branch to rebase onto.
         branch: String,
     },
-    /// Checks out a branch (GITBRANCH-020).
-    Checkout {
-        /// The branch to check out.
-        branch: String,
-    },
     /// Stashes the changes, checks a branch out or rebases onto one, and applies the changes again or leaves them in the stash (GITBRANCH-022,
     /// GITBRANCH-063).
     SwitchWithStash {
@@ -124,6 +119,60 @@ pub enum GitOperation {
         kind: SwitchKind,
         /// Whether the changes are applied again afterwards.
         reapply: StashReapply,
+    },
+    /// Stashes the changes, makes a local branch that follows a remote branch and checks it out, and applies the changes again or leaves them in the
+    /// stash (GITBRANCH-022, GITBRANCH-023).
+    CheckoutRemoteWithStash {
+        /// The remote branch's name as the picker shows it, such as `origin/main`.
+        remote_branch: String,
+        /// The local branch's name, without the remote's name before it.
+        local_branch: String,
+        /// Whether the changes are applied again afterwards.
+        reapply: StashReapply,
+    },
+    /// Switches to an existing local branch (GITBRANCH-020).
+    CheckoutBranch {
+        /// The branch's name as the picker shows it.
+        branch: String,
+    },
+    /// Creates a local branch that follows a branch on a server and switches to it (GITBRANCH-023).
+    CheckoutRemoteBranch {
+        /// The remote branch's name as the picker shows it, such as `origin/main`.
+        remote_branch: String,
+        /// The local branch's name, without the remote's name before it.
+        local_branch: String,
+    },
+    /// Makes a new branch, and checks it out when `is_checked_out` says so (GITBRANCH-040 to GITBRANCH-042).
+    CreateBranch {
+        /// The new branch's name.
+        name: String,
+        /// The branch it starts at.
+        base: BranchReference,
+        /// Whether it is checked out after it is made.
+        is_checked_out: bool,
+        /// Whether it follows the remote branch it starts at.
+        tracks_remote: bool,
+    },
+    /// Renames a local branch, leaving the branch on the server as it is (GITBRANCH-050).
+    RenameBranch {
+        /// The branch's present name.
+        branch: String,
+        /// Its new name.
+        new_name: String,
+    },
+    /// Deletes a local branch (GITBRANCH-052).
+    DeleteBranch {
+        /// The branch's name.
+        branch: String,
+        /// The whole id of the commit the branch pointed at, which Undo recreates it at (GITBRANCH-054).
+        commit: String,
+    },
+    /// Makes a deleted local branch again at its commit (GITBRANCH-054).
+    RestoreBranch {
+        /// The branch's name.
+        branch: String,
+        /// The whole id of the commit to make it at.
+        commit: String,
     },
 }
 
@@ -184,10 +233,59 @@ impl GitOperation {
             | Self::RestoreStash { .. }
             | Self::Merge { .. }
             | Self::Rebase { .. }
-            | Self::Checkout { .. }
-            | Self::SwitchWithStash { .. } => Vec::new(),
+            | Self::SwitchWithStash { .. }
+            | Self::CheckoutRemoteWithStash { .. }
+            | Self::CheckoutBranch { .. }
+            | Self::CheckoutRemoteBranch { .. }
+            | Self::CreateBranch { .. }
+            | Self::RenameBranch { .. }
+            | Self::DeleteBranch { .. }
+            | Self::RestoreBranch { .. } => Vec::new(),
         };
         paths.into_iter().flatten().collect()
+    }
+
+    /// Returns whether the operation can replace files of the working folder, so that open documents have to follow what changes (GITBRANCH-024).
+    pub(crate) const fn changes_worktree(&self) -> bool {
+        matches!(
+            self,
+            Self::CheckoutBranch { .. }
+                | Self::CheckoutRemoteBranch { .. }
+                | Self::CreateBranch { is_checked_out: true, .. }
+                | Self::SwitchWithStash { .. }
+                | Self::CheckoutRemoteWithStash { .. }
+        )
+    }
+}
+
+/// A branch that an operation starts at: one of the repository, or one last seen on a server (GITBRANCH-040).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BranchReference {
+    /// A local branch, named as the picker shows it.
+    Local(String),
+    /// A branch on a server, named as the picker shows it, such as `origin/main`.
+    Remote(String),
+}
+
+impl BranchReference {
+    /// Returns its name as the picker shows it.
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Local(name) | Self::Remote(name) => name,
+        }
+    }
+
+    /// Returns whether it is a branch on a server.
+    pub(crate) const fn is_remote(&self) -> bool {
+        matches!(self, Self::Remote(_))
+    }
+
+    /// Returns its full reference name, which tells a branch from a tag of the same name.
+    pub(crate) fn full_name(&self) -> String {
+        match self {
+            Self::Local(name) => format!("refs/heads/{name}"),
+            Self::Remote(name) => format!("refs/remotes/{name}"),
+        }
     }
 }
 
@@ -250,7 +348,7 @@ pub enum OperationOutcome {
 }
 
 /// Why an operation failed, as far as it makes a difference to what the user can do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FailureReason {
     /// Git does not know who the author of the commit is (GITBASE-043).
     UnknownAuthor,
@@ -258,8 +356,11 @@ pub enum FailureReason {
     Locked,
     /// The operation stopped because changes do not fit: files are in conflict (GITCONFLICT-002, GITSTASH-022).
     Conflicts,
-    /// Git refused to check out or rebase because uncommitted changes are in the way (GITBRANCH-022, GITBRANCH-063).
-    ChangesInTheWay,
+    /// Git refused to change branches because uncommitted changes are in the way, and named these files (GITBRANCH-022, GITBRANCH-063).
+    ChangesInTheWay {
+        /// The files that Git named.
+        files: Vec<String>,
+    },
     /// Anything else.
     Other,
 }

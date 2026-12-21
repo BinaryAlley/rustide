@@ -8,6 +8,6 @@ mod test_repository;
 
 pub use fake_operation_runner::{FakeOperation, FakeOperationRunner};
 pub use fake_program_starter::{FakeProgramStarter, StartedProgram};
-pub use fake_repository_reader::{FakeRead, FakeRepositoryReader};
+pub use fake_repository_reader::{FakeBranchRead, FakeRead, FakeRepositoryReader};
 pub use repository_snapshot::{RepositorySnapshotFixture, RepositorySnapshotOverrides};
 pub use test_repository::TestRepository;

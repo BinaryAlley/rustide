@@ -4,8 +4,7 @@
 use std::rc::Rc;
 
 use gpui::{App, Entity, SharedString, WeakEntity};
-use rustide_commands::{Command, CommandError};
-use rustide_user_interface::{CommandDispatcher, GroupPlace, StatusBarGroup, StatusBarItem, StatusBarSide, register_status_bar_group, shorten_in_middle};
+use rustide_user_interface::{GroupPlace, StatusBarGroup, StatusBarItem, StatusBarSide, register_status_bar_group, shorten_in_middle};
 
 use crate::{
     CommitCounts, GitService, OngoingOperation, OngoingOperationKind, RepositorySnapshot,
@@ -49,21 +48,15 @@ const BRANCH_NAME_LENGTH: u8 = 40;
 /// How many characters a commit's short id has (GITBAR-005).
 const SHORT_ID_LENGTH: usize = 8;
 
-/// Adds the items for the repository of `service` to the right end of the status bar, and lists the branch picker that the branch opens as not implemented
-/// (GITBAR-001, GITBAR-021). The repository picker is registered with its commands in `repository_picker`. It does not keep `service` alive.
-///
-/// # Errors
-///
-/// Returns [`CommandError::DuplicateId`] when the branch picker is listed already.
-pub(crate) fn register_git_status_bar(app: &mut App, service: &Entity<GitService>) -> Result<(), CommandError> {
-    CommandDispatcher::register_placeholder(app, Command::new(SHOW_BRANCH_PICKER, "Show Branch Picker").with_shortcut("Ctrl+Alt+F3"))?;
+/// Adds the items for the repository of `service` to the right end of the status bar (GITBAR-001). The pickers that the branch and repository items open are
+/// registered with their commands in `branch_commands` and `repository_picker`. It does not keep `service` alive.
+pub(crate) fn register_git_status_bar(app: &mut App, service: &Entity<GitService>) {
     let shown = service.downgrade();
     let items = Rc::new(move |shown_app: &App| status_bar_items(&shown, shown_app));
     let group = StatusBarGroup { id: "git.repository", side: StatusBarSide::Right, place: GroupPlace::new(100), items };
     if let Err(error) = register_status_bar_group(app, group) {
         tracing::warn!(%error, "the status bar shows nothing of Git");
     }
-    Ok(())
 }
 
 /// Returns the items for the repository of `service`, left to right, or none while there is no usable one whose state is known (GITBAR-001, GITBAR-016).

@@ -128,12 +128,13 @@ fn commit_when_it_fails_should_keep_the_message_and_say_why() {
     let cases =
         [(FailureReason::Other, "the tests do not pass", vec!["the tests do not pass"]), (FailureReason::UnknownAuthor, "fatal: no", vec!["name", "mail"])];
 
-    for (reason, output, expected) in cases {
+    for (reason, output, expected) in &cases {
         let mut shell = shell_with(&snapshot, "the message").expect("the repository is read");
         shell.run("git.commit-all", &[]);
 
         // Act
-        let ended = shell.end_next_operation(OperationOutcome::Failed { reason, message: GitMessage::from_output(output.as_bytes()) }, &snapshot);
+        let ended =
+            shell.end_next_operation(OperationOutcome::Failed { reason: reason.clone(), message: GitMessage::from_output(output.as_bytes()) }, &snapshot);
 
         // Assert
         let text = bar_text(&shell);

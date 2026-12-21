@@ -855,3 +855,67 @@ fn dark_theme_when_called_should_size_the_repository_picker_like_the_branch_pick
     assert!(metrics.git_repository_picker_spacing > LogicalPixels::new(0.0));
     assert!(metrics.git_repository_picker_spacing < metrics.menu_row_height);
 }
+
+/// Covers THEMEDARK-172, THEMEDARK-173 and THEMEDARK-048: the colors of the branch picker, its glyphs and their badges.
+#[test]
+fn dark_theme_when_called_should_color_the_branch_picker_with_its_measured_values() {
+    // Arrange
+    let colors = dark_theme().colors;
+    let rgb = ThemeColor::rgb;
+
+    // Assert
+    assert_eq!(colors.git_branch_picker_fill, rgb(0x2E, 0x2E, 0x2E), "THEMEDARK-172");
+    assert_eq!(colors.git_branch_picker_border, rgb(0x42, 0x42, 0x42), "THEMEDARK-172");
+    assert_eq!(colors.git_branch_picker_list_line, rgb(0x3D, 0x3D, 0x3D), "THEMEDARK-172");
+    assert_eq!(colors.git_branch_picker_tab_text, rgb(0xFA, 0xFA, 0xFA), "THEMEDARK-172");
+    assert_eq!(colors.git_branch_picker_branch_text, rgb(0xFA, 0xFA, 0xFA), "THEMEDARK-172");
+    assert_eq!(colors.git_branch_picker_tab_hover_text, rgb(0x99, 0x99, 0x99), "THEMEDARK-172");
+    assert_eq!(colors.git_branch_picker_tab_line, rgb(0x99, 0x99, 0x99), "THEMEDARK-172");
+    assert_eq!(colors.git_branch_picker_row_fill, rgb(0x3D, 0x3D, 0x3D), "THEMEDARK-172");
+    assert_eq!(colors.git_branch_picker_row_border, rgb(0x70, 0x70, 0x70), "THEMEDARK-172");
+    assert_eq!(colors.git_branch_picker_tab_hover_text, colors.git_branch_picker_tab_line, "the hovered tab and the line share a color");
+    assert_eq!(colors.git_branch_glyph, rgb(0xE2, 0xE2, 0xE2), "THEMEDARK-173");
+    assert_eq!(colors.git_branch_glyph_dark, rgb(0xB8, 0xB8, 0xB8), "THEMEDARK-173");
+    assert_eq!(colors.git_branch_badge_remote, rgb(0x51, 0xB4, 0xFF), "THEMEDARK-173");
+    assert_eq!(colors.git_branch_badge_remote_menu, rgb(0x5D, 0xB9, 0xFF), "THEMEDARK-173");
+    assert_eq!(colors.git_branch_badge_following, rgb(0x7E, 0xE0, 0x7E), "THEMEDARK-173");
+    assert_eq!(colors.git_branch_picker_row_border, colors.highlight_border, "THEMEDARK-048");
+    assert_eq!(colors.git_branch_picker_fill, colors.dialog_title_bar_fill, "the picker has the tool window's dark fill");
+}
+
+/// Covers the measurements of specs/git/branches.md: the branch picker, its rows and the branch dialogs.
+#[test]
+fn dark_theme_when_called_should_size_the_branch_picker_and_its_dialogs_as_measured() {
+    // Arrange
+    let metrics = dark_theme().metrics;
+    let pixels = LogicalPixels::new;
+
+    // Assert
+    assert_eq!((metrics.git_branch_picker_width, metrics.git_branch_picker_height), (pixels(400.0), pixels(425.0)), "GITBRANCH-001");
+    assert_eq!((metrics.git_branch_picker_status_width, metrics.git_branch_picker_status_height), (pixels(350.0), pixels(320.0)), "GITBAR-011");
+    assert_eq!(metrics.git_branch_picker_filter_height, pixels(22.0), "GITBRANCH-002");
+    assert_eq!(metrics.git_branch_picker_filter_text_inset, pixels(9.0), "GITBRANCH-002");
+    assert_eq!(metrics.git_branch_picker_new_branch_width, pixels(78.0), "GITBRANCH-002");
+    assert_eq!(metrics.git_branch_picker_new_branch_height, pixels(23.0), "GITBRANCH-002");
+    assert_eq!(metrics.git_branch_picker_tabs_left, pixels(15.0), "GITBRANCH-002");
+    assert_eq!(metrics.git_branch_picker_second_tab_left, pixels(64.0), "GITBRANCH-002");
+    assert_eq!(metrics.git_branch_picker_tab_line_height, pixels(2.0), "GITBRANCH-002");
+    assert_eq!(metrics.git_branch_picker_row_height, pixels(26.0), "GITBRANCH-004");
+    assert_eq!(metrics.git_branch_picker_row_glyph_left, pixels(11.0), "GITBRANCH-004");
+    assert_eq!(metrics.git_branch_picker_row_highlight_left, pixels(2.0), "GITBRANCH-007");
+    assert_eq!(metrics.git_branch_picker_row_highlight_right, pixels(18.0), "GITBRANCH-007");
+    let name_left = metrics.git_branch_picker_row_glyph_left.get() + metrics.icon_size.get() + metrics.git_branch_picker_row_glyph_gap.get();
+    assert!((name_left - 31.0).abs() < f32::EPSILON, "GITBRANCH-004: the name begins 31 px from the picker's left border");
+    let filter_width = metrics.git_branch_picker_width.get()
+        - 2.0 * metrics.git_changes_border.get()
+        - metrics.git_branch_picker_side_inset.get()
+        - metrics.git_branch_picker_right_inset.get()
+        - metrics.git_branch_picker_filter_button_gap.get()
+        - metrics.git_branch_picker_new_branch_width.get()
+        - metrics.git_branch_picker_button_gap.get()
+        - metrics.git_branch_picker_more_width.get();
+    assert!((filter_width - 272.0).abs() < f32::EPSILON, "GITBRANCH-002: the filter box is 272 px wide at the picker's width");
+    assert_eq!((metrics.git_branch_create_dialog_width, metrics.git_branch_create_dialog_height), (pixels(500.0), pixels(239.0)), "GITBRANCH-040");
+    assert_eq!((metrics.git_branch_rename_dialog_width, metrics.git_branch_rename_dialog_height), (pixels(484.0), pixels(111.0)), "GITBRANCH-050");
+    assert!(metrics.git_branch_dialog_base_list_min_height < metrics.git_branch_dialog_base_list_max_height);
+}

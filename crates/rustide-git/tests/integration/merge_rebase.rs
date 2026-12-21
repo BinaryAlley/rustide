@@ -13,6 +13,7 @@ use rustide_user_interface::{CommandDispatcher, SettingsRegistry, StateRegistry}
 use serde_json::{Value, json};
 
 use crate::{
+    branches_support::load_branches,
     changes_window::ChangesWindow,
     git_shell::{GitShell, work_folder},
 };
@@ -26,6 +27,8 @@ fn window_with_repository(repository: &TestRepository) -> ChangesWindow {
     shell.finish_reading();
     let mut window = ChangesWindow::new(shell).expect("the window opens");
     window.git.shell.finish_reading();
+    load_branches(&mut window.git.shell);
+    window.git.shell.run("git.close-branch-picker", &[]);
     window
 }
 

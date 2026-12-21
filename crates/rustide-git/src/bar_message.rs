@@ -72,7 +72,9 @@ impl BarMessage {
                 let rest = if leaves_changes { " Some changes were not staged and are not part of it." } else { "" };
                 Self::information(created + rest)
             }),
-            Some(OperationOutcome::Cancelled) => Some(Self::information("The commit was cancelled.")),
+            Some(OperationOutcome::Cancelled) => {
+                Some(Self::information(if kind == OperationKind::Commit { "The commit was cancelled." } else { "The operation was cancelled." }))
+            }
             Some(OperationOutcome::Failed { reason, message }) => {
                 let cause = if matches!(kind, OperationKind::ApplyStash | OperationKind::PopStash) {
                     stash_refusal_cause(message)
@@ -83,7 +85,6 @@ impl BarMessage {
                 let failure = kind.failure();
                 let text = match reason {
                     FailureReason::Conflicts => conflict_text(kind),
-                    FailureReason::ChangesInTheWay => format!("{failure}, because uncommitted changes are in the way. {cause}"),
                     FailureReason::Other => format!("{failure}. {cause}"),
                     FailureReason::UnknownAuthor => {
                         format!("{failure}, because Git does not know the name and e-mail address for your commits. {cause}")
@@ -93,6 +94,10 @@ impl BarMessage {
                         format!(
                             "{failure}, because another program is using the repository.{named_cause} The lock file it names may be removed when no Git is running."
                         )
+                    }
+                    FailureReason::ChangesInTheWay { files } => {
+                        let named_cause = if cause.is_empty() { String::new() } else { format!(" {cause}") };
+                        format!("{failure}. Commit or undo the changes to these files first: {}.{named_cause}", files.join(", "))
                     }
                 };
                 Some(Self { is_warning: true, text: text.trim_end().to_owned(), details: Some(message.clone()), action: None })
@@ -171,7 +176,11 @@ fn conflict_text(kind: OperationKind) -> String {
         | OperationKind::SetIdentity
         | OperationKind::UndoChanges
         | OperationKind::Ignore
-        | OperationKind::DeleteFile => "The operation stopped with conflicts. Resolve them in Unmerged Changes.",
+        | OperationKind::DeleteFile
+        | OperationKind::NewBranch
+        | OperationKind::RenameBranch
+        | OperationKind::DeleteBranch
+        | OperationKind::RestoreBranch => "The operation stopped with conflicts. Resolve them in Unmerged Changes.",
     };
     text.to_owned()
 }
