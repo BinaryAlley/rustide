@@ -3,7 +3,7 @@
 use md5::{Digest as _, Md5};
 
 /// The side length, in pixels, of the pictures asked for. Four times the size the history shows covers 300% display scaling.
-const PICTURE_SIZE: u32 = 64;
+pub(crate) const PICTURE_SIZE: u32 = 64;
 
 /// The domain of the addresses GitHub gives commits whose author keeps their e-mail address private.
 const GITHUB_NOREPLY_DOMAIN: &str = "users.noreply.github.com";
@@ -24,19 +24,28 @@ pub(crate) fn normalized_email(email: &str) -> Option<String> {
     Some(trimmed.to_ascii_lowercase())
 }
 
+/// Where an author's picture is downloaded from, before GitHub's commit lookup is tried (GITHISTORY-035).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PictureAddress {
+    /// An address that leads straight to the author's GitHub picture.
+    Direct(String),
+    /// The Gravatar address, which looks the picture up by the MD5 hash of the address and is used when no GitHub picture is found.
+    Gravatar(String),
+}
+
 /// Returns the address of the picture of the author with `email`, or `None` when `email` is not an address (GITHISTORY-035).
 ///
-/// GitHub noreply addresses lead to the author's GitHub picture, which needs no account and sends no e-mail address to any server. Other addresses lead to
-/// Gravatar, which looks pictures up by the MD5 hash of the address.
-pub(crate) fn author_picture_url(email: &str) -> Option<String> {
+/// GitHub noreply addresses lead straight to the author's GitHub picture, which needs no account and sends no e-mail address to any server. Other addresses
+/// lead to Gravatar, which looks pictures up by the MD5 hash of the address.
+pub(crate) fn author_picture_address(email: &str) -> Option<PictureAddress> {
     let normalized = normalized_email(email)?;
     let (local, domain) = normalized.split_once('@')?;
     if domain == GITHUB_NOREPLY_DOMAIN
         && let Some(url) = github_avatar_url(local)
     {
-        return Some(url);
+        return Some(PictureAddress::Direct(url));
     }
-    Some(gravatar_url(&normalized))
+    Some(PictureAddress::Gravatar(gravatar_url(&normalized)))
 }
 
 /// Returns the GitHub picture of a noreply address's local part: a number and a login together, or a login alone. Returns `None` when the local part is

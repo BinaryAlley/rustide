@@ -741,6 +741,7 @@ const fn dark_metrics() -> ThemeMetrics {
         git_history_filter_text_right: LogicalPixels::new(44.0),
         git_history_labels_width: LogicalPixels::new(177.0),
         git_history_message_min_height: LogicalPixels::new(40.0),
+        git_history_message_max_height: LogicalPixels::new(112.0),
         git_history_message_edit_min_height: LogicalPixels::new(60.0),
         git_history_min_left_width: LogicalPixels::new(150.0),
         git_history_max_left_width: LogicalPixels::new(600.0),

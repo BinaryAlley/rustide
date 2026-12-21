@@ -1,10 +1,10 @@
-//! The [`FolderWatchError`] and [`ImageDownloadError`] types.
+//! The [`FolderWatchError`] and [`DownloadError`] types.
 
 use std::path::PathBuf;
 
-/// Why an image could not be downloaded from a web address.
+/// Why a resource could not be downloaded from a web address.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum ImageDownloadError {
+pub enum DownloadError {
     /// The address does not use HTTPS.
     #[error("the address {url} is not an HTTPS address")]
     NotHttps {
@@ -19,15 +19,15 @@ pub enum ImageDownloadError {
         /// The status the server answered with.
         status: u16,
     },
-    /// The image is larger than allowed.
-    #[error("the image at {url} is larger than {limit} bytes")]
+    /// The resource is larger than allowed.
+    #[error("the resource at {url} is larger than {limit} bytes")]
     TooLarge {
         /// The address.
         url: String,
         /// The largest size allowed, in bytes.
         limit: u64,
     },
-    /// The request failed or the connection broke before the whole image arrived.
+    /// The request failed or the connection broke before the whole resource arrived.
     #[error("downloading {url} failed: {reason}")]
     Failed {
         /// The address.

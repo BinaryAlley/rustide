@@ -81,6 +81,7 @@ pub(crate) fn render_group_frame(
         .size_full()
         .border_1()
         .border_color(to_color(if place == FramePlace::Floating { colors.accent } else { colors.pane_border }))
+        .when(has_tabs && place == FramePlace::Docked, gpui::Styled::border_b_0)
         .bg(to_color(colors.tool_window_background))
         .on_mouse_down(MouseButton::Left, move |_, mouse_window, mouse_app| {
             NavigationService::record_tool_window_activation(mouse_app, shown);

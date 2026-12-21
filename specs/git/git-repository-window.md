@@ -121,7 +121,8 @@ THEMEDARK-175 to THEMEDARK-183.
 - **GITHISTORY-030** (stage 6) — The history is a table with the columns "Branch / Tag", "Graph", "Message", "Author",
   "Date" and "ID" (capture). The widths can be changed by dragging, and Message takes the remaining room (inferred).
 - **GITHISTORY-031** (stage 6) — It has bands with a lighter fill across all columns, each with a chevron and links
-  (capture): **"Incoming (0)"** with "Fetch | Pull", and **"Local History (120 Outgoing)"** with "Push | Sync". Links
+  (capture): **"Incoming (0)"** with "Fetch | Pull", and **"Local History (120 Outgoing)"** with "Push | Sync". The
+  chevron is drawn above the band's fill, so that it stays visible in both bands (operator, 2026-12-21). Links
   that cannot be used now are gray (capture); they follow GITREMOTE-010. Incoming starts collapsed when it is empty
   (inferred).
 - **GITHISTORY-032** (stage 6) — **A commit's row** is 20 px high and holds (capture): the labels of branches and tags
@@ -143,17 +144,27 @@ THEMEDARK-175 to THEMEDARK-183.
   in the author and committer lines of the commit details (operator, 2026-12-21: the product shows the GitHub avatar of
   the committer, where Rustide showed initials). Rustide downloads it away from the user interface thread, once for each
   e-mail address, and shows the circle with the initials of the name, in a color worked out from it, until the picture
-  arrives or when no picture can be downloaded. The address of the picture comes from the commit's author e-mail:
-  GitHub's picture for a GitHub noreply address (`ID+login@users.noreply.github.com` gives
-  `https://avatars.githubusercontent.com/u/ID?s=64`; `login@users.noreply.github.com` gives
-  `https://github.com/login.png?size=64`), and Gravatar's picture for every other address, looked up by the MD5 hash of
-  the address in lowercase (`https://www.gravatar.com/avatar/HASH?s=64&d=404`; public documentation of the product's
-  setting says the address is hashed with MD5 before it goes to Gravatar). The setting `git.download-author-images`
-  controls downloading; it is on by default (operator's product shows pictures, 2026-12-21; see
-  [../options/pages/source-control.md](../options/pages/source-control.md)), and while it is off no request is made and
-  authors show their initials. Downloads use HTTPS with the operating system's root certificates, keep at most 512 KiB
-  and only PNG, JPEG, GIF or WebP data, and give up after 10 seconds. A failed or refused download is not tried again
-  while Rustide runs.
+  arrives or when no picture can be downloaded.
+  - A GitHub noreply address leads straight to GitHub's picture (`ID+login@users.noreply.github.com` gives
+    `https://avatars.githubusercontent.com/u/ID?s=64`; `login@users.noreply.github.com` gives
+    `https://github.com/login.png?size=64`).
+  - For every other address, when a remote of the repository is on github.com (`origin` first, and otherwise the first
+    remote that is), Rustide asks GitHub's public commit API without signing in
+    (`https://api.github.com/repos/OWNER/REPOSITORY/commits/SHA`) about up to three commits of that person from the
+    history read: the oldest, then the newest, then one in the middle,
+    because the newest commits of a branch may not have been pushed yet while older ones usually have been. The request
+    carries only the repository and the commit id, never the e-mail address. Rustide uses the `avatar_url` that GitHub
+    returns for the author or committer whose e-mail in the commit matches the address, and only when that address is
+    HTTPS on avatars.githubusercontent.com; the picture is asked for at 64 px. When GitHub gives no picture (for example
+    a private repository or a commit that was not pushed) or its picture cannot be downloaded, Gravatar is asked, looked
+    up by the MD5 hash of the address in lowercase (`https://www.gravatar.com/avatar/HASH?s=64&d=404`; public
+    documentation of the product's setting says the address is hashed with MD5 before it goes to Gravatar).
+  - The setting `git.download-author-images` controls downloading; it is on by default (operator's product shows
+    pictures, 2026-12-21; see [../options/pages/source-control.md](../options/pages/source-control.md)), and while it is
+    off no request is made and authors show their initials.
+  - Downloads and GitHub lookups use HTTPS with the operating system's root certificates, keep at most 512 KiB per
+    answer (a picture must be PNG, JPEG, GIF or WebP data), and give up after 10 seconds per request. A failed or refused
+    picture download is not tried again while Rustide runs.
 - **GITHISTORY-036** (stage 6) — **Dates** are a short date followed by the time (capture), in the format and time zone
   of the operating system (inferred).
 - **GITHISTORY-037** (stage 6) — **Large histories.** The newest commits show within half a second, whatever the size
@@ -175,6 +186,12 @@ THEMEDARK-175 to THEMEDARK-183.
   commit that can be amended, and below it the message in a box; a line each for author and committer, with picture,
   name, role and date, the committer only when it differs from the author in person or date (inferred for when); and the
   section "Changes" with the number of files, the tree of GITCHANGES-045 without its repository row, and a "..." button.
+  - The message box is at least 40 px high and at most 112 px high; a message taller than the box scrolls inside it with
+    a vertical scroll bar at its right edge, and the box shrinks with a small window but never draws over the lines
+    below it (operator, 2026-12-21).
+  - The links of the details and the history — "Revert", "Reset ▾", "Edit", the branch and tag names of the names line
+    and the band links — show a hand pointer and underline under the pointer when they can be used; disabled links do
+    neither (operator, 2026-12-21, for Revert and Reset).
   - For a commit with a tag, a line "Tag:" with its label stands above the message (observed).
   - "Reset ▾" holds "Reset and Keep Changes (--mixed)" and "Reset and Delete Changes (--hard)" (GITHISTORY-061).
   - "..." beside it holds "New Tag..."; "Cherry-Pick", disabled for a commit of the current branch; "Copy Commit ID" and

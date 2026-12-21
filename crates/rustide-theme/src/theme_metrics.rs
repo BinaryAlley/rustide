@@ -862,6 +862,8 @@ pub struct ThemeMetrics {
     pub git_history_labels_width: LogicalPixels,
     /// The least height of the message box of the commit details (GITHISTORY-050).
     pub git_history_message_min_height: LogicalPixels,
+    /// The greatest height of the message box of the commit details; a longer message scrolls inside it (GITHISTORY-050).
+    pub git_history_message_max_height: LogicalPixels,
     /// The least height of the message box while the message is edited (GITHISTORY-051).
     pub git_history_message_edit_min_height: LogicalPixels,
     /// How narrow the branches part of the Git Repository window can be dragged (GITHISTORY-003).

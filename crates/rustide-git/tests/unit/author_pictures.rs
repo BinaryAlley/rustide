@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use gpui::ImageFormat;
 
-use crate::author_pictures::{AuthorPictures, picture_from_bytes};
+use crate::{
+    author_picture_url::PictureAddress,
+    author_pictures::{AuthorPictures, picture_from_bytes},
+};
 
 /// A small, valid PNG picture: one pixel, transparent.
 const PNG: &[u8] = &[
@@ -23,9 +26,26 @@ fn request_when_called_twice_for_an_author_should_ask_once() {
     let second = pictures.request("ada@example.org");
 
     // Assert
-    let (key, url) = first.expect("the first request has an address");
+    let (key, address) = first.expect("the first request has an address");
     assert_eq!(key, "ada@example.org");
-    assert!(url.starts_with("https://www.gravatar.com/avatar/"), "url: {url}");
+    assert!(matches!(&address, PictureAddress::Gravatar(url) if url.starts_with("https://www.gravatar.com/avatar/")), "address: {address:?}");
+    assert_eq!(second, None, "the same author is not asked for again");
+}
+
+#[test]
+fn request_when_email_is_github_noreply_should_ask_for_the_github_picture_directly() {
+    // Arrange
+    let mut pictures = AuthorPictures::default();
+
+    // Act
+    let first = pictures.request("42+Octo@users.noreply.github.com");
+    let second = pictures.request("42+octo@users.noreply.github.com");
+
+    // Assert
+    assert_eq!(
+        first,
+        Some(("42+octo@users.noreply.github.com".to_owned(), PictureAddress::Direct("https://avatars.githubusercontent.com/u/42?s=64".to_owned())))
+    );
     assert_eq!(second, None, "the same author is not asked for again");
 }
 

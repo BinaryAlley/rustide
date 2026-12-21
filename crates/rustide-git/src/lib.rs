@@ -48,6 +48,7 @@ mod git_service_options;
 mod git_settings;
 mod git_status_bar;
 mod git_version;
+mod github_commit;
 mod history_author;
 mod history_commands;
 mod history_details_tab;

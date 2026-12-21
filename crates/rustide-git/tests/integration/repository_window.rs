@@ -5,7 +5,7 @@
 
 use std::{fmt::Write as _, fs, path::PathBuf, sync::Arc, thread, time::Duration};
 
-use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, VisualTestContext, px};
+use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, VisualTestContext, point, px, size};
 use rustide_commands::{CommandId, CommandOutcome};
 use rustide_git::{
     AuthorImageDownloader, DOWNLOAD_AUTHOR_IMAGES,
@@ -1641,4 +1641,263 @@ fn render_when_author_has_a_github_noreply_address_should_ask_for_the_github_pic
 
     // Assert
     assert_eq!(downloader.requests(), ["https://avatars.githubusercontent.com/u/42?s=64"]);
+}
+
+/// Makes a repository with one commit by `ada@example.org` and a GitHub remote `origin`.
+fn github_repository_with_one_commit() -> (TestRepository, String) {
+    let repo = TestRepository::new().expect("a temporary repository is made");
+    repo.git(["branch", "-m", "main"]).expect("the initial branch is main");
+    repo.git(["config", "user.name", "Ada Example"]).expect("the author name is set");
+    repo.git(["config", "user.email", "ada@example.org"]).expect("the author address is set");
+    repo.commit_file("a.txt", "one\n").expect("the commit is made");
+    let head = repo.git(["rev-parse", "HEAD"]).expect("the head");
+    repo.git(["remote", "add", "origin", "https://github.com/ExampleOwner/ExampleRepo.git"]).expect("the GitHub remote is added");
+    (repo, head)
+}
+
+/// Waits until `downloader` finished `downloads` and the window has taken their answers in, and returns whether a picture is drawn.
+fn wait_for_picture_and_downloads(window: &mut RepositoryWindow, downloader: &FakeAuthorImageDownloader, downloads: usize) -> bool {
+    let mut finished = false;
+    let mut picture_drawn = false;
+    for _ in 0..2_000 {
+        window.git.window.run_until_parked();
+        finished = downloader.finished_downloads() >= downloads;
+        picture_drawn = window.is_drawn("git-author-picture-image");
+        if finished && picture_drawn {
+            break;
+        }
+        thread::park_timeout(Duration::from_millis(2));
+    }
+    window.git.window.run_until_parked();
+    window.git.window.run_until_parked();
+    finished && picture_drawn
+}
+
+/// Covers GITHISTORY-035: for an address that is not a GitHub noreply address, GitHub's public commit API finds the author's GitHub picture by repository and
+/// commit id, without sending the e-mail address to GitHub.
+#[test]
+fn render_when_a_github_remote_can_find_the_author_should_show_the_github_picture() {
+    // Arrange
+    let (repo, head) = github_repository_with_one_commit();
+    let downloader = FakeAuthorImageDownloader::new();
+    let api_url = format!("https://api.github.com/repos/ExampleOwner/ExampleRepo/commits/{head}");
+    downloader.answer(
+        &api_url,
+        r#"{"commit":{"author":{"email":"ada@example.org"},"committer":{"email":"ada@example.org"}},"author":{"avatar_url":"https://avatars.githubusercontent.com/u/42?v=4"},"committer":{"avatar_url":"https://avatars.githubusercontent.com/u/42?v=4"}}"#,
+    );
+    let mut window = RepositoryWindow::open_with_downloader(repo, Arc::new(downloader.clone())).expect("the repository window opens");
+
+    // Act
+    let shown = wait_for_picture_and_downloads(&mut window, &downloader, 2);
+
+    // Assert
+    let requests = downloader.requests();
+    assert!(shown, "the GitHub picture is drawn in the history: {requests:?}");
+    assert_eq!(requests, [api_url, "https://avatars.githubusercontent.com/u/42?v=4&s=64".to_owned()], "requests: {requests:?}");
+    assert!(!requests[0].contains('@'), "the e-mail address is not part of the request to GitHub: {}", requests[0]);
+}
+
+/// Covers GITHISTORY-035: commits are asked about from the oldest in the history read to the newest and the middle, and the picture of the first one that
+/// GitHub knows is shown.
+#[test]
+fn render_when_older_commits_are_not_on_github_should_try_the_next_and_show_the_github_picture() {
+    // Arrange
+    let repo = TestRepository::new().expect("a temporary repository is made");
+    repo.git(["branch", "-m", "main"]).expect("the initial branch is main");
+    repo.git(["config", "user.name", "Ada Example"]).expect("the author name is set");
+    repo.git(["config", "user.email", "ada@example.org"]).expect("the author address is set");
+    for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
+        repo.commit_file(name, "text\n").expect("the commit is made");
+    }
+    let commits: Vec<String> = repo.git(["rev-list", "HEAD"]).expect("the commits").lines().map(str::to_owned).collect();
+    repo.git(["remote", "add", "origin", "https://github.com/ExampleOwner/ExampleRepo.git"]).expect("the GitHub remote is added");
+    let downloader = FakeAuthorImageDownloader::new();
+    let newest = commits.first().cloned().unwrap_or_default();
+    let oldest = commits.last().cloned().unwrap_or_default();
+    let middle = commits.get(commits.len() / 2).cloned().unwrap_or_default();
+    let middle_api = format!("https://api.github.com/repos/ExampleOwner/ExampleRepo/commits/{middle}");
+    downloader
+        .answer(&middle_api, r#"{"commit":{"author":{"email":"ada@example.org"}},"author":{"avatar_url":"https://avatars.githubusercontent.com/u/7?v=4"}}"#);
+    let mut window = RepositoryWindow::open_with_downloader(repo, Arc::new(downloader.clone())).expect("the repository window opens");
+
+    // Act
+    let shown = wait_for_picture_and_downloads(&mut window, &downloader, 2);
+
+    // Assert
+    let requests = downloader.requests();
+    assert!(shown, "the GitHub picture is drawn: {requests:?}");
+    let api_requests: Vec<String> = requests.iter().filter(|url| url.starts_with("https://api.github.com/")).cloned().collect();
+    let expected_apis = [
+        format!("https://api.github.com/repos/ExampleOwner/ExampleRepo/commits/{oldest}"),
+        format!("https://api.github.com/repos/ExampleOwner/ExampleRepo/commits/{newest}"),
+        middle_api,
+    ];
+    assert_eq!(api_requests, expected_apis, "commits are asked about oldest, newest and middle: {requests:?}");
+    assert!(
+        requests.iter().any(|url| url == "https://avatars.githubusercontent.com/u/7?v=4&s=64"),
+        "the avatar of the middle commit is downloaded: {requests:?}"
+    );
+}
+
+/// Covers GITHISTORY-035: when GitHub gives no picture for the commit, Gravatar is asked for the author's picture as before.
+#[test]
+fn render_when_github_has_no_picture_for_the_commit_should_fall_back_to_gravatar() {
+    // Arrange
+    let (repo, _head) = github_repository_with_one_commit();
+    let downloader = FakeAuthorImageDownloader::new();
+    let mut window = RepositoryWindow::open_with_downloader(repo, Arc::new(downloader.clone())).expect("the repository window opens");
+
+    // Act
+    let shown = wait_for_picture_and_downloads(&mut window, &downloader, 2);
+
+    // Assert
+    let requests = downloader.requests();
+    assert!(shown, "the Gravatar picture is drawn: {requests:?}");
+    assert_eq!(requests.len(), 2, "the GitHub commit is asked for, then Gravatar: {requests:?}");
+    assert!(requests[0].starts_with("https://api.github.com/repos/ExampleOwner/ExampleRepo/commits/"), "GitHub is asked first: {requests:?}");
+    assert!(requests[1].starts_with("https://www.gravatar.com/avatar/") && requests[1].ends_with("?s=64&d=404"), "Gravatar is the fallback: {requests:?}");
+}
+
+/// Covers GITHISTORY-031: the chevron of a band is there to click, and clicking it opens or closes the band.
+#[test]
+fn click_when_on_a_history_band_chevron_should_toggle_the_band() {
+    // Arrange
+    let repo = divergent_repository();
+    let mut window = RepositoryWindow::open(repo).expect("the window opens");
+    let before = window.wait_history(|state| state.get("bands").and_then(|bands| bands.get("isIncomingCollapsed")) == Some(&json!(false)));
+
+    // Act
+    let clicked = window.click("git-history-band-incoming-chevron");
+    let after = window.state();
+
+    // Assert
+    assert!(clicked, "the chevron is drawn");
+    assert_eq!(before.get("bands").and_then(|bands| bands.get("isIncomingCollapsed")), Some(&json!(false)));
+    assert_eq!(after.get("bands").and_then(|bands| bands.get("isIncomingCollapsed")), Some(&json!(true)), "the click closes the band");
+}
+
+/// Returns how many underlines are painted inside `bounds`.
+fn underlines_in(window: &mut RepositoryWindow, bounds: Bounds<Pixels>) -> usize {
+    window.git.window.update(|drawn, _| {
+        let scale = drawn.scale_factor();
+        drawn
+            .painted_underlines()
+            .iter()
+            .filter(|line| {
+                let line = line.bounds.map(|length| px(length.as_f32() / scale));
+                line.left() >= bounds.left() - px(2.0)
+                    && line.right() <= bounds.right() + px(2.0)
+                    && line.top() >= bounds.top() - px(1.0)
+                    && line.bottom() <= bounds.bottom() + px(3.0)
+            })
+            .count()
+    })
+}
+
+/// Covers GITHISTORY-050: the Revert, Reset and Edit links of the commit details underline under the pointer.
+#[test]
+fn hover_when_on_revert_reset_or_edit_link_should_underline_it() {
+    // Arrange
+    let repo = example_repository();
+    let head = repo.git(["rev-parse", "HEAD"]).expect("the head");
+    let mut window = RepositoryWindow::open(repo).expect("the window opens");
+    drop(window.run("git.show-commit-details", &[("commit", &head)]));
+    window.wait_state("git.commit-files", |read| read.get("fileCount") == Some(&json!(1)));
+    window.git.window.run_until_parked();
+    let revert = window.bounds("git-details-revert");
+    let reset = window.bounds("git-details-reset");
+    let edit = window.bounds("git-details-edit-message");
+    let away = point(px(2.0), px(2.0));
+    window.git.window.simulate_mouse_move(away, None, Modifiers::none());
+    window.git.window.run_until_parked();
+    let before = [underlines_in(&mut window, revert), underlines_in(&mut window, reset), underlines_in(&mut window, edit)];
+
+    // Act
+    window.git.window.simulate_mouse_move(revert.center(), None, Modifiers::none());
+    window.git.window.run_until_parked();
+    let over_revert = underlines_in(&mut window, revert);
+    window.git.window.simulate_mouse_move(reset.center(), None, Modifiers::none());
+    window.git.window.run_until_parked();
+    let over_reset = underlines_in(&mut window, reset);
+    window.git.window.simulate_mouse_move(edit.center(), None, Modifiers::none());
+    window.git.window.run_until_parked();
+    let over_edit = underlines_in(&mut window, edit);
+
+    // Assert
+    assert_eq!(before, [0, 0, 0], "no link is underlined while the pointer is away");
+    assert!(over_revert > 0, "Revert is underlined under the pointer");
+    assert!(over_reset > 0, "Reset is underlined under the pointer");
+    assert!(over_edit > 0, "Edit is underlined under the pointer");
+}
+
+/// Covers GITHISTORY-021 and GITHISTORY-031: the branch name and band links of the history underline under the pointer.
+#[test]
+fn hover_when_on_a_history_name_or_band_link_should_underline_it() {
+    // Arrange
+    let repo = example_repository();
+    add_origin(&repo);
+    let mut window = RepositoryWindow::open(repo).expect("the window opens");
+    window.wait_history(|state| state.get("isLoading") == Some(&json!(false)));
+    let name = window.bounds("git-history-name-0");
+    let push = window.git.bounds("git-history-band-link-git.push").expect("the Push link of the Local History band is drawn");
+    let away = point(px(2.0), px(2.0));
+    window.git.window.simulate_mouse_move(away, None, Modifiers::none());
+    window.git.window.run_until_parked();
+    let before = [underlines_in(&mut window, name), underlines_in(&mut window, push)];
+
+    // Act
+    window.git.window.simulate_mouse_move(name.center(), None, Modifiers::none());
+    window.git.window.run_until_parked();
+    let over_name = underlines_in(&mut window, name);
+    window.git.window.simulate_mouse_move(push.center(), None, Modifiers::none());
+    window.git.window.run_until_parked();
+    let over_push = underlines_in(&mut window, push);
+
+    // Assert
+    assert_eq!(before, [0, 0], "no link is underlined while the pointer is away");
+    assert!(over_name > 0, "the branch name link is underlined under the pointer");
+    assert!(over_push > 0, "the Push band link is underlined under the pointer");
+}
+
+/// Covers GITHISTORY-050: a long commit message stays inside its box in a small window, scrolls inside it with a scroll bar, and a short message needs no
+/// scroll bar.
+#[test]
+fn render_when_a_commit_message_is_long_and_the_window_small_should_scroll_it_inside_its_box() {
+    // Arrange
+    let repo = TestRepository::new().expect("a temporary repository is made");
+    repo.git(["branch", "-m", "main"]).expect("the initial branch is main");
+    repo.commit_file("a.txt", "one\n").expect("a short commit");
+    let long_message = (1..=24).map(|line| format!("Line {line} of a commit message that is much longer than its box.")).collect::<Vec<_>>().join("\n");
+    repo.write("b.txt", "two\n").expect("the second file");
+    repo.git(["add", "--all"]).expect("the files are staged");
+    repo.git(["commit", "--quiet", "--message", &long_message]).expect("the long commit");
+    let long = repo.git(["rev-parse", "HEAD"]).expect("the long commit's id");
+    let short = repo.git(["rev-parse", "HEAD~1"]).expect("the short commit's id");
+    let mut window = RepositoryWindow::open(repo).expect("the window opens");
+    window.git.window.simulate_resize(size(px(1_000.0), px(700.0)));
+    window.git.window.run_until_parked();
+
+    // Act
+    drop(window.run("git.show-commit-details", &[("commit", &long)]));
+    window.wait_state("git.commit-files", |read| read.get("commit") == Some(&json!(long)));
+    window.git.window.run_until_parked();
+    let box_bounds = window.git.bounds("git-details-message");
+    let author_bounds = window.git.bounds("git-details-author");
+    let scroll_bar_drawn = window.is_drawn("git-details-message-scroll-bar");
+    let long_message_shown = window.is_drawn("git-details-message-text");
+
+    drop(window.run("git.show-commit-details", &[("commit", &short)]));
+    window.wait_state("git.commit-files", |read| read.get("commit") == Some(&json!(short)));
+    window.git.window.run_until_parked();
+    let short_scroll_bar_drawn = window.is_drawn("git-details-message-scroll-bar");
+    let short_shown = window.is_drawn("git-details-message-text");
+
+    // Assert
+    assert!(long_message_shown && short_shown, "the message text is drawn");
+    assert!(scroll_bar_drawn, "a long message in a small window has a scroll bar");
+    let (Some(box_bounds), Some(author_bounds)) = (box_bounds, author_bounds) else {
+        panic!("the message box and the author row are drawn");
+    };
+    assert!(box_bounds.bottom() <= author_bounds.top() + px(0.5), "the message box ends above the author row: {box_bounds:?} {author_bounds:?}");
+    assert!(!short_scroll_bar_drawn, "a short message fits without a scroll bar");
 }

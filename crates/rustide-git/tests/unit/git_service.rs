@@ -9,6 +9,7 @@ use rustide_workspace::HostLaunchOptions;
 
 use crate::{
     GitService, GitServiceOptions,
+    author_pictures::AuthorPictureCommit,
     fixtures::{FakeAuthorImageDownloader, FakeOperationRunner, FakeRepositoryReader},
 };
 
@@ -30,8 +31,13 @@ fn request_author_pictures_when_the_service_ends_before_the_picture_arrives_shou
         (service, solution, documents)
     });
     let weak = service.downgrade();
+    let commits = [AuthorPictureCommit {
+        id: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+        author_email: "ada@example.org".to_owned(),
+        committer_email: "ada@example.org".to_owned(),
+    }];
     context.update(|app| {
-        service.update(app, |git, git_context| git.request_author_pictures(["ada@example.org"].into_iter(), git_context));
+        service.update(app, |git, git_context| git.request_author_pictures(&commits, git_context));
     });
 
     // Act

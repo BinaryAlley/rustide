@@ -12,7 +12,7 @@ use std::{
 use async_channel::Sender;
 use gpui::{
     AnyElement, App, AppContext as _, AsyncApp, Bounds, ClickEvent, ClipboardItem, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight, Image,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, SharedString,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, UniformListScrollHandle, WeakEntity, Window, canvas, div, img,
     prelude::FluentBuilder as _, px, transparent_black, uniform_list,
 };
@@ -28,6 +28,7 @@ use rustide_user_interface::{
 use crate::{
     CommitCounts, CommitFile, CommitLabel, CommitLabelKind, CommitPerson, CommitSets, DOWNLOAD_AUTHOR_IMAGES, GitMessage, GitService, HistoryCommit,
     HistoryReading, HistoryRequest, RefsReading, RepositoryPath, RepositoryReading, RepositorySnapshot,
+    author_pictures::AuthorPictureCommit,
     bar_message::BarMessage,
     commit_file_tree::{CommitFileTree, CommitTreeRow},
     git_commands::{CLOSE_MESSAGE, REFRESH},
@@ -274,6 +275,10 @@ pub struct GitRepositoryWindow {
     scroll: UniformListScrollHandle,
     /// The history's scroll bar.
     scroll_bar: ListScrollBar,
+    /// The scroll position of the commit details' message box.
+    message_scroll: ScrollHandle,
+    /// The scroll bar of the commit details' message box.
+    message_scroll_bar: ListScrollBar,
     /// Whether the bands of the history are collapsed: the incoming and the local one.
     is_incoming_collapsed: bool,
     /// Whether the band of the local history is collapsed.
@@ -429,6 +434,8 @@ impl GitRepositoryWindow {
             context_tree_row: None,
             scroll: UniformListScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
+            message_scroll: ScrollHandle::new(),
+            message_scroll_bar: ListScrollBar::default(),
             is_incoming_collapsed: true,
             is_local_collapsed: false,
             incoming_collapsed_chosen: false,
@@ -791,12 +798,18 @@ impl GitRepositoryWindow {
 
     /// Asks the Git service for the pictures of the authors and committers of `commits` (GITHISTORY-035).
     fn request_author_pictures(&self, commits: &[HistoryCommit], context: &mut Context<'_, Self>) {
-        let emails: Vec<String> =
-            commits.iter().flat_map(|commit| [&commit.author.email, &commit.committer.email]).filter(|email| !email.trim().is_empty()).cloned().collect();
-        if emails.is_empty() {
+        let commits: Vec<AuthorPictureCommit> = commits
+            .iter()
+            .map(|commit| AuthorPictureCommit {
+                id: commit.id.clone(),
+                author_email: commit.author.email.clone(),
+                committer_email: commit.committer.email.clone(),
+            })
+            .collect();
+        if commits.is_empty() {
             return;
         }
-        self.service.update(context, |git, git_context| git.request_author_pictures(emails.iter().map(String::as_str), git_context));
+        self.service.update(context, |git, git_context| git.request_author_pictures(&commits, git_context));
     }
 
     /// Returns the downloaded picture of `person`, when downloading author images is on and one arrived (GITHISTORY-035).
@@ -1688,6 +1701,7 @@ impl GitRepositoryWindow {
             self.details_files_commit = None;
             self.details_collapsed.clear();
             self.details_selected_file = None;
+            self.message_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
             self.read_details_files(context);
         }
         if let Some(row_index) = self.selected_row_index() {
@@ -2024,6 +2038,7 @@ impl GitRepositoryWindow {
             self.details_collapsed.clear();
             self.details_files.clear();
             self.details_files_commit = None;
+            self.message_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
             self.read_details_files(context);
         }
         context.notify();
@@ -2058,6 +2073,7 @@ impl GitRepositoryWindow {
             self.details_commit = Some(commit.id.clone());
             self.details_files.clear();
             self.details_files_commit = None;
+            self.message_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
             self.read_details_files(context);
         }
         self.is_editing_message = true;
@@ -2756,6 +2772,7 @@ impl GitRepositoryWindow {
                         div()
                             .id("git-history-message-bar-commit")
                             .debug_selector(|| "git-history-message-bar-commit".to_owned())
+                            .cursor_pointer()
                             .text_color(to_color(link_color))
                             .underline()
                             .child(short)
@@ -2777,6 +2794,7 @@ impl GitRepositoryWindow {
                     .id("git-history-message-bar-action")
                     .debug_selector(|| "git-history-message-bar-action".to_owned())
                     .flex_none()
+                    .cursor_pointer()
                     .text_color(to_color(colors.link_text))
                     .underline()
                     .child(action.label)
@@ -2825,17 +2843,19 @@ impl GitRepositoryWindow {
             let id = CommandId::new(command);
             let is_implemented = CommandDispatcher::is_implemented(context, id);
             let color = if is_implemented { theme.colors.link_text } else { theme.colors.not_implemented_text };
-            notice_body = notice_body.child(
-                div()
-                    .id("git-history-notice-link")
-                    .debug_selector(|| "git-history-notice-link".to_owned())
-                    .mt(to_pixels(theme.metrics.git_changes_commit_gap))
-                    .text_color(to_color(color))
-                    .child(label)
-                    .on_click(context.listener(move |_: &mut Self, _: &ClickEvent, _: &mut Window, click_context: &mut Context<'_, Self>| {
-                        run_command_later(click_context, id, CommandArguments::default());
-                    })),
-            );
+            let mut link_element = div()
+                .id("git-history-notice-link")
+                .debug_selector(|| "git-history-notice-link".to_owned())
+                .mt(to_pixels(theme.metrics.git_changes_commit_gap))
+                .text_color(to_color(color));
+            if is_implemented {
+                link_element = link_element.cursor_pointer().hover(gpui::Styled::underline);
+            }
+            notice_body = notice_body.child(link_element.child(label).on_click(context.listener(
+                move |_: &mut Self, _: &ClickEvent, _: &mut Window, click_context: &mut Context<'_, Self>| {
+                    run_command_later(click_context, id, CommandArguments::default());
+                },
+            )));
         }
         notice_body.into_any_element()
     }
@@ -3165,7 +3185,9 @@ impl GitRepositoryWindow {
                     .id(ElementId::Name(format!("git-history-name-{index}").into()))
                     .debug_selector(move || format!("git-history-name-{index}"))
                     .flex_none()
+                    .cursor_pointer()
                     .text_color(to_color(colors.link_text))
+                    .hover(gpui::Styled::underline)
                     .child(name)
                     .on_click(click),
             );
@@ -3257,6 +3279,7 @@ impl GitRepositoryWindow {
                     .items_center()
                     .gap(to_pixels(metrics.git_history_gap_medium))
                     .pl(to_pixels(metrics.git_history_row_inset))
+                    .child(div().absolute().left_0().right_0().top_0().h(to_pixels(metrics.git_history_band_height)).bg(to_color(colors.git_history_band)))
                     .child(
                         div()
                             .id(ElementId::Name(format!("git-history-band-chevron-{row_index}").into()))
@@ -3266,13 +3289,13 @@ impl GitRepositoryWindow {
                                         .to_owned();
                                 move || selector
                             })
+                            .relative()
                             .flex_none()
                             .flex()
                             .items_center()
                             .child(icon(chevron, window))
                             .on_click(chevron_click),
                     )
-                    .child(div().absolute().left_0().right_0().top_0().h(to_pixels(metrics.git_history_band_height)).bg(to_color(colors.git_history_band)))
                     .child(div().relative().flex_none().text_color(to_color(colors.git_history_band_name)).child(name));
                 if self.toggled_branches.is_empty() {
                     let links = self.band_links(app, kind);
@@ -3299,7 +3322,7 @@ impl GitRepositoryWindow {
                             .text_color(to_color(color))
                             .child(label);
                         if is_implemented && is_enabled {
-                            link = link.on_click(move |_: &ClickEvent, _: &mut Window, click_app: &mut App| {
+                            link = link.cursor_pointer().hover(gpui::Styled::underline).on_click(move |_: &ClickEvent, _: &mut Window, click_app: &mut App| {
                                 let outcome = CommandDispatcher::run(command, &CommandArguments::default(), click_app);
                                 tracing::debug!(?command, ?outcome, "history band link");
                             });
@@ -3584,9 +3607,11 @@ impl GitRepositoryWindow {
         let mut revert =
             div().id("git-details-revert").debug_selector(|| "git-details-revert".to_owned()).flex_none().text_color(to_color(revert_color)).child("Revert");
         if revert_is_enabled {
-            revert = revert.on_click(context.listener(move |_: &mut Self, _: &ClickEvent, _: &mut Window, click_context: &mut Context<'_, Self>| {
-                run_command_later(click_context, REVERT_COMMIT, revert_arguments.clone());
-            }));
+            revert = revert.cursor_pointer().hover(gpui::Styled::underline).on_click(context.listener(
+                move |_: &mut Self, _: &ClickEvent, _: &mut Window, click_context: &mut Context<'_, Self>| {
+                    run_command_later(click_context, REVERT_COMMIT, revert_arguments.clone());
+                },
+            ));
         }
         let reset_bounds = ToolbarButtonBounds::default();
         let reset_bounds_click = Rc::clone(&reset_bounds);
@@ -3597,8 +3622,10 @@ impl GitRepositoryWindow {
             .debug_selector(|| "git-details-reset".to_owned())
             .relative()
             .flex_none()
+            .cursor_pointer()
             .text_color(to_color(colors.link_text))
-            .child("Reset ▾")
+            .hover(gpui::Styled::underline)
+            .child("Reset â–¾")
             .child(
                 canvas(
                     {
@@ -3685,17 +3712,45 @@ impl GitRepositoryWindow {
             }
             line
         });
+        let is_message_scrolling = self.message_scroll_bar.is_needed(&self.message_scroll);
+        let message_scroll_bar = is_message_scrolling.then(|| {
+            self.message_scroll_bar.render(
+                &self.message_scroll,
+                "git-details-message-scroll-bar",
+                |view: &mut Self| &mut view.message_scroll_bar,
+                theme,
+                context,
+            )
+        });
+        let message_scroll_right = if is_message_scrolling { ListScrollBar::WIDTH } else { 0.0 };
         let mut message_box = div()
             .debug_selector(|| "git-details-message".to_owned())
+            .relative()
             .w_full()
             .min_h(to_pixels(metrics.git_history_message_min_height))
+            .max_h(to_pixels(metrics.git_history_message_max_height))
+            .flex()
+            .flex_col()
             .border_1()
             .border_color(to_color(colors.git_box_border))
             .bg(to_color(colors.git_box_fill))
-            .p(to_pixels(metrics.git_history_gap_small))
-            .whitespace_normal()
             .text_color(to_color(colors.git_box_text))
-            .child(commit.message.clone());
+            .child(
+                div()
+                    .id("git-details-message-text")
+                    .debug_selector(|| "git-details-message-text".to_owned())
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.message_scroll)
+                    .whitespace_normal()
+                    .p(to_pixels(metrics.git_history_gap_small))
+                    .pr(to_pixels(metrics.git_history_gap_small) + px(message_scroll_right))
+                    .child(commit.message.clone()),
+            )
+            .child(self.message_scroll_bar.keep_in_step(&self.message_scroll, is_message_scrolling, context))
+            .children(message_scroll_bar);
         if self.is_editing_message
             && let Some(field) = &self.edit_message_field
         {
@@ -3717,7 +3772,9 @@ impl GitRepositoryWindow {
                     .id("git-details-edit-message")
                     .debug_selector(|| "git-details-edit-message".to_owned())
                     .ml_auto()
+                    .cursor_pointer()
                     .text_color(to_color(colors.link_text))
+                    .hover(gpui::Styled::underline)
                     .child("Edit")
                     .on_click(context.listener(|_: &mut Self, _: &ClickEvent, _: &mut Window, click_context: &mut Context<'_, Self>| {
                         run_command_later(click_context, EDIT_COMMIT_MESSAGE, CommandArguments::default());
@@ -3735,7 +3792,13 @@ impl GitRepositoryWindow {
                 .child(history_button("git-details-cancel-edit", "Cancel", theme, context, CANCEL_EDIT_COMMIT_MESSAGE, CommandArguments::default()))
         });
         let author_picture = self.author_picture(&commit.author, context);
-        let author_row = render_person_line(&commit.author, "Author", &commit.author_date, author_picture.as_ref(), theme);
+        let author_row = div().debug_selector(|| "git-details-author".to_owned()).child(render_person_line(
+            &commit.author,
+            "Author",
+            &commit.author_date,
+            author_picture.as_ref(),
+            theme,
+        ));
         let committer_picture = self.author_picture(&commit.committer, context);
         let committer_row =
             commit.has_other_committer().then(|| render_person_line(&commit.committer, "Committer", &commit.committer_date, committer_picture.as_ref(), theme));

@@ -71,7 +71,7 @@ pub const CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER: Setting<bool> = Setting
 pub const DOWNLOAD_AUTHOR_IMAGES: Setting<bool> = Setting {
     name: "git.download-author-images",
     default: true,
-    description: "Download author pictures from GitHub for noreply addresses and from Gravatar for others in the Git Repository window. Off shows initials.",
+    description: "Download author pictures from GitHub and Gravatar in the Git Repository window. For other addresses, GitHub is asked about the commit first when a remote is on github.com. Off shows initials.",
 };
 
 /// Whether the Git Repository window is restored when Rustide starts (GITHISTORY-004).

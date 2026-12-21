@@ -28,7 +28,8 @@ use crate::{
     OperationRunner, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, ResetMode, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL,
     SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC, Stash, StashKind, StashReapply, SwitchKind, SystemProgramStarter,
     author_image_downloader::AuthorImageDownloader,
-    author_pictures::{AuthorPictures, picture_from_bytes},
+    author_picture_url::{PictureAddress, normalized_email},
+    author_pictures::{AuthorPictureCommit, AuthorPictures, picture_from_bytes},
     bar_message::{BarAction, BarMessage},
     branch_commands::{DeletedBranch, register_branch_commands},
     branch_dialog_form::BranchDialogForm,
@@ -49,6 +50,7 @@ use crate::{
     git_menu::register_git_menu,
     git_settings::{COMMIT_CHANGES_AFTER_MERGE, register_git_settings},
     git_status_bar::register_git_status_bar,
+    github_commit::{GithubRepository, avatar_url_from_commit, candidate_commit_ids, github_commit_url, github_repository},
     history_commands::UNDO_BRANCH_CHANGE,
     history_questions::{
         KnownHistory, ResetFacts, SquashFacts, checkout_commit_question, cherry_pick_question, delete_tag_question, is_commit_id_or_prefix,
@@ -764,20 +766,54 @@ impl GitService {
         self.author_pictures.picture(email)
     }
 
-    /// Asks for the pictures of the authors with `emails` that were not asked for yet, away from the user interface thread, unless downloading author images
-    /// is off (GITHISTORY-035).
-    pub(crate) fn request_author_pictures<'email>(&mut self, emails: impl Iterator<Item = &'email str>, context: &mut Context<'_, Self>) {
+    /// Asks for the pictures of the authors and committers of `commits` that were not asked for yet, away from the user interface thread, unless downloading
+    /// author images is off (GITHISTORY-035). For an address that is not a GitHub noreply address, GitHub's public commit API is asked about up to three of
+    /// the person's commits first when a remote is on github.com; Gravatar is asked when GitHub gives no picture.
+    pub(crate) fn request_author_pictures(&mut self, commits: &[AuthorPictureCommit], context: &mut Context<'_, Self>) {
         if !SettingsRegistry::get(context, &DOWNLOAD_AUTHOR_IMAGES) {
             return;
         }
         let Some(downloader) = self.author_image_downloader.as_ref().map(Arc::clone) else { return };
-        let requests: Vec<(String, String)> = emails.filter_map(|email| self.author_pictures.request(email)).collect();
-        for (key, url) in requests {
+        let github = github_repository(self.state.snapshot().map_or(&[][..], |snapshot| snapshot.remotes.as_slice()));
+        let mut ids_by_email: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for commit in commits {
+            for email in [&commit.author_email, &commit.committer_email] {
+                let Some(email) = normalized_email(email) else { continue };
+                let ids = ids_by_email.entry(email).or_default();
+                if ids.last() != Some(&commit.id) {
+                    ids.push(commit.id.clone());
+                }
+            }
+        }
+        let mut requests: Vec<(String, PictureAddress)> = Vec::new();
+        for commit in commits {
+            for email in [&commit.author_email, &commit.committer_email] {
+                if let Some(request) = self.author_pictures.request(email) {
+                    requests.push(request);
+                }
+            }
+        }
+        for (key, address) in requests {
+            let candidates = ids_by_email.get(&key).map_or_else(Vec::new, |ids| candidate_commit_ids(ids));
             let service = context.weak_entity();
             let downloader = Arc::clone(&downloader);
+            let github = github.clone();
+            let lookup_key = key.clone();
             context
                 .spawn(async move |_, task_context: &mut AsyncApp| {
-                    let picture = task_context.background_spawn(async move { downloader.download(&url).ok().and_then(picture_from_bytes) }).await;
+                    let picture = task_context
+                        .background_spawn(async move {
+                            match address {
+                                PictureAddress::Direct(url) => downloader.download(&url).ok().and_then(picture_from_bytes),
+                                PictureAddress::Gravatar(fallback) => {
+                                    let avatar_url =
+                                        github.as_ref().and_then(|repository| github_avatar_url(downloader.as_ref(), repository, &candidates, &lookup_key));
+                                    let picture = avatar_url.and_then(|url| downloader.download(&url).ok().and_then(picture_from_bytes));
+                                    picture.or_else(|| downloader.download(&fallback).ok().and_then(picture_from_bytes))
+                                }
+                            }
+                        })
+                        .await;
                     if service
                         .update(task_context, |this, update_context| {
                             this.author_pictures.store(&key, picture);
@@ -3928,6 +3964,16 @@ async fn watch_folders(mut watch: FolderWatch, wanted_folders: Receiver<Vec<Path
             watch.unwatch(folder);
         }
     }
+}
+
+/// Returns the GitHub picture address of the author with `email` by asking GitHub's commit API about `candidates` from newest to oldest until one answers
+/// with a picture for the address (GITHISTORY-035).
+fn github_avatar_url(downloader: &dyn AuthorImageDownloader, repository: &GithubRepository, candidates: &[String], email: &str) -> Option<String> {
+    candidates.iter().find_map(|sha| {
+        let url = github_commit_url(repository, sha)?;
+        let body = downloader.download(&url).ok()?;
+        avatar_url_from_commit(&body, email)
+    })
 }
 
 #[cfg(test)]

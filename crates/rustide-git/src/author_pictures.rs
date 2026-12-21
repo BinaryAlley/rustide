@@ -7,7 +7,18 @@ use std::{
 
 use gpui::{Image, ImageFormat};
 
-use crate::author_picture_url::{author_picture_url, normalized_email};
+use crate::author_picture_url::{PictureAddress, author_picture_address, normalized_email};
+
+/// What the history knows of one commit for finding its authors' pictures (GITHISTORY-035).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AuthorPictureCommit {
+    /// The whole id of the commit.
+    pub(crate) id: String,
+    /// The author's e-mail address.
+    pub(crate) author_email: String,
+    /// The committer's e-mail address.
+    pub(crate) committer_email: String,
+}
 
 /// The downloaded pictures of commit authors, by their e-mail address.
 #[derive(Debug, Default)]
@@ -19,14 +30,14 @@ pub(crate) struct AuthorPictures {
 }
 
 impl AuthorPictures {
-    /// Asks for the picture of the author with `email`, unless it was asked for already, and returns the key of the author and the address to download
+    /// Asks for the picture of the author with `email`, unless it was asked for already, and returns the key of the author and where the picture comes
     /// from. Returns `None` when nothing is to be asked for.
-    pub(crate) fn request(&mut self, email: &str) -> Option<(String, String)> {
+    pub(crate) fn request(&mut self, email: &str) -> Option<(String, PictureAddress)> {
         let key = normalized_email(email)?;
         if !self.requested.insert(key.clone()) {
             return None;
         }
-        author_picture_url(&key).map(|url| (key, url))
+        author_picture_address(&key).map(|address| (key, address))
     }
 
     /// Keeps `picture` for the author with `key`, or keeps nothing when the download failed.

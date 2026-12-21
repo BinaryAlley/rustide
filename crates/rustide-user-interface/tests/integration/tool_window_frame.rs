@@ -113,4 +113,12 @@ fn render_when_two_windows_share_a_pane_should_draw_them_as_tabs() {
             && explorer.center().x <= bounds.right()
     });
     assert!(top_over_unselected, "an unselected tab sits below the line under the content: {explorer:?}, borders {borders:?}");
+    let bottom_border = borders.iter().any(|bounds| {
+        bounds.size.height <= px(1.5)
+            && bounds.center().y >= explorer.bottom() - px(1.5)
+            && bounds.center().y <= explorer.bottom() + px(2.0)
+            && bounds.left() <= explorer.center().x
+            && explorer.center().x <= bounds.right()
+    });
+    assert!(!bottom_border, "no line runs under an unselected tab: {explorer:?}, borders {borders:?}");
 }
