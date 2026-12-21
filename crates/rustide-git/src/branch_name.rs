@@ -14,6 +14,9 @@ pub(crate) fn name_rules_problem(name: &str) -> Option<&'static str> {
     if name.is_empty() {
         return Some("Enter a branch name.");
     }
+    if name == "HEAD" {
+        return Some("A branch name cannot be HEAD.");
+    }
     if name.starts_with('-') {
         return Some("A branch name cannot begin with a dash.");
     }
@@ -51,13 +54,17 @@ pub(crate) fn branch_name_problem(name: &str, existing_locals: &[&str], ignored:
         return Some(problem.to_owned());
     }
     let are_same = |one: &str, other: &str| if ignores_letter_case() { one.eq_ignore_ascii_case(other) } else { one == other };
+    let stands_in_the_way = |one: &str, other: &str| {
+        let (shorter, longer) = if one.len() <= other.len() { (one, other) } else { (other, one) };
+        shorter.len() < longer.len()
+            && longer.get(..shorter.len()).is_some_and(|prefix| are_same(prefix, shorter))
+            && longer.get(shorter.len()..).is_some_and(|rest| rest.starts_with('/'))
+    };
     for existing in existing_locals.iter().filter(|existing| Some(**existing) != ignored) {
         if are_same(name, existing) {
             return Some("A branch with this name exists already.".to_owned());
         }
-        if (name.len() < existing.len() && existing.strip_prefix(name).is_some_and(|rest| rest.starts_with('/')))
-            || (existing.len() < name.len() && name.strip_prefix(*existing).is_some_and(|rest| rest.starts_with('/')))
-        {
+        if stands_in_the_way(name, existing) {
             return Some("Another branch's name stands in the way of this one.".to_owned());
         }
     }

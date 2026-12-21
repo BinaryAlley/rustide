@@ -11,20 +11,23 @@ pub struct Remote {
     pub fetch_address: String,
     /// The address Git pushes to, without secrets (GITBASE-036).
     pub push_address: String,
+    /// The repository's page at the hosting service that the fetching address stands for, without query, fragment or credentials (GITREMOTE-021).
+    pub page_url: Option<String>,
 }
 
 impl Remote {
     /// Creates the remote `name`, with the addresses for fetching and for pushing, from which secrets are removed (GITBASE-036).
     pub fn new(name: impl Into<String>, fetch_address: &str, push_address: Option<&str>) -> Self {
+        let page_url = browser_url(fetch_address);
         let fetch_address = redact_address(fetch_address);
         let push_address = push_address.map_or_else(|| fetch_address.clone(), redact_address);
-        Self { name: name.into(), fetch_address, push_address }
+        Self { name: name.into(), fetch_address, push_address, page_url }
     }
 
     /// Returns the repository's page at the hosting service that its address stands for, or `None` when it is no web or SSH address of a host
     /// (GITREMOTE-021).
     pub fn web_page_url(&self) -> Option<String> {
-        browser_url(&self.fetch_address)
+        self.page_url.clone()
     }
 }
 

@@ -101,17 +101,21 @@ pub(crate) fn parse_refs(text: &str) -> Vec<Branch> {
 }
 
 /// Splits one line of `for-each-ref` into its fields, or returns `None` when it does not hold all of them.
+///
+/// The subject can hold the field separator, so the fixed fields before it are split from the left and the three fixed fields after it from the right.
 fn parse_record(line: &str) -> Option<RefRecord<'_>> {
-    let mut fields = line.split(FIELD_SEPARATOR);
+    let mut fields = line.splitn(6, FIELD_SEPARATOR);
     let reference = fields.next()?;
     let commit = fields.next()?;
     let author_name = fields.next()?;
     let author_email = fields.next()?;
     let date = fields.next()?;
-    let subject = fields.next()?;
-    let upstream = fields.next()?;
-    let track = fields.next()?;
-    let symref = fields.next()?;
+    let rest = fields.next()?;
+    let mut tail = rest.rsplitn(4, FIELD_SEPARATOR);
+    let symref = tail.next()?;
+    let track = tail.next()?;
+    let upstream = tail.next()?;
+    let subject = tail.next()?;
     Some(RefRecord { reference, commit, author_name, author_email, date, subject, upstream, track, symref })
 }
 

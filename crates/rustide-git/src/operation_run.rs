@@ -969,15 +969,21 @@ impl OperationRun {
         self.ask(&["symbolic-ref", "--short", "-q", "HEAD"], read_text).ok().filter(|branch| !branch.is_empty())
     }
 
-    /// Returns the tips of the remote-tracking branches of `remote`, as their whole reference names and commit ids.
+    /// Returns the tips of the remote-tracking branches of `remote`, as their whole reference names and commit ids, leaving out symbolic references
+    /// such as `origin/HEAD` that point at another branch (GITREMOTE-030).
     fn remote_branch_tips(&self, remote: &str) -> Result<Vec<(String, String)>, OperationOutcome> {
         let prefix = format!("refs/remotes/{remote}/");
-        let text = self.ask(&["for-each-ref", "--format=%(refname)%00%(objectname)", "refs/remotes"], read_text)?;
+        let format = "--format=%(refname)%00%(objectname)%00%(symref)";
+        let text = self.ask(&["for-each-ref", format, "refs/remotes"], read_text)?;
         Ok(text
             .lines()
-            .filter_map(|line| line.split_once('\0'))
-            .filter(|(name, _)| name.starts_with(&prefix))
-            .map(|(name, tip)| (name.to_owned(), tip.to_owned()))
+            .filter_map(|line| {
+                let mut fields = line.split('\0');
+                let name = fields.next()?;
+                let tip = fields.next()?;
+                let symref = fields.next().unwrap_or_default();
+                (name.starts_with(&prefix) && symref.is_empty()).then(|| (name.to_owned(), tip.to_owned()))
+            })
             .collect())
     }
 
@@ -998,30 +1004,40 @@ impl OperationRun {
         after: &[(String, String)],
     ) -> Result<u64, OperationOutcome> {
         let old_tip = |name: &str| before.iter().find(|(known, _)| known == name).map(|(_, tip)| tip.as_str());
+        let mut has_head: Option<bool> = None;
         if let Some(branch) = branch {
             let name = format!("refs/remotes/{remote}/{branch}");
             let Some((_, new_tip)) = after.iter().find(|(known, _)| *known == name) else { return Ok(0) };
-            return match old_tip(&name) {
-                Some(old) if old == new_tip => Ok(0),
-                Some(old) => {
-                    let range = format!("{old}..{new_tip}");
-                    self.count_commits(&[&range])
-                }
-                None => self.count_commits(&[new_tip.as_str(), "--not", "HEAD"]),
-            };
+            return self.count_fetched_commits(old_tip(&name), new_tip, &mut has_head);
         }
         let mut total = 0_u64;
         for (name, new_tip) in after {
-            match old_tip(name) {
-                Some(old) if old == new_tip => {}
-                Some(old) => {
-                    let range = format!("{old}..{new_tip}");
-                    total = total.saturating_add(self.count_commits(&[&range])?);
-                }
-                None => total = total.saturating_add(self.count_commits(&[new_tip.as_str(), "--not", "HEAD"])?),
-            }
+            total = total.saturating_add(self.count_fetched_commits(old_tip(name), new_tip, &mut has_head)?);
         }
         Ok(total)
+    }
+
+    /// Returns how many commits are between `old_tip` and `new_tip`, or, when `old_tip` is `None`, how many commits of `new_tip` the checked-out commit does
+    /// not have yet. A repository without commits yet has no `HEAD`, so every commit of `new_tip` is new (GITREMOTE-030). `has_head` remembers whether
+    /// `HEAD` exists once it has been checked.
+    fn count_fetched_commits(&self, old_tip: Option<&str>, new_tip: &str, has_head: &mut Option<bool>) -> Result<u64, OperationOutcome> {
+        match old_tip {
+            Some(old) if old == new_tip => Ok(0),
+            Some(old) => {
+                let range = format!("{old}..{new_tip}");
+                self.count_commits(&[&range])
+            }
+            None => {
+                let has_head = if let Some(value) = *has_head {
+                    value
+                } else {
+                    let value = self.head()?.is_some();
+                    *has_head = Some(value);
+                    value
+                };
+                if has_head { self.count_commits(&[new_tip, "--not", "HEAD"]) } else { self.count_commits(&[new_tip]) }
+            }
+        }
     }
 
     /// Fetches `remote` and says what came (GITREMOTE-030).
@@ -1048,7 +1064,7 @@ impl OperationRun {
     fn should_rebase_on_pull(&self) -> bool {
         let branch_value = self.current_branch().and_then(|branch| self.ask(&["config", "--get", &format!("branch.{branch}.rebase")], read_text).ok());
         let configured = branch_value.or_else(|| self.ask(&["config", "--get", "pull.rebase"], read_text).ok());
-        matches!(configured.as_deref().map(str::trim).map(str::to_ascii_lowercase).as_deref(), Some("true" | "yes" | "1" | "interactive" | "preserve"))
+        matches!(configured.as_deref().map(str::trim).map(str::to_ascii_lowercase).as_deref(), Some("true" | "yes" | "on" | "1" | "interactive" | "preserve"))
     }
 
     /// Returns whether Git says that local changes are in the way (GITBRANCH-022, GITREMOTE-033).

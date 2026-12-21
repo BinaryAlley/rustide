@@ -2478,7 +2478,7 @@ impl GitService {
                 OperationOutcome::Succeeded { commit: Some(_) } | OperationOutcome::Reported { report: OperationReport::Pushed { after_commit: Some(_), .. } },
             ) => true,
             Some(OperationOutcome::Succeeded { .. }) if is_stash => true,
-            Some(OperationOutcome::Failed { reason: FailureReason::AfterCommit, .. }) if is_commit => true,
+            Some(OperationOutcome::Failed { reason: FailureReason::AfterCommit, .. } | OperationOutcome::Stopped) if is_commit => true,
             Some(
                 OperationOutcome::Succeeded { .. }
                 | OperationOutcome::Reported { .. }
@@ -3186,9 +3186,10 @@ impl GitService {
     fn show_message(&mut self, context: &Context<'_, Self>) {
         let Some(snapshot) = self.state.snapshot() else { return };
         let Some(loaded) = self.messages.show(&snapshot.top_folder) else {
-            // The message of a rebase is for a commit that only Git itself makes.
+            // The message of a rebase is for a commit that only Git itself makes, and a merge that still has conflicts is not ready for its message.
             let is_rebase = snapshot.ongoing_operation.as_ref().is_some_and(|operation| operation.kind == OngoingOperationKind::Rebase);
-            self.messages.fill_in(snapshot.prepared_message.as_deref().filter(|_| !is_rebase));
+            let has_conflicts = snapshot.files.iter().any(|file| file.section == ChangeSection::Unmerged);
+            self.messages.fill_in(snapshot.prepared_message.as_deref().filter(|_| !is_rebase && !has_conflicts));
             return;
         };
         let top_folder = snapshot.top_folder.clone();

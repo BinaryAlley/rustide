@@ -142,6 +142,10 @@ enum DialogMode {
     Edit {
         /// The remote's name before the change.
         original: String,
+        /// The address for fetching before the change.
+        fetch_address: String,
+        /// The address for pushing before the change.
+        push_address: String,
     },
 }
 
@@ -239,7 +243,7 @@ impl RemotesDialog {
         self.name_field.update(context, |field, field_context| field.set_text(&remote.name, field_context));
         self.address_field.update(context, |field, field_context| field.set_text(&remote.fetch_address, field_context));
         self.push_field.update(context, |field, field_context| field.set_text(&remote.push_address, field_context));
-        self.mode = DialogMode::Edit { original: remote.name };
+        self.mode = DialogMode::Edit { original: remote.name, fetch_address: remote.fetch_address, push_address: remote.push_address };
         self.problem = None;
         window.focus(&self.name_field.focus_handle(context), context);
         context.notify();
@@ -257,6 +261,10 @@ impl RemotesDialog {
         let name = self.name_field.read(context).text().trim().to_owned();
         let address = self.address_field.read(context).text().trim().to_owned();
         let push = self.push_field.read(context).text().trim().to_owned();
+        let should_omit_push = match &self.mode {
+            DialogMode::Edit { fetch_address, push_address, .. } => push == *push_address && push_address == fetch_address,
+            DialogMode::Add | DialogMode::List => false,
+        };
         if name.is_empty() {
             self.problem = Some("Type a name for the remote.".to_owned());
             context.notify();
@@ -268,12 +276,12 @@ impl RemotesDialog {
             return;
         }
         let mut arguments = CommandArguments::default().with("remote", name.as_str()).with("address", address.as_str());
-        if !push.is_empty() {
+        if !push.is_empty() && !should_omit_push {
             arguments = arguments.with("push-address", push.as_str());
         }
         let (command, arguments) = match &self.mode {
             DialogMode::Add => (ADD_REMOTE, arguments),
-            DialogMode::Edit { original } => (EDIT_REMOTE, arguments.with("name", name.as_str()).with("remote", original.as_str())),
+            DialogMode::Edit { original, .. } => (EDIT_REMOTE, arguments.with("name", name.as_str()).with("remote", original.as_str())),
             DialogMode::List => return,
         };
         let outcome = CommandDispatcher::run(command, &arguments, context);

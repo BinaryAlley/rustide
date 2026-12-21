@@ -12,7 +12,7 @@ use std::{
 
 use crate::{
     ChangeSection, CommitCounts, FollowedBranch, GitMessage, GitProgram, GitVersion, LastCommit, OngoingOperation, OngoingOperationKind, Remote, RemoteAhead,
-    RepositoryReading, RepositorySnapshot, ServerCommit, Stash, commit_files::count_listing, git_message::redact_address, operation_files::OperationFiles,
+    RepositoryReading, RepositorySnapshot, ServerCommit, Stash, commit_files::count_listing, operation_files::OperationFiles,
     repository_status::RepositoryStatus, running_program::RunningProgram, stash::stash_message_and_branch,
 };
 
@@ -190,7 +190,7 @@ impl RepositoryRead {
     /// many files it changes (GITSTASH-002, GITSTASH-030). What cannot be read of one stash leaves it out, since a repository that can be read must stay
     /// readable.
     fn read_stashes(&self) -> Vec<Stash> {
-        let format = "--format=%H%x1f%gd%x1f%gs%x1f%ci%x1f%ct%x1f%P%x1f%B";
+        let format = "--format=%H%x00%gd%x00%gs%x00%ci%x00%ct%x00%P%x00%B";
         let listed = self.run_in_folder(&["stash", "list", "-z", format], read_bytes).and_then(GitRun::into_output);
         let listed = match listed {
             Ok(listed) => listed,
@@ -199,34 +199,30 @@ impl RepositoryRead {
                 return Vec::new();
             }
         };
+        let fields: Vec<&[u8]> = listed.split(|byte| *byte == 0).collect();
         let mut stashes = Vec::new();
-        for record in listed.split(|byte| *byte == 0).filter(|record| !record.is_empty()) {
-            let Some(stash) = self.stash_from_record(record) else { continue };
-            stashes.push(stash);
+        for record in fields.as_chunks::<7>().0 {
+            if let Some(stash) = self.stash_from_record(record) {
+                stashes.push(stash);
+            }
         }
         stashes
     }
 
     /// Returns the stash that one record of `git stash list` describes, or `None` when it cannot be understood.
-    fn stash_from_record(&self, record: &[u8]) -> Option<Stash> {
-        let text = String::from_utf8_lossy(record);
-        let fields: Vec<&str> = text.splitn(7, '\u{1f}').collect();
-        let [id, place, subject, date, timestamp, parents, raw] = fields.as_slice() else { return None };
-        let timestamp = timestamp.parse().ok()?;
+    fn stash_from_record(&self, record: &[&[u8]]) -> Option<Stash> {
+        let [id, place, subject, date, timestamp, parents, raw] = record else { return None };
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        let id = text(id);
+        let place = text(place);
+        let subject = text(subject);
+        let date = text(date);
+        let timestamp = text(timestamp).parse().ok()?;
+        let parents = text(parents);
         let base_commit = parents.split_whitespace().next().unwrap_or_default().to_owned();
-        let (message, branch) = stash_message_and_branch(raw);
-        let file_count = self.stash_file_count(id);
-        Some(Stash {
-            id: (*id).to_owned(),
-            subject: (*subject).to_owned(),
-            message,
-            branch,
-            date: (*date).to_owned(),
-            timestamp,
-            place: (*place).to_owned(),
-            base_commit,
-            file_count,
-        })
+        let (message, branch) = stash_message_and_branch(&text(raw));
+        let file_count = self.stash_file_count(&id);
+        Some(Stash { id, subject, message, branch, date, timestamp, place, base_commit, file_count })
     }
 
     /// Returns how many files the stash with the commit `id` changes, new files included (GITSTASH-002).
@@ -262,7 +258,7 @@ impl RepositoryRead {
     /// Reads the repository's remotes and their addresses, without secrets (GITREMOTE-060, GITBASE-036).
     fn read_remotes(&self) -> Result<Vec<Remote>, RepositoryReading> {
         let text = self.run_in_folder(&["remote", "-v"], read_text)?.into_output()?;
-        let mut remotes: Vec<Remote> = Vec::new();
+        let mut addresses: Vec<(String, Option<String>, Option<String>)> = Vec::new();
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
             let Some((name, rest)) = line.split_once('\t') else { continue };
             let (address, is_fetch) = match rest.strip_suffix(" (fetch)") {
@@ -272,31 +268,26 @@ impl RepositoryRead {
                     None => continue,
                 },
             };
-            match remotes.iter_mut().find(|remote| remote.name == name) {
-                Some(remote) if is_fetch && remote.fetch_address.is_empty() => remote.fetch_address = redact_address(address),
-                Some(remote) if !is_fetch && remote.push_address.is_empty() => remote.push_address = redact_address(address),
-                Some(_) => {}
-                None => {
-                    let redacted = redact_address(address);
-                    let remote = if is_fetch {
-                        Remote { name: name.to_owned(), fetch_address: redacted, push_address: String::new() }
-                    } else {
-                        Remote { name: name.to_owned(), fetch_address: String::new(), push_address: redacted }
-                    };
-                    remotes.push(remote);
-                }
+            if address.trim().is_empty() {
+                continue;
+            }
+            let index = if let Some(index) = addresses.iter().position(|(known, _, _)| known == name) {
+                index
+            } else {
+                addresses.push((name.to_owned(), None, None));
+                addresses.len().saturating_sub(1)
+            };
+            let Some(entry) = addresses.get_mut(index) else { continue };
+            let slot = if is_fetch { &mut entry.1 } else { &mut entry.2 };
+            if slot.is_none() {
+                *slot = Some(address.to_owned());
             }
         }
-        for remote in &mut remotes {
-            if remote.fetch_address.is_empty() {
-                remote.fetch_address.clone_from(&remote.push_address);
-            }
-            if remote.push_address.is_empty() {
-                remote.push_address.clone_from(&remote.fetch_address);
-            }
-        }
-        remotes.retain(|remote| !remote.fetch_address.is_empty());
-        Ok(remotes)
+        let remotes = addresses.into_iter().filter_map(|(name, fetch, push)| {
+            let fetch = fetch.or_else(|| push.clone())?;
+            Some(Remote::new(name, &fetch, push.as_deref()))
+        });
+        Ok(remotes.filter(|remote| !remote.fetch_address.is_empty()).collect())
     }
 
     /// Reads the remote that the user's configuration sets for pushing the branch `branch`, if it names one (GITREMOTE-041).
@@ -323,21 +314,20 @@ impl RepositoryRead {
             if status.commit.as_deref() == Some(*tip) {
                 continue;
             }
-            let mut arguments = vec!["log", "-z", "--format=%h%x1f%s%x1f%an%x1f%ae", tip];
+            let mut arguments = vec!["log", "-z", "--format=%h%x00%ae%x00%an%x00%s", tip];
             if status.commit.is_some() {
                 arguments.extend(["--not", "HEAD"]);
             }
             let log = self.run_in_folder(&arguments, read_text)?.into_output()?;
-            let commits: Vec<ServerCommit> = log
-                .split('\0')
-                .filter(|record| !record.is_empty())
-                .filter_map(|record| {
-                    let mut fields = record.split('\x1f');
-                    let short_id = fields.next()?.to_owned();
-                    let summary = fields.next()?.to_owned();
-                    let name = fields.next()?;
-                    let email = fields.next()?;
-                    Some(ServerCommit { short_id, summary, author: format!("{name} <{email}>") })
+            let fields: Vec<&str> = log.split('\0').collect();
+            let commits: Vec<ServerCommit> = fields
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|[short_id, email, name, summary]| ServerCommit {
+                    short_id: (*short_id).to_owned(),
+                    summary: (*summary).to_owned(),
+                    author: format!("{name} <{email}>"),
                 })
                 .collect();
             if !commits.is_empty() {
