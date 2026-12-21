@@ -24,6 +24,7 @@ use rustide_editor_view::{LanguageSupport, register_language, register_text_edit
 use rustide_git::{
     ChangeKind, ChangeSection, ChangedFile, CommitFile, GitMessage, GitProgram, GitService, GitServiceOptions, RepositoryPath, RepositoryReader,
     RepositoryReading, RepositorySnapshot, RunningBranchRead, RunningRead, fixtures::FakeRepositoryReader, measure_state_takeover, register_git_changes_window,
+    register_git_repository_window,
 };
 use rustide_language::{LanguageService, fixtures::FakeLanguageService};
 use rustide_platform::{FolderChangeReporter, FolderWatch, resident_memory_bytes};
@@ -310,6 +311,7 @@ impl GitShell {
             register_shell_states(app, &solution).map_err(|error| anyhow!("registering shell states: {error}"))?;
             let git = GitService::create(git_options, &solution, &documents, app).map_err(|error| anyhow!("creating the Git service: {error}"))?;
             register_git_changes_window(app, &git, &docking).map_err(|error| anyhow!("registering the Git Changes window: {error}"))?;
+            register_git_repository_window(app, &git).map_err(|error| anyhow!("registering the Git Repository window: {error}"))?;
             install_key_bindings(app);
             Ok((solution, docking, documents, git))
         })?;

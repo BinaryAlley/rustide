@@ -154,7 +154,7 @@ impl DocumentWell {
             }
         });
         let subscription = entry.observe(context, redraw);
-        let color = self.coloring.color_of(&path, context);
+        let color = entry.is_file_document().then(|| self.coloring.color_of(&path, context)).flatten();
         self.documents.push(OpenDocument { entry, is_pinned: false, color, _subscription: subscription });
         self.make_active(path, focus, context);
     }
@@ -341,6 +341,7 @@ impl DocumentWell {
         json!({
             "documents": self.documents.iter().map(|document| json!({
                 "path": document.entry.path().to_string_lossy(),
+                "isFile": document.entry.is_file_document(),
                 "title": document.entry.title(app).as_ref(),
                 "isDirty": document.entry.is_dirty(app),
                 "diskState": document.entry.disk_state().name(),
@@ -423,7 +424,7 @@ impl DocumentWell {
 
     /// Finds the color of every tab again, because what decides it changed.
     pub(crate) fn color_again(&mut self, context: &mut Context<'_, Self>) {
-        let paths = self.documents.iter().map(|document| document.entry.path().to_path_buf()).collect();
+        let paths = self.documents.iter().filter(|document| document.entry.is_file_document()).map(|document| document.entry.path().to_path_buf()).collect();
         if let Some(colors) = self.coloring.find_colors(paths, context) {
             self.set_tab_colors(&colors, context);
         }
@@ -432,7 +433,9 @@ impl DocumentWell {
     /// Gives the tabs of the documents in `colors` the colors there; the others keep theirs.
     pub(crate) fn set_tab_colors(&mut self, colors: &ColorsByPath, context: &mut Context<'_, Self>) {
         for document in &mut self.documents {
-            if let Some(color) = colors.get(document.entry.path()) {
+            if !document.entry.is_file_document() {
+                document.color = None;
+            } else if let Some(color) = colors.get(document.entry.path()) {
                 document.color = *color;
             }
         }

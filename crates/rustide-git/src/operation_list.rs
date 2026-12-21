@@ -67,6 +67,8 @@ pub(crate) struct RequestedOperation {
     pub(crate) is_from_dialog: bool,
     /// The branch that it deletes or restores, for the message bar and Undo (GITBRANCH-052, GITBRANCH-054).
     pub(crate) branch_outcome: Option<BranchOutcome>,
+    /// The commit the branch was at before a reset, a squash or an amend, which Undo moves it back to (GITHISTORY-063).
+    pub(crate) undo_commit: Option<String>,
 }
 
 impl RequestedOperation {
@@ -122,6 +124,8 @@ pub(crate) struct StartedOperation {
     pub(crate) branch_outcome: Option<BranchOutcome>,
     /// Whether it can replace files of the working folder, so that open documents follow them (GITBRANCH-024).
     pub(crate) changes_worktree: bool,
+    /// The commit the branch was at before a reset, a squash or an amend, which Undo moves it back to (GITHISTORY-063).
+    pub(crate) undo_commit: Option<String>,
 }
 
 /// The operation that runs.
@@ -233,6 +237,7 @@ impl OperationList {
             is_from_dialog: requested.is_from_dialog,
             branch_outcome,
             changes_worktree: requested.operation.changes_worktree(),
+            undo_commit: requested.undo_commit.take(),
         };
         self.running = Some(RunningEntry { started, canceller: None, progress: None, is_cancellable: None });
         Some((number, requested))

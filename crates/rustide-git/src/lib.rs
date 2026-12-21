@@ -29,6 +29,7 @@ mod changes_view;
 mod changes_window;
 mod commit_cancellation;
 mod commit_file;
+mod commit_file_tree;
 mod commit_files;
 mod commit_files_state;
 mod commit_message_files;
@@ -44,6 +45,17 @@ mod git_service_options;
 mod git_settings;
 mod git_status_bar;
 mod git_version;
+mod history_author;
+mod history_commands;
+mod history_details_tab;
+mod history_dialogs;
+mod history_filter;
+mod history_graph;
+mod history_questions;
+mod history_read;
+mod history_tree;
+mod history_types;
+mod history_window;
 mod identity;
 mod identity_dialog;
 mod identity_form;
@@ -94,17 +106,22 @@ pub use commit_file::CommitFile;
 pub use git_commands::COMMIT;
 pub use git_message::GitMessage;
 pub use git_operation::{
-    BranchReference, CommitScope, ConflictSide, FailureReason, GitOperation, IdentityScope, OperationOutcome, OperationReport, StashApplyMode, StashKind,
-    StashReapply, SwitchKind,
+    BranchReference, CommitScope, ConflictSide, FailureReason, GitOperation, IdentityScope, OperationOutcome, OperationReport, ResetMode, StashApplyMode,
+    StashKind, StashReapply, SwitchKind,
 };
 pub use git_program::GitProgram;
 pub use git_service::GitService;
 pub use git_service_options::GitServiceOptions;
 pub use git_settings::{
-    ALLOW_FORCE_PUSH, ASK_BEFORE_USING_UNSAVED_FILES, CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW, COMMIT_ALL_INCLUDES_NEW_FILES, COMMIT_CHANGES_AFTER_MERGE,
-    SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL, SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC,
+    ALLOW_FORCE_PUSH, ASK_BEFORE_USING_UNSAVED_FILES, CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW, CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER,
+    COMMIT_ALL_INCLUDES_NEW_FILES, COMMIT_CHANGES_AFTER_MERGE, RESTORE_GIT_REPOSITORY_WINDOW, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL, SHOW_TOOLBAR_PUSH,
+    SHOW_TOOLBAR_SYNC,
 };
 pub use git_version::GitVersion;
+pub use history_types::{
+    BranchInfo, CommitLabel, CommitLabelKind, CommitPerson, CommitSets, HistoryCommit, HistoryReading, HistoryRequest, RefsReading, TagInfo,
+};
+pub use history_window::{GitRepositoryWindow, register_git_repository_window};
 pub use ongoing_operation::{OngoingOperation, OngoingOperationKind, OperationStep};
 pub use operation_progress::OperationProgress;
 pub use operation_runner::{OperationRunner, RunningOperation};

@@ -342,6 +342,11 @@ impl TreeView {
         }
     }
 
+    /// Returns the index of the row that is selected, if one is.
+    pub const fn selected_index(&self) -> Option<usize> {
+        self.selected
+    }
+
     /// Draws the row under the pointer with the highlight fill across the tree, as the trees of the Git Changes window do (GITCHANGES-052, THEMEDARK-167).
     /// Trees that do not ask for it keep their rows as they are.
     pub fn mark_row_under_pointer(&mut self, context: &mut Context<'_, Self>) {
@@ -739,7 +744,7 @@ impl RowRenderer<'_> {
         let (row_height, indent) = (geometry.row_height, geometry.indent);
         let is_implemented = !self.marks.not_implemented.contains(&index);
         let is_hovered = self.marks.hovered_row == Some(index);
-        let shows_buttons = is_hovered || (self.marks.is_focused && self.marks.selected == Some(index));
+        let shows_buttons = is_hovered || (self.marks.is_focused && self.marks.selected == Some(index)) || row.button_reveal == crate::RowButtonReveal::Always;
         let selector_name = self.name.clone();
         let element = div()
             .id(ElementId::Integer(u64::try_from(index).unwrap_or(u64::MAX)))
@@ -761,6 +766,15 @@ impl RowRenderer<'_> {
                 with_status.child(icon(row.icon, self.window)).child(div().w(px(ICON_TEXT_GAP)).flex_none())
             })
             .child(self.text_area(index, row, is_implemented))
+            .children(row.trailing_icon.map(|icon_name| {
+                let trailing_selector = self.name.clone();
+                div()
+                    .debug_selector(move || format!("{trailing_selector}-row-{index}-trailing"))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(icon(icon_name, self.window))
+            }))
             .when(!row.buttons.is_empty(), |with_buttons| with_buttons.child(self.buttons_slot(index, row, shows_buttons)))
             .when(!row.buttons.is_empty() || row.letter.is_some(), |with_right| with_right.child(self.letter_slot(index, row)));
         let element = self.with_clicks(element, index);

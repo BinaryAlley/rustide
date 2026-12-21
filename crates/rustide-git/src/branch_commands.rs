@@ -414,14 +414,25 @@ impl GitService {
 
     /// Puts `text` in the filter box of the branch picker (GITBRANCH-008).
     fn set_branch_filter_command(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
-        if !self.picker.is_open {
-            return Err("The branch picker is not open.".to_owned());
-        }
         let text = arguments.get("text").ok_or_else(|| "The text of the filter is missing.".to_owned())?;
-        if self.picker.filter != text {
-            text.clone_into(&mut self.picker.filter);
-            context.notify();
-            refresh_main_window_overlays(context);
+        let mut handled = false;
+        if self.picker.is_open {
+            handled = true;
+            if self.picker.filter != text {
+                text.clone_into(&mut self.picker.filter);
+                context.notify();
+                refresh_main_window_overlays(context);
+            }
+        }
+        if let Some(window) = self.git_repository_window.as_ref().and_then(WeakEntity::upgrade) {
+            handled = true;
+            let text = text.to_owned();
+            context.defer(move |app| {
+                window.update(app, |window, window_context| window.apply_branch_filter(&text, window_context));
+            });
+        }
+        if !handled {
+            return Err("The branch picker is not open.".to_owned());
         }
         Ok(())
     }

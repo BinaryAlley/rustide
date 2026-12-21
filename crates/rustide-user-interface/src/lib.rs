@@ -446,7 +446,7 @@ pub use toolbar_group::{ToolbarGroup, ToolbarItemsReader, register_toolbar_group
 pub use toolbar_search_box::ToolbarSearchBox;
 pub use tooltip_memory::TooltipMemory;
 pub use tooltip_view::{TooltipShape, TooltipView};
-pub use tree_row::{RowExpansion, TreeRow};
+pub use tree_row::{RowButtonReveal, RowExpansion, TreeRow};
 pub use tree_row_button::TreeRowButton;
 pub use tree_status::TreeStatus;
 pub use tree_view::{TreeColumn, TreeColumns, TreeView, TreeViewEvent};

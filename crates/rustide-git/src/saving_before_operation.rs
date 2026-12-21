@@ -128,6 +128,15 @@ const SAVE_BEFORE_TAKE_SIDE: QuestionKind = QuestionKind {
     user_only: None,
 };
 
+/// Whether documents are saved before an operation that can replace files, other than undoing changes (GITBASE-051). Going on without saving loses
+/// nothing, because the documents keep their edits; the question that asks before the operation needs the permission for an agent (GITBASE-084).
+const SAVE_BEFORE_REPLACE: QuestionKind = QuestionKind {
+    id: "git.save-before-replace",
+    description: "Whether documents with unsaved changes are saved before an operation that can replace their files.",
+    answers: &[SAVE, DO_NOT_SAVE, CANCEL],
+    user_only: None,
+};
+
 /// From how many documents on the question says their number (QUESTION-013).
 const COUNTED_DOCUMENTS: usize = 10;
 
@@ -207,6 +216,7 @@ struct QuestionWords {
 }
 
 /// Returns the kind and words of the question before `command` runs.
+#[expect(clippy::too_many_lines, reason = "the question of every operation and its words are chosen in one match so that none is missed")]
 fn question_words(command: OperationCommand) -> QuestionWords {
     match command {
         OperationCommand::CommitAll | OperationCommand::CommitStaged => words(SAVE_BEFORE_COMMIT, "Commit All", COMMIT_REST, "Commit"),
@@ -234,6 +244,11 @@ fn question_words(command: OperationCommand) -> QuestionWords {
             "Replace",
         ),
         OperationCommand::UndoChanges => words(SAVE_BEFORE_UNDO, "Undo Changes", EDITS_REST, "Undo"),
+        OperationCommand::CheckoutCommit => words(SAVE_BEFORE_REPLACE, "Checkout Commit", EDITS_REST, "Checkout"),
+        OperationCommand::ResetBranch => words(SAVE_BEFORE_REPLACE, "Reset Branch", EDITS_REST, "Reset"),
+        OperationCommand::RevertCommit => words(SAVE_BEFORE_REPLACE, "Revert Commit", EDITS_REST, "Revert"),
+        OperationCommand::CherryPickCommit => words(SAVE_BEFORE_REPLACE, "Cherry-Pick Commit", EDITS_REST, "Cherry-Pick"),
+        OperationCommand::UndoBranchChange => words(SAVE_BEFORE_REPLACE, "Undo", EDITS_REST, "Undo"),
         OperationCommand::IgnoreAndUntrack | OperationCommand::IgnoreFile | OperationCommand::IgnoreExtension => {
             words(SAVE_BEFORE_IGNORE, "Ignore", IGNORE_REST, "Ignore")
         }
@@ -266,7 +281,13 @@ fn question_words(command: OperationCommand) -> QuestionWords {
         | OperationCommand::AddRemote
         | OperationCommand::EditRemote
         | OperationCommand::RemoveRemote
-        | OperationCommand::DeleteRemoteBranch => words(SAVE_BEFORE_STAGING, "Stage", STAGE_REST, "Stage"),
+        | OperationCommand::DeleteRemoteBranch
+        | OperationCommand::SquashCommits
+        | OperationCommand::NewTag
+        | OperationCommand::DeleteTag
+        | OperationCommand::PushTag
+        | OperationCommand::UnsetUpstream
+        | OperationCommand::AmendMessage => words(SAVE_BEFORE_STAGING, "Stage", STAGE_REST, "Stage"),
     }
 }
 
@@ -294,6 +315,7 @@ pub(crate) fn register_saving_questions(app: &mut App) -> Result<(), CommandErro
         SAVE_BEFORE_CHECKOUT,
         SAVE_BEFORE_OPERATION,
         SAVE_BEFORE_COMMIT_AND_PUSH,
+        SAVE_BEFORE_REPLACE,
         SAVE_BEFORE_TAKE_SIDE,
     ]
     .into_iter()

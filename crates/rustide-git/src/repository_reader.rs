@@ -4,7 +4,7 @@ use std::{fmt, path::Path};
 
 use async_channel::Receiver;
 
-use crate::{BranchListing, CommitFile, GitMessage, RepositoryPath, RepositoryReading};
+use crate::{BranchListing, CommitFile, CommitSets, GitMessage, HistoryReading, HistoryRequest, RefsReading, RepositoryPath, RepositoryReading};
 
 /// Reads the state of repositories. [`crate::GitProgram`] does it with the installed Git.
 pub trait RepositoryReader: fmt::Debug + Send + Sync {
@@ -28,6 +28,51 @@ pub trait RepositoryReader: fmt::Debug + Send + Sync {
     ///
     /// Returns what Git wrote when it could not list the files.
     fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage>;
+    /// Reads the branches and tags of the repository at `top_folder`, blocking, so it is called on a background thread (GITHISTORY-011, GITBRANCH-071).
+    ///
+    /// # Errors
+    ///
+    /// Returns what Git said when it could not read them, in a sentence.
+    fn read_refs(&self, _top_folder: &Path) -> Result<RefsReading, String> {
+        Err("This reader cannot read the branches and tags of a repository.".to_owned())
+    }
+
+    /// Reads one page of the history that `request` describes, blocking, so it is called on a background thread (GITHISTORY-037).
+    ///
+    /// # Errors
+    ///
+    /// Returns what Git said when it could not read the history, in a sentence.
+    fn read_history(&self, _top_folder: &Path, _request: &HistoryRequest) -> Result<HistoryReading, String> {
+        Err("This reader cannot read the history of a repository.".to_owned())
+    }
+
+    /// Reads which commits the references `refs` have that no branch of the server has, and which commits the server has that they do not,
+    /// blocking (GITHISTORY-032).
+    ///
+    /// # Errors
+    ///
+    /// Returns what Git said when it could not read them, in a sentence.
+    fn read_commit_sets(&self, _top_folder: &Path, _refs: &[String]) -> Result<CommitSets, String> {
+        Err("This reader cannot read which commits the server has.".to_owned())
+    }
+
+    /// Counts the commits that `descendant` has and `ancestor` does not, blocking (GITHISTORY-061).
+    ///
+    /// # Errors
+    ///
+    /// Returns what Git said when it could not count them, in a sentence.
+    fn count_commits_between(&self, _top_folder: &Path, _ancestor: &str, _descendant: &str) -> Result<u64, String> {
+        Ok(0)
+    }
+
+    /// Counts the commits of the commit that is checked out that are on no branch and no branch of the server, blocking (GITBRANCH-033).
+    ///
+    /// # Errors
+    ///
+    /// Returns what Git said when it could not count them, in a sentence.
+    fn count_commits_on_no_branch(&self, _top_folder: &Path) -> Result<u64, String> {
+        Ok(0)
+    }
 }
 
 /// A read that was started. Dropping it ends the read, because nobody wants its result any more.

@@ -64,8 +64,10 @@ impl Global for DocumentSaves {}
 /// An open document as the document well holds it: its view, whatever kind of editor shows it.
 #[derive(Clone)]
 pub struct DocumentEntry {
-    /// The document's file, which identifies it in the well.
+    /// The document's file, which identifies it in the well, or the identifier of a document that is not a file.
     path: PathBuf,
+    /// Whether the document shows a file (DOCWELL-040).
+    is_file: bool,
     /// The view.
     view: AnyView,
     /// The view's focus handle.
@@ -152,6 +154,7 @@ impl DocumentEntry {
         let observed_view = view.clone();
         Self {
             path: view.read(app).path().to_path_buf(),
+            is_file: view.read(app).is_file_document(),
             view: view.clone().into(),
             focus_handle: view.read(app).focus_handle(app),
             title: Rc::new(move |reader_app| title_view.read(reader_app).title()),
@@ -189,9 +192,14 @@ impl DocumentEntry {
         }
     }
 
-    /// Returns the path of the document's file.
+    /// Returns the path of the document's file, or the identifier of a document that is not a file.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Returns whether the document shows a file. A document without a file, such as the Git Repository window, has no tab color (DOCWELL-040).
+    pub const fn is_file_document(&self) -> bool {
+        self.is_file
     }
 
     /// Returns the view.

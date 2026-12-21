@@ -21,7 +21,7 @@ use rustide_platform::{RecycleBin, RecycleBinError, path_from_bytes, write_whole
 
 use crate::{
     BranchReference, CommitScope, ConflictSide, FailureReason, GitMessage, GitOperation, GitProgram, IdentityScope, OngoingOperationKind, OperationOutcome,
-    OperationProgress, OperationReport, RepositoryPath, RepositoryReading, StashApplyMode, StashKind, StashReapply, SwitchKind,
+    OperationProgress, OperationReport, RepositoryPath, RepositoryReading, ResetMode, StashApplyMode, StashKind, StashReapply, SwitchKind,
     commit_cancellation::CommitCancellation,
     ignore_rules::with_entries,
     operation_files::OperationFiles,
@@ -132,6 +132,7 @@ impl OperationRun {
     }
 
     /// Does `operation` and returns how it ended.
+    #[expect(clippy::too_many_lines, reason = "the Git call of every operation is made in one place, which reads best in order")]
     pub(crate) fn finish(&self, operation: &GitOperation) -> OperationOutcome {
         let outcome = match operation {
             GitOperation::Stage { paths } => self.stage(paths).map(|()| None),
@@ -190,6 +191,17 @@ impl OperationRun {
             }
             GitOperation::RemoveRemote { name } => self.remove_remote(name).map(|()| None),
             GitOperation::DeleteRemoteBranch { remote, branch } => return self.delete_remote_branch(remote, branch),
+            GitOperation::CheckoutCommit { commit } => self.checkout_commit(commit).map(|()| None),
+            GitOperation::RevertCommit { commit } => self.revert(commit),
+            GitOperation::ResetBranch { commit, mode } => self.reset_branch(commit, *mode),
+            GitOperation::CherryPickCommit { commit } => self.cherry_pick(commit),
+            GitOperation::SquashCommits { commits, message } => self.squash(commits, message),
+            GitOperation::NewTag { tag, commit, message } => self.new_tag(tag, commit, message.as_deref()).map(|()| None),
+            GitOperation::DeleteTag { tag } => self.delete_tag(tag).map(|()| None),
+            GitOperation::PushTag { tag } => self.push_tag(tag).map(|()| None),
+            GitOperation::UnsetUpstream { branch } => self.unset_upstream(branch).map(|()| None),
+            GitOperation::AmendMessage { commit, message } => self.amend_message(commit, message),
+            GitOperation::UndoBranchChange { commit } => self.undo_branch_change(commit),
         };
         outcome.map_or_else(|outcome| outcome, |commit| OperationOutcome::Succeeded { commit })
     }
@@ -414,6 +426,147 @@ impl OperationRun {
     /// Makes the local branch `branch` again at `commit` (GITBRANCH-054).
     fn restore_branch(&self, branch: &str, commit: &str) -> Result<(), OperationOutcome> {
         self.change(&["branch", branch, commit], b"")
+    }
+
+    /// Checks the commit or tag `commit` out without a branch (GITBRANCH-033).
+    fn checkout_commit(&self, commit: &str) -> Result<(), OperationOutcome> {
+        let commit = checked_argument(commit, "The commit")?;
+        self.change(&["checkout", "--quiet", "--detach", commit], b"")
+    }
+
+    /// Makes a new commit that undoes `commit`, which cannot be a merge (GITHISTORY-060).
+    fn revert(&self, commit: &str) -> Result<Option<String>, OperationOutcome> {
+        let commit = checked_argument(commit, "The commit")?;
+        let parents = self.ask(&["rev-list", "--parents", "-n", "1", commit], read_text)?;
+        if parents.split_whitespace().count() > 2 {
+            return Err(failed("A merge commit cannot be reverted."));
+        }
+        self.change(&["revert", "--no-edit", commit], b"")?;
+        Ok(self.short_id())
+    }
+
+    /// Moves the current branch to `commit`, keeping or deleting the changes of files (GITHISTORY-061).
+    fn reset_branch(&self, commit: &str, mode: ResetMode) -> Result<Option<String>, OperationOutcome> {
+        let commit = checked_argument(commit, "The commit")?;
+        self.change(&["reset", "--quiet", mode.git_flag(), commit], b"")?;
+        Ok(self.short_id())
+    }
+
+    /// Copies `commit` onto the current branch (GITHISTORY-060).
+    fn cherry_pick(&self, commit: &str) -> Result<Option<String>, OperationOutcome> {
+        let commit = checked_argument(commit, "The commit")?;
+        self.change(&["cherry-pick", commit], b"")?;
+        Ok(self.short_id())
+    }
+
+    /// Joins the commits `commits`, oldest first, which follow each other and end at the newest commit of the branch, into one commit with `message`
+    /// (GITHISTORY-062).
+    fn squash(&self, commits: &[String], message: &str) -> Result<Option<String>, OperationOutcome> {
+        if commits.len() < 2 {
+            return Err(failed("At least two commits are needed to squash them."));
+        }
+        if message.trim().is_empty() {
+            return Err(failed("Type a message for the squashed commit first."));
+        }
+        let mut resolved = Vec::with_capacity(commits.len());
+        for commit in commits {
+            let commit = checked_argument(commit, "The commit")?;
+            let full = self.ask(&["rev-parse", "--verify", &format!("{commit}^{{commit}}")], read_text)?;
+            resolved.push(full);
+        }
+        let head = self.head()?.ok_or_else(|| failed("This repository has no commits yet."))?;
+        let Some(newest) = resolved.last() else { return Err(failed("At least two commits are needed to squash them.")) };
+        if *newest != head {
+            return Err(failed("The commits to squash have to end at the newest commit of the branch."));
+        }
+        for pair in resolved.windows(2) {
+            let [older, newer] = pair else { continue };
+            let parents = self.ask(&["rev-list", "--parents", "-n", "1", newer], read_text)?;
+            if parents.split_whitespace().nth(1) != Some(older.as_str()) {
+                return Err(failed("The commits to squash have to follow each other, from the oldest to the newest."));
+            }
+        }
+        let Some(oldest) = resolved.first() else { return Err(failed("At least two commits are needed to squash them.")) };
+        let parents = self.ask(&["rev-list", "--parents", "-n", "1", oldest], read_text)?;
+        let Some(base) = parents.split_whitespace().nth(1) else {
+            return Err(failed("The oldest commit to squash has no parent, so the commits cannot be squashed into one."));
+        };
+        let old_head = head;
+        self.change(&["reset", "--quiet", "--soft", base], b"")?;
+        match self.commit_staged(message, Some(&old_head), false, false) {
+            Ok(commit) => Ok(commit),
+            Err(outcome) => {
+                if let Err(problem) = self.change(&["reset", "--quiet", "--soft", &old_head], b"") {
+                    return Err(with_undo_problem(outcome, &problem));
+                }
+                Err(outcome)
+            }
+        }
+    }
+
+    /// Creates the tag `tag` at `commit`, annotated with `message` when it has one (GITHISTORY-060).
+    fn new_tag(&self, tag: &str, commit: &str, message: Option<&str>) -> Result<(), OperationOutcome> {
+        checked_argument(tag, "The tag")?;
+        let commit = checked_argument(commit, "The commit")?;
+        let reference = format!("refs/tags/{tag}");
+        if !self.run_question(&["check-ref-format", &reference])? {
+            return Err(failed(&format!("{tag} is not a valid tag name.")));
+        }
+        let _resolved = self.ask(&["rev-parse", "--verify", &format!("{commit}^{{commit}}")], read_text)?;
+        match message.filter(|message| !message.is_empty()) {
+            Some(message) => {
+                self.change(&["-c", "i18n.commitEncoding=UTF-8", "tag", "--annotate", "--cleanup=verbatim", "--message", message, tag, commit], b"")
+            }
+            None => self.change(&["tag", tag, commit], b""),
+        }
+    }
+
+    /// Deletes the tag `tag` from this repository (GITHISTORY-064).
+    fn delete_tag(&self, tag: &str) -> Result<(), OperationOutcome> {
+        checked_argument(tag, "The tag")?;
+        self.change(&["tag", "--delete", tag], b"")
+    }
+
+    /// Pushes the tag `tag` to the server, which is `origin` when there is one and otherwise the first remote (GITHISTORY-014).
+    fn push_tag(&self, tag: &str) -> Result<(), OperationOutcome> {
+        checked_argument(tag, "The tag")?;
+        let remotes = self.ask(&["remote"], read_text)?;
+        let names: Vec<&str> = remotes.lines().map(str::trim).filter(|name| !name.is_empty()).collect();
+        let Some(remote) = names.iter().find(|name| **name == "origin").or_else(|| names.first()).copied() else {
+            return Err(failed("This repository has no server to push the tag to."));
+        };
+        let reference = format!("refs/tags/{tag}");
+        self.change(&["push", "--quiet", remote, &reference], b"")
+    }
+
+    /// Stops the local branch `branch` from following a branch on the server (GITBRANCH-011).
+    fn unset_upstream(&self, branch: &str) -> Result<(), OperationOutcome> {
+        checked_argument(branch, "The branch")?;
+        self.change(&["branch", "--unset-upstream", branch], b"")
+    }
+
+    /// Replaces the message of the newest commit, which must be `commit` (GITHISTORY-051).
+    fn amend_message(&self, commit: &str, message: &str) -> Result<Option<String>, OperationOutcome> {
+        let commit = checked_argument(commit, "The commit")?;
+        if message.trim().is_empty() {
+            return Err(failed("Type a message for the commit first."));
+        }
+        let resolved = self.ask(&["rev-parse", "--verify", &format!("{commit}^{{commit}}")], read_text)?;
+        let head = self.head()?.ok_or_else(|| failed("This repository has no commits yet."))?;
+        if resolved != head {
+            return Err(failed("Only the newest commit of the branch can be amended here."));
+        }
+        let input = format!("{message}\n");
+        let arguments = ["-c", "i18n.commitEncoding=UTF-8", "commit", "--amend", "--only", "--file=-", "--cleanup=verbatim"];
+        self.change(&arguments, input.as_bytes())?;
+        Ok(self.short_id())
+    }
+
+    /// Moves the branch back to `commit` with `git reset --mixed`, so that files stay as they are (GITHISTORY-063).
+    fn undo_branch_change(&self, commit: &str) -> Result<Option<String>, OperationOutcome> {
+        let commit = checked_argument(commit, "The commit")?;
+        self.change(&["reset", "--quiet", "--mixed", commit], b"")?;
+        Ok(self.short_id())
     }
 
     /// Puts the files of `restore` back to their staged or last committed content and deletes the new files of `delete`, into the recycle bin where there is
@@ -1245,6 +1398,18 @@ impl OperationRun {
     }
 }
 
+/// Returns `argument`, which is called `what`, or fails when it is empty or would be taken for an option.
+fn checked_argument<'argument>(argument: &'argument str, what: &str) -> Result<&'argument str, OperationOutcome> {
+    let trimmed = argument.trim();
+    if trimmed.is_empty() {
+        return Err(failed(&format!("{what} is missing.")));
+    }
+    if trimmed.starts_with('-') {
+        return Err(failed(&format!("{what} {argument} cannot be used.")));
+    }
+    Ok(trimmed)
+}
+
 /// Returns `paths` as Git reads them from its input: each followed by a zero byte, so that a name can hold anything.
 fn zero_separated(paths: &[RepositoryPath]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(paths.iter().map(|path| path.as_bytes().len().saturating_add(1)).sum());
@@ -1477,6 +1642,21 @@ fn to_failure(reading: RepositoryReading) -> OperationOutcome {
         RepositoryReading::Unreadable { message } => OperationOutcome::Failed { reason: FailureReason::Other, message },
         RepositoryReading::GitNotFound => failed("Git was not found on this computer."),
         RepositoryReading::Ready(_) | RepositoryReading::NoRepository | RepositoryReading::GitTooOld { .. } => failed("The repository cannot be used."),
+    }
+}
+
+/// Returns `outcome`, the failure of a squash whose soft reset could not be undone because of `problem`, with that said after its message.
+fn with_undo_problem(outcome: OperationOutcome, problem: &OperationOutcome) -> OperationOutcome {
+    let detail = match problem {
+        OperationOutcome::Failed { message, .. } => message.as_str(),
+        OperationOutcome::Cancelled | OperationOutcome::Succeeded { .. } | OperationOutcome::Reported { .. } | OperationOutcome::Stopped => "",
+    };
+    match outcome {
+        OperationOutcome::Failed { reason, message } => {
+            let text = format!("{}\nThe branch could not be put back as it was: {detail}", message.as_str());
+            OperationOutcome::Failed { reason, message: GitMessage::from_output(text.as_bytes()) }
+        }
+        OperationOutcome::Cancelled | OperationOutcome::Succeeded { .. } | OperationOutcome::Reported { .. } | OperationOutcome::Stopped => outcome,
     }
 }
 

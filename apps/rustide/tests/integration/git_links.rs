@@ -323,7 +323,7 @@ fn state_when_a_node_is_selected_should_show_the_git_submenu_of_its_context_menu
             "git.stage | Stage | true",
             "git.undo-changes | Undo Changes | true",
             "---",
-            "git.view-file-history | View History | false",
+            "git.view-file-history | View History | true",
             "git.compare-with-unmodified | Compare with Unmodified... | false",
             "git.toggle-annotate | Blame (Annotate) | false",
             "---",
@@ -339,7 +339,7 @@ fn state_when_a_node_is_selected_should_show_the_git_submenu_of_its_context_menu
             "git.stage | Stage | true",
             "git.undo-changes | Undo Changes | true",
             "---",
-            "git.view-file-history | View History | false",
+            "git.view-file-history | View History | true",
         ],
         "the solution's Git rows act on everything under it"
     );

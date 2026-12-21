@@ -46,7 +46,16 @@ pub trait DocumentView: Render + Focusable {
     fn title(&self) -> SharedString;
 
     /// Returns the path of the document's file.
+    ///
+    /// A document that is not a file, such as the Git Repository window, returns the identifier under which the document well keeps its tab and with which
+    /// the document commands name it; [`Self::is_file_document`] is then false.
     fn path(&self) -> &Path;
+
+    /// Returns whether this document shows a file. A document that shows something else, such as the Git Repository window, returns false: it has no tab
+    /// color, whatever the setting says, and is kept apart from files by its identifier (DOCWELL-040).
+    fn is_file_document(&self) -> bool {
+        true
+    }
 
     /// Returns whether the document has changes that are not saved; the tab then shows the modified marker, and
     /// closing the document or quitting asks first, with the save prompt, whether to save it (EDITOR-121).

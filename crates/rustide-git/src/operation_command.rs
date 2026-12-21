@@ -5,9 +5,10 @@ use rustide_user_interface::{DELETE_FILES, DISCARD_UNSAVED_WORK, PUSH as PUSH_PE
 
 use crate::{
     BranchReference, COMMIT, ChangeKind, ChangeSection, ChangedFile, CommitScope, ConflictSide, GitOperation, IdentityScope, OngoingOperationKind,
-    RepositoryPath, RepositorySnapshot, Stash, StashApplyMode, StashKind,
+    RepositoryPath, RepositorySnapshot, ResetMode, Stash, StashApplyMode, StashKind,
     changes_filter::ChangesFilter,
     changes_selection::{SelectedPath, SelectedRows},
+    commit_messages::committed_text,
     git_commands::NEEDS_COMMIT,
     identity_form::identity_text,
     ignore_rules::{extension_pattern, path_pattern},
@@ -183,6 +184,14 @@ pub(crate) const BRANCH: &[CommandParameter] = &[CommandParameter {
     is_required: true,
 }];
 
+/// The commit that a command of the Git Repository window acts on.
+const COMMIT_ARGUMENT: &[CommandParameter] = &[CommandParameter {
+    name: "commit",
+    description: "The whole or short id of the commit, or another name that Git resolves to a commit.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
 /// The arguments of `git.new-branch`, all optional: without `name` the dialog opens (GITBRANCH-070).
 pub(crate) const NEW_BRANCH: &[CommandParameter] = &[
     CommandParameter { name: "name", description: "The new branch's name; without it the dialog opens.", kind: ParameterKind::Text, is_required: false },
@@ -206,10 +215,63 @@ pub(crate) const NEW_BRANCH: &[CommandParameter] = &[
     },
 ];
 
+/// The commit that a branch is reset to and what happens to changes in files.
+const RESET_ARGUMENTS: &[CommandParameter] = &[
+    CommandParameter { name: "commit", description: "The commit the branch is moved to.", kind: ParameterKind::Text, is_required: true },
+    CommandParameter {
+        name: "mode",
+        description: "keep-changes leaves the files as they are; delete-changes puts them back to the commit.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+];
+
+/// The commits to squash, oldest first, and the message of the commit that replaces them.
+const SQUASH_ARGUMENTS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "commits",
+        description: "The ids of the commits to squash, oldest first, separated by spaces or commas. They have to follow each other and end at the newest commit of the branch.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+    CommandParameter { name: "message", description: "The message of the new commit.", kind: ParameterKind::Text, is_required: true },
+];
+
+/// The name, commit and optional message of a new tag.
+const NEW_TAG_ARGUMENTS: &[CommandParameter] = &[
+    CommandParameter { name: "tag", description: "The name of the tag.", kind: ParameterKind::Text, is_required: true },
+    CommandParameter { name: "commit", description: "The commit the tag points at.", kind: ParameterKind::Text, is_required: true },
+    CommandParameter {
+        name: "message",
+        description: "The tag's message; a tag without one is a lightweight tag.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
 /// The arguments of `git.rename-branch`: the branch, and its new name, without which the dialog opens (GITBRANCH-070).
 pub(crate) const RENAME_BRANCH: &[CommandParameter] = &[
     CommandParameter { name: "branch", description: "The local branch's name as the picker shows it.", kind: ParameterKind::Text, is_required: true },
     CommandParameter { name: "name", description: "The new name; without it the dialog opens.", kind: ParameterKind::Text, is_required: false },
+];
+
+/// The name of a tag.
+const TAG_ARGUMENT: &[CommandParameter] =
+    &[CommandParameter { name: "tag", description: "The name of the tag.", kind: ParameterKind::Text, is_required: true }];
+
+/// The name of a local branch.
+const BRANCH_ARGUMENT: &[CommandParameter] =
+    &[CommandParameter { name: "branch", description: "The name of the local branch.", kind: ParameterKind::Text, is_required: true }];
+
+/// The commit whose message is replaced and the new message.
+const AMEND_MESSAGE_ARGUMENTS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "commit",
+        description: "The newest commit of the branch, whose message is replaced.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+    CommandParameter { name: "message", description: "The new message of the commit.", kind: ParameterKind::Text, is_required: true },
 ];
 
 /// What agents need for a command that changes `.gitignore`, which is harmless while that file is open in the editor (ADR 0006).
@@ -351,11 +413,33 @@ pub(crate) enum OperationCommand {
     DeleteBranch,
     /// Makes a deleted local branch again (GITBRANCH-054).
     RestoreBranch,
+    /// Checks a commit out without a branch (GITBRANCH-033).
+    CheckoutCommit,
+    /// Makes a new commit that undoes one (GITHISTORY-060).
+    RevertCommit,
+    /// Moves the current branch to a commit (GITHISTORY-061).
+    ResetBranch,
+    /// Copies a commit onto the current branch (GITHISTORY-060).
+    CherryPickCommit,
+    /// Joins commits into one (GITHISTORY-062).
+    SquashCommits,
+    /// Creates a tag (GITHISTORY-060).
+    NewTag,
+    /// Deletes a tag (GITHISTORY-064).
+    DeleteTag,
+    /// Pushes a tag to the server (GITHISTORY-014).
+    PushTag,
+    /// Stops a branch following one on the server (GITBRANCH-011).
+    UnsetUpstream,
+    /// Replaces the message of the newest commit (GITHISTORY-051).
+    AmendMessage,
+    /// Moves the branch back after a reset, a squash or an amend (GITHISTORY-063).
+    UndoBranchChange,
 }
 
 impl OperationCommand {
     /// Every command.
-    pub(crate) const ALL: [Self; 38] = [
+    pub(crate) const ALL: [Self; 49] = [
         Self::Stage,
         Self::StageAll,
         Self::Unstage,
@@ -394,6 +478,17 @@ impl OperationCommand {
         Self::AddRemote,
         Self::EditRemote,
         Self::RemoveRemote,
+        Self::CheckoutCommit,
+        Self::RevertCommit,
+        Self::ResetBranch,
+        Self::CherryPickCommit,
+        Self::SquashCommits,
+        Self::NewTag,
+        Self::DeleteTag,
+        Self::PushTag,
+        Self::UnsetUpstream,
+        Self::AmendMessage,
+        Self::UndoBranchChange,
     ];
 
     /// Returns the command as it is registered.
@@ -403,15 +498,16 @@ impl OperationCommand {
         match self {
             Self::CommitAll | Self::CommitStaged => command.with_shortcut("Ctrl+Enter").with_icon("commit"),
             Self::CommitAndPush | Self::CommitAndSync => command.with_icon("commit"),
-            Self::UndoChanges => command.with_icon("undo"),
+            Self::UndoChanges | Self::UndoBranchChange => command.with_icon("undo"),
             Self::DeleteChangedFile | Self::DeleteBranch => command.with_icon("remove"),
             Self::StashAll | Self::StashAllKeepStaged => command.with_icon("stash"),
             Self::DropStash => command.with_icon("remove").with_shortcut("Delete").with_shortcut_context(STASHES_KEY_CONTEXT),
             Self::NewBranch => command.with_icon("new-branch"),
             Self::RenameBranch => command.with_icon("rename"),
+            Self::NewTag => command.with_icon("tag"),
             Self::Fetch => command.with_icon("fetch"),
             Self::Pull => command.with_icon("pull"),
-            Self::Push => command.with_icon("push"),
+            Self::Push | Self::PushTag => command.with_icon("push"),
             Self::Sync => command.with_icon("sync"),
             Self::Stage
             | Self::StageAll
@@ -441,11 +537,20 @@ impl OperationCommand {
             | Self::RebaseBranch
             | Self::CheckoutBranch
             | Self::CheckoutRemoteBranch
-            | Self::RestoreBranch => command,
+            | Self::RestoreBranch
+            | Self::CheckoutCommit
+            | Self::RevertCommit
+            | Self::ResetBranch
+            | Self::CherryPickCommit
+            | Self::SquashCommits
+            | Self::DeleteTag
+            | Self::UnsetUpstream
+            | Self::AmendMessage => command,
         }
     }
 
     /// Returns the id, label, parameters and agent access of the command as it is registered.
+    #[expect(clippy::too_many_lines, reason = "the table of every command's id, label, arguments and permissions is read in one place")]
     fn definition(self) -> (&'static str, &'static str, &'static [CommandParameter], AgentAccess) {
         match self {
             Self::Stage => ("git.stage", "Stage", PATH, AgentAccess::Harmless),
@@ -495,6 +600,21 @@ impl OperationCommand {
             Self::NewBranch => ("git.new-branch", "New Branch...", NEW_BRANCH, AgentAccess::Harmless),
             Self::RenameBranch => ("git.rename-branch", "Rename Branch", RENAME_BRANCH, AgentAccess::Harmless),
             Self::RestoreBranch => ("git.restore-deleted-branch", "Restore Deleted Branch", NOTHING, AgentAccess::Harmless),
+            Self::CheckoutCommit => {
+                ("git.checkout-commit", "Checkout (--detach)", COMMIT_ARGUMENT, AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DISCARD_UNSAVED_WORK)]))
+            }
+            Self::RevertCommit => ("git.revert-commit", "Revert", COMMIT_ARGUMENT, NEEDS_COMMIT),
+            Self::ResetBranch => ("git.reset-branch", "Reset Branch", RESET_ARGUMENTS, NEEDS_COMMIT),
+            Self::CherryPickCommit => ("git.cherry-pick-commit", "Cherry-Pick", COMMIT_ARGUMENT, NEEDS_COMMIT),
+            Self::SquashCommits => ("git.squash-commits", "Squash Commits...", SQUASH_ARGUMENTS, NEEDS_COMMIT),
+            Self::NewTag => ("git.new-tag", "New Tag...", NEW_TAG_ARGUMENTS, NEEDS_COMMIT),
+            Self::DeleteTag => ("git.delete-tag", "Delete Tag", TAG_ARGUMENT, NEEDS_COMMIT),
+            Self::PushTag => {
+                ("git.push-tag", "Push Tag", TAG_ARGUMENT, AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&rustide_user_interface::PUSH)]))
+            }
+            Self::UnsetUpstream => ("git.unset-upstream-branch", "Unset Upstream Branch", BRANCH_ARGUMENT, NEEDS_COMMIT),
+            Self::AmendMessage => ("git.amend-commit-message", "Amend", AMEND_MESSAGE_ARGUMENTS, NEEDS_COMMIT),
+            Self::UndoBranchChange => ("git.undo-branch-change", "Undo", COMMIT_ARGUMENT, NEEDS_COMMIT),
         }
     }
 
@@ -545,6 +665,17 @@ impl OperationCommand {
             Self::RenameBranch => OperationKind::RenameBranch,
             Self::DeleteBranch => OperationKind::DeleteBranch,
             Self::RestoreBranch => OperationKind::RestoreBranch,
+            Self::CheckoutCommit => OperationKind::CheckoutCommit,
+            Self::RevertCommit => OperationKind::RevertCommit,
+            Self::ResetBranch => OperationKind::ResetBranch,
+            Self::CherryPickCommit => OperationKind::CherryPick,
+            Self::SquashCommits => OperationKind::Squash,
+            Self::NewTag => OperationKind::NewTag,
+            Self::DeleteTag => OperationKind::DeleteTag,
+            Self::PushTag => OperationKind::PushTag,
+            Self::UnsetUpstream => OperationKind::UnsetUpstream,
+            Self::AmendMessage => OperationKind::AmendMessage,
+            Self::UndoBranchChange => OperationKind::UndoBranchChange,
         }
     }
 
@@ -630,7 +761,18 @@ impl OperationCommand {
             | Self::NewBranch
             | Self::RenameBranch
             | Self::DeleteBranch
-            | Self::RestoreBranch => None,
+            | Self::RestoreBranch
+            | Self::CheckoutCommit
+            | Self::RevertCommit
+            | Self::ResetBranch
+            | Self::CherryPickCommit
+            | Self::SquashCommits
+            | Self::NewTag
+            | Self::DeleteTag
+            | Self::PushTag
+            | Self::UnsetUpstream
+            | Self::AmendMessage
+            | Self::UndoBranchChange => None,
         }
     }
 
@@ -661,11 +803,30 @@ impl OperationCommand {
         if matches!(self, Self::CommitStaged) && counts.staged == 0 && !is_in_progress(snapshot, OngoingOperationKind::Merge) {
             return Some(OperationProblem::other("Nothing is staged."));
         }
+        let needs_no_ongoing = matches!(
+            self,
+            Self::CheckoutCommit
+                | Self::RevertCommit
+                | Self::ResetBranch
+                | Self::CherryPickCommit
+                | Self::SquashCommits
+                | Self::AmendMessage
+                | Self::UndoBranchChange
+        );
+        if needs_no_ongoing && snapshot.ongoing_operation.is_some() {
+            return Some(OperationProblem::other("A merge or the like is in progress. Finish it or abort it first."));
+        }
+        if matches!(self, Self::RevertCommit | Self::ResetBranch | Self::SquashCommits | Self::AmendMessage | Self::UndoBranchChange)
+            && snapshot.commit.is_none()
+        {
+            return Some(OperationProblem::other("This repository has no commits yet."));
+        }
         None
     }
 
     /// Returns why a command that exchanges commits with a server cannot run now, if it cannot (GITREMOTE-010, GITREMOTE-043, GITREMOTE-044,
     /// GITCONFLICT-004).
+    #[expect(clippy::too_many_lines, reason = "the checks of every command that talks to a server are read together")]
     fn remote_problem(self, snapshot: &RepositorySnapshot, counts: FileCounts, is_force_push_allowed: bool) -> Option<OperationProblem> {
         let has_remote = !snapshot.remotes.is_empty();
         let ongoing = snapshot.ongoing_operation.is_some();
@@ -722,7 +883,18 @@ impl OperationCommand {
             | Self::NewBranch
             | Self::RenameBranch
             | Self::DeleteBranch
-            | Self::RestoreBranch => None,
+            | Self::RestoreBranch
+            | Self::CheckoutCommit
+            | Self::RevertCommit
+            | Self::ResetBranch
+            | Self::CherryPickCommit
+            | Self::SquashCommits
+            | Self::NewTag
+            | Self::DeleteTag
+            | Self::PushTag
+            | Self::UnsetUpstream
+            | Self::AmendMessage
+            | Self::UndoBranchChange => None,
         }
     }
 
@@ -891,6 +1063,28 @@ impl OperationCommand {
             Self::RenameBranch => rename_branch_operation(arguments),
             Self::DeleteBranch => delete_branch_operation(arguments),
             Self::RestoreBranch => restore_branch_operation(arguments),
+            Self::CheckoutCommit => Ok(GitOperation::CheckoutCommit { commit: commit_argument(arguments)? }),
+            Self::RevertCommit => Ok(GitOperation::RevertCommit { commit: commit_argument(arguments)? }),
+            Self::ResetBranch => Ok(GitOperation::ResetBranch { commit: commit_argument(arguments)?, mode: reset_mode_argument(arguments)? }),
+            Self::CherryPickCommit => Ok(GitOperation::CherryPickCommit { commit: commit_argument(arguments)? }),
+            Self::SquashCommits => squash_operation(arguments),
+            Self::NewTag => Ok(GitOperation::NewTag {
+                tag: text_argument(arguments, "tag", "The tag")?,
+                commit: commit_argument(arguments)?,
+                message: arguments.get("message").filter(|given| !given.is_empty()).map(str::to_owned),
+            }),
+            Self::DeleteTag => Ok(GitOperation::DeleteTag { tag: text_argument(arguments, "tag", "The tag")? }),
+            Self::PushTag => Ok(GitOperation::PushTag { tag: text_argument(arguments, "tag", "The tag")? }),
+            Self::UnsetUpstream => Ok(GitOperation::UnsetUpstream { branch: text_argument(arguments, "branch", "The branch")? }),
+            Self::AmendMessage => {
+                let commit = commit_argument(arguments)?;
+                let new_message = committed_text(arguments.get("message").unwrap_or_default());
+                if new_message.is_empty() {
+                    return Err("Type a message for the commit first.".to_owned());
+                }
+                Ok(GitOperation::AmendMessage { commit, message: new_message })
+            }
+            Self::UndoBranchChange => Ok(GitOperation::UndoBranchChange { commit: commit_argument(arguments)? }),
         }
     }
 }
@@ -1345,6 +1539,43 @@ impl OperationProblem {
     pub(crate) fn only_new_files_sentence(self) -> Option<String> {
         self.is_only_new_files.then_some(self.sentence)
     }
+}
+
+/// Returns the text of the argument `name`, which is called `what`, without spaces around it, or why it is missing.
+fn text_argument(arguments: &CommandArguments, name: &str, what: &str) -> Result<String, String> {
+    let value = arguments.get(name).map_or_default(str::trim);
+    if value.is_empty() { Err(format!("{what} is missing.")) } else { Ok(value.to_owned()) }
+}
+
+/// Returns the commit argument of a command.
+fn commit_argument(arguments: &CommandArguments) -> Result<String, String> {
+    text_argument(arguments, "commit", "The commit")
+}
+
+/// Returns the mode argument of `git.reset-branch`.
+fn reset_mode_argument(arguments: &CommandArguments) -> Result<ResetMode, String> {
+    let value = arguments.get("mode").map_or_default(str::trim);
+    ResetMode::parse(value).ok_or_else(|| format!("{value} is not a reset mode. Use keep-changes or delete-changes."))
+}
+
+/// Returns the operation that squashes the commits that `arguments` names into one with its message.
+fn squash_operation(arguments: &CommandArguments) -> Result<GitOperation, String> {
+    let text = arguments.get("commits").unwrap_or_default();
+    let mut commits: Vec<String> = Vec::new();
+    for part in text.split([',', ' ', '\t', '\n', '\r']) {
+        let trimmed = part.trim();
+        if !trimmed.is_empty() && !commits.iter().any(|known| known == trimmed) {
+            commits.push(trimmed.to_owned());
+        }
+    }
+    if commits.len() < 2 {
+        return Err("At least two commits are needed to squash them.".to_owned());
+    }
+    let message = arguments.get("message").unwrap_or_default();
+    if message.trim().is_empty() {
+        return Err("Type a message for the squashed commit first.".to_owned());
+    }
+    Ok(GitOperation::SquashCommits { commits, message: committed_text(message) })
 }
 
 /// Returns the pattern of the ignored extension: the one in `arguments`, or made from the changed file that `path` or the selected row names

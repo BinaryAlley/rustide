@@ -10,8 +10,10 @@ use serde_json::{Value, json};
 
 /// A document view whose dirty flag, save outcome, caret and lines a test sets, and which counts its saves.
 pub(crate) struct FakeDocumentView {
-    /// The document's file.
+    /// The document's file, or the identifier of a document that is not a file.
     pub(crate) path: PathBuf,
+    /// Whether the document shows a file (DOCWELL-040).
+    pub(crate) is_file: bool,
     /// Whether it has unsaved changes.
     pub(crate) is_dirty: bool,
     /// What saving returns.
@@ -33,6 +35,7 @@ impl FakeDocumentView {
     pub(crate) fn new(path: &Path, context: &mut Context<'_, Self>) -> Self {
         Self {
             path: path.to_path_buf(),
+            is_file: true,
             is_dirty: false,
             save_outcome: Ok(()),
             saves: 0,
@@ -63,6 +66,10 @@ impl DocumentView for FakeDocumentView {
 
     fn path(&self) -> &Path {
         &self.path
+    }
+
+    fn is_file_document(&self) -> bool {
+        self.is_file
     }
 
     fn is_dirty(&self) -> bool {

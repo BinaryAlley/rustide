@@ -278,6 +278,35 @@ const fn dark_colors() -> ThemeColors {
         git_branch_badge_remote: ThemeColor::rgb(0x51, 0xB4, 0xFF),             // THEMEDARK-173
         git_branch_badge_remote_menu: ThemeColor::rgb(0x5D, 0xB9, 0xFF),        // THEMEDARK-173
         git_branch_badge_following: ThemeColor::rgb(0x7E, 0xE0, 0x7E),          // THEMEDARK-173
+        git_accent_on_menu: ThemeColor::rgb(0xEE, 0x38, 0x18),                  // THEMEDARK-175
+        git_accent_on_tool_window: ThemeColor::rgb(0xE3, 0x31, 0x11),           // THEMEDARK-175
+        git_history_divider: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                 // THEMEDARK-176
+        git_history_band: ThemeColor::rgb(0x38, 0x38, 0x38),                    // THEMEDARK-176
+        git_history_heading_line: ThemeColor::rgb(0x38, 0x38, 0x38),            // THEMEDARK-176
+        git_history_heading_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),            // THEMEDARK-176
+        git_history_band_name: ThemeColor::rgb(0xFA, 0xFA, 0xFA),               // THEMEDARK-176
+        git_history_tree_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),               // THEMEDARK-176
+        git_history_tree_dim_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),           // THEMEDARK-176
+        git_history_link_separator: ThemeColor::rgb(0xD6, 0xD6, 0xD6),          // THEMEDARK-177
+        git_graph_first_line: ThemeColor::rgb(0x5C, 0xAA, 0xE5),                // THEMEDARK-178
+        git_graph_selected: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                  // THEMEDARK-178
+        git_graph_violet_line: ThemeColor::rgb(0xB1, 0x80, 0xD7),               // THEMEDARK-178, not captured
+        git_graph_green_line: ThemeColor::rgb(0x6A, 0xAB, 0x73),                // THEMEDARK-178, not captured
+        git_graph_orange_line: ThemeColor::rgb(0xD1, 0x86, 0x16),               // THEMEDARK-178, not captured
+        git_label_text: ThemeColor::rgb(0x1F, 0x1F, 0x1F),                      // THEMEDARK-179
+        git_label_muted_fill: ThemeColor::rgb(0x9A, 0x9A, 0x9A),                // GITHISTORY-033
+        git_label_remote_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),               // GITHISTORY-033
+        git_history_message_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),            // THEMEDARK-180
+        git_history_meta_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),               // THEMEDARK-180
+        git_history_outgoing_arrow: ThemeColor::rgb(0xE2, 0xE2, 0xE2),          // THEMEDARK-180
+        git_history_selected_fill: ThemeColor::rgb(0x38, 0x38, 0x38),           // THEMEDARK-180
+        git_history_toolbar_blue: ThemeColor::rgb(0x51, 0xB4, 0xFF),            // THEMEDARK-181
+        git_history_toolbar_stroke: ThemeColor::rgb(0xE2, 0xE2, 0xE2),          // THEMEDARK-181
+        git_history_toolbar_dim_stroke: ThemeColor::rgb(0xB2, 0xB2, 0xB2),      // THEMEDARK-181
+        git_history_toolbar_disabled: ThemeColor::rgb(0x4E, 0x4E, 0x4E),        // THEMEDARK-181
+        git_filter_history_fill: ThemeColor::rgb(0x38, 0x38, 0x38),             // THEMEDARK-183
+        git_filter_history_border: ThemeColor::rgb(0x42, 0x42, 0x42),           // THEMEDARK-183
+        git_filter_history_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),             // THEMEDARK-183
     }
 }
 
@@ -662,6 +691,62 @@ const fn dark_metrics() -> ThemeMetrics {
         git_branch_dialog_check_box_gap_y: LogicalPixels::new(4.0),
         git_branch_dialog_base_list_max_height: LogicalPixels::new(240.0),
         git_branch_dialog_base_list_min_height: LogicalPixels::new(80.0),
+        git_history_left_width: LogicalPixels::new(290.0),
+        git_history_divider_width: LogicalPixels::new(3.0),
+        git_history_collapsed_width: LogicalPixels::new(24.0),
+        git_history_branch_filter_width: LogicalPixels::new(284.0),
+        git_history_box_height: LogicalPixels::new(21.0),
+        git_history_left_inset: LogicalPixels::new(3.0),
+        git_history_tree_left: LogicalPixels::new(20.0),
+        git_history_tree_width: LogicalPixels::new(258.0),
+        git_history_row_height: LogicalPixels::new(20.0),
+        git_history_indent: LogicalPixels::new(16.0),
+        git_history_toolbar_height: LogicalPixels::new(24.0),
+        git_history_toolbar_separator_height: LogicalPixels::new(18.0),
+        git_history_toolbar_button: LogicalPixels::new(22.0),
+        git_history_toolbar_button_top: LogicalPixels::new(2.0),
+        git_history_filter_width: LogicalPixels::new(200.0),
+        git_history_filter_height: LogicalPixels::new(21.0),
+        git_history_names_top: LogicalPixels::new(31.0),
+        git_history_names_underline_gap: LogicalPixels::new(15.0),
+        git_history_names_line: LogicalPixels::new(2.0),
+        git_history_headings_height: LogicalPixels::new(18.0),
+        git_history_band_height: LogicalPixels::new(19.0),
+        git_history_band_gap: LogicalPixels::new(2.0),
+        git_history_labels_offset: LogicalPixels::new(5.0),
+        git_history_graph_width: LogicalPixels::new(51.0),
+        git_history_arrow_width: LogicalPixels::new(25.0),
+        git_history_author_width: LogicalPixels::new(74.0),
+        git_history_date_width: LogicalPixels::new(75.0),
+        git_history_id_width: LogicalPixels::new(87.0),
+        git_history_row_inset: LogicalPixels::new(5.0),
+        git_history_graph_line: LogicalPixels::new(2.0),
+        git_history_graph_ring: LogicalPixels::new(10.0),
+        git_history_graph_disc: LogicalPixels::new(12.0),
+        git_history_graph_lane: LogicalPixels::new(12.0),
+        git_history_label_height: LogicalPixels::new(19.0),
+        git_history_label_radius: LogicalPixels::new(3.0),
+        git_history_author_picture: LogicalPixels::new(16.0),
+        git_history_details_width: LogicalPixels::new(355.0),
+        git_history_details_header_height: LogicalPixels::new(24.0),
+        git_history_details_inset: LogicalPixels::new(8.0),
+        git_history_toolbar_gap: LogicalPixels::new(1.0),
+        git_history_gap_tight: LogicalPixels::new(2.0),
+        git_history_gap_small: LogicalPixels::new(4.0),
+        git_history_gap_medium: LogicalPixels::new(6.0),
+        git_history_gap_large: LogicalPixels::new(8.0),
+        git_history_label_pad: LogicalPixels::new(3.0),
+        git_history_filter_icon_box: LogicalPixels::new(16.0),
+        git_history_filter_icon_right: LogicalPixels::new(18.0),
+        git_history_filter_text_right: LogicalPixels::new(44.0),
+        git_history_labels_width: LogicalPixels::new(177.0),
+        git_history_message_min_height: LogicalPixels::new(40.0),
+        git_history_message_edit_min_height: LogicalPixels::new(60.0),
+        git_history_min_left_width: LogicalPixels::new(150.0),
+        git_history_max_left_width: LogicalPixels::new(600.0),
+        git_history_arrow_inset: LogicalPixels::new(3.0),
+        git_history_arrow_half: LogicalPixels::new(4.0),
+        git_history_arrow_head: LogicalPixels::new(5.0),
         zoom_factor: 1.0,
     }
 }

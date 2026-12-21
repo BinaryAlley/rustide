@@ -227,6 +227,8 @@ struct MessageBarInfo {
     can_cancel: bool,
     /// The link the message offers, if any (GITCHANGES-066).
     action: Option<BarActionView>,
+    /// The short id of the commit that the message names, shown as a link to it (GITCHANGES-037).
+    commit_link: Option<String>,
 }
 
 /// What the buttons of the operation in progress show (GITCONFLICT-003, GITCONFLICT-030).
@@ -1019,6 +1021,7 @@ impl GitChangesWindow {
             has_details: bar.details().is_some(),
             can_cancel: running.is_some_and(|status| status.is_named && status.can_cancel),
             action,
+            commit_link: bar.commit_link().map(str::to_owned),
         })
     }
 
@@ -2260,8 +2263,8 @@ impl GitChangesWindow {
             .py(to_pixels(metrics.git_changes_side_inset))
             .bg(to_color(colors.git_message_bar_fill))
             .text_color(to_color(colors.git_message_bar_text))
-            .child(div().flex_none().child(icon(glyph, window)))
-            .child(div().flex_1().min_w_0().whitespace_normal().child(info.text.clone()));
+            .child(div().flex_none().child(icon(glyph, window)));
+        bar = bar.child(Self::message_text(info, theme, context));
         if let Some(action) = &info.action {
             let command = action.command;
             let arguments = action.arguments.clone();
@@ -2289,6 +2292,43 @@ impl GitChangesWindow {
             }),
         );
         bar.child(close).into_any_element()
+    }
+
+    /// Returns the text of the message bar, with the short id of a new commit as a link to that commit (GITCHANGES-037).
+    fn message_text(info: &MessageBarInfo, theme: &Theme, context: &Context<'_, Self>) -> Div {
+        let colors = &theme.colors;
+        let Some(short) = info.commit_link.as_ref().filter(|short| info.text.contains(short.as_str())) else {
+            return div().flex_1().min_w_0().whitespace_normal().child(info.text.clone());
+        };
+        let mut text_element = div().flex_1().min_w_0().whitespace_normal().flex().flex_row().flex_wrap();
+        {
+            let (before, rest) = info.text.split_once(short.as_str()).unwrap_or((info.text.as_str(), ""));
+            let is_implemented = CommandDispatcher::is_implemented(context, CommandId::new(VIEW_GIT_REPOSITORY.as_str()));
+            let link_color = if is_implemented { colors.link_text } else { colors.not_implemented_text };
+            let commit_id = short.clone();
+            let click = context.listener(move |_: &mut Self, _: &ClickEvent, _: &mut Window, context: &mut Context<'_, Self>| {
+                context.stop_propagation();
+                let arguments = CommandArguments::default().with("commit", commit_id.clone());
+                let outcome = CommandDispatcher::run(VIEW_GIT_REPOSITORY, &arguments, context);
+                tracing::debug!(?outcome, "the commit in the message bar was clicked");
+            });
+            let commit_link = div()
+                .id("git-message-bar-commit")
+                .debug_selector(|| "git-message-bar-commit".to_owned())
+                .flex_none()
+                .text_color(to_color(link_color))
+                .underline()
+                .child(short.clone())
+                .on_click(click);
+            if !before.is_empty() {
+                text_element = text_element.child(before.to_owned());
+            }
+            text_element = text_element.child(commit_link);
+            if !rest.is_empty() {
+                text_element = text_element.child(rest.to_owned());
+            }
+        }
+        text_element
     }
 
     /// Returns the branch box and the buttons beside it (GITCHANGES-020, GITREMOTE-001).
@@ -2667,14 +2707,24 @@ impl GitChangesWindow {
         } else {
             (colors.not_implemented_text, colors.not_implemented_text)
         };
-        // The short id becomes a link to the commit in stage 6 (GITCHANGES-071), so until then it has the not-implemented red of "View all commits"
-        // (GITCHANGES-023).
+        // The short id is a link to the commit in the Git Repository window once that window's command is there (GITCHANGES-071).
         let short_id = amend.commit_id.clone().filter(|_| amend.is_checked).map(|id| {
-            div()
-                .debug_selector(|| "git-amend-commit".to_owned())
-                .ml(to_pixels(metrics.git_changes_amend_commit_gap))
-                .text_color(to_color(if is_enabled { colors.not_implemented_text } else { colors.text_disabled }))
-                .child(id)
+            let is_link = is_enabled && CommandDispatcher::is_implemented(context, VIEW_GIT_REPOSITORY);
+            let mut element =
+                div().id("git-amend-commit").debug_selector(|| "git-amend-commit".to_owned()).ml(to_pixels(metrics.git_changes_amend_commit_gap)).flex_none();
+            if is_link {
+                let commit_id = id.clone();
+                let click = context.listener(move |_: &mut Self, _: &ClickEvent, _: &mut Window, context: &mut Context<'_, Self>| {
+                    context.stop_propagation();
+                    let arguments = CommandArguments::default().with("commit", commit_id.clone());
+                    let outcome = CommandDispatcher::run(VIEW_GIT_REPOSITORY, &arguments, context);
+                    tracing::debug!(?outcome, "the commit beside Amend was clicked");
+                });
+                element = element.text_color(to_color(colors.link_text)).underline().on_click(click);
+            } else {
+                element = element.text_color(to_color(if is_enabled { colors.not_implemented_text } else { colors.text_disabled }));
+            }
+            element.child(id)
         });
         div()
             .id("git-amend")

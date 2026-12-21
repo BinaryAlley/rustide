@@ -94,7 +94,18 @@ fn started_undo(changes: &ChangesWindow) -> Option<(Vec<String>, Vec<String>)> {
         | GitOperation::AddRemote { .. }
         | GitOperation::EditRemote { .. }
         | GitOperation::RemoveRemote { .. }
-        | GitOperation::DeleteRemoteBranch { .. } => None,
+        | GitOperation::DeleteRemoteBranch { .. }
+        | GitOperation::CheckoutCommit { .. }
+        | GitOperation::RevertCommit { .. }
+        | GitOperation::ResetBranch { .. }
+        | GitOperation::CherryPickCommit { .. }
+        | GitOperation::SquashCommits { .. }
+        | GitOperation::NewTag { .. }
+        | GitOperation::DeleteTag { .. }
+        | GitOperation::PushTag { .. }
+        | GitOperation::UnsetUpstream { .. }
+        | GitOperation::AmendMessage { .. }
+        | GitOperation::UndoBranchChange { .. } => None,
     }
 }
 

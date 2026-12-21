@@ -762,6 +762,118 @@ pub struct ThemeMetrics {
     pub git_branch_dialog_base_list_max_height: LogicalPixels,
     /// The shortest the list of the Based on drop-down gets where there is room (GITBRANCH-040).
     pub git_branch_dialog_base_list_min_height: LogicalPixels,
+    /// How wide the branches part of the Git Repository window is (GITHISTORY-003).
+    pub git_history_left_width: LogicalPixels,
+    /// How wide the divider between the parts of the Git Repository window is (GITHISTORY-003).
+    pub git_history_divider_width: LogicalPixels,
+    /// How wide the branches part of the Git Repository window is while it is collapsed (GITHISTORY-003).
+    pub git_history_collapsed_width: LogicalPixels,
+    /// How wide the branch filter box is (GITHISTORY-010).
+    pub git_history_branch_filter_width: LogicalPixels,
+    /// How tall a box of the Git Repository window is, such as the branch filter box (GITHISTORY-010).
+    pub git_history_box_height: LogicalPixels,
+    /// How far the branch filter box stands from the part's edge (GITHISTORY-010).
+    pub git_history_left_inset: LogicalPixels,
+    /// How far the tree box's left border stands from the part's edge (GITHISTORY-011).
+    pub git_history_tree_left: LogicalPixels,
+    /// How wide the tree box is (GITHISTORY-011).
+    pub git_history_tree_width: LogicalPixels,
+    /// How tall a row of the branch tree is (GITHISTORY-011).
+    pub git_history_row_height: LogicalPixels,
+    /// How far each level of the branch tree is indented (GITHISTORY-011).
+    pub git_history_indent: LogicalPixels,
+    /// How tall the toolbar of the Git Repository window is (GITHISTORY-020).
+    pub git_history_toolbar_height: LogicalPixels,
+    /// How tall the separators of that toolbar are (GITHISTORY-020).
+    pub git_history_toolbar_separator_height: LogicalPixels,
+    /// How large a toggled button of that toolbar is (GITHISTORY-020).
+    pub git_history_toolbar_button: LogicalPixels,
+    /// How far a toggled button of that toolbar stands below the well's line (GITHISTORY-020).
+    pub git_history_toolbar_button_top: LogicalPixels,
+    /// How wide the Filter History box is (GITHISTORY-020).
+    pub git_history_filter_width: LogicalPixels,
+    /// How tall the Filter History box is (GITHISTORY-020).
+    pub git_history_filter_height: LogicalPixels,
+    /// How far the line with the branches and tags stands below the well's line (GITHISTORY-021).
+    pub git_history_names_top: LogicalPixels,
+    /// How far the 2 px line below the names line stands below it (GITHISTORY-021).
+    pub git_history_names_underline_gap: LogicalPixels,
+    /// How thick the line below the names line is (GITHISTORY-021).
+    pub git_history_names_line: LogicalPixels,
+    /// How tall the row of column headings of the history is (GITHISTORY-030).
+    pub git_history_headings_height: LogicalPixels,
+    /// How tall a band of the history is (GITHISTORY-031).
+    pub git_history_band_height: LogicalPixels,
+    /// How much space stands between the bands of the history (GITHISTORY-031).
+    pub git_history_band_gap: LogicalPixels,
+    /// How far a column of the history stands after the ones before it: the labels column (GITHISTORY-030).
+    pub git_history_labels_offset: LogicalPixels,
+    /// How wide the graph column starts (GITHISTORY-030).
+    pub git_history_graph_width: LogicalPixels,
+    /// How wide the outgoing arrow column is (GITHISTORY-030).
+    pub git_history_arrow_width: LogicalPixels,
+    /// How wide the author column is (GITHISTORY-030).
+    pub git_history_author_width: LogicalPixels,
+    /// How wide the date column is (GITHISTORY-030).
+    pub git_history_date_width: LogicalPixels,
+    /// How wide the id column is (GITHISTORY-030).
+    pub git_history_id_width: LogicalPixels,
+    /// How far a history row stands from the left edge of the history (GITHISTORY-032).
+    pub git_history_row_inset: LogicalPixels,
+    /// How thick a line of the history graph is (GITHISTORY-034).
+    pub git_history_graph_line: LogicalPixels,
+    /// How large the ring of a commit in the history graph is (GITHISTORY-034).
+    pub git_history_graph_ring: LogicalPixels,
+    /// How large the filled disc of a merge or of the selected commit in the history graph is (GITHISTORY-034).
+    pub git_history_graph_disc: LogicalPixels,
+    /// How far apart two lanes of the history graph stand (GITHISTORY-034).
+    pub git_history_graph_lane: LogicalPixels,
+    /// How tall a label in the history is (GITHISTORY-033).
+    pub git_history_label_height: LogicalPixels,
+    /// How far the corners of a label in the history are rounded (GITHISTORY-033).
+    pub git_history_label_radius: LogicalPixels,
+    /// How large the author's picture in the history is (GITHISTORY-035).
+    pub git_history_author_picture: LogicalPixels,
+    /// How wide the commit details part of the Git Repository window is (GITHISTORY-050).
+    pub git_history_details_width: LogicalPixels,
+    /// How tall the title row of the commit details is (GITHISTORY-050).
+    pub git_history_details_header_height: LogicalPixels,
+    /// How far the content of the commit details stands from its edges (GITHISTORY-050).
+    pub git_history_details_inset: LogicalPixels,
+    /// The gap between the buttons of the Git Repository window's toolbar (GITHISTORY-020).
+    pub git_history_toolbar_gap: LogicalPixels,
+    /// The smallest gap in the Git Repository window, such as between labels (GITHISTORY-033).
+    pub git_history_gap_tight: LogicalPixels,
+    /// A small gap or padding in the Git Repository window (GITHISTORY-031).
+    pub git_history_gap_small: LogicalPixels,
+    /// A middle gap in the Git Repository window, such as between a glyph and its text (GITHISTORY-020).
+    pub git_history_gap_medium: LogicalPixels,
+    /// A larger gap in the Git Repository window, such as in the details' ID row (GITHISTORY-050).
+    pub git_history_gap_large: LogicalPixels,
+    /// The padding inside a label of the history and the inset of its outgoing arrow (GITHISTORY-032, GITHISTORY-033).
+    pub git_history_label_pad: LogicalPixels,
+    /// The width and height of the filter box's glyphs in the history's toolbar (GITHISTORY-020).
+    pub git_history_filter_icon_box: LogicalPixels,
+    /// How far the cross or magnifier stands from the right edge of the Filter History box (GITHISTORY-022).
+    pub git_history_filter_icon_right: LogicalPixels,
+    /// How much room the Filter History box leaves at the right for its glyphs (GITHISTORY-020).
+    pub git_history_filter_text_right: LogicalPixels,
+    /// How wide the labels column of a commit row is (GITHISTORY-032).
+    pub git_history_labels_width: LogicalPixels,
+    /// The least height of the message box of the commit details (GITHISTORY-050).
+    pub git_history_message_min_height: LogicalPixels,
+    /// The least height of the message box while the message is edited (GITHISTORY-051).
+    pub git_history_message_edit_min_height: LogicalPixels,
+    /// How narrow the branches part of the Git Repository window can be dragged (GITHISTORY-003).
+    pub git_history_min_left_width: LogicalPixels,
+    /// How wide the branches part of the Git Repository window can be dragged (GITHISTORY-003).
+    pub git_history_max_left_width: LogicalPixels,
+    /// How far the outgoing arrow stands from the top and bottom of its box (GITHISTORY-032).
+    pub git_history_arrow_inset: LogicalPixels,
+    /// Half the width of the outgoing arrow's head (GITHISTORY-032).
+    pub git_history_arrow_half: LogicalPixels,
+    /// The height of the outgoing arrow's head (GITHISTORY-032).
+    pub git_history_arrow_head: LogicalPixels,
     /// How many times as large as usual all this is, which is 1 but over a text that is zoomed ([`crate::Theme::over_text_at`]). For the few distances that
     /// are part of a drawing and no size of the theme.
     pub zoom_factor: f32,

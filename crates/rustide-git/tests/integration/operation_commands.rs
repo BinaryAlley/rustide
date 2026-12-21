@@ -100,6 +100,17 @@ fn described(operation: &FakeOperation) -> (&'static str, Vec<String>) {
         GitOperation::EditRemote { .. } => ("edit-remote", Vec::new()),
         GitOperation::RemoveRemote { .. } => ("remove-remote", Vec::new()),
         GitOperation::DeleteRemoteBranch { .. } => ("delete-remote-branch", Vec::new()),
+        GitOperation::CheckoutCommit { commit } => ("checkout-commit", vec![commit.clone()]),
+        GitOperation::RevertCommit { commit } => ("revert-commit", vec![commit.clone()]),
+        GitOperation::ResetBranch { commit, mode } => ("reset-branch", vec![commit.clone(), format!("{mode:?}")]),
+        GitOperation::CherryPickCommit { commit } => ("cherry-pick", vec![commit.clone()]),
+        GitOperation::SquashCommits { commits, .. } => ("squash", commits.clone()),
+        GitOperation::NewTag { tag, .. } => ("new-tag", vec![tag.clone()]),
+        GitOperation::DeleteTag { tag } => ("delete-tag", vec![tag.clone()]),
+        GitOperation::PushTag { tag } => ("push-tag", vec![tag.clone()]),
+        GitOperation::UnsetUpstream { branch } => ("unset-upstream", vec![branch.clone()]),
+        GitOperation::AmendMessage { commit, .. } => ("amend-message", vec![commit.clone()]),
+        GitOperation::UndoBranchChange { commit } => ("undo-branch-change", vec![commit.clone()]),
     }
 }
 

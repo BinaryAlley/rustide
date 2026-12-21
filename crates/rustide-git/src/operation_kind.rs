@@ -79,6 +79,28 @@ pub(crate) enum OperationKind {
     RemoveRemote,
     /// It deletes a branch on a server.
     DeleteRemoteBranch,
+    /// It checks a commit out without a branch.
+    CheckoutCommit,
+    /// It reverts a commit.
+    RevertCommit,
+    /// It resets the branch.
+    ResetBranch,
+    /// It cherry-picks a commit.
+    CherryPick,
+    /// It squashes commits into one.
+    Squash,
+    /// It creates a tag.
+    NewTag,
+    /// It deletes a tag.
+    DeleteTag,
+    /// It pushes a tag to the server.
+    PushTag,
+    /// It stops a branch following one on the server.
+    UnsetUpstream,
+    /// It replaces the message of the newest commit.
+    AmendMessage,
+    /// It moves the branch back after a reset, a squash or an amend.
+    UndoBranchChange,
 }
 
 impl OperationKind {
@@ -122,6 +144,17 @@ impl OperationKind {
             GitOperation::EditRemote { .. } => Self::EditRemote,
             GitOperation::RemoveRemote { .. } => Self::RemoveRemote,
             GitOperation::DeleteRemoteBranch { .. } => Self::DeleteRemoteBranch,
+            GitOperation::CheckoutCommit { .. } => Self::CheckoutCommit,
+            GitOperation::RevertCommit { .. } => Self::RevertCommit,
+            GitOperation::ResetBranch { .. } => Self::ResetBranch,
+            GitOperation::CherryPickCommit { .. } => Self::CherryPick,
+            GitOperation::SquashCommits { .. } => Self::Squash,
+            GitOperation::NewTag { .. } => Self::NewTag,
+            GitOperation::DeleteTag { .. } => Self::DeleteTag,
+            GitOperation::PushTag { .. } => Self::PushTag,
+            GitOperation::UnsetUpstream { .. } => Self::UnsetUpstream,
+            GitOperation::AmendMessage { .. } => Self::AmendMessage,
+            GitOperation::UndoBranchChange { .. } => Self::UndoBranchChange,
         }
     }
 
@@ -165,6 +198,17 @@ impl OperationKind {
             Self::EditRemote => "edit-remote",
             Self::RemoveRemote => "remove-remote",
             Self::DeleteRemoteBranch => "delete-remote-branch",
+            Self::CheckoutCommit => "checkout-commit",
+            Self::RevertCommit => "revert-commit",
+            Self::ResetBranch => "reset-branch",
+            Self::CherryPick => "cherry-pick",
+            Self::Squash => "squash",
+            Self::NewTag => "new-tag",
+            Self::DeleteTag => "delete-tag",
+            Self::PushTag => "push-tag",
+            Self::UnsetUpstream => "unset-upstream",
+            Self::AmendMessage => "amend-message",
+            Self::UndoBranchChange => "undo-branch-change",
         }
     }
 
@@ -206,6 +250,17 @@ impl OperationKind {
             Self::EditRemote => "Changing the remote",
             Self::RemoveRemote => "Removing the remote",
             Self::DeleteRemoteBranch => "Deleting the branch on the server",
+            Self::CheckoutCommit => "Checking out the commit",
+            Self::RevertCommit => "Reverting the commit",
+            Self::ResetBranch => "Resetting the branch",
+            Self::CherryPick => "Cherry-picking the commit",
+            Self::Squash => "Squashing the commits",
+            Self::NewTag => "Creating the tag",
+            Self::DeleteTag => "Deleting the tag",
+            Self::PushTag => "Pushing the tag",
+            Self::UnsetUpstream => "Unsetting the upstream branch",
+            Self::AmendMessage => "Amending the commit message",
+            Self::UndoBranchChange => "Undoing the branch change",
         }
     }
 
@@ -247,6 +302,17 @@ impl OperationKind {
             Self::EditRemote => "Could not change the remote",
             Self::RemoveRemote => "Could not remove the remote",
             Self::DeleteRemoteBranch => "Could not delete the branch on the server",
+            Self::CheckoutCommit => "Could not check out the commit",
+            Self::RevertCommit => "Could not revert the commit",
+            Self::ResetBranch => "Could not reset the branch",
+            Self::CherryPick => "Could not cherry-pick the commit",
+            Self::Squash => "Could not squash the commits",
+            Self::NewTag => "Could not create the tag",
+            Self::DeleteTag => "Could not delete the tag",
+            Self::PushTag => "Could not push the tag",
+            Self::UnsetUpstream => "Could not unset the upstream branch",
+            Self::AmendMessage => "Could not amend the commit message",
+            Self::UndoBranchChange => "Could not undo the branch change",
         }
     }
 

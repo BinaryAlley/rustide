@@ -63,27 +63,53 @@ pub(crate) struct BarMessage {
     action: Option<BarAction>,
     /// Whether Rustide takes the message away once no file is in conflict any more (GITCONFLICT-002).
     clears_when_conflicts_are_gone: bool,
+    /// The short id of the commit that a message about a new commit names, which is shown as a link (GITCHANGES-037, GITCHANGES-071).
+    commit_link: Option<String>,
 }
 
 impl BarMessage {
     /// Creates a message that is about no failure.
     pub(crate) fn information(text: impl Into<String>) -> Self {
-        Self { is_warning: false, text: text.into(), details: None, action: None, clears_when_conflicts_are_gone: false }
+        Self { is_warning: false, text: text.into(), details: None, action: None, clears_when_conflicts_are_gone: false, commit_link: None }
     }
 
     /// Creates a message that is about no failure and offers the link `action`.
     pub(crate) fn information_with_action(text: impl Into<String>, action: BarAction) -> Self {
-        Self { is_warning: false, text: text.into(), details: None, action: Some(action), clears_when_conflicts_are_gone: false }
+        Self { is_warning: false, text: text.into(), details: None, action: Some(action), clears_when_conflicts_are_gone: false, commit_link: None }
     }
 
     /// Creates a message about something that did not work, which `problem` says in a sentence.
     pub(crate) fn warning(text: impl Into<String>) -> Self {
-        Self { is_warning: true, text: text.into(), details: None, action: None, clears_when_conflicts_are_gone: false }
+        Self { is_warning: true, text: text.into(), details: None, action: None, clears_when_conflicts_are_gone: false, commit_link: None }
+    }
+
+    /// Returns the message offering the link `action`, which the user can click.
+    pub(crate) fn with_action(mut self, action: BarAction) -> Self {
+        self.action = Some(action);
+        self
+    }
+
+    /// Returns the message with `commit` as the short id that it shows as a link to the commit.
+    pub(crate) fn with_commit_link(mut self, commit: Option<String>) -> Self {
+        self.commit_link = commit;
+        self
+    }
+
+    /// Returns the short id of the commit that the message names as a link, if it names one (GITCHANGES-037).
+    pub(crate) fn commit_link(&self) -> Option<&str> {
+        self.commit_link.as_deref()
     }
 
     /// Creates the message that an operation of `kind` did not work because of `problem`, which is a sentence.
     pub(crate) fn failure(kind: OperationKind, problem: &str) -> Self {
-        Self { is_warning: true, text: format!("{}. {problem}", kind.failure()), details: None, action: None, clears_when_conflicts_are_gone: false }
+        Self {
+            is_warning: true,
+            text: format!("{}. {problem}", kind.failure()),
+            details: None,
+            action: None,
+            clears_when_conflicts_are_gone: false,
+            commit_link: None,
+        }
     }
 
     /// Returns the message for an operation of `kind` that stopped with conflicts, which `conflicts` files are (GITREMOTE-034, GITCONFLICT-002).
@@ -126,20 +152,89 @@ impl BarMessage {
             | OperationKind::NewBranch
             | OperationKind::RenameBranch
             | OperationKind::DeleteBranch
-            | OperationKind::RestoreBranch => format!("The operation stopped: {files}."),
+            | OperationKind::RestoreBranch
+            | OperationKind::CheckoutCommit
+            | OperationKind::RevertCommit
+            | OperationKind::ResetBranch
+            | OperationKind::CherryPick
+            | OperationKind::Squash
+            | OperationKind::NewTag
+            | OperationKind::DeleteTag
+            | OperationKind::PushTag
+            | OperationKind::UnsetUpstream
+            | OperationKind::AmendMessage
+            | OperationKind::UndoBranchChange => format!("The operation stopped: {files}."),
         };
-        Self { is_warning: true, text, details: None, action: None, clears_when_conflicts_are_gone: true }
+        Self { is_warning: true, text, details: None, action: None, clears_when_conflicts_are_gone: true, commit_link: None }
     }
 
     /// Returns the message for an operation of `kind` that ended with `outcome`, which is `None` when nobody knows how it ended. Most that succeed have none.
     /// `leaves_changes` says whether the commit finished a merge and left changes out of it (GITCONFLICT-026).
+    #[expect(clippy::too_many_lines, reason = "every ending of every operation becomes its message in one place, which reads best in order")]
     pub(crate) fn for_outcome(kind: OperationKind, outcome: Option<&OperationOutcome>, leaves_changes: bool) -> Option<Self> {
         match outcome {
-            Some(OperationOutcome::Succeeded { commit }) => (kind == OperationKind::Commit).then(|| {
-                let created = commit.as_ref().map_or_else(|| "The commit was created.".to_owned(), |id| format!("Commit {id} was created."));
-                let rest = if leaves_changes { " Some changes were not staged and are not part of it." } else { "" };
-                Self::information(created + rest)
-            }),
+            Some(OperationOutcome::Succeeded { commit }) => match kind {
+                OperationKind::Commit => {
+                    let created = commit.as_ref().map_or_else(|| "The commit was created.".to_owned(), |id| format!("Commit {id} was created."));
+                    let rest = if leaves_changes { " Some changes were not staged and are not part of it." } else { "" };
+                    Some(Self::information(created + rest).with_commit_link(commit.clone()))
+                }
+                OperationKind::RevertCommit | OperationKind::CherryPick | OperationKind::Squash => {
+                    let created = commit.as_ref().map_or_else(|| "The commit was created.".to_owned(), |id| format!("Commit {id} was created."));
+                    Some(Self::information(created).with_commit_link(commit.clone()))
+                }
+                OperationKind::ResetBranch => {
+                    Some(Self::information(commit.as_ref().map_or_else(|| "The branch was reset.".to_owned(), |id| format!("The branch was reset to {id}."))))
+                }
+                OperationKind::UndoBranchChange => Some(Self::information(
+                    commit.as_ref().map_or_else(|| "The branch was moved back.".to_owned(), |id| format!("The branch was moved back to {id}.")),
+                )),
+                OperationKind::AmendMessage => Some(
+                    Self::information(commit.as_ref().map_or_else(|| "The commit was amended.".to_owned(), |id| format!("Commit {id} was amended.")))
+                        .with_commit_link(commit.clone()),
+                ),
+                OperationKind::Stage
+                | OperationKind::Unstage
+                | OperationKind::SetIdentity
+                | OperationKind::UndoChanges
+                | OperationKind::Ignore
+                | OperationKind::DeleteFile
+                | OperationKind::CheckoutCommit
+                | OperationKind::NewTag
+                | OperationKind::DeleteTag
+                | OperationKind::PushTag
+                | OperationKind::UnsetUpstream
+                | OperationKind::Stash
+                | OperationKind::ApplyStash
+                | OperationKind::PopStash
+                | OperationKind::DropStash
+                | OperationKind::DropAllStashes
+                | OperationKind::RestoreStash
+                | OperationKind::Merge
+                | OperationKind::Rebase
+                | OperationKind::SwitchWithStash
+                | OperationKind::Checkout
+                | OperationKind::NewBranch
+                | OperationKind::RenameBranch
+                | OperationKind::DeleteBranch
+                | OperationKind::RestoreBranch
+                | OperationKind::Fetch
+                | OperationKind::Pull
+                | OperationKind::Push
+                | OperationKind::PushTags
+                | OperationKind::ForcePush
+                | OperationKind::Sync
+                | OperationKind::CommitAndPush
+                | OperationKind::CommitAndSync
+                | OperationKind::AbortOperation
+                | OperationKind::ContinueOperation
+                | OperationKind::SkipCommit
+                | OperationKind::ResolveConflict
+                | OperationKind::AddRemote
+                | OperationKind::EditRemote
+                | OperationKind::RemoveRemote
+                | OperationKind::DeleteRemoteBranch => None,
+            },
             Some(OperationOutcome::Reported { report }) => Some(Self::information(report_text(report))),
             Some(OperationOutcome::Stopped) => None,
             Some(OperationOutcome::Cancelled) => Some(if kind == OperationKind::Commit {
@@ -149,7 +244,7 @@ impl BarMessage {
             }),
             Some(OperationOutcome::Failed { reason, message }) => {
                 let text = failure_text(kind, reason, message);
-                Some(Self { is_warning: true, text, details: Some(message.clone()), action: None, clears_when_conflicts_are_gone: false })
+                Some(Self { is_warning: true, text, details: Some(message.clone()), action: None, clears_when_conflicts_are_gone: false, commit_link: None })
             }
             None => Some(Self::failure(kind, "Nobody knows how it ended, because Git could not be followed.")),
         }
@@ -250,12 +345,24 @@ fn conflict_text(kind: OperationKind) -> String {
         | OperationKind::AddRemote
         | OperationKind::EditRemote
         | OperationKind::RemoveRemote
-        | OperationKind::DeleteRemoteBranch => "The operation stopped with conflicts. Resolve them in Unmerged Changes.",
+        | OperationKind::DeleteRemoteBranch
+        | OperationKind::CheckoutCommit
+        | OperationKind::RevertCommit
+        | OperationKind::ResetBranch
+        | OperationKind::CherryPick
+        | OperationKind::Squash
+        | OperationKind::NewTag
+        | OperationKind::DeleteTag
+        | OperationKind::PushTag
+        | OperationKind::UnsetUpstream
+        | OperationKind::AmendMessage
+        | OperationKind::UndoBranchChange => "The operation stopped with conflicts. Resolve them in Unmerged Changes.",
     };
     text.to_owned()
 }
 
 /// Returns the sentence that the message bar says about an operation of `kind` that failed with `reason` and `message`: why, and what to do.
+#[expect(clippy::too_many_lines, reason = "the sentence of every failure and every operation is written in one place, which reads best in order")]
 fn failure_text(kind: OperationKind, reason: &FailureReason, message: &GitMessage) -> String {
     let refusal = matches!(kind, OperationKind::ApplyStash | OperationKind::PopStash).then(|| stash_refusal_cause(message));
     let cause = refusal.as_deref().unwrap_or_else(|| message.reason());
@@ -311,7 +418,18 @@ fn failure_text(kind: OperationKind, reason: &FailureReason, message: &GitMessag
             | OperationKind::AddRemote
             | OperationKind::EditRemote
             | OperationKind::RemoveRemote
-            | OperationKind::DeleteRemoteBranch => format!("{failure}. {cause}"),
+            | OperationKind::DeleteRemoteBranch
+            | OperationKind::CheckoutCommit
+            | OperationKind::RevertCommit
+            | OperationKind::ResetBranch
+            | OperationKind::CherryPick
+            | OperationKind::Squash
+            | OperationKind::NewTag
+            | OperationKind::DeleteTag
+            | OperationKind::PushTag
+            | OperationKind::UnsetUpstream
+            | OperationKind::AmendMessage
+            | OperationKind::UndoBranchChange => format!("{failure}. {cause}"),
         },
     };
     if needs_credentials(message.as_str()) { format!("{} {CREDENTIAL_HELP}", text.trim_end()) } else { text.trim_end().to_owned() }

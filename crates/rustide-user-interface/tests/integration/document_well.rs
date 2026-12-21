@@ -1521,3 +1521,39 @@ fn render_when_a_drag_leaves_the_strip_vertically_should_leave_the_tab_order_alo
     // Assert
     assert_eq!(tabs(&context, &documents).0, vec![file("a.txt"), file("b.txt"), file("c.txt")], "DOCWELL-025: a drag out of the strip does not reorder");
 }
+
+/// Covers DOCWELL-040, DOCWELL-041 and AGENTS.md rule 22: a document that is not a file has no tab color whatever the setting says, and the document
+/// commands open, activate and close it by its identifier.
+#[test]
+fn open_when_a_document_is_not_a_file_should_keep_it_without_a_tab_color() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (documents, _created) = documents(&context).expect("the commands are new");
+    let view = context.new(|view_context| {
+        let mut view = FakeDocumentView::new(Path::new("git-repository"), view_context);
+        view.is_file = false;
+        view
+    });
+    context.update(|app| {
+        let entry = DocumentEntry::new(&view, app);
+        documents.update(app, |well, well_context| well.open(entry, well_context));
+    });
+    run(&context, OPEN_FILE, Some(&file("a.txt")));
+
+    // Act
+    let opened = state(&context);
+    let activated = run(&context, ACTIVATE_DOCUMENT, Some(Path::new("git-repository")));
+    let after_activate = state(&context)["active"].clone();
+    let closed = run(&context, CLOSE_DOCUMENT, Some(Path::new("git-repository")));
+    let paths = tabs(&context, &documents).0;
+
+    // Assert
+    assert_eq!(opened["documents"][0]["path"], "git-repository");
+    assert_eq!(opened["documents"][0]["isFile"], false);
+    assert_eq!(opened["documents"][0]["tabColor"], Value::Null, "DOCWELL-040: documents without a file always look uncolored");
+    assert_eq!(opened["documents"][1]["isFile"], true);
+    assert_eq!(activated, CommandOutcome::Completed);
+    assert_eq!(after_activate, "git-repository");
+    assert_eq!(closed, CommandOutcome::Completed);
+    assert_eq!(paths, vec![file("a.txt")]);
+}

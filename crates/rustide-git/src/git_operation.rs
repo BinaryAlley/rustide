@@ -309,6 +309,71 @@ pub enum GitOperation {
         /// The branch's name on the server.
         branch: String,
     },
+    /// Checks a commit or a tag out, which leaves the repository without a branch (GITBRANCH-033).
+    CheckoutCommit {
+        /// The commit or tag, as Git resolves it.
+        commit: String,
+    },
+    /// Makes a new commit that undoes `commit` (GITHISTORY-060).
+    RevertCommit {
+        /// The commit to undo.
+        commit: String,
+    },
+    /// Moves the current branch to `commit`, keeping or deleting the changes of files (GITHISTORY-061).
+    ResetBranch {
+        /// The commit the branch moves to.
+        commit: String,
+        /// What happens to changes in files.
+        mode: ResetMode,
+    },
+    /// Copies `commit` onto the current branch (GITHISTORY-060).
+    CherryPickCommit {
+        /// The commit to copy.
+        commit: String,
+    },
+    /// Joins the commits `commits`, oldest first, into one with `message` (GITHISTORY-062).
+    SquashCommits {
+        /// The commits, oldest first, which follow each other and end at the newest commit of the branch.
+        commits: Vec<String>,
+        /// The message of the new commit.
+        message: String,
+    },
+    /// Creates a tag at `commit` with `message`, when it has one (GITHISTORY-060).
+    NewTag {
+        /// The tag's name.
+        tag: String,
+        /// The commit it points at.
+        commit: String,
+        /// Its message, for an annotated tag.
+        message: Option<String>,
+    },
+    /// Deletes the tag `tag` from this repository (GITHISTORY-064).
+    DeleteTag {
+        /// The tag's name.
+        tag: String,
+    },
+    /// Pushes the tag `tag` to the server (GISTORY-014).
+    PushTag {
+        /// The tag's name.
+        tag: String,
+    },
+    /// Stops the branch `branch` from following a branch on the server (GITBRANCH-011).
+    UnsetUpstream {
+        /// The local branch.
+        branch: String,
+    },
+    /// Replaces the message of the newest commit, which must be `commit` (GITHISTORY-051).
+    AmendMessage {
+        /// The commit whose message is replaced, which must be the newest one.
+        commit: String,
+        /// The new message.
+        message: String,
+    },
+    /// Moves the branch back to `commit`, after a reset, a squash or an amend (GITHISTORY-063).
+    UndoBranchChange {
+        /// The commit the branch was at before.
+        commit: String,
+    },
 }
 
 /// What a stash puts aside and what stays (GITSTASH-010).
@@ -356,6 +421,34 @@ pub enum ConflictSide {
     Incoming,
 }
 
+/// What a reset does to changes in files (GITHISTORY-061).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ResetMode {
+    /// Keeps the files as they are: `git reset --mixed`.
+    KeepChanges,
+    /// Puts all files back to the commit: `git reset --hard`.
+    DeleteChanges,
+}
+
+impl ResetMode {
+    /// Returns the mode that `name` names, with spaces around it aside.
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        match name.trim() {
+            "keep-changes" => Some(Self::KeepChanges),
+            "delete-changes" => Some(Self::DeleteChanges),
+            _ => None,
+        }
+    }
+
+    /// Returns the argument that `git reset` takes for it.
+    pub(crate) const fn git_flag(self) -> &'static str {
+        match self {
+            Self::KeepChanges => "--mixed",
+            Self::DeleteChanges => "--hard",
+        }
+    }
+}
+
 impl GitOperation {
     /// Returns the files on disk that the operation changes, as paths below `top_folder`, so that open documents can follow them (GITBASE-052).
     pub(crate) fn changed_paths(&self, top_folder: &Path) -> Vec<PathBuf> {
@@ -399,7 +492,18 @@ impl GitOperation {
             | Self::AddRemote { .. }
             | Self::EditRemote { .. }
             | Self::RemoveRemote { .. }
-            | Self::DeleteRemoteBranch { .. } => Vec::new(),
+            | Self::DeleteRemoteBranch { .. }
+            | Self::CheckoutCommit { .. }
+            | Self::RevertCommit { .. }
+            | Self::ResetBranch { .. }
+            | Self::CherryPickCommit { .. }
+            | Self::SquashCommits { .. }
+            | Self::NewTag { .. }
+            | Self::DeleteTag { .. }
+            | Self::PushTag { .. }
+            | Self::UnsetUpstream { .. }
+            | Self::AmendMessage { .. }
+            | Self::UndoBranchChange { .. } => Vec::new(),
         };
         paths.into_iter().flatten().collect()
     }
@@ -426,6 +530,20 @@ impl GitOperation {
                 | Self::AbortOperation { .. }
                 | Self::ContinueOperation { .. }
                 | Self::SkipCommit { .. }
+        )
+    }
+
+    /// Returns whether the operation can replace files on disk, so that before it unsaved documents are dealt with (GITBASE-051) and afterwards
+    /// open documents follow the files (GITBASE-052).
+    pub(crate) const fn can_replace_files(&self) -> bool {
+        matches!(
+            self,
+            Self::UndoChanges { .. }
+                | Self::CheckoutCommit { .. }
+                | Self::RevertCommit { .. }
+                | Self::CherryPickCommit { .. }
+                | Self::ResetBranch { mode: ResetMode::DeleteChanges, .. }
+                | Self::UndoBranchChange { .. }
         )
     }
 }

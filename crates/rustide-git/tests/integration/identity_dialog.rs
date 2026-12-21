@@ -272,6 +272,7 @@ fn confirm_identity_when_a_commit_was_refused_should_write_the_identity_and_comm
 
 /// Covers GITBASE-043 and GITCHANGES-037: the retry commits the message that was attempted, and a message typed meanwhile stays in its box.
 #[test]
+#[expect(clippy::too_many_lines, reason = "the test checks the attempted message and the box that changed meanwhile together")]
 fn confirm_identity_when_the_message_changed_meanwhile_should_commit_the_attempted_one_and_keep_the_new_one() {
     // Arrange
     let snapshot = snapshot_of(vec![modified()]);
@@ -328,7 +329,18 @@ fn confirm_identity_when_the_message_changed_meanwhile_should_commit_the_attempt
         | GitOperation::AddRemote { .. }
         | GitOperation::EditRemote { .. }
         | GitOperation::RemoveRemote { .. }
-        | GitOperation::DeleteRemoteBranch { .. }) => format!("{other:?}"),
+        | GitOperation::DeleteRemoteBranch { .. }
+        | GitOperation::CheckoutCommit { .. }
+        | GitOperation::RevertCommit { .. }
+        | GitOperation::ResetBranch { .. }
+        | GitOperation::CherryPickCommit { .. }
+        | GitOperation::SquashCommits { .. }
+        | GitOperation::NewTag { .. }
+        | GitOperation::DeleteTag { .. }
+        | GitOperation::PushTag { .. }
+        | GitOperation::UnsetUpstream { .. }
+        | GitOperation::AmendMessage { .. }
+        | GitOperation::UndoBranchChange { .. }) => format!("{other:?}"),
     };
     assert!(commit.end(OperationOutcome::Succeeded { commit: Some("1a2b3c4d".to_owned()) }));
     shell.answer_reads(&clean);

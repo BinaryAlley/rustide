@@ -511,4 +511,62 @@ pub struct ThemeColors {
     pub git_branch_badge_remote_menu: ThemeColor,
     /// The green badge of a branch that follows one on a server (THEMEDARK-173).
     pub git_branch_badge_following: ThemeColor,
+    /// The accent of the glyphs that stand for Git as a whole, on the menu fill (THEMEDARK-175).
+    pub git_accent_on_menu: ThemeColor,
+    /// The accent of the glyphs that stand for Git as a whole, on the tool window background (THEMEDARK-175).
+    pub git_accent_on_tool_window: ThemeColor,
+    /// The divider between the parts of the Git Repository window (THEMEDARK-176).
+    pub git_history_divider: ThemeColor,
+    /// The fill of the bands of the Git Repository window's history (THEMEDARK-176).
+    pub git_history_band: ThemeColor,
+    /// The 1 px line above the column headings of the Git Repository window's history (THEMEDARK-176).
+    pub git_history_heading_line: ThemeColor,
+    /// The column headings of the Git Repository window's history (THEMEDARK-176).
+    pub git_history_heading_text: ThemeColor,
+    /// The names of the bands of the Git Repository window's history (THEMEDARK-176).
+    pub git_history_band_name: ThemeColor,
+    /// The branches and folders of the Git Repository window's tree (THEMEDARK-176).
+    pub git_history_tree_text: ThemeColor,
+    /// The branch name behind the repository in the Git Repository window's tree (THEMEDARK-176).
+    pub git_history_tree_dim_text: ThemeColor,
+    /// The line between two links (THEMEDARK-177).
+    pub git_history_link_separator: ThemeColor,
+    /// The first line of the history graph and its rings (THEMEDARK-178).
+    pub git_graph_first_line: ThemeColor,
+    /// The selected commit and its part of the line in the history graph (THEMEDARK-178).
+    pub git_graph_selected: ThemeColor,
+    /// The violet line of the history graph; the color was not captured, only named in published screenshots (THEMEDARK-178).
+    pub git_graph_violet_line: ThemeColor,
+    /// The green line of the history graph; the color was not captured, only named in published screenshots (THEMEDARK-178).
+    pub git_graph_green_line: ThemeColor,
+    /// The orange line of the history graph; the color was not captured, only named in published screenshots (THEMEDARK-178).
+    pub git_graph_orange_line: ThemeColor,
+    /// The text and glyph of a label in the history (THEMEDARK-179).
+    pub git_label_text: ThemeColor,
+    /// The fill of a label of a branch or tag that is not the selected one (GITHISTORY-033).
+    pub git_label_muted_fill: ThemeColor,
+    /// The dark fill of a label of a branch of the server (GITHISTORY-033).
+    pub git_label_remote_fill: ThemeColor,
+    /// The message of a commit row in the history (THEMEDARK-180).
+    pub git_history_message_text: ThemeColor,
+    /// The author, date and id of a commit row in the history (THEMEDARK-180).
+    pub git_history_meta_text: ThemeColor,
+    /// The arrow of an outgoing commit in the history (THEMEDARK-180).
+    pub git_history_outgoing_arrow: ThemeColor,
+    /// The fill of the selected row of the history (THEMEDARK-180).
+    pub git_history_selected_fill: ThemeColor,
+    /// The blue strokes of the toolbar of the Git Repository window: Refresh and the arrows (THEMEDARK-181).
+    pub git_history_toolbar_blue: ThemeColor,
+    /// The light strokes of the toolbar of the Git Repository window (THEMEDARK-181).
+    pub git_history_toolbar_stroke: ThemeColor,
+    /// The dim strokes of the toolbar of the Git Repository window (THEMEDARK-181).
+    pub git_history_toolbar_dim_stroke: ThemeColor,
+    /// A stroke of the toolbar of the Git Repository window that cannot be used now (THEMEDARK-181).
+    pub git_history_toolbar_disabled: ThemeColor,
+    /// The fill of the Filter History box (THEMEDARK-183).
+    pub git_filter_history_fill: ThemeColor,
+    /// The border of the Filter History box (THEMEDARK-183).
+    pub git_filter_history_border: ThemeColor,
+    /// The text, magnifier and arrow of the Filter History box (THEMEDARK-183).
+    pub git_filter_history_text: ThemeColor,
 }

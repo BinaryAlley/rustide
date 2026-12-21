@@ -58,6 +58,20 @@ pub const SHOW_TOOLBAR_PUSH: Setting<bool> =
 /// Whether the Sync button beside the branch box is shown (GITREMOTE-002).
 pub const SHOW_TOOLBAR_SYNC: Setting<bool> =
     Setting { name: "git.show-toolbar-sync", default: true, description: "Show the Sync button beside the branch box of the Git Changes window." };
+/// Whether a double click or Enter on a branch in the Git Repository window checks it out (GITHISTORY-017). It is for the user only, because off protects
+/// from switching branches by a slip (OPTIONS-081).
+pub const CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER: Setting<bool> = Setting {
+    name: "git.check-out-branches-with-double-click-or-enter",
+    default: false,
+    description: "Check out a branch when it is double-clicked or Enter is pressed on it in the Git Repository window. This is for the user only.",
+};
+
+/// Whether the Git Repository window is restored when Rustide starts (GITHISTORY-004).
+pub const RESTORE_GIT_REPOSITORY_WINDOW: Setting<bool> = Setting {
+    name: "git.restore-git-repository-window",
+    default: false,
+    description: "Restore the Git Repository window on restart when it was open and the user wants that. Off by default.",
+};
 
 /// Registers the settings of this file.
 pub(crate) fn register_git_settings(app: &mut App) {
@@ -72,6 +86,8 @@ pub(crate) fn register_git_settings(app: &mut App) {
         SHOW_TOOLBAR_PULL,
         SHOW_TOOLBAR_PUSH,
         SHOW_TOOLBAR_SYNC,
+        CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER,
+        RESTORE_GIT_REPOSITORY_WINDOW,
     ] {
         if let Err(name) = SettingsRegistry::register(app, &setting) {
             tracing::warn!(name, "a setting of Git is already registered");

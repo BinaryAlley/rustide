@@ -24,6 +24,9 @@ const RENAME: &str = "edit.rename";
 /// Where the shortcut of Rename works: in the text editor, because Solution Explorer has a Rename of its own with the same key.
 const RENAME_CONTEXT: &str = "Editor";
 
+/// The key context of the text editor, which the keys to the next and previous issue in a file act in.
+const EDITOR_CONTEXT: &str = "Editor";
+
 /// The Edit menu's commands that do nothing yet: identifier, label, shortcut text and icon. The text editor registers its own commands, one that does nothing
 /// yet among them. A command whose keys in the product do something else in Rustide has no shortcut (MENUBAR-031).
 const EDIT_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 59] = [
@@ -238,7 +241,11 @@ const REFACTOR: &[Row] =
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_edit_menu_commands(app: &mut App) -> Result<(), CommandError> {
     for (id, label, shortcut, icon) in EDIT_NOT_IMPLEMENTED {
-        let shortcut_context = (id == RENAME).then_some(RENAME_CONTEXT);
+        let shortcut_context = match id {
+            RENAME => Some(RENAME_CONTEXT),
+            "edit.go-to-next-issue-in-file" | "edit.go-to-previous-issue-in-file" => Some(EDITOR_CONTEXT),
+            _ => None,
+        };
         let agent_access = agent_access(id);
         CommandDispatcher::register_placeholder(app, Command { shortcut, shortcut_context, icon, agent_access, ..Command::new(CommandId::new(id), label) })?;
     }

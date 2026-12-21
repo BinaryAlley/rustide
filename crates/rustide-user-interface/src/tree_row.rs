@@ -18,6 +18,15 @@ pub enum RowExpansion {
     Expanded,
 }
 
+/// Whether a tree row shows its buttons only while the pointer is over it or it is selected with the keyboard focus, or always (GITHISTORY-015).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RowButtonReveal {
+    /// While the pointer is over the row or the row is selected with the keyboard focus.
+    OnPointerOrSelection,
+    /// Always.
+    Always,
+}
+
 /// One visible row of a [`crate::TreeView`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeRow {
@@ -51,6 +60,11 @@ pub struct TreeRow {
     pub status: Option<TreeStatus>,
     /// A second text that stands after the first at a fixed distance, in dimmer text, as the Path column of the list view does (GITCHANGES-081).
     pub second_text: Option<SharedString>,
+    /// A glyph shown at the right end of the row before its letter and buttons, always, such as the outgoing and incoming glyph of the current branch
+    /// (GITHISTORY-012).
+    pub trailing_icon: Option<&'static str>,
+    /// Whether the row shows its buttons also while the pointer is elsewhere and the row is not selected (GITHISTORY-015).
+    pub button_reveal: RowButtonReveal,
 }
 
 impl TreeRow {
@@ -71,7 +85,23 @@ impl TreeRow {
             dimmed_suffix_start: None,
             status: None,
             second_text: None,
+            trailing_icon: None,
+            button_reveal: RowButtonReveal::OnPointerOrSelection,
         }
+    }
+
+    /// Returns the row with `icon` at the right end, before its letter and buttons (GITHISTORY-012).
+    #[must_use]
+    pub const fn with_trailing_icon(mut self, icon: &'static str) -> Self {
+        self.trailing_icon = Some(icon);
+        self
+    }
+
+    /// Returns the row showing its buttons always, also while the pointer is elsewhere and the row is not selected (GITHISTORY-015).
+    #[must_use]
+    pub const fn with_buttons_always_shown(mut self) -> Self {
+        self.button_reveal = RowButtonReveal::Always;
+        self
     }
 
     /// Returns the row with the status glyph of `status` in its status slot (GITLINK-020).

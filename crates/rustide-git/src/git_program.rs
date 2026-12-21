@@ -14,10 +14,11 @@ use std::{
 use rustide_platform::{RecycleBin, ignores_letter_case};
 
 use crate::{
-    CommitFile, GitMessage, GitOperation, OperationRunner, RepositoryPath, RepositoryReader, RunningBranchRead, RunningOperation, RunningRead,
+    CommitFile, CommitSets, GitMessage, GitOperation, HistoryReading, HistoryRequest, OperationRunner, RefsReading, RepositoryPath, RepositoryReader,
+    RunningBranchRead, RunningOperation, RunningRead,
     branch_read::read_branch_list,
     commit_cancellation::CommitCancellation,
-    commit_files, committed_file,
+    commit_files, committed_file, history_read,
     operation_run::OperationRun,
     repository_read::RepositoryRead,
     running_program::{EndOnDrop, RunningProgram},
@@ -223,5 +224,25 @@ impl RepositoryReader for GitProgram {
 
     fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage> {
         commit_files::read(self, top_folder, commit)
+    }
+
+    fn read_refs(&self, top_folder: &Path) -> Result<RefsReading, String> {
+        history_read::read_refs(self, top_folder)
+    }
+
+    fn read_history(&self, top_folder: &Path, request: &HistoryRequest) -> Result<HistoryReading, String> {
+        history_read::read_history(self, top_folder, request)
+    }
+
+    fn read_commit_sets(&self, top_folder: &Path, refs: &[String]) -> Result<CommitSets, String> {
+        history_read::read_commit_sets(self, top_folder, refs)
+    }
+
+    fn count_commits_between(&self, top_folder: &Path, ancestor: &str, descendant: &str) -> Result<u64, String> {
+        history_read::count_commits_between(self, top_folder, ancestor, descendant)
+    }
+
+    fn count_commits_on_no_branch(&self, top_folder: &Path) -> Result<u64, String> {
+        history_read::count_commits_on_no_branch(self, top_folder)
     }
 }

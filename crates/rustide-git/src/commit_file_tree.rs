@@ -1,0 +1,112 @@
+//! The [`CommitFileTree`] type: the tree of the files of a commit, as the commit details show them (GITHISTORY-050).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::{CommitFile, RepositoryPath};
+
+/// One row of the tree of a commit's files (GITHISTORY-050).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CommitTreeRow {
+    /// How deep the row stands; top-level rows are 0.
+    pub(crate) depth: usize,
+    /// The text of the row: a folder's name, or the file's name.
+    pub(crate) text: String,
+    /// The path of the file below the repository's top folder, or `None` for a folder.
+    pub(crate) path: Option<RepositoryPath>,
+    /// Whether the row is a folder.
+    pub(crate) is_folder: bool,
+    /// For a folder, whether its children are shown.
+    pub(crate) is_expanded: Option<bool>,
+    /// The letter of a file: A, M, D, R or C.
+    pub(crate) letter: Option<&'static str>,
+    /// The old path of a renamed or copied file.
+    pub(crate) old_path: Option<RepositoryPath>,
+    /// The tooltip: the whole path, or the folder's path.
+    pub(crate) tooltip: String,
+}
+
+/// The tree of the files of a commit, with the folders that are collapsed (GITHISTORY-050).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CommitFileTree {
+    /// The rows that are shown, top to bottom.
+    pub(crate) rows: Vec<CommitTreeRow>,
+}
+
+/// A folder of the tree under construction.
+#[derive(Debug, Default)]
+struct Folder {
+    /// Subfolders by name.
+    folders: BTreeMap<String, Self>,
+    /// The files that end at this folder.
+    files: Vec<CommitFile>,
+}
+
+impl CommitFileTree {
+    /// Builds the visible rows of `files`; a folder whose key in `collapsed` is present is shown collapsed.
+    pub(crate) fn build(files: &[CommitFile], collapsed: &BTreeSet<String>) -> Self {
+        let mut root = Folder::default();
+        for file in files {
+            let text = file.path.to_shown_text();
+            let parts: Vec<&str> = text.split('/').filter(|part| !part.is_empty()).collect();
+            let Some((_file_name, folder_parts)) = parts.split_last() else { continue };
+            let mut folder = &mut root;
+            for part in folder_parts {
+                folder = folder.folders.entry((*part).to_owned()).or_default();
+            }
+            folder.files.push(file.clone());
+        }
+        let mut rows = Vec::new();
+        push_folder(&mut rows, "", 0, &root, collapsed);
+        Self { rows }
+    }
+}
+
+/// Pushes the rows of `folder`, whose key is `key_prefix`, at `depth`.
+fn push_folder(rows: &mut Vec<CommitTreeRow>, key_prefix: &str, depth: usize, folder: &Folder, collapsed: &BTreeSet<String>) {
+    for (name, child) in &folder.folders {
+        let key = if key_prefix.is_empty() { name.clone() } else { format!("{key_prefix}/{name}") };
+        let is_expanded = !collapsed.contains(&key);
+        rows.push(CommitTreeRow {
+            depth,
+            text: name.clone(),
+            path: None,
+            is_folder: true,
+            is_expanded: Some(is_expanded),
+            letter: None,
+            old_path: None,
+            tooltip: key.clone(),
+        });
+        if is_expanded {
+            push_folder(rows, &key, depth + 1, child, collapsed);
+        }
+    }
+    push_files(rows, depth, folder);
+}
+
+/// Pushes the rows of the files that end in `folder` at `depth`, sorted by name without regard to case.
+fn push_files(rows: &mut Vec<CommitTreeRow>, depth: usize, folder: &Folder) {
+    let mut files: Vec<&CommitFile> = folder.files.iter().collect();
+    files.sort_by(|one, other| {
+        let one_text = one.path.to_shown_text();
+        let other_text = other.path.to_shown_text();
+        one_text.to_lowercase().cmp(&other_text.to_lowercase()).then_with(|| one_text.cmp(&other_text))
+    });
+    for file in files {
+        let shown = file.path.to_shown_text();
+        let name = shown.rsplit('/').next().unwrap_or(&shown).to_owned();
+        rows.push(CommitTreeRow {
+            depth,
+            text: name,
+            path: Some(file.path.clone()),
+            is_folder: false,
+            is_expanded: None,
+            letter: Some(file.letter()),
+            old_path: file.old_path.clone(),
+            tooltip: shown,
+        });
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/commit_file_tree.rs"]
+mod tests;
