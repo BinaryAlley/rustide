@@ -2,9 +2,11 @@
 
 use std::{
     array,
+    ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use gpui::{
@@ -17,28 +19,32 @@ use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, CommandHandler, DefaultPlace, DialogKey, DockingService, ListScrollBar, MenuGeometry, MenuPopup, MenuPopupEvent,
     MenuRowShape, OPEN_FILE, OutputService, RegistrationError, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent, TextFieldStyle,
-    ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarButtonBounds, ToolbarItem, TooltipView, TreeColumn, TreeColumns, TreeView, TreeViewEvent,
+    ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarButtonBounds, ToolbarItem, TooltipView, TreeColumn, TreeColumns, TreeRow, TreeView, TreeViewEvent,
     dialog_text_field_style, drop_in_background, icon, icon_of_size, menu_rows_state, move_focus, moving_line, outlined_check_box, register_tool_window,
     shorten_in_middle, show_tool_window, text_width, to_color, to_pixels, tool_window, toolbar_state,
 };
 
 use crate::{
-    ChangeKind, ChangeSection, ChangedFile, GitService, OngoingOperation, OngoingOperationKind, RepositoryReading,
+    ChangeKind, ChangeSection, ChangedFile, GitService, OngoingOperation, OngoingOperationKind, RepositoryReading, Stash,
     bar_message::BarMessage,
     changes_commands::{
-        COLLAPSE_ALL_CHANGES, COMMIT_ALL, COMMIT_AND_PUSH, COMMIT_AND_SYNC, COMMIT_STAGED, CREATE_REPOSITORY, EXPAND_ALL_CHANGES, FETCH, OPEN_CHANGED_FILE,
-        PULL, PUSH_REMOTE, SELECT_CHANGE, SET_CHANGES_FILTER, STAGE_ALL, STASH_ALL, STASH_ALL_KEEP_STAGED, SYNC, TOGGLE_AMEND, TOGGLE_CHANGES_FILTER,
+        COLLAPSE_ALL_CHANGES, COMMIT_ALL, COMMIT_AND_PUSH, COMMIT_AND_SYNC, COMMIT_STAGED, CREATE_REPOSITORY, DROP_ALL_STASHES, DROP_STASH, EXPAND_ALL_CHANGES,
+        FETCH, OPEN_CHANGED_FILE, PULL, PUSH_REMOTE, SELECT_CHANGE, SET_CHANGES_FILTER, STAGE_ALL, SYNC, TOGGLE_AMEND, TOGGLE_CHANGES_FILTER,
         TOGGLE_CHANGES_LIST_VIEW, TOGGLE_CHANGES_NODE, TOGGLE_CHANGES_SECTION, UNSTAGE_ALL, commit_menu, commit_or_stash_command, placeholder_commands,
-        section_menu, show_command, toolbar_menu, window_commands,
+        section_menu, show_command, stash_context_menu, toolbar_menu, view_stash_changes_command, window_commands,
     },
-    changes_model::{ChangeTrees, SectionSort, SortColumn, TREE_SECTIONS, VisibleNode, section_at, section_index, section_name, section_of_name},
+    changes_model::{
+        ChangeTrees, SectionSort, SortColumn, TREE_SECTIONS, VisibleNode, section_at, section_index, section_name, section_of_name, shown_on_one_line,
+    },
     changes_rows::{TreeRowSource, absolute_os_path, context_menu, row_command_path, row_state},
     changes_view::{ChangesView, SelectedRow},
     commit_messages::committed_text,
-    git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, SET_COMMIT_MESSAGE, SHOW_BRANCH_PICKER, VIEW_GIT_REPOSITORY},
+    git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, SET_COMMIT_MESSAGE, SHOW_BRANCH_PICKER, VIEW_GIT_REPOSITORY, VIEW_STASH_CHANGES},
     git_service::{OUTPUT_NAME, RunningOperationStatus},
     git_settings::{CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW},
+    operation_command::STASHES_KEY_CONTEXT,
     repository_state::{FileCounts, RepositoryState},
+    stash_details::{STASH_DETAILS_WINDOW, register_stash_details_window},
 };
 
 /// The tool window's identifier (GITCHANGES-002).
@@ -329,6 +335,14 @@ struct GitChangesWindow {
     scroll_bar: ListScrollBar,
     /// The last bounds of the branch box, for its shortened name and its tooltip.
     branch_bounds: ToolbarButtonBounds,
+    /// The tree that shows the stashes of the Stashes section (GITSTASH-002).
+    stashes_tree: Entity<TreeView>,
+    /// The focus handle of the stashes tree.
+    stashes_focus: FocusHandle,
+    /// The commit of the stash row that is selected, if any (GITSTASH-020).
+    selected_stash: Option<String>,
+    /// The stash whose context menu is open or waits to open (GITSTASH-020).
+    stash_context: Option<String>,
     /// The subscriptions to the service, the message box and the trees.
     _subscriptions: Vec<Subscription>,
 }
@@ -341,18 +355,15 @@ impl GitChangesWindow {
         let message_focus = message_field.read(context).focus_handle(context);
         let filter_fields = Self::new_filter_fields(context);
         let window_focus = context.focus_handle();
-        let [unmerged_focus, staged_focus, changes_focus] = [context.focus_handle(), context.focus_handle(), context.focus_handle()];
-        let trees = [
-            create_tree(context, ChangeSection::Unmerged, &unmerged_focus),
-            create_tree(context, ChangeSection::Staged, &staged_focus),
-            create_tree(context, ChangeSection::Changes, &changes_focus),
-        ];
-        let tree_focus = [unmerged_focus, staged_focus, changes_focus];
+        let (trees, tree_focus) = Self::new_trees(context);
         let commit_focus = context.focus_handle();
         let amend_focus = context.focus_handle();
+        let stashes_focus = context.focus_handle();
+        let stashes_tree = create_stashes_tree(context, &stashes_focus);
         let mut subscriptions = vec![context.subscribe(&message_field, |this, _, event: &TextFieldEvent, context| this.message_changed(event, context))];
         subscriptions.push(context.observe(service, |this, _, context| this.sync(context)));
         subscriptions.push(context.observe_global::<SettingsRegistry>(Self::settings_changed));
+        subscriptions.push(context.subscribe(&stashes_tree, |this, _, event: &TreeViewEvent, context| this.handle_stashes_tree_event(*event, context)));
         for section in TREE_SECTIONS {
             if let Some(tree) = trees.get(section_index(section)) {
                 subscriptions.push(context.subscribe(tree, move |this, _, event: &TreeViewEvent, context| this.handle_tree_event(section, *event, context)));
@@ -388,8 +399,23 @@ impl GitChangesWindow {
             scroll: ScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
             branch_bounds: ToolbarButtonBounds::default(),
+            stashes_tree,
+            stashes_focus,
+            selected_stash: None,
+            stash_context: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Returns the three trees of the sections and their focus handles (GITCHANGES-020).
+    fn new_trees(context: &mut Context<'_, Self>) -> ([Entity<TreeView>; 3], [FocusHandle; 3]) {
+        let [unmerged_focus, staged_focus, changes_focus] = [context.focus_handle(), context.focus_handle(), context.focus_handle()];
+        let trees = [
+            create_tree(context, ChangeSection::Unmerged, &unmerged_focus),
+            create_tree(context, ChangeSection::Staged, &staged_focus),
+            create_tree(context, ChangeSection::Changes, &changes_focus),
+        ];
+        (trees, [unmerged_focus, staged_focus, changes_focus])
     }
 
     /// Returns the three filter boxes, one per section, which keep the focus when clicked (GITCHANGES-082).
@@ -425,6 +451,15 @@ impl GitChangesWindow {
             self.source_trees = source_trees;
             self.rebuild_trees(context);
         }
+        let is_selected_there = {
+            let service = self.service.read(context);
+            self.selected_stash.is_none()
+                || service.state().snapshot().is_none_or(|snapshot| snapshot.stashes.iter().any(|stash| Some(&stash.id) == self.selected_stash.as_ref()))
+        };
+        if !is_selected_there {
+            self.selected_stash = None;
+        }
+        self.sync_stashes_tree(context);
         self.push_view_to_service(context);
         context.notify();
     }
@@ -433,10 +468,68 @@ impl GitChangesWindow {
     fn push_view_to_service(&self, context: &mut Context<'_, Self>) {
         let selected = self.view.selected_rows();
         let filter = self.view.filter_text().to_owned();
+        let selected_stash = self.selected_stash.clone();
         self.service.update(context, move |service, _| {
             service.set_selected_rows(selected);
             service.set_filter_text(&filter);
+            service.set_selected_stash(selected_stash);
         });
+    }
+
+    /// Gives the stashes tree its rows, built from the stashes of the shown repository, or none while the Stashes section is collapsed
+    /// (GITSTASH-001, GITSTASH-002).
+    fn sync_stashes_tree(&self, context: &mut Context<'_, Self>) {
+        let (stashes, is_expanded, selected) = {
+            let service = self.service.read(context);
+            let stashes = service.state().snapshot().map_or_else(Vec::new, |snapshot| snapshot.stashes.clone());
+            (stashes, self.view.is_stashes_expanded(), self.selected_stash.clone())
+        };
+        let is_shown = is_expanded && !stashes.is_empty();
+        let row_count = if is_shown { stashes.len() } else { 0 };
+        let selected_index = selected.and_then(|id| stashes.iter().position(|stash| stash.id == id)).filter(|_| is_shown);
+        let shared = Arc::new(stashes);
+        let now = now_seconds();
+        self.stashes_tree.update(context, |tree, tree_context| {
+            tree.set_row_source(row_count, move |range, _| stash_rows(&shared, range, now), selected_index, tree_context);
+        });
+    }
+
+    /// Reacts to what the pointer and the keys do in the stashes tree (GITSTASH-020, GITSTASH-026).
+    fn handle_stashes_tree_event(&mut self, event: TreeViewEvent, context: &mut Context<'_, Self>) {
+        match event {
+            TreeViewEvent::Selected(index) => self.select_stash(index, context),
+            TreeViewEvent::Activated(index) => {
+                if let Some(stash) = self.stash_at(index, context) {
+                    run_command_later(context, VIEW_STASH_CHANGES, CommandArguments::default().with("stash", stash.id));
+                }
+            }
+            TreeViewEvent::ContextMenuRequested { index, position } => {
+                if let Some(stash) = self.stash_at(index, context) {
+                    self.select_stash(index, context);
+                    self.stash_context = Some(stash.id);
+                    self.pending_context_position = Some(position);
+                    let tree = self.stashes_tree.clone();
+                    tree.update(context, |view, tree_context| view.set_context_row(Some(index), tree_context));
+                    context.notify();
+                }
+            }
+            TreeViewEvent::Toggled(_) | TreeViewEvent::ButtonPressed { .. } | TreeViewEvent::HeadingClicked(_) => {}
+        }
+    }
+
+    /// Returns the stash at the row `index` of the stashes tree, if there is one.
+    fn stash_at(&self, index: usize, context: &Context<'_, Self>) -> Option<Stash> {
+        let service = self.service.read(context);
+        service.state().snapshot()?.stashes.get(index).cloned()
+    }
+
+    /// Selects the stash at the row `index` of the stashes tree (GITSTASH-020).
+    fn select_stash(&mut self, index: usize, context: &mut Context<'_, Self>) {
+        let Some(stash) = self.stash_at(index, context) else { return };
+        self.selected_stash = Some(stash.id);
+        self.stashes_tree.update(context, |tree, tree_context| tree.set_selected(Some(index), tree_context));
+        self.push_view_to_service(context);
+        context.notify();
     }
 
     /// Builds the trees that the sections show from the source trees and the view, list mode, filter and sorting of the window, and hands them to
@@ -690,12 +783,12 @@ impl GitChangesWindow {
                     tree_rows: 0,
                     has_tree: false,
                 },
-                fixed_section("stashes", "Stashes", false),
+                self.stashes_section(None),
             ];
         }
-        if repository.snapshot().is_none() {
+        let Some(snapshot) = repository.snapshot() else {
             return Vec::new();
-        }
+        };
         let counts = repository.counts().unwrap_or(FileCounts { unmerged: 0, staged: 0, changes: 0, changes_to_known_files: 0, changed_files: 0 });
         let mut sections = vec![fixed_section("related-items", "Related Items", false)];
         if counts.unmerged > 0 {
@@ -721,8 +814,32 @@ impl GitChangesWindow {
         let changes_text = changes_empty_text(counts.changes, counts.staged, counts.unmerged);
         let changes_count = (counts.changes > 0).then(|| count_64(counts.changes));
         sections.push(tree_section(self, trees, ChangeSection::Changes, changes_count, changes_text, self.view.is_section_expanded(ChangeSection::Changes)));
-        sections.push(fixed_section("stashes", "Stashes", false));
+        sections.push(self.stashes_section(Some(&snapshot.stashes)));
         sections
+    }
+
+    /// Returns the Stashes section, the last of the window (GITSTASH-001, GITSTASH-003). `stashes` is `None` while the repository is still being read.
+    fn stashes_section(&self, stashes: Option<&[Stash]>) -> SectionInfo {
+        let count = stashes.map(|stashes| count_64(stashes.len())).filter(|count| *count > 0);
+        let label = match count {
+            Some(count) => format!("Stashes ({count})"),
+            None => "Stashes".to_owned(),
+        };
+        let text = stashes.filter(|stashes| stashes.is_empty()).map(|_| "There are no stashes.");
+        SectionInfo {
+            id: "stashes",
+            section: None,
+            name: "Stashes",
+            count,
+            shown_count: count,
+            label,
+            is_expanded: self.view.is_stashes_expanded(),
+            is_implemented: true,
+            text,
+            all_button: None,
+            tree_rows: stashes.map_or(0, <[Stash]>::len),
+            has_tree: false,
+        }
     }
 
     /// Returns the notice, or `None` when the repository was read.
@@ -773,6 +890,15 @@ impl GitChangesWindow {
         let has_conflicts = repository.counts().is_some_and(|counts| counts.unmerged > 0);
         if let Some(operation) = &snapshot.ongoing_operation {
             return CommitsInfo { text: Some(ongoing_text(operation, has_conflicts)), tooltip: None, has_warning: has_conflicts, is_ongoing: true, link: None };
+        }
+        if has_conflicts {
+            return CommitsInfo {
+                text: Some("Conflicts to resolve".to_owned()),
+                tooltip: Some("Changes conflict with files in your working folder. Resolve them in Unmerged Changes and stage the files.".to_owned()),
+                has_warning: true,
+                is_ongoing: true,
+                link: None,
+            };
         }
         match snapshot.commit_counts {
             Some(counts) => CommitsInfo {
@@ -910,11 +1036,9 @@ impl GitChangesWindow {
         let amend = Self::amend_info(service, repository, app);
         let toolbar = toolbar_state(&self.toolbar_buttons().into_iter().map(ToolbarItem::Button).collect::<Vec<_>>(), app);
         let commit_tooltip = commit.tooltip.clone();
-        let context_menu_rows = match (&self.context_row, self.view.trees()) {
-            (Some(target), Some(menu_trees)) => menu_rows_state(&context_menu(target.section, target.row, menu_trees), app),
-            _ => serde_json::Value::Array(Vec::new()),
-        };
-        let (row_count, rows) = self.rows_json(part, trees.as_deref());
+        let context_menu_rows = self.context_menu_rows_json(repository, app);
+        let stashes: &[Stash] = repository.snapshot().map_or(&[], |snapshot| snapshot.stashes.as_slice());
+        let (row_count, rows) = self.rows_json(part, trees.as_deref(), stashes);
         serde_json::json!({
             "rows": rows,
             "rowCount": row_count,
@@ -946,37 +1070,83 @@ impl GitChangesWindow {
             "link": notice.as_ref().map(|notice| notice.link.to_json()),
             "sections": sections_json,
             "contextMenu": context_menu_rows,
-            "isContextMenuOpen": self.context_row.is_some(),
+            "isContextMenuOpen": self.context_row.is_some() || self.stash_context.is_some(),
             "filter": self.filter_json(),
             "view": if self.view.is_list() { "list" } else { "tree" },
         })
     }
 
+    /// Returns the context menu of the state, which opens on a stash row while one has its menu open, and otherwise on the row that asked for one.
+    fn context_menu_rows_json(&self, repository: &RepositoryState, app: &App) -> serde_json::Value {
+        if let Some(stash_id) = &self.stash_context {
+            let items = repository
+                .snapshot()
+                .and_then(|snapshot| snapshot.stashes.iter().find(|stash| stash.id == *stash_id))
+                .map_or_else(Vec::new, stash_context_menu);
+            return menu_rows_state(&items, app);
+        }
+        match (&self.context_row, self.view.trees()) {
+            (Some(target), Some(menu_trees)) => menu_rows_state(&context_menu(target.section, target.row, menu_trees), app),
+            _ => serde_json::Value::Array(Vec::new()),
+        }
+    }
+
     /// Returns the rows of the state `git.changes` for `part`, from `trees`, and how many rows there are in full.
-    fn rows_json(&self, part: StatePart, trees: Option<&ChangeTrees>) -> (usize, Vec<serde_json::Value>) {
-        let Some(trees) = trees else { return (0, Vec::new()) };
-        let is_cached = self.view.is_cache_for(trees);
-        let fallback: [Vec<VisibleNode>; 3] = array::from_fn(|index| if is_cached { Vec::new() } else { self.view.rows_for_read(section_at(index), trees) });
-        let rows_of = |section: ChangeSection| -> &[VisibleNode] {
-            if is_cached { self.view.shown_rows(section) } else { fallback.get(section_index(section)).map_or(&[], Vec::as_slice) }
-        };
-        let row_count: usize = TREE_SECTIONS.iter().map(|section| rows_of(*section).len()).sum();
+    fn rows_json(&self, part: StatePart, trees: Option<&ChangeTrees>, stashes: &[Stash]) -> (usize, Vec<serde_json::Value>) {
+        let tree_rows: Vec<Vec<VisibleNode>> =
+            match trees {
+                Some(trees) => {
+                    let is_cached = self.view.is_cache_for(trees);
+                    let fallback: [Vec<VisibleNode>; 3] =
+                        array::from_fn(|index| if is_cached { Vec::new() } else { self.view.rows_for_read(section_at(index), trees) });
+                    TREE_SECTIONS
+                        .iter()
+                        .map(|section| {
+                            if is_cached { self.view.shown_rows(*section).to_vec() } else { fallback.get(section_index(*section)).cloned().unwrap_or_default() }
+                        })
+                        .collect()
+                }
+                None => Vec::new(),
+            };
+        let shown_stashes: &[Stash] = if self.view.is_stashes_expanded() { stashes } else { &[] };
+        let row_count: usize = tree_rows.iter().map(Vec::len).sum::<usize>() + shown_stashes.len();
         let mut rows = Vec::new();
         let start = part.start();
         let end = start.saturating_add(part.count());
         let mut offset: usize = 0;
-        for section in TREE_SECTIONS {
-            let section_rows = rows_of(section);
-            let section_start = offset;
-            offset = offset.saturating_add(section_rows.len());
-            if part.count() == 0 || start >= offset || end <= section_start {
+        if let Some(trees) = trees {
+            for section in TREE_SECTIONS {
+                let Some(section_rows) = tree_rows.get(section_index(section)) else { continue };
+                let section_start = offset;
+                offset = offset.saturating_add(section_rows.len());
+                if part.count() == 0 || start >= offset || end <= section_start {
+                    continue;
+                }
+                let from = start.saturating_sub(section_start);
+                let until = end.min(offset).saturating_sub(section_start);
+                for row in section_rows.get(from..until).unwrap_or_default() {
+                    rows.push(row_state(section, *row, &self.view, trees));
+                }
+            }
+        }
+        let stash_start = offset;
+        for (index, stash) in shown_stashes.iter().enumerate() {
+            let position = stash_start.saturating_add(index);
+            if part.count() == 0 || position < start || position >= end {
                 continue;
             }
-            let from = start.saturating_sub(section_start);
-            let until = end.min(offset).saturating_sub(section_start);
-            for row in section_rows.get(from..until).unwrap_or_default() {
-                rows.push(row_state(section, *row, &self.view, trees));
-            }
+            rows.push(serde_json::json!({
+                "section": "stashes",
+                "kind": "stash",
+                "name": stash.first_line(),
+                "path": stash.id,
+                "depth": 0,
+                "letter": null,
+                "tooltip": stash.tooltip(),
+                "conflict": null,
+                "isExpanded": false,
+                "isSelected": self.selected_stash.as_deref() == Some(stash.id.as_str()),
+            }));
         }
         (row_count, rows)
     }
@@ -1026,6 +1196,20 @@ impl GitChangesWindow {
         if let Some(key @ (DialogKey::NextControl | DialogKey::PreviousControl)) = DialogKey::of(event) {
             self.move_focus(key == DialogKey::NextControl, window, context);
             context.stop_propagation();
+            return;
+        }
+        if self.stashes_focus.is_focused(window) {
+            if self.stashes_tree.update(context, |view, tree_context| view.key_down(event, tree_context)) {
+                context.stop_propagation();
+                return;
+            }
+            let modifiers = event.keystroke.modifiers;
+            if event.keystroke.key == "delete" && !modifiers.modified() {
+                if let Some(stash) = self.selected_stash.clone() {
+                    run_command_later(context, DROP_STASH, CommandArguments::default().with("stash", stash));
+                }
+                context.stop_propagation();
+            }
             return;
         }
         let Some(section) = self.focused_tree(window) else { return };
@@ -1086,6 +1270,10 @@ impl GitChangesWindow {
             if has_tree && let Some(handle) = self.tree_focus.get(index) {
                 targets.push(handle.clone());
             }
+        }
+        let has_stashes = self.view.is_stashes_expanded() && self.service.read(context).state().snapshot().is_some_and(|snapshot| !snapshot.stashes.is_empty());
+        if has_stashes {
+            targets.push(self.stashes_focus.clone());
         }
         move_focus(&targets, is_forward, window, context);
         let focused_tree =
@@ -1230,6 +1418,16 @@ impl GitChangesWindow {
 
     /// Expands or collapses the section that `arguments` names.
     fn toggle_changes_section(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let name = arguments.get("section").ok_or_else(|| "The section is missing.".to_owned())?;
+        if name == "stashes" {
+            let is_present = self.service.read(context).state().snapshot().is_some();
+            if !is_present {
+                return Err("The section stashes has nothing to expand or collapse.".to_owned());
+            }
+            let _is_expanded = self.view.toggle_stashes();
+            self.after_view_changed(context);
+            return Ok(());
+        }
         let section = section_argument(arguments)?;
         let is_present = {
             let service = self.service.read(context);
@@ -1313,6 +1511,7 @@ impl GitChangesWindow {
         let selected = self.view.selected_rows();
         self.service.update(context, move |service, _| service.set_selected_rows(selected));
         self.sync_tree_views(context);
+        self.sync_stashes_tree(context);
         context.notify();
     }
 
@@ -1336,7 +1535,12 @@ impl GitChangesWindow {
         }
         if kind == PopupKind::Context {
             let target = self.context_row.take();
+            let was_stash = self.stash_context.take().is_some();
             self.pending_context_position = None;
+            if was_stash {
+                let tree = self.stashes_tree.clone();
+                tree.update(context, |view, tree_context| view.set_context_row(None, tree_context));
+            }
             if let Some(target) = target
                 && let Some(tree) = self.trees.get(section_index(target.section))
             {
@@ -1433,6 +1637,42 @@ fn create_tree(context: &mut Context<'_, GitChangesWindow>, section: ChangeSecti
         tree.mark_row_under_pointer(tree_context);
         tree
     })
+}
+
+/// Returns the tree view that shows the stashes (GITSTASH-002).
+fn create_stashes_tree(context: &mut Context<'_, GitChangesWindow>, focus: &FocusHandle) -> Entity<TreeView> {
+    let focus = focus.clone();
+    context.new(|tree_context| {
+        let theme = ActiveTheme::of(tree_context);
+        let metrics = &theme.metrics;
+        let colors = &theme.colors;
+        let mut tree = TreeView::new()
+            .with_name("git-stashes")
+            .without_status_slot()
+            .with_scroll_bar_name("git-stashes-tree-scroll-bar")
+            .with_focus_handle(focus)
+            .with_row_geometry(metrics.git_changes_tree_row_height, metrics.git_changes_tree_indent)
+            .with_row_colors(colors.git_tree_file_text, colors.git_tree_dim_text, colors.git_tree_row_hover_fill);
+        tree.mark_row_under_pointer(tree_context);
+        tree
+    })
+}
+
+/// Returns the rows of the stashes tree for `range`, with `now` as the present moment (GITSTASH-002).
+fn stash_rows(stashes: &[Stash], range: Range<usize>, now: i64) -> Vec<TreeRow> {
+    range
+        .filter_map(|index| {
+            let stash = stashes.get(index)?;
+            let message = shown_on_one_line(stash.first_line());
+            let detail = shown_on_one_line(&stash.row_detail(now));
+            Some(TreeRow::new(0, message, "stash").with_dimmed_suffix(detail).with_tooltip(stash.tooltip()))
+        })
+        .collect()
+}
+
+/// Returns the present moment in seconds since 1 January 1970 UTC.
+fn now_seconds() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX))
 }
 
 /// Returns a section without a tree, such as Related Items.
@@ -1607,7 +1847,6 @@ pub fn register_git_changes_window(app: &mut App, service: &Entity<GitService>, 
         CommandDispatcher::register_placeholder(app, command)?;
     }
     set_commit_condition_labels(app, service);
-    set_stash_enablements(app, service);
     let window = app.new(|context| GitChangesWindow::new(service, docking, context));
     for command in window_commands() {
         let handler = command_handler(command.id, &window);
@@ -1628,6 +1867,15 @@ pub fn register_git_changes_window(app: &mut App, service: &Entity<GitService>, 
     let showing_docking = docking.clone();
     let commit_or_stash: CommandHandler = Rc::new(move |_, show_app| show_tool_window(&showing_docking, GIT_CHANGES_WINDOW, show_app));
     CommandDispatcher::register(app, commit_or_stash_command(), Some(commit_or_stash))?;
+    let stash_service = service.downgrade();
+    let stash_docking = docking.clone();
+    let view_stash: CommandHandler = Rc::new(move |arguments, view_app| {
+        let viewed = stash_service.update(view_app, |this, context| this.view_stash_changes(arguments, context)).map_err(|error| error.to_string())?;
+        viewed?;
+        show_tool_window(&stash_docking, STASH_DETAILS_WINDOW, view_app)
+    });
+    CommandDispatcher::register(app, view_stash_changes_command(), Some(view_stash))?;
+    register_stash_details_window(app, service, docking)?;
     window.update(app, GitChangesWindow::sync);
     Ok(())
 }
@@ -1647,24 +1895,6 @@ fn set_section_menu_labels(app: &mut App) {
         TOGGLE_CHANGES_FILTER,
         Rc::new(|label_app| SharedString::from(if SettingsRegistry::get(label_app, &CHANGES_FILTER_SHOWN) { "Hide Filter" } else { "Show Filter" })),
     );
-}
-
-/// Lets the commands that set changes aside run only while there is a usable repository and no merge or the like is in progress
-/// (GITCONFLICT-004).
-fn set_stash_enablements(app: &mut App, service: &Entity<GitService>) {
-    for id in [STASH_ALL, STASH_ALL_KEEP_STAGED] {
-        let service = service.downgrade();
-        CommandDispatcher::set_enablement(
-            app,
-            id,
-            Rc::new(move |enabled_app: &App| {
-                service.upgrade().is_some_and(|entity| {
-                    let state = entity.read(enabled_app).state();
-                    state.has_usable_repository() && state.snapshot().is_some_and(|snapshot| snapshot.ongoing_operation.is_none())
-                })
-            }),
-        );
-    }
 }
 
 /// Gives the commands that commit and then push or sync labels that say which commit they make (GITCHANGES-039).
@@ -1773,10 +2003,19 @@ impl GitChangesWindow {
     /// Opens the context menu at the position that the right click or the keyboard noted, during a drawing where the window is at hand.
     fn open_pending_context_menu(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         let Some(position) = self.pending_context_position.take() else { return };
-        let Some(target) = self.context_row else { return };
-        let items = match self.view.trees() {
-            Some(trees) => context_menu(target.section, target.row, trees),
-            None => Vec::new(),
+        let items = if let Some(stash_id) = &self.stash_context {
+            let service = self.service.read(context);
+            service
+                .state()
+                .snapshot()
+                .and_then(|snapshot| snapshot.stashes.iter().find(|stash| stash.id == *stash_id))
+                .map_or_else(Vec::new, stash_context_menu)
+        } else {
+            let Some(target) = self.context_row else { return };
+            match self.view.trees() {
+                Some(trees) => context_menu(target.section, target.row, trees),
+                None => Vec::new(),
+            }
         };
         self.open_popup(PopupKind::Context, items, position, window, context);
     }
@@ -1826,8 +2065,7 @@ impl GitChangesWindow {
             .child(Self::render_commits_line(&summary.commits, theme, window, context))
             .child(self.render_message_box(summary, theme, window, context))
             .child(self.render_commit_row(summary, theme, window, context))
-            .child(self.render_sections(summary, theme, window, context, hover_line))
-            .child(Self::render_stashes_header(summary, theme, window, context, hover_line, self.view.is_filtering()));
+            .child(self.render_sections(summary, theme, window, context, hover_line));
         let scrolled = div().id("git-changes-scroll").size_full().overflow_y_scroll().track_scroll(&self.scroll).child(inner);
         div()
             .relative()
@@ -2007,6 +2245,9 @@ impl GitChangesWindow {
             }
             if let Some(text) = &info.text {
                 line = line.text_color(to_color(colors.git_commits_text)).child(text.clone());
+            }
+            if let Some(tooltip) = &info.tooltip {
+                line = line.tooltip(TooltipView::builder(tooltip.clone()));
             }
             return line.into_any_element();
         }
@@ -2213,7 +2454,8 @@ impl GitChangesWindow {
             .into_any_element()
     }
 
-    /// Returns the sections that hold trees and the sections above them (GITCHANGES-003, GITCHANGES-004).
+    /// Returns the sections that hold trees, the sections above them and the Stashes section with its body when it is expanded
+    /// (GITCHANGES-003, GITCHANGES-004, GITSTASH-001).
     fn render_sections(
         &self,
         summary: &RenderSummary,
@@ -2225,25 +2467,116 @@ impl GitChangesWindow {
         let metrics = &theme.metrics;
         let is_filter_shown = self.view.is_filter_shown();
         let min_height = sections_min_height(summary, theme, is_filter_shown);
-        let mut area = div().flex_1().flex().flex_col().min_w_0().mt(to_pixels(metrics.git_changes_sections_gap)).min_h(px(min_height));
+        let mut sections_column = div().flex().flex_col().min_w_0();
+        let mut total_rows: usize = 0;
         for info in summary.sections.iter().filter(|info| info.id != "stashes") {
-            area = area.child(Self::render_section_header(info, theme, window, context, hover_line, self.view.is_filtering()));
+            sections_column = sections_column.child(Self::render_section_header(info, theme, window, context, hover_line, self.view.is_filtering()));
             if let Some(section) = info.section
                 && info.is_expanded
             {
                 if is_filter_shown {
-                    area = area.child(self.render_filter_box(section, theme, window, context));
+                    sections_column = sections_column.child(self.render_filter_box(section, theme, window, context));
                 }
                 if info.has_tree {
-                    area = area.child(self.render_tree_box(info, section, theme, context));
+                    total_rows = total_rows.saturating_add(info.tree_rows);
+                    sections_column = sections_column.child(self.render_tree_box(info, section, theme, context));
                 } else if !self.view.is_filtering()
                     && let Some(text) = info.text
                 {
-                    area = area.child(Self::render_empty_section(text, theme));
+                    sections_column = sections_column.child(Self::render_empty_section(text, theme));
                 }
             }
         }
-        area.into_any_element()
+        let sections_area = sections_column.flex_grow(row_grow(total_rows.max(1))).flex_basis(px(0.0)).min_h(px(min_height));
+        let mut column = div().flex_1().flex().flex_col().min_w_0().mt(to_pixels(metrics.git_changes_sections_gap)).min_h(px(min_height)).child(sections_area);
+        if let Some(stashes) = summary.sections.iter().find(|info| info.id == "stashes") {
+            column = column.child(self.render_stashes_section(stashes, theme, window, context, hover_line));
+        }
+        column.into_any_element()
+    }
+
+    /// Returns the Stashes section: its header and, when it is expanded, the link Drop All and the tree of stashes, or the line that says there are none
+    /// (GITSTASH-001 to GITSTASH-003).
+    fn render_stashes_section(
+        &self,
+        info: &SectionInfo,
+        theme: &Theme,
+        window: &Window,
+        context: &Context<'_, Self>,
+        hover_line: HoverLineExtension,
+    ) -> AnyElement {
+        let metrics = &theme.metrics;
+        let header = Self::render_section_header(info, theme, window, context, hover_line, self.view.is_filtering());
+        if !info.is_expanded {
+            return div().flex_none().flex().flex_col().w_full().child(header).into_any_element();
+        }
+        let body = if info.tree_rows == 0 {
+            Self::render_empty_section(info.text.unwrap_or("There are no stashes."), theme)
+        } else {
+            self.render_stashes_body(info, theme, context)
+        };
+        let min_height = metrics.git_changes_section_header_height.get() + row_grow(2) * metrics.git_changes_tree_row_height.get();
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .flex_grow(row_grow(info.tree_rows.saturating_add(1).max(1)))
+            .flex_basis(px(0.0))
+            .min_h(px(min_height))
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    /// Returns the Drop All link and the tree of stashes of the expanded Stashes section (GITSTASH-001, GITSTASH-002, GITSTASH-020).
+    fn render_stashes_body(&self, info: &SectionInfo, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
+        let metrics = &theme.metrics;
+        let colors = &theme.colors;
+        let drop_all = div()
+            .id("git-stashes-drop-all")
+            .debug_selector(|| "git-stashes-drop-all".to_owned())
+            .flex_none()
+            .w_full()
+            .h(to_pixels(metrics.git_changes_tree_row_height))
+            .flex()
+            .flex_row()
+            .items_center()
+            .pl(to_pixels(metrics.git_changes_tree_indent))
+            .text_color(to_color(colors.link_text))
+            .underline()
+            .child("Drop All")
+            .on_click(context.listener(|_: &mut Self, _: &ClickEvent, _: &mut Window, context: &mut Context<'_, Self>| {
+                let outcome = CommandDispatcher::run(DROP_ALL_STASHES, &CommandArguments::default(), context);
+                tracing::debug!(?outcome, "Drop All clicked");
+            }));
+        let min_rows = info.tree_rows.min(metrics.git_changes_min_tree_rows).max(1);
+        let min_height = row_grow(min_rows) * metrics.git_changes_tree_row_height.get();
+        let focus = self.stashes_focus.clone();
+        let tree = self.stashes_tree.clone();
+        div()
+            .debug_selector(|| "git-stashes-box".to_owned())
+            .key_context(STASHES_KEY_CONTEXT)
+            .relative()
+            .flex_grow(row_grow(info.tree_rows.max(1)))
+            .flex_basis(px(0.0))
+            .min_h(px(min_height))
+            .min_w_0()
+            .mt(to_pixels(metrics.git_changes_tree_gap))
+            .flex()
+            .flex_col()
+            .border_1()
+            .border_color(to_color(colors.git_box_border))
+            .track_focus(&focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                context.listener(move |_: &mut Self, _: &MouseDownEvent, window: &mut Window, context: &mut Context<'_, Self>| {
+                    window.focus(&focus, context);
+                }),
+            )
+            .child(drop_all)
+            .child(div().flex_1().min_h(px(0.0)).flex().flex_col().child(tree))
+            .into_any_element()
     }
 
     /// Returns the filter box of `section`: as wide as its rows, with its placeholder in gray and a magnifier at its right end (GITCHANGES-082).
@@ -2336,8 +2669,16 @@ impl GitChangesWindow {
                 window,
             )))
             .child(div().pl(to_pixels(metrics.git_changes_section_header_text_gap)).min_w_0().truncate().text_color(to_color(text_color)).child(label));
-        if let Some(section) = info.section.filter(|_| info.is_implemented) {
-            let section_id = section_name(section);
+        let toggled_id = if !info.is_implemented {
+            None
+        } else if let Some(section) = info.section {
+            Some(section_name(section))
+        } else if info.id == "stashes" {
+            Some("stashes")
+        } else {
+            None
+        };
+        if let Some(section_id) = toggled_id {
             title = title.on_click(context.listener(move |_: &mut Self, _: &ClickEvent, _: &mut Window, context: &mut Context<'_, Self>| {
                 let arguments = CommandArguments::default().with("section", section_id);
                 run_command_later(context, TOGGLE_CHANGES_SECTION, arguments);
@@ -2479,21 +2820,6 @@ impl GitChangesWindow {
             .text_color(to_color(theme.colors.git_empty_section_text))
             .child(text)
             .into_any_element()
-    }
-
-    /// Returns the header of Stashes at the bottom of the window (GITCHANGES-004).
-    fn render_stashes_header(
-        summary: &RenderSummary,
-        theme: &Theme,
-        window: &Window,
-        context: &Context<'_, Self>,
-        hover_line: HoverLineExtension,
-        is_filtering: bool,
-    ) -> AnyElement {
-        match summary.sections.iter().find(|info| info.id == "stashes") {
-            Some(info) => Self::render_section_header(info, theme, window, context, hover_line, is_filtering),
-            None => div().into_any_element(),
-        }
     }
 }
 

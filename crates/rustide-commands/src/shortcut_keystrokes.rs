@@ -3,12 +3,13 @@
 use rustide_platform::break_key_name;
 
 /// The key names shortcut texts use that differ from the keystroke names, as (shortcut text, keystroke).
-const KEY_NAMES: [(&str, &str); 19] = [
+const KEY_NAMES: [(&str, &str); 20] = [
     ("Left Arrow", "left"),
     ("Right Arrow", "right"),
     ("Up Arrow", "up"),
     ("Down Arrow", "down"),
     ("Del", "delete"),
+    ("Delete", "delete"),
     ("Esc", "escape"),
     ("Enter", "enter"),
     ("Tab", "tab"),

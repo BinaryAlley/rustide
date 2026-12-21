@@ -16,6 +16,9 @@ mod changes_selection;
 mod changes_view;
 mod changes_window;
 mod commit_cancellation;
+mod commit_file;
+mod commit_files;
+mod commit_files_state;
 mod commit_message_files;
 mod commit_messages;
 mod committed_file;
@@ -56,6 +59,9 @@ mod running_program;
 mod saving_before_operation;
 mod solution_explorer;
 mod solution_explorer_status;
+mod stash;
+mod stash_details;
+mod stash_questions;
 
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
@@ -63,13 +69,14 @@ pub mod fixtures;
 
 pub use changed_file::{ChangeKind, ChangeSection, ChangedFile, ConflictKind};
 pub use changes_window::{GIT_CHANGES_WINDOW, register_git_changes_window};
+pub use commit_file::CommitFile;
 pub use git_commands::COMMIT;
 pub use git_message::GitMessage;
-pub use git_operation::{CommitScope, FailureReason, GitOperation, IdentityScope, OperationOutcome};
+pub use git_operation::{CommitScope, FailureReason, GitOperation, IdentityScope, OperationOutcome, StashApplyMode, StashKind, StashReapply, SwitchKind};
 pub use git_program::GitProgram;
 pub use git_service::GitService;
 pub use git_service_options::GitServiceOptions;
-pub use git_settings::{ASK_BEFORE_USING_UNSAVED_FILES, CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW, COMMIT_ALL_INCLUDES_NEW_FILES};
+pub use git_settings::{ASK_BEFORE_USING_UNSAVED_FILES, CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW, COMMIT_ALL_INCLUDES_NEW_FILES, COMMIT_CHANGES_AFTER_MERGE};
 pub use git_version::GitVersion;
 pub use ongoing_operation::{OngoingOperation, OngoingOperationKind, OperationStep};
 pub use operation_runner::{OperationRunner, RunningOperation};
@@ -80,3 +87,4 @@ pub use repository_path::RepositoryPath;
 pub use repository_reader::{RepositoryReader, RunningRead};
 pub use repository_reading::RepositoryReading;
 pub use repository_snapshot::{CommitCounts, FollowedBranch, LastCommit, RepositorySnapshot};
+pub use stash::Stash;

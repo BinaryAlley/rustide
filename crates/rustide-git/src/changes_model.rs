@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    ChangeKind, ChangeSection, RepositoryPath, RepositorySnapshot,
+    ChangeKind, ChangeSection, CommitFile, RepositoryPath, RepositorySnapshot,
     changed_file::{conflict_text, letter_of, status_text},
     changes_filter::ChangesFilter,
 };
@@ -215,6 +215,21 @@ impl ChangeTrees {
     pub(crate) fn section(&self, section: ChangeSection) -> &SectionTree {
         self.sections.get(section_index(section)).unwrap_or(&EMPTY_TREE)
     }
+}
+
+/// Builds the tree of the files that a commit or stash changes, for the stash details window (GITSTASH-026, GITHISTORY-091). The tree is always a tree
+/// of joined folders, not the list view, and its rows are shown without the repository row.
+pub(crate) fn committed_files_tree(files: &[CommitFile], top_folder: &Path) -> SectionTree {
+    let tree_files: Vec<TreeFile> = files
+        .iter()
+        .map(|file| {
+            let name = shown_on_one_line(&String::from_utf8_lossy(file_name(&file.path)));
+            let folder_display = absolute_display(top_folder, &parent_path(file.path.as_bytes()));
+            let tooltip = format!("Name: {name}\nFolder: {folder_display}\nStatus: {}", file.status_text());
+            TreeFile { path: file.path.clone(), file_kind: Some(file.kind), letter: Some(file.letter()), conflict: None, tooltip }
+        })
+        .collect();
+    build_tree(&tree_files, false, SectionSort::default(), top_folder)
 }
 
 /// A file while the tree or list of a section is built.

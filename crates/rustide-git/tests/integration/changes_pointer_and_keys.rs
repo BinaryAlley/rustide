@@ -25,7 +25,17 @@ fn started(changes: &ChangesWindow) -> Option<(&'static str, Vec<String>)> {
         | GitOperation::UndoChanges { .. }
         | GitOperation::Ignore { .. }
         | GitOperation::DeleteFile { .. }
-        | GitOperation::Amend { .. } => None,
+        | GitOperation::Amend { .. }
+        | GitOperation::Stash { .. }
+        | GitOperation::ApplyStash { .. }
+        | GitOperation::PopStash { .. }
+        | GitOperation::DropStash { .. }
+        | GitOperation::DropAllStashes
+        | GitOperation::RestoreStash { .. }
+        | GitOperation::Merge { .. }
+        | GitOperation::Rebase { .. }
+        | GitOperation::Checkout { .. }
+        | GitOperation::SwitchWithStash { .. } => None,
     }
 }
 

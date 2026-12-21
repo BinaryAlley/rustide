@@ -62,7 +62,17 @@ fn started_undo(changes: &ChangesWindow) -> Option<(Vec<String>, Vec<String>)> {
         | GitOperation::SetIdentity { .. }
         | GitOperation::Ignore { .. }
         | GitOperation::DeleteFile { .. }
-        | GitOperation::Amend { .. } => None,
+        | GitOperation::Amend { .. }
+        | GitOperation::Stash { .. }
+        | GitOperation::ApplyStash { .. }
+        | GitOperation::PopStash { .. }
+        | GitOperation::DropStash { .. }
+        | GitOperation::DropAllStashes
+        | GitOperation::RestoreStash { .. }
+        | GitOperation::Merge { .. }
+        | GitOperation::Rebase { .. }
+        | GitOperation::Checkout { .. }
+        | GitOperation::SwitchWithStash { .. } => None,
     }
 }
 

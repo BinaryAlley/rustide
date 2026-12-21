@@ -3,7 +3,10 @@
 use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind, PermissionNeed};
 use rustide_user_interface::PUSH;
 
-use crate::git_commands::COMMIT;
+use crate::{
+    Stash,
+    git_commands::{COMMIT, VIEW_STASH_CHANGES},
+};
 
 /// Selects a row of a section's tree (GITCHANGES-090).
 pub(crate) const SELECT_CHANGE: CommandId = CommandId::new("git.select-change");
@@ -55,10 +58,18 @@ pub(crate) const IGNORE_FILE: CommandId = CommandId::new("git.ignore-file");
 pub(crate) const IGNORE_EXTENSION: CommandId = CommandId::new("git.ignore-extension");
 /// Deletes a new file (GITCHANGES-083).
 pub(crate) const DELETE_CHANGED_FILE: CommandId = CommandId::new("git.delete-changed-file");
-/// Sets the changes of the working tree aside, shown until stage 5 (GITCHANGES-039).
+/// Sets all changes aside in a stash, new files included (GITCHANGES-039, GITSTASH-010).
 pub(crate) const STASH_ALL: CommandId = CommandId::new("git.stash-all");
-/// Sets the changes aside and keeps what is staged, shown until stage 5 (GITCHANGES-039).
+/// Sets the changes aside and keeps what is staged (GITCHANGES-039, GITSTASH-010).
 pub(crate) const STASH_ALL_KEEP_STAGED: CommandId = CommandId::new("git.stash-all-keep-staged");
+/// Brings the changes of a stash back and keeps the stash (GITSTASH-021).
+pub(crate) const APPLY_STASH: CommandId = CommandId::new("git.apply-stash");
+/// Brings the changes of a stash back and removes the stash (GITSTASH-021).
+pub(crate) const POP_STASH: CommandId = CommandId::new("git.pop-stash");
+/// Deletes a stash (GITSTASH-024).
+pub(crate) const DROP_STASH: CommandId = CommandId::new("git.drop-stash");
+/// Deletes all stashes (GITSTASH-024).
+pub(crate) const DROP_ALL_STASHES: CommandId = CommandId::new("git.drop-all-stashes");
 /// Ticks or unticks the Amend check box (GITCHANGES-070).
 pub(crate) const TOGGLE_AMEND: CommandId = CommandId::new("git.toggle-amend");
 /// Stages both names of a rename that Rustide made (GITCHANGES-066).
@@ -180,11 +191,7 @@ pub(crate) fn placeholder_commands() -> Vec<Command> {
 
 /// Returns the commands of later stages whose danger nobody has decided yet, which are shown as not implemented (GITCHANGES-080, GITBASE-070).
 fn undecided_commands() -> Vec<Command> {
-    let commands: Vec<(&'static str, &'static str, Option<&'static str>)> = vec![
-        ("git.open-in-browser", "Open in Browser", Some("browser-window")),
-        ("git.stash-all", "Stash All (--include-untracked)", Some("stash")),
-        ("git.stash-all-keep-staged", "Stash All and Keep Staged (--keep-index)", Some("stash")),
-    ];
+    let commands: Vec<(&'static str, &'static str, Option<&'static str>)> = vec![("git.open-in-browser", "Open in Browser", Some("browser-window"))];
     commands
         .into_iter()
         .map(|(id, label, icon)| {
@@ -218,6 +225,44 @@ pub(crate) fn commit_menu(has_staged: bool) -> Vec<MenuItem> {
         MenuItem::Separator,
         MenuItem::Command(STASH_ALL),
         MenuItem::Command(STASH_ALL_KEEP_STAGED),
+    ]
+}
+
+/// Returns the command that opens the details of a stash in their tool window (GITSTASH-026).
+pub(crate) fn view_stash_changes_command() -> Command {
+    Command::new(VIEW_STASH_CHANGES, "View Changes").with_parameters(OPTIONAL_STASH)
+}
+
+/// The `stash` argument of the commands that act on one stash (GITSTASH-030).
+pub(crate) const OPTIONAL_STASH: &[CommandParameter] = &[CommandParameter {
+    name: "stash",
+    description: "The commit id of the stash; the selected stash row when left out.",
+    kind: ParameterKind::Text,
+    is_required: false,
+}];
+
+/// Returns the context menu of the stash row `stash` (GITSTASH-020).
+pub(crate) fn stash_context_menu(stash: &Stash) -> Vec<MenuItem> {
+    let on_stash = |command: CommandId, index: Option<bool>, label: &'static str| {
+        let mut row = MenuCommandRow::new(command).with_argument("stash", &stash.id).with_label(label);
+        if let Some(index) = index {
+            row = row.with_argument("index", if index { "true" } else { "false" });
+        }
+        MenuItem::CommandRow(row)
+    };
+    vec![
+        MenuItem::CommandRow(MenuCommandRow::new(VIEW_STASH_CHANGES).with_argument("stash", &stash.id)),
+        MenuItem::Separator,
+        MenuItem::Submenu {
+            label: "Apply",
+            items: vec![on_stash(APPLY_STASH, Some(true), "Apply and Restore Staged (--index)"), on_stash(APPLY_STASH, Some(false), "Apply All as Unstaged")],
+        },
+        MenuItem::Submenu {
+            label: "Pop",
+            items: vec![on_stash(POP_STASH, Some(true), "Pop and Restore Staged (--index)"), on_stash(POP_STASH, Some(false), "Pop All as Unstaged")],
+        },
+        MenuItem::Separator,
+        on_stash(DROP_STASH, None, "Drop"),
     ]
 }
 

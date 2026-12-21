@@ -93,6 +93,8 @@ pub(crate) struct ChangesView {
     menu_section: Option<ChangeSection>,
     /// The section whose filter box takes the focus as soon as its box is drawn.
     pending_filter_focus: Option<ChangeSection>,
+    /// Whether the Stashes section is expanded, which it is not at first (GITSTASH-001).
+    is_stashes_expanded: bool,
 }
 
 impl Default for ChangesView {
@@ -112,6 +114,7 @@ impl Default for ChangesView {
             filter_focused: None,
             menu_section: None,
             pending_filter_focus: None,
+            is_stashes_expanded: false,
         }
     }
 }
@@ -295,6 +298,17 @@ impl ChangesView {
         self.shown_rows(section).get(index).copied()
     }
 
+    /// Returns whether the Stashes section is expanded (GITSTASH-001).
+    pub(crate) const fn is_stashes_expanded(&self) -> bool {
+        self.is_stashes_expanded
+    }
+
+    /// Expands or collapses the Stashes section, and returns whether it is expanded now (GITSTASH-001).
+    pub(crate) fn toggle_stashes(&mut self) -> bool {
+        self.is_stashes_expanded = !self.is_stashes_expanded;
+        self.is_stashes_expanded
+    }
+
     /// Returns whether the section `section` is expanded.
     pub(crate) fn is_section_expanded(&self, section: ChangeSection) -> bool {
         self.expanded_sections.get(section_index(section)).copied().unwrap_or_default()
@@ -392,6 +406,7 @@ impl ChangesView {
         self.filter_focused = None;
         self.menu_section = None;
         self.pending_filter_focus = None;
+        self.is_stashes_expanded = false;
     }
 
     /// Expands or collapses the section `section`, if it has a tree. Returns whether it did.

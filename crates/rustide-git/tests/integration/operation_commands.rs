@@ -69,6 +69,16 @@ fn described(operation: &FakeOperation) -> (&'static str, Vec<String>) {
         GitOperation::UndoChanges { restore, delete } => ("undo-changes", names(restore).into_iter().chain(names(delete)).collect()),
         GitOperation::Ignore { .. } => ("ignore", Vec::new()),
         GitOperation::DeleteFile { .. } => ("delete-file", Vec::new()),
+        GitOperation::Stash { .. } => ("stash", Vec::new()),
+        GitOperation::ApplyStash { .. } => ("apply-stash", Vec::new()),
+        GitOperation::PopStash { .. } => ("pop-stash", Vec::new()),
+        GitOperation::DropStash { .. } => ("drop-stash", Vec::new()),
+        GitOperation::DropAllStashes => ("drop-all-stashes", Vec::new()),
+        GitOperation::RestoreStash { .. } => ("restore-stash", Vec::new()),
+        GitOperation::Merge { .. } => ("merge", Vec::new()),
+        GitOperation::Rebase { .. } => ("rebase", Vec::new()),
+        GitOperation::Checkout { .. } => ("checkout", Vec::new()),
+        GitOperation::SwitchWithStash { .. } => ("switch-with-stash", Vec::new()),
     }
 }
 

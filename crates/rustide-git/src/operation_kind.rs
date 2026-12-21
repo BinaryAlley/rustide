@@ -19,6 +19,26 @@ pub(crate) enum OperationKind {
     Ignore,
     /// It deletes a new file.
     DeleteFile,
+    /// It sets changes aside in a stash.
+    Stash,
+    /// It brings the changes of a stash back and keeps the stash.
+    ApplyStash,
+    /// It brings the changes of a stash back and removes the stash.
+    PopStash,
+    /// It deletes one stash.
+    DropStash,
+    /// It deletes all stashes.
+    DropAllStashes,
+    /// It puts a dropped stash back.
+    RestoreStash,
+    /// It merges a branch into the current one.
+    Merge,
+    /// It rebases the current branch onto another.
+    Rebase,
+    /// It checks out a branch.
+    Checkout,
+    /// It stashes changes and switches branches with them.
+    SwitchWithStash,
 }
 
 impl OperationKind {
@@ -32,6 +52,16 @@ impl OperationKind {
             GitOperation::UndoChanges { .. } => Self::UndoChanges,
             GitOperation::Ignore { .. } => Self::Ignore,
             GitOperation::DeleteFile { .. } => Self::DeleteFile,
+            GitOperation::Stash { .. } => Self::Stash,
+            GitOperation::ApplyStash { .. } => Self::ApplyStash,
+            GitOperation::PopStash { .. } => Self::PopStash,
+            GitOperation::DropStash { .. } => Self::DropStash,
+            GitOperation::DropAllStashes => Self::DropAllStashes,
+            GitOperation::RestoreStash { .. } => Self::RestoreStash,
+            GitOperation::Merge { .. } => Self::Merge,
+            GitOperation::Rebase { .. } => Self::Rebase,
+            GitOperation::Checkout { .. } => Self::Checkout,
+            GitOperation::SwitchWithStash { .. } => Self::SwitchWithStash,
         }
     }
 
@@ -45,6 +75,16 @@ impl OperationKind {
             Self::UndoChanges => "undo-changes",
             Self::Ignore => "ignore",
             Self::DeleteFile => "delete-file",
+            Self::Stash => "stash",
+            Self::ApplyStash => "apply-stash",
+            Self::PopStash => "pop-stash",
+            Self::DropStash => "drop-stash",
+            Self::DropAllStashes => "drop-all-stashes",
+            Self::RestoreStash => "restore-dropped-stash",
+            Self::Merge => "merge",
+            Self::Rebase => "rebase",
+            Self::Checkout => "checkout",
+            Self::SwitchWithStash => "switch-with-stash",
         }
     }
 
@@ -58,6 +98,16 @@ impl OperationKind {
             Self::UndoChanges => "Undoing changes",
             Self::Ignore => "Updating .gitignore",
             Self::DeleteFile => "Deleting the file",
+            Self::Stash => "Stashing changes",
+            Self::ApplyStash => "Applying the stash",
+            Self::PopStash => "Popping the stash",
+            Self::DropStash => "Dropping the stash",
+            Self::DropAllStashes => "Dropping all stashes",
+            Self::RestoreStash => "Restoring the dropped stash",
+            Self::Merge => "Merging",
+            Self::Rebase => "Rebasing",
+            Self::Checkout => "Checking out",
+            Self::SwitchWithStash => "Stashing changes and switching",
         }
     }
 
@@ -71,6 +121,16 @@ impl OperationKind {
             Self::UndoChanges => "Could not undo the changes",
             Self::Ignore => "Could not ignore the files",
             Self::DeleteFile => "Could not delete the file",
+            Self::Stash => "Could not stash the changes",
+            Self::ApplyStash => "Could not apply the stash",
+            Self::PopStash => "Could not pop the stash",
+            Self::DropStash => "Could not drop the stash",
+            Self::DropAllStashes => "Could not drop the stashes",
+            Self::RestoreStash => "Could not restore the dropped stash",
+            Self::Merge => "Could not merge",
+            Self::Rebase => "Could not rebase",
+            Self::Checkout => "Could not check out the branch",
+            Self::SwitchWithStash => "Could not switch with the changes",
         }
     }
 

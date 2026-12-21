@@ -33,7 +33,7 @@ fn create_when_no_solution_is_open_should_register_its_states_and_read_nothing()
     let ids: Vec<&str> = shell.context.read(StateRegistry::states).into_iter().map(|(id, _)| id).collect();
     let long: Vec<&str> = ids.iter().copied().filter(|id| id.starts_with("git.") && shell.context.read(|app| StateRegistry::is_long(app, id))).collect();
     assert!(ids.contains(&"git.repository"), "states: {ids:?}");
-    assert_eq!(long, ["git.changed-files"]);
+    assert_eq!(long, ["git.changed-files", "git.commit-files", "git.stashes"], "git.commit-files and git.stashes arrive with stage 5");
     assert_eq!(field(&shell.repository(), "/status"), Some(json!("no-solution")));
     assert_eq!(field(&shell.repository(), "/name"), Some(Value::Null));
     assert_eq!(field(&shell.changed_files(0, 10), "/files"), Some(json!([])));

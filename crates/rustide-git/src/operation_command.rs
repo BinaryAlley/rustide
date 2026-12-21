@@ -4,14 +4,15 @@ use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, Comman
 use rustide_user_interface::{DELETE_FILES, DISCARD_UNSAVED_WORK};
 
 use crate::{
-    ChangeKind, ChangeSection, ChangedFile, CommitScope, GitOperation, IdentityScope, OngoingOperationKind, RepositoryPath, RepositorySnapshot,
+    ChangeKind, ChangeSection, ChangedFile, CommitScope, GitOperation, IdentityScope, OngoingOperationKind, RepositoryPath, RepositorySnapshot, Stash,
+    StashApplyMode, StashKind,
     changes_filter::ChangesFilter,
     changes_selection::{SelectedPath, SelectedRows},
     git_commands::NEEDS_COMMIT,
     identity_form::identity_text,
     ignore_rules::{extension_pattern, path_pattern},
     operation_kind::OperationKind,
-    repository_state::RepositoryState,
+    repository_state::{FileCounts, RepositoryState},
 };
 
 /// What a command takes that acts on everything there is.
@@ -57,6 +58,45 @@ const STAGE_RENAME_PATHS: &[CommandParameter] = &[
     },
 ];
 
+/// The message of a stash, which is the message box's text when left out (GITSTASH-011).
+const STASH_MESSAGE: &[CommandParameter] = &[CommandParameter {
+    name: "message",
+    description: "The message of the stash; the message box when left out, and Git's own description when that is empty.",
+    kind: ParameterKind::Text,
+    is_required: false,
+}];
+
+/// The stash that a command acts on, by its commit, and how what was staged comes back (GITSTASH-021, GITSTASH-025).
+const STASH_AND_INDEX: &[CommandParameter] = &[
+    CommandParameter {
+        name: "stash",
+        description: "The commit id of the stash; the selected stash row when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "index",
+        description: "true to restore what was staged as staged (--index); false, the default, brings everything back unstaged.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
+/// The stash that a command acts on, by its commit (GITSTASH-025).
+const STASH: &[CommandParameter] = &[CommandParameter {
+    name: "stash",
+    description: "The commit id of the stash; the selected stash row when left out.",
+    kind: ParameterKind::Text,
+    is_required: false,
+}];
+
+/// The branch that a command acts on (GITBRANCH-070).
+const BRANCH: &[CommandParameter] =
+    &[CommandParameter { name: "branch", description: "The name of the branch.", kind: ParameterKind::Text, is_required: true }];
+
+/// The key context in which the Delete key drops the selected stash (GITSTASH-020).
+pub(crate) const STASHES_KEY_CONTEXT: &str = "GitStashes";
+
 /// The name and the e-mail address for commits, and where Git keeps them.
 const IDENTITY: &[CommandParameter] = &[
     CommandParameter { name: "name", description: "The name that your commits show.", kind: ParameterKind::Text, is_required: true },
@@ -85,6 +125,14 @@ pub(crate) struct OperationContext<'a> {
     pub(crate) filter: &'a str,
     /// Whether the Amend check box is ticked and applies (GITCHANGES-072).
     pub(crate) is_amend_ticked: bool,
+    /// The text of the message box that a stash takes as its message (GITSTASH-011).
+    pub(crate) stash_message: String,
+    /// The commit of the stash row that is selected in the Git Changes window (GITSTASH-030).
+    pub(crate) selected_stash: Option<String>,
+    /// The stash that was dropped last and can be restored: its commit and its reflog subject (GITSTASH-024).
+    pub(crate) dropped_stash: Option<(String, String)>,
+    /// Whether a merge makes its commit by itself when it has no conflict (GITBRANCH-060).
+    pub(crate) commits_after_merge: bool,
 }
 
 /// A command that starts an operation (GITCHANGES-090, GITBASE-096).
@@ -116,11 +164,31 @@ pub(crate) enum OperationCommand {
     DeleteChangedFile,
     /// Stages both names of a rename (GITCHANGES-066).
     StageRename,
+    /// Sets all changes aside in a stash, new files included (GITSTASH-010).
+    StashAll,
+    /// Sets changes aside in a stash and keeps what is staged in the files and the index (GITSTASH-010).
+    StashAllKeepStaged,
+    /// Brings the changes of a stash back and keeps it (GITSTASH-021).
+    ApplyStash,
+    /// Brings the changes of a stash back and removes it (GITSTASH-021).
+    PopStash,
+    /// Deletes one stash (GITSTASH-024).
+    DropStash,
+    /// Deletes all stashes (GITSTASH-024).
+    DropAllStashes,
+    /// Puts the dropped stash back into the list (GITSTASH-024).
+    RestoreDroppedStash,
+    /// Merges a branch into the current one (GITBRANCH-060).
+    MergeBranch,
+    /// Rebases the current branch onto another (GITBRANCH-061).
+    RebaseBranch,
+    /// Checks out a branch (GITBRANCH-020; the command is completed by stage 3).
+    CheckoutBranch,
 }
 
 impl OperationCommand {
     /// Every command.
-    pub(crate) const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 23] = [
         Self::Stage,
         Self::StageAll,
         Self::Unstage,
@@ -134,6 +202,16 @@ impl OperationCommand {
         Self::IgnoreExtension,
         Self::DeleteChangedFile,
         Self::StageRename,
+        Self::StashAll,
+        Self::StashAllKeepStaged,
+        Self::ApplyStash,
+        Self::PopStash,
+        Self::DropStash,
+        Self::DropAllStashes,
+        Self::RestoreDroppedStash,
+        Self::MergeBranch,
+        Self::RebaseBranch,
+        Self::CheckoutBranch,
     ];
 
     /// Returns the command as it is registered.
@@ -152,12 +230,28 @@ impl OperationCommand {
             Self::IgnoreExtension => ("git.ignore-extension", "Ignore this extension", PATH_AND_PATTERN, EDITS_GITIGNORE),
             Self::DeleteChangedFile => ("git.delete-changed-file", "Delete", PATH, AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)])),
             Self::StageRename => ("git.stage-rename", "Stage the Rename", STAGE_RENAME_PATHS, AgentAccess::Harmless),
+            Self::StashAll => ("git.stash-all", "Stash All (--include-untracked)", STASH_MESSAGE, AgentAccess::Harmless),
+            Self::StashAllKeepStaged => ("git.stash-all-keep-staged", "Stash All and Keep Staged (--keep-index)", STASH_MESSAGE, AgentAccess::Harmless),
+            Self::ApplyStash => {
+                ("git.apply-stash", "Apply Stash", STASH_AND_INDEX, AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DISCARD_UNSAVED_WORK)]))
+            }
+            Self::PopStash => ("git.pop-stash", "Pop Stash", STASH_AND_INDEX, AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DISCARD_UNSAVED_WORK)])),
+            Self::DropStash => ("git.drop-stash", "Drop Stash", STASH, AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DISCARD_UNSAVED_WORK)])),
+            Self::DropAllStashes => {
+                ("git.drop-all-stashes", "Drop All", NOTHING, AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DISCARD_UNSAVED_WORK)]))
+            }
+            Self::RestoreDroppedStash => ("git.restore-dropped-stash", "Undo", NOTHING, AgentAccess::Harmless),
+            Self::MergeBranch => ("git.merge-branch", "Merge into Current Branch", BRANCH, NEEDS_COMMIT),
+            Self::RebaseBranch => ("git.rebase-onto-branch", "Rebase Current Branch onto", BRANCH, NEEDS_COMMIT),
+            Self::CheckoutBranch => ("git.checkout-branch", "Checkout", BRANCH, AgentAccess::Harmless),
         };
         let command = Command::new(CommandId::new(id), label).with_parameters(parameters).with_agent_access(agent_access);
         match self {
             Self::CommitAll | Self::CommitStaged => command.with_shortcut("Ctrl+Enter").with_icon("commit"),
             Self::UndoChanges => command.with_icon("undo"),
             Self::DeleteChangedFile => command.with_icon("remove"),
+            Self::StashAll | Self::StashAllKeepStaged => command.with_icon("stash"),
+            Self::DropStash => command.with_icon("remove").with_shortcut("Delete").with_shortcut_context(STASHES_KEY_CONTEXT),
             Self::Stage
             | Self::StageAll
             | Self::Unstage
@@ -166,7 +260,14 @@ impl OperationCommand {
             | Self::IgnoreAndUntrack
             | Self::IgnoreFile
             | Self::IgnoreExtension
-            | Self::StageRename => command,
+            | Self::StageRename
+            | Self::ApplyStash
+            | Self::PopStash
+            | Self::DropAllStashes
+            | Self::RestoreDroppedStash
+            | Self::MergeBranch
+            | Self::RebaseBranch
+            | Self::CheckoutBranch => command,
         }
     }
 
@@ -188,6 +289,15 @@ impl OperationCommand {
             Self::UndoChanges => OperationKind::UndoChanges,
             Self::IgnoreAndUntrack | Self::IgnoreFile | Self::IgnoreExtension => OperationKind::Ignore,
             Self::DeleteChangedFile => OperationKind::DeleteFile,
+            Self::StashAll | Self::StashAllKeepStaged => OperationKind::Stash,
+            Self::ApplyStash => OperationKind::ApplyStash,
+            Self::PopStash => OperationKind::PopStash,
+            Self::DropStash => OperationKind::DropStash,
+            Self::DropAllStashes => OperationKind::DropAllStashes,
+            Self::RestoreDroppedStash => OperationKind::RestoreStash,
+            Self::MergeBranch => OperationKind::Merge,
+            Self::RebaseBranch => OperationKind::Rebase,
+            Self::CheckoutBranch => OperationKind::Checkout,
         }
     }
 
@@ -199,6 +309,47 @@ impl OperationCommand {
             Err(sentence) => return Some(OperationProblem::other(sentence)),
         };
         let counts = state.counts()?;
+        if let Some(problem) = self.commit_problem(snapshot, counts, includes_new_files, is_amend_ticked) {
+            return Some(problem);
+        }
+        if let Some(problem) = self.stash_problem(snapshot, counts) {
+            return Some(problem);
+        }
+        if let Some(problem) = self.branch_problem(snapshot) {
+            return Some(problem);
+        }
+        match self {
+            Self::StageAll if counts.changes == 0 => Some(OperationProblem::other("There are no changes to stage.")),
+            Self::UnstageAll if counts.staged == 0 => Some(OperationProblem::other("Nothing is staged.")),
+            Self::Stage
+            | Self::StageAll
+            | Self::Unstage
+            | Self::UnstageAll
+            | Self::SetIdentity
+            | Self::UndoChanges
+            | Self::IgnoreAndUntrack
+            | Self::IgnoreFile
+            | Self::IgnoreExtension
+            | Self::DeleteChangedFile
+            | Self::StageRename
+            | Self::CommitAll
+            | Self::CommitStaged
+            | Self::StashAll
+            | Self::StashAllKeepStaged
+            | Self::ApplyStash
+            | Self::PopStash
+            | Self::DropStash
+            | Self::DropAllStashes
+            | Self::RestoreDroppedStash
+            | Self::MergeBranch
+            | Self::RebaseBranch
+            | Self::CheckoutBranch => None,
+        }
+    }
+
+    /// Returns why a commit command has nothing to do in `snapshot`, with its counts `counts`, when it has not (GITCHANGES-035, GITCHANGES-036,
+    /// GITCHANGES-072).
+    fn commit_problem(self, snapshot: &RepositorySnapshot, counts: FileCounts, includes_new_files: bool, is_amend_ticked: bool) -> Option<OperationProblem> {
         let is_amend = is_amend_ticked && snapshot.commit.is_some() && snapshot.ongoing_operation.is_none();
         let is_commit = matches!(self, Self::CommitAll | Self::CommitStaged);
         if is_commit && is_in_progress(snapshot, OngoingOperationKind::Rebase) {
@@ -224,23 +375,56 @@ impl OperationCommand {
         if matches!(self, Self::CommitStaged) && counts.staged == 0 && !is_in_progress(snapshot, OngoingOperationKind::Merge) {
             return Some(OperationProblem::other("Nothing is staged."));
         }
-        match self {
-            Self::StageAll if counts.changes == 0 => Some(OperationProblem::other("There are no changes to stage.")),
-            Self::UnstageAll if counts.staged == 0 => Some(OperationProblem::other("Nothing is staged.")),
-            Self::Stage
-            | Self::StageAll
-            | Self::Unstage
-            | Self::UnstageAll
-            | Self::SetIdentity
-            | Self::UndoChanges
-            | Self::IgnoreAndUntrack
-            | Self::IgnoreFile
-            | Self::IgnoreExtension
-            | Self::DeleteChangedFile
-            | Self::StageRename
-            | Self::CommitAll
-            | Self::CommitStaged => None,
+        None
+    }
+
+    /// Returns why a stash command has nothing to do in `snapshot`, with its counts `counts`, when it has not (GITSTASH-011, GITSTASH-021).
+    fn stash_problem(self, snapshot: &RepositorySnapshot, counts: FileCounts) -> Option<OperationProblem> {
+        if matches!(self, Self::StashAll | Self::StashAllKeepStaged) {
+            if snapshot.ongoing_operation.is_some() {
+                return Some(OperationProblem::other("A merge or the like is in progress, so changes cannot be stashed."));
+            }
+            if snapshot.commit.is_none() {
+                return Some(OperationProblem::other("There are no commits yet, so changes cannot be stashed."));
+            }
+            if counts.unmerged > 0 {
+                return Some(OperationProblem::other("Some files are in conflict. Resolve the conflicts before stashing."));
+            }
+            if counts.changed_files == 0 {
+                return Some(OperationProblem::other("Nothing has changed since the last commit."));
+            }
+            if matches!(self, Self::StashAllKeepStaged) && counts.staged == 0 && counts.changes_to_known_files == 0 {
+                return Some(OperationProblem::other("There are no changes to stash that Git knows, because new files stay where they are."));
+            }
         }
+        if matches!(self, Self::ApplyStash | Self::PopStash | Self::DropStash | Self::DropAllStashes) {
+            if snapshot.ongoing_operation.is_some() {
+                return Some(OperationProblem::other("A merge or the like is in progress, so stashes cannot be changed."));
+            }
+            if snapshot.stashes.is_empty() {
+                return Some(OperationProblem::other("There are no stashes."));
+            }
+        }
+        None
+    }
+
+    /// Returns why a branch command has nothing to do in `snapshot`, when it has not (GITBRANCH-060, GITBRANCH-061, GITBRANCH-022).
+    fn branch_problem(self, snapshot: &RepositorySnapshot) -> Option<OperationProblem> {
+        if !matches!(self, Self::MergeBranch | Self::RebaseBranch | Self::CheckoutBranch) {
+            return None;
+        }
+        if snapshot.ongoing_operation.is_some() {
+            return Some(OperationProblem::other("A merge or the like is in progress, so branches cannot be switched."));
+        }
+        if matches!(self, Self::MergeBranch | Self::RebaseBranch) {
+            if snapshot.commit.is_none() {
+                return Some(OperationProblem::other("There are no commits yet."));
+            }
+            if snapshot.branch.is_none() {
+                return Some(OperationProblem::other("No branch is checked out."));
+            }
+        }
+        None
     }
 
     /// Returns the operation that the command starts in the repository `snapshot` with `arguments`.
@@ -249,59 +433,203 @@ impl OperationCommand {
     ///
     /// Returns why the arguments name nothing it can act on, in a sentence.
     pub(crate) fn operation(self, snapshot: &RepositorySnapshot, arguments: &CommandArguments, context: OperationContext<'_>) -> Result<GitOperation, String> {
-        let OperationContext { message, includes_new_files, selected, filter, is_amend_ticked } = context;
-        let path = arguments.get("path");
-        let filter = (!filter.is_empty()).then(|| ChangesFilter::new(filter));
+        if let Some(result) = self.change_operation(snapshot, arguments, &context) {
+            return result;
+        }
+        if let Some(result) = self.file_operation(snapshot, arguments, &context) {
+            return result;
+        }
+        let OperationContext { stash_message, selected_stash, dropped_stash, commits_after_merge, .. } = context;
         match self {
-            Self::Stage => match path {
-                Some(path) => stage_named(snapshot, path),
-                None => stage_selected(snapshot, selected.changes.as_ref()).map(|paths| GitOperation::Stage { paths }),
+            Self::StashAll => Ok(GitOperation::Stash { message: stash_message_of(arguments, &stash_message), kind: StashKind::All }),
+            Self::StashAllKeepStaged => Ok(GitOperation::Stash { message: stash_message_of(arguments, &stash_message), kind: StashKind::KeepStaged }),
+            Self::ApplyStash => {
+                let stash = stash_argument(snapshot, arguments, selected_stash.as_deref())?;
+                Ok(GitOperation::ApplyStash { stash, mode: stash_mode_argument(arguments)? })
+            }
+            Self::PopStash => {
+                let stash = stash_argument(snapshot, arguments, selected_stash.as_deref())?;
+                Ok(GitOperation::PopStash { stash, mode: stash_mode_argument(arguments)? })
+            }
+            Self::DropStash => Ok(GitOperation::DropStash { stash: stash_argument(snapshot, arguments, selected_stash.as_deref())? }),
+            Self::DropAllStashes => Ok(GitOperation::DropAllStashes),
+            Self::RestoreDroppedStash => match dropped_stash {
+                Some((id, subject)) => Ok(GitOperation::RestoreStash { id, subject }),
+                None => Err("There is no dropped stash to restore.".to_owned()),
             },
+            Self::MergeBranch => {
+                let branch = branch_argument(arguments)?;
+                let current = snapshot.branch.clone().ok_or_else(|| "No branch is checked out, so there is nothing to merge into.".to_owned())?;
+                if branch == current {
+                    return Err("A branch cannot be merged into itself.".to_owned());
+                }
+                Ok(GitOperation::Merge { branch, is_commit_made: commits_after_merge })
+            }
+            Self::RebaseBranch => {
+                let branch = branch_argument(arguments)?;
+                let current = snapshot.branch.clone().ok_or_else(|| "No branch is checked out, so there is nothing to rebase.".to_owned())?;
+                if branch == current {
+                    return Err("A branch cannot be rebased onto itself.".to_owned());
+                }
+                Ok(GitOperation::Rebase { branch })
+            }
+            Self::CheckoutBranch => Ok(GitOperation::Checkout { branch: branch_argument(arguments)? }),
+            Self::Stage
+            | Self::StageAll
+            | Self::Unstage
+            | Self::UnstageAll
+            | Self::CommitAll
+            | Self::CommitStaged
+            | Self::SetIdentity
+            | Self::UndoChanges
+            | Self::IgnoreAndUntrack
+            | Self::IgnoreFile
+            | Self::IgnoreExtension
+            | Self::DeleteChangedFile
+            | Self::StageRename => Err("The command starts no operation.".to_owned()),
+        }
+    }
+
+    /// Returns the operation of a command that stages, unstages or commits, or `None` when `self` is another command (GITCHANGES-035, GITCHANGES-036).
+    fn change_operation(
+        self,
+        snapshot: &RepositorySnapshot,
+        arguments: &CommandArguments,
+        context: &OperationContext<'_>,
+    ) -> Option<Result<GitOperation, String>> {
+        let path = arguments.get("path");
+        let filter = (!context.filter.is_empty()).then(|| ChangesFilter::new(context.filter));
+        let is_amend = context.is_amend_ticked && snapshot.commit.is_some() && snapshot.ongoing_operation.is_none();
+        match self {
+            Self::Stage => Some(match path {
+                Some(path) => stage_named(snapshot, path),
+                None => stage_selected(snapshot, context.selected.changes.as_ref()).map(|paths| GitOperation::Stage { paths }),
+            }),
             Self::StageAll => {
                 let paths = snapshot.files_at_matching(ChangeSection::Changes, None, filter.as_ref());
-                if paths.is_empty() { Err("There are no changes to stage.".to_owned()) } else { Ok(GitOperation::Stage { paths }) }
+                Some(if paths.is_empty() { Err("There are no changes to stage.".to_owned()) } else { Ok(GitOperation::Stage { paths }) })
             }
-            Self::Unstage => match path {
+            Self::Unstage => Some(match path {
                 Some(path) => unstage_named(snapshot, path),
-                None => unstage_selected(snapshot, selected.staged.as_ref()).map(|paths| GitOperation::Unstage { paths }),
-            },
+                None => unstage_selected(snapshot, context.selected.staged.as_ref()).map(|paths| GitOperation::Unstage { paths }),
+            }),
             Self::UnstageAll => {
                 let paths = snapshot.files_at_matching(ChangeSection::Staged, None, filter.as_ref());
-                if paths.is_empty() { Err("Nothing is staged.".to_owned()) } else { Ok(GitOperation::Unstage { paths }) }
+                Some(if paths.is_empty() { Err("Nothing is staged.".to_owned()) } else { Ok(GitOperation::Unstage { paths }) })
             }
             Self::CommitAll => {
-                let scope = if includes_new_files { CommitScope::AllChanges } else { CommitScope::ChangesToKnownFiles };
-                Ok(commit_operation(message, scope, is_amend_ticked && snapshot.commit.is_some() && snapshot.ongoing_operation.is_none()))
+                let scope = if context.includes_new_files { CommitScope::AllChanges } else { CommitScope::ChangesToKnownFiles };
+                Some(Ok(commit_operation(context.message.clone(), scope, is_amend)))
             }
-            Self::CommitStaged => {
-                let scope = CommitScope::Staged;
-                Ok(commit_operation(message, scope, is_amend_ticked && snapshot.commit.is_some() && snapshot.ongoing_operation.is_none()))
-            }
-            Self::SetIdentity => Ok(GitOperation::SetIdentity {
-                name: identity_part(arguments, "name", "The name")?,
-                email: identity_part(arguments, "email", "The e-mail address")?,
-                scope: identity_scope_argument(arguments)?,
-            }),
-            Self::UndoChanges => undo_changes_operation(snapshot, path, selected),
-            Self::IgnoreAndUntrack => {
-                let (file, _) = changed_file_argument(snapshot, path, selected)?;
-                Ok(GitOperation::Ignore { entries: vec![path_pattern(&file.path)?], untrack: Some(file.path) })
-            }
-            Self::IgnoreFile => {
-                let (file, _) = changed_file_argument(snapshot, path, selected)?;
-                Ok(GitOperation::Ignore { entries: vec![path_pattern(&file.path)?], untrack: None })
-            }
-            Self::IgnoreExtension => Ok(GitOperation::Ignore { entries: vec![ignore_extension_pattern(snapshot, path, selected, arguments)?], untrack: None }),
-            Self::DeleteChangedFile => {
-                let (file, section) = changed_file_argument(snapshot, path, selected)?;
+            Self::CommitStaged => Some(Ok(commit_operation(context.message.clone(), CommitScope::Staged, is_amend))),
+            Self::StageRename
+            | Self::SetIdentity
+            | Self::UndoChanges
+            | Self::IgnoreAndUntrack
+            | Self::IgnoreFile
+            | Self::IgnoreExtension
+            | Self::DeleteChangedFile
+            | Self::StashAll
+            | Self::StashAllKeepStaged
+            | Self::ApplyStash
+            | Self::PopStash
+            | Self::DropStash
+            | Self::DropAllStashes
+            | Self::RestoreDroppedStash
+            | Self::MergeBranch
+            | Self::RebaseBranch
+            | Self::CheckoutBranch => None,
+        }
+    }
+
+    /// Returns the operation of a command that acts on a file or on what is selected, or `None` when `self` is another command (GITCHANGES-062).
+    fn file_operation(
+        self,
+        snapshot: &RepositorySnapshot,
+        arguments: &CommandArguments,
+        context: &OperationContext<'_>,
+    ) -> Option<Result<GitOperation, String>> {
+        let path = arguments.get("path");
+        match self {
+            Self::SetIdentity => Some(identity_part(arguments, "name", "The name").and_then(|name| {
+                Ok(GitOperation::SetIdentity {
+                    name,
+                    email: identity_part(arguments, "email", "The e-mail address")?,
+                    scope: identity_scope_argument(arguments)?,
+                })
+            })),
+            Self::UndoChanges => Some(undo_changes_operation(snapshot, path, context.selected)),
+            Self::IgnoreAndUntrack => Some(
+                changed_file_argument(snapshot, path, context.selected)
+                    .and_then(|(file, _)| Ok(GitOperation::Ignore { entries: vec![path_pattern(&file.path)?], untrack: Some(file.path) })),
+            ),
+            Self::IgnoreFile => Some(
+                changed_file_argument(snapshot, path, context.selected)
+                    .and_then(|(file, _)| Ok(GitOperation::Ignore { entries: vec![path_pattern(&file.path)?], untrack: None })),
+            ),
+            Self::IgnoreExtension => Some(
+                ignore_extension_pattern(snapshot, path, context.selected, arguments)
+                    .map(|pattern| GitOperation::Ignore { entries: vec![pattern], untrack: None }),
+            ),
+            Self::DeleteChangedFile => Some(changed_file_argument(snapshot, path, context.selected).and_then(|(file, section)| {
                 if section != ChangeSection::Changes || file.kind != ChangeKind::Added {
                     return Err(format!("{} is not a new file that Git does not know yet, so it cannot be deleted here.", file.path.to_shown_text()));
                 }
                 Ok(GitOperation::DeleteFile { path: file.path })
-            }
-            Self::StageRename => stage_rename(snapshot, arguments),
+            })),
+            Self::StageRename => Some(stage_rename(snapshot, arguments)),
+            Self::Stage
+            | Self::StageAll
+            | Self::Unstage
+            | Self::UnstageAll
+            | Self::CommitAll
+            | Self::CommitStaged
+            | Self::StashAll
+            | Self::StashAllKeepStaged
+            | Self::ApplyStash
+            | Self::PopStash
+            | Self::DropStash
+            | Self::DropAllStashes
+            | Self::RestoreDroppedStash
+            | Self::MergeBranch
+            | Self::RebaseBranch
+            | Self::CheckoutBranch => None,
         }
     }
+}
+
+/// Returns the message of a stash: the one in `arguments`, or the text of the message box when it is left out (GITSTASH-011).
+fn stash_message_of(arguments: &CommandArguments, box_message: &str) -> String {
+    arguments.get("message").map_or_else(|| box_message.to_owned(), str::to_owned)
+}
+
+/// Returns the commit of the stash that a command names, or the selected stash row when it names none (GITSTASH-025, GITSTASH-030).
+fn stash_argument(snapshot: &RepositorySnapshot, arguments: &CommandArguments, selected: Option<&str>) -> Result<String, String> {
+    let stash = arguments.get("stash").or(selected).ok_or_else(|| "A stash is needed, not a place in the list.".to_owned())?;
+    if find_stash(snapshot, stash).is_none() {
+        return Err(format!("There is no stash with commit {stash}."));
+    }
+    Ok(stash.to_owned())
+}
+
+/// Returns the stash with the commit `id`, if there is one (GITSTASH-025).
+pub(crate) fn find_stash<'stashes>(snapshot: &'stashes RepositorySnapshot, id: &str) -> Option<&'stashes Stash> {
+    snapshot.stashes.iter().find(|stash| stash.id == id)
+}
+
+/// Returns how applying a stash brings back what was staged, from the `index` argument (GITSTASH-021).
+fn stash_mode_argument(arguments: &CommandArguments) -> Result<StashApplyMode, String> {
+    match arguments.get("index") {
+        None | Some("false") => Ok(StashApplyMode::AllUnstaged),
+        Some("true") => Ok(StashApplyMode::RestoreStaged),
+        Some(other) => Err(format!("{other} is not true or false for index.")),
+    }
+}
+
+/// Returns the branch that a command names, without spaces around it.
+fn branch_argument(arguments: &CommandArguments) -> Result<String, String> {
+    let branch = arguments.get("branch").map_or_default(str::trim);
+    if branch.is_empty() { Err("A branch is needed.".to_owned()) } else { Ok(branch.to_owned()) }
 }
 
 /// Why an operation cannot run right now, from [`OperationCommand::problem`] (GITCHANGES-035, GITCHANGES-036).

@@ -14,9 +14,9 @@ use std::{
 use rustide_platform::{RecycleBin, ignores_letter_case};
 
 use crate::{
-    GitOperation, OperationRunner, RepositoryPath, RepositoryReader, RunningOperation, RunningRead,
+    CommitFile, GitMessage, GitOperation, OperationRunner, RepositoryPath, RepositoryReader, RunningOperation, RunningRead,
     commit_cancellation::CommitCancellation,
-    committed_file,
+    commit_files, committed_file,
     operation_run::OperationRun,
     repository_read::RepositoryRead,
     running_program::{EndOnDrop, RunningProgram},
@@ -174,5 +174,9 @@ impl RepositoryReader for GitProgram {
         } else {
             committed_file::read(self, top_folder, commit, path)
         }
+    }
+
+    fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage> {
+        commit_files::read(self, top_folder, commit)
     }
 }

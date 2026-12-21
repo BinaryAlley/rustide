@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use rustide_testkit::{DeterministicRandom, Override};
 
-use crate::{ChangeKind, ChangeSection, ChangedFile, CommitCounts, FollowedBranch, LastCommit, OngoingOperation, RepositoryPath, RepositorySnapshot};
+use crate::{ChangeKind, ChangeSection, ChangedFile, CommitCounts, FollowedBranch, LastCommit, OngoingOperation, RepositoryPath, RepositorySnapshot, Stash};
 
 /// Creates [`RepositorySnapshot`] values for tests.
 #[derive(Debug, Default)]
@@ -49,6 +49,7 @@ impl RepositorySnapshotFixture {
             ignored_folders,
             all_ignored_folders,
             ignored_files: overrides.ignored_files.resolve(Vec::new),
+            stashes: overrides.stashes.resolve(Vec::new),
             branch,
             top_folder,
         }
@@ -95,4 +96,6 @@ pub struct RepositorySnapshotOverrides {
     pub all_ignored_folders: Override<Vec<RepositoryPath>>,
     /// The files that Git ignores.
     pub ignored_files: Override<Vec<RepositoryPath>>,
+    /// The stashes, newest first.
+    pub stashes: Override<Vec<Stash>>,
 }

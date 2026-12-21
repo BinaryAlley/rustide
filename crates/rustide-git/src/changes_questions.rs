@@ -134,7 +134,7 @@ fn undo_items(snapshot: &RepositorySnapshot, facts: &UndoFacts) -> Vec<QuestionI
 }
 
 /// Returns the absolute path of `path` below `top_folder`.
-fn absolute_path(top_folder: &Path, path: &RepositoryPath) -> PathBuf {
+pub(crate) fn absolute_path(top_folder: &Path, path: &RepositoryPath) -> PathBuf {
     match rustide_platform::path_from_bytes(path.as_bytes()) {
         Some(relative) => relative.components().fold(top_folder.to_path_buf(), |mut full, part| {
             full.push(part.as_os_str());
@@ -145,7 +145,7 @@ fn absolute_path(top_folder: &Path, path: &RepositoryPath) -> PathBuf {
 }
 
 /// Returns the absolute path of the folder that holds `path`, when `path` lies in a folder.
-fn absolute_folder(top_folder: &Path, path: &RepositoryPath) -> Option<String> {
+pub(crate) fn absolute_folder(top_folder: &Path, path: &RepositoryPath) -> Option<String> {
     let end = path.as_bytes().iter().rposition(|byte| *byte == b'/')?;
     let folder = RepositoryPath::from_bytes(path.as_bytes().get(..end).unwrap_or_default().to_vec());
     let mut place = top_folder.to_path_buf();

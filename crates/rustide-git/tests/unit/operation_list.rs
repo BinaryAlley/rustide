@@ -29,6 +29,7 @@ fn requested(operation: GitOperation) -> RequestedOperation {
         origin: CommandOrigin::User,
         typed_message: None,
         is_finishing: false,
+        success_message: None,
     }
 }
 

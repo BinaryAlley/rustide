@@ -9,10 +9,13 @@ use std::{
 use async_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 
-use crate::{RepositoryPath, RepositoryReader, RepositoryReading, RunningRead};
+use crate::{CommitFile, GitMessage, RepositoryPath, RepositoryReader, RepositoryReading, RunningRead};
 
 /// The text each committed file answers with, by commit and path.
 type CommittedAnswers = HashMap<(String, Vec<u8>), Option<String>>;
+
+/// The files each commit answers with, by commit, or what Git said.
+type CommitFileAnswers = HashMap<String, Result<Vec<CommitFile>, GitMessage>>;
 
 /// A repository reader whose reads the test ends: a read runs until the test answers it, and nothing is read from disk.
 #[derive(Debug, Clone)]
@@ -25,12 +28,23 @@ pub struct FakeRepositoryReader {
     committed_reads: Arc<Mutex<Vec<(PathBuf, String, RepositoryPath)>>>,
     /// The text each committed file answers with, by commit and path; a missing entry has none.
     committed_answers: Arc<Mutex<CommittedAnswers>>,
+    /// The commits whose files were asked for, as the top folder and the commit.
+    commit_file_reads: Arc<Mutex<Vec<(PathBuf, String)>>>,
+    /// The files each commit answers with, or what Git said; a missing entry is a failure that says nothing was answered.
+    commit_file_answers: Arc<Mutex<CommitFileAnswers>>,
 }
 
 impl Default for FakeRepositoryReader {
     fn default() -> Self {
         let (started, reads) = async_channel::unbounded();
-        Self { started, reads, committed_reads: Arc::new(Mutex::new(Vec::new())), committed_answers: Arc::new(Mutex::new(HashMap::new())) }
+        Self {
+            started,
+            reads,
+            committed_reads: Arc::new(Mutex::new(Vec::new())),
+            committed_answers: Arc::new(Mutex::new(HashMap::new())),
+            commit_file_reads: Arc::new(Mutex::new(Vec::new())),
+            commit_file_answers: Arc::new(Mutex::new(HashMap::new())),
+        }
     }
 }
 
@@ -49,6 +63,21 @@ impl FakeRepositoryReader {
     pub fn committed_file_reads(&self) -> Vec<(PathBuf, String, RepositoryPath)> {
         self.committed_reads.lock().clone()
     }
+
+    /// Makes every read of the files of `commit` answer with `files`.
+    pub fn answer_commit_files(&self, commit: &str, files: Vec<CommitFile>) {
+        self.commit_file_answers.lock().insert(commit.to_owned(), Ok(files));
+    }
+
+    /// Makes every read of the files of `commit` fail with `message`.
+    pub fn fail_commit_files(&self, commit: &str, message: &str) {
+        self.commit_file_answers.lock().insert(commit.to_owned(), Err(GitMessage::from_output(message.as_bytes())));
+    }
+
+    /// Returns the reads of the files of commits that were asked for, in order: the top folder and the commit.
+    pub fn commit_file_reads(&self) -> Vec<(PathBuf, String)> {
+        self.commit_file_reads.lock().clone()
+    }
 }
 
 impl RepositoryReader for FakeRepositoryReader {
@@ -62,6 +91,15 @@ impl RepositoryReader for FakeRepositoryReader {
     fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String> {
         self.committed_reads.lock().push((top_folder.to_owned(), commit.to_owned(), path.clone()));
         self.committed_answers.lock().get(&(commit.to_owned(), path.as_bytes().to_vec())).cloned().flatten()
+    }
+
+    fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage> {
+        self.commit_file_reads.lock().push((top_folder.to_owned(), commit.to_owned()));
+        self.commit_file_answers
+            .lock()
+            .get(commit)
+            .cloned()
+            .unwrap_or_else(|| Err(GitMessage::from_output(b"The files of this commit were not answered in the test.")))
     }
 }
 

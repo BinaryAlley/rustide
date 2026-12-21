@@ -11,7 +11,8 @@ use std::{
 
 use crate::{
     CommitCounts, FollowedBranch, GitMessage, GitProgram, GitVersion, LastCommit, OngoingOperation, OngoingOperationKind, RepositoryReading,
-    RepositorySnapshot, operation_files::OperationFiles, repository_status::RepositoryStatus, running_program::RunningProgram,
+    RepositorySnapshot, Stash, commit_files::count_listing, operation_files::OperationFiles, repository_status::RepositoryStatus,
+    running_program::RunningProgram, stash::stash_message_and_branch,
 };
 
 /// How many bytes of what Git prints are taken over at once. A repository with 100,000 changed files has a status of about 15 MB.
@@ -79,6 +80,7 @@ impl RepositoryRead {
         let prepared_message = ongoing_operation.is_some().then(|| self.read_prepared_message(&place.data)).flatten();
         let last_commit = status.commit.as_ref().and_then(|_| self.read_last_commit());
         let data_folders = if place.data == place.common { vec![place.data] } else { vec![place.common, place.data] };
+        let stashes = self.read_stashes();
         Ok(RepositorySnapshot {
             top_folder: place.top,
             data_folders,
@@ -93,6 +95,7 @@ impl RepositoryRead {
             ignored_folders: status.ignored_folders,
             all_ignored_folders: status.all_ignored_folders,
             ignored_files: status.ignored_files,
+            stashes,
         })
     }
 
@@ -172,6 +175,60 @@ impl RepositoryRead {
         let text = self.run_in_folder(&["rev-parse", "--show-toplevel"], read_text)?.into_output()?;
         // Git writes slashes everywhere, and the system's own separators are put between the parts again.
         Ok(Path::new(&text).components().collect())
+    }
+
+    /// Reads the stashes of the repository, newest first, each with its message, its branch, the date it was made, the commit it is based on and how
+    /// many files it changes (GITSTASH-002, GITSTASH-030). What cannot be read of one stash leaves it out, since a repository that can be read must stay
+    /// readable.
+    fn read_stashes(&self) -> Vec<Stash> {
+        let format = "--format=%H%x1f%gd%x1f%gs%x1f%ci%x1f%ct%x1f%P%x1f%B";
+        let listed = self.run_in_folder(&["stash", "list", "-z", format], read_bytes).and_then(GitRun::into_output);
+        let listed = match listed {
+            Ok(listed) => listed,
+            Err(reading) => {
+                tracing::warn!(?reading, "the stashes of the repository could not be read");
+                return Vec::new();
+            }
+        };
+        let mut stashes = Vec::new();
+        for record in listed.split(|byte| *byte == 0).filter(|record| !record.is_empty()) {
+            let Some(stash) = self.stash_from_record(record) else { continue };
+            stashes.push(stash);
+        }
+        stashes
+    }
+
+    /// Returns the stash that one record of `git stash list` describes, or `None` when it cannot be understood.
+    fn stash_from_record(&self, record: &[u8]) -> Option<Stash> {
+        let text = String::from_utf8_lossy(record);
+        let fields: Vec<&str> = text.splitn(7, '\u{1f}').collect();
+        let [id, place, subject, date, timestamp, parents, raw] = fields.as_slice() else { return None };
+        let timestamp = timestamp.parse().ok()?;
+        let base_commit = parents.split_whitespace().next().unwrap_or_default().to_owned();
+        let (message, branch) = stash_message_and_branch(raw);
+        let file_count = self.stash_file_count(id);
+        Some(Stash {
+            id: (*id).to_owned(),
+            subject: (*subject).to_owned(),
+            message,
+            branch,
+            date: (*date).to_owned(),
+            timestamp,
+            place: (*place).to_owned(),
+            base_commit,
+            file_count,
+        })
+    }
+
+    /// Returns how many files the stash with the commit `id` changes, new files included (GITSTASH-002).
+    fn stash_file_count(&self, id: &str) -> u64 {
+        self.run_in_folder(&["stash", "show", "--name-status", "-z", "--include-untracked", id], |output| {
+            let mut bytes = Vec::new();
+            output.read_to_end(&mut bytes)?;
+            Ok(bytes)
+        })
+        .and_then(GitRun::into_output)
+        .map_or(0, |bytes| count_listing(&bytes))
     }
 
     /// Reads the branch and the changed files.
@@ -296,6 +353,13 @@ impl<Output> GitRun<Output> {
             Err(error) => Err(unreadable(&format!("What Git printed could not be read: {error}"))),
         }
     }
+}
+
+/// Reads an output whole, as bytes.
+pub(crate) fn read_bytes(output: &mut dyn BufRead) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    output.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// Reads a short output whole, without the line break at its end.

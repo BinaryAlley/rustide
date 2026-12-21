@@ -9,6 +9,12 @@ pub(crate) const REFRESH: CommandId = CommandId::new("git.refresh");
 /// Replaces the text of the message box.
 pub(crate) const SET_COMMIT_MESSAGE: CommandId = CommandId::new("git.set-commit-message");
 
+/// Reads the files of a commit or stash (GITHISTORY-091, GITSTASH-030).
+pub(crate) const COMMIT_FILES: CommandId = CommandId::new("git.commit-files");
+
+/// Opens the details of a stash in their tool window (GITSTASH-026).
+pub(crate) const VIEW_STASH_CHANGES: CommandId = CommandId::new("git.view-stash-changes");
+
 /// Closes the message bar (GITBASE-034).
 pub(crate) const CLOSE_MESSAGE: CommandId = CommandId::new("git.close-message");
 

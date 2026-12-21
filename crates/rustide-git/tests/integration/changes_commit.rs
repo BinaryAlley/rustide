@@ -303,8 +303,8 @@ fn commit_menu_when_something_is_staged_or_not_should_name_it() {
             format!("Commit {what} and Push (not implemented)"),
             format!("Commit {what} and Sync (not implemented)"),
             "-".to_owned(),
-            "Stash All (--include-untracked) (not implemented)".to_owned(),
-            "Stash All and Keep Staged (--keep-index) (not implemented)".to_owned(),
+            "Stash All (--include-untracked)".to_owned(),
+            "Stash All and Keep Staged (--keep-index)".to_owned(),
         ];
         changes.run("git.set-commit-message", &[("text", "Fix")]);
 

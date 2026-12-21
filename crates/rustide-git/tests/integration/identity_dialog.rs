@@ -296,7 +296,17 @@ fn confirm_identity_when_the_message_changed_meanwhile_should_commit_the_attempt
         | GitOperation::UndoChanges { .. }
         | GitOperation::Ignore { .. }
         | GitOperation::DeleteFile { .. }
-        | GitOperation::Amend { .. }) => format!("{other:?}"),
+        | GitOperation::Amend { .. }
+        | GitOperation::Stash { .. }
+        | GitOperation::ApplyStash { .. }
+        | GitOperation::PopStash { .. }
+        | GitOperation::DropStash { .. }
+        | GitOperation::DropAllStashes
+        | GitOperation::RestoreStash { .. }
+        | GitOperation::Merge { .. }
+        | GitOperation::Rebase { .. }
+        | GitOperation::Checkout { .. }
+        | GitOperation::SwitchWithStash { .. }) => format!("{other:?}"),
     };
     assert!(commit.end(OperationOutcome::Succeeded { commit: Some("1a2b3c4d".to_owned()) }));
     shell.answer_reads(&clean);

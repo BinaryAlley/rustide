@@ -57,6 +57,8 @@ pub(crate) struct RequestedOperation {
     pub(crate) typed_message: Option<String>,
     /// Whether it is a commit that finishes a merge or the like.
     pub(crate) is_finishing: bool,
+    /// What the message bar says when it succeeded, when it says something other than a commit (GITSTASH-011, GITSTASH-024).
+    pub(crate) success_message: Option<String>,
 }
 
 /// What is known about an operation from its start on.
@@ -72,6 +74,10 @@ pub(crate) struct StartedOperation {
     pub(crate) typed_message: Option<String>,
     /// Whether it is a commit that finishes a merge or the like.
     pub(crate) is_finishing: bool,
+    /// What the message bar says when it succeeded, when it says something other than a commit (GITSTASH-011, GITSTASH-024).
+    pub(crate) success_message: Option<String>,
+    /// Who wants it, which a question asked after it still says (QUESTION-065).
+    pub(crate) origin: CommandOrigin,
 }
 
 /// The operation that runs.
@@ -167,6 +173,8 @@ impl OperationList {
             top_folder: requested.top_folder.clone(),
             typed_message: requested.typed_message.take(),
             is_finishing: requested.is_finishing,
+            success_message: requested.success_message.take(),
+            origin: requested.origin,
         };
         self.running = Some(RunningEntry { started, canceller: None });
         Some((number, requested))

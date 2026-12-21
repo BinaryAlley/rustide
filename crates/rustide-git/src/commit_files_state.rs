@@ -1,0 +1,49 @@
+//! The [`CommitFilesState`] type: the files of one commit or stash that `git.commit-files` read (GITHISTORY-091, GITSTASH-026).
+
+use rustide_user_interface::StatePart;
+use serde_json::{Value, json};
+
+use crate::{CommitFile, RepositoryPath};
+
+/// The files of the commit or stash that was read last, and whether a read is running.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct CommitFilesState {
+    /// The commit whose files these are or will be.
+    pub(crate) commit: Option<String>,
+    /// The files, sorted by path.
+    pub(crate) files: Vec<CommitFile>,
+    /// Whether they are being read.
+    pub(crate) is_loading: bool,
+    /// What failed when they could not be read.
+    pub(crate) problem: Option<String>,
+    /// The number of the last answer, which grows when the files changed.
+    pub(crate) state_number: u64,
+}
+
+impl CommitFilesState {
+    /// Returns the part `part` of the state `git.commit-files` (GITHISTORY-091).
+    pub(crate) fn to_json(&self, part: StatePart) -> Value {
+        let files: Vec<Value> = self
+            .files
+            .iter()
+            .skip(part.start())
+            .take(part.count())
+            .map(|file| {
+                json!({
+                    "path": file.path.to_text(),
+                    "letter": file.letter(),
+                    "oldPath": file.old_path.as_ref().map(RepositoryPath::to_text),
+                })
+            })
+            .collect();
+        json!({
+            "commit": self.commit,
+            "isLoading": self.is_loading,
+            "problem": self.problem,
+            "stateNumber": self.state_number,
+            "fileCount": self.files.len(),
+            "firstFile": part.start(),
+            "files": files,
+        })
+    }
+}

@@ -16,9 +16,11 @@ use std::{
 use rustide_platform::{RecycleBin, RecycleBinError, path_from_bytes, write_whole_file};
 
 use crate::{
-    CommitScope, FailureReason, GitMessage, GitOperation, GitProgram, IdentityScope, OperationOutcome, RepositoryPath, RepositoryReading,
+    CommitScope, FailureReason, GitMessage, GitOperation, GitProgram, IdentityScope, OngoingOperationKind, OperationOutcome, RepositoryPath, RepositoryReading,
+    StashApplyMode, StashKind, StashReapply, SwitchKind,
     commit_cancellation::CommitCancellation,
     ignore_rules::with_entries,
+    operation_files::OperationFiles,
     repository_read::{GitRun, RepositoryRead, read_text},
     repository_status::read_record,
     running_program::RunningProgram,
@@ -101,8 +103,185 @@ impl OperationRun {
             GitOperation::Ignore { entries, untrack } => self.ignore(entries, untrack.as_ref()).map(|()| None),
             GitOperation::DeleteFile { path } => self.delete_new_file(path).map(|()| None),
             GitOperation::Amend { message, scope } => self.commit(message, *scope, true),
+            GitOperation::Stash { message, kind } => self.stash(message, *kind).map(|()| None),
+            GitOperation::ApplyStash { stash, mode } => self.apply_stash(stash, *mode, false).map(|()| None),
+            GitOperation::PopStash { stash, mode } => self.apply_stash(stash, *mode, true).map(|()| None),
+            GitOperation::DropStash { stash } => self.drop_stash(stash).map(|()| None),
+            GitOperation::DropAllStashes => self.drop_all_stashes().map(|()| None),
+            GitOperation::RestoreStash { id, subject } => self.restore_stash(id, subject).map(|()| None),
+            GitOperation::Merge { branch, is_commit_made } => self.merge(branch, *is_commit_made).map(|()| None),
+            GitOperation::Rebase { branch } => self.rebase(branch).map(|()| None),
+            GitOperation::Checkout { branch } => self.checkout(branch).map(|()| None),
+            GitOperation::SwitchWithStash { branch, kind, reapply } => self.switch_with_stash(branch, *kind, *reapply).map(|()| None),
         };
         commit.map_or_else(|outcome| outcome, |commit| OperationOutcome::Succeeded { commit })
+    }
+
+    /// Sets changes aside in a stash (GITSTASH-010, GITSTASH-011). Temporary files of saves stay on the disk and out of the stash (GITBASE-099).
+    fn stash(&self, message: &str, kind: StashKind) -> Result<(), OperationOutcome> {
+        let temporary_files = self.temporary_files()?;
+        let mut arguments: Vec<&str> = vec!["stash", "push"];
+        match kind {
+            StashKind::All => arguments.push("--include-untracked"),
+            StashKind::KeepStaged => arguments.push("--keep-index"),
+        }
+        if !message.is_empty() {
+            arguments.extend(["-m", message]);
+        }
+        if temporary_files.is_empty() {
+            return self.change(&arguments, b"");
+        }
+        arguments.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+        let paths = everything_except(&temporary_files);
+        self.change(&arguments, &paths)
+    }
+
+    /// Applies the stash with the commit `stash`, or pops it when `is_pop` is set, which removes it only when nothing conflicts (GITSTASH-021,
+    /// GITSTASH-022). A stash is found by its commit, never by its place in the list (GITSTASH-025).
+    fn apply_stash(&self, stash: &str, mode: StashApplyMode, is_pop: bool) -> Result<(), OperationOutcome> {
+        let reference = self.stash_reference(stash)?;
+        let mut arguments = vec!["stash", if is_pop { "pop" } else { "apply" }];
+        if mode == StashApplyMode::RestoreStaged {
+            arguments.push("--index");
+        }
+        arguments.push(&reference);
+        self.change_stash_command(&arguments)
+    }
+
+    /// Deletes the stash with the commit `stash` (GITSTASH-024, GITSTASH-025).
+    fn drop_stash(&self, stash: &str) -> Result<(), OperationOutcome> {
+        let reference = self.stash_reference(stash)?;
+        self.change(&["stash", "drop", &reference], b"")
+    }
+
+    /// Deletes all stashes (GITSTASH-024).
+    fn drop_all_stashes(&self) -> Result<(), OperationOutcome> {
+        self.change(&["stash", "clear"], b"")
+    }
+
+    /// Puts a dropped stash back into the list (GITSTASH-024).
+    fn restore_stash(&self, id: &str, subject: &str) -> Result<(), OperationOutcome> {
+        self.change(&["stash", "store", "-m", subject, id], b"")
+    }
+
+    /// Runs a stash command that may stop with conflicts, and reports those as [`FailureReason::Conflicts`] (GITSTASH-022, GITCONFLICT-031).
+    fn change_stash_command(&self, arguments: &[&str]) -> Result<(), OperationOutcome> {
+        let run = self.change_run(arguments, b"")?;
+        if run.status.success() {
+            return Ok(());
+        }
+        let reason = if self.has_unmerged()? { FailureReason::Conflicts } else { failure_reason(&run.message) };
+        Err(OperationOutcome::Failed { reason, message: run.message })
+    }
+
+    /// Returns the reference of the stash with the commit `stash`, such as `stash@{0}`, which Git's stash commands take, or fails when there is none
+    /// (GITSTASH-025).
+    fn stash_reference(&self, stash: &str) -> Result<String, OperationOutcome> {
+        let listed = self.ask(&["stash", "list", "--format=%H%x1f%gd", "-z"], |output| {
+            let mut bytes = Vec::new();
+            output.read_to_end(&mut bytes)?;
+            Ok(bytes)
+        })?;
+        let wanted = stash.as_bytes();
+        let reference = listed.split(|byte| *byte == 0).filter(|record| !record.is_empty()).find_map(|record| {
+            let separator = record.iter().position(|byte| *byte == 0x1F)?;
+            let (id, rest) = record.split_at(separator);
+            let reference = rest.get(1..)?;
+            (id == wanted).then(|| String::from_utf8_lossy(reference).into_owned())
+        });
+        reference.ok_or_else(|| failed(&format!("There is no stash with commit {stash}.")))
+    }
+
+    /// Merges `branch` into the current branch (GITBRANCH-060). A conflict is reported as [`FailureReason::Conflicts`]; changes that are in the way are
+    /// left to Git, which refuses them (GITBRANCH-063).
+    fn merge(&self, branch: &str, is_commit_made: bool) -> Result<(), OperationOutcome> {
+        let mode = if is_commit_made { "--no-edit" } else { "--no-commit" };
+        let run = self.change_run(&["merge", mode, branch], b"")?;
+        if run.status.success() {
+            return Ok(());
+        }
+        let reason = if self.has_merge_in_progress()? || self.has_unmerged()? { FailureReason::Conflicts } else { failure_reason(&run.message) };
+        Err(OperationOutcome::Failed { reason, message: run.message })
+    }
+
+    /// Puts the current branch's own commits on top of `branch` (GITBRANCH-061). Conflicts leave the rebase in progress; a refusal because of uncommitted
+    /// changes is [`FailureReason::ChangesInTheWay`] (GITBRANCH-063).
+    fn rebase(&self, branch: &str) -> Result<(), OperationOutcome> {
+        let run = self.change_run(&["rebase", branch], b"")?;
+        if run.status.success() {
+            return Ok(());
+        }
+        let reason = if self.has_ongoing_rebase()? {
+            FailureReason::Conflicts
+        } else if is_rebase_refusal(run.message.as_str()) {
+            FailureReason::ChangesInTheWay
+        } else {
+            failure_reason(&run.message)
+        };
+        Err(OperationOutcome::Failed { reason, message: run.message })
+    }
+
+    /// Checks out `branch` (GITBRANCH-020). A refusal because uncommitted changes are in the way is [`FailureReason::ChangesInTheWay`] (GITBRANCH-022).
+    fn checkout(&self, branch: &str) -> Result<(), OperationOutcome> {
+        let run = self.change_run(&["checkout", branch], b"")?;
+        if run.status.success() {
+            return Ok(());
+        }
+        let reason = if run.message.as_str().contains("would be overwritten") { FailureReason::ChangesInTheWay } else { failure_reason(&run.message) };
+        Err(OperationOutcome::Failed { reason, message: run.message })
+    }
+
+    /// Stashes the changes, checks out or rebases onto `branch`, and applies the changes again or leaves them in the stash (GITBRANCH-022,
+    /// GITBRANCH-063). When applying them meets conflicts, the conflicts stay and so does the stash (GITSTASH-022).
+    fn switch_with_stash(&self, branch: &str, kind: SwitchKind, reapply: StashReapply) -> Result<(), OperationOutcome> {
+        let message = match kind {
+            SwitchKind::Checkout => format!("Changes before checking out {branch}"),
+            SwitchKind::Rebase => format!("Changes before rebasing onto {branch}"),
+        };
+        self.stash(&message, StashKind::All)?;
+        let stash = self.ask(&["rev-parse", "--verify", "--quiet", "refs/stash"], read_text).ok();
+        let switched = match kind {
+            SwitchKind::Checkout => self.checkout(branch),
+            SwitchKind::Rebase => self.rebase(branch),
+        };
+        switched?;
+        let Some(stash) = stash else { return Ok(()) };
+        if reapply == StashReapply::Leave {
+            return Ok(());
+        }
+        let reference = self.stash_reference(&stash)?;
+        let applied = self.change_run(&["stash", "apply", &reference], b"")?;
+        if !applied.status.success() {
+            let reason = if self.has_unmerged()? { FailureReason::Conflicts } else { failure_reason(&applied.message) };
+            return Err(OperationOutcome::Failed { reason, message: applied.message });
+        }
+        if let Err(error) = self.change(&["stash", "drop", &reference], b"") {
+            tracing::warn!(?error, "the stash of the changes could not be dropped after they were applied");
+        }
+        Ok(())
+    }
+
+    /// Returns the folder that holds the repository's own data for this working folder.
+    fn git_data_folder(&self) -> Result<PathBuf, OperationOutcome> {
+        self.ask(&["rev-parse", "--path-format=absolute", "--git-dir"], read_text).map(PathBuf::from)
+    }
+
+    /// Returns whether a rebase is in progress (GITCONFLICT-001).
+    fn has_ongoing_rebase(&self) -> Result<bool, OperationOutcome> {
+        let folder = self.git_data_folder()?;
+        Ok(OperationFiles::read(&folder).is_some_and(|files| files.kind == OngoingOperationKind::Rebase))
+    }
+
+    /// Returns whether a merge waits for its commit (GITCONFLICT-001).
+    fn has_merge_in_progress(&self) -> Result<bool, OperationOutcome> {
+        let folder = self.git_data_folder()?;
+        Ok(OperationFiles::read(&folder).is_some_and(|files| files.kind == OngoingOperationKind::Merge))
+    }
+
+    /// Returns whether the index has files in conflict (GITCONFLICT-010).
+    fn has_unmerged(&self) -> Result<bool, OperationOutcome> {
+        let unmerged = self.ask(&["ls-files", "--unmerged", "-z"], |output| read_paths(output, |record| record.get(..)))?;
+        Ok(!unmerged.is_empty())
     }
 
     /// Puts the files of `restore` back to their staged or last committed content and deletes the new files of `delete`, into the recycle bin where there is
@@ -351,13 +530,17 @@ impl OperationRun {
 
     /// Runs Git with `arguments`, which change something, and hands it `input`. While another program has the lock, it is tried again (GITBASE-037).
     fn change(&self, arguments: &[&str], input: &[u8]) -> Result<(), OperationOutcome> {
-        let ChangingRun { status, message } =
-            Self::run_until_unlocked(|| self.run(&RunningProgram::default(), arguments, input), ChangingRun::met_lock, self.lock_patience)?;
+        let ChangingRun { status, message } = self.change_run(arguments, input)?;
         if status.success() {
             return Ok(());
         }
         let reason = if names_lock(message.as_str()) { FailureReason::Locked } else { FailureReason::Other };
         Err(OperationOutcome::Failed { reason, message })
+    }
+
+    /// Runs Git with `arguments`, which change something, as [`Self::change`] does, and returns how it ended, whatever its status says.
+    fn change_run(&self, arguments: &[&str], input: &[u8]) -> Result<ChangingRun, OperationOutcome> {
+        Self::run_until_unlocked(|| self.run(&RunningProgram::default(), arguments, input), ChangingRun::met_lock, self.lock_patience)
     }
 
     /// Does `run`, and again as long as it says that another program has a lock, which is what `is_locked` finds out, and waits for at
@@ -554,6 +737,17 @@ fn read_end(mut file: File) -> io::Result<Vec<u8>> {
         bytes.drain(..cut_word);
     }
     Ok(bytes)
+}
+
+/// Returns why a changing Git run did not succeed, as far as its message says.
+fn failure_reason(message: &GitMessage) -> FailureReason {
+    if names_lock(message.as_str()) { FailureReason::Locked } else { FailureReason::Other }
+}
+
+/// Returns whether Git's refusal of a rebase is because the working folder or the index holds uncommitted changes (GITBRANCH-063).
+fn is_rebase_refusal(message: &str) -> bool {
+    let text = message.to_lowercase();
+    text.contains("cannot rebase") || text.contains("you have unstaged changes") || text.contains("your index contains uncommitted changes")
 }
 
 /// Returns the outcome of an operation that failed because of `problem`.

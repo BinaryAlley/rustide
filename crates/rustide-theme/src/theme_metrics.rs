@@ -674,6 +674,8 @@ pub struct ThemeMetrics {
     pub git_repository_picker_maximum_height: LogicalPixels,
     /// The space between the repository picker's sides and its rows, and between the parts of a row (GITBAR-013).
     pub git_repository_picker_spacing: LogicalPixels,
+    /// The size of the first line of a stash's message in the stash details window (GITSTASH-026).
+    pub git_stash_title_size: LogicalPixels,
     /// How many times as large as usual all this is, which is 1 but over a text that is zoomed ([`crate::Theme::over_text_at`]). For the few distances that
     /// are part of a drawing and no size of the theme.
     pub zoom_factor: f32,

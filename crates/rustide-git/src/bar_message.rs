@@ -74,9 +74,16 @@ impl BarMessage {
             }),
             Some(OperationOutcome::Cancelled) => Some(Self::information("The commit was cancelled.")),
             Some(OperationOutcome::Failed { reason, message }) => {
-                let cause = message.reason();
+                let cause = if matches!(kind, OperationKind::ApplyStash | OperationKind::PopStash) {
+                    stash_refusal_cause(message)
+                } else {
+                    message.reason().to_owned()
+                };
+                let cause = cause.as_str();
                 let failure = kind.failure();
                 let text = match reason {
+                    FailureReason::Conflicts => conflict_text(kind),
+                    FailureReason::ChangesInTheWay => format!("{failure}, because uncommitted changes are in the way. {cause}"),
                     FailureReason::Other => format!("{failure}. {cause}"),
                     FailureReason::UnknownAuthor => {
                         format!("{failure}, because Git does not know the name and e-mail address for your commits. {cause}")
@@ -129,6 +136,44 @@ impl BarMessage {
         }
         value
     }
+}
+
+/// Returns the first line of what Git said when it refused a stash command, with the files it names after a line about files that would be overwritten
+/// (GITSTASH-023).
+fn stash_refusal_cause(message: &GitMessage) -> String {
+    let mut lines = message.as_str().lines();
+    if let Some(header) = lines.find(|line| line.contains("would be overwritten")) {
+        let files: Vec<&str> =
+            lines.take_while(|line| line.starts_with('\t') || line.starts_with("  ")).map(str::trim).filter(|file| !file.is_empty()).collect();
+        if !files.is_empty() {
+            return format!("{header} {}", files.join(", "));
+        }
+    }
+    message.reason().to_owned()
+}
+
+/// Returns what the message bar says when an operation of `kind` stopped with conflicts (GITCONFLICT-002, GITSTASH-022, GITCONFLICT-031).
+fn conflict_text(kind: OperationKind) -> String {
+    let text = match kind {
+        OperationKind::PopStash => {
+            "The stash was kept because its changes conflict with files in your working folder. Resolve the conflicts in Unmerged Changes."
+        }
+        OperationKind::ApplyStash => "The changes of the stash conflict with files in your working folder. Resolve the conflicts in Unmerged Changes.",
+        OperationKind::Stash | OperationKind::DropStash | OperationKind::DropAllStashes | OperationKind::RestoreStash | OperationKind::Checkout => {
+            "Changes conflict with files in your working folder. Resolve the conflicts in Unmerged Changes."
+        }
+        OperationKind::SwitchWithStash => "The changes were not applied and stay in the stash. Resolve the conflicts in Unmerged Changes.",
+        OperationKind::Merge => "The merge stopped with conflicts. Resolve them in Unmerged Changes, then commit the merge.",
+        OperationKind::Rebase => "The rebase stopped with conflicts. Resolve them in Unmerged Changes, then continue the rebase.",
+        OperationKind::Stage
+        | OperationKind::Unstage
+        | OperationKind::Commit
+        | OperationKind::SetIdentity
+        | OperationKind::UndoChanges
+        | OperationKind::Ignore
+        | OperationKind::DeleteFile => "The operation stopped with conflicts. Resolve them in Unmerged Changes.",
+    };
+    text.to_owned()
 }
 
 #[cfg(test)]

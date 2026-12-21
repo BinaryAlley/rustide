@@ -604,6 +604,7 @@ const fn dark_metrics() -> ThemeMetrics {
         git_repository_picker_width: LogicalPixels::new(350.0),
         git_repository_picker_maximum_height: LogicalPixels::new(320.0),
         git_repository_picker_spacing: LogicalPixels::new(6.0),
+        git_stash_title_size: LogicalPixels::new(18.0),
         zoom_factor: 1.0,
     }
 }

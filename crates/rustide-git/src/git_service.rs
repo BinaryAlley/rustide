@@ -23,22 +23,23 @@ use serde_json::{Value, json};
 
 use crate::{
     ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitScope, FailureReason, GitOperation, GitServiceOptions,
-    OngoingOperation, OngoingOperationKind, OperationOutcome, OperationRunner, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot,
-    SystemProgramStarter,
+    OngoingOperation, OngoingOperationKind, OperationOutcome, OperationRunner, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, Stash,
+    StashKind, StashReapply, SwitchKind, SystemProgramStarter,
     bar_message::{BarAction, BarMessage},
     change_marks,
     changes_commands::STAGE_RENAME,
     changes_questions::{AMEND_ANSWER, AmendFacts, CANCEL_ANSWER, UNDO_ANSWER, UndoFacts, amend_question, register_change_questions, undo_question},
     changes_selection::SelectedRows,
+    commit_files_state::CommitFilesState,
     commit_messages::{CommitMessages, committed_text},
-    git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, COMMIT_ENTRY, NEEDS_COMMIT, REFRESH, SET_COMMIT_MESSAGE},
+    git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, COMMIT_ENTRY, COMMIT_FILES, NEEDS_COMMIT, REFRESH, SET_COMMIT_MESSAGE},
     git_menu::register_git_menu,
-    git_settings::register_git_settings,
+    git_settings::{COMMIT_CHANGES_AFTER_MERGE, register_git_settings},
     git_status_bar::register_git_status_bar,
     identity::{IdentityState, register_identity_commands},
     identity_form::PendingCommit,
     known_repository::{KnownRepository, is_same_repository, scan_known_repositories},
-    operation_command::{OperationCommand, OperationContext, OperationProblem},
+    operation_command::{OperationCommand, OperationContext, OperationProblem, find_stash},
     operation_kind::OperationKind,
     operation_list::{OperationList, RequestedOperation},
     program_starter::ProgramStarter,
@@ -46,6 +47,11 @@ use crate::{
     repository_state::RepositoryState,
     saving_before_operation::{CANCEL, SAVE, WantedOperation, paths_of, register_saving_questions},
     solution_explorer as solution_explorer_provider,
+    stash::{files_word, stashed_file_count},
+    stash_questions::{
+        BranchQuestionFacts, DROP_ALL_ANSWER, DROP_ANSWER, DropAllFacts, DropFacts, MERGE_ANSWER, REBASE_ANSWER, STASH_AND_LEAVE_ANSWER,
+        STASH_AND_REAPPLY_ANSWER, SwitchFacts, drop_all_question, drop_question, merge_question, rebase_question, register_stash_questions, switch_question,
+    },
 };
 
 /// The command that ticks or unticks the Amend check box (GITCHANGES-070).
@@ -87,6 +93,10 @@ pub(crate) const OUTPUT_NAME: &str = "Git";
 /// What replaces the text of the message box.
 const MESSAGE_TEXT: &[CommandParameter] =
     &[CommandParameter { name: "text", description: "The whole text of the message box.", kind: ParameterKind::Text, is_required: true }];
+
+/// The commit or stash whose files `git.commit-files` reads (GITHISTORY-091, GITSTASH-030).
+const COMMIT_ARGUMENT: &[CommandParameter] =
+    &[CommandParameter { name: "commit", description: "The id of the commit or stash whose files are read.", kind: ParameterKind::Text, is_required: true }];
 
 /// The one reader of the open solution's repository for the whole of Rustide, and the one place that changes it (GITBASE-010, GITBASE-030). Everything that
 /// shows something about the repository observes it.
@@ -189,6 +199,38 @@ pub struct GitService {
     repository_scan: Option<Task<()>>,
     /// Whether the repository picker is open (GITBAR-013).
     is_repository_picker_open: bool,
+    /// The commit of the stash row that the Git Changes window has selected (GITSTASH-030).
+    selected_stash: Option<String>,
+    /// The stash that was dropped last, which `git.restore-dropped-stash` puts back (GITSTASH-024).
+    dropped_stash: Option<DroppedStash>,
+    /// The stash that the drop that runs will remove, until its outcome is known (GITSTASH-024).
+    pending_drop: Option<DroppedStash>,
+    /// The branch switch that the operation that runs does (GITBRANCH-022, GITBRANCH-063).
+    pending_switch: Option<PendingSwitch>,
+    /// The branch switch whose refusal for uncommitted changes waits for the state read that follows (GITBRANCH-022).
+    refused_switch: Option<PendingSwitch>,
+    /// The stash whose details the tool window shows (GITSTASH-026).
+    viewed_stash: Option<ViewedStash>,
+    /// The files of the commit or stash that `git.commit-files` read (GITHISTORY-091).
+    commit_files: CommitFilesState,
+    /// Goes up with each read of the files of a commit, so that a late answer is dropped.
+    commit_files_generation: u64,
+}
+
+/// What a new [`GitService`] works with, before it is put into its entity.
+struct ServiceSetup {
+    /// What reads the repository.
+    reader: Arc<dyn RepositoryReader>,
+    /// What changes the repository. Without it, Rustide only reads.
+    operation_runner: Option<Arc<dyn OperationRunner>>,
+    /// The folder that keeps unfinished commit messages from one run to the next.
+    message_folder: Option<PathBuf>,
+    /// What follows the repository's folders.
+    folder_watch: Option<(FolderWatch, FolderWatchEvents)>,
+    /// Starts the file manager and terminals for the repository's folder.
+    program_starter: Arc<dyn ProgramStarter>,
+    /// Where everything Git wrote goes, for the Details link of the message bar.
+    output: Option<OutputText>,
 }
 
 /// Whether the Amend check box is ticked, and what ticking it put into the message box (GITCHANGES-070, GITCHANGES-071).
@@ -218,6 +260,41 @@ enum ConfirmationFacts {
     Undo(UndoFacts),
     /// The last commit of an amend that is on the server.
     Amend(AmendFacts),
+    /// The stash of a drop.
+    Drop(DropFacts),
+    /// The stashes of a drop of all of them.
+    DropAll(DropAllFacts),
+    /// The branches of a merge.
+    Merge(BranchQuestionFacts),
+    /// The branches of a rebase.
+    Rebase(BranchQuestionFacts),
+}
+
+impl ConfirmationFacts {
+    /// Returns whether both are of the same kind of question.
+    const fn is_same_kind(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Undo(_), Self::Undo(_))
+                | (Self::Amend(_), Self::Amend(_))
+                | (Self::Drop(_), Self::Drop(_))
+                | (Self::DropAll(_), Self::DropAll(_))
+                | (Self::Merge(_), Self::Merge(_))
+                | (Self::Rebase(_), Self::Rebase(_))
+        )
+    }
+
+    /// Returns the answer that carries the question out.
+    const fn action_answer(&self) -> &'static str {
+        match self {
+            Self::Undo(_) => UNDO_ANSWER,
+            Self::Amend(_) => AMEND_ANSWER,
+            Self::Drop(_) => DROP_ANSWER,
+            Self::DropAll(_) => DROP_ALL_ANSWER,
+            Self::Merge(_) => MERGE_ANSWER,
+            Self::Rebase(_) => REBASE_ANSWER,
+        }
+    }
 }
 
 /// Whether a running read or operation has taken long enough to say so (GITBASE-022, GITBASE-031, GITBASE-032).
@@ -271,6 +348,35 @@ struct NamedStatusText {
     shown_text: SharedString,
 }
 
+/// A stash that was dropped and waits in the message bar for Undo (GITSTASH-024).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DroppedStash {
+    /// The top folder of its repository.
+    top_folder: PathBuf,
+    /// The stash as it was before it was dropped.
+    stash: Stash,
+}
+
+/// A branch switch that an operation does, so that Git's refusal for changes in the way can ask GITBRANCH-022.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingSwitch {
+    /// The top folder of its repository.
+    top_folder: PathBuf,
+    /// The branch to check out or rebase onto.
+    branch: String,
+    /// Which of the two.
+    kind: SwitchKind,
+}
+
+/// The stash whose details the tool window shows (GITSTASH-026).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ViewedStash {
+    /// The top folder of its repository.
+    top_folder: PathBuf,
+    /// The stash as it was when its details were opened.
+    stash: Stash,
+}
+
 /// When something changed that was not read yet.
 #[derive(Debug, Clone, Copy)]
 struct Changes {
@@ -297,62 +403,75 @@ impl GitService {
         let marks_reader = Arc::clone(&reader);
         let program_starter: Arc<dyn ProgramStarter> = program_starter.unwrap_or_else(|| Arc::new(SystemProgramStarter));
         let output = OutputService::register(app, OUTPUT_NAME).ok();
-        let service = app.new(|context: &mut Context<'_, Self>| {
-            let (followed_folders, wanted_folders) = async_channel::unbounded();
-            let subscriptions = Self::subscriptions(context, solution, documents);
-            Self {
-                reader,
-                folder: None,
-                state: Arc::new(RepositoryState::NoSolution),
-                state_number: 0,
-                read: None,
-                is_refresh_wanted: false,
-                changes: None,
-                pause: None,
-                last_read: None,
-                unsaved_documents: Vec::new(),
-                documents: documents.clone(),
-                operation_runner,
-                operations: OperationList::default(),
-                prepared_count: 0,
-                question: None,
-                operation_task: None,
-                naming: None,
-                status_texts: None,
-                closing: None,
-                idle_waiters: Vec::new(),
-                identity: IdentityState::default(),
-                bar_message: None,
-                dismissed_rebase: None,
-                messages: CommitMessages::new(message_folder, context.background_executor()),
-                selected_rows: SelectedRows::default(),
-                progress: ServiceProgress::default(),
-                read_progress: None,
-                bar_naming: None,
-                output,
-                loading: None,
-                writing: None,
-                followed_folders,
-                _following: context.spawn(async move |service, task_context| follow_changes(service, folder_watch, wanted_folders, task_context).await),
-                _subscriptions: subscriptions,
-                program_starter,
-                amend: AmendState::default(),
-                running_changed_paths: Vec::new(),
-                filter_text: String::new(),
-                pending_rename: None,
-                rename_epoch: 0,
-                chosen_repository: None,
-                solution_repository: None,
-                known_repositories: Vec::new(),
-                repository_scan: None,
-                is_repository_picker_open: false,
-            }
-        });
+        let setup = ServiceSetup { reader, operation_runner, message_folder, folder_watch, program_starter, output };
+        let service = app.new(|context: &mut Context<'_, Self>| Self::new_service(setup, solution, documents, context));
         Self::follow_renames(&service, app);
         Self::register_parts(&service, app, marks_reader)?;
         service.update(app, Self::start_repository_scan);
         service.update(app, |this, context| this.follow_solution(solution, context));
         Ok(service)
+    }
+
+    /// Returns the service of a newly opened application, with `setup` as what it works with.
+    fn new_service(setup: ServiceSetup, solution: &Entity<SolutionService>, documents: &Entity<DocumentWell>, context: &mut Context<'_, Self>) -> Self {
+        let ServiceSetup { reader, operation_runner, message_folder, folder_watch, program_starter, output } = setup;
+        let (followed_folders, wanted_folders) = async_channel::unbounded();
+        let subscriptions = Self::subscriptions(context, solution, documents);
+        Self {
+            reader,
+            folder: None,
+            state: Arc::new(RepositoryState::NoSolution),
+            state_number: 0,
+            read: None,
+            is_refresh_wanted: false,
+            changes: None,
+            pause: None,
+            last_read: None,
+            unsaved_documents: Vec::new(),
+            documents: documents.clone(),
+            operation_runner,
+            operations: OperationList::default(),
+            prepared_count: 0,
+            question: None,
+            operation_task: None,
+            naming: None,
+            status_texts: None,
+            closing: None,
+            idle_waiters: Vec::new(),
+            identity: IdentityState::default(),
+            bar_message: None,
+            dismissed_rebase: None,
+            messages: CommitMessages::new(message_folder, context.background_executor()),
+            selected_rows: SelectedRows::default(),
+            progress: ServiceProgress::default(),
+            read_progress: None,
+            bar_naming: None,
+            output,
+            loading: None,
+            writing: None,
+            followed_folders,
+            _following: context.spawn(async move |service, task_context| follow_changes(service, folder_watch, wanted_folders, task_context).await),
+            _subscriptions: subscriptions,
+            program_starter,
+            amend: AmendState::default(),
+            running_changed_paths: Vec::new(),
+            filter_text: String::new(),
+            pending_rename: None,
+            rename_epoch: 0,
+            chosen_repository: None,
+            solution_repository: None,
+            known_repositories: Vec::new(),
+            repository_scan: None,
+            is_repository_picker_open: false,
+            selected_stash: None,
+            dropped_stash: None,
+            pending_drop: None,
+            pending_switch: None,
+            refused_switch: None,
+            viewed_stash: None,
+            commit_files: CommitFilesState::default(),
+            commit_files_generation: 0,
+        }
     }
 
     /// Returns the subscriptions of the service to `solution`, `documents` and the end of the application.
@@ -704,6 +823,7 @@ impl GitService {
         AgentPermissions::register(app, COMMIT_ENTRY)?;
         register_saving_questions(app)?;
         register_change_questions(app)?;
+        register_stash_questions(app)?;
         for command in OperationCommand::ALL {
             let started = service.downgrade();
             let start = move |arguments: &CommandArguments, handler_app: &mut App| {
@@ -741,6 +861,8 @@ impl GitService {
         CommandDispatcher::register(app, cancel, Some(handler(service, |this, _, context| this.cancel_operation(context))))?;
         set_check(app, CANCEL_OPERATION, service, |this, _| this.check_can_cancel());
         register_identity_commands(service, app)?;
+        let commit_files = Command::new(COMMIT_FILES, "Commit Files").with_parameters(COMMIT_ARGUMENT);
+        CommandDispatcher::register(app, commit_files, Some(handler(service, Self::start_commit_files)))?;
         Ok(())
     }
 
@@ -784,7 +906,26 @@ impl GitService {
             "The repositories Rustide knows about, to switch between (GITBAR-013): the open solution's repository, when it is in one, and those of the solutions Rustide has seen, each once, with its name, the absolute path of its top folder and whether it is the one the Git parts show; and whether the repository picker is open.",
             repositories_reader,
         );
-        for id in [repository, files, identity, repositories].into_iter().filter_map(Result::err) {
+        let stashes_service = service.downgrade();
+        let stashes_reader =
+            Rc::new(move |reader_app: &App, part: StatePart| stashes_service.upgrade().map_or_default(|upgraded| upgraded.read(reader_app).stashes_json(part)));
+        let stashes = StateRegistry::register_long(
+            app,
+            "git.stashes",
+            "The stashes of the Git repository, newest first: those from firstStash on out of stashCount, each with its id, message, branch, date, place, the commit it is based on and the number of files it changes. In full it holds the selected stash and, when its details are open, the details of that stash. Parts with the same stateNumber belong together.",
+            stashes_reader,
+        );
+        let commit_files_service = service.downgrade();
+        let commit_files_reader = Rc::new(move |reader_app: &App, part: StatePart| {
+            commit_files_service.upgrade().map_or_default(|upgraded| upgraded.read(reader_app).commit_files_json(part))
+        });
+        let commit_files = StateRegistry::register_long(
+            app,
+            "git.commit-files",
+            "The files of the selected commit or stash, those from firstFile on out of fileCount, each with its path, the letter for what happened to it and the old path of a rename, with the commit they belong to and whether they are being read. Parts with the same stateNumber belong together.",
+            commit_files_reader,
+        );
+        for id in [repository, files, identity, repositories, stashes, commit_files].into_iter().filter_map(Result::err) {
             tracing::warn!(id, "a state of Git is already registered");
         }
     }
@@ -895,7 +1036,17 @@ impl GitService {
         self.running_changed_paths.clear();
         self.filter_text.clear();
         self.pending_rename = None;
-        self.progress = ServiceProgress::default();
+        self.selected_stash = None;
+        self.dropped_stash = None;
+        self.pending_drop = None;
+        self.pending_switch = None;
+        self.refused_switch = None;
+        self.viewed_stash = None;
+        self.commit_files = CommitFilesState::default();
+        self.commit_files_generation = self.commit_files_generation.saturating_add(1);
+        self.progress.read_is_long = false;
+        self.progress.running_is_long = false;
+        self.progress.running_is_named = false;
         self.read_progress = None;
         self.naming = None;
         self.bar_naming = None;
@@ -1141,7 +1292,17 @@ impl GitService {
             requested.documents.clear();
         }
         // The prompt of operations that can replace files comes always; the setting decides about the one for files they only read (GITBASE-053).
-        let always_asks = matches!(requested.operation, GitOperation::UndoChanges { .. } | GitOperation::Ignore { .. });
+        let always_asks = matches!(
+            requested.operation,
+            GitOperation::UndoChanges { .. }
+                | GitOperation::Ignore { .. }
+                | GitOperation::ApplyStash { .. }
+                | GitOperation::PopStash { .. }
+                | GitOperation::Merge { .. }
+                | GitOperation::Rebase { .. }
+                | GitOperation::Checkout { .. }
+                | GitOperation::SwitchWithStash { .. }
+        );
         if !requested.documents.is_empty() && (always_asks || SettingsRegistry::get(context, &ASK_BEFORE_USING_UNSAVED_FILES)) {
             self.ask(wanted, &requested.documents, context)?;
             return Ok(None);
@@ -1167,13 +1328,26 @@ impl GitService {
         match &requested.operation {
             GitOperation::UndoChanges { restore, delete } => Some(ConfirmationFacts::Undo(UndoFacts::new(snapshot, restore.clone(), delete.clone()))),
             GitOperation::Amend { .. } if snapshot.is_last_commit_on_server() => Some(ConfirmationFacts::Amend(AmendFacts::of(snapshot))),
+            GitOperation::DropStash { stash } => Some(ConfirmationFacts::Drop(DropFacts { top_folder: snapshot.top_folder.clone(), stash: stash.clone() })),
+            GitOperation::DropAllStashes => Some(ConfirmationFacts::DropAll(DropAllFacts {
+                top_folder: snapshot.top_folder.clone(),
+                stashes: snapshot.stashes.iter().map(|stash| stash.id.clone()).collect(),
+            })),
+            GitOperation::Merge { branch, .. } => BranchQuestionFacts::of(snapshot, branch).map(ConfirmationFacts::Merge),
+            GitOperation::Rebase { branch } => BranchQuestionFacts::of(snapshot, branch).map(ConfirmationFacts::Rebase),
             GitOperation::Stage { .. }
             | GitOperation::Unstage { .. }
             | GitOperation::Commit { .. }
             | GitOperation::SetIdentity { .. }
             | GitOperation::Ignore { .. }
             | GitOperation::DeleteFile { .. }
-            | GitOperation::Amend { .. } => None,
+            | GitOperation::Amend { .. }
+            | GitOperation::Stash { .. }
+            | GitOperation::ApplyStash { .. }
+            | GitOperation::PopStash { .. }
+            | GitOperation::RestoreStash { .. }
+            | GitOperation::Checkout { .. }
+            | GitOperation::SwitchWithStash { .. } => None,
         }
     }
 
@@ -1182,6 +1356,10 @@ impl GitService {
         match confirmation {
             ConfirmationFacts::Undo(facts) => undo_question(snapshot, facts, origin),
             ConfirmationFacts::Amend(_) => amend_question(snapshot, origin),
+            ConfirmationFacts::Drop(facts) => drop_question(snapshot, facts, origin),
+            ConfirmationFacts::DropAll(facts) => drop_all_question(snapshot, facts, origin),
+            ConfirmationFacts::Merge(facts) => merge_question(facts, origin),
+            ConfirmationFacts::Rebase(facts) => rebase_question(snapshot, facts, origin),
         }
     }
 
@@ -1246,11 +1424,7 @@ impl GitService {
             self.start_next_operation(context);
             return;
         };
-        let is_an_answer = match (asked, &current) {
-            (ConfirmationFacts::Undo(_), ConfirmationFacts::Undo(_)) => answer == UNDO_ANSWER,
-            (ConfirmationFacts::Amend(_), ConfirmationFacts::Amend(_)) => answer == AMEND_ANSWER,
-            (ConfirmationFacts::Undo(_) | ConfirmationFacts::Amend(_), ConfirmationFacts::Undo(_) | ConfirmationFacts::Amend(_)) => false,
-        };
+        let is_an_answer = asked.is_same_kind(&current) && answer == current.action_answer();
         if !is_an_answer {
             return;
         }
@@ -1267,6 +1441,7 @@ impl GitService {
         let state = Arc::clone(&self.state);
         let snapshot = state.usable_snapshot()?;
         let is_commit = wanted.command.kind() == OperationKind::Commit;
+        let is_stash = matches!(wanted.command, OperationCommand::StashAll | OperationCommand::StashAllKeepStaged);
         let message = wanted.message.clone().unwrap_or_else(|| committed_text(self.messages.text()));
         if is_commit && message.is_empty() {
             let problem = "Type a message for the commit first.";
@@ -1276,18 +1451,39 @@ impl GitService {
         }
         let includes_new_files = SettingsRegistry::get(context, &COMMIT_ALL_INCLUDES_NEW_FILES);
         let is_amend_ticked = self.is_amend_effective();
+        let box_text = self.messages.text().to_owned();
+        let stash_message = committed_text(&box_text);
         let operation = wanted.command.operation(
             snapshot,
             &wanted.arguments,
-            OperationContext { message, includes_new_files, selected: &self.selected_rows, filter: &self.filter_text, is_amend_ticked },
+            OperationContext {
+                message,
+                includes_new_files,
+                selected: &self.selected_rows,
+                filter: &self.filter_text,
+                is_amend_ticked,
+                stash_message: stash_message.clone(),
+                selected_stash: self.selected_stash.clone(),
+                dropped_stash: self
+                    .dropped_stash
+                    .as_ref()
+                    .filter(|dropped| dropped.top_folder == snapshot.top_folder)
+                    .map(|dropped| (dropped.stash.id.clone(), dropped.stash.subject.clone())),
+                commits_after_merge: SettingsRegistry::get(context, &COMMIT_CHANGES_AFTER_MERGE),
+            },
         )?;
-        let typed_message = is_commit.then(|| {
+        let typed_message = if is_commit {
             let typed = self.messages.text();
-            match &wanted.message {
+            Some(match &wanted.message {
                 Some(retried) if committed_text(typed) != *retried => retried.clone(),
                 Some(_) | None => typed.to_owned(),
-            }
-        });
+            })
+        } else if is_stash && wanted.arguments.get("message").is_none() && !stash_message.is_empty() {
+            Some(box_text)
+        } else {
+            None
+        };
+        let success_message = success_message_of(&operation, snapshot);
         Ok(RequestedOperation {
             documents: self.unsaved_documents_for(&operation, snapshot, context),
             operation,
@@ -1295,6 +1491,7 @@ impl GitService {
             origin: wanted.origin,
             typed_message,
             is_finishing: is_commit && snapshot.ongoing_operation.is_some(),
+            success_message,
         })
     }
 
@@ -1392,12 +1589,22 @@ impl GitService {
             match operation {
                 GitOperation::Stage { paths } => paths.iter().any(|staged| staged.is_same_ignoring_case(&path)),
                 GitOperation::Commit { scope: CommitScope::AllChanges | CommitScope::ChangesToKnownFiles, .. }
-                | GitOperation::Amend { scope: CommitScope::AllChanges | CommitScope::ChangesToKnownFiles, .. } => true,
+                | GitOperation::Amend { scope: CommitScope::AllChanges | CommitScope::ChangesToKnownFiles, .. }
+                | GitOperation::Stash { .. }
+                | GitOperation::ApplyStash { .. }
+                | GitOperation::PopStash { .. }
+                | GitOperation::Merge { .. }
+                | GitOperation::Rebase { .. }
+                | GitOperation::Checkout { .. }
+                | GitOperation::SwitchWithStash { .. } => true,
                 GitOperation::Commit { scope: CommitScope::Staged, .. }
                 | GitOperation::Amend { scope: CommitScope::Staged, .. }
                 | GitOperation::Unstage { .. }
                 | GitOperation::SetIdentity { .. }
-                | GitOperation::DeleteFile { .. } => false,
+                | GitOperation::DeleteFile { .. }
+                | GitOperation::DropStash { .. }
+                | GitOperation::DropAllStashes
+                | GitOperation::RestoreStash { .. } => false,
                 GitOperation::UndoChanges { restore, delete } => restore.iter().chain(delete).any(|changed| changed.is_same_ignoring_case(&path)),
                 GitOperation::Ignore { .. } => path.is_same_ignoring_case(&gitignore),
             }
@@ -1413,6 +1620,7 @@ impl GitService {
         }
         let Some((number, requested)) = self.operations.start_next() else { return };
         let RequestedOperation { operation, top_folder, documents, origin, .. } = requested;
+        self.dropped_stash = None;
         if self.bar_message.as_ref().is_some_and(|message| !message.is_warning()) {
             self.bar_message = None;
         }
@@ -1466,8 +1674,48 @@ impl GitService {
             | GitOperation::SetIdentity { .. }
             | GitOperation::UndoChanges { .. }
             | GitOperation::Ignore { .. }
-            | GitOperation::DeleteFile { .. } => None,
+            | GitOperation::DeleteFile { .. }
+            | GitOperation::Stash { .. }
+            | GitOperation::ApplyStash { .. }
+            | GitOperation::PopStash { .. }
+            | GitOperation::DropStash { .. }
+            | GitOperation::DropAllStashes
+            | GitOperation::RestoreStash { .. }
+            | GitOperation::Merge { .. }
+            | GitOperation::Rebase { .. }
+            | GitOperation::Checkout { .. }
+            | GitOperation::SwitchWithStash { .. } => None,
         };
+        self.pending_drop = None;
+        self.pending_switch = None;
+        match &operation {
+            GitOperation::DropStash { stash } => {
+                if let Some(found) = self.state.snapshot().and_then(|snapshot| find_stash(snapshot, stash)) {
+                    self.pending_drop = Some(DroppedStash { top_folder: top_folder.to_path_buf(), stash: found.clone() });
+                }
+            }
+            GitOperation::Checkout { branch } => {
+                self.pending_switch = Some(PendingSwitch { top_folder: top_folder.to_path_buf(), branch: branch.clone(), kind: SwitchKind::Checkout });
+            }
+            GitOperation::Rebase { branch } => {
+                self.pending_switch = Some(PendingSwitch { top_folder: top_folder.to_path_buf(), branch: branch.clone(), kind: SwitchKind::Rebase });
+            }
+            GitOperation::Stage { .. }
+            | GitOperation::Unstage { .. }
+            | GitOperation::Commit { .. }
+            | GitOperation::SetIdentity { .. }
+            | GitOperation::UndoChanges { .. }
+            | GitOperation::Ignore { .. }
+            | GitOperation::DeleteFile { .. }
+            | GitOperation::Amend { .. }
+            | GitOperation::Stash { .. }
+            | GitOperation::ApplyStash { .. }
+            | GitOperation::PopStash { .. }
+            | GitOperation::DropAllStashes
+            | GitOperation::RestoreStash { .. }
+            | GitOperation::Merge { .. }
+            | GitOperation::SwitchWithStash { .. } => {}
+        }
         self.running_changed_paths = operation.changed_paths(top_folder);
         let running = self.operation_runner.as_ref()?.start_operation(top_folder, operation);
         self.identity.running_commit = commit;
@@ -1492,7 +1740,26 @@ impl GitService {
     fn finish_operation(&mut self, outcome: Option<OperationOutcome>, context: &mut Context<'_, Self>) {
         let is_done = matches!(outcome, Some(OperationOutcome::Succeeded { .. }));
         let is_unknown_author = matches!(&outcome, Some(OperationOutcome::Failed { reason: FailureReason::UnknownAuthor, .. }));
-        let is_commit = self.operations.running().is_some_and(|running| running.kind == OperationKind::Commit);
+        let is_changes_in_the_way = matches!(&outcome, Some(OperationOutcome::Failed { reason: FailureReason::ChangesInTheWay, .. }));
+        let kind = self.operations.running().map(|running| running.kind);
+        let is_commit = kind == Some(OperationKind::Commit);
+        if kind == Some(OperationKind::DropStash) {
+            if is_done {
+                if let Some(dropped) = self.pending_drop.take() {
+                    self.dropped_stash = Some(dropped);
+                }
+            } else {
+                self.pending_drop = None;
+            }
+        }
+        if matches!(kind, Some(OperationKind::Checkout | OperationKind::Rebase)) {
+            let pending = self.pending_switch.take();
+            if is_changes_in_the_way && pending.is_some() {
+                self.refused_switch = pending;
+            } else {
+                self.refused_switch = None;
+            }
+        }
         let started = self.operations.end(outcome);
         let attempted = self.identity.running_commit.take();
         if is_unknown_author
@@ -1539,7 +1806,33 @@ impl GitService {
     fn take_over_operations(&mut self, is_unread_too: bool, context: &mut Context<'_, Self>) {
         let has_changes = self.state.counts().is_some_and(|counts| counts.changes > 0);
         for ended in self.operations.take_over(is_unread_too) {
-            let message = BarMessage::for_outcome(ended.started.kind, ended.outcome.as_ref(), ended.started.is_finishing && has_changes);
+            let is_current = self.is_current_repository(&ended.started.top_folder);
+            let is_done = matches!(ended.outcome, Some(OperationOutcome::Succeeded { .. }));
+            let mut message = BarMessage::for_outcome(ended.started.kind, ended.outcome.as_ref(), ended.started.is_finishing && has_changes);
+            if is_done && let Some(text) = ended.started.success_message.clone() {
+                let has_undo = ended.started.kind == OperationKind::DropStash
+                    && self.dropped_stash.as_ref().is_some_and(|dropped| dropped.top_folder == ended.started.top_folder);
+                message = Some(if has_undo {
+                    let action =
+                        BarAction { label: "Undo", command: OperationCommand::RestoreDroppedStash.command().id, arguments: CommandArguments::default() };
+                    BarMessage::information_with_action(text, action)
+                } else {
+                    BarMessage::information(text)
+                });
+            }
+            let is_switch_refusal = matches!(ended.started.kind, OperationKind::Checkout | OperationKind::Rebase)
+                && matches!(&ended.outcome, Some(OperationOutcome::Failed { reason: FailureReason::ChangesInTheWay, .. }));
+            if is_switch_refusal {
+                self.refused_switch = self.refused_switch.take().filter(|pending| pending.top_folder == ended.started.top_folder);
+                if !is_current {
+                    self.refused_switch = None;
+                } else if self.refused_switch.is_some() {
+                    let problem = "Uncommitted changes are in the way.".to_owned();
+                    self.operations.record(ended.started.number, ended.outcome.as_ref(), Some(problem));
+                    self.ask_switch_after_refusal(ended.started.origin, context);
+                    continue;
+                }
+            }
             if let Some(details) = message.as_ref().and_then(BarMessage::details)
                 && let Some(output) = &self.output
             {
@@ -1547,7 +1840,6 @@ impl GitService {
             }
             let problem = message.as_ref().filter(|message| message.is_warning()).map(|message| message.text().to_owned());
             self.operations.record(ended.started.number, ended.outcome.as_ref(), problem);
-            let is_current = self.is_current_repository(&ended.started.top_folder);
             if is_current {
                 self.bar_message = message;
             }
@@ -1555,7 +1847,7 @@ impl GitService {
             if is_identity_write {
                 let retry = self.identity.retry.take();
                 if is_current
-                    && matches!(ended.outcome, Some(OperationOutcome::Succeeded { .. }))
+                    && is_done
                     && let Some(retry) = retry
                 {
                     self.go_on(retry.wanted, None, context);
@@ -1570,6 +1862,97 @@ impl GitService {
                 }
             }
         }
+    }
+
+    /// Asks the question of GITBRANCH-022 for the branch switch that Git refused because uncommitted changes are in the way.
+    fn ask_switch_after_refusal(&mut self, origin: CommandOrigin, context: &mut Context<'_, Self>) {
+        let Some(pending) = self.refused_switch.take() else { return };
+        let built = {
+            let Ok(snapshot) = self.state.usable_snapshot() else { return };
+            let facts = SwitchFacts::of(snapshot, &pending.branch, pending.kind);
+            let question = switch_question(snapshot, &facts, origin);
+            (question, facts)
+        };
+        let (question, facts) = built;
+        if let Err(error) = self.ask_switch_question(question, pending, &facts, context) {
+            tracing::warn!(%error, "the question about changes in the way cannot be asked");
+            StatusMessage::set(context, error);
+        }
+    }
+
+    /// Asks `question` about the branch switch of `switch`, whose facts are `facts` (GITBRANCH-022, GITBRANCH-063).
+    fn ask_switch_question(&mut self, question: Question, switch: PendingSwitch, facts: &SwitchFacts, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let service = context.weak_entity();
+        let asked_facts = facts.clone();
+        let answered = move |answer: &'static str, answer_app: &mut App| {
+            if service.update(answer_app, |this, update_context| this.follow_switch_question(switch.clone(), &asked_facts, answer, update_context)).is_err() {
+                tracing::debug!("a question was answered after the Git service was gone");
+            }
+        };
+        self.question = Some(QuestionService::ask(context, question, answered).map_err(|error| error.to_string())?);
+        Ok(())
+    }
+
+    /// Carries out `answer` to the question about changes in the way of switching to a branch (GITBRANCH-022, GITBRANCH-063).
+    fn follow_switch_question(&mut self, switch: PendingSwitch, asked: &SwitchFacts, answer: &str, context: &mut Context<'_, Self>) {
+        self.question = None;
+        let is_reapply = answer == STASH_AND_REAPPLY_ANSWER;
+        let is_leave = answer == STASH_AND_LEAVE_ANSWER;
+        if !is_reapply && !is_leave {
+            context.notify();
+            return;
+        }
+        let origin = CommandDispatcher::origin(context);
+        let next = {
+            let Ok(snapshot) = self.state.usable_snapshot() else {
+                StatusMessage::set(context, "No solution is open.");
+                return;
+            };
+            if snapshot.top_folder != switch.top_folder || snapshot.branch != asked.current {
+                StatusMessage::set(context, "Nothing was done, because another branch, solution or repository was opened meanwhile.");
+                return;
+            }
+            let current = SwitchFacts::of(snapshot, &switch.branch, switch.kind);
+            if current != *asked {
+                let question = switch_question(snapshot, &current, origin);
+                (Some(question), current, false)
+            } else if current.files.is_empty() {
+                (None, current, true)
+            } else {
+                (None, current, false)
+            }
+        };
+        let (question, current, is_clean) = next;
+        if let Some(question) = question {
+            if let Err(error) = self.ask_switch_question(question, switch, &current, context) {
+                StatusMessage::set(context, error);
+            }
+            return;
+        }
+        let operation = if is_clean {
+            match switch.kind {
+                SwitchKind::Checkout => GitOperation::Checkout { branch: switch.branch },
+                SwitchKind::Rebase => GitOperation::Rebase { branch: switch.branch },
+            }
+        } else {
+            let reapply = if is_reapply { StashReapply::Reapply } else { StashReapply::Leave };
+            GitOperation::SwitchWithStash { branch: switch.branch, kind: switch.kind, reapply }
+        };
+        if let Err(problem) = self.operations.check_can_start(OperationKind::of(&operation)) {
+            StatusMessage::set(context, problem);
+            return;
+        }
+        let requested = RequestedOperation {
+            operation,
+            top_folder: current.top_folder,
+            documents: Vec::new(),
+            origin,
+            typed_message: None,
+            is_finishing: false,
+            success_message: None,
+        };
+        self.operations.add(requested);
+        self.start_next_operation(context);
     }
 
     /// Returns whether `top_folder` is the repository that is shown now; a result of another one is dropped (GITBASE-015).
@@ -1671,6 +2054,118 @@ impl GitService {
         }
         self.bar_message = Some(BarMessage::information(REBASE_NOTICE));
         context.notify();
+    }
+
+    /// Notes which stash row the Git Changes window has selected (GITSTASH-030).
+    pub(crate) fn set_selected_stash(&mut self, stash: Option<String>) {
+        self.selected_stash = stash;
+    }
+
+    /// Returns the stash whose details the tool window shows, if any (GITSTASH-026).
+    pub(crate) fn viewed_stash(&self) -> Option<&Stash> {
+        self.viewed_stash.as_ref().filter(|viewed| self.is_current_repository(&viewed.top_folder)).map(|viewed| &viewed.stash)
+    }
+
+    /// Returns the place of the stash with the commit `id` in the shown repository, such as `stash@{0}`, or `None` when it is not there (GITSTASH-026).
+    pub(crate) fn stash_place(&self, id: &str) -> Option<String> {
+        let snapshot = self.state.snapshot()?;
+        let index = snapshot.stashes.iter().position(|stash| stash.id == id)?;
+        Some(format!("stash@{{{index}}}"))
+    }
+
+    /// Returns the files of the commit or stash that `git.commit-files` read last (GITHISTORY-091).
+    pub(crate) fn commit_files(&self) -> &CommitFilesState {
+        &self.commit_files
+    }
+
+    /// Returns the state `git.stashes` with the part `part` of its list (GITSTASH-030).
+    fn stashes_json(&self, part: StatePart) -> Value {
+        let snapshot = self.state.snapshot();
+        let stashes = snapshot.map_or(&[][..], |snapshot| &snapshot.stashes);
+        let listed: Vec<Value> = stashes.iter().skip(part.start()).take(part.count()).map(Stash::to_json).collect();
+        let details = self.viewed_stash.as_ref().filter(|viewed| snapshot.is_some_and(|snapshot| snapshot.top_folder == viewed.top_folder)).map(|viewed| {
+            let place = snapshot
+                .and_then(|snapshot| snapshot.stashes.iter().position(|stash| stash.id == viewed.stash.id))
+                .map_or_else(|| viewed.stash.place.clone(), |index| format!("stash@{{{index}}}"));
+            let mut value = viewed.stash.to_json();
+            if let Some(fields) = value.as_object_mut() {
+                fields.insert("place".to_owned(), Value::String(place));
+                fields.insert("firstLine".to_owned(), Value::String(viewed.stash.first_line().to_owned()));
+            }
+            value
+        });
+        json!({
+            "stashes": listed,
+            "stashCount": stashes.len(),
+            "firstStash": part.start(),
+            "stateNumber": self.state_number,
+            "selectedStash": self.selected_stash,
+            "details": details,
+        })
+    }
+
+    /// Returns the state `git.commit-files` with the part `part` of its list (GITHISTORY-091).
+    fn commit_files_json(&self, part: StatePart) -> Value {
+        self.commit_files.to_json(part)
+    }
+
+    /// Reads the files of the commit `arguments` names into `git.commit-files` (GITHISTORY-091, GITSTASH-030).
+    fn start_commit_files(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let commit = arguments.get("commit").map(str::trim).filter(|commit| !commit.is_empty()).ok_or_else(|| "The commit is missing.".to_owned())?;
+        let snapshot = self.state.usable_snapshot()?;
+        let top_folder = snapshot.top_folder.clone();
+        self.load_commit_files(&top_folder, commit.to_owned(), context);
+        Ok(())
+    }
+
+    /// Starts reading the files of the commit `commit` in the repository at `top_folder`, and takes them over when they arrive (GITHISTORY-091).
+    fn load_commit_files(&mut self, top_folder: &Path, commit: String, context: &mut Context<'_, Self>) {
+        self.commit_files_generation = self.commit_files_generation.saturating_add(1);
+        let generation = self.commit_files_generation;
+        let state_number = self.commit_files.state_number;
+        self.commit_files = CommitFilesState { commit: Some(commit.clone()), files: Vec::new(), is_loading: true, problem: None, state_number };
+        context.notify();
+        let reader = Arc::clone(&self.reader);
+        let folder = top_folder.to_path_buf();
+        context
+            .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+                let read = task_context.background_spawn(async move { reader.read_commit_files(&folder, &commit) }).await;
+                let finished = service.update(task_context, |this, update_context| {
+                    if this.commit_files_generation != generation {
+                        return;
+                    }
+                    this.commit_files.is_loading = false;
+                    this.commit_files.state_number = this.commit_files.state_number.saturating_add(1);
+                    match read {
+                        Ok(mut files) => {
+                            files.sort_by(|one, other| one.path.cmp(&other.path));
+                            this.commit_files.files = files;
+                            this.commit_files.problem = None;
+                        }
+                        Err(message) => {
+                            this.commit_files.files.clear();
+                            this.commit_files.problem = Some(format!("The files of the commit could not be read. {}", message.reason()));
+                        }
+                    }
+                    update_context.notify();
+                });
+                if finished.is_err() {
+                    tracing::debug!("the files of a commit arrived after the Git service was gone");
+                }
+            })
+            .detach();
+    }
+
+    /// Opens the details of the stash that `arguments` names, or of the selected stash row, in their tool window (GITSTASH-026).
+    pub(crate) fn view_stash_changes(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let snapshot = self.state.usable_snapshot()?;
+        let id = arguments.get("stash").map(str::to_owned).or_else(|| self.selected_stash.clone()).ok_or_else(|| "A stash is needed.".to_owned())?;
+        let stash = find_stash(snapshot, &id).cloned().ok_or_else(|| format!("There is no stash with commit {id}."))?;
+        let top_folder = snapshot.top_folder.clone();
+        self.viewed_stash = Some(ViewedStash { top_folder: top_folder.clone(), stash: stash.clone() });
+        self.load_commit_files(&top_folder, stash.id, context);
+        context.notify();
+        Ok(())
     }
 
     /// Returns whether no operation runs, waits or is about to start.
@@ -1843,6 +2338,36 @@ impl GitService {
         if self.followed_folders.try_send(folders).is_err() {
             tracing::debug!("no folders can be followed");
         }
+    }
+}
+
+/// Returns what the message bar says when `operation` succeeds, when it says more than that a commit was made (GITSTASH-011, GITSTASH-024).
+fn success_message_of(operation: &GitOperation, snapshot: &RepositorySnapshot) -> Option<String> {
+    match operation {
+        GitOperation::Stash { kind, .. } => {
+            let count = stashed_file_count(snapshot, *kind == StashKind::KeepStaged);
+            Some(format!("Stashed {count} {}.", files_word(count)))
+        }
+        GitOperation::DropStash { .. } => Some("The stash was dropped.".to_owned()),
+        GitOperation::DropAllStashes => {
+            let count = snapshot.stashes.len();
+            Some(if count == 1 { "The stash was dropped.".to_owned() } else { format!("All {count} stashes were dropped.") })
+        }
+        GitOperation::RestoreStash { .. } => Some("The stash was restored.".to_owned()),
+        GitOperation::Stage { .. }
+        | GitOperation::Unstage { .. }
+        | GitOperation::Commit { .. }
+        | GitOperation::SetIdentity { .. }
+        | GitOperation::UndoChanges { .. }
+        | GitOperation::Ignore { .. }
+        | GitOperation::DeleteFile { .. }
+        | GitOperation::Amend { .. }
+        | GitOperation::ApplyStash { .. }
+        | GitOperation::PopStash { .. }
+        | GitOperation::Merge { .. }
+        | GitOperation::Rebase { .. }
+        | GitOperation::Checkout { .. }
+        | GitOperation::SwitchWithStash { .. } => None,
     }
 }
 

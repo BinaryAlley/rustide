@@ -5,7 +5,7 @@ use std::{
     path::{Component, Path, PathBuf, is_separator},
 };
 
-use crate::{ChangeKind, ChangeSection, ChangedFile, OngoingOperation, RepositoryPath, changes_filter::ChangesFilter};
+use crate::{ChangeKind, ChangeSection, ChangedFile, OngoingOperation, RepositoryPath, Stash, changes_filter::ChangesFilter};
 
 /// Everything the Git parts show about a repository, as it was at one moment (GITBASE-010). It never changes; the next read makes a new one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +40,8 @@ pub struct RepositorySnapshot {
     /// The files that Git ignores, when Git names them one by one, sorted by path (GITLINK-020). Ignored folders and what lies in them are in
     /// [`Self::ignored_folders`] and [`Self::all_ignored_folders`].
     pub ignored_files: Vec<RepositoryPath>,
+    /// The stashes of the repository, newest first (GITSTASH-002, GITSTASH-030).
+    pub stashes: Vec<Stash>,
 }
 
 impl RepositorySnapshot {

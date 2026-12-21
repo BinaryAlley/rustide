@@ -40,6 +40,7 @@ pub fn measure_state_takeover(top_folder: &Path, files: Vec<ChangedFile>) -> Sta
         ignored_folders: Vec::new(),
         all_ignored_folders: Vec::new(),
         ignored_files: Vec::new(),
+        stashes: Vec::new(),
         last_commit: None,
     };
     let tree_started = Instant::now();

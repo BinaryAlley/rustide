@@ -205,7 +205,7 @@ fn sections_when_the_window_opens_should_have_their_names_and_buttons() {
         assert_eq!(entries(changes.section(section, "buttons").as_ref()), buttons, "case: {section}");
     }
     let is_implemented = ["related-items", "stashes", "changes"].map(|section| changes.section(section, "isImplemented"));
-    assert_eq!(is_implemented, [Some(json!(false)), Some(json!(false)), Some(json!(true))]);
+    assert_eq!(is_implemented, [Some(json!(false)), Some(json!(true)), Some(json!(true))]);
 }
 
 /// Covers GITCHANGES-011 and GITCHANGES-012: what an empty section says, where not knowing is never shown as "no changes".

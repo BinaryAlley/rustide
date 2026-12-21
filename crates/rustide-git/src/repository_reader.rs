@@ -4,7 +4,7 @@ use std::{fmt, path::Path};
 
 use async_channel::Receiver;
 
-use crate::{RepositoryPath, RepositoryReading};
+use crate::{CommitFile, GitMessage, RepositoryPath, RepositoryReading};
 
 /// Reads the state of repositories. [`crate::GitProgram`] does it with the installed Git.
 pub trait RepositoryReader: fmt::Debug + Send + Sync {
@@ -16,6 +16,14 @@ pub trait RepositoryReader: fmt::Debug + Send + Sync {
     /// file names ignore letter case, another spelling of `path` names the committed file too. Blocks, so it is called on a background thread (AGENTS.md
     /// rule 24).
     fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String>;
+
+    /// Reads the files that the commit or stash `commit` changes in the repository at `top_folder`, with what happened to each (GITHISTORY-091,
+    /// GITSTASH-026). Blocks, so it is called on a background thread (AGENTS.md rule 24).
+    ///
+    /// # Errors
+    ///
+    /// Returns what Git wrote when it could not list the files.
+    fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage>;
 }
 
 /// A read that was started. Dropping it ends the read, because nobody wants its result any more.
