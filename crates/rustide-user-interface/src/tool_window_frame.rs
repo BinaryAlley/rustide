@@ -74,14 +74,25 @@ pub(crate) fn render_group_frame(
     let is_active = entry.focus_handle().contains_focused(window, app);
     let active_docking = docking.clone();
     let content_focus = entry.focus_handle().clone();
+    let border_color = to_color(if place == FramePlace::Floating { colors.accent } else { colors.pane_border });
+    // A floating window's accent border goes around its tab strip too; a docked pane's side borders end at the strip, which has no frame of its own.
+    let border_around_strip = has_tabs && place == FramePlace::Floating;
+    let content = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .when(!border_around_strip, |content| {
+            content.border_1().border_color(border_color).when(has_tabs && place == FramePlace::Docked, gpui::Styled::border_b_0)
+        })
+        .child(render_title_bar(TitleBar { id: shown, title: entry.title().clone(), is_active, place }, on_title_press, &theme, window, app))
+        .child(div().flex_1().min_h_0().child(entry.view().clone()));
     let frame = div()
         .id(gpui::ElementId::Name(format!("tool-window-group-{}", group.id.0).into()))
         .flex()
         .flex_col()
         .size_full()
-        .border_1()
-        .border_color(to_color(if place == FramePlace::Floating { colors.accent } else { colors.pane_border }))
-        .when(has_tabs && place == FramePlace::Docked, gpui::Styled::border_b_0)
+        .when(border_around_strip, |frame| frame.border_1().border_color(border_color))
         .bg(to_color(colors.tool_window_background))
         .on_mouse_down(MouseButton::Left, move |_, mouse_window, mouse_app| {
             NavigationService::record_tool_window_activation(mouse_app, shown);
@@ -93,9 +104,11 @@ pub(crate) fn render_group_frame(
             }
         })
         .on_key_down(|event, _, key_app| press_key(event, key_app))
-        .child(render_title_bar(TitleBar { id: shown, title: entry.title().clone(), is_active, place }, on_title_press, &theme, window, app))
-        .child(div().flex_1().min_h_0().child(entry.view().clone()))
-        .when(has_tabs, |frame| frame.child(render_tab_strip(&titles, shown, &theme)));
+        .child(content)
+        .when(has_tabs, |frame| {
+            let strip = div().when(place == FramePlace::Docked, |strip| strip.mx(px(1.0))).child(render_tab_strip(&titles, shown, &theme));
+            frame.child(strip)
+        });
     Some(frame.into_any_element())
 }
 

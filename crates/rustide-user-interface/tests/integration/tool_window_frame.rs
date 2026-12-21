@@ -121,4 +121,14 @@ fn render_when_two_windows_share_a_pane_should_draw_them_as_tabs() {
             && explorer.center().x <= bounds.right()
     });
     assert!(!bottom_border, "no line runs under an unselected tab: {explorer:?}, borders {borders:?}");
+    let strip_middle = explorer.center().y;
+    let pane_start = explorer.left() - px(2.0);
+    let side_line_beside_tabs = borders.iter().any(|bounds| {
+        bounds.size.width <= px(1.5)
+            && bounds.left() >= pane_start
+            && bounds.size.height > explorer.size.height + px(1.5)
+            && bounds.top() < strip_middle
+            && bounds.bottom() > strip_middle
+    });
+    assert!(!side_line_beside_tabs, "no pane side border runs beside the tab strip: tabs {explorer:?}/{changes:?}, borders {borders:?}");
 }

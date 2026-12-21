@@ -65,6 +65,9 @@ const PAGE_SIZE: usize = 200;
 /// How many of the newest commits the window shares with the Git service for checks before a question (GITHISTORY-061, GITHISTORY-062).
 const KNOWN_HISTORY_LIMIT: usize = 2_000;
 
+/// The label of the Reset link in the commit details (GITHISTORY-050).
+const RESET_LINK_LABEL: &str = "Reset ▾";
+
 /// What the window asks its background task for when a state read goes past the commits that were read so far (GITHISTORY-091).
 #[derive(Debug, Clone, Copy)]
 enum WindowRequest {
@@ -3625,7 +3628,7 @@ impl GitRepositoryWindow {
             .cursor_pointer()
             .text_color(to_color(colors.link_text))
             .hover(gpui::Styled::underline)
-            .child("Reset â–¾")
+            .child(RESET_LINK_LABEL)
             .child(
                 canvas(
                     {
@@ -4274,3 +4277,7 @@ fn commit_tooltip(commit: &HistoryCommit, top_folder: Option<&Path>) -> String {
     }
     lines.join("\n")
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/history_window.rs"]
+mod tests;
