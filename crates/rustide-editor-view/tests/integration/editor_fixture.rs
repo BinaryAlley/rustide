@@ -9,7 +9,7 @@ use std::{
 
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
-use rustide_editor::{BracketPair, IndentationProvider, OpeningBraceStyle};
+use rustide_editor::{BracketPair, IndentationProvider, OpeningBraceStyle, StructureProvider};
 use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
 use rustide_language::{LanguageService, fixtures::FakeLanguageService};
 use rustide_syntax::{Classifier, fixtures::FakeClassifier};
@@ -169,6 +169,26 @@ impl EditorFixture {
                     structure_provider: None,
                     line_comment: None,
                     classifier: Some(registered),
+                    language_service: None,
+                    indentation_provider: None,
+                    bracket_pairs: None,
+                    opening_brace_style: None,
+                    new_file_contents: None,
+                },
+            );
+        });
+    }
+
+    /// Registers `provider` as the structure provider of the files `can_handle` accepts, after the text editor's own registrations.
+    pub(crate) fn register_structure_provider(&self, can_handle: fn(&Path) -> bool, provider: Arc<dyn StructureProvider>) {
+        self.context.update(|app| {
+            register_language(
+                app,
+                LanguageSupport {
+                    can_handle,
+                    structure_provider: Some(provider),
+                    line_comment: None,
+                    classifier: None,
                     language_service: None,
                     indentation_provider: None,
                     bracket_pairs: None,

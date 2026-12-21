@@ -573,4 +573,30 @@ pub struct ThemeColors {
     pub git_filter_history_border: ThemeColor,
     /// The text, magnifier and arrow of the Filter History box (THEMEDARK-183).
     pub git_filter_history_text: ThemeColor,
+    /// The navigation bar's background (THEMEDARK-062).
+    pub navigation_bar_background: ThemeColor,
+    /// A closed navigation bar box's fill (THEMEDARK-062).
+    pub navigation_box_fill: ThemeColor,
+    /// The text of a navigation bar box (THEMEDARK-062).
+    pub navigation_box_text: ThemeColor,
+    /// The arrow of a navigation bar box (THEMEDARK-062).
+    pub navigation_box_arrow: ThemeColor,
+    /// An open or focused navigation bar box's fill (THEMEDARK-335).
+    pub navigation_box_open_fill: ThemeColor,
+    /// The border of an open navigation bar box (THEMEDARK-335).
+    pub navigation_box_open_border: ThemeColor,
+    /// The navigation bar list's fill (THEMEDARK-335).
+    pub navigation_list_fill: ThemeColor,
+    /// The navigation bar list's border (THEMEDARK-335).
+    pub navigation_list_border: ThemeColor,
+    /// The text of a navigation bar list row at rest (THEMEDARK-335).
+    pub navigation_list_text: ThemeColor,
+    /// The fill of a highlighted navigation bar list row (THEMEDARK-335).
+    pub navigation_list_highlight_fill: ThemeColor,
+    /// The border of a highlighted navigation bar list row (THEMEDARK-335).
+    pub navigation_list_highlight_border: ThemeColor,
+    /// The text of a highlighted navigation bar list row (THEMEDARK-335).
+    pub navigation_list_highlight_text: ThemeColor,
+    /// The arrows of a navigation bar list's scroll bar (THEMEDARK-335, THEMEDARK-017).
+    pub navigation_scroll_arrow: ThemeColor,
 }

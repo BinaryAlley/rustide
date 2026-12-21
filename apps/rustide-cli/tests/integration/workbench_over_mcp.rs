@@ -979,3 +979,73 @@ fn serve_mcp_when_a_person_uses_the_options_window_should_let_an_agent_read_it_o
         settings.as_array().and_then(|all| all.iter().find(|setting| setting.get("name") == Some(&json!("solution-explorer.search-within-external-items"))));
     assert_eq!(external_items.and_then(|setting| setting.get("value")), Some(&json!(false)), "settings: {settings}");
 }
+
+/// Covers DOCWELL-042, DOCWELL-044, DOCWELL-046, DOCWELL-047 and DOCWELL-048 through MCP (AGENTS.md rules 61 and 62): an agent opens a C# file, reads the
+/// navigation bar's boxes and list, opens the member list and chooses a member.
+#[test]
+fn serve_mcp_when_an_agent_uses_the_navigation_bar_should_read_its_boxes_and_choose_a_member() {
+    // Arrange
+    let context = TestAppContext::single();
+    let folder = tempfile::tempdir().expect("a temporary folder can be made");
+    let file = folder.path().join("Cart.cs");
+    let text = "namespace Shop;\nclass Cart\n{\n    private int _count;\n    public void Add(int amount) { }\n}\n";
+    fs::write(&file, text).expect("the file can be written");
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    let allowed = vec![folder.path().to_path_buf()];
+    let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+    let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+    let path = file.display().to_string();
+    let caret_offset = text.find("_count").unwrap_or_default();
+    let caret = caret_offset.to_string();
+
+    // Act
+    let opening = mcp_session(
+        &context,
+        &client,
+        allowed.clone(),
+        &[initialize.clone(), initialized.clone(), tool_call(2, "command_file_open-file", &json!({ "path": path }))],
+    );
+    context.run_until_parked();
+    context.executor().advance_clock(Duration::from_millis(500));
+    context.run_until_parked();
+    let using = mcp_session(
+        &context,
+        &client,
+        allowed,
+        &[
+            initialize,
+            initialized,
+            tool_call(3, "command_editor_set-selection", &json!({ "anchor": caret, "head": caret })),
+            tool_call(4, "state_shell_documents", &json!({})),
+            tool_call(5, "command_editor_navigation-bar_open", &json!({ "box": "member" })),
+            tool_call(6, "state_shell_documents", &json!({})),
+            tool_call(7, "command_editor_navigation-bar_choose", &json!({ "index": "0" })),
+            tool_call(8, "state_shell_documents", &json!({})),
+        ],
+    );
+    context.run_until_parked();
+
+    // Assert
+    assert!(!tool_result(opening.get(1)).1, "opening: {opening:?}");
+    for response in opening.iter().skip(1).chain(using.iter().skip(1)) {
+        assert!(!tool_result(Some(response)).1, "using: {response:?}");
+    }
+    let (boxes_documents, _) = tool_result(using.get(2));
+    let boxes = document_state(&boxes_documents, &path).cloned().unwrap_or(Value::Null);
+    assert_eq!(boxes.pointer("/navigationBar/isVisible"), Some(&json!(true)), "boxes: {boxes}");
+    assert_eq!(boxes.pointer("/navigationBar/type/name"), Some(&json!("Shop.Cart")), "boxes: {boxes}");
+    assert_eq!(boxes.pointer("/navigationBar/member/name"), Some(&json!("_count")), "boxes: {boxes}");
+    assert_eq!(boxes.pointer("/navigationBar/member/accessibility"), Some(&json!("private")), "boxes: {boxes}");
+    let (list_documents, _) = tool_result(using.get(4));
+    let list = document_state(&list_documents, &path).and_then(|state| state.pointer("/navigationBar/list")).cloned().unwrap_or(Value::Null);
+    assert_eq!(list.get("box"), Some(&json!("member")), "list: {list}");
+    assert_eq!(list.pointer("/items/0/text"), Some(&json!("_count")), "list: {list}");
+    assert_eq!(list.pointer("/items/1/text"), Some(&json!("Add(int amount)")), "list: {list}");
+    let (chosen_documents, _) = tool_result(using.get(6));
+    let chosen = document_state(&chosen_documents, &path).cloned().unwrap_or(Value::Null);
+    assert_eq!(chosen.pointer("/navigationBar/list"), Some(&Value::Null), "choosing closes the list: {chosen}");
+    assert_eq!(chosen.pointer("/selection/head"), Some(&json!(caret_offset)), "the caret moves to the member's name: {chosen}");
+}

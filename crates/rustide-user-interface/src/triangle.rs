@@ -3,7 +3,7 @@
 use gpui::{Bounds, Canvas, Hsla, PathBuilder, Pixels, Point, Window, canvas};
 
 /// Returns an element that fills the triangle between the three points that `corners` returns for its bounds with `color`.
-pub(crate) fn triangle(corners: impl FnOnce(Bounds<Pixels>) -> [Point<Pixels>; 3] + 'static, color: Hsla) -> Canvas<()> {
+pub fn triangle(corners: impl FnOnce(Bounds<Pixels>) -> [Point<Pixels>; 3] + 'static, color: Hsla) -> Canvas<()> {
     canvas(|_, _, _| (), move |bounds, (), window, _| paint_polygon(PathBuilder::fill(), &corners(bounds), color, window))
 }
 

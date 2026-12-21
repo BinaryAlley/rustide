@@ -30,6 +30,7 @@ mod horizontal_scroll_bar;
 mod inheritance_margin;
 mod inheritance_menu;
 mod language_support;
+mod navigation_bar;
 mod reference_counting;
 mod reference_hints;
 mod scrolled_rows;

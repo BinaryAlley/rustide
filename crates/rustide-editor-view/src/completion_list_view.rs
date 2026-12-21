@@ -691,7 +691,7 @@ pub(crate) const fn kind_name(kind: CompletionItemKind) -> &'static str {
 }
 
 /// Returns the name automation shows for `accessibility`.
-const fn accessibility_name(accessibility: Accessibility) -> &'static str {
+pub(crate) const fn accessibility_name(accessibility: Accessibility) -> &'static str {
     match accessibility {
         Accessibility::Public => "public",
         Accessibility::Protected => "protected",

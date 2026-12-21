@@ -305,6 +305,17 @@ fn name_paths(entries: &[Value]) -> Vec<String> {
         .collect()
 }
 
+/// Returns every item of `items`, going into groups, so that settings inside a group are found too.
+fn items_in(items: &[Value]) -> Vec<&Value> {
+    items
+        .iter()
+        .flat_map(|item| match item.get("items").and_then(Value::as_array) {
+            Some(children) => items_in(children),
+            None => vec![item],
+        })
+        .collect()
+}
+
 /// Opens the options window of `shell` and goes to the page whose names are `name_path`. Returns what that ended with.
 fn open_page(shell: &EditShell, name_path: &str) -> CommandOutcome {
     shell.run("tools.options", &[]);
@@ -463,6 +474,24 @@ fn options_window_when_the_external_items_are_switched_on_should_do_the_same_as_
     assert_eq!(after_the_search_box, (Some(false), Some(false)));
 }
 
+/// Covers DOCWELL-047 and OPTEDITOR-007: the Navigation bar check box is on the All Languages General page, and shows its setting.
+#[test]
+fn options_window_when_all_languages_general_is_selected_should_show_the_navigation_bar_check_box() {
+    // Arrange
+    let shell = EditShell::new().expect("the workbench opens");
+
+    // Act
+    let opened = open_page(&shell, "Text Editor > All Languages > General");
+
+    // Assert
+    let contents = shell.state("options.window").get("contents").and_then(Value::as_array).cloned().unwrap_or_default();
+    let navigation_bar = items_in(&contents).into_iter().find(|item| text(item, "setting") == "editor.navigation-bar").cloned().unwrap_or_default();
+    assert_eq!(opened, CommandOutcome::Completed);
+    assert_eq!(text(&navigation_bar, "label"), "Navigation bar");
+    assert_eq!(navigation_bar.get("value"), Some(&json!(true)), "the bar is on at first");
+    assert_eq!((navigation_bar.get("isImplemented"), navigation_bar.get("isEnabled")), (Some(&json!(true)), Some(&json!(true))));
+}
+
 /// Covers QUICKFIND-040, OPTENV-006 and OPTIONS-033: the page has its settings in the order of the specification. Five work, and the other one is there in red
 /// and cannot be changed. Keeping the results of searches belongs to Find in Files, and is off at first.
 #[test]
@@ -555,13 +584,18 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
     let registered = shell.context.read(SettingsRegistry::settings);
     assert_eq!(listed.len(), registered.len());
     let on_a_page = listed.iter().filter(|setting| !text(setting, "name").starts_with("mcp.") && setting.get("page") != Some(&Value::Null));
-    let expected: Vec<&str> =
-        [ASK_BEFORE_GLOBAL_UNDO, "editor.highlight-symbol-references", "editor.show-reference-hints", "editor.show-remarks-in-symbol-information"]
-            .into_iter()
-            .chain(["editor.show-selection-matches", "editor.show-symbol-information-on-hover", KEEP_RESULTS])
-            .chain(QUICK_FIND_SETTINGS)
-            .chain([EXTERNAL_ITEMS])
-            .collect();
+    let expected: Vec<&str> = [
+        ASK_BEFORE_GLOBAL_UNDO,
+        "editor.highlight-symbol-references",
+        "editor.navigation-bar",
+        "editor.show-reference-hints",
+        "editor.show-remarks-in-symbol-information",
+    ]
+    .into_iter()
+    .chain(["editor.show-selection-matches", "editor.show-symbol-information-on-hover", KEEP_RESULTS])
+    .chain(QUICK_FIND_SETTINGS)
+    .chain([EXTERNAL_ITEMS])
+    .collect();
     assert_eq!(on_a_page.map(|setting| text(setting, "name")).collect::<Vec<_>>(), expected);
 }
 

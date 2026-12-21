@@ -906,6 +906,58 @@ pub struct ThemeMetrics {
     pub git_history_arrow_head: LogicalPixels,
     /// The thickness of the lines of the outgoing arrow (GITHISTORY-032).
     pub git_history_arrow_stroke: LogicalPixels,
+    /// The height of the navigation bar (DOCWELL-020).
+    pub navigation_bar_height: LogicalPixels,
+    /// The height of a closed navigation bar box (DOCWELL-020).
+    pub navigation_box_height: LogicalPixels,
+    /// The height of an open or focused navigation bar box, with its border (DOCWELL-043).
+    pub navigation_box_open_height: LogicalPixels,
+    /// The inset of the bar's background at its left side (DOCWELL-020).
+    pub navigation_bar_left_inset: LogicalPixels,
+    /// The inset of the bar's background above its closed boxes (DOCWELL-020).
+    pub navigation_bar_top_inset: LogicalPixels,
+    /// The gap between two navigation bar boxes (DOCWELL-020).
+    pub navigation_box_gap: LogicalPixels,
+    /// The gap between the third box and the split button (DOCWELL-020).
+    pub navigation_split_gap: LogicalPixels,
+    /// The width of the split button at the right end of the bar (DOCWELL-020).
+    pub navigation_split_button_width: LogicalPixels,
+    /// How far a navigation box's icon square stands from its left edge (DOCWELL-042).
+    pub navigation_box_icon_left: LogicalPixels,
+    /// How far a navigation box's text stands from its left edge (DOCWELL-042).
+    pub navigation_box_text_left: LogicalPixels,
+    /// How far a navigation box's arrow stands from its right edge (DOCWELL-042).
+    pub navigation_box_arrow_right: LogicalPixels,
+    /// The width of a navigation box's arrow (DOCWELL-042).
+    pub navigation_box_arrow_width: LogicalPixels,
+    /// The height of a navigation box's arrow (DOCWELL-042).
+    pub navigation_box_arrow_height: LogicalPixels,
+    /// The width of a navigation list's border (DOCWELL-045).
+    pub navigation_list_border_width: LogicalPixels,
+    /// The space between a navigation list's border and its rows (DOCWELL-045).
+    pub navigation_list_padding: LogicalPixels,
+    /// The height of a navigation list row (DOCWELL-045).
+    pub navigation_list_row_height: LogicalPixels,
+    /// The height of a navigation list at most, past which it scrolls (DOCWELL-046).
+    pub navigation_list_max_height: LogicalPixels,
+    /// How far a navigation list row's icon square stands from the list's left border (DOCWELL-045).
+    pub navigation_list_icon_left: LogicalPixels,
+    /// How far a navigation list row's text stands from the list's left border (DOCWELL-045).
+    pub navigation_list_text_left: LogicalPixels,
+    /// The room after a navigation list row's text that goes into the list's width (DOCWELL-045).
+    pub navigation_list_trailing_space: LogicalPixels,
+    /// The width of a navigation list's scroll bar (DOCWELL-046).
+    pub navigation_list_scroll_bar_width: LogicalPixels,
+    /// The width of a navigation list scroll bar's thumb (DOCWELL-046).
+    pub navigation_list_scroll_thumb_width: LogicalPixels,
+    /// The shortest a navigation list scroll bar's thumb gets (DOCWELL-046).
+    pub navigation_list_scroll_min_thumb: LogicalPixels,
+    /// The width of a navigation list scroll bar's arrows (DOCWELL-046).
+    pub navigation_list_scroll_arrow_width: LogicalPixels,
+    /// The height of a navigation list scroll bar's arrows (DOCWELL-046).
+    pub navigation_list_scroll_arrow_height: LogicalPixels,
+    /// How far a navigation list scroll bar's arrows stand from its top and bottom (DOCWELL-046).
+    pub navigation_list_scroll_arrow_inset: LogicalPixels,
     /// How many times as large as usual all this is, which is 1 but over a text that is zoomed ([`crate::Theme::over_text_at`]). For the few distances that
     /// are part of a drawing and no size of the theme.
     pub zoom_factor: f32,

@@ -165,14 +165,19 @@ fn row(index: usize, item: &CompletionItem, shown: &ShownItem, selected: Option<
     element.into_any_element()
 }
 
-/// Returns the icon of `kind`, with `accessibility` drawn over it (COMPLETION-120, COMPLETION-121, SYMINFO-010).
-pub(crate) fn symbol_icon(kind: CompletionItemKind, accessibility: Accessibility, theme: &Theme, window: &Window) -> AnyElement {
-    let overlay = match accessibility {
+/// Returns the name of the glyph that is drawn over the icon of a symbol with `accessibility`, or `None` for a public one.
+pub(crate) const fn overlay_icon(accessibility: Accessibility) -> Option<&'static str> {
+    match accessibility {
         Accessibility::Public => None,
         Accessibility::Protected => Some("completion-overlay-protected"),
         Accessibility::Internal => Some("completion-overlay-internal"),
         Accessibility::Private => Some("completion-overlay-private"),
-    };
+    }
+}
+
+/// Returns the icon of `kind`, with `accessibility` drawn over it (COMPLETION-120, COMPLETION-121, SYMINFO-010).
+pub(crate) fn symbol_icon(kind: CompletionItemKind, accessibility: Accessibility, theme: &Theme, window: &Window) -> AnyElement {
+    let overlay = overlay_icon(accessibility);
     div()
         .w(to_pixels(theme.metrics.completion_icon_column_width))
         .h_full()

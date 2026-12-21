@@ -138,7 +138,7 @@ impl EditorView {
                 shown_context.notify();
             });
         });
-        div().flex_1().min_h_0().relative().child(text).children(corner).into_any_element()
+        div().debug_selector(|| "editor-text-area".to_owned()).flex_1().min_h_0().relative().child(text).children(corner).into_any_element()
     }
 
     /// Returns the size of the text area as it was drawn last, or what it will be about before that.
@@ -326,6 +326,8 @@ impl Render for EditorView {
         self.follow_window(window.is_window_active(), context);
         self.take_wanted_focus(window, context);
         self.sync_inheritance_menu(window, context);
+        self.follow_navigation_focus(self.focus_handle.is_focused(window));
+        self.take_wanted_navigation_focus(window, context);
         let theme = ActiveTheme::of(context);
         let root = div().size_full().flex().flex_col().bg(to_color(theme.colors.editor_surface));
         let message = self.load_error().map(ToOwned::to_owned).or_else(|| self.model().is_none().then(|| format!("Opening {}...", self.file_path().display())));
@@ -344,15 +346,19 @@ impl Render for EditorView {
             self.show_zoom(context);
         }
         self.follow_hint_height(&theme.metrics);
+        let navigation_bar = self.render_navigation_bar(&theme, window, context);
         let text_area = self.render_text_area(&theme, window, context);
         self.place_horizontal_scroll_bar(&theme, window);
         let bars = self.model().map_or_default(|model| self.render_bars(model, &theme, window, context));
+        let navigation_popup = self.render_navigation_popup(&theme, window, context);
         let completion_list = self.render_completion_list(&theme, window);
         let information = self.render_information(&theme, window, context);
         let inheritance_menu = self.inheritance_menu.as_ref().map(|(popup, _)| popup.clone());
-        root.child(text_area)
+        root.children(navigation_bar)
+            .child(text_area)
             .children(bars)
             .children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone()))
+            .children(navigation_popup)
             .children(completion_list)
             .children(information)
             .children(inheritance_menu)

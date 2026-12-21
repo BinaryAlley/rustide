@@ -2,7 +2,7 @@
 
 use rustide_text::TextSnapshot;
 
-use crate::{DeclaredName, StructureRegion, TextBlock};
+use crate::{DeclaredName, NavigationOutline, StructureRegion, TextBlock};
 
 /// The extension point that finds the structure of a text: its collapsible regions, for the outlining glyphs and the structure guides, and its declarations, to
 /// which a search can be limited. A language service contributes one for its languages. It runs on a background thread over a snapshot, so it never slows
@@ -21,5 +21,11 @@ pub trait StructureProvider: Send + Sync {
     /// that knows none leaves the default.
     fn declared_names(&self, _snapshot: &TextSnapshot) -> Vec<DeclaredName> {
         Vec::new()
+    }
+
+    /// Returns the types and members of `snapshot` that the navigation bar shows and lists (DOCWELL-042, DOCWELL-046), or `None` when the provider knows
+    /// none of this language, which shows no navigation bar. The outline is worked out on a background thread over the snapshot.
+    fn navigation_outline(&self, _snapshot: &TextSnapshot) -> Option<NavigationOutline> {
+        None
     }
 }

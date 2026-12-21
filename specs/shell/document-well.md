@@ -4,7 +4,8 @@ Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as c
 Observer: agent session, 2026-12-17; revised by a second agent session, 2026-12-17, from two more captures (the tab
 list open, and the tab strip in several rows) and the operator's review of Rustide's first document well (marked
 **operator**); revised by an agent session, 2026-12-18, from the capture of the options page and the operator's decision
-on the defaults (tab widths, tab colors, pinned tabs)
+on the defaults (tab widths, tab colors, pinned tabs); revised by an agent session, 2026-12-21, from four captures of
+the navigation bar and its drop-down lists (the bar closed, and its project, type and member lists open)
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/customizing-window-layouts-in-visual-studio (page dated
 2026-10-30); https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio (page dated
@@ -34,6 +35,13 @@ evidence that a capture or the operator should confirm).
 The second-round captures are a 497 × 595 crop around the strip's right end with the tab list open (24 documents
 open), and a 1430 × 167 crop of the strip laid out in four rows with the same 24 documents. Neither is scaled. The
 documents' names in them are the operator's and are not repeated here.
+
+**Third round (2026-12-21).** Four captures show the navigation bar of a C# file of the operator's, at 100% display
+scale, in a window whose well inner width is 1336 px in the first capture and 1882 px in the other three: the bar
+closed with its three boxes filled, and each box's list open in turn (the project list with one row, the type list with
+one row whose name is too long for its box, and the member list with 17 rows visible and more below). The documents'
+names and code are the operator's and are not repeated here; measurements are in the table under "Navigation bar
+drop-downs".
 
 ## Requirements
 
@@ -276,7 +284,7 @@ documents' names in them are the operator's and are not repeated here.
   (inferred; MAINWIN-030). Whether the line under the strip and the right-end buttons are still drawn is open
   (question 8).
 
-### Navigation bar (a separate part, to be built later)
+### Navigation bar
 
 - **DOCWELL-020** — For a code document, a navigation bar 22 px tall sits between the tab strip and the text, across
   the full width of the document's view (capture). Its background (THEMEDARK-062) shows as a 1 px edge above, 2 px below, 1 px at the left
@@ -289,11 +297,107 @@ documents' names in them are the operator's and are not repeated here.
   2 px from its right edge. A name too long for its box is cut off at the arrow without an ellipsis. The member box
   shows the member's full signature with parameter types and default values (capture). Opening a box lists the
   items of that kind to jump to (inferred from the arrows). Ctrl+F2 moves focus to the navigation bar (public
-  documentation). The contents need the language services; the bar is not part of the basic editor and is built
-  later.
+  documentation). The contents need the language services; the bar is built now (DOCWELL-042 to DOCWELL-048).
+  *Revised (third round):* the glyph's 16 px square sits 2 px from the box's left edge (its drawn pixels
+  begin 3 px in), the text begins 20 px from the left edge, and the boxes are 617, 616 and 619 px wide at a well
+  inner width of 1882 px (DOCWELL-042).
 - **DOCWELL-022** — The button at the right end of the navigation bar shows a light gray glyph of two short arrows
   pointing away from a pair of horizontal lines (11 × 13 px). It splits the editor into two panes (inferred from the
-  glyph; the Window menu's Split command does the same, public documentation). Splitting is out of scope here.
+  glyph; the Window menu's Split command does the same, public documentation). Splitting is out of scope here; the
+  button is drawn with the not-implemented wash (AGENTS.md rule 30).
+- **DOCWELL-042** — **What the boxes show** (capture, 2026-12-21; DOCWELL-021):
+  - The project box shows the project of the open solution that the file belongs to: its project glyph (the project's
+    kind, as the Solution Explorer shows it) and its name, for example `Nemera.Domain` with the C# project glyph. A
+    file that belongs to no project leaves the box empty (inferred).
+  - The type box shows the fully qualified name of the type the caret is in, its namespace and any enclosing types
+    included (`Nemera.Domain.Core.BoundedContexts.AudioLibraryBoundedContext.MusicLibraryAggregate.Artist` in the
+    type capture), with the glyph of the type's kind and accessibility overlay. A caret in no type leaves the box
+    empty.
+  - The member box shows the member of that type the caret is in, written as the member list writes it (DOCWELL-046):
+    its name for a field, property, event or enum member, its name with its parameter list for a method or
+    constructor. It has the member's kind glyph, with the accessibility overlay over it (a padlock for a private
+    member, as in the field `_contributors`). A caret in no member of a type leaves the box empty.
+  The boxes follow the caret as it moves and as the text or the solution changes. Each is 19 px tall, and the open box
+  is 21 px tall with its border (DOCWELL-043). The text and the arrow keep their places while the bar is narrow; a
+  name too long is cut off at the arrow's left side without an ellipsis (capture: the type box ends in `...Mus`).
+- **DOCWELL-043** — **Look while open and focused** (capture, 2026-12-21; EDITOR-115 capture): while its list is open,
+  a box is filled #3D3D3D and has a 1 px #707070 border: the border takes the box's border row 1 px above and 1 px
+  below the 19 px the closed boxes fill, so the open box is 21 px tall (the capture shows the border around the top,
+  left and bottom sides; Rustide draws the right side too, decision). While the keyboard focus is on a box, the box is
+  filled #3D3D3D and a dotted 1 px outline of #9B9B9B dots runs just inside its edges (EDITOR-115; Rustide uses its
+  focus outline color, THEMEDARK-245). A box under the pointer is inferred to take the #3D3D3D fill as well, without
+  the dotted outline.
+- **DOCWELL-044** — **Opening and closing a list** (capture, 2026-12-21): clicking a box opens the list of its items
+  directly below it. The list's right border lines up with the box's right border, and its top border lies on the row
+  just under the box's bottom border. The list is at least as wide as its box; when its widest row needs more, the
+  list grows to the left, keeping its right border lined up with the box's, and never past the window's left edge
+  (type capture: a 559 px list under a 436 px box; member capture: a 1869 px list under a 619 px box, reaching the
+  window's left edge). A row longer than the list is cut off at the row's right edge without an ellipsis (member
+  capture, whose longest signatures are cut off). Clicking the open box again, clicking the box of another list,
+  clicking outside the list, or pressing Esc closes it. Choosing a row closes the list: for the type and member lists
+  the caret goes to the start of that declaration's name, the view scrolls it into view, and the document is not
+  edited; for the project list the chosen project becomes the one the first box shows. The lists hold the
+  declarations of the current document only; members of a partial class declared in another file are not listed
+  yet (the product lists them grayed out, public documentation). A box with no items opens no list (decision).
+- **DOCWELL-045** — **List and row look** (capture, 2026-12-21): the list is a box with a 1 px #424242 border, a
+  #2E2E2E fill and its font the UI font (THEMEDARK-335). Inside its border are 2 px of fill, then a row box as wide
+  as the rest, 1 px shorter than the row on the top and bottom. Rows are 21 px apart. Each row shows, left to right:
+  the item's 16 px glyph, whose square starts 4 px from the list's left border (1 px inside the row's box), and the
+  item's text starting 21 px from the list's left border; the glyph carries the kind's glyph with the accessibility
+  overlay over it, as the completion list draws them (COMPLETION-120, COMPLETION-121): a C# project's glyph for the
+  project, the type's kind glyph for a type, the field glyph with a padlock for a private field, the method glyph with
+  a padlock for a private constructor and without one for a public method, a wrench for a property. A row at rest has
+  #D6D6D6 text on the list's fill and no border (capture). The highlighted row has a 1 px #808080 border around its
+  row box, a #3D3D3D fill, and #FAFAFA text (capture: the field `_contributors` in the first row). The row of the
+  item the box shows is highlighted when the list opens (captures: the only row of the project and type lists, and
+  the `_contributors` row of the member list); the pointer over another row highlights that row, and the keys of
+  DOCWELL-047 move the highlight (inferred). A row's text is cut off at the row's right edge without an ellipsis
+  (capture, DOCWELL-044).
+- **DOCWELL-046** — **Rows of the lists, their order and scrolling** (capture, 2026-12-21):
+  - *Project list*: every project of the open solution that the file belongs to, in the order of the projects' names
+    ignoring case. Each row has the project's glyph and name (capture: the one row `Nemera.Domain`).
+  - *Type list*: every type declared in the document, nested types included, each named with its namespace and
+    enclosing types, with the type's kind glyph and accessibility overlay, ordered by name ignoring case (capture:
+    the one row `Nemera.Domain.Core.BoundedContexts.AudioLibraryBoundedContext.MusicLibraryAggregate.Artist`).
+  - *Member list*: every member declared directly in the type the caret is in — fields, constants, events, methods,
+    constructors, destructors, properties, indexers, operators and enum members — ordered by name ignoring case,
+    with punctuation such as `_` before letters, and members of one name in the order of their declarations (capture:
+    `_contributors`, `_genres`, `_ipis`, `_isnis`, `_ratings`, `_removedAlbums`, `_tags`, `AddAlbum(Album album)`,
+    `AddTrackToAlbum(Album album, Track track)`, `Albums`, `Aliases`, `Area`, `Artist(...)`, `BeginArea`,
+    `Contributors`, `Country`, `Create(...)`). A field, property, event or enum member shows its name. A method or
+    constructor shows its name and its parameter list in parentheses; an indexer `this` and its parameter list in
+    square brackets; an operator the operator and its parameter list. Each parameter is its type and its name, with
+    ` = ` and its default value after them when it has one (capture: `AddAlbum(Album album)`,
+    `Artist(ArtistId id, LibraryId libraryId, string name, ...)`).
+  - The list is as tall as its rows with its two borders, and at most 17 rows (the captures show one-row lists of
+    23 px and a 17-row list of 360 px with more members below). When the rows do not fit, the list scrolls and shows
+    a scroll bar inside its right border, 19 px wide, on the list's fill: a 9 × 5 px #999999 up triangle at the top
+    and down triangle at the bottom, 6 px from the list's inner top and bottom, and a #4D4D4D thumb 9 px wide between
+    them (capture: a 108 px thumb at the top of a list of about 52 rows). Turning the mouse wheel scrolls the list
+    three rows per notch (inferred from the completion list); clicking an arrow scrolls one row, clicking the track
+    above or below the thumb pages by the rows shown, and dragging the thumb moves the list with the pointer
+    (inferred).
+- **DOCWELL-047** — **Setting and keyboard** (public documentation; EDITOR-115; operator): the setting
+  `editor.navigation-bar` (Text Editor > All Languages > General, "Navigation bar", on by default, one value for all
+  languages) shows or hides the bar. With it off, the document view starts directly below the tab strip. A language
+  that does not offer navigation items shows no bar either. If the bar is not shown, its commands report that the
+  navigation bar is not available (AGENTS.md rule 30). Ctrl+F2, Ctrl+Alt+Up Arrow and Ctrl+Alt+Down Arrow while the
+  text editor has the focus move the keyboard focus to the bar's project box (EDITOR-115); with the bar focused, Tab
+  and Shift+Tab move from box to box, Enter or Down Arrow opens the focused box's list, and Esc returns the focus to
+  the text without choosing (public documentation: Tab moves from box to box, Enter selects the focused item and
+  returns to the code window, Esc returns the focus to the code without selecting; the arrow to open is inferred).
+  While a list is open, Up and Down move the highlighted row, Enter chooses it, and Esc closes the list and returns
+  the focus to the text (public documentation for Enter and Esc; the arrow keys are inferred).
+- **DOCWELL-048** — **Automation** (AGENTS.md rules 22 and 61, 2026-12-21): the commands `editor.focus-navigation-bar`,
+  `editor.navigation-bar.open` (argument `box`: `project`, `type` or `member`; the focused box when left out),
+  `editor.navigation-bar.close`, `editor.navigation-bar.select-next`, `editor.navigation-bar.select-previous`,
+  `editor.navigation-bar.choose` (argument `index`; the highlighted row when left out),
+  `editor.navigation-bar.scroll` (argument `rows`), `editor.navigation-bar.next-box`,
+  `editor.navigation-bar.previous-box` and `editor.navigation-bar.leave` run headless and through MCP. Each open
+  document's state has `navigationBar`: `isVisible`; `focus` (`project`, `type`, `member`, `list` or null); `project`,
+  `type` and `member`, each the box's value as `{ name, kind, accessibility, icon }` or null when the box is empty;
+  and, while a list is open, `list`: `{ box, highlighted, firstVisibleRow, items }`, where each item is
+  `{ text, kind, accessibility, icon }` in the list's order (DOCWELL-046).
 
 ### Preview tab (later)
 
@@ -351,6 +455,27 @@ Multi-row capture (1430 × 167 crop; the well's left border is at about x 6):
 | Tab list button and gear on the last row | glyphs x 1385–1390 and from x 1424, y about 84–95 | pixel rows |
 | Tabs per row | 8, 6, 6, 3 + 1 at the right end (24 documents, the same count as the list) | count |
 
+Third round. Navigation bar drop-downs (image pixels of the four 2026-12-21 captures; the bar's boxes start at image
+x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the two crops):
+
+| Item | Value | How measured |
+|---|---|---|
+| Navigation bar | y 30–51 (22 px): background 1 px above the boxes (y 30), boxes y 31–49 (19 px), background 2 px below (y 50–51) | pixel rows |
+| Boxes (closed bar, well inner width 1336) | fills x 4–438, 444–878, 884–1318 (435 px each); gaps 5 px; 1 px bar background left; 2 px gap, then the 18 px split button x 1321–1338 | pixel rows |
+| Box content | icon square 16 px at box left + 2 (drawn pixels + 3 to + 16); text from box left + 20, capitals 9 px tall, #FAFAFA; arrow 6 × 3 px at box right − 2, #D6D6D6 | pixel columns |
+| Open box | fill #3D3D3D, 1 px #707070 border on top, left and bottom (x 1250–1856 of a box at x 1250–1868, y 30–50); box 21 px tall | pixel rows and columns |
+| Open box, type capture | box x 227–663 (437 px); list x 105–663 (559 px) | pixel rows |
+| Open box, project capture | box and list x 4–440 (437 px) | pixel rows |
+| List panel | border #424242 1 px (x 0 and 1868, y 51 and 410); fill #2E2E2E; list 1869 px wide under the 619 px member box at the window's left edge | pixel rows and columns |
+| List padding and row box | 2 px fill inside the border; row box starts 3 px inside the list's left border and ends 3 px inside its right border (or 20 px when a scroll bar shows) | pixel rows |
+| List rows | 21 px pitch (icons at y 55, 76, 97, ...); 17 rows visible in 360 px | pixel rows |
+| Row icon and text | icon glyph x 5–18 of a row box at x 3, or 16 px square from x 4; first text pixel from x 21 (row 0's `_` from x 21) | pixel columns |
+| Highlighted row | box x 3–1848 with a 1 px #808080 border (y 52–72, 21 px); fill #3D3D3D; text #FAFAFA | pixel rows and columns |
+| Row text | #D6D6D6 at rest (brightest fully covered pixels), #FAFAFA highlighted; cut off at the row box's right edge | pixel samples |
+| List scroll bar | 19 px wide (x 1849–1867), track #2E2E2E, thumb #4D4D4D 9 px wide (x 1855–1863), thumb y 82–189 (108 px); up triangle y 58–62 and down triangle y 399–403, 9 × 5 px, #999999 | pixel rows and columns |
+| One-row list | panel y 51–73 (23 px): border, 21 px row, border | pixel rows |
+| One-row list row | row box x 7–437 inside a panel at x 4–440; icon x 8–24; text from x 27 | pixel rows |
+
 ## Edge cases
 
 - A name longer than the label area is shortened in the middle (DOCWELL-008). A name so long that even the end does
@@ -376,7 +501,7 @@ Multi-row capture (1430 × 167 crop; the well's left border is at about x 6):
 - Splitting an editor (DOCWELL-022) and Window > New Window.
 - The diff view's own toolbar seen in an earlier capture.
 - Restoring closed tabs (Ctrl+K, Ctrl+Z, public documentation) and numbered tab shortcuts of newer versions.
-- The contents of the navigation bar's drop-downs (they need language services).
+- Members of a partial class declared in another file in the navigation bar's lists (grayed out in the product).
 
 ## Open questions
 

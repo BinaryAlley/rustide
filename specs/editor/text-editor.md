@@ -910,9 +910,9 @@ submenu; its exact items are inferred from the command names).
   (#9B9B9B dots) just inside its edges around the glyph and the name, and its tooltip open below it, on a light
   background (#F1F2F7), naming the box and Ctrl+F2 as its shortcut, with one sentence of help under it. The answer
   asks for the same in Rustide: Ctrl+Alt+Up and Ctrl+Alt+Down, while the editor has focus, run the same command as
-  Ctrl+F2 (move focus to the navigation bar's project box). Since the navigation bar comes later (DOCWELL-020), until
-  it exists these keys do nothing in the editor, and the command reports that the bar is not available (AGENTS.md
-  rule 30). *Contradiction:* this differs from EDITOR-084 and DOCWELL-016, where Ctrl+Alt+Down opens the list of open
+  Ctrl+F2 (move focus to the navigation bar's project box). The navigation bar is built now (DOCWELL-042 to
+  DOCWELL-047); when it is hidden or the language offers none, the command reports that the bar is not available
+  (AGENTS.md rule 30). *Contradiction:* this differs from EDITOR-084 and DOCWELL-016, where Ctrl+Alt+Down opens the list of open
   documents (public documentation). The capture does not show which of the two keys was pressed or whether the list
   opened as well; question 32 asks. Until it is answered, inside the editor Ctrl+Alt+Down follows this answer, and
   everywhere else it still opens the list (inferred).

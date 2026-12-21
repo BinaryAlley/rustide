@@ -16,8 +16,8 @@ use rustide_text::{
 
 use crate::{
     BracketPair, ClassificationMap, ClassificationToUpdate, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider,
-    LineMeasuring, LineWidths, Movement, OpeningBraceStyle, Outlining, PreparedChange, ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode,
-    Selections, StepId, StructureKind, StructureRegion, TextToChange, UpdatedClassification, VirtualSpace, ZoomLevel,
+    LineMeasuring, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining, PreparedChange, ReferenceHints, RegionIndex, SavePoint, Selection,
+    SelectionMode, Selections, StepId, StructureKind, StructureRegion, TextToChange, UpdatedClassification, VirtualSpace, ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_left, word_right},
     caret_steps::home_offset,
@@ -58,6 +58,9 @@ pub struct EditorModel {
     history: UndoHistory,
     /// What is worked out from the text: the regions and rows, the widest line and the colors.
     followers: TextFollowers,
+    /// The types and members the navigation bar shows and lists, moved along with the edits; `None` when the language offers none (DOCWELL-042,
+    /// DOCWELL-046).
+    navigation: Option<NavigationOutline>,
     /// Counts the changes of the regions, of which of them are collapsed, and of how the lines are measured, that no edit made.
     revision: u64,
     /// The version since which the classifications can lack something that is not near an edit, so that the next update has to be about the whole text.
@@ -88,6 +91,7 @@ impl EditorModel {
             zoom: ZoomLevel::default(),
             history: UndoHistory::default(),
             followers,
+            navigation: None,
             revision: 0,
             whole_to_classify_since: None,
             indentation_provider: None,
@@ -163,6 +167,21 @@ impl EditorModel {
     /// Returns the collapsible regions and the rows shown.
     pub const fn outlining(&self) -> &Outlining {
         &self.followers.outlining
+    }
+
+    /// Returns the types and members the navigation bar shows and lists, or `None` when the language offers none.
+    pub const fn navigation_outline(&self) -> Option<&NavigationOutline> {
+        self.navigation.as_ref()
+    }
+
+    /// Replaces the types and members the navigation bar shows and lists with `outline`, moved to the current text first when it was found in an earlier
+    /// version (AGENTS.md rule 25). `None` says that the language offers no navigation bar.
+    pub fn set_navigation_outline(&mut self, outline: Option<NavigationOutline>) {
+        self.navigation = outline.map(|mut outline| {
+            let version = outline.version();
+            outline.map_forward(&self.buffer, version);
+            outline
+        });
     }
 
     /// Returns how many columns the widest line of the text spans, without the lines that are hidden in collapsed regions (EDITOR-136). Until the lines of a
@@ -1373,6 +1392,9 @@ impl EditorModel {
         let version = self.buffer.version();
         let edited = other_side.edited.clone().reversed(version);
         self.buffer.put(&edited)?;
+        if let Some(navigation) = self.navigation.as_mut() {
+            navigation.map_forward(&self.buffer, version);
+        }
         mem::swap(&mut self.followers, &mut other_side.followers);
         self.whole_to_classify_since = (!self.followers.is_classified).then(|| self.buffer.version());
         self.followers.collapse_as_in(&other_side.followers, (&edited, version), &self.buffer);
@@ -1391,6 +1413,9 @@ impl EditorModel {
         let before_change = self.buffer.snapshot();
         let version = before_change.version();
         let text = self.buffer.put(&edited)?;
+        if let Some(navigation) = self.navigation.as_mut() {
+            navigation.map_forward(&self.buffer, version);
+        }
         let left_followers = mem::replace(&mut self.followers, followers);
         if !was_classified {
             self.whole_to_classify_since = Some(self.buffer.version());
@@ -2116,8 +2141,12 @@ impl EditorModel {
         if edits.is_empty() {
             return Ok(());
         }
+        let version = self.buffer.version();
         let edited = EditedText::new(&self.buffer.snapshot(), edits)?;
         self.buffer.put(&edited)?;
+        if let Some(navigation) = self.navigation.as_mut() {
+            navigation.map_forward(&self.buffer, version);
+        }
         self.followers.follow(edits, &edited, &self.buffer, RegionReach::Expands);
         Ok(())
     }

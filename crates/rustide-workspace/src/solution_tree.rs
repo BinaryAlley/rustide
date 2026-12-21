@@ -114,6 +114,18 @@ impl SolutionTree {
         self.project_position(path).and_then(|position| self.projects_by_name.get(position)).map(|project| project.node_id)
     }
 
+    /// Returns every project that the file at `path` belongs to, in the order of their names ignoring case. A project file belongs to its own project,
+    /// whether that is loaded or not; any other file belongs to each project whose shared set of files holds it (DOCWELL-044, DOCWELL-046). The answer
+    /// takes a look at every project's shared set of files at most, so it does not walk the tree.
+    pub fn projects_of(&self, path: &Path) -> Vec<NodeId> {
+        let file = normalize_lexically(path);
+        self.projects_by_name
+            .iter()
+            .filter(|project| project.path == file || self.project_files.get(&project.node_id).is_some_and(|files| files.contains(&file)))
+            .map(|project| project.node_id)
+            .collect()
+    }
+
     /// Returns the paths of the files below the node `node_id`, as the solution and its projects write them: those of a project, or of every project and
     /// solution folder for the root. Project and solution files are not among them, and a file that two projects hold comes twice. It walks the tree, so it is
     /// work for the background.

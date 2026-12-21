@@ -75,7 +75,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Word wrap | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | — | — | off for C# | behavior missing | for each language; out of scope in text-editor.md |
 | Editor | Line numbers | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | EDITOR-004 | on | on for C# | fixed in the spec | for each language; the editor model already has the switch, but nothing sets it |
 | Editor | Enable single-click URL navigation | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | — | — | on for C# | behavior missing | SYNTAX-069 only colors addresses |
-| Editor | Navigation bar | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | DOCWELL-020 | on for code | on for C# | fixed in the spec | for each language |
+| Editor | Navigation bar | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | DOCWELL-047 | on | on for C# | setting exists | `editor.navigation-bar`, one for all languages; per-language pages are not built yet |
 | Editor | Automatic brace completion | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | EDITOR-124 | on | on for C# | fixed in the spec | for each language |
 | Editor | Show horizontal scroll bar | [Text Editor > All Languages > Scroll Bars](pages/text-editor.md), OPTEDITOR-008 | EDITOR-039 | on | on | fixed in the spec | for each language |
 | Editor | Show vertical scroll bar | [Text Editor > All Languages > Scroll Bars](pages/text-editor.md), OPTEDITOR-008 | EDITOR-036 | on | on | fixed in the spec | for each language |

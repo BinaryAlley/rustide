@@ -3,13 +3,14 @@
 use std::{fmt::Debug, ops::Range};
 
 use proptest::prelude::*;
+use rustide_language::{Accessibility, CompletionItemKind};
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, ReversibleEdits, TextChange, TextEdit, TextError, TextVersion};
 
 use crate::{
     BraceStructureProvider, BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement,
-    OpeningBraceStyle, RegionIndex, Selection, SelectionMode, Selections, StructureProvider, VirtualSpace, ZoomLevel, editor_model::moved_before_insertions,
-    text_columns,
+    NavigationMember, NavigationOutline, NavigationType, OpeningBraceStyle, RegionIndex, Selection, SelectionMode, Selections, StructureProvider, VirtualSpace,
+    ZoomLevel, editor_model::moved_before_insertions, text_columns,
 };
 
 /// Returns a model of `text` with line feeds and default settings.
@@ -2866,4 +2867,67 @@ fn mark_modified_when_the_text_stands_at_its_save_point_should_count_as_changed_
 
     // Assert
     assert_eq!([fresh, marked, saved], [false, true, false]);
+}
+
+/// Covers DOCWELL-042 and AGENTS.md rule 25: an outline found in an earlier version is moved to the current text.
+#[test]
+fn set_navigation_outline_when_given_a_later_version_should_map_it_to_the_text() {
+    // Arrange
+    let mut editor = model("class A { int field; }");
+    let before = editor.snapshot();
+    editor.set_selection(caret(0));
+    editor.insert_text(" // note\n").expect("the insertion is valid");
+    let found_in_before = NavigationOutline::new(
+        vec![NavigationType {
+            full_name: "A".to_owned(),
+            kind: CompletionItemKind::Class,
+            accessibility: Accessibility::Internal,
+            declaration: ByteOffset::new(0)..ByteOffset::new(22),
+            name: ByteOffset::new(6)..ByteOffset::new(7),
+            members: vec![NavigationMember {
+                signature: "field".to_owned(),
+                name: "field".to_owned(),
+                kind: CompletionItemKind::Field,
+                accessibility: Accessibility::Private,
+                declaration: ByteOffset::new(10)..ByteOffset::new(20),
+                name_range: ByteOffset::new(14)..ByteOffset::new(19),
+            }],
+        }],
+        &before,
+    );
+
+    // Act
+    editor.set_navigation_outline(Some(found_in_before));
+
+    // Assert
+    let found = editor.navigation_outline().and_then(|outline| outline.types().first()).expect("the type is kept");
+    assert_eq!(found.name.start.get(), 15);
+    assert_eq!(found.members.first().map(|member| member.name_range.start.get()), Some(23));
+}
+
+/// Covers DOCWELL-042 and AGENTS.md rule 25: an edit moves the outline with the text.
+#[test]
+fn navigation_outline_when_text_is_edited_should_follow_the_edit() {
+    // Arrange
+    let mut editor = model("class A { int field; }");
+    let snapshot = editor.snapshot();
+    editor.set_navigation_outline(Some(NavigationOutline::new(
+        vec![NavigationType {
+            full_name: "A".to_owned(),
+            kind: CompletionItemKind::Class,
+            accessibility: Accessibility::Internal,
+            declaration: ByteOffset::new(0)..ByteOffset::new(22),
+            name: ByteOffset::new(6)..ByteOffset::new(7),
+            members: Vec::new(),
+        }],
+        &snapshot,
+    )));
+    editor.set_selection(caret(10));
+
+    // Act
+    editor.insert_text("x").expect("the insertion is valid");
+
+    // Assert
+    let found = editor.navigation_outline().and_then(|outline| outline.types().first()).expect("the type is kept");
+    assert_eq!(found.declaration.end.get(), 23);
 }

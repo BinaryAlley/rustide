@@ -2,7 +2,7 @@
 
 use gpui::{Img, InteractiveElement as _, SharedString, Styled, Window, img};
 use rustide_theme::LogicalPixels;
-use rustide_workspace::{FileKind, Severity};
+use rustide_workspace::{FileKind, ProjectKind, Severity};
 
 use crate::to_pixels;
 
@@ -40,6 +40,16 @@ pub const fn file_icon(kind: FileKind) -> &'static str {
         FileKind::Yaml => "yaml-file",
         FileKind::Image => "image-file",
         FileKind::Xml | FileKind::Razor | FileKind::Web | FileKind::Markdown | FileKind::Http | FileKind::Other => "file",
+    }
+}
+
+/// Returns the name of the icon a project of `kind` shows, in lists such as the navigation bar's project list (DOCWELL-042).
+pub const fn project_icon(kind: ProjectKind) -> &'static str {
+    match kind {
+        ProjectKind::CSharp => "csharp-project",
+        ProjectKind::Web => "web-project",
+        ProjectKind::Test => "test-project",
+        ProjectKind::Other => "project-reference",
     }
 }
 

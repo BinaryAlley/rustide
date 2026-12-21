@@ -1,6 +1,12 @@
 //! Unit tests for [`SolutionTree`].
 
-use crate::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use crate::{NodeId, NodeKey, NodeKind, ProjectKind, SolutionNode, SolutionTree};
 
 #[test]
 fn add_child_when_parent_exists_should_append_to_its_children() {
@@ -88,4 +94,34 @@ fn parent_when_called_should_lead_from_a_node_to_the_root() {
 
     // Assert
     assert_eq!(parents, [None, Some(root), Some(folder), None]);
+}
+
+/// Covers DOCWELL-042 and DOCWELL-046: the projects a file belongs to are found by its path and returned in name order.
+#[test]
+fn projects_of_when_a_file_belongs_to_several_projects_should_return_them_by_name_and_its_own_first() {
+    // Arrange
+    let mut tree = SolutionTree::with_root(SolutionNode::new(NodeKey::new("root"), NodeKind::Solution, "Solution".to_owned(), None), 1);
+    let root = tree.root();
+    let make = |target: &mut SolutionTree, key: &str, project: &str, name: &str| {
+        let path = PathBuf::from(format!("{project}/{name}.csproj"));
+        let node = target.add_child(root, NodeKey::new("root").child(key), NodeKind::Project(ProjectKind::CSharp), name.to_owned(), Some(path.clone()));
+        target.add_named_project(node, name, &path);
+        node
+    };
+    let zebra = make(&mut tree, "zebra", "zoo", "Zebra");
+    let beta = make(&mut tree, "beta", "b", "beta");
+    tree.set_project_files(zebra, Arc::new(HashSet::from([PathBuf::from("shared/Both.cs"), PathBuf::from("zoo/Only.cs")])));
+    tree.set_project_files(beta, Arc::new(HashSet::from([PathBuf::from("shared/Both.cs")])));
+
+    // Act
+    let shared = tree.projects_of(Path::new("shared/./Both.cs"));
+    let only = tree.projects_of(Path::new("zoo/Only.cs"));
+    let project_file = tree.projects_of(Path::new("b/beta.csproj"));
+    let none = tree.projects_of(Path::new("zoo/Other.cs"));
+
+    // Assert
+    assert_eq!(shared, [beta, zebra]);
+    assert_eq!(only, [zebra]);
+    assert_eq!(project_file, [beta]);
+    assert_eq!(none, Vec::new());
 }

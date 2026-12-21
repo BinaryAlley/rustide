@@ -315,6 +315,7 @@ pub use document_well::{DocumentWell, DocumentWellEvent};
 pub use document_well_view::DocumentWellView;
 pub use documents_page::register_documents_page;
 pub use dot_grip::{DotGripOrientation, corner_grip, dot_grip};
+pub use dotted_line::dotted_outline;
 pub use earlier_texts::EarlierTexts;
 pub use edit_target::EditTarget;
 pub use editor_font::{character_width, editor_font};
@@ -337,7 +338,7 @@ pub use folder_place::FolderPlace;
 pub use global_action::ChangedFile;
 pub use global_actions::GlobalActions;
 pub use group_place::GroupPlace;
-pub use icon::{file_icon, icon, icon_asset_path, icon_of_size, severity_icon};
+pub use icon::{file_icon, icon, icon_asset_path, icon_of_size, project_icon, severity_icon};
 pub use key_bindings::{RunCommandAction, install_key_bindings};
 pub use language_host::LanguageHost;
 pub use language_knowledge::LanguageKnowledge;
@@ -450,6 +451,7 @@ pub use tree_row::{RowButtonReveal, RowExpansion, TreeRow};
 pub use tree_row_button::TreeRowButton;
 pub use tree_status::TreeStatus;
 pub use tree_view::{TreeColumn, TreeColumns, TreeView, TreeViewEvent};
+pub use triangle::triangle;
 pub use typing_receiver::TypingReceiver;
 pub use undo_commands::{
     CLOSE_REDO_LIST, CLOSE_UNDO_LIST, REDO, REDO_LAST_GLOBAL_ACTION, REDO_LIST, REDO_STEPS, UNDO, UNDO_LAST_GLOBAL_ACTION, UNDO_LIST, UNDO_STEPS,

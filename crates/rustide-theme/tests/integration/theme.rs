@@ -66,3 +66,49 @@ fn over_text_at_when_given_a_factor_should_scale_only_what_the_box_is_drawn_with
     }
     assert_eq!(Theme::dark().over_text_at(1.0), plain);
 }
+
+/// Covers THEMEDARK-062 and THEMEDARK-335: the navigation bar's boxes and its drop-down lists.
+#[test]
+fn dark_when_called_should_color_the_navigation_bar_and_its_lists_as_measured() {
+    // Act
+    let theme = Theme::dark();
+
+    // Assert
+    let colors = &theme.colors;
+    assert_eq!(colors.navigation_bar_background, ThemeColor::rgb(0x42, 0x42, 0x42), "THEMEDARK-062");
+    assert_eq!(colors.navigation_box_fill, ThemeColor::rgb(0x38, 0x38, 0x38), "THEMEDARK-062");
+    assert_eq!(colors.navigation_box_text, ThemeColor::rgb(0xFA, 0xFA, 0xFA), "THEMEDARK-062");
+    assert_eq!(colors.navigation_box_arrow, ThemeColor::rgb(0xD6, 0xD6, 0xD6), "THEMEDARK-062");
+    assert_eq!(colors.navigation_box_open_fill, ThemeColor::rgb(0x3D, 0x3D, 0x3D), "THEMEDARK-335");
+    assert_eq!(colors.navigation_box_open_border, ThemeColor::rgb(0x70, 0x70, 0x70), "THEMEDARK-335");
+    assert_eq!(colors.navigation_list_fill, ThemeColor::rgb(0x2E, 0x2E, 0x2E), "THEMEDARK-335");
+    assert_eq!(colors.navigation_list_border, ThemeColor::rgb(0x42, 0x42, 0x42), "THEMEDARK-335");
+    assert_eq!(colors.navigation_list_text, ThemeColor::rgb(0xD6, 0xD6, 0xD6), "THEMEDARK-335");
+    assert_eq!(colors.navigation_list_highlight_fill, ThemeColor::rgb(0x3D, 0x3D, 0x3D), "THEMEDARK-335");
+    assert_eq!(colors.navigation_list_highlight_border, ThemeColor::rgb(0x80, 0x80, 0x80), "THEMEDARK-335");
+    assert_eq!(colors.navigation_list_highlight_text, ThemeColor::rgb(0xFA, 0xFA, 0xFA), "THEMEDARK-335");
+    assert_eq!(colors.navigation_scroll_arrow, ThemeColor::rgb(0x99, 0x99, 0x99), "THEMEDARK-335");
+    assert!(colors.navigation_list_highlight_text.brightness() > colors.navigation_list_text.brightness());
+    assert!(colors.navigation_box_open_border.brightness() > colors.navigation_box_open_fill.brightness());
+}
+
+/// Covers DOCWELL-020 and DOCWELL-042 to DOCWELL-046: the navigation bar's sizes fit inside each other.
+#[test]
+fn dark_when_called_should_size_the_navigation_bar_and_its_lists_as_measured() {
+    // Act
+    let metrics = Theme::dark().metrics;
+
+    // Assert
+    assert_eq!(metrics.navigation_bar_height, LogicalPixels::new(22.0));
+    assert_eq!(metrics.navigation_box_height, LogicalPixels::new(19.0));
+    assert_eq!(metrics.navigation_box_open_height, LogicalPixels::new(21.0));
+    assert_eq!(metrics.navigation_list_row_height, LogicalPixels::new(21.0));
+    assert!(metrics.navigation_box_open_height > metrics.navigation_box_height);
+    assert!(metrics.navigation_box_open_height < metrics.navigation_bar_height);
+    assert!(metrics.navigation_box_text_left.get() > metrics.navigation_box_icon_left.get() + metrics.icon_size.get());
+    assert!(metrics.navigation_list_text_left.get() > metrics.navigation_list_icon_left.get() + metrics.icon_size.get());
+    assert!(metrics.navigation_list_max_height.get() > metrics.navigation_list_row_height.get() * 16.0);
+    assert!(metrics.navigation_list_max_height.get() < metrics.navigation_list_row_height.get() * 18.0);
+    assert!(metrics.navigation_list_scroll_bar_width > metrics.navigation_list_scroll_thumb_width);
+    assert!(metrics.navigation_list_scroll_arrow_width > metrics.navigation_list_scroll_arrow_height);
+}

@@ -13,6 +13,7 @@ mod hostile_input;
 mod inheritance_margin;
 mod l3_sweep;
 mod language_support;
+mod navigation_bar;
 mod new_file_contents;
 mod opening_at_places;
 mod prepared_changes;

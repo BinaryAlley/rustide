@@ -13,7 +13,7 @@ pub(crate) fn dots(line: Bounds<Pixels>) -> impl Iterator<Item = Bounds<Pixels>>
 }
 
 /// Returns a dotted outline in `color` inside the edges of what it is put into, with dots of 1 px. It says that this has the keyboard focus.
-pub(crate) fn dotted_outline(color: Hsla) -> Canvas<()> {
+pub fn dotted_outline(color: Hsla) -> Canvas<()> {
     let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
         let dot = px(1.0);
         let (wide, tall) = (size(bounds.size.width, dot), size(dot, bounds.size.height));

@@ -27,6 +27,7 @@ use crate::{
     completion_list_view::kind_name,
     editor_commands::{KEY_CONTEXT, target_editor},
     editor_geometry::to_float,
+    navigation_bar::SHOW_NAVIGATION_BAR,
     symbol_highlights::{is_in_name, name_around},
     symbol_information_box::section_name,
 };
@@ -153,7 +154,11 @@ pub(crate) fn register_symbol_information(app: &mut App) -> Result<(), CommandEr
     SettingsRegistry::register(app, &SHOW_ON_HOVER).map_err(duplicate)?;
     SettingsRegistry::register(app, &SHOW_REMARKS).map_err(duplicate)?;
     let setting = OptionsSetting::check_box(&SHOW_ON_HOVER, "Show Quick Info on hover").harmless_for_agents();
-    let settings = OptionsItem::Group { heading: Some(OptionsHeading::Text("Settings")), items: vec![OptionsItem::Setting(setting)] };
+    let navigation_bar = OptionsSetting::check_box(&SHOW_NAVIGATION_BAR, "Navigation bar").harmless_for_agents();
+    let settings = OptionsItem::Group {
+        heading: Some(OptionsHeading::Text("Settings")),
+        items: vec![OptionsItem::Setting(setting), OptionsItem::Setting(navigation_bar)],
+    };
     register_options_page(app, OptionsPage { entry: GENERAL_PAGE, contents: vec![settings] }).map_err(|_| duplicate(GENERAL_PAGE.id))
 }
 

@@ -175,8 +175,18 @@ const HARMLESS: &[&str] = &[
     "editor.delete-backward",
     "editor.delete-word-backward",
     "editor.delete-word-forward",
+    "editor.focus-navigation-bar",
     "editor.indent",
     "editor.insert-text",
+    "editor.navigation-bar.choose",
+    "editor.navigation-bar.close",
+    "editor.navigation-bar.leave",
+    "editor.navigation-bar.next-box",
+    "editor.navigation-bar.open",
+    "editor.navigation-bar.previous-box",
+    "editor.navigation-bar.scroll",
+    "editor.navigation-bar.select-next",
+    "editor.navigation-bar.select-previous",
     "editor.new-line",
     "editor.outdent",
     "editor.scroll-line-down",
@@ -707,6 +717,7 @@ const UNDECIDED: &[(&str, &str)] = &[
     ("tools.import-and-export-settings", "it can replace all settings of the user"),
     ("tools.manage-preview-features", "it can switch on what is not finished"),
     ("view.open-with", "it can start another program"),
+    ("window.split-editor", "it splits the editor into panes, and what happens to them is not decided"),
 ];
 
 /// Sets up the workbench as both apps do and returns what `read` returns.

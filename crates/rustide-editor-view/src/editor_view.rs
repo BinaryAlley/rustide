@@ -53,6 +53,7 @@ use crate::{
     language_support::{
         bracket_pairs_for, classifier_for, indentation_provider_for, language_service_for, line_comment_for, opening_brace_style_for, structure_provider_for,
     },
+    navigation_bar::NavigationBarState,
     scrolled_rows::TopRow,
     symbol_information::InformationBox,
 };
@@ -129,8 +130,9 @@ pub struct EditorView {
     semantics: Option<DocumentSemantics>,
     /// Whether the document is on screen, as the active one, so that its answers are kept up to date without anyone asking (SYNTAX-083).
     visibility: DocumentVisibility,
-    /// Follows what the language services know, and the settings of the hints, of the marks, of the box about a symbol and of the inheritance margin.
-    _subscriptions: [Subscription; 5],
+    /// Follows what the language services know, and the settings of the hints, of the marks, of the box about a symbol, of the inheritance margin and of the
+    /// navigation bar.
+    _subscriptions: [Subscription; 6],
     /// Loads the file.
     load_task: Option<Task<()>>,
     /// Closes when the save that was started last has ended. The next one waits for that.
@@ -168,6 +170,8 @@ pub struct EditorView {
     pub(crate) go_to_line: Option<GoToLineForm>,
     /// How often the user has clicked into the text.
     pub(crate) click_count: u64,
+    /// The navigation bar's state: focus, open list and chosen project (DOCWELL-042 to DOCWELL-048).
+    pub(crate) navigation: NavigationBarState,
     /// The upper right corner, with the box that a feature puts there.
     pub(crate) corner: SurfaceCorner,
     /// What gets the typed text in place of the document, while a feature wants it.
@@ -298,13 +302,13 @@ impl EditorView {
     #[expect(clippy::too_many_lines, reason = "the view's fields and their subscriptions are set up in one place, which reads best in order")]
     pub fn open(path: PathBuf, app: &mut App) -> Entity<Self> {
         let structure_provider = structure_provider_for(app, &path);
-        let line_comment = line_comment_for(app, &path);
         let indentation_provider = indentation_provider_for(app, &path);
         let (bracket_pairs, opening_brace_style) = Self::brackets_and_brace_style_for(app, &path);
         let language_service = language_service_for(app, &path);
         let classification = DocumentClassification::start(app, &path);
         app.new(|context: &mut Context<'_, Self>| {
             let mut view = Self {
+                line_comment: line_comment_for(context, &path),
                 path,
                 state: DocumentState::Loading,
                 focus_handle: context.focus_handle(),
@@ -321,7 +325,6 @@ impl EditorView {
                 drag: None,
                 marked: None,
                 structure_provider,
-                line_comment,
                 indentation_provider,
                 bracket_pairs,
                 opening_brace_style,
@@ -350,6 +353,7 @@ impl EditorView {
                 inheritance_menu: None,
                 go_to_line: None,
                 click_count: 0,
+                navigation: NavigationBarState::new(context),
                 corner: SurfaceCorner::default(),
                 typing_receiver: None,
                 wanted_focus: None,
@@ -519,13 +523,14 @@ impl EditorView {
     }
 
     /// Follows what changes outside the document, while the returned subscriptions are kept.
-    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 5] {
+    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 6] {
         [
             Self::follow_knowledge(context),
             Self::follow_hint_setting(context),
             Self::follow_highlight_settings(context),
             Self::follow_information_settings(context),
             Self::follow_inheritance_settings(context),
+            Self::follow_navigation_setting(context),
         ]
     }
 
@@ -727,13 +732,15 @@ impl EditorView {
             }
             let found = executor.spawn(async move {
                 let hints = ReferenceHints::new(provider.declared_names(&snapshot), &snapshot);
-                (RegionIndex::new(provider.regions(&snapshot), &snapshot), hints)
+                let outline = provider.navigation_outline(&snapshot);
+                (RegionIndex::new(provider.regions(&snapshot), &snapshot), hints, outline)
             });
-            let (regions, hints) = found.await;
+            let (regions, hints, outline) = found.await;
             let applied = view.update(task_context, |this, update_context| {
                 if let Ok(open) = this.model_mut() {
                     open.set_region_index(regions);
                     open.set_reference_hints(hints);
+                    open.set_navigation_outline(outline);
                 }
                 this.follow_rows();
                 this.follow_counting(update_context);
@@ -1214,7 +1221,6 @@ impl EditorView {
             DocumentState::Failed(message) => json!({ "path": path, "status": "failed", "error": message }),
             DocumentState::Ready { model, encoding } => {
                 let snapshot = model.snapshot();
-                let selection = model.selection();
                 let outlining = model.outlining();
                 let regions: Vec<Value> = outlining
                     .regions()
@@ -1235,7 +1241,7 @@ impl EditorView {
                     "version": model.version().get(),
                     "lineCount": snapshot.line_count(),
                     "isModified": model.is_modified(),
-                    "selection": { "anchor": selection.anchor.get(), "head": selection.head.get() },
+                    "selection": { "anchor": model.selection().anchor.get(), "head": model.selection().head.get() },
                     "selections": model
                         .selections()
                         .all()
@@ -1264,6 +1270,7 @@ impl EditorView {
                     "visibleRowCount": self.rows_below_top().saturating_add(1),
                     "completionMode": completion_mode_name(app),
                     "completionList": self.completion_state(),
+                    "navigationBar": self.navigation_bar_state(app),
                 })
             }
         };

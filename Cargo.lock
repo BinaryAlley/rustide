@@ -4892,6 +4892,7 @@ dependencies = [
  "parking_lot",
  "rustide-commands",
  "rustide-editor",
+ "rustide-host-protocol",
  "rustide-language",
  "rustide-platform",
  "rustide-syntax",
