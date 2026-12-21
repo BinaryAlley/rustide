@@ -1,13 +1,17 @@
 //! The questions before checking out a commit, reverting, resetting, cherry-picking, squashing commits and deleting a tag (GITBRANCH-033, GITHISTORY-060 to
 //! GITHISTORY-064, GITBASE-060, GITBASE-061).
 
-use std::path::PathBuf;
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use gpui::{App, SharedString};
 use rustide_commands::{CommandError, CommandId, CommandOrigin};
 use rustide_user_interface::{DISCARD_UNSAVED_WORK, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService};
 
-use crate::{COMMIT, RepositorySnapshot, ResetMode};
+use crate::{COMMIT, HistoryCommit, RefsReading, RepositorySnapshot, ResetMode};
 
 /// The identifier of the question before checking out a commit or a tag without a branch (GITBRANCH-033).
 pub(crate) const CHECKOUT_COMMIT_KIND: &str = "git.checkout-commit";
@@ -132,6 +136,8 @@ pub(crate) struct ResetFacts {
     pub(crate) top_folder: PathBuf,
     /// The branch that is checked out, if one is.
     pub(crate) branch: Option<String>,
+    /// The commit that the branch was at when the question was asked, or `None` before any commit is made.
+    pub(crate) head: Option<String>,
     /// The commit the branch moves to.
     pub(crate) commit: String,
     /// What happens to the changes in the files.
@@ -290,5 +296,188 @@ fn commit_item(short: &str, message: Option<&str>) -> QuestionItem {
     match message.filter(|message| !message.is_empty()) {
         Some(message) => item.with_detail(message.to_owned()),
         None => item,
+    }
+}
+
+/// Returns whether `revision` looks like the whole or a short id of a commit.
+pub(crate) fn looks_like_commit_id(revision: &str) -> bool {
+    let text = revision.trim();
+    (4..=64).contains(&text.len()) && text.chars().all(|character| character.is_ascii_hexdigit())
+}
+
+/// Returns whether `given` names the whole commit id `full`, or a short id of at least four characters.
+pub(crate) fn is_commit_id_or_prefix(full: &str, given: &str) -> bool {
+    let given = given.trim();
+    if given.is_empty() {
+        return false;
+    }
+    if full.eq_ignore_ascii_case(given) {
+        return true;
+    }
+    looks_like_commit_id(given) && full.len() >= given.len() && full.get(..given.len()).is_some_and(|start| start.eq_ignore_ascii_case(given))
+}
+
+/// What the Git Repository window last told the service it has read of the references and history, for checks before a question
+/// (GITHISTORY-061, GITHISTORY-062).
+#[derive(Debug, Clone)]
+pub(crate) struct KnownHistory {
+    /// The top folder whose commits were read.
+    pub(crate) top_folder: Option<PathBuf>,
+    /// The references that were read for the history shown.
+    pub(crate) source_refs: Vec<String>,
+    /// The path whose history alone was read, for a file or folder (GITCHANGES-083).
+    pub(crate) source_path: Option<String>,
+    /// Whether merges were shown as single commits (GITHISTORY-020).
+    pub(crate) is_first_parent_only: bool,
+    /// Whether more commits exist than were read so far.
+    pub(crate) has_more: bool,
+    /// The branches and tags last read.
+    pub(crate) refs: Option<Arc<RefsReading>>,
+    /// The commits read so far, newest first.
+    pub(crate) commits: Vec<HistoryCommit>,
+}
+
+impl KnownHistory {
+    /// Returns whether the loaded history is the current branch's history of `snapshot`, read without a file filter or first-parent only.
+    pub(crate) fn covers_current_branch(&self, snapshot: &RepositorySnapshot) -> bool {
+        let is_current = match (&snapshot.branch, &snapshot.commit) {
+            (Some(branch), _) => self.source_refs.iter().any(|reference| reference.strip_prefix("refs/heads/") == Some(branch.as_str())),
+            (None, Some(commit)) => self.source_refs.iter().any(|reference| reference == commit),
+            (None, None) => false,
+        };
+        is_current && self.top_folder.as_deref() == Some(snapshot.top_folder.as_path()) && self.source_path.is_none() && !self.is_first_parent_only
+    }
+
+    /// Returns whether the loaded history is the current branch's and every commit of it was read.
+    pub(crate) fn is_complete_for(&self, snapshot: &RepositorySnapshot) -> bool {
+        let has_head = snapshot.commit.as_deref().is_some_and(|head| self.commits.iter().any(|commit| commit.id == head));
+        self.covers_current_branch(snapshot) && !self.has_more && has_head
+    }
+
+    /// Returns the whole id of the commit that `revision` names among the references and commits that were read (GITHISTORY-061, GITHISTORY-062).
+    pub(crate) fn resolve(&self, snapshot: &RepositorySnapshot, revision: &str) -> Option<String> {
+        let revision = revision.trim();
+        if revision.is_empty() || self.top_folder.as_deref() != Some(snapshot.top_folder.as_path()) {
+            return None;
+        }
+        if revision == "HEAD" || snapshot.branch.as_deref() == Some(revision) || snapshot.commit.as_deref() == Some(revision) {
+            return snapshot.commit.clone();
+        }
+        if let Some(named) = self.refs.as_deref().and_then(|refs| Self::resolve_reference(refs, revision)) {
+            return Some(named);
+        }
+        let mut candidates: Vec<&str> = Vec::new();
+        candidates.extend(snapshot.commit.as_deref());
+        candidates.extend(self.commits.iter().map(|commit| commit.id.as_str()));
+        if let Some(refs) = self.refs.as_deref() {
+            candidates.extend(refs.branches.iter().map(|branch| branch.commit.as_str()));
+            candidates.extend(refs.tags.iter().map(|tag| tag.commit.as_str()));
+        }
+        if let Some(exact) = candidates.iter().copied().find(|id| *id == revision) {
+            return Some(exact.to_owned());
+        }
+        if !looks_like_commit_id(revision) {
+            return None;
+        }
+        let mut found: Option<&str> = None;
+        for id in candidates {
+            let is_match = id.len() >= revision.len() && id.get(..revision.len()).is_some_and(|start| start.eq_ignore_ascii_case(revision));
+            if !is_match {
+                continue;
+            }
+            match found {
+                None => found = Some(id),
+                Some(known) if known != id => return None,
+                Some(_) => {}
+            }
+        }
+        found.map(str::to_owned)
+    }
+
+    /// Returns how many commits `head` has that `target` does not, when the loaded history tells it (GITHISTORY-061).
+    pub(crate) fn count_between(&self, snapshot: &RepositorySnapshot, target: &str, head: &str) -> Option<u64> {
+        if !self.covers_current_branch(snapshot) || snapshot.commit.as_deref() != Some(head) {
+            return None;
+        }
+        let known = self.commit_map();
+        let head_id = *known.get_key_value(head)?.0;
+        if !known.contains_key(target) {
+            return None;
+        }
+        let count = self.count_above(&known, head_id, target)?;
+        u64::try_from(count).ok()
+    }
+
+    /// Returns why the commits `commits`, oldest first, cannot be squashed, when the loaded history tells it (GITHISTORY-062).
+    pub(crate) fn squash_problem(&self, snapshot: &RepositorySnapshot, commits: &[String]) -> Option<String> {
+        if !self.covers_current_branch(snapshot) {
+            return None;
+        }
+        let known = self.commit_map();
+        if !commits.iter().all(|commit| known.contains_key(commit.as_str())) {
+            return None;
+        }
+        let newest = commits.last()?;
+        if snapshot.commit.as_deref() != Some(newest.as_str()) {
+            return Some("The commits to squash have to end at the newest commit of the branch.".to_owned());
+        }
+        for pair in commits.windows(2) {
+            let [older, newer] = pair else { continue };
+            let newer_commit = known.get(newer.as_str())?;
+            if newer_commit.parents.first().map(String::as_str) != Some(older.as_str()) {
+                return Some("The commits to squash have to follow each other, from the oldest to the newest.".to_owned());
+            }
+        }
+        let oldest = commits.first()?;
+        let oldest_commit = known.get(oldest.as_str())?;
+        if oldest_commit.parents.is_empty() {
+            return Some("The oldest commit to squash has no parent, so the commits cannot be squashed into one.".to_owned());
+        }
+        None
+    }
+
+    /// Returns the whole id that `revision` names as a reference, when it names one.
+    fn resolve_reference(refs: &RefsReading, revision: &str) -> Option<String> {
+        if let Some(branch) = refs.branch(revision) {
+            return Some(branch.commit.clone());
+        }
+        if let Some(tag) = refs.tag(revision) {
+            return Some(tag.commit.clone());
+        }
+        if let Some(name) = revision.strip_prefix("refs/heads/") {
+            return refs.branch(name).filter(|branch| !branch.is_remote).map(|branch| branch.commit.clone());
+        }
+        if let Some(name) = revision.strip_prefix("refs/remotes/") {
+            return refs.branch(name).filter(|branch| branch.is_remote).map(|branch| branch.commit.clone());
+        }
+        revision.strip_prefix("refs/tags/").and_then(|name| refs.tag(name)).map(|tag| tag.commit.clone())
+    }
+
+    /// Returns the commits that were read, by their whole id.
+    fn commit_map(&self) -> HashMap<&str, &HistoryCommit> {
+        self.commits.iter().map(|commit| (commit.id.as_str(), commit)).collect()
+    }
+
+    /// Returns how many commits `start` reaches that `target` does not, or `None` when the history was cut off before that could be told
+    /// (GITHISTORY-061).
+    fn count_above<'known>(&'known self, known: &HashMap<&'known str, &'known HistoryCommit>, start: &'known str, target: &str) -> Option<usize> {
+        let mut seen: HashSet<&'known str> = HashSet::new();
+        let mut pending = vec![start];
+        let mut count = 0_usize;
+        while let Some(current) = pending.pop() {
+            if current == target || !seen.insert(current) {
+                continue;
+            }
+            let commit = known.get(current)?;
+            count = count.saturating_add(1);
+            for parent in &commit.parents {
+                if let Some((parent_id, _)) = known.get_key_value(parent.as_str()) {
+                    pending.push(*parent_id);
+                } else if self.has_more {
+                    return None;
+                }
+            }
+        }
+        Some(count)
     }
 }

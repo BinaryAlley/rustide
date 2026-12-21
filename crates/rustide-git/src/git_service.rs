@@ -15,9 +15,9 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
     AgentPermissions, BackgroundDrop, CHANGE_CLOSED_FILES, ClosedFolder, ClosedFolders, CommandAgentNeeds, CommandDispatcher, CommandHandler, CommandRunCheck,
-    DocumentEntry, DocumentWell, ExitWork, GIT_FOLDER_REFUSAL, OutputService, Question, QuestionId, QuestionService, RUN_PROGRAMS, RecentSolutions,
-    RenamedFiles, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, ToolbarButtonBounds, drop_in_background,
-    follow_changed_files, refresh_main_window_overlays, register_exit_work,
+    DocumentEntry, DocumentWell, ExitWork, GIT_FOLDER_REFUSAL, MaybeStartingCommandHandler, OutputService, Question, QuestionId, QuestionService, RUN_PROGRAMS,
+    RecentSolutions, RenamedFiles, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, ToolbarButtonBounds,
+    drop_in_background, follow_changed_files, refresh_main_window_overlays, register_exit_work,
 };
 use rustide_workspace::{OutputEntry, OutputText};
 use serde_json::{Value, json};
@@ -46,14 +46,14 @@ use crate::{
     git_status_bar::register_git_status_bar,
     history_commands::UNDO_BRANCH_CHANGE,
     history_questions::{
-        ResetFacts, SquashFacts, checkout_commit_question, cherry_pick_question, delete_tag_question, register_history_questions, reset_question,
-        revert_commit_question, squash_question,
+        KnownHistory, ResetFacts, SquashFacts, checkout_commit_question, cherry_pick_question, delete_tag_question, is_commit_id_or_prefix,
+        looks_like_commit_id, register_history_questions, reset_question, revert_commit_question, squash_question,
     },
     history_window::GitRepositoryWindow,
     identity::{IdentityState, register_identity_commands},
     identity_form::PendingCommit,
     known_repository::{KnownRepository, is_same_repository, scan_known_repositories},
-    operation_command::{OperationCommand, OperationContext, OperationProblem, delete_branch_agent_needs, find_stash},
+    operation_command::{OperationCommand, OperationContext, OperationProblem, delete_branch_agent_needs, find_stash, is_newest_commit},
     operation_kind::OperationKind,
     operation_list::{BranchOutcome, OperationList, RequestedOperation, StartedOperation},
     program_starter::ProgramStarter,
@@ -263,6 +263,10 @@ pub struct GitService {
     reset_count: Option<ResetCount>,
     /// The commits on no branch at the commit that is checked out, with the repository and commit they were counted at (GITBRANCH-033).
     pub(crate) no_branch_count: Option<NoBranchCount>,
+    /// What the Git Repository window last told the service it has read of the references and history (GITHISTORY-061, GITHISTORY-062).
+    known_history: Option<KnownHistory>,
+    /// The branch change that the message bar last offered Undo for, until the next operation (GITHISTORY-063).
+    pending_undo: Option<PendingUndo>,
     /// The Git Repository window, while it is registered, whose branch filter the command `git.set-branch-filter` also sets (GITHISTORY-016).
     pub(crate) git_repository_window: Option<WeakEntity<GitRepositoryWindow>>,
 }
@@ -281,10 +285,25 @@ struct CountedNoBranch {
 struct ResetCount {
     /// The repository's top folder.
     top_folder: PathBuf,
+    /// The branch's head when the count was read.
+    head: String,
     /// The commit that the branch would move to.
     commit: String,
     /// The number of commits the branch has that the commit does not.
     count: u64,
+}
+
+/// A branch change that the message bar offers Undo for, with what it must still find when Undo runs (GITHISTORY-063, GITBASE-063).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingUndo {
+    /// The repository's top folder.
+    top_folder: PathBuf,
+    /// The branch that was changed.
+    branch: Option<String>,
+    /// The branch's head after the change.
+    head: String,
+    /// The commit that the branch was at before the change, which Undo moves it back to.
+    commit: String,
 }
 
 /// What a new [`GitService`] works with, before it is put into its entity.
@@ -638,6 +657,8 @@ impl GitService {
             commit_files_generation: 0,
             reset_count: None,
             no_branch_count: None,
+            known_history: None,
+            pending_undo: None,
             git_repository_window: None,
         }
     }
@@ -1079,13 +1100,10 @@ impl GitService {
     /// Registers one command that starts an operation, its checks and the permissions an agent needs for it.
     fn register_operation_command(service: &Entity<Self>, command: OperationCommand, app: &mut App) -> Result<(), CommandError> {
         let started = service.downgrade();
-        let start = move |arguments: &CommandArguments, handler_app: &mut App| {
-            let start_operation = |this: &mut Self, context: &mut Context<'_, Self>| this.run_command(command, arguments, context);
-            let number = started.update(handler_app, start_operation).unwrap_or_else(|error| Err(error.to_string()))?;
-            // The dispatcher puts the question in the place of the number, and no operation has this one.
-            Ok(number.unwrap_or_default())
-        };
-        CommandDispatcher::register_starting(app, command.command(), Rc::new(start))?;
+        let start: MaybeStartingCommandHandler = Rc::new(move |arguments, handler_app| {
+            started.update(handler_app, |this, context| this.run_command(command, arguments, context)).unwrap_or_else(|error| Err(error.to_string()))
+        });
+        CommandDispatcher::register_maybe_starting(app, command.command(), start)?;
         set_check(app, command.command().id, service, move |this, check_app| this.check_command(command, check_app));
         Self::set_operation_agent_needs(service, app, command);
         Ok(())
@@ -1484,6 +1502,8 @@ impl GitService {
         self.branch_read = None;
         self.branches.clear();
         self.pending_deleted_branch = None;
+        self.pending_undo = None;
+        self.known_history = None;
         if was_picker_open {
             refresh_main_window_overlays(context);
         }
@@ -1797,10 +1817,17 @@ impl GitService {
     /// Asks the question that comes before the operation of `requested`, if it asks first (GITBASE-060), and otherwise starts it.
     fn confirm_or_start(&mut self, wanted: WantedOperation, requested: RequestedOperation, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         if let GitOperation::ResetBranch { commit, .. } = &requested.operation {
-            let snapshot = self.state.usable_snapshot()?;
-            let is_counted = self.reset_count.as_ref().is_some_and(|count| count.top_folder == snapshot.top_folder && count.commit == *commit);
+            let (is_counted, counted, target, top_folder, head) = {
+                let snapshot = self.state.usable_snapshot()?;
+                let is_counted = self.reset_count_for(snapshot, commit).is_some();
+                let counted = if is_counted { None } else { self.sync_reset_count(snapshot, commit) };
+                (is_counted, counted, commit.clone(), snapshot.top_folder.clone(), snapshot.commit.clone().unwrap_or_default())
+            };
             if !is_counted {
-                return self.read_reset_count(wanted, commit.clone(), context);
+                let Some(count) = counted else {
+                    return self.read_reset_count(wanted, target, context);
+                };
+                self.reset_count = Some(ResetCount { top_folder, head, commit: target, count });
             }
         }
         if let Some(facts) = self.leaving_commits_facts(&requested.operation) {
@@ -1829,6 +1856,21 @@ impl GitService {
         self.start_next_operation(context);
     }
 
+    /// Returns the cached number of commits a reset to `commit` takes off the branch, when it was read for the branch's present head (GITHISTORY-061).
+    fn reset_count_for(&self, snapshot: &RepositorySnapshot, commit: &str) -> Option<u64> {
+        let head = snapshot.commit.as_deref()?;
+        self.reset_count
+            .as_ref()
+            .filter(|count| count.top_folder == snapshot.top_folder && count.commit == commit && count.head == head)
+            .map(|count| count.count)
+    }
+
+    /// Returns the number of commits a reset to `commit` takes off the branch, when the Git Repository window has read the history that tells it.
+    fn sync_reset_count(&self, snapshot: &RepositorySnapshot, commit: &str) -> Option<u64> {
+        let head = snapshot.commit.as_deref()?;
+        self.with_known_history(|known| known?.count_between(snapshot, commit, head))
+    }
+
     /// Reads in the background how many commits a reset to `commit` takes off the branch, and then asks the question before the reset (GITHISTORY-061).
     fn read_reset_count(&mut self, wanted: WantedOperation, commit: String, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let snapshot = self.state.usable_snapshot()?;
@@ -1837,13 +1879,17 @@ impl GitService {
         let reader = Arc::clone(&self.reader);
         let background_folder = top_folder.clone();
         let background_commit = commit.clone();
+        let background_head = head.clone();
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-                let counted = task_context.background_spawn(async move { reader.count_commits_between(&background_folder, &background_commit, &head) }).await;
-                let count = counted.unwrap_or(0);
-                let continued = service.update(task_context, |this, update_context| {
-                    this.reset_count = Some(ResetCount { top_folder, commit, count });
-                    this.continue_after_reset_count(wanted, update_context);
+                let counted =
+                    task_context.background_spawn(async move { reader.count_commits_between(&background_folder, &background_commit, &background_head) }).await;
+                let continued = service.update(task_context, |this, update_context| match counted {
+                    Ok(count) => {
+                        this.reset_count = Some(ResetCount { top_folder, head, commit, count });
+                        this.continue_after_reset_count(wanted, update_context);
+                    }
+                    Err(problem) => StatusMessage::set(update_context, problem),
                 });
                 if continued.is_err() {
                     tracing::debug!("the Git service was gone before the reset question could be asked");
@@ -1887,7 +1933,7 @@ impl GitService {
                 top_folder: snapshot.top_folder.clone(),
                 commits: commits.clone(),
                 message: message.clone(),
-                on_server: snapshot.commit_counts.is_some_and(|counts| counts.outgoing == 0),
+                on_server: snapshot.commit_counts.is_some_and(|counts| u64::try_from(commits.len()).unwrap_or(u64::MAX) > counts.outgoing),
             })),
             GitOperation::DeleteTag { tag } => Some(ConfirmationFacts::DeleteTag { tag: tag.clone() }),
             GitOperation::AmendMessage { commit, message } if snapshot.is_last_commit_on_server() => {
@@ -1952,18 +1998,21 @@ impl GitService {
 
     /// Returns the facts that the question before a reset names (GITHISTORY-061).
     fn reset_facts(&self, snapshot: &RepositorySnapshot, commit: &str, mode: ResetMode) -> ResetFacts {
-        let count = self.reset_count.as_ref().filter(|count| count.top_folder == snapshot.top_folder && count.commit == commit).map_or(0, |count| count.count);
-        let mut changed_paths: Vec<&RepositoryPath> = snapshot.files.iter().map(|file| &file.path).collect();
+        let count = self.reset_count_for(snapshot, commit).unwrap_or(0);
+        let mut changed_paths: Vec<&RepositoryPath> =
+            snapshot.files.iter().filter(|file| !(file.section == ChangeSection::Changes && file.kind == ChangeKind::Added)).map(|file| &file.path).collect();
         changed_paths.sort_unstable();
         changed_paths.dedup();
+        let on_server = count > 0 && snapshot.commit_counts.is_some_and(|counts| count > counts.outgoing);
         ResetFacts {
             top_folder: snapshot.top_folder.clone(),
             branch: snapshot.branch.clone(),
+            head: snapshot.commit.clone(),
             commit: commit.to_owned(),
             mode,
             count,
             changed_files: u64::try_from(changed_paths.len()).unwrap_or(u64::MAX),
-            on_server: snapshot.commit.is_some() && snapshot.commit_counts.is_some_and(|counts| counts.outgoing == 0),
+            on_server,
         }
     }
 
@@ -2071,10 +2120,11 @@ impl GitService {
                 asked_facts.top_folder == current_facts.top_folder
                     && asked_facts.commit == current_facts.commit
                     && asked_facts.branch == current_facts.branch
+                    && asked_facts.head == current_facts.head
                     && asked_facts.mode == current_facts.mode
                     && asked_facts.changed_files == current_facts.changed_files
                     && asked_facts.on_server == current_facts.on_server
-                    && (asked_facts.count == current_facts.count || current_facts.count == 0)
+                    && asked_facts.count == current_facts.count
             }
             _ => *asked == current,
         };
@@ -2082,16 +2132,16 @@ impl GitService {
             self.operations.add(requested);
             self.start_next_operation(context);
         } else {
-            let re_asked = if let ConfirmationFacts::Reset(current_facts) = &current {
-                let needs_count = current_facts.count == 0
-                    && !self.reset_count.as_ref().is_some_and(|count| count.top_folder == current_facts.top_folder && count.commit == current_facts.commit);
-                if needs_count {
-                    let commit = current_facts.commit.clone();
-                    self.reset_count = None;
-                    self.read_reset_count(wanted, commit, context).map(|_| ())
-                } else {
-                    self.ask_confirmation(wanted, current, saves_documents, context)
-                }
+            let pending_count = if let ConfirmationFacts::Reset(current_facts) = &current
+                && self.state.usable_snapshot().is_ok_and(|snapshot| self.reset_count_for(snapshot, &current_facts.commit).is_none())
+            {
+                Some(current_facts.commit.clone())
+            } else {
+                None
+            };
+            let re_asked = if let Some(commit) = pending_count {
+                self.reset_count = None;
+                self.read_reset_count(wanted, commit, context).map(|_| ())
             } else {
                 self.ask_confirmation(wanted, current, saves_documents, context)
             };
@@ -2119,9 +2169,11 @@ impl GitService {
         let is_amend_ticked = self.is_amend_effective();
         let box_text = self.messages.text().to_owned();
         let stash_message = committed_text(&box_text);
+        let prepared = self.prepare_history_command(wanted.command, &wanted.arguments, snapshot)?;
+        let arguments = prepared.as_ref().unwrap_or(&wanted.arguments);
         let mut operation = wanted.command.operation(
             snapshot,
-            &wanted.arguments,
+            arguments,
             OperationContext {
                 message,
                 includes_new_files,
@@ -2171,6 +2223,185 @@ impl GitService {
             branch_outcome,
             undo_commit,
         })
+    }
+
+    /// Notes what the Git Repository window has read of the references and history, for checks of a commit before it asks
+    /// (GITHISTORY-061, GITHISTORY-062).
+    pub(crate) fn set_known_history(&mut self, known: Option<KnownHistory>) {
+        self.known_history = known;
+    }
+
+    /// Returns what the window has read of the history and references, for `read` (GITHISTORY-061, GITHISTORY-062).
+    fn with_known_history<Output>(&self, read: impl FnOnce(Option<&KnownHistory>) -> Output) -> Output {
+        read(self.known_history.as_ref())
+    }
+
+    /// Resolves `revision` against the references and history that the window has read or the branch list (GITHISTORY-061, GITHISTORY-062).
+    fn resolve_commit(&self, known: Option<&KnownHistory>, snapshot: &RepositorySnapshot, revision: &str) -> Option<String> {
+        if let Some(known) = known
+            && let Some(resolved) = known.resolve(snapshot, revision)
+        {
+            return Some(resolved);
+        }
+        let revision = revision.trim();
+        if revision == "HEAD" || snapshot.branch.as_deref() == Some(revision) || snapshot.commit.as_deref() == Some(revision) {
+            return snapshot.commit.clone();
+        }
+        self.branches.listing().and_then(|listing| listing.named(revision)).map(|branch| branch.commit_id.clone())
+    }
+
+    /// Returns the arguments of a history command with its commit names resolved, after checking what the loaded history tells
+    /// (GITHISTORY-051, GITHISTORY-060 to GITHISTORY-063).
+    fn prepare_history_command(
+        &self,
+        command: OperationCommand,
+        arguments: &CommandArguments,
+        snapshot: &RepositorySnapshot,
+    ) -> Result<Option<CommandArguments>, String> {
+        match command {
+            OperationCommand::ResetBranch => self.prepare_reset_arguments(arguments, snapshot),
+            OperationCommand::CherryPickCommit => self.prepare_cherry_pick_arguments(arguments, snapshot),
+            OperationCommand::AmendMessage => self.prepare_amend_arguments(arguments, snapshot),
+            OperationCommand::SquashCommits => self.prepare_squash_arguments(arguments, snapshot),
+            OperationCommand::UndoBranchChange => {
+                self.check_undo_offer(arguments, snapshot)?;
+                Ok(None)
+            }
+            OperationCommand::Stage
+            | OperationCommand::StageAll
+            | OperationCommand::Unstage
+            | OperationCommand::UnstageAll
+            | OperationCommand::CommitAll
+            | OperationCommand::CommitStaged
+            | OperationCommand::SetIdentity
+            | OperationCommand::UndoChanges
+            | OperationCommand::IgnoreAndUntrack
+            | OperationCommand::IgnoreFile
+            | OperationCommand::IgnoreExtension
+            | OperationCommand::DeleteChangedFile
+            | OperationCommand::StageRename
+            | OperationCommand::Fetch
+            | OperationCommand::Pull
+            | OperationCommand::Push
+            | OperationCommand::PushTags
+            | OperationCommand::Sync
+            | OperationCommand::ForcePush
+            | OperationCommand::CommitAndPush
+            | OperationCommand::CommitAndSync
+            | OperationCommand::AbortOperation
+            | OperationCommand::ContinueOperation
+            | OperationCommand::SkipCommit
+            | OperationCommand::KeepCurrent
+            | OperationCommand::TakeIncoming
+            | OperationCommand::AddRemote
+            | OperationCommand::EditRemote
+            | OperationCommand::RemoveRemote
+            | OperationCommand::DeleteRemoteBranch
+            | OperationCommand::StashAll
+            | OperationCommand::StashAllKeepStaged
+            | OperationCommand::ApplyStash
+            | OperationCommand::PopStash
+            | OperationCommand::DropStash
+            | OperationCommand::DropAllStashes
+            | OperationCommand::RestoreDroppedStash
+            | OperationCommand::MergeBranch
+            | OperationCommand::RebaseBranch
+            | OperationCommand::CheckoutBranch
+            | OperationCommand::CheckoutRemoteBranch
+            | OperationCommand::NewBranch
+            | OperationCommand::RenameBranch
+            | OperationCommand::DeleteBranch
+            | OperationCommand::RestoreBranch
+            | OperationCommand::CheckoutCommit
+            | OperationCommand::RevertCommit
+            | OperationCommand::NewTag
+            | OperationCommand::DeleteTag
+            | OperationCommand::PushTag
+            | OperationCommand::UnsetUpstream => Ok(None),
+        }
+    }
+
+    /// Returns the arguments of `git.reset-branch` with the commit resolved, refusing a commit id that does not exist when the loaded history is complete
+    /// (GITHISTORY-061).
+    fn prepare_reset_arguments(&self, arguments: &CommandArguments, snapshot: &RepositorySnapshot) -> Result<Option<CommandArguments>, String> {
+        let Some(commit) = argument_value(arguments, "commit") else { return Ok(None) };
+        let resolved = self.with_known_history(|known| {
+            if let Some(resolved) = self.resolve_commit(known, snapshot, commit) {
+                return Ok(Some(resolved));
+            }
+            if looks_like_commit_id(commit) && known.is_some_and(|known| known.is_complete_for(snapshot)) {
+                return Err(format!("There is no commit {commit}."));
+            }
+            Ok(None)
+        })?;
+        Ok(resolved.filter(|resolved| resolved != commit).map(|resolved| replacing_argument(arguments, "commit", &resolved)))
+    }
+
+    /// Returns the arguments of `git.cherry-pick-commit` with the commit resolved, refusing the newest commit of the branch (GITHISTORY-060).
+    fn prepare_cherry_pick_arguments(&self, arguments: &CommandArguments, snapshot: &RepositorySnapshot) -> Result<Option<CommandArguments>, String> {
+        let Some(commit) = argument_value(arguments, "commit") else { return Ok(None) };
+        let Some(resolved) = self.with_known_history(|known| self.resolve_commit(known, snapshot, commit)) else { return Ok(None) };
+        if snapshot.commit.as_deref() == Some(resolved.as_str()) {
+            return Err("The newest commit of the branch cannot be cherry-picked onto itself.".to_owned());
+        }
+        Ok((resolved != commit).then(|| replacing_argument(arguments, "commit", &resolved)))
+    }
+
+    /// Returns the arguments of `git.amend-commit-message` with the commit resolved, refusing a commit that is not the newest (GITHISTORY-051).
+    fn prepare_amend_arguments(&self, arguments: &CommandArguments, snapshot: &RepositorySnapshot) -> Result<Option<CommandArguments>, String> {
+        let Some(commit) = argument_value(arguments, "commit") else { return Ok(None) };
+        let Some(resolved) = self.with_known_history(|known| self.resolve_commit(known, snapshot, commit)) else {
+            if is_newest_commit(snapshot, commit) {
+                return Ok(None);
+            }
+            return Err("Only the newest commit of the branch can be amended here.".to_owned());
+        };
+        if snapshot.commit.as_deref() != Some(resolved.as_str()) {
+            return Err("Only the newest commit of the branch can be amended here.".to_owned());
+        }
+        Ok((resolved != commit).then(|| replacing_argument(arguments, "commit", &resolved)))
+    }
+
+    /// Returns the arguments of `git.squash-commits` with the commits resolved, refusing commits that do not end at the newest or do not follow each other
+    /// when the loaded history tells it (GITHISTORY-062).
+    fn prepare_squash_arguments(&self, arguments: &CommandArguments, snapshot: &RepositorySnapshot) -> Result<Option<CommandArguments>, String> {
+        let Some(text) = argument_value(arguments, "commits") else { return Ok(None) };
+        let requested: Vec<String> = text.split([',', ' ', '\t', '\n', '\r']).map(str::trim).filter(|part| !part.is_empty()).map(str::to_owned).collect();
+        if requested.is_empty() {
+            return Ok(None);
+        }
+        self.with_known_history(|known| {
+            let mut resolved: Vec<String> = Vec::with_capacity(requested.len());
+            for part in &requested {
+                let Some(full) = self.resolve_commit(known, snapshot, part) else {
+                    if looks_like_commit_id(part) && known.is_some_and(|known| known.is_complete_for(snapshot)) {
+                        return Err(format!("There is no commit {part}."));
+                    }
+                    return Ok(None);
+                };
+                if !resolved.contains(&full) {
+                    resolved.push(full);
+                }
+            }
+            if let Some(known) = known
+                && let Some(problem) = known.squash_problem(snapshot, &resolved)
+            {
+                return Err(problem);
+            }
+            let joined = resolved.join(",");
+            Ok((joined != text).then(|| replacing_argument(arguments, "commits", &joined)))
+        })
+    }
+
+    /// Checks that the branch change that the message bar offered Undo for is still the one `arguments` names (GITHISTORY-063, GITBASE-063).
+    fn check_undo_offer(&self, arguments: &CommandArguments, snapshot: &RepositorySnapshot) -> Result<(), String> {
+        let Some(pending) = self.pending_undo.as_ref() else { return Err("No branch change can be undone.".to_owned()) };
+        let Some(commit) = argument_value(arguments, "commit") else { return Err("The commit is missing.".to_owned()) };
+        let is_same = pending.top_folder == snapshot.top_folder
+            && pending.branch == snapshot.branch
+            && snapshot.commit.as_deref() == Some(pending.head.as_str())
+            && is_commit_id_or_prefix(&pending.commit, commit);
+        if is_same { Ok(()) } else { Err("Nothing was done, because the branch or repository changed since Undo was offered.".to_owned()) }
     }
 
     /// Asks whether `unsaved` are saved before what `wanted` says starts.
@@ -2338,6 +2569,7 @@ impl GitService {
         let RequestedOperation { operation, top_folder, documents, origin, .. } = requested;
         self.dropped_stash = None;
         self.pending_deleted_branch = None;
+        self.pending_undo = None;
         if self.bar_message.as_ref().is_some_and(|message| !message.is_warning()) {
             self.bar_message = None;
         }
@@ -2681,6 +2913,12 @@ impl GitService {
                 && matches!(ended.started.kind, OperationKind::ResetBranch | OperationKind::Squash | OperationKind::AmendMessage)
                 && let Some(commit) = &ended.started.undo_commit
             {
+                if is_current {
+                    let snapshot = self.state.snapshot();
+                    let branch = snapshot.and_then(|snapshot| snapshot.branch.clone());
+                    let head = snapshot.and_then(|snapshot| snapshot.commit.clone()).unwrap_or_default();
+                    self.pending_undo = Some(PendingUndo { top_folder: ended.started.top_folder.clone(), branch, head, commit: commit.clone() });
+                }
                 let action = BarAction { label: "Undo", command: UNDO_BRANCH_CHANGE, arguments: CommandArguments::default().with("commit", commit.clone()) };
                 message = message.map(|message| message.with_action(action));
             }
@@ -3504,6 +3742,19 @@ pub(crate) fn set_check(app: &mut App, id: CommandId, service: &Entity<GitServic
 /// Returns why an operation does not start, as a sentence: `entry` could not be saved because of `reason`.
 fn save_problem(entry: &DocumentEntry, reason: &str) -> String {
     format!("{} could not be saved: {reason}", entry.path().display())
+}
+
+/// Returns the value of `name` in `arguments`, trimmed, when it is given and not empty.
+fn argument_value<'arguments>(arguments: &'arguments CommandArguments, name: &str) -> Option<&'arguments str> {
+    arguments.get(name).map(str::trim).filter(|value| !value.is_empty())
+}
+
+/// Returns `arguments` with the argument `name` replaced by `value`.
+fn replacing_argument(arguments: &CommandArguments, name: &str, value: &str) -> CommandArguments {
+    arguments
+        .names()
+        .map(|known| (known.to_owned(), if known == name { value.to_owned() } else { arguments.get(known).unwrap_or_default().to_owned() }))
+        .collect()
 }
 
 /// Follows the folders that arrive in `wanted_folders` with `folder_watch`, or with a new watch, and tells `service` about changes that matter.

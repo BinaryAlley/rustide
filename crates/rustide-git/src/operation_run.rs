@@ -455,6 +455,11 @@ impl OperationRun {
     /// Copies `commit` onto the current branch (GITHISTORY-060).
     fn cherry_pick(&self, commit: &str) -> Result<Option<String>, OperationOutcome> {
         let commit = checked_argument(commit, "The commit")?;
+        let resolved = self.ask(&["rev-parse", "--verify", &format!("{commit}^{{commit}}")], read_text)?;
+        let head = self.head()?.ok_or_else(|| failed("This repository has no commits yet."))?;
+        if resolved == head {
+            return Err(failed("The newest commit of the branch cannot be cherry-picked onto itself."));
+        }
         self.change(&["cherry-pick", commit], b"")?;
         Ok(self.short_id())
     }

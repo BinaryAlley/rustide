@@ -47,6 +47,7 @@ use crate::{
     history_dialogs::{open_new_tag_dialog, open_squash_dialog},
     history_filter::{EarlierFilters, HistoryFilter, HistoryFilterField},
     history_graph::{GraphCarry, GraphRow, layout_graph, layout_graph_first_parent},
+    history_questions::KnownHistory,
     history_tree::{BranchRowKind, BranchTree, BranchTreeRow, BranchTreeView},
     repository_state::RepositoryState,
 };
@@ -59,6 +60,9 @@ const HISTORY_STATE: &str = "git.history";
 
 /// How many commits a page of the history holds (GITHISTORY-037).
 const PAGE_SIZE: usize = 200;
+
+/// How many of the newest commits the window shares with the Git service for checks before a question (GITHISTORY-061, GITHISTORY-062).
+const KNOWN_HISTORY_LIMIT: usize = 2_000;
 
 /// What the window asks its background task for when a state read goes past the commits that were read so far (GITHISTORY-091).
 #[derive(Debug, Clone, Copy)]
@@ -505,6 +509,7 @@ impl GitRepositoryWindow {
             self.history_error = None;
             self.sets_source = None;
             self.sets = None;
+            self.forget_known_history(context);
             context.notify();
             return;
         };
@@ -629,6 +634,7 @@ impl GitRepositoryWindow {
         let Some(top_folder) = self.top_folder(context) else { return };
         let refs = self.source_refs(context);
         let path = self.source_path();
+        self.forget_known_history(context);
         self.commits.clear();
         self.graph.clear();
         self.graph_carry = GraphCarry::default();
@@ -706,6 +712,7 @@ impl GitRepositoryWindow {
         self.after_history_changed();
         self.ensure_selected_commit_visible();
         self.apply_pending_open(context);
+        self.publish_known_history(context);
         if self.is_loading_more_wanted() {
             self.load_more(context);
         }
@@ -767,10 +774,36 @@ impl GitRepositoryWindow {
         }
         self.after_history_changed();
         self.apply_pending_open(context);
+        self.publish_known_history(context);
         if self.is_loading_more_wanted() {
             self.load_more(context);
         }
         context.notify();
+    }
+
+    /// Tells the Git service what the window has read of the references and the history, for checks of a commit before it asks
+    /// (GITHISTORY-061, GITHISTORY-062).
+    fn publish_known_history(&self, context: &mut Context<'_, Self>) {
+        let Some((top_folder, source_refs, source_path)) = &self.loaded_source else {
+            self.forget_known_history(context);
+            return;
+        };
+        let stored = self.commits.get(..KNOWN_HISTORY_LIMIT).unwrap_or(&self.commits);
+        let known = KnownHistory {
+            top_folder: Some(top_folder.clone()),
+            source_refs: source_refs.clone(),
+            source_path: source_path.clone(),
+            is_first_parent_only: self.first_parent_only,
+            has_more: self.has_more || stored.len() < self.commits.len(),
+            refs: self.refs.clone(),
+            commits: stored.to_vec(),
+        };
+        self.service.update(context, |git, _| git.set_known_history(Some(known)));
+    }
+
+    /// Tells the Git service that what the window read before is no longer its history.
+    fn forget_known_history(&self, context: &mut Context<'_, Self>) {
+        self.service.update(context, |git, _| git.set_known_history(None));
     }
 
     /// Returns whether a filter that reads the whole history or the unsynced-only view still needs more pages (GITHISTORY-022).

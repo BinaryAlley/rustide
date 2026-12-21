@@ -10,6 +10,7 @@ use crate::{
     changes_selection::{SelectedPath, SelectedRows},
     commit_messages::committed_text,
     git_commands::NEEDS_COMMIT,
+    history_questions::is_commit_id_or_prefix,
     identity_form::identity_text,
     ignore_rules::{extension_pattern, path_pattern},
     operation_kind::OperationKind,
@@ -1066,7 +1067,13 @@ impl OperationCommand {
             Self::CheckoutCommit => Ok(GitOperation::CheckoutCommit { commit: commit_argument(arguments)? }),
             Self::RevertCommit => Ok(GitOperation::RevertCommit { commit: commit_argument(arguments)? }),
             Self::ResetBranch => Ok(GitOperation::ResetBranch { commit: commit_argument(arguments)?, mode: reset_mode_argument(arguments)? }),
-            Self::CherryPickCommit => Ok(GitOperation::CherryPickCommit { commit: commit_argument(arguments)? }),
+            Self::CherryPickCommit => {
+                let commit = commit_argument(arguments)?;
+                if is_newest_commit(snapshot, &commit) {
+                    return Err("The newest commit of the branch cannot be cherry-picked onto itself.".to_owned());
+                }
+                Ok(GitOperation::CherryPickCommit { commit })
+            }
             Self::SquashCommits => squash_operation(arguments),
             Self::NewTag => Ok(GitOperation::NewTag {
                 tag: text_argument(arguments, "tag", "The tag")?,
@@ -1078,6 +1085,9 @@ impl OperationCommand {
             Self::UnsetUpstream => Ok(GitOperation::UnsetUpstream { branch: text_argument(arguments, "branch", "The branch")? }),
             Self::AmendMessage => {
                 let commit = commit_argument(arguments)?;
+                if !is_newest_commit(snapshot, &commit) {
+                    return Err("Only the newest commit of the branch can be amended here.".to_owned());
+                }
                 let new_message = committed_text(arguments.get("message").unwrap_or_default());
                 if new_message.is_empty() {
                     return Err("Type a message for the commit first.".to_owned());
@@ -1550,6 +1560,21 @@ fn text_argument(arguments: &CommandArguments, name: &str, what: &str) -> Result
 /// Returns the commit argument of a command.
 fn commit_argument(arguments: &CommandArguments) -> Result<String, String> {
     text_argument(arguments, "commit", "The commit")
+}
+
+/// Returns whether `commit` names the newest commit of the branch of `snapshot` (GITHISTORY-051, GITHISTORY-060).
+pub(crate) fn is_newest_commit(snapshot: &RepositorySnapshot, commit: &str) -> bool {
+    let commit = commit.trim();
+    if commit.is_empty() {
+        return false;
+    }
+    if commit == "HEAD" || snapshot.branch.as_deref() == Some(commit) {
+        return snapshot.commit.is_some();
+    }
+    if snapshot.last_commit.as_ref().is_some_and(|last| last.short_id == commit) {
+        return snapshot.commit.is_some();
+    }
+    snapshot.commit.as_deref().is_some_and(|head| is_commit_id_or_prefix(head, commit))
 }
 
 /// Returns the mode argument of `git.reset-branch`.
