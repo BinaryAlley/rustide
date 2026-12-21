@@ -22,8 +22,8 @@ use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_csharp::register_csharp;
 use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
 use rustide_git::{
-    ChangeKind, ChangeSection, ChangedFile, GitProgram, GitService, GitServiceOptions, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot,
-    RunningRead, fixtures::FakeRepositoryReader, measure_state_takeover, register_git_changes_window,
+    ChangeKind, ChangeSection, ChangedFile, CommitFile, GitMessage, GitProgram, GitService, GitServiceOptions, RepositoryPath, RepositoryReader, RepositoryReading,
+    RepositorySnapshot, RunningRead, fixtures::FakeRepositoryReader, measure_state_takeover, register_git_changes_window,
 };
 use rustide_language::{LanguageService, fixtures::FakeLanguageService};
 use rustide_platform::{FolderChangeReporter, FolderWatch, resident_memory_bytes};
@@ -530,6 +530,10 @@ impl RepositoryReader for StartRecordingReader {
     fn read_committed_file(&self, top_folder: &Path, commit: &str, path: &RepositoryPath) -> Option<String> {
         self.inner.read_committed_file(top_folder, commit, path)
     }
+
+    fn read_commit_files(&self, top_folder: &Path, commit: &str) -> Result<Vec<CommitFile>, GitMessage> {
+        self.inner.read_commit_files(top_folder, commit)
+    }
 }
 
 /// Measures the first Git state after opening the reference solution and the time from saving one file to its row, with the installed Git and the reference
@@ -739,6 +743,7 @@ fn snapshot_with_files(top_folder: &Path, files: Vec<ChangedFile>) -> Repository
         all_ignored_folders: Vec::new(),
         ignored_files: Vec::new(),
         last_commit: None,
+        stashes: Vec::new(),
     }
 }
 
