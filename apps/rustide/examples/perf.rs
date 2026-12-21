@@ -754,6 +754,9 @@ fn snapshot_with_files(top_folder: &Path, files: Vec<ChangedFile>) -> Repository
         push_remote: None,
         server_ahead: Vec::new(),
         conflict_hashes: BTreeMap::new(),
+        conflict_markers: BTreeMap::new(),
+        local_branch_names: Vec::new(),
+        remote_branch_names: Vec::new(),
         last_commit: None,
     }
 }
