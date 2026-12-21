@@ -6,7 +6,7 @@ use std::{
     path::{Component, Path, PathBuf, is_separator},
 };
 
-use crate::{ChangeKind, ChangeSection, ChangedFile, OngoingOperation, Remote, RemoteAhead, RepositoryPath, Stash, changes_filter::ChangesFilter};
+use crate::{ChangeKind, ChangeSection, ChangedFile, OngoingOperation, Remote, RemoteAhead, RepositoryPath, Stash, TagInfo, changes_filter::ChangesFilter};
 
 /// Everything the Git parts show about a repository, as it was at one moment (GITBASE-010). It never changes; the next read makes a new one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +43,8 @@ pub struct RepositorySnapshot {
     pub ignored_files: Vec<RepositoryPath>,
     /// The stashes of the repository, newest first (GITSTASH-002, GITSTASH-030).
     pub stashes: Vec<Stash>,
+    /// The tags of the repository, sorted by name without regard to case (GITHISTORY-091).
+    pub tags: Vec<TagInfo>,
     /// The repository's remotes, in Git's order, with addresses without secrets (GITREMOTE-060, GITREMOTE-071).
     pub remotes: Vec<Remote>,
     /// The remote that the user's Git configuration names for pushing, when it names one (GITREMOTE-041).

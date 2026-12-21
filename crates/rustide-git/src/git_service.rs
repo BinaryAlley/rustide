@@ -141,7 +141,7 @@ pub struct GitService {
     pub(crate) state: Arc<RepositoryState>,
     /// The number of the state, which grows when the state changes (GITBASE-094).
     state_number: u64,
-    /// Grows when an operation succeeded, whose result may have changed branches or tags that the repository's snapshot does not hold (GITHISTORY-090).
+    /// Grows when an operation succeeded or a read ended, whose result may have changed the branches or tags (GITHISTORY-011, GITHISTORY-090).
     refs_epoch: u64,
     /// The read that runs. Dropping it ends the read.
     read: Option<Task<()>>,
@@ -718,20 +718,18 @@ impl GitService {
         Arc::clone(&self.reader)
     }
 
-    /// Returns the path of the changed file that the Git Changes window has selected, for View History (GITCHANGES-083).
-    pub(crate) fn selected_change_path(&self) -> Option<PathBuf> {
-        let snapshot = self.state.snapshot()?;
+    /// Returns the place in the repository of the changed file that the Git Changes window has selected, for View History (GITCHANGES-083).
+    pub(crate) fn selected_change_place(&self) -> Option<RepositoryPath> {
+        self.state.snapshot()?;
         let selected = match self.selected_rows.last_focused {
             Some(ChangeSection::Changes) => self.selected_rows.changes.as_ref(),
             Some(ChangeSection::Staged) => self.selected_rows.staged.as_ref(),
             _ => self.selected_rows.changes.as_ref().or(self.selected_rows.staged.as_ref()),
         }?;
-        let relative = match selected {
-            SelectedPath::Repository => return None,
-            SelectedPath::At(path) => path,
-        };
-        let os = rustide_platform::path_from_bytes(relative.as_bytes())?;
-        Some(snapshot.top_folder.join(os))
+        match selected {
+            SelectedPath::Repository => None,
+            SelectedPath::At(path) => Some(path.clone()),
+        }
     }
 
     /// Returns the repositories Rustide knows about, in the order the repository picker lists them (GITBAR-013).
@@ -1625,6 +1623,7 @@ impl GitService {
         if let Some(state) = state {
             self.show(state, context);
         }
+        self.refs_epoch = self.refs_epoch.saturating_add(1);
         self.take_over_operations(false, context);
         self.drop_foreign_waiting_operations();
         self.start_next_operation(context);

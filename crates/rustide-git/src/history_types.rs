@@ -199,7 +199,7 @@ pub struct HistoryRequest {
     /// How many commits at most are asked for.
     pub count: usize,
     /// The path below the repository's top folder whose commits alone are read, for a file's or folder's history (GITCHANGES-083).
-    pub path: Option<String>,
+    pub path: Option<crate::RepositoryPath>,
 }
 
 /// One page of the history (GITHISTORY-037).

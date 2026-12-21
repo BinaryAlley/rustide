@@ -80,11 +80,13 @@ impl HistoryFilter {
     }
 }
 
-/// The texts that earlier searches of Filter History had, for its drop-down arrow (GITHISTORY-022).
+/// The texts that earlier searches of Filter History had, with the field each looked in, for its drop-down arrow (GITHISTORY-022).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct EarlierFilters {
     /// The earlier texts, the most recent first, each once.
     entries: Vec<String>,
+    /// The field each earlier text looked in, parallel to `entries`.
+    fields: Vec<HistoryFilterField>,
 }
 
 impl EarlierFilters {
@@ -93,15 +95,31 @@ impl EarlierFilters {
         &self.entries
     }
 
-    /// Notes that the text `text` was searched with: it becomes the first earlier one, and its earlier place goes.
-    pub(crate) fn remember(&mut self, text: &str) {
+    /// Returns the field that the earlier text at `index` looked in.
+    pub(crate) fn field_of(&self, index: usize) -> HistoryFilterField {
+        self.fields.get(index).copied().unwrap_or(HistoryFilterField::All)
+    }
+
+    /// Notes that the text `text` was searched in the field `field`: it becomes the first earlier one, and its earlier place goes.
+    pub(crate) fn remember_filter(&mut self, text: &str, field: HistoryFilterField) {
         let trimmed = text.trim();
         if trimmed.is_empty() {
             return;
         }
-        self.entries.retain(|entry| entry != trimmed);
+        if let Some(index) = self.entries.iter().position(|entry| entry == trimmed) {
+            self.entries.remove(index);
+            self.fields.remove(index);
+        }
         self.entries.insert(0, trimmed.to_owned());
+        self.fields.insert(0, field);
         self.entries.truncate(20);
+        self.fields.truncate(20);
+    }
+
+    /// Notes that the text `text` was searched with no particular field: it becomes the first earlier one, and its earlier place goes.
+    #[cfg(test)]
+    pub(crate) fn remember(&mut self, text: &str) {
+        self.remember_filter(text, HistoryFilterField::All);
     }
 
     /// Returns whether nothing was searched yet, as the list is empty at first (GITHISTORY-022).

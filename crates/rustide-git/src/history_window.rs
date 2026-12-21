@@ -27,7 +27,7 @@ use rustide_user_interface::{
 
 use crate::{
     CommitCounts, CommitFile, CommitLabel, CommitLabelKind, CommitPerson, CommitSets, GitMessage, GitService, HistoryCommit, HistoryReading, HistoryRequest,
-    RefsReading, RepositoryPath, RepositoryReading, TagInfo,
+    RefsReading, RepositoryPath, RepositoryReading, RepositorySnapshot,
     bar_message::BarMessage,
     commit_file_tree::{CommitFileTree, CommitTreeRow},
     git_commands::{CLOSE_MESSAGE, REFRESH},
@@ -46,7 +46,7 @@ use crate::{
     history_details_tab::open_commit_details_tab,
     history_dialogs::{open_new_tag_dialog, open_squash_dialog},
     history_filter::{EarlierFilters, HistoryFilter, HistoryFilterField},
-    history_graph::{GraphCarry, GraphRow, layout_graph},
+    history_graph::{GraphCarry, GraphRow, layout_graph, layout_graph_first_parent},
     history_tree::{BranchRowKind, BranchTree, BranchTreeRow, BranchTreeView},
     repository_state::RepositoryState,
 };
@@ -77,7 +77,7 @@ enum PendingOpen {
     /// A commit, by id or short id.
     Commit(String),
     /// The history of a file or folder, given by its path in the repository.
-    File(String),
+    File(RepositoryPath),
 }
 
 /// What a context menu of the window is open on.
@@ -219,7 +219,7 @@ pub struct GitRepositoryWindow {
     /// Why the history could not be read.
     history_error: Option<String>,
     /// The top folder and references that the history in `commits` was read for.
-    loaded_source: Option<(PathBuf, Vec<String>, Option<String>)>,
+    loaded_source: Option<(PathBuf, Vec<String>, Option<RepositoryPath>)>,
     /// The references that the incoming and outgoing sets were read for.
     sets_source: Option<(PathBuf, Vec<String>)>,
     /// The commits that only one side of the server has (GITHISTORY-032).
@@ -503,6 +503,8 @@ impl GitRepositoryWindow {
             self.is_loading_sets = false;
             self.refs_error = None;
             self.history_error = None;
+            self.sets_source = None;
+            self.sets = None;
             context.notify();
             return;
         };
@@ -511,6 +513,9 @@ impl GitRepositoryWindow {
         self.is_loading_refs = true;
         self.refs_error = None;
         self.refs_top = Some(top_folder.clone());
+        // The repository was read again, so which commits the server has and the shown references do not is read again too (GITHISTORY-032).
+        self.sets_source = None;
+        self.sets = None;
         let reader = self.service.read(context).repository_reader();
         let read_top = top_folder.clone();
         let window = context.weak_entity();
@@ -534,6 +539,7 @@ impl GitRepositoryWindow {
         match reading {
             Ok(refs) => {
                 self.refs_error = None;
+                self.toggled_branches.retain(|name| refs.branch(name).is_some());
                 self.refs = Some(Arc::new(refs));
                 self.normalize_selection();
                 self.apply_pending_open(context);
@@ -584,7 +590,8 @@ impl GitRepositoryWindow {
             refs.push(base);
         }
         for branch in &self.toggled_branches {
-            let ref_name = format!("refs/heads/{branch}");
+            let Some(known) = self.refs.as_ref().and_then(|reading| reading.branch(branch)) else { continue };
+            let ref_name = known.ref_name();
             if !refs.contains(&ref_name) {
                 refs.push(ref_name);
             }
@@ -610,8 +617,11 @@ impl GitRepositoryWindow {
     }
 
     /// Returns the path whose history alone is read, for View History of a file or folder (GITCHANGES-083).
-    fn source_path(&self) -> Option<String> {
-        self.active_filter.as_ref().filter(|filter| filter.field == HistoryFilterField::File && filter.is_active()).map(|filter| filter.text.trim().to_owned())
+    fn source_path(&self) -> Option<RepositoryPath> {
+        self.active_filter
+            .as_ref()
+            .filter(|filter| filter.field == HistoryFilterField::File && filter.is_active())
+            .and_then(|filter| RepositoryPath::from_text(filter.text.trim()))
     }
 
     /// Reads the first page of the history that the current selection shows (GITHISTORY-037).
@@ -677,7 +687,11 @@ impl GitRepositoryWindow {
                 if let Some(sets) = self.sets.as_ref().filter(|_| self.sets_source.as_ref() == Some(&(top_folder.to_path_buf(), refs.to_vec()))) {
                     apply_sets(&mut reading.commits, sets);
                 }
-                let (graph, carry) = layout_graph(&reading.commits, GraphCarry::default());
+                let (graph, carry) = if self.first_parent_only {
+                    layout_graph_first_parent(&reading.commits, GraphCarry::default())
+                } else {
+                    layout_graph(&reading.commits, GraphCarry::default())
+                };
                 self.commits = reading.commits;
                 self.graph = graph;
                 self.graph_carry = carry;
@@ -738,7 +752,9 @@ impl GitRepositoryWindow {
                 if let Some(sets) = self.sets.as_ref().filter(|_| self.sets_source.as_ref() == Some(&(top_folder.to_path_buf(), refs.to_vec()))) {
                     apply_sets(&mut reading.commits, sets);
                 }
-                let (graph, carry) = layout_graph(&reading.commits, mem::take(&mut self.graph_carry));
+                let carry = mem::take(&mut self.graph_carry);
+                let (graph, carry) =
+                    if self.first_parent_only { layout_graph_first_parent(&reading.commits, carry) } else { layout_graph(&reading.commits, carry) };
                 self.graph.extend(graph);
                 self.commits.extend(reading.commits);
                 self.graph_carry = carry;
@@ -1053,7 +1069,7 @@ impl GitRepositoryWindow {
     fn tree_row_button(&mut self, index: usize, command: CommandId, context: &mut Context<'_, Self>) {
         let Some(kind) = self.tree_row_kind(index) else { return };
         if command == TOGGLE_BRANCH_IN_HISTORY
-            && let BranchRowKind::LocalBranch(name) = kind
+            && let BranchRowKind::LocalBranch(name) | BranchRowKind::RemoteBranch(name) = kind
         {
             run_command_later(context, TOGGLE_BRANCH_IN_HISTORY, CommandArguments::default().with("branch", name));
         }
@@ -1319,7 +1335,7 @@ fn tree_row(row: &BranchTreeRow, toggled: &BTreeSet<String>) -> TreeRow {
         tree_row = tree_row.with_trailing_icon(icon_name);
     }
     tree_row = tree_row.with_tooltip(row.tooltip.clone());
-    if let BranchRowKind::LocalBranch(name) = &row.kind {
+    if let BranchRowKind::LocalBranch(name) | BranchRowKind::RemoteBranch(name) = &row.kind {
         let is_toggled = toggled.contains(name);
         let button = TreeRowButton::new(TOGGLE_BRANCH_IN_HISTORY, "eye", "Toggle Branch in History");
         tree_row = tree_row.with_buttons(vec![button]);
@@ -1389,6 +1405,37 @@ pub(crate) fn run_command_later(context: &mut Context<'_, GitRepositoryWindow>, 
 fn run_set_filter(context: &mut Context<'_, GitRepositoryWindow>, text: &str) {
     let arguments = CommandArguments::default().with("text", text.to_owned());
     run_command_later(context, SET_HISTORY_FILTER, arguments);
+}
+
+/// Returns the place in the repository that `text` names, in the absolute plain or quoted form, or also relative to the top folder when `allow_relative`
+/// says so (GITBASE-090, GITBASE-093). Git's own data folder is refused (GITBASE-098).
+fn repository_place(snapshot: &RepositorySnapshot, text: &str, allow_relative: bool) -> Result<RepositoryPath, String> {
+    let place = match snapshot.named_place(text) {
+        Ok(Some(place)) => place,
+        Ok(None) => return Err(format!("{text} is the repository's folder itself.")),
+        Err(problem) => {
+            if !allow_relative {
+                return Err(problem);
+            }
+            let Some(place) = RepositoryPath::from_text(text) else { return Err(problem) };
+            if is_absolute_place(&place) {
+                return Err(problem);
+            }
+            place
+        }
+    };
+    if place.as_bytes().split(|byte| *byte == b'/').any(|name| name.eq_ignore_ascii_case(b".git")) {
+        return Err(format!("{text} is not in the repository."));
+    }
+    Ok(place)
+}
+
+/// Returns whether the bytes of `place` are an absolute path.
+fn is_absolute_place(place: &RepositoryPath) -> bool {
+    let bytes = place.as_bytes();
+    bytes.first() == Some(&b'/')
+        || bytes.first() == Some(&b'\\')
+        || (bytes.len() >= 2 && bytes.get(1) == Some(&b':') && bytes.first().is_some_and(u8::is_ascii_alphabetic))
 }
 
 impl Focusable for GitRepositoryWindow {
@@ -1493,22 +1540,12 @@ impl GitRepositoryWindow {
         Ok(())
     }
 
-    /// Returns the path of the file `text` names below the repository's top folder, when `text` is an absolute path or one below the top folder.
-    fn relative_for_file(&self, app: &App, text: &str) -> Result<String, String> {
+    /// Returns the place of the file or folder `text` names below the repository's top folder, when `text` is an absolute path, its quoted form, or
+    /// one below the top folder (GITBASE-090, GITBASE-093).
+    fn relative_for_file(&self, app: &App, text: &str) -> Result<RepositoryPath, String> {
         let service = self.service.read(app);
         let snapshot = service.state().usable_snapshot()?;
-        let path = Path::new(text);
-        if path.is_absolute() {
-            let place = snapshot.document_path(path).ok_or_else(|| format!("{} is not in the repository.", path.display()))?;
-            if place.as_bytes().is_empty() {
-                return Err(format!("{} is the repository's folder itself.", path.display()));
-            }
-            Ok(place.to_shown_text())
-        } else {
-            let slash = text.replace('\\', "/");
-            let place = RepositoryPath::from_bytes(slash.into_bytes());
-            Ok(place.to_shown_text())
-        }
+        repository_place(snapshot, text, true)
     }
 
     /// Applies the branch, tag, commit or file that the window was asked to show, when the data it needs is there. Returns whether the history has to
@@ -1560,10 +1597,11 @@ impl GitRepositoryWindow {
             }
             PendingOpen::File(relative) => {
                 self.pending_open = None;
-                self.active_filter = Some(HistoryFilter::new(relative.clone(), HistoryFilterField::File));
-                self.history_filter_input.clone_from(&relative);
-                self.set_history_filter_field(&relative, context);
-                self.earlier_filters.remember(&relative);
+                let text = relative.to_text();
+                self.active_filter = Some(HistoryFilter::new(text.clone(), HistoryFilterField::File));
+                self.history_filter_input.clone_from(&text);
+                self.set_history_filter_field(&text, context);
+                self.earlier_filters.remember_filter(&text, HistoryFilterField::File);
                 true
             }
         }
@@ -1585,8 +1623,11 @@ impl GitRepositoryWindow {
         self.multi_selected.clear();
         if self.details_commit.is_some() && self.details_commit.as_deref() != Some(id) {
             self.details_commit = Some(id.to_owned());
+            self.is_editing_message = false;
+            self.edit_message_field = None;
             self.details_files.clear();
             self.details_files_commit = None;
+            self.details_collapsed.clear();
             self.details_selected_file = None;
             self.read_details_files(context);
         }
@@ -1642,6 +1683,8 @@ impl GitRepositoryWindow {
                 self.details_commit = None;
                 self.details_files.clear();
                 self.details_files_commit = None;
+                self.details_collapsed.clear();
+                self.details_selected_file = None;
                 self.is_editing_message = false;
                 self.edit_message_field = None;
                 context.notify();
@@ -1825,9 +1868,9 @@ impl GitRepositoryWindow {
     /// Adds the branch that `arguments` names to the history or takes it out again (GITHISTORY-015, GITHISTORY-090).
     fn toggle_branch_in_history(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let branch = arguments.get("branch").ok_or_else(|| "The branch is missing.".to_owned())?.to_owned();
-        let is_local = self.refs.as_ref().is_some_and(|refs| refs.branch(&branch).is_some_and(|known| !known.is_remote));
-        if !is_local {
-            return Err(format!("There is no local branch named {branch}."));
+        let known = self.refs.as_ref().and_then(|refs| refs.branch(&branch));
+        if known.is_none() {
+            return Err(format!("There is no branch named {branch}."));
         }
         if !self.toggled_branches.remove(&branch) {
             self.toggled_branches.insert(branch);
@@ -1856,21 +1899,25 @@ impl GitRepositoryWindow {
         let field = HistoryFilterField::parse(field_name)
             .ok_or_else(|| format!("{field_name} is not a field of the history. Use all, message, id, author or file."))?;
         let text = arguments.get("text").unwrap_or_default().trim().to_owned();
-        self.history_filter_input.clone_from(&text);
-        self.set_history_filter_field(&text, context);
         if text.is_empty() {
+            self.history_filter_input.clone_from(&text);
+            self.set_history_filter_field(&text, context);
             self.active_filter = None;
             self.reload_history(context);
             context.notify();
             return Ok(());
         }
-        let text = if field == HistoryFilterField::File { self.relative_for_file(context, &text)? } else { text };
-        if field == HistoryFilterField::File {
-            self.history_filter_input.clone_from(&text);
-            self.set_history_filter_field(&text, context);
-        }
+        let text = if field == HistoryFilterField::File {
+            let service = self.service.read(context);
+            let snapshot = service.state().usable_snapshot()?;
+            repository_place(snapshot, &text, true)?.to_text()
+        } else {
+            text
+        };
+        self.history_filter_input.clone_from(&text);
+        self.set_history_filter_field(&text, context);
         self.active_filter = Some(HistoryFilter::new(text.clone(), field));
-        self.earlier_filters.remember(&text);
+        self.earlier_filters.remember_filter(&text, field);
         self.reload_history(context);
         context.notify();
         Ok(())
@@ -2113,13 +2160,16 @@ impl GitRepositoryWindow {
 
     /// Shows the history of the file or folder that `arguments` names, or of the selected row of the Git Changes window (GITCHANGES-083).
     fn view_file_history(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let path = match arguments.get("path") {
-            Some(path) => PathBuf::from(path),
-            None => self.service.read(context).selected_change_path().ok_or_else(|| "No changed file is selected.".to_owned())?,
+        let relative = match arguments.get("path") {
+            Some(text) => {
+                let service = self.service.read(context);
+                let snapshot = service.state().usable_snapshot()?;
+                repository_place(snapshot, text, false)?
+            }
+            None => self.service.read(context).selected_change_place().ok_or_else(|| "No changed file is selected.".to_owned())?,
         };
-        let relative = self.relative_for_file(context, &path.to_string_lossy())?;
-        let open_arguments = CommandArguments::default().with("file", relative);
-        self.open_window(&open_arguments, context)
+        self.pending_open = Some(PendingOpen::File(relative));
+        self.open_window(&CommandArguments::default(), context)
     }
 
     /// Returns whether the command `id` can run now, for its buttons and rows (GITHISTORY-020).
@@ -2208,22 +2258,26 @@ impl GitRepositoryWindow {
         names
     }
 
-    /// Returns the commands that a link of the band `kind` runs, with whether each can be used now (GITHISTORY-031).
+    /// Returns the commands that a link of the band `kind` runs, with whether each can be used now (GITREMOTE-010, GITHISTORY-031).
     fn band_links(&self, app: &App, kind: BandKind) -> Vec<(&'static str, CommandId, bool)> {
         let service = self.service.read(app);
         let state = service.state();
-        let can_use =
-            state.has_usable_repository() && state.snapshot().is_some_and(|snapshot| snapshot.commit_counts.is_some() && snapshot.ongoing_operation.is_none());
-        let links: [(&'static str, CommandId); 2] = match kind {
-            BandKind::Incoming => [("Fetch", FETCH), ("Pull", PULL)],
-            BandKind::Local => [("Push", PUSH), ("Sync", SYNC)],
+        let snapshot = state.snapshot();
+        let has_remote = snapshot.is_some_and(|snapshot| !snapshot.remotes.is_empty() && snapshot.ongoing_operation.is_none());
+        let can_use = state.has_usable_repository() && has_remote;
+        let follows_server_branch = snapshot.is_some_and(RepositorySnapshot::follows_server_branch);
+        let has_branch = snapshot.is_some_and(|snapshot| snapshot.branch.is_some());
+        let links: [(&'static str, CommandId, bool); 2] = match kind {
+            BandKind::Incoming => [("Fetch", FETCH, can_use), ("Pull", PULL, can_use && follows_server_branch)],
+            BandKind::Local => [("Push", PUSH, can_use && has_branch), ("Sync", SYNC, can_use && follows_server_branch)],
         };
-        links.into_iter().map(|(label, command)| (label, command, can_use && CommandDispatcher::is_implemented(app, command))).collect()
+        links.into_iter().map(|(label, command, is_enabled)| (label, command, is_enabled && CommandDispatcher::is_implemented(app, command))).collect()
     }
 
     /// Returns the `git.tags` state (GITHISTORY-091).
-    fn tags_json(&self, part: StatePart) -> serde_json::Value {
-        let tags: Vec<&TagInfo> = self.refs.as_ref().map_or_else(Vec::new, |refs| refs.tags.iter().collect());
+    fn tags_json(&self, part: StatePart, app: &App) -> serde_json::Value {
+        let service = self.service.read(app);
+        let tags = service.state().snapshot().map_or(&[][..], |snapshot| snapshot.tags.as_slice());
         let list: Vec<serde_json::Value> = tags
             .iter()
             .skip(part.start())
@@ -2394,7 +2448,7 @@ impl GitRepositoryWindow {
                     "isExpanded": row.expansion,
                     "isBold": row.is_bold,
                     "counts": row.counts,
-                    "isToggled": matches!(&row.kind, BranchRowKind::LocalBranch(name) if self.toggled_branches.contains(name)),
+                    "isToggled": matches!(&row.kind, BranchRowKind::LocalBranch(name) | BranchRowKind::RemoteBranch(name) if self.toggled_branches.contains(name)),
                 })
             })
             .collect()
@@ -2436,7 +2490,15 @@ impl GitRepositoryWindow {
                     self.earlier_filters
                         .entries()
                         .iter()
-                        .map(|text| MenuItem::CommandRow(MenuCommandRow::new(SET_HISTORY_FILTER).with_own_label(text.clone()).with_argument("text", text)))
+                        .enumerate()
+                        .map(|(index, text)| {
+                            MenuItem::CommandRow(
+                                MenuCommandRow::new(SET_HISTORY_FILTER)
+                                    .with_own_label(text.clone())
+                                    .with_argument("text", text)
+                                    .with_argument("field", self.earlier_filters.field_of(index).name()),
+                            )
+                        })
                         .collect()
                 }
             }
@@ -2537,9 +2599,10 @@ fn register_history_states(app: &mut App, window: &Entity<GitRepositoryWindow>) 
         "git.tags",
         "The tags of the repository: each with its name, the commit it points at and the first line of its message; from firstTag on out of tagCount.",
         Rc::new(move |reader_app: &App, part: StatePart| {
-            tags_window
-                .upgrade()
-                .map_or_else(|| serde_json::json!({ "tags": [], "tagCount": 0, "firstTag": part.start() }), |shown| shown.read(reader_app).tags_json(part))
+            tags_window.upgrade().map_or_else(
+                || serde_json::json!({ "tags": [], "tagCount": 0, "firstTag": part.start() }),
+                |shown| shown.read(reader_app).tags_json(part, reader_app),
+            )
         }),
     );
     if let Err(id) = tags {
@@ -3194,12 +3257,18 @@ impl GitRepositoryWindow {
                 let is_selected = self.selected_commit.as_deref() == Some(commit.id.as_str());
                 let labels = self.labels_for(&commit.id);
                 let graph_row = self.graph.get(commit_index);
-                let lane_count = graph_row.map_or(1, |lanes| lanes.lane_count);
-                let graph_width = (f32::from(u16::try_from(lane_count).unwrap_or(u16::MAX)) * metrics.git_history_graph_lane.get()
-                    + metrics.git_history_gap_medium.get())
-                .max(metrics.git_history_graph_width.get());
-                let graph = self.render_graph_canvas(commit_index, is_selected, graph_width, row_height, &theme);
                 let selector = format!("git-history-row-{row_index}");
+                let graph_column = if self.is_filtering() {
+                    None
+                } else {
+                    let lane_count = graph_row.map_or(1, |lanes| lanes.lane_count);
+                    let graph_width = (f32::from(u16::try_from(lane_count).unwrap_or(u16::MAX)) * metrics.git_history_graph_lane.get()
+                        + metrics.git_history_gap_medium.get())
+                    .max(metrics.git_history_graph_width.get());
+                    let graph = self.render_graph_canvas(commit_index, is_selected, graph_width, row_height, &theme);
+                    let graph_selector = format!("{selector}-graph");
+                    Some(div().debug_selector(move || graph_selector).flex_none().w(px(graph_width)).h_full().child(graph).into_any_element())
+                };
                 let _selector_for_bg = selector.clone();
                 let is_outgoing = commit.is_outgoing;
                 let arrow_width = metrics.git_history_arrow_width.get();
@@ -3228,7 +3297,6 @@ impl GitRepositoryWindow {
                 let tooltip_bounds_recorder = Rc::clone(&tooltip_bounds);
                 let tooltip_bounds_attach = Rc::clone(&tooltip_bounds);
                 let labels_selector = format!("{selector}-labels");
-                let graph_selector = format!("{selector}-graph");
                 let message_selector = format!("{selector}-message");
                 let arrow_selector = format!("{selector}-arrow");
                 let author_selector = format!("{selector}-author");
@@ -3265,9 +3333,10 @@ impl GitRepositoryWindow {
                         tracing::debug!(?command, ?outcome, "history row clicked");
                     })
                     .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, click_app| {
-                        let arguments = CommandArguments::default().with("commit", id_click_2.clone());
-                        drop(CommandDispatcher::run(SELECT_COMMIT, &arguments, click_app));
                         entity_for_context.update(click_app, |this, update_context| {
+                            if !this.multi_selected.contains(&id_click_2) {
+                                this.select_commit_id(&id_click_2, update_context);
+                            }
                             this.pending_context_position = Some(event.position);
                             this.pending_context_target = Some(ContextTarget::Commit(id_click_2.clone()));
                             update_context.notify();
@@ -3283,7 +3352,7 @@ impl GitRepositoryWindow {
                             .overflow_hidden()
                             .child(labels_element),
                     )
-                    .child(div().debug_selector(move || graph_selector).flex_none().w(px(graph_width)).h_full().child(graph))
+                    .children(graph_column)
                     .child(div().debug_selector(move || arrow_selector).flex_none().w(px(arrow_width)).h_full().child(arrow))
                     .child(
                         div()

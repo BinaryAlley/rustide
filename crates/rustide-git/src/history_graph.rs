@@ -53,12 +53,35 @@ struct CarryLane {
     color: usize,
 }
 
+/// Which parents of each commit draw a line in the graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParentLines {
+    /// Every parent of a merge draws a line (GITHISTORY-034).
+    All,
+    /// A merge shows as a single commit, so only its first parent draws a line (GITHISTORY-020).
+    FirstOnly,
+}
+
 /// Lays out the graph of `commits`, which are newest first, starting from what the page before left in `carry`. Returns the rows, one for
 /// each commit, and what the next page continues from.
-pub(crate) fn layout_graph<'commit>(commits: impl IntoIterator<Item = &'commit HistoryCommit>, mut carry: GraphCarry) -> (Vec<GraphRow>, GraphCarry) {
+pub(crate) fn layout_graph<'commit>(commits: impl IntoIterator<Item = &'commit HistoryCommit>, carry: GraphCarry) -> (Vec<GraphRow>, GraphCarry) {
+    layout_commits(commits, carry, ParentLines::All)
+}
+
+/// Lays out the graph of `commits` with each merge shown as a single commit, without the lines of its other parents (GITHISTORY-020).
+pub(crate) fn layout_graph_first_parent<'commit>(commits: impl IntoIterator<Item = &'commit HistoryCommit>, carry: GraphCarry) -> (Vec<GraphRow>, GraphCarry) {
+    layout_commits(commits, carry, ParentLines::FirstOnly)
+}
+
+/// Lays out the graph of `commits`, whose lines go to the parents that `parent_lines` names.
+fn layout_commits<'commit>(
+    commits: impl IntoIterator<Item = &'commit HistoryCommit>,
+    mut carry: GraphCarry,
+    parent_lines: ParentLines,
+) -> (Vec<GraphRow>, GraphCarry) {
     let mut rows = Vec::new();
     for commit in commits {
-        let (row, next) = layout_row(&carry, commit);
+        let (row, next) = layout_row(&carry, commit, parent_lines);
         carry = next;
         rows.push(row);
     }
@@ -67,7 +90,7 @@ pub(crate) fn layout_graph<'commit>(commits: impl IntoIterator<Item = &'commit H
 
 /// Lays out the row of `commit`, continuing the lines of `before`, and returns what the next row continues with.
 #[expect(clippy::too_many_lines, reason = "the lane algorithm walks one commit top to bottom, keeping the lane state together")]
-fn layout_row(before: &GraphCarry, commit: &HistoryCommit) -> (GraphRow, GraphCarry) {
+fn layout_row(before: &GraphCarry, commit: &HistoryCommit, parent_lines: ParentLines) -> (GraphRow, GraphCarry) {
     let mut lanes = before.lanes.clone();
     let mut next_color = before.next_color;
     let mut segments = Vec::new();
@@ -93,7 +116,11 @@ fn layout_row(before: &GraphCarry, commit: &HistoryCommit) -> (GraphRow, GraphCa
         let color = before.lanes.get(lane).and_then(Option::as_ref).map_or(0, |line| line.color);
         segments.push(GraphSegment { from_lane: lane, from_top: true, to_lane: node_lane, to_bottom: false, color });
     }
-    for (index, parent) in commit.parents.iter().enumerate() {
+    let parents: &[String] = match parent_lines {
+        ParentLines::All => &commit.parents,
+        ParentLines::FirstOnly => commit.parents.get(..1).unwrap_or_default(),
+    };
+    for (index, parent) in parents.iter().enumerate() {
         let existing = lanes.iter().enumerate().find_map(|(lane, entry)| entry.as_ref().filter(|line| line.expected == *parent).map(|line| (lane, line.color)));
         let (target_lane, target_color) = if let Some(found) = existing {
             found

@@ -12,8 +12,8 @@ use std::{
 
 use crate::{
     ChangeSection, CommitCounts, FollowedBranch, GitMessage, GitProgram, GitVersion, LastCommit, OngoingOperation, OngoingOperationKind, Remote, RemoteAhead,
-    RepositoryReading, RepositorySnapshot, ServerCommit, Stash, commit_files::count_listing, operation_files::OperationFiles,
-    repository_status::RepositoryStatus, running_program::RunningProgram, stash::stash_message_and_branch,
+    RepositoryReading, RepositorySnapshot, ServerCommit, Stash, TagInfo, commit_files::count_listing, git_message::redact_address, history_read,
+    operation_files::OperationFiles, repository_status::RepositoryStatus, running_program::RunningProgram, stash::stash_message_and_branch,
 };
 
 /// How many bytes of what Git prints are taken over at once. A repository with 100,000 changed files has a status of about 15 MB.
@@ -86,6 +86,7 @@ impl RepositoryRead {
         let last_commit = status.commit.as_ref().and_then(|_| self.read_last_commit());
         let data_folders = if place.data == place.common { vec![place.data] } else { vec![place.common, place.data] };
         let stashes = self.read_stashes();
+        let tags = self.read_tags();
         Ok(RepositorySnapshot {
             top_folder: place.top,
             data_folders,
@@ -101,6 +102,7 @@ impl RepositoryRead {
             all_ignored_folders: status.all_ignored_folders,
             ignored_files: status.ignored_files,
             stashes,
+            tags,
             remotes,
             push_remote,
             server_ahead,
@@ -207,6 +209,19 @@ impl RepositoryRead {
             }
         }
         stashes
+    }
+
+    /// Reads the tags of the repository, sorted by name without regard to case (GITHISTORY-091). What cannot be read leaves them out, since a repository
+    /// that can be read must stay readable.
+    fn read_tags(&self) -> Vec<TagInfo> {
+        let tags = self.run_in_folder(&["for-each-ref", history_read::REFS_FORMAT, "refs/tags"], read_text).and_then(GitRun::into_output);
+        match tags {
+            Ok(tags) => history_read::parse_tags(&tags),
+            Err(reading) => {
+                tracing::warn!(?reading, "the tags of the repository could not be read");
+                Vec::new()
+            }
+        }
     }
 
     /// Returns the stash that one record of `git stash list` describes, or `None` when it cannot be understood.

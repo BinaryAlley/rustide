@@ -112,6 +112,7 @@ fn stashed_file_count_when_files_are_staged_and_new_should_count_what_goes_aside
         all_ignored_folders: Vec::new(),
         ignored_files: Vec::new(),
         stashes: Vec::new(),
+        tags: Vec::new(),
         remotes: Vec::new(),
         push_remote: None,
         server_ahead: Vec::new(),

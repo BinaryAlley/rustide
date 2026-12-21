@@ -2,19 +2,17 @@
 
 use std::{path::Path, process::Stdio};
 
-use crate::{BranchInfo, CommitPerson, CommitSets, GitProgram, HistoryCommit, HistoryReading, HistoryRequest, RefsReading, TagInfo};
+use crate::{BranchInfo, CommitPerson, CommitSets, GitProgram, HistoryCommit, HistoryReading, HistoryRequest, RefsReading, RepositoryPath, TagInfo};
 
 /// The fields that `git for-each-ref` prints for each reference, separated by NUL bytes: the whole reference name, the object's id and kind, the
 /// peeled object's id, the upstream branch, the symbolic target, whether it is the current one, the author's date, author's name, commit subject
 /// and the tag message's first line.
-const REFS_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(upstream:short)%00%(symref)%00%(HEAD)%00%(authordate:format-local:%Y-%m-%d %H:%M)%00%(authorname)%00%(subject)%00%(contents:subject)";
+pub(crate) const REFS_FORMAT: &str = "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(upstream:short)%00%(symref)%00%(HEAD)%00%(authordate:format-local:%Y-%m-%d %H:%M)%00%(authorname)%00%(subject)%00%(contents:subject)";
 
-/// The fields that `git log` prints for each commit, separated by NUL bytes and preceded by a record separator: whole id, parents, author's name
-/// and e-mail address and date, committer's name and e-mail address and date, and the whole message.
-const LOG_FORMAT: &str = "--format=%x1e%H%x00%P%x00%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd%x00%B";
-
-/// The record separator that [`LOG_FORMAT`] puts before each commit.
-const RECORD_SEPARATOR: char = '\u{1e}';
+/// The fields that `git log` prints for each commit, separated by NUL bytes: whole id, parents, author's name and e-mail address and date, committer's
+/// name and e-mail address and date, and the whole message. Commits are separated by NUL bytes as well, since `git log -z` prints them so, and a message
+/// cannot hold one.
+const LOG_FORMAT: &str = "--format=%H%x00%P%x00%an%x00%ae%x00%ad%x00%cn%x00%ce%x00%cd%x00%B";
 
 /// The field separator of the formats.
 const FIELD_SEPARATOR: char = '\0';
@@ -22,7 +20,11 @@ const FIELD_SEPARATOR: char = '\0';
 /// Reads the branches and the tags of the repository at `top_folder` (GITHISTORY-011, GITBRANCH-071).
 pub(crate) fn read_refs(program: &GitProgram, top_folder: &Path) -> Result<RefsReading, String> {
     let output = run(program, top_folder, &["for-each-ref", REFS_FORMAT, "refs/heads", "refs/remotes", "refs/tags"])?;
-    let text = String::from_utf8_lossy(&output);
+    Ok(parse_refs(&String::from_utf8_lossy(&output)))
+}
+
+/// Returns the branches and tags that `git for-each-ref` printed with [`REFS_FORMAT`].
+pub(crate) fn parse_refs(text: &str) -> RefsReading {
     let mut reading = RefsReading::default();
     for line in text.lines() {
         if line.is_empty() {
@@ -71,7 +73,12 @@ pub(crate) fn read_refs(program: &GitProgram, top_folder: &Path) -> Result<RefsR
         one.is_remote.cmp(&other.is_remote).then_with(|| one.name.to_lowercase().cmp(&other.name.to_lowercase())).then_with(|| one.name.cmp(&other.name))
     });
     reading.tags.sort_by(|one, other| one.name.to_lowercase().cmp(&other.name.to_lowercase()).then_with(|| one.name.cmp(&other.name)));
-    Ok(reading)
+    reading
+}
+
+/// Returns the tags that `git for-each-ref` printed with [`REFS_FORMAT`].
+pub(crate) fn parse_tags(text: &str) -> Vec<TagInfo> {
+    parse_refs(text).tags
 }
 
 /// Reads one page of the history that `request` describes (GITHISTORY-037).
@@ -79,60 +86,112 @@ pub(crate) fn read_history(program: &GitProgram, top_folder: &Path, request: &Hi
     let skip = format!("--skip={}", request.skip);
     let maximum = request.count.saturating_add(1);
     let max_count = format!("--max-count={maximum}");
-    let mut arguments: Vec<&str> = vec!["log", "--topo-order", "--date=format-local:%Y-%m-%d %H:%M", LOG_FORMAT, &skip, &max_count];
+    let pathspec = request.path.as_ref().map(pathspec_for);
+    let mut arguments: Vec<&str> = vec!["log", "-z", "--topo-order", "--date=format-local:%Y-%m-%d %H:%M", LOG_FORMAT, &skip, &max_count];
     if request.first_parent_only {
         arguments.push("--first-parent");
     }
     arguments.extend(request.refs.iter().map(String::as_str));
     arguments.push("--");
-    if let Some(path) = &request.path {
-        arguments.push(path.as_str());
+    if let Some(pathspec) = pathspec.as_deref() {
+        arguments.push(pathspec);
     }
     if request.refs.is_empty() {
         return Ok(HistoryReading::default());
     }
     let output = run(program, top_folder, &arguments)?;
     let text = String::from_utf8_lossy(&output);
-    let mut commits: Vec<HistoryCommit> = text
-        .split(RECORD_SEPARATOR)
-        .filter(|record| !record.is_empty())
-        .filter_map(|record| parse_commit(record.strip_suffix('\n').unwrap_or(record)))
-        .collect();
+    let mut commits = parse_commits(&text);
     let has_more = commits.len() > request.count;
     commits.truncate(request.count);
     Ok(HistoryReading { commits, has_more })
 }
 
-/// Parses one record of [`LOG_FORMAT`] into a commit, or returns `None` when it is malformed.
-fn parse_commit(record: &str) -> Option<HistoryCommit> {
-    let mut fields = record.splitn(9, FIELD_SEPARATOR);
-    let id = fields.next()?.to_owned();
-    if id.is_empty() {
-        return None;
+/// Returns the path expression for `git log` that names exactly the file `path` (GITCHANGES-083).
+///
+/// A path that is valid text is passed literally, so that no character in it is read as a pattern. One that is not is matched with a glob that stands for
+/// each byte that cannot be written in a command line argument.
+fn pathspec_for(path: &RepositoryPath) -> String {
+    let bytes = path.as_bytes();
+    if let Ok(text) = str::from_utf8(bytes) {
+        return format!(":(literal){text}");
     }
-    let parents: Vec<String> = fields.next()?.split_whitespace().map(str::to_owned).collect();
-    let author_name = fields.next()?.to_owned();
-    let author_email = fields.next()?.to_owned();
-    let author_date = fields.next()?.to_owned();
-    let committer_name = fields.next()?.to_owned();
-    let committer_email = fields.next()?.to_owned();
-    let committer_date = fields.next()?.to_owned();
-    let message = fields.next()?.trim_end_matches(['\n', '\r']).to_owned();
-    Some(HistoryCommit {
-        id,
-        parents,
-        message,
-        author: CommitPerson { name: author_name, email: author_email },
-        committer: CommitPerson { name: committer_name, email: committer_email },
-        author_date,
-        committer_date,
-        is_outgoing: false,
-        is_incoming: false,
-    })
+    let mut pattern = String::from(":(glob)");
+    let mut position = 0_usize;
+    while position < bytes.len() {
+        let rest = bytes.get(position..).unwrap_or_default();
+        match str::from_utf8(rest) {
+            Ok(text) => {
+                push_glob_literal(&mut pattern, text);
+                break;
+            }
+            Err(error) => {
+                let valid_length = error.valid_up_to();
+                let valid_end = position.saturating_add(valid_length);
+                if let Some(text) = bytes.get(position..valid_end).and_then(|chunk| str::from_utf8(chunk).ok()) {
+                    push_glob_literal(&mut pattern, text);
+                }
+                let invalid_length = error.error_len().unwrap_or_else(|| bytes.len().saturating_sub(valid_end)).max(1);
+                let invalid_end = valid_end.saturating_add(invalid_length).min(bytes.len());
+                for _ in valid_end..invalid_end {
+                    pattern.push('?');
+                }
+                position = invalid_end;
+            }
+        }
+    }
+    pattern
 }
 
-/// Reads which commits the references `refs` have that no branch of the server has, and which commits the branches of the server have that `refs`
-/// do not (GITHISTORY-032). A repository without a remote has none of either.
+/// Appends `text` to a glob `pattern`, escaping the characters that the glob would take for patterns.
+fn push_glob_literal(pattern: &mut String, text: &str) {
+    for character in text.chars() {
+        if matches!(character, '*' | '?' | '[' | ']' | '\\') {
+            pattern.push('\\');
+        }
+        pattern.push(character);
+    }
+}
+
+/// Returns the commits that `git log -z` printed with [`LOG_FORMAT`].
+fn parse_commits(text: &str) -> Vec<HistoryCommit> {
+    let mut fields = text.split(FIELD_SEPARATOR);
+    let mut commits = Vec::new();
+    while let Some(id) = fields.next() {
+        if id.is_empty() {
+            break;
+        }
+        let (
+            Some(parents),
+            Some(author_name),
+            Some(author_email),
+            Some(author_date),
+            Some(committer_name),
+            Some(committer_email),
+            Some(committer_date),
+            Some(message),
+        ) = (fields.next(), fields.next(), fields.next(), fields.next(), fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            break;
+        };
+        commits.push(HistoryCommit {
+            id: id.to_owned(),
+            parents: parents.split_whitespace().map(str::to_owned).collect(),
+            message: message.trim_end_matches(['\n', '\r']).to_owned(),
+            author: CommitPerson { name: author_name.to_owned(), email: author_email.to_owned() },
+            committer: CommitPerson { name: committer_name.to_owned(), email: committer_email.to_owned() },
+            author_date: author_date.to_owned(),
+            committer_date: committer_date.to_owned(),
+            is_outgoing: false,
+            is_incoming: false,
+        });
+    }
+    commits
+}
+
+/// Reads which commits the references `refs` have that no branch of the server has, and which commits the branch on the server that the local references
+/// follow has that `refs` do not (GITHISTORY-032). A repository without a remote has none of either, and a reference that follows no branch on the server
+/// has no incoming commits.
 pub(crate) fn read_commit_sets(program: &GitProgram, top_folder: &Path, refs: &[String]) -> Result<CommitSets, String> {
     if refs.is_empty() {
         return Ok(CommitSets::default());
@@ -145,10 +204,27 @@ pub(crate) fn read_commit_sets(program: &GitProgram, top_folder: &Path, refs: &[
     outgoing_arguments.extend(refs.iter().map(String::as_str));
     outgoing_arguments.extend(["--not", "--remotes"]);
     let outgoing = lines(&run(program, top_folder, &outgoing_arguments)?);
-    let mut incoming_arguments: Vec<&str> = vec!["rev-list", "--remotes", "--not"];
-    incoming_arguments.extend(refs.iter().map(String::as_str));
-    let incoming = lines(&run(program, top_folder, &incoming_arguments)?);
+    let incoming = read_incoming(program, top_folder, refs)?;
     Ok(CommitSets { outgoing, incoming })
+}
+
+/// Returns the commits that the server branches that the local references in `refs` follow have and that `refs` do not.
+fn read_incoming(program: &GitProgram, top_folder: &Path, refs: &[String]) -> Result<Vec<String>, String> {
+    let mut upstream_arguments: Vec<&str> = vec!["for-each-ref", "--format=%(upstream)"];
+    upstream_arguments.extend(refs.iter().filter(|reference| reference.starts_with("refs/heads/")).map(String::as_str));
+    if upstream_arguments.len() <= 2 {
+        return Ok(Vec::new());
+    }
+    let output = run(program, top_folder, &upstream_arguments)?;
+    let upstream_refs: Vec<String> = String::from_utf8_lossy(&output).lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect();
+    if upstream_refs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut incoming_arguments: Vec<&str> = vec!["rev-list"];
+    incoming_arguments.extend(upstream_refs.iter().map(String::as_str));
+    incoming_arguments.push("--not");
+    incoming_arguments.extend(refs.iter().map(String::as_str));
+    Ok(lines(&run(program, top_folder, &incoming_arguments)?))
 }
 
 /// Returns the nonempty lines of `output` as strings.

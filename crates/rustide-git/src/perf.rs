@@ -41,6 +41,7 @@ pub fn measure_state_takeover(top_folder: &Path, files: Vec<ChangedFile>) -> Sta
         all_ignored_folders: Vec::new(),
         ignored_files: Vec::new(),
         stashes: Vec::new(),
+        tags: Vec::new(),
         remotes: Vec::new(),
         push_remote: None,
         server_ahead: Vec::new(),

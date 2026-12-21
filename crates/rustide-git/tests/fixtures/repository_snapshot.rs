@@ -6,7 +6,7 @@ use rustide_testkit::{DeterministicRandom, Override};
 
 use crate::{
     ChangeKind, ChangeSection, ChangedFile, CommitCounts, FollowedBranch, LastCommit, OngoingOperation, Remote, RemoteAhead, RepositoryPath,
-    RepositorySnapshot, Stash,
+    RepositorySnapshot, Stash, TagInfo,
 };
 
 /// Creates [`RepositorySnapshot`] values for tests.
@@ -57,6 +57,7 @@ impl RepositorySnapshotFixture {
             all_ignored_folders,
             ignored_files: overrides.ignored_files.resolve(Vec::new),
             stashes: overrides.stashes.resolve(Vec::new),
+            tags: overrides.tags.resolve(Vec::new),
             remotes,
             push_remote: overrides.push_remote.resolve(|| None),
             server_ahead: overrides.server_ahead.resolve(Vec::new),
@@ -109,6 +110,8 @@ pub struct RepositorySnapshotOverrides {
     pub ignored_files: Override<Vec<RepositoryPath>>,
     /// The stashes, newest first.
     pub stashes: Override<Vec<Stash>>,
+    /// The tags of the repository.
+    pub tags: Override<Vec<TagInfo>>,
     /// The repository's remotes.
     pub remotes: Override<Vec<Remote>>,
     /// The remote that the user's configuration sets for pushing.
