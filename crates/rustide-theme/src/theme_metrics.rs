@@ -668,6 +668,12 @@ pub struct ThemeMetrics {
     pub git_changes_list_path_offset: LogicalPixels,
     /// The space between the Amend label and the short id of its commit (GITCHANGES-071).
     pub git_changes_amend_commit_gap: LogicalPixels,
+    /// The width of the repository picker above the status bar (GITBAR-013), as wide as the branch picker there (GITBRANCH-001).
+    pub git_repository_picker_width: LogicalPixels,
+    /// The tallest the repository picker above the status bar gets before its rows scroll (GITBAR-013), as tall as the branch picker there (GITBRANCH-001).
+    pub git_repository_picker_maximum_height: LogicalPixels,
+    /// The space between the repository picker's sides and its rows, and between the parts of a row (GITBAR-013).
+    pub git_repository_picker_spacing: LogicalPixels,
     /// How many times as large as usual all this is, which is 1 but over a text that is zoomed ([`crate::Theme::over_text_at`]). For the few distances that
     /// are part of a drawing and no size of the theme.
     pub zoom_factor: f32,

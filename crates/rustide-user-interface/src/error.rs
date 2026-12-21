@@ -356,4 +356,16 @@ pub enum RegistrationError {
         /// The title; empty when the path names no menu at all.
         menu: &'static str,
     },
+    /// A feature already gives the submenu with this label its rows.
+    #[error("the submenu {label} already gets its rows from a feature")]
+    DuplicateSubmenu {
+        /// The label of the submenu.
+        label: &'static str,
+    },
+    /// A window overlay with this identifier is already registered.
+    #[error("a window overlay with the id {id} is already registered")]
+    DuplicateOverlay {
+        /// The identifier.
+        id: &'static str,
+    },
 }

@@ -1,8 +1,8 @@
 //! The [`MainWindow`] type: the frame around everything (MAINWIN-001 to MAINWIN-036).
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ModifiersChangedEvent, MouseButton,
-    NavigationDirection, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ModifiersChangedEvent,
+    MouseButton, NavigationDirection, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
@@ -15,7 +15,7 @@ use crate::{
     menu_group::menus_with_groups, modal_dialog::modal_blocker, new_project_commands::NewProjectList, question_dialog::QuestionDialog,
     quiet_moment::QuietMoment, save_service::SaveService, shell_commands::EXIT, status_bar::render_status_bar, text_field_in_use::TextFieldInUse, to_color,
     tool_window_in_use::ToolWindowInUse, toolbar_group::toolbar_with_groups, toolbar_list::ToolbarList, toolbar_separator, undo_list_popup::UndoListPopup,
-    undo_service::UndoService,
+    undo_service::UndoService, window_overlay::window_overlays,
 };
 
 /// The window title when no solution is open.
@@ -62,6 +62,8 @@ pub struct MainWindow {
     focus_handle: FocusHandle,
     /// What held the focus last.
     focus_holder: FocusHolder,
+    /// The views that features draw over the window, such as lists that open above the status bar.
+    overlays: Vec<AnyView>,
     /// The subscriptions that keep the window up to date.
     _subscriptions: Vec<Subscription>,
 }
@@ -78,7 +80,7 @@ impl MainWindow {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) -> Self {
-        let menus = menus_with_groups(context);
+        let (menus, overlays) = (menus_with_groups(context), window_overlays(context));
         let menu_strip = context.new(|_| MenuStrip::new(menus));
         let focus_subscriptions = Self::watch_focus(&docking, window, context);
         let dock_area = context.new(|area_context| DockArea::new(docking, documents.clone(), window, area_context));
@@ -106,21 +108,7 @@ impl MainWindow {
         ];
         subscriptions.extend(focus_subscriptions);
         subscriptions.extend(Self::watch_questions(context));
-        if let Some(navigation) = NavigationService::global(context) {
-            subscriptions.push(context.observe_in(&navigation, window, |this, navigation, window, context| {
-                this.sync_history_list(&navigation, window, context);
-                context.notify();
-            }));
-        }
-        if let Some(saving) = SaveService::global(context) {
-            subscriptions.push(context.observe(&saving, |_, _, context| context.notify()));
-        }
-        if let Some(undo) = UndoService::global(context) {
-            subscriptions.push(context.observe_in(&undo, window, |this, undo, window, context| {
-                this.sync_undo_lists(&undo, window, context);
-                context.notify();
-            }));
-        }
+        subscriptions.extend(Self::watch_services(context, window));
         window.set_window_title(PRODUCT_NAME);
         ModalDialog::set_main_window(context, window.window_handle());
         WindowActivation::report(window, context);
@@ -136,8 +124,30 @@ impl MainWindow {
             documents,
             focus_handle,
             focus_holder: FocusHolder::default(),
+            overlays,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Subscribes the window to the services that are there, if they are: the navigation history, saving and undo.
+    fn watch_services(context: &mut Context<'_, Self>, window: &mut Window) -> Vec<Subscription> {
+        let mut subscriptions = Vec::new();
+        if let Some(navigation) = NavigationService::global(context) {
+            subscriptions.push(context.observe_in(&navigation, window, |this, navigation, window, context| {
+                this.sync_history_list(&navigation, window, context);
+                context.notify();
+            }));
+        }
+        if let Some(saving) = SaveService::global(context) {
+            subscriptions.push(context.observe(&saving, |_, _, context| context.notify()));
+        }
+        if let Some(undo) = UndoService::global(context) {
+            subscriptions.push(context.observe_in(&undo, window, |this, undo, window, context| {
+                this.sync_undo_lists(&undo, window, context);
+                context.notify();
+            }));
+        }
+        subscriptions
     }
 
     /// Moves the focus on when its place is gone (DOCK-044): what held it is no longer in this window, or the floating window closed that had the keyboard. In
@@ -360,6 +370,7 @@ impl Render for MainWindow {
             .children(self.new_project_list.popup())
             .children(self.undo_list.popup())
             .children(self.redo_list.popup())
+            .children(self.overlays.clone())
             .children(modal_blocker(window, context))
     }
 }

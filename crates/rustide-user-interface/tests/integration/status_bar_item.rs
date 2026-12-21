@@ -353,3 +353,33 @@ fn from_icon_when_a_cross_follows_a_progress_bar_should_stand_after_the_message_
     assert!(message.right() <= progress.left() && progress.right() <= cross.left(), "{message:?} {progress:?} {cross:?}");
     assert_eq!((runs_after_progress, status_bar.runs()), (0, 1));
 }
+
+/// Covers GITBAR-007: an item keeps its fill while what a click on it opens is open, with the pointer elsewhere, and loses it when that closes.
+#[test]
+fn with_fill_while_when_active_should_keep_the_hover_fill_with_the_pointer_elsewhere() {
+    // Arrange
+    let is_active = Rc::new(Cell::new(false));
+    let active = Rc::clone(&is_active);
+    let right = move |_: &App| {
+        let active = Rc::clone(&active);
+        vec![StatusBarItem::new("main").with_id("test.branch").with_command(WORKS).with_fill_while(move |_| active.get())]
+    };
+    let mut status_bar = StatusBarShell::new(|_| Vec::new(), right).expect("the shell can be set up");
+    let fill = Theme::dark().colors.status_bar_item_hover_fill;
+    status_bar.tooltip_after_resting_at(point(px(0.0), px(0.0)));
+    let before = status_bar.boxes_painted(fill);
+    is_active.set(true);
+    status_bar.redraw();
+
+    // Act
+    let while_active = status_bar.boxes_painted(fill);
+    is_active.set(false);
+    status_bar.redraw();
+    let after = status_bar.boxes_painted(fill);
+
+    // Assert
+    assert_eq!((before.len(), while_active.len(), after.len()), (0, 1, 0));
+    let item = status_bar.window.debug_bounds("test.branch-status-bar-item").expect("the item is drawn");
+    assert_eq!(while_active.len(), 1);
+    assert!(is_same_box(&while_active[0], &item), "the fill covers the item: {while_active:?}, {item:?}");
+}

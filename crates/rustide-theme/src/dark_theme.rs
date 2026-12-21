@@ -601,6 +601,9 @@ const fn dark_metrics() -> ThemeMetrics {
         git_changes_filter_text_glyph_gap: LogicalPixels::new(4.0),
         git_changes_list_path_offset: LogicalPixels::new(150.0),
         git_changes_amend_commit_gap: LogicalPixels::new(6.0),
+        git_repository_picker_width: LogicalPixels::new(350.0),
+        git_repository_picker_maximum_height: LogicalPixels::new(320.0),
+        git_repository_picker_spacing: LogicalPixels::new(6.0),
         zoom_factor: 1.0,
     }
 }

@@ -9,9 +9,10 @@ use rustide_theme::Theme;
 
 use crate::{MenuPopupEvent, to_color};
 
-/// The focus a popup holds while it is open, and what held the focus before it opened.
+/// The focus a popup holds while it is open, and what held the focus before it opened. A popup takes it when it opens, tracks [`Self::handle`] on its root
+/// element, and gives it back with [`Self::give_back`] when it closes.
 #[derive(Debug, Clone)]
-pub(crate) struct PopupFocus {
+pub struct PopupFocus {
     /// The popup's own focus.
     focus_handle: FocusHandle,
     /// What held the focus before the popup opened.
@@ -20,7 +21,7 @@ pub(crate) struct PopupFocus {
 
 impl PopupFocus {
     /// Gives a new popup the focus, remembering what held it.
-    pub(crate) fn take<V: 'static>(window: &mut Window, context: &mut Context<'_, V>) -> Self {
+    pub fn take<V: 'static>(window: &mut Window, context: &mut Context<'_, V>) -> Self {
         let focus_handle = context.focus_handle();
         let previous_focus = window.focused(context);
         let popups = context.default_global::<PopupFocusHandles>();
@@ -41,12 +42,12 @@ impl PopupFocus {
     }
 
     /// Returns the popup's own focus handle, for its root element to track.
-    pub(crate) const fn handle(&self) -> &FocusHandle {
+    pub const fn handle(&self) -> &FocusHandle {
         &self.focus_handle
     }
 
     /// Gives the focus back to what held it before the popup opened.
-    pub(crate) fn give_back(&self, window: &mut Window, app: &mut App) {
+    pub fn give_back(&self, window: &mut Window, app: &mut App) {
         if let Some(previous_focus) = &self.previous_focus {
             window.focus(previous_focus, app);
         }

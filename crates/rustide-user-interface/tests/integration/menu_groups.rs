@@ -1,11 +1,14 @@
 //! Integration tests for [`MenuGroup`]: the rows features add to the menus of the menu strip, read as automation does and drawn in a headless main window.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
-use gpui::{Modifiers, point, px};
+use gpui::{App, Modifiers, point, px};
 use rustide_commands::{Command, CommandError, CommandId, MenuItem};
 use rustide_theme::Theme;
-use rustide_user_interface::{CommandDispatcher, CommandHandler, GroupPlace, MenuGroup, RegistrationError, register_menu_group};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, GroupPlace, MenuGroup, RegistrationError, register_menu_group, register_submenu_rows};
 use serde_json::{Value, json};
 
 use crate::{
@@ -342,4 +345,50 @@ fn simulate_click_when_a_contributed_row_is_clicked_in_the_open_menu_should_run_
 
     // Assert
     assert_eq!(runs.get(), 1, "the group before the shell's groups is the first row of the drawn menu");
+}
+
+/// Covers the submenu rows extension point (GITBAR-013, GITMENU-005): a submenu takes its rows from the feature each time the menus are read, and is drawn as
+/// implemented as soon as one of its rows works.
+#[test]
+fn register_submenu_rows_when_registered_should_fill_the_submenu_each_time_the_menus_are_read() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    register_working(&shell, "test.report", "Report").expect("the id is new");
+    let provided: Rc<RefCell<Vec<MenuItem>>> = Rc::new(RefCell::new(Vec::new()));
+    let rows = Rc::clone(&provided);
+    let submenu = MenuItem::Submenu { label: "Reports", items: Vec::new() };
+    shell
+        .context
+        .update(|app| {
+            register_menu_group(app, MenuGroup { id: "test.submenu", menu: &["Analyze"], place: GroupPlace::new(100), items: vec![submenu.clone()] })?;
+            register_submenu_rows(app, "Reports", Rc::new(move |_| rows.borrow().clone()))
+        })
+        .expect("the menu and the submenu rows are new");
+    let before = (menu_outline(&shell, &["Analyze", "Reports"]), is_implemented(&shell, &["Analyze", "Reports"]));
+    let parent_before = menu_at(&shell, &["Analyze"]).pointer("/rows/0/isImplemented").cloned();
+
+    // Act
+    *provided.borrow_mut() = vec![MenuItem::Command(CommandId::new("test.report"))];
+    let after = (menu_outline(&shell, &["Analyze", "Reports"]), is_implemented(&shell, &["Analyze", "Reports"]));
+    let parent_after = menu_at(&shell, &["Analyze"]).pointer("/rows/0/isImplemented").cloned();
+
+    // Assert
+    assert_eq!(before, (Vec::new(), Some(false)), "an empty submenu offers nothing that works");
+    assert_eq!(parent_before, Some(json!(false)), "the submenu is drawn in red while it has no row that works");
+    assert_eq!(after, (vec!["test.report".to_owned()], Some(true)), "the rows come from the feature");
+    assert_eq!(parent_after, Some(json!(true)), "the submenu is normal once a row works");
+}
+
+#[test]
+fn register_submenu_rows_when_the_label_has_rows_already_should_fail() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let provider = || Rc::new(|_: &App| Vec::new());
+    shell.context.update(|app| register_submenu_rows(app, "Reports", provider())).expect("the label is new");
+
+    // Act
+    let again = shell.context.update(|app| register_submenu_rows(app, "Reports", provider()));
+
+    // Assert
+    assert_eq!(again, Err(RegistrationError::DuplicateSubmenu { label: "Reports" }));
 }

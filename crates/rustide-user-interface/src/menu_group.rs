@@ -1,15 +1,57 @@
 //! The [`MenuGroup`] type.
 
-use std::mem;
+use std::{mem, rc::Rc};
 
-use gpui::App;
+use gpui::{App, Global};
 use rustide_commands::MenuItem;
 
 use crate::{
-    CommandDispatcher, GroupPlace, RecentSolutions, RegistrationError, TopLevelMenu,
+    CommandDispatcher, GroupPlace, RegistrationError, TopLevelMenu,
     contributed_groups::{ContributedGroup, ContributedGroups, merge_groups},
     main_menus,
 };
+
+/// Returns the rows of a submenu as they are now, such as those of the recent solutions or of the local repositories (RECENTSLN-001, GITBAR-013).
+pub type SubmenuRowsReader = Rc<dyn Fn(&App) -> Vec<MenuItem>>;
+
+/// The features' readers of the rows of the submenus that change while Rustide runs, by the submenu's label.
+#[derive(Default)]
+struct SubmenuRows {
+    /// Each submenu's label and the reader of its rows.
+    rows: Vec<(&'static str, SubmenuRowsReader)>,
+}
+
+impl Global for SubmenuRows {}
+
+/// Makes the submenu labelled `label` take its rows from `rows` each time a menu that holds it opens or automation reads the menus.
+///
+/// This is the submenu rows extension point. Its contract:
+///
+/// - **What a feature gives:** the label of a submenu of a menu strip's menu or of one of its submenus, and the function that returns its rows at the moment it
+///   is asked, with the rules of [`MenuGroup::items`]. The rows take the place of the ones that the submenu row holds itself.
+/// - **What it gets in return:** the row that opens the submenu is drawn as implemented as soon as one of the rows is a command that works, and the state
+///   `shell.menus` lists the rows that are read at the moment.
+/// - **What it may rely on:** `rows` is asked on the user interface thread when a menu opens or automation reads the menus, so it answers from memory only. A
+///   submenu is found by its label alone, so the label has to be unique among the submenus that take their rows this way.
+///
+/// # Errors
+///
+/// Returns [`RegistrationError::DuplicateSubmenu`] when a feature already gives the submenu `label` its rows; nothing changes then.
+pub fn register_submenu_rows(app: &mut App, label: &'static str, rows: SubmenuRowsReader) -> Result<(), RegistrationError> {
+    let registered = &mut app.default_global::<SubmenuRows>().rows;
+    if registered.iter().any(|(known, _)| *known == label) {
+        return Err(RegistrationError::DuplicateSubmenu { label });
+    }
+    registered.push((label, rows));
+    Ok(())
+}
+
+/// Returns the rows that the feature registered for the submenu `label` gives now, or `None` when no feature gives its rows.
+fn submenu_rows(label: &str, app: &App) -> Option<Vec<MenuItem>> {
+    let registered = app.try_global::<SubmenuRows>()?;
+    let (_, rows) = registered.rows.iter().find(|(known, _)| *known == label)?;
+    Some(rows(app))
+}
 
 /// Rows that a feature adds to a menu of the menu strip or to one of its submenus, with a separator before and after them where other groups stand.
 ///
@@ -77,7 +119,7 @@ fn rows_with_groups(own: Vec<MenuItem>, path: &[&'static str], groups: &[MenuGro
 }
 
 /// Returns the rows of `items` that a menu lists right now, at any depth: those whose commands are visible ([`CommandDispatcher::set_visibility`]), without
-/// the separators that the others leave behind. The submenu of the recent solutions gets its rows here, because they change while Rustide runs.
+/// the separators that the others leave behind. A submenu that a feature gives rows gets them here, each time, because they can change while Rustide runs.
 pub(crate) fn visible_rows(items: Vec<MenuItem>, app: &App) -> Vec<MenuItem> {
     let all_count = items.len();
     let rows: Vec<MenuItem> = items
@@ -86,7 +128,7 @@ pub(crate) fn visible_rows(items: Vec<MenuItem>, app: &App) -> Vec<MenuItem> {
             MenuItem::Command(id) | MenuItem::DisabledCommand(id) => CommandDispatcher::is_visible(app, id).then_some(item),
             MenuItem::CommandRow(row) => CommandDispatcher::is_visible(app, row.command).then_some(MenuItem::CommandRow(row)),
             MenuItem::Submenu { label, items: submenu_items } => {
-                let rows_inside = RecentSolutions::rows(label, app).unwrap_or(submenu_items);
+                let rows_inside = submenu_rows(label, app).unwrap_or(submenu_items);
                 Some(MenuItem::Submenu { label, items: visible_rows(rows_inside, app) })
             }
             MenuItem::Separator => Some(item),

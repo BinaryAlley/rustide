@@ -842,3 +842,16 @@ fn dark_theme_when_called_should_size_the_change_marks_for_every_kind() {
     assert!(metrics.editor_change_mark_scroll_width.get() > 0.0 && metrics.editor_change_mark_scroll_width <= metrics.editor_scroll_bar_width, "EDITOR-038");
     assert!(metrics.editor_change_mark_scroll_min_height.get() > 0.0, "EDITOR-038");
 }
+
+/// Covers GITBAR-013 and GITBRANCH-001: the repository picker above the status bar has the size of the branch picker there.
+#[test]
+fn dark_theme_when_called_should_size_the_repository_picker_like_the_branch_picker_above_the_status_bar() {
+    // Act
+    let metrics = dark_theme().metrics;
+
+    // Assert
+    assert_eq!(metrics.git_repository_picker_width, LogicalPixels::new(350.0));
+    assert_eq!(metrics.git_repository_picker_maximum_height, LogicalPixels::new(320.0));
+    assert!(metrics.git_repository_picker_spacing > LogicalPixels::new(0.0));
+    assert!(metrics.git_repository_picker_spacing < metrics.menu_row_height);
+}

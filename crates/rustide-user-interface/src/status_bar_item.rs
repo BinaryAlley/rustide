@@ -18,6 +18,9 @@ const PROGRESS_STEPS: u16 = 10_000;
 /// Words the tooltip of an item.
 type TooltipReader = Rc<dyn Fn(&App) -> SharedString>;
 
+/// Says whether a status bar item keeps its fill while something it opened is open.
+type FillWhileReader = Rc<dyn Fn(&App) -> bool>;
+
 /// An item of the status bar: a text, an icon or a progress bar, and what a click on it does.
 ///
 /// A feature makes its items anew each time its [`StatusBarGroup`](crate::StatusBarGroup) is asked, and gives each only what it has:
@@ -44,6 +47,8 @@ pub struct StatusBarItem {
     has_warning_dot: bool,
     /// What words the tooltip, if the item has one.
     tooltip: Option<TooltipReader>,
+    /// What says whether the item keeps its fill while what a click opens is open, if it can.
+    fill_while: Option<FillWhileReader>,
     /// The command a click runs, if the item has one.
     command: Option<CommandId>,
     /// How long the item stays where room is short; `None` when it always shows.
@@ -69,7 +74,7 @@ impl StatusBarItem {
 
     /// Creates an item that shows `value`.
     const fn with_value(value: Option<ItemValue>) -> Self {
-        Self { id: None, icon: None, value, has_triangle: false, has_warning_dot: false, tooltip: None, command: None, priority: Some(0) }
+        Self { id: None, icon: None, value, has_triangle: false, has_warning_dot: false, tooltip: None, fill_while: None, command: None, priority: Some(0) }
     }
 
     /// Returns the item with the identifier `id`, unique among the items of all features, such as `git.branch`.
@@ -113,6 +118,14 @@ impl StatusBarItem {
     #[must_use]
     pub const fn with_command(mut self, command: CommandId) -> Self {
         self.command = Some(command);
+        self
+    }
+
+    /// Returns the item filled with the hover fill while `is_active` says so, such as while the list that a click on it opens is open (GITBAR-007). It keeps
+    /// that fill while the pointer is elsewhere. An item whose command is disabled or missing does not take the fill.
+    #[must_use]
+    pub fn with_fill_while(mut self, is_active: impl Fn(&App) -> bool + 'static) -> Self {
+        self.fill_while = Some(Rc::new(is_active));
         self
     }
 
@@ -211,7 +224,11 @@ impl StatusBarItem {
             && is_enabled
         {
             let hover_fill = to_color(theme.colors.status_bar_item_hover_fill);
-            item = item.hover(move |style| style.bg(hover_fill)).on_click(move |_, _, click_app| run_clicked(command, click_app));
+            item = if self.fill_while.as_ref().is_some_and(|is_active| is_active(app)) {
+                item.bg(hover_fill).on_click(move |_, _, click_app| run_clicked(command, click_app))
+            } else {
+                item.hover(move |style| style.bg(hover_fill)).on_click(move |_, _, click_app| run_clicked(command, click_app))
+            };
         }
         if let Some(text) = self.tooltip.clone() {
             item = TooltipMemory::attach(item, key, move |tooltip_app| text(tooltip_app), false, window, app);

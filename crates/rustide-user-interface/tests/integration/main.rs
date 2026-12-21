@@ -114,3 +114,5 @@ mod version_comparison;
 mod waiting_questions;
 mod window_activation;
 mod window_layout;
+
+mod window_overlay;

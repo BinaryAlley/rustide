@@ -17,7 +17,8 @@ use serde_json::{Value, json};
 
 use crate::{
     CommandDispatcher, ExitWork, FileAccess, Question, QuestionAnswer, QuestionKind, QuestionService, Setting, SettingsRegistry, SolutionService,
-    StateRegistry, StatusMessage, recent_solution_count::RecentSolutionCount, register_exit_work, shell_commands::open_solution_at, shorten_in_middle,
+    StateRegistry, StatusMessage, recent_solution_count::RecentSolutionCount, register_exit_work, register_submenu_rows, shell_commands::open_solution_at,
+    shorten_in_middle,
 };
 
 /// The label of the submenu of the File menu (RECENTSLN-001).
@@ -113,20 +114,22 @@ impl RecentSolutions {
         }
     }
 
-    /// Returns the rows of the submenu `label` when it is the one with the recent solutions (RECENTSLN-001, RECENTSLN-006).
-    pub(crate) fn rows(label: &str, app: &App) -> Option<Vec<MenuItem>> {
-        if label != RECENT_SOLUTIONS_MENU {
-            return None;
-        }
+    /// Returns the rows of the submenu with the recent solutions (RECENTSLN-001, RECENTSLN-006).
+    pub(crate) fn menu_rows(app: &App) -> Vec<MenuItem> {
         let shown = Self::shown(app);
         if shown.is_empty() {
-            return Some(vec![MenuItem::CommandRow(MenuCommandRow::new(OPEN_RECENT_SOLUTION).with_label("(None)").available_when(false))]);
+            return vec![MenuItem::CommandRow(MenuCommandRow::new(OPEN_RECENT_SOLUTION).with_label("(None)").available_when(false))];
         }
         let rows = shown.iter().zip(1_u32..).map(|(path, place)| {
             let row = MenuCommandRow::new(OPEN_RECENT_SOLUTION).with_argument("place", &place.to_string()).with_own_label(row_label(place, path));
             MenuItem::CommandRow(if let Some(digit) = char::from_digit(place, 10) { row.with_access_key(digit) } else { row })
         });
-        Some(rows.collect())
+        rows.collect()
+    }
+
+    /// Returns the solutions that Rustide has seen, the one opened last first, also those beyond the ones the File menu shows (RECENTSLN-005, GITBAR-013).
+    pub fn paths(app: &App) -> &[PathBuf] {
+        app.try_global::<Self>().map_or(&[][..], |this| this.solutions.as_slice())
     }
 
     /// Registers the state with the list.
@@ -149,16 +152,17 @@ impl RecentSolutions {
         solutions.get(..SettingsRegistry::get(app, &ITEM_COUNT).get()).unwrap_or(solutions)
     }
 
-    /// Makes `change` in the list, and in the background in the file.
+    /// Makes `change` in the list, and in the background in the file. What observes the list hears of it (GITBAR-013).
     fn change(app: &mut App, change: RecentSolutionChange) {
-        let this = app.default_global::<Self>();
-        change.apply(&mut this.solutions);
-        if let Some(orders) = &this.orders {
-            match orders.try_send(FileOrder::Change(change.clone())) {
-                Ok(()) => this.unwritten.push_back(change),
-                Err(error) => tracing::warn!(%error, "the list of recent solutions is not written any more"),
+        app.update_default_global::<Self, _>(|this, _| {
+            change.apply(&mut this.solutions);
+            if let Some(orders) = &this.orders {
+                match orders.try_send(FileOrder::Change(change.clone())) {
+                    Ok(()) => this.unwritten.push_back(change),
+                    Err(error) => tracing::warn!(%error, "the list of recent solutions is not written any more"),
+                }
             }
-        }
+        });
     }
 
     /// Takes over `result`, with the changes that are not in the file yet on top.
@@ -243,6 +247,8 @@ pub(crate) fn register_recent_solutions(app: &mut App, solution: &Entity<Solutio
     QuestionService::register(app, MISSING_SOLUTION).map_err(|_| duplicate(MISSING_SOLUTION.id))?;
     let opened_in = solution.clone();
     let command = Command::new(OPEN_RECENT_SOLUTION, "Open Recent Solution").with_parameters(PLACE_PARAMETERS).with_agent_access(access);
+    register_submenu_rows(app, RECENT_SOLUTIONS_MENU, Rc::new(RecentSolutions::menu_rows))
+        .map_err(|_| CommandError::DuplicateId { id: OPEN_RECENT_SOLUTION })?;
     CommandDispatcher::register(app, command, Some(Rc::new(move |arguments, run_app| RecentSolutions::open(&opened_in, arguments, run_app))))
 }
 
