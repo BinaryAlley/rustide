@@ -586,9 +586,12 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
     let on_a_page = listed.iter().filter(|setting| !text(setting, "name").starts_with("mcp.") && setting.get("page") != Some(&Value::Null));
     let expected: Vec<&str> = [
         ASK_BEFORE_GLOBAL_UNDO,
+        "editor.combine-inheritance-margin-with-indicator-margin",
         "editor.enable-go-to-definition-on-click",
         "editor.highlight-symbol-references",
+        "editor.include-global-imports-in-inheritance-margin",
         "editor.navigation-bar",
+        "editor.show-inheritance-margin",
         "editor.show-reference-hints",
         "editor.show-remarks-in-symbol-information",
     ]
