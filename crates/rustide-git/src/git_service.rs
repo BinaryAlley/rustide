@@ -2312,6 +2312,7 @@ impl GitService {
 
     /// Returns the arguments of a history command with its commit names resolved, after checking what the loaded history tells
     /// (GITHISTORY-051, GITHISTORY-060 to GITHISTORY-063).
+    #[expect(clippy::too_many_lines, reason = "the checks of every history command are read together, one after the other")]
     fn prepare_history_command(
         &self,
         command: OperationCommand,
