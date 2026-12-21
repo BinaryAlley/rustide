@@ -4,13 +4,17 @@ use std::{
     collections::VecDeque,
     fmt, mem,
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use rustide_commands::CommandOrigin;
 use rustide_user_interface::DocumentEntry;
 use serde_json::{Value, json};
 
-use crate::{GitOperation, OperationOutcome, operation_kind::OperationKind};
+use crate::{GitOperation, OperationOutcome, OperationProgress, operation_kind::OperationKind};
 
 /// How many operations automation can read about (GITBASE-082).
 const RECORD_COUNT: usize = 20;
@@ -126,11 +130,21 @@ struct RunningEntry {
     started: StartedOperation,
     /// Asks it to stop, if it can be and was not asked yet.
     canceller: Option<Box<dyn FnOnce() + Send>>,
+    /// What Git last reported about its progress (GITBASE-031).
+    progress: Option<OperationProgress>,
+    /// Whether the operation can be stopped right now, when that changes while it runs (GITBASE-032).
+    is_cancellable: Option<Arc<AtomicBool>>,
 }
 
 impl fmt::Debug for RunningEntry {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("RunningEntry").field("started", &self.started).field("can_cancel", &self.canceller.is_some()).finish()
+        formatter
+            .debug_struct("RunningEntry")
+            .field("started", &self.started)
+            .field("can_cancel", &self.canceller.is_some())
+            .field("progress", &self.progress)
+            .field("is_cancellable", &self.is_cancellable.is_some())
+            .finish_non_exhaustive()
     }
 }
 
@@ -220,7 +234,7 @@ impl OperationList {
             branch_outcome,
             changes_worktree: requested.operation.changes_worktree(),
         };
-        self.running = Some(RunningEntry { started, canceller: None });
+        self.running = Some(RunningEntry { started, canceller: None, progress: None, is_cancellable: None });
         Some((number, requested))
     }
 
@@ -241,9 +255,36 @@ impl OperationList {
         }
     }
 
+    /// Notes whether the operation that runs can be stopped right now, when that changes while it runs (GITBASE-032).
+    pub(crate) fn set_is_cancellable(&mut self, is_cancellable: Option<Arc<AtomicBool>>) {
+        if let Some(running) = &mut self.running {
+            running.is_cancellable = is_cancellable;
+        }
+    }
+
+    /// Notes what Git last reported about the progress of the operation `number` that runs (GITBASE-031).
+    pub(crate) fn set_progress(&mut self, number: u64, progress: OperationProgress) {
+        if let Some(running) = &mut self.running
+            && running.started.number == number
+        {
+            running.progress = Some(progress);
+        }
+    }
+
+    /// Returns what Git last reported about the progress of the operation that runs, if it has (GITBASE-031).
+    pub(crate) fn running_progress(&self) -> Option<&OperationProgress> {
+        self.running.as_ref().and_then(|running| running.progress.as_ref())
+    }
+
     /// Returns why nothing can be cancelled now, if so (GITBASE-032).
     pub(crate) fn check_can_cancel(&self) -> Result<(), String> {
         match &self.running {
+            Some(RunningEntry { is_cancellable: Some(flag), started, .. }) if !flag.load(Ordering::SeqCst) => {
+                Err(format!("{} cannot be cancelled.", started.kind.activity()))
+            }
+            Some(RunningEntry { progress: Some(progress), started, .. }) if !progress.is_cancellable => {
+                Err(format!("{} cannot be cancelled.", started.kind.activity()))
+            }
             Some(RunningEntry { canceller: Some(_), .. }) => Ok(()),
             Some(RunningEntry { started, .. }) if started.kind == OperationKind::Commit => {
                 Err("The commit is being cancelled, or has not begun yet.".to_owned())
@@ -289,7 +330,7 @@ impl OperationList {
     pub(crate) fn record(&mut self, number: u64, outcome: Option<&OperationOutcome>, problem: Option<String>) {
         if let Some(record) = self.records.iter_mut().find(|record| record.number == number) {
             record.result = match outcome {
-                Some(OperationOutcome::Succeeded { .. }) => "succeeded",
+                Some(OperationOutcome::Succeeded { .. } | OperationOutcome::Reported { .. } | OperationOutcome::Stopped) => "succeeded",
                 Some(OperationOutcome::Cancelled) => "cancelled",
                 Some(OperationOutcome::Failed { .. }) | None => "failed",
             };
@@ -301,7 +342,9 @@ impl OperationList {
     pub(crate) fn running_to_json(&self) -> Value {
         let is_shown_running = self.running().is_some_and(|started| self.belongs(&started.top_folder));
         let can_cancel = is_shown_running && self.check_can_cancel().is_ok();
-        self.current_shown().map_or(Value::Null, |(number, kind)| json!({ "number": number, "kind": kind.name(), "progress": null, "canCancel": can_cancel }))
+        let progress = self.running_progress().map(|progress| json!({ "activity": progress.activity, "percent": progress.percent, "text": progress.text() }));
+        self.current_shown()
+            .map_or(Value::Null, |(number, kind)| json!({ "number": number, "kind": kind.name(), "progress": progress, "canCancel": can_cancel }))
     }
 
     /// Returns how the last operations went, as automation shows it.

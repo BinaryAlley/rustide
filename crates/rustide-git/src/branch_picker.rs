@@ -26,8 +26,8 @@ use crate::{
     branch_picker_state::{BranchPickerPlace, BranchTab},
     changes_commands::{MANAGE_BRANCHES, NEW_BRANCH, VIEW_FILE_HISTORY},
     git_commands::{
-        CHECKOUT_BRANCH, CLOSE_BRANCH_PICKER, COMPARE_WITH_CURRENT_BRANCH, DELETE_BRANCH, DELETE_REMOTE_BRANCH, MERGE_BRANCH, PIN_BRANCH, REBASE_ONTO_BRANCH,
-        RENAME_BRANCH, SELECT_BRANCH_TAB, SET_BRANCH_FILTER,
+        CHECKOUT_BRANCH, CLOSE_BRANCH_PICKER, COMPARE_WITH_CURRENT_BRANCH, DELETE_BRANCH, MERGE_BRANCH, PIN_BRANCH, REBASE_ONTO_BRANCH, RENAME_BRANCH,
+        SELECT_BRANCH_TAB, SET_BRANCH_FILTER,
     },
 };
 
@@ -152,8 +152,7 @@ pub(crate) fn context_menu_items(branch: &Branch, is_current: bool, is_ongoing: 
     if !branch.is_remote {
         rows.push(on_branch(RENAME_BRANCH, Some("Rename"), !is_ongoing));
     }
-    let delete = if branch.is_remote { DELETE_REMOTE_BRANCH } else { DELETE_BRANCH };
-    rows.push(on_branch(delete, Some("Delete"), !is_current && !is_ongoing));
+    rows.push(on_branch(DELETE_BRANCH, Some("Delete"), !is_current && !is_ongoing));
     rows.push(MenuItem::CommandRow(MenuCommandRow::new(PIN_BRANCH).with_label("Pin to Top")));
     rows
 }

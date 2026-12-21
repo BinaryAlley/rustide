@@ -6,9 +6,9 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Context, Entity, WeakEntity};
-use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandParameter, ParameterKind, PermissionNeed};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandParameter, ParameterKind};
 use rustide_user_interface::{
-    CommandAgentNeeds, CommandDispatcher, DISCARD_UNSAVED_WORK, MaybeStartingCommandHandler, PUSH, StatePart, refresh_main_window_overlays,
+    CommandAgentNeeds, CommandDispatcher, DISCARD_UNSAVED_WORK, MaybeStartingCommandHandler, StatePart, refresh_main_window_overlays,
 };
 use serde_json::{Value, json};
 
@@ -22,13 +22,16 @@ use crate::{
     branch_question::{BRANCHES_STILL_READING, DeleteFacts, register_branch_questions},
     changes_commands::NEW_BRANCH as NEW_BRANCH_ID,
     git_commands::{
-        CANCEL_BRANCH_DIALOG, CHECKOUT_BRANCH, CLOSE_BRANCH_PICKER, COMPARE_WITH_CURRENT_BRANCH, DELETE_BRANCH, DELETE_REMOTE_BRANCH, MERGE_BRANCH,
-        NEEDS_COMMIT, PIN_BRANCH, REBASE_ONTO_BRANCH, RENAME_BRANCH, RESTORE_DELETED_BRANCH, SELECT_BRANCH_DIALOG_TAB, SELECT_BRANCH_TAB,
-        SET_BRANCH_DIALOG_BASE, SET_BRANCH_DIALOG_FILTER, SET_BRANCH_DIALOG_NAME, SET_BRANCH_FILTER, SHOW_BRANCH_PICKER, TOGGLE_BRANCH_DIALOG_BASE_LIST,
-        TOGGLE_BRANCH_DIALOG_CHECKOUT, TOGGLE_BRANCH_DIALOG_TRACK,
+        CANCEL_BRANCH_DIALOG, CHECKOUT_BRANCH, CLOSE_BRANCH_PICKER, COMPARE_WITH_CURRENT_BRANCH, DELETE_BRANCH, MERGE_BRANCH, NEEDS_COMMIT, PIN_BRANCH,
+        REBASE_ONTO_BRANCH, RENAME_BRANCH, RESTORE_DELETED_BRANCH, SELECT_BRANCH_DIALOG_TAB, SELECT_BRANCH_TAB, SET_BRANCH_DIALOG_BASE,
+        SET_BRANCH_DIALOG_FILTER, SET_BRANCH_DIALOG_NAME, SET_BRANCH_FILTER, SHOW_BRANCH_PICKER, TOGGLE_BRANCH_DIALOG_BASE_LIST, TOGGLE_BRANCH_DIALOG_CHECKOUT,
+        TOGGLE_BRANCH_DIALOG_TRACK,
     },
     git_service::{handler, set_check},
-    operation_command::{BRANCH as BRANCH_ARGUMENTS, NEW_BRANCH as NEW_BRANCH_ARGUMENTS, OperationCommand, RENAME_BRANCH as RENAME_BRANCH_ARGUMENTS},
+    operation_command::{
+        BRANCH as BRANCH_ARGUMENTS, NEW_BRANCH as NEW_BRANCH_ARGUMENTS, OperationCommand, RENAME_BRANCH as RENAME_BRANCH_ARGUMENTS, delete_branch_agent_needs,
+        remote_branch_parts,
+    },
     saving_before_operation::WantedOperation,
 };
 
@@ -51,11 +54,9 @@ pub(crate) struct DeletedBranch {
 pub(crate) const CHECKOUT_ACCESS: AgentAccess =
     AgentAccess::DependsOnState { explanation: "It needs the permission Discard Unsaved Work when the repository has changes that the checkout could touch." };
 
-/// What agents need for the command that deletes a local branch (GITBASE-087).
-const DELETE_ACCESS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&crate::COMMIT)]);
-
-/// What agents need for the command that deletes a branch on a server, which comes in stage 4 (GITBASE-087).
-const DELETE_REMOTE_ACCESS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&PUSH)]);
+/// What agents need for the command that deletes a branch: Push for one on a server, Commit for a local one (GITBASE-087).
+const DELETE_ACCESS: AgentAccess =
+    AgentAccess::DependsOnState { explanation: "It needs the permission Push for a branch on a server, and the permission Commit for a local branch." };
 
 /// What agents need for the commands of the branch dialog and the branch picker, which change nothing outside the dialogs.
 const HARMLESS: AgentAccess = AgentAccess::Harmless;
@@ -178,7 +179,6 @@ fn register_placeholders(app: &mut App) -> Result<(), CommandError> {
         Command::new(REBASE_ONTO_BRANCH, "Rebase Current Branch onto").with_icon("branch-following").with_agent_access(NEEDS_COMMIT),
         Command::new(COMPARE_WITH_CURRENT_BRANCH, "Compare with Current Branch...").with_icon("compare").with_agent_access(HARMLESS),
         Command::new(PIN_BRANCH, "Pin to Top").with_icon("pin").with_agent_access(HARMLESS),
-        Command::new(DELETE_REMOTE_BRANCH, "Delete").with_icon("remove").with_agent_access(DELETE_REMOTE_ACCESS),
     ];
     for command in placeholders {
         CommandDispatcher::register_placeholder(app, command)?;
@@ -202,6 +202,13 @@ fn set_agent_needs(service: &Entity<GitService>, app: &mut App) {
         Ok(if git.new_branch_needs_discard(arguments, needs_app) { vec![&DISCARD_UNSAVED_WORK] } else { Vec::new() })
     });
     CommandDispatcher::set_agent_needs(app, NEW_BRANCH_ID, new_branch_needs);
+    let delete = service.downgrade();
+    let delete_needs: CommandAgentNeeds = Rc::new(move |arguments, needs_app| {
+        let Some(entity) = delete.upgrade() else { return Ok(vec![&crate::COMMIT]) };
+        let git = entity.read(needs_app);
+        Ok(delete_branch_agent_needs(git.state().snapshot(), arguments.get("branch")))
+    });
+    CommandDispatcher::set_agent_needs(app, DELETE_BRANCH, delete_needs);
 }
 
 impl GitService {
@@ -655,6 +662,20 @@ impl GitService {
     /// Deletes the local branch that `arguments` names, after asking (GITBRANCH-052, GITBASE-060, GITBASE-063).
     pub(crate) fn delete_branch_command(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let Some(branch) = arguments.get("branch").filter(|value| !value.is_empty()) else { return Err("The branch is missing.".to_owned()) };
+        let is_remote = {
+            let Some(snapshot) = self.state().snapshot() else { return Err("No solution is open.".to_owned()) };
+            match self.branches.listing() {
+                Some(listing) if listing.local_named(branch).is_some() => false,
+                Some(listing) if listing.remote_named(branch).is_some() => true,
+                _ => remote_branch_parts(snapshot, branch).is_some(),
+            }
+        };
+        if is_remote {
+            self.check_command(OperationCommand::DeleteRemoteBranch, context)?;
+            let remote_arguments = CommandArguments::default().with("branch", branch);
+            let wanted = self.wanted_operation(OperationCommand::DeleteRemoteBranch, remote_arguments, context, false)?;
+            return self.start_or_ask(wanted, None, context);
+        }
         self.check_command(OperationCommand::DeleteBranch, context)?;
         let mut needs_read = false;
         let facts = {

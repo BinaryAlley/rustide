@@ -78,7 +78,23 @@ fn started_undo(changes: &ChangesWindow) -> Option<(Vec<String>, Vec<String>)> {
         | GitOperation::CreateBranch { .. }
         | GitOperation::RenameBranch { .. }
         | GitOperation::DeleteBranch { .. }
-        | GitOperation::RestoreBranch { .. } => None,
+        | GitOperation::RestoreBranch { .. }
+        | GitOperation::Fetch { .. }
+        | GitOperation::Pull { .. }
+        | GitOperation::Push { .. }
+        | GitOperation::PushTags { .. }
+        | GitOperation::ForcePush { .. }
+        | GitOperation::Sync { .. }
+        | GitOperation::CommitAndPush { .. }
+        | GitOperation::CommitAndSync { .. }
+        | GitOperation::AbortOperation { .. }
+        | GitOperation::ContinueOperation { .. }
+        | GitOperation::SkipCommit { .. }
+        | GitOperation::ResolveConflict { .. }
+        | GitOperation::AddRemote { .. }
+        | GitOperation::EditRemote { .. }
+        | GitOperation::RemoveRemote { .. }
+        | GitOperation::DeleteRemoteBranch { .. } => None,
     }
 }
 

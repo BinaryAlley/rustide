@@ -27,6 +27,10 @@ pub struct FakeProgramStarter {
     file_manager_error: Mutex<Option<String>>,
     /// The reason the terminal fails with, if it does.
     terminal_error: Mutex<Option<String>>,
+    /// The addresses that it opened in a browser.
+    opened_urls: Mutex<Vec<String>>,
+    /// The reason the browser fails with, if it does.
+    browser_error: Mutex<Option<String>>,
 }
 
 impl FakeProgramStarter {
@@ -44,6 +48,16 @@ impl FakeProgramStarter {
     pub fn refuse_terminal(&self, reason: &str) {
         *self.terminal_error.lock() = Some(reason.to_owned());
     }
+
+    /// Returns the addresses that were opened in a browser, in order.
+    pub fn opened_urls(&self) -> Vec<String> {
+        self.opened_urls.lock().clone()
+    }
+
+    /// Makes the browser fail with `reason` from now on.
+    pub fn refuse_browser(&self, reason: &str) {
+        *self.browser_error.lock() = Some(reason.to_owned());
+    }
 }
 
 impl ProgramStarter for FakeProgramStarter {
@@ -60,6 +74,14 @@ impl ProgramStarter for FakeProgramStarter {
             return Err(io::Error::other(reason));
         }
         self.record(folder, false);
+        Ok(())
+    }
+
+    fn open_in_browser(&self, url: &str) -> io::Result<()> {
+        if let Some(reason) = self.browser_error.lock().clone() {
+            return Err(io::Error::other(reason));
+        }
+        self.opened_urls.lock().push(url.to_owned());
         Ok(())
     }
 }

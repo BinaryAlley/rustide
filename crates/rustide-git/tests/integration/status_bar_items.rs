@@ -129,8 +129,9 @@ fn text_of(shell: &GitShell, id: &str, field: &str) -> Option<String> {
     items(shell).iter().find(|item| item.get("id") == Some(&json!(id)))?.get(field)?.as_str().map(str::to_owned)
 }
 
-/// Covers GITBAR-001, GITBAR-002, GITBAR-006, GITBAR-014 and GITBAR-021 with the example of the spec. Nothing registers the windows that the commits and
-/// the changed files open here, so those say that their command is not implemented; the branch picker and the repository picker work.
+/// Covers GITBAR-001, GITBAR-002, GITBAR-006, GITBAR-012, GITBAR-014 and GITBAR-021 with the example of the spec. Nothing registers the window that the
+/// changed files open here, so it says that its command is not implemented; the commits open their menu since stage 4, and the branch and repository pickers
+/// work.
 #[test]
 fn status_bar_when_the_repository_was_read_should_show_the_four_items_in_their_order() {
     // Arrange
@@ -145,7 +146,7 @@ fn status_bar_when_the_repository_was_read_should_show_the_four_items_in_their_o
     assert_eq!(
         json!(shown),
         json!([
-            [COMMITS, "right", "3 / 0", "view.git-repository", false],
+            [COMMITS, "right", "3 / 0", "view.git-repository", true],
             [CHANGED_FILES, "right", "12", SHOW_CHANGES, false],
             [BRANCH, "right", "feature/cart-total", "git.show-branch-picker", true],
             [REPOSITORY, "right", "Shop", "git.show-repository-picker", true],
@@ -397,10 +398,10 @@ fn render_when_the_repository_was_read_should_draw_the_items_at_the_right_end() 
     assert!(order.iter().zip(order.iter().skip(1)).all(|(left, right)| left.right() <= right.left()), "left to right: {order:?}");
     assert!(commits.left() > window_width / 2.0 && repository.right() <= window_width, "at the right end: {order:?}");
     assert_eq!(changed_files_triangle, None, "it opens no list");
-    for ((item, triangle), is_marked) in [commits, branch, repository].into_iter().zip(triangle_places).zip([true, false, false]) {
+    for (item, triangle) in [commits, branch, repository].into_iter().zip(triangle_places) {
         let place = triangle.expect("the triangle is drawn");
         assert!(place.left() > item.left() && place.right() <= item.right(), "in its item: {place:?}, {item:?}");
-        assert_eq!(washes.iter().any(|wash| wash.intersects(&place)), is_marked, "the triangle is marked while its command is not implemented: {washes:?}");
+        assert!(!washes.iter().any(|wash| wash.intersects(&place)), "the triangle is not marked while its command works: {washes:?}");
     }
     for (item, fill) in order.into_iter().zip(hover_fills) {
         assert_eq!(fill, [item], "only the item under the pointer is filled, and all of it");
@@ -408,8 +409,8 @@ fn render_when_the_repository_was_read_should_draw_the_items_at_the_right_end() 
     }
 }
 
-/// Covers GITBAR-010, GITBAR-012, GITBAR-013 and GITBAR-014: a click on the changed files shows the window as soon as there is one, the repository item opens
-/// the repository picker, and the others say that they do nothing yet.
+/// Covers GITBAR-010, GITBAR-012, GITBAR-013 and GITBAR-014: a click on the changed files shows the window as soon as there is one, the commits open their
+/// menu, the branch and repository items open their pickers, and none of them says that it does nothing yet.
 #[test]
 fn click_when_an_item_is_clicked_should_show_the_changes_or_say_that_nothing_is_there_yet() {
     // Arrange
@@ -424,11 +425,11 @@ fn click_when_an_item_is_clicked_should_show_the_changes_or_say_that_nothing_is_
     let [commits, changed_files, branch, repository] = DRAWN;
 
     // Act
-    let messages = [commits].map(|selector| {
-        git.shell.context.update(|app| StatusMessage::set(app, "untouched"));
-        let was_drawn = git.click(selector);
-        (was_drawn, git.state("shell.status-bar").get("text").and_then(Value::as_str).unwrap_or_default().to_owned())
-    });
+    let commits_clicked = git.click(commits);
+    let commits_message = git.state("shell.status-bar").get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
+    // The menu that the commits open covers the window until it is dismissed (GITBAR-012), so Esc comes before the next click.
+    git.window.simulate_keystrokes("escape");
+    git.window.run_until_parked();
     git.shell.context.update(|app| StatusMessage::set(app, "untouched"));
     let was_branch_drawn = git.click(branch);
     let branch_message = git.state("shell.status-bar").get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -441,9 +442,7 @@ fn click_when_an_item_is_clicked_should_show_the_changes_or_say_that_nothing_is_
 
     // Assert
     assert_eq!((before, after), (Some(json!(false)), Some(json!(true))), "the mark goes with the command");
-    for (was_drawn, message) in messages {
-        assert!(was_drawn && message.contains("not available"), "the status bar says: {message}");
-    }
+    assert!(commits_clicked && !commits_message.contains("not available"), "the commits open their menu since stage 4: {commits_message}");
     assert!(was_branch_drawn, "the branch item is drawn");
     assert_eq!(branch_message, "untouched", "the branch item opens the picker and says nothing");
     assert_eq!(was_picker_open, Some(json!(true)));

@@ -74,11 +74,15 @@ fn tab_when_amend_is_hidden_should_go_from_the_commit_button_to_the_tree() {
     changes.click(MESSAGE_BOX);
 
     // Act
-    changes.press("tab tab home");
+    changes.press("tab tab tab home");
     let selected = changes.selected("changes");
 
     // Assert
-    assert_eq!(selected.len(), 1, "two tabs from the message box reach the changes tree, whose Home selects a row: {selected:?}");
+    assert_eq!(
+        selected.len(),
+        1,
+        "three tabs from the message box reach the changes tree, past the commit button and Abort, whose Home selects a row: {selected:?}"
+    );
 }
 
 /// Covers GITCHANGES-081 and GITCHANGES-091: after the list view is switched on, the state already lists flat rows even before the window draws the derived

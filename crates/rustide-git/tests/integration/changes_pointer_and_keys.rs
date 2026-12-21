@@ -41,7 +41,23 @@ fn started(changes: &ChangesWindow) -> Option<(&'static str, Vec<String>)> {
         | GitOperation::CreateBranch { .. }
         | GitOperation::RenameBranch { .. }
         | GitOperation::DeleteBranch { .. }
-        | GitOperation::RestoreBranch { .. } => None,
+        | GitOperation::RestoreBranch { .. }
+        | GitOperation::Fetch { .. }
+        | GitOperation::Pull { .. }
+        | GitOperation::Push { .. }
+        | GitOperation::PushTags { .. }
+        | GitOperation::ForcePush { .. }
+        | GitOperation::Sync { .. }
+        | GitOperation::CommitAndPush { .. }
+        | GitOperation::CommitAndSync { .. }
+        | GitOperation::AbortOperation { .. }
+        | GitOperation::ContinueOperation { .. }
+        | GitOperation::SkipCommit { .. }
+        | GitOperation::ResolveConflict { .. }
+        | GitOperation::AddRemote { .. }
+        | GitOperation::EditRemote { .. }
+        | GitOperation::RemoveRemote { .. }
+        | GitOperation::DeleteRemoteBranch { .. } => None,
     }
 }
 
@@ -470,8 +486,8 @@ fn context_menu_when_a_file_in_conflict_is_right_clicked_should_offer_open_and_s
         later("Compare Current and Incoming"),
         later("Compare Current (Local)"),
         later("Compare Incoming (Remote)"),
-        later("Keep Current (Local)"),
-        later("Take Incoming (Remote)"),
+        "Keep Current (Local)".to_owned(),
+        "Take Incoming (Remote)".to_owned(),
         "Stage".to_owned(),
     ];
     assert_eq!(rows, expected);

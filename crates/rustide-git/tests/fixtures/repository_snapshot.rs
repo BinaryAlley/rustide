@@ -1,10 +1,13 @@
 //! The [`RepositorySnapshotFixture`] type.
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use rustide_testkit::{DeterministicRandom, Override};
 
-use crate::{ChangeKind, ChangeSection, ChangedFile, CommitCounts, FollowedBranch, LastCommit, OngoingOperation, RepositoryPath, RepositorySnapshot, Stash};
+use crate::{
+    ChangeKind, ChangeSection, ChangedFile, CommitCounts, FollowedBranch, LastCommit, OngoingOperation, Remote, RemoteAhead, RepositoryPath,
+    RepositorySnapshot, Stash,
+};
 
 /// Creates [`RepositorySnapshot`] values for tests.
 #[derive(Debug, Default)]
@@ -32,12 +35,16 @@ impl RepositorySnapshotFixture {
             .resolve(|| commit.as_ref().map(|commit| LastCommit { short_id: commit.chars().take(8).collect(), message: "The last commit".to_owned() }));
         let ignored_folders = overrides.ignored_folders.resolve(Vec::new);
         let all_ignored_folders = overrides.all_ignored_folders.resolve(|| ignored_folders.clone());
+        let followed_branch =
+            overrides.followed_branch.resolve(|| branch.as_ref().map(|name| FollowedBranch { name: format!("origin/{name}"), is_gone: false }));
+        let remotes = overrides.remotes.resolve(|| {
+            let remote_name = followed_branch.as_ref().and_then(|followed| followed.name.split_once('/')).map(|(name, _)| name.to_owned());
+            remote_name.map_or_default(|name| vec![Remote::new(name, "https://example.invalid/repository.git", None)])
+        });
         RepositorySnapshot {
             data_folders: overrides.data_folders.resolve(|| vec![top_folder.join(".git")]),
             commit,
-            followed_branch: overrides
-                .followed_branch
-                .resolve(|| branch.as_ref().map(|name| FollowedBranch { name: format!("origin/{name}"), is_gone: false })),
+            followed_branch,
             commit_counts: overrides.commit_counts.resolve(|| Some(CommitCounts { outgoing: self.count, incoming: 0 })),
             ongoing_operation: overrides.ongoing_operation.resolve(|| None),
             prepared_message: overrides.prepared_message.resolve(|| None),
@@ -50,6 +57,10 @@ impl RepositorySnapshotFixture {
             all_ignored_folders,
             ignored_files: overrides.ignored_files.resolve(Vec::new),
             stashes: overrides.stashes.resolve(Vec::new),
+            remotes,
+            push_remote: overrides.push_remote.resolve(|| None),
+            server_ahead: overrides.server_ahead.resolve(Vec::new),
+            conflict_hashes: overrides.conflict_hashes.resolve(BTreeMap::new),
             branch,
             top_folder,
         }
@@ -98,4 +109,12 @@ pub struct RepositorySnapshotOverrides {
     pub ignored_files: Override<Vec<RepositoryPath>>,
     /// The stashes, newest first.
     pub stashes: Override<Vec<Stash>>,
+    /// The repository's remotes.
+    pub remotes: Override<Vec<Remote>>,
+    /// The remote that the user's configuration sets for pushing.
+    pub push_remote: Override<Option<String>>,
+    /// The commits that branches of remotes have and the checked-out branch does not.
+    pub server_ahead: Override<Vec<RemoteAhead>>,
+    /// The content hashes of the files in conflict.
+    pub conflict_hashes: Override<BTreeMap<RepositoryPath, u64>>,
 }

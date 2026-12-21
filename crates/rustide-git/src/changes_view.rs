@@ -584,6 +584,7 @@ impl ChangesView {
         SelectedRows {
             changes: self.selected(ChangeSection::Changes).map(SelectedRow::selected_path),
             staged: self.selected(ChangeSection::Staged).map(SelectedRow::selected_path),
+            unmerged: self.selected(ChangeSection::Unmerged).map(SelectedRow::selected_path),
             last_focused: self.last_focused,
         }
     }

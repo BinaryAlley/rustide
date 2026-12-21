@@ -89,9 +89,6 @@ pub(crate) const SET_BRANCH_DIALOG_FILTER: CommandId = CommandId::new("git.set-b
 /// Closes the open branch dialog without doing anything (GITBRANCH-040, GITBRANCH-050).
 pub(crate) const CANCEL_BRANCH_DIALOG: CommandId = CommandId::new("git.cancel-branch-dialog");
 
-/// Deletes a branch on a server, which comes in stage 4 (GITBRANCH-053).
-pub(crate) const DELETE_REMOTE_BRANCH: CommandId = CommandId::new("git.delete-remote-branch");
-
 /// Compares a branch with the current one, which comes with L1 (GITLINK-016).
 pub(crate) const COMPARE_WITH_CURRENT_BRANCH: CommandId = CommandId::new("git.compare-with-current-branch");
 

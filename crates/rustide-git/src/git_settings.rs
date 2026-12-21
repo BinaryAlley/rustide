@@ -36,9 +36,43 @@ pub const COMMIT_CHANGES_AFTER_MERGE: Setting<bool> = Setting {
     description: "Whether merging a branch into the current one makes a merge commit by itself when there is no conflict.",
 };
 
+/// Whether force push is allowed (GITREMOTE-043). While it is off, the command `git.force-push` is disabled and the Push failed dialog offers no Force Push.
+pub const ALLOW_FORCE_PUSH: Setting<bool> = Setting {
+    name: "git.allow-force-push",
+    default: false,
+    description: "Allow forcing a push to a server branch, replacing commits there. Rustide still asks before each force push.",
+};
+
+/// Whether the Fetch button beside the branch box is shown (GITREMOTE-002).
+pub const SHOW_TOOLBAR_FETCH: Setting<bool> =
+    Setting { name: "git.show-toolbar-fetch", default: true, description: "Show the Fetch button beside the branch box of the Git Changes window." };
+
+/// Whether the Pull button beside the branch box is shown (GITREMOTE-002).
+pub const SHOW_TOOLBAR_PULL: Setting<bool> =
+    Setting { name: "git.show-toolbar-pull", default: true, description: "Show the Pull button beside the branch box of the Git Changes window." };
+
+/// Whether the Push button beside the branch box is shown (GITREMOTE-002).
+pub const SHOW_TOOLBAR_PUSH: Setting<bool> =
+    Setting { name: "git.show-toolbar-push", default: true, description: "Show the Push button beside the branch box of the Git Changes window." };
+
+/// Whether the Sync button beside the branch box is shown (GITREMOTE-002).
+pub const SHOW_TOOLBAR_SYNC: Setting<bool> =
+    Setting { name: "git.show-toolbar-sync", default: true, description: "Show the Sync button beside the branch box of the Git Changes window." };
+
 /// Registers the settings of this file.
 pub(crate) fn register_git_settings(app: &mut App) {
-    for setting in [COMMIT_ALL_INCLUDES_NEW_FILES, ASK_BEFORE_USING_UNSAVED_FILES, CHANGES_LIST_VIEW, CHANGES_FILTER_SHOWN, COMMIT_CHANGES_AFTER_MERGE] {
+    for setting in [
+        COMMIT_ALL_INCLUDES_NEW_FILES,
+        ASK_BEFORE_USING_UNSAVED_FILES,
+        CHANGES_LIST_VIEW,
+        CHANGES_FILTER_SHOWN,
+        COMMIT_CHANGES_AFTER_MERGE,
+        ALLOW_FORCE_PUSH,
+        SHOW_TOOLBAR_FETCH,
+        SHOW_TOOLBAR_PULL,
+        SHOW_TOOLBAR_PUSH,
+        SHOW_TOOLBAR_SYNC,
+    ] {
         if let Err(name) = SettingsRegistry::register(app, &setting) {
             tracing::warn!(name, "a setting of Git is already registered");
         }

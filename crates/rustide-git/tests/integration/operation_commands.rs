@@ -84,6 +84,22 @@ fn described(operation: &FakeOperation) -> (&'static str, Vec<String>) {
         | GitOperation::RenameBranch { .. }
         | GitOperation::DeleteBranch { .. }
         | GitOperation::RestoreBranch { .. } => ("branch", Vec::new()),
+        GitOperation::Fetch { .. } => ("fetch", Vec::new()),
+        GitOperation::Pull { .. } => ("pull", Vec::new()),
+        GitOperation::Push { .. } => ("push", Vec::new()),
+        GitOperation::PushTags { .. } => ("push-tags", Vec::new()),
+        GitOperation::ForcePush { .. } => ("force-push", Vec::new()),
+        GitOperation::Sync { .. } => ("sync", Vec::new()),
+        GitOperation::CommitAndPush { .. } => ("commit-and-push", Vec::new()),
+        GitOperation::CommitAndSync { .. } => ("commit-and-sync", Vec::new()),
+        GitOperation::AbortOperation { .. } => ("abort-operation", Vec::new()),
+        GitOperation::ContinueOperation { .. } => ("continue-operation", Vec::new()),
+        GitOperation::SkipCommit { .. } => ("skip-commit", Vec::new()),
+        GitOperation::ResolveConflict { .. } => ("resolve-conflict", Vec::new()),
+        GitOperation::AddRemote { .. } => ("add-remote", Vec::new()),
+        GitOperation::EditRemote { .. } => ("edit-remote", Vec::new()),
+        GitOperation::RemoveRemote { .. } => ("remove-remote", Vec::new()),
+        GitOperation::DeleteRemoteBranch { .. } => ("delete-remote-branch", Vec::new()),
     }
 }
 

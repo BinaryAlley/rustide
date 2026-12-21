@@ -6,21 +6,26 @@ use std::{
     io::{self, BufRead, BufReader, Read as _, Seek as _, SeekFrom, Write as _},
     mem,
     path::{Path, PathBuf},
-    process::ExitStatus,
+    process::{ExitStatus, Stdio},
     slice,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
 
+use async_channel::Sender;
 use rustide_platform::{RecycleBin, RecycleBinError, path_from_bytes, write_whole_file};
 
 use crate::{
-    BranchReference, CommitScope, FailureReason, GitMessage, GitOperation, GitProgram, IdentityScope, OngoingOperationKind, OperationOutcome, RepositoryPath,
-    RepositoryReading, StashApplyMode, StashKind, StashReapply, SwitchKind,
+    BranchReference, CommitScope, ConflictSide, FailureReason, GitMessage, GitOperation, GitProgram, IdentityScope, OngoingOperationKind, OperationOutcome,
+    OperationProgress, OperationReport, RepositoryPath, RepositoryReading, StashApplyMode, StashKind, StashReapply, SwitchKind,
     commit_cancellation::CommitCancellation,
     ignore_rules::with_entries,
     operation_files::OperationFiles,
+    operation_progress::progress_percent,
     repository_read::{GitRun, RepositoryRead, read_text},
     repository_status::read_record,
     running_program::RunningProgram,
@@ -58,6 +63,32 @@ pub(crate) struct OperationRun {
     lock_patience: Duration,
     /// Where new files go when they are deleted (GITCHANGES-062, GITCHANGES-083).
     recycle_bin: RecycleBin,
+    /// Where Git's progress goes while the operation runs (GITBASE-031).
+    progress: Option<Sender<OperationProgress>>,
+    /// Whether the operation can be stopped right now, shared with the service (GITBASE-032).
+    is_cancellable: Option<Arc<AtomicBool>>,
+}
+
+/// The commit that an operation makes before it pushes or syncs (GITCHANGES-039).
+#[derive(Clone, Copy)]
+struct NewCommit<'a> {
+    /// The commit message.
+    message: &'a str,
+    /// Which changes go into the commit.
+    scope: CommitScope,
+    /// Whether it changes the last commit instead of making a new one.
+    is_amend: bool,
+}
+
+/// Where an operation pushes a branch (GITREMOTE-040).
+#[derive(Clone, Copy)]
+struct PushTarget<'a> {
+    /// The remote to push to.
+    remote: &'a str,
+    /// The branch on the server.
+    branch: &'a str,
+    /// Whether the branch starts to follow the remote branch.
+    set_upstream: bool,
 }
 
 /// What came out of one run of Git that was to change something.
@@ -89,12 +120,20 @@ impl OperationRun {
     pub(crate) fn new(program: GitProgram, top_folder: PathBuf, cancellation: Arc<CommitCancellation>) -> Self {
         let questions = RepositoryRead::new(program.clone(), top_folder.clone(), Arc::default());
         let recycle_bin = program.recycle_bin();
-        Self { program, top_folder, questions, cancellation, lock_patience: LOCK_PATIENCE, recycle_bin }
+        Self { program, top_folder, questions, cancellation, lock_patience: LOCK_PATIENCE, recycle_bin, progress: None, is_cancellable: None }
+    }
+
+    /// Returns the operation that reports Git's progress to `progress` and shares whether it can be stopped right now through `is_cancellable`
+    /// (GITBASE-031, GITBASE-032).
+    pub(crate) fn with_progress(mut self, progress: Sender<OperationProgress>, is_cancellable: Arc<AtomicBool>) -> Self {
+        self.progress = Some(progress);
+        self.is_cancellable = Some(is_cancellable);
+        self
     }
 
     /// Does `operation` and returns how it ended.
     pub(crate) fn finish(&self, operation: &GitOperation) -> OperationOutcome {
-        let commit = match operation {
+        let outcome = match operation {
             GitOperation::Stage { paths } => self.stage(paths).map(|()| None),
             GitOperation::Unstage { paths } => self.unstage(paths).map(|()| None),
             GitOperation::Commit { message, scope } => self.commit(message, *scope, false),
@@ -123,8 +162,36 @@ impl OperationRun {
             GitOperation::RenameBranch { branch, new_name } => self.rename_branch(branch, new_name).map(|()| None),
             GitOperation::DeleteBranch { branch, .. } => self.delete_branch(branch).map(|()| None),
             GitOperation::RestoreBranch { branch, commit } => self.restore_branch(branch, commit).map(|()| None),
+            GitOperation::Fetch { remote } => return self.fetch(remote),
+            GitOperation::Pull { remote, upstream_branch } => return self.pull(remote, upstream_branch),
+            GitOperation::Push { remote, branch, set_upstream } => return self.push(remote, branch, *set_upstream),
+            GitOperation::PushTags { remote } => return self.push_tags(remote),
+            GitOperation::ForcePush { remote, branch } => return self.force_push(remote, branch),
+            GitOperation::Sync { pull_remote, upstream_branch, push_remote, branch, set_upstream } => {
+                return self.sync(pull_remote, upstream_branch, push_remote, branch, *set_upstream);
+            }
+            GitOperation::CommitAndPush { message, scope, is_amend, remote, branch, set_upstream } => {
+                let commit = NewCommit { message, scope: *scope, is_amend: *is_amend };
+                let target = PushTarget { remote, branch, set_upstream: *set_upstream };
+                return self.commit_and_push(commit, target);
+            }
+            GitOperation::CommitAndSync { message, scope, is_amend, pull_remote, upstream_branch, push_remote, branch, set_upstream } => {
+                let commit = NewCommit { message, scope: *scope, is_amend: *is_amend };
+                let target = PushTarget { remote: push_remote, branch, set_upstream: *set_upstream };
+                return self.commit_and_sync(commit, pull_remote, upstream_branch, target);
+            }
+            GitOperation::AbortOperation { operation } => self.abort_operation(*operation).map(|()| None),
+            GitOperation::ContinueOperation { operation } => self.continue_operation(*operation).map(|()| None),
+            GitOperation::SkipCommit { operation } => self.skip_commit(*operation).map(|()| None),
+            GitOperation::ResolveConflict { path, side } => self.resolve_conflict(path, *side).map(|()| None),
+            GitOperation::AddRemote { name, fetch_address, push_address } => self.add_remote(name, fetch_address, push_address.as_deref()).map(|()| None),
+            GitOperation::EditRemote { remote, name, fetch_address, push_address } => {
+                self.edit_remote(remote, name, fetch_address, push_address.as_deref()).map(|()| None)
+            }
+            GitOperation::RemoveRemote { name } => self.remove_remote(name).map(|()| None),
+            GitOperation::DeleteRemoteBranch { remote, branch } => return self.delete_remote_branch(remote, branch),
         };
-        commit.map_or_else(|outcome| outcome, |commit| OperationOutcome::Succeeded { commit })
+        outcome.map_or_else(|outcome| outcome, |commit| OperationOutcome::Succeeded { commit })
     }
 
     /// Sets changes aside in a stash (GITSTASH-010, GITSTASH-011). Temporary files of saves stay on the disk and out of the stash (GITBASE-099).
@@ -657,6 +724,521 @@ impl OperationRun {
         run_program().map_err(|error| failed(&format!("Git could not be run: {error}")))
     }
 
+    /// Reports Git's progress `activity` with `percent` to the service, and that the operation can or cannot be stopped right now (GITBASE-031,
+    /// GITBASE-032).
+    fn report_progress(&self, activity: &str, percent: Option<u8>, can_cancel: bool) {
+        if let Some(flag) = &self.is_cancellable {
+            flag.store(can_cancel, Ordering::SeqCst);
+        }
+        if let Some(progress) = &self.progress {
+            let _is_sent: bool = progress.try_send(OperationProgress { activity: activity.to_owned(), percent, is_cancellable: can_cancel }).is_ok();
+        }
+    }
+
+    /// Reports the percentage that `line` of Git's progress output names, when it is a new one (GITBASE-031).
+    fn report_progress_line(&self, activity: &str, line: &[u8], last_percent: &mut Option<u8>) {
+        let text = String::from_utf8_lossy(line);
+        if let Some(percent) = progress_percent(&text)
+            && *last_percent != Some(percent)
+        {
+            *last_percent = Some(percent);
+            self.report_progress(activity, Some(percent), true);
+        }
+    }
+
+    /// Runs Git with `arguments` that talks to a server, streaming what Git writes about its progress (GITBASE-031). The operation can be stopped while
+    /// this runs (GITBASE-032).
+    fn run_network(&self, arguments: &[&str], activity: &str) -> Result<ChangingRun, OperationOutcome> {
+        if self.program.is_missing() {
+            return Err(failed("Git was not found on this computer."));
+        }
+        self.report_progress(activity, None, true);
+        let mut command = self.program.changing_command(arguments);
+        command.current_dir(&self.top_folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let (program, streams) =
+            self.cancellation.program().start(&mut command).map_err(|error| {
+                if self.cancellation.is_requested() { OperationOutcome::Cancelled } else { failed(&format!("Git could not be run: {error}")) }
+            })?;
+        let (Some(mut standard_output), Some(mut standard_error)) = (streams.stdout, streams.stderr) else {
+            return Err(failed("Git could not be followed to its end."));
+        };
+        let output_reader = thread::Builder::new().name("git network output".to_owned()).spawn(move || {
+            let mut bytes = Vec::new();
+            let _is_read = standard_output.read_to_end(&mut bytes).is_ok();
+            bytes
+        });
+        let mut error_bytes = Vec::new();
+        let mut line = Vec::new();
+        let mut last_percent: Option<u8> = None;
+        let mut chunk = [0_u8; 4096];
+        loop {
+            let count = match standard_error.read(&mut chunk) {
+                Ok(count) => count,
+                Err(_) if self.cancellation.is_requested() => return Err(OperationOutcome::Cancelled),
+                Err(error) => return Err(failed(&format!("What Git printed could not be read: {error}"))),
+            };
+            if count == 0 {
+                break;
+            }
+            let Some(bytes) = chunk.get(..count) else { break };
+            error_bytes.extend_from_slice(bytes);
+            for byte in bytes {
+                if *byte == b'\r' || *byte == b'\n' {
+                    if !line.is_empty() {
+                        self.report_progress_line(activity, &line, &mut last_percent);
+                        line.clear();
+                    }
+                } else if line.len() < 4096 {
+                    line.push(*byte);
+                }
+            }
+        }
+        if !line.is_empty() {
+            self.report_progress_line(activity, &line, &mut last_percent);
+        }
+        let status = program.wait().map_err(|error| failed(&format!("Git could not be waited for: {error}")))?;
+        let output_bytes = output_reader.ok().and_then(|handle| handle.join().ok()).unwrap_or_default();
+        if self.cancellation.is_requested() && !status.success() {
+            return Err(OperationOutcome::Cancelled);
+        }
+        let mut output = output_bytes;
+        output.extend_from_slice(&error_bytes);
+        let message = if output.trim_ascii().is_empty() {
+            GitMessage::from_output(format!("Git ended without saying why ({status}).").as_bytes())
+        } else {
+            GitMessage::from_output(&output)
+        };
+        Ok(ChangingRun { status, message })
+    }
+
+    /// Returns the branch that is checked out, or `None` when a commit is checked out instead.
+    fn current_branch(&self) -> Option<String> {
+        self.ask(&["symbolic-ref", "--short", "-q", "HEAD"], read_text).ok().filter(|branch| !branch.is_empty())
+    }
+
+    /// Returns the tips of the remote-tracking branches of `remote`, as their whole reference names and commit ids.
+    fn remote_branch_tips(&self, remote: &str) -> Result<Vec<(String, String)>, OperationOutcome> {
+        let prefix = format!("refs/remotes/{remote}/");
+        let text = self.ask(&["for-each-ref", "--format=%(refname)%00%(objectname)", "refs/remotes"], read_text)?;
+        Ok(text
+            .lines()
+            .filter_map(|line| line.split_once('\0'))
+            .filter(|(name, _)| name.starts_with(&prefix))
+            .map(|(name, tip)| (name.to_owned(), tip.to_owned()))
+            .collect())
+    }
+
+    /// Returns how many commits `revisions` name, as `git rev-list --count` says.
+    fn count_commits(&self, revisions: &[&str]) -> Result<u64, OperationOutcome> {
+        let mut arguments = vec!["rev-list", "--count"];
+        arguments.extend_from_slice(revisions);
+        let text = self.ask(&arguments, read_text)?;
+        text.trim().parse().map_err(|_| failed(&format!("Git did not print a number of commits: {text}")))
+    }
+
+    /// Returns how many commits a fetch of `remote` brought, for the checked-out branch or, without one, for all branches that changed (GITREMOTE-030).
+    fn new_commits_after_fetch(
+        &self,
+        remote: &str,
+        branch: Option<&str>,
+        before: &[(String, String)],
+        after: &[(String, String)],
+    ) -> Result<u64, OperationOutcome> {
+        let old_tip = |name: &str| before.iter().find(|(known, _)| known == name).map(|(_, tip)| tip.as_str());
+        if let Some(branch) = branch {
+            let name = format!("refs/remotes/{remote}/{branch}");
+            let Some((_, new_tip)) = after.iter().find(|(known, _)| *known == name) else { return Ok(0) };
+            return match old_tip(&name) {
+                Some(old) if old == new_tip => Ok(0),
+                Some(old) => {
+                    let range = format!("{old}..{new_tip}");
+                    self.count_commits(&[&range])
+                }
+                None => self.count_commits(&[new_tip.as_str(), "--not", "HEAD"]),
+            };
+        }
+        let mut total = 0_u64;
+        for (name, new_tip) in after {
+            match old_tip(name) {
+                Some(old) if old == new_tip => {}
+                Some(old) => {
+                    let range = format!("{old}..{new_tip}");
+                    total = total.saturating_add(self.count_commits(&[&range])?);
+                }
+                None => total = total.saturating_add(self.count_commits(&[new_tip.as_str(), "--not", "HEAD"])?),
+            }
+        }
+        Ok(total)
+    }
+
+    /// Fetches `remote` and says what came (GITREMOTE-030).
+    fn fetch(&self, remote: &str) -> OperationOutcome {
+        let branch = self.current_branch();
+        let before = self.remote_branch_tips(remote).unwrap_or_default();
+        let activity = format!("Fetching from {remote}");
+        match self.run_network(&["fetch", "--progress", remote], &activity) {
+            Ok(run) if run.status.success() => {}
+            Ok(run) => return OperationOutcome::Failed { reason: FailureReason::Other, message: run.message },
+            Err(outcome) => return outcome,
+        }
+        let after = match self.remote_branch_tips(remote) {
+            Ok(after) => after,
+            Err(outcome) => return outcome,
+        };
+        match self.new_commits_after_fetch(remote, branch.as_deref(), &before, &after) {
+            Ok(new_commits) => OperationOutcome::Reported { report: OperationReport::Fetched { remote: remote.to_owned(), branch, new_commits } },
+            Err(outcome) => outcome,
+        }
+    }
+
+    /// Returns whether the user's configuration rebases when pulling the checked-out branch (GITREMOTE-032).
+    fn should_rebase_on_pull(&self) -> bool {
+        let branch_value = self.current_branch().and_then(|branch| self.ask(&["config", "--get", &format!("branch.{branch}.rebase")], read_text).ok());
+        let configured = branch_value.or_else(|| self.ask(&["config", "--get", "pull.rebase"], read_text).ok());
+        matches!(configured.as_deref().map(str::trim).map(str::to_ascii_lowercase).as_deref(), Some("true" | "yes" | "1" | "interactive" | "preserve"))
+    }
+
+    /// Returns whether Git says that local changes are in the way (GITBRANCH-022, GITREMOTE-033).
+    fn names_local_changes(message: &str) -> bool {
+        let lower = message.to_ascii_lowercase();
+        [
+            "your local changes to the following files would be overwritten",
+            "would be overwritten by merge",
+            "would be overwritten by checkout",
+            "cannot pull with rebase: you have unstaged changes",
+            "cannot pull with rebase: your index contains uncommitted changes",
+            "cannot rebase: you have unstaged changes",
+            "cannot rebase: your index contains uncommitted changes",
+            "please commit your changes or stash them",
+            "please commit or stash them",
+        ]
+        .iter()
+        .any(|hint| lower.contains(hint))
+    }
+
+    /// Returns whether the repository has files in conflict.
+    fn has_unmerged_files(&self) -> Result<bool, OperationOutcome> {
+        self.ask(&["ls-files", "--unmerged", "-z"], |output| {
+            let mut bytes = Vec::new();
+            output.read_to_end(&mut bytes)?;
+            Ok(!bytes.is_empty())
+        })
+    }
+
+    /// Returns the operation that is in progress in the repository, if Git says there is one.
+    fn operation_in_progress(&self) -> Option<OngoingOperationKind> {
+        let data = self.ask(&["rev-parse", "--path-format=absolute", "--git-dir"], read_text).ok()?;
+        OperationFiles::read(Path::new(&data)).map(|files| files.kind)
+    }
+
+    /// Returns the outcome of a pull or rebase step that failed with `run`, as conflicts that stopped it, local changes in the way, or a failure.
+    fn pull_step_outcome(&self, run: &ChangingRun) -> OperationOutcome {
+        if self.has_unmerged_files().unwrap_or(false) || self.operation_in_progress().is_some() {
+            OperationOutcome::Stopped
+        } else if Self::names_local_changes(run.message.as_str()) {
+            OperationOutcome::Failed { reason: FailureReason::ChangesInTheWay { files: Vec::new() }, message: run.message.clone() }
+        } else if names_lock(run.message.as_str()) {
+            OperationOutcome::Failed { reason: FailureReason::Locked, message: run.message.clone() }
+        } else {
+            OperationOutcome::Failed { reason: FailureReason::Other, message: run.message.clone() }
+        }
+    }
+
+    /// Fetches `remote` and brings `upstream_branch` into the checked-out branch, by merging or rebasing (GITREMOTE-032).
+    fn do_pull(&self, remote: &str, upstream_branch: &str) -> Result<(), OperationOutcome> {
+        let activity = format!("Fetching from {remote}");
+        match self.run_network(&["fetch", "--progress", remote], &activity) {
+            Ok(run) if run.status.success() => {}
+            Ok(run) => return Err(OperationOutcome::Failed { reason: FailureReason::Other, message: run.message }),
+            Err(outcome) => return Err(outcome),
+        }
+        if self.cancellation.is_requested() {
+            return Err(OperationOutcome::Cancelled);
+        }
+        let pulling = format!("Pulling from {remote}");
+        self.report_progress(&pulling, None, false);
+        let target = format!("refs/remotes/{remote}/{upstream_branch}");
+        let arguments: Vec<&str> = if self.should_rebase_on_pull() { vec!["rebase", &target] } else { vec!["merge", "--no-edit", &target] };
+        let run = self.change_run(&arguments, b"")?;
+        if run.status.success() { Ok(()) } else { Err(self.pull_step_outcome(&run)) }
+    }
+
+    /// Pulls from `remote` (GITREMOTE-032).
+    fn pull(&self, remote: &str, upstream_branch: &str) -> OperationOutcome {
+        match self.do_pull(remote, upstream_branch) {
+            Ok(()) => OperationOutcome::Succeeded { commit: None },
+            Err(outcome) => outcome,
+        }
+    }
+
+    /// Returns the refspec that pushes HEAD to `branch` on the server.
+    fn push_refspec(branch: &str) -> String {
+        format!("HEAD:refs/heads/{branch}")
+    }
+
+    /// Pushes the checked-out branch to `remote`, and makes it follow there when `set_upstream` says so (GITREMOTE-040).
+    fn do_push(&self, remote: &str, branch: &str, set_upstream: bool) -> Result<ChangingRun, OperationOutcome> {
+        let activity = format!("Pushing to {remote}");
+        let refspec = Self::push_refspec(branch);
+        let mut arguments = vec!["push", "--progress"];
+        if set_upstream {
+            arguments.push("--set-upstream");
+        }
+        arguments.extend([remote, refspec.as_str()]);
+        self.run_network(&arguments, &activity)
+    }
+
+    /// Pushes the checked-out branch to `remote` (GITREMOTE-040).
+    fn push(&self, remote: &str, branch: &str, set_upstream: bool) -> OperationOutcome {
+        match self.do_push(remote, branch, set_upstream) {
+            Ok(run) if run.status.success() => {
+                OperationOutcome::Reported { report: OperationReport::Pushed { branch: branch.to_owned(), remote: remote.to_owned(), after_commit: None } }
+            }
+            Ok(run) => OperationOutcome::Failed { reason: FailureReason::Other, message: run.message },
+            Err(outcome) => outcome,
+        }
+    }
+
+    /// Pushes the tags that `remote` does not have (GITREMOTE-046).
+    fn push_tags(&self, remote: &str) -> OperationOutcome {
+        let activity = format!("Pushing tags to {remote}");
+        match self.run_network(&["push", "--progress", "--tags", remote], &activity) {
+            Ok(run) if run.status.success() => OperationOutcome::Reported { report: OperationReport::TagsPushed { remote: remote.to_owned() } },
+            Ok(run) => OperationOutcome::Failed { reason: FailureReason::Other, message: run.message },
+            Err(outcome) => outcome,
+        }
+    }
+
+    /// Replaces `branch` on `remote`, if the server still has what was last fetched (GITREMOTE-044).
+    fn force_push(&self, remote: &str, branch: &str) -> OperationOutcome {
+        let activity = format!("Force pushing to {remote}");
+        let refspec = Self::push_refspec(branch);
+        let arguments = ["push", "--progress", "--force-with-lease", "--force-if-includes", remote, refspec.as_str()];
+        match self.run_network(&arguments, &activity) {
+            Ok(run) if run.status.success() => {
+                OperationOutcome::Reported { report: OperationReport::Pushed { branch: branch.to_owned(), remote: remote.to_owned(), after_commit: None } }
+            }
+            Ok(run) => OperationOutcome::Failed { reason: FailureReason::Other, message: run.message },
+            Err(outcome) => outcome,
+        }
+    }
+
+    /// Pulls from `pull_remote` and then pushes the checked-out branch to `push_remote` (GITREMOTE-050).
+    fn sync(&self, pull_remote: &str, upstream_branch: &str, push_remote: &str, branch: &str, set_upstream: bool) -> OperationOutcome {
+        if let Err(outcome) = self.do_pull(pull_remote, upstream_branch) {
+            return outcome;
+        }
+        match self.do_push(push_remote, branch, set_upstream) {
+            Ok(run) if run.status.success() => {
+                OperationOutcome::Reported { report: OperationReport::Pushed { branch: branch.to_owned(), remote: push_remote.to_owned(), after_commit: None } }
+            }
+            Ok(run) => OperationOutcome::Failed { reason: FailureReason::Other, message: run.message },
+            Err(outcome) => outcome,
+        }
+    }
+
+    /// Converts the outcome of the part that follows a commit: the commit stays, and the message bar says which part failed (GITCHANGES-039).
+    fn after_commit(outcome: OperationOutcome) -> OperationOutcome {
+        match outcome {
+            OperationOutcome::Failed { message, .. } => OperationOutcome::Failed { reason: FailureReason::AfterCommit, message },
+            OperationOutcome::Cancelled => {
+                OperationOutcome::Failed { reason: FailureReason::AfterCommit, message: GitMessage::from_output(b"The operation was cancelled.") }
+            }
+            OperationOutcome::Succeeded { .. } | OperationOutcome::Reported { .. } | OperationOutcome::Stopped => outcome,
+        }
+    }
+
+    /// Commits and then pushes, as one operation (GITCHANGES-039).
+    fn commit_and_push(&self, new_commit: NewCommit<'_>, target: PushTarget<'_>) -> OperationOutcome {
+        let commit = match self.commit(new_commit.message, new_commit.scope, new_commit.is_amend) {
+            Ok(commit) => commit,
+            Err(outcome) => return outcome,
+        };
+        match self.do_push(target.remote, target.branch, target.set_upstream) {
+            Ok(run) if run.status.success() => OperationOutcome::Reported {
+                report: OperationReport::Pushed { branch: target.branch.to_owned(), remote: target.remote.to_owned(), after_commit: commit },
+            },
+            Ok(run) => OperationOutcome::Failed { reason: FailureReason::AfterCommit, message: run.message },
+            Err(outcome) => Self::after_commit(outcome),
+        }
+    }
+
+    /// Commits and then syncs, as one operation (GITCHANGES-039, GITREMOTE-050).
+    fn commit_and_sync(&self, new_commit: NewCommit<'_>, pull_remote: &str, upstream_branch: &str, target: PushTarget<'_>) -> OperationOutcome {
+        let commit = match self.commit(new_commit.message, new_commit.scope, new_commit.is_amend) {
+            Ok(commit) => commit,
+            Err(outcome) => return outcome,
+        };
+        if let Err(outcome) = self.do_pull(pull_remote, upstream_branch) {
+            if matches!(outcome, OperationOutcome::Stopped) {
+                return OperationOutcome::Stopped;
+            }
+            return Self::after_commit(outcome);
+        }
+        match self.do_push(target.remote, target.branch, target.set_upstream) {
+            Ok(run) if run.status.success() => OperationOutcome::Reported {
+                report: OperationReport::Pushed { branch: target.branch.to_owned(), remote: target.remote.to_owned(), after_commit: commit },
+            },
+            Ok(run) => OperationOutcome::Failed { reason: FailureReason::AfterCommit, message: run.message },
+            Err(outcome) => Self::after_commit(outcome),
+        }
+    }
+
+    /// Aborts the merge, rebase, cherry-pick or revert in progress (GITCONFLICT-030).
+    fn abort_operation(&self, operation: OngoingOperationKind) -> Result<(), OperationOutcome> {
+        let arguments: &[&str] = match operation {
+            OngoingOperationKind::Merge => &["merge", "--abort"],
+            OngoingOperationKind::Rebase => &["rebase", "--abort"],
+            OngoingOperationKind::CherryPick => &["cherry-pick", "--abort"],
+            OngoingOperationKind::Revert => &["revert", "--abort"],
+        };
+        self.change(arguments, b"")
+    }
+
+    /// Continues the rebase, cherry-pick or revert in progress (GITCONFLICT-003, GITCONFLICT-050). Git would open the user's editor for the commit
+    /// message, which a window of Rustide cannot show, so it takes the prepared message.
+    fn continue_operation(&self, operation: OngoingOperationKind) -> Result<(), OperationOutcome> {
+        let verb = match operation {
+            OngoingOperationKind::Rebase => "rebase",
+            OngoingOperationKind::CherryPick => "cherry-pick",
+            OngoingOperationKind::Revert => "revert",
+            OngoingOperationKind::Merge => return Err(failed("A merge is finished by committing, not by continuing.")),
+        };
+        let run = self.run_with_editor(&[verb, "--continue"])?;
+        if run.status.success() {
+            Ok(())
+        } else if self.has_unmerged_files().unwrap_or(false) {
+            Err(OperationOutcome::Stopped)
+        } else {
+            Err(OperationOutcome::Failed { reason: FailureReason::Other, message: run.message })
+        }
+    }
+
+    /// Runs Git with `arguments` that continue an operation, with the commit message that Git prepared and no editor.
+    fn run_with_editor(&self, arguments: &[&str]) -> Result<ChangingRun, OperationOutcome> {
+        let run = || self.run_in_editor(arguments);
+        Self::run_until_unlocked(run, ChangingRun::met_lock, self.lock_patience)
+    }
+
+    /// Runs Git once with `arguments` with `GIT_EDITOR` set so that it accepts the prepared commit message.
+    fn run_in_editor(&self, arguments: &[&str]) -> Result<ChangingRun, OperationOutcome> {
+        if self.program.is_missing() {
+            return Err(failed("Git was not found on this computer."));
+        }
+        let run_program = || -> io::Result<ChangingRun> {
+            let mut input_file = tempfile::tempfile()?;
+            input_file.write_all(b"")?;
+            input_file.rewind()?;
+            let output_file = tempfile::tempfile()?;
+            let mut command = self.program.changing_command(arguments);
+            command.env("GIT_EDITOR", "true");
+            command.current_dir(&self.top_folder).stdin(input_file).stdout(output_file.try_clone()?).stderr(output_file.try_clone()?);
+            let (program, _) = RunningProgram::default().start(&mut command)?;
+            let status = program.wait()?;
+            let output = read_end(output_file)?;
+            let message = if output.trim_ascii().is_empty() {
+                GitMessage::from_output(format!("Git ended without saying why ({status}).").as_bytes())
+            } else {
+                GitMessage::from_output(&output)
+            };
+            Ok(ChangingRun { status, message })
+        };
+        run_program().map_err(|error| failed(&format!("Git could not be run: {error}")))
+    }
+
+    /// Leaves out the commit that a rebase, cherry-pick or revert stopped at (GITCONFLICT-003, GITCONFLICT-050).
+    fn skip_commit(&self, operation: OngoingOperationKind) -> Result<(), OperationOutcome> {
+        let arguments: &[&str] = match operation {
+            OngoingOperationKind::Rebase => &["rebase", "--skip"],
+            OngoingOperationKind::CherryPick => &["cherry-pick", "--skip"],
+            OngoingOperationKind::Revert => &["revert", "--skip"],
+            OngoingOperationKind::Merge => return Err(failed("A merge has no commit to skip.")),
+        };
+        let run = self.change_run(arguments, b"")?;
+        if run.status.success() {
+            Ok(())
+        } else if self.has_unmerged_files().unwrap_or(false) {
+            Err(OperationOutcome::Stopped)
+        } else {
+            Err(OperationOutcome::Failed { reason: FailureReason::Other, message: run.message })
+        }
+    }
+
+    /// Returns whether the index has a version of `path` in `stage`, which is 2 for Git's "ours" and 3 for its "theirs".
+    fn has_stage(&self, path: &RepositoryPath, stage: u8) -> Result<bool, OperationOutcome> {
+        self.ask(&["ls-files", "--unmerged", "-z"], |output| {
+            let mut found = false;
+            let mut record = Vec::new();
+            while read_record(output, &mut record)? {
+                let Some(tab) = record.iter().position(|byte| *byte == b'\t') else { continue };
+                if record.get(tab.saturating_add(1)..) != Some(path.as_bytes()) {
+                    continue;
+                }
+                let Some(description) = record.get(..tab) else { continue };
+                let text = String::from_utf8_lossy(description);
+                if text.split(' ').nth(2).and_then(|stage_text| stage_text.parse::<u8>().ok()) == Some(stage) {
+                    found = true;
+                }
+            }
+            Ok(found)
+        })
+    }
+
+    /// Replaces a file in conflict by one side's whole version and resolves it (GITCONFLICT-022).
+    fn resolve_conflict(&self, path: &RepositoryPath, side: ConflictSide) -> Result<(), OperationOutcome> {
+        let is_rebase = self.operation_in_progress() == Some(OngoingOperationKind::Rebase);
+        let take_ours = matches!((side, is_rebase), (ConflictSide::Current, false) | (ConflictSide::Incoming, true));
+        let has_version = if take_ours { self.has_stage(path, 2)? } else { self.has_stage(path, 3)? };
+        let input = zero_separated(slice::from_ref(path));
+        if has_version {
+            let flag = if take_ours { "--ours" } else { "--theirs" };
+            self.change(&["checkout", flag, "--pathspec-from-file=-", "--pathspec-file-nul"], &input)?;
+            self.change(&["add", "--pathspec-from-file=-", "--pathspec-file-nul"], &input)
+        } else {
+            self.change(&["rm", "-f", "--ignore-unmatch", "--pathspec-from-file=-", "--pathspec-file-nul"], &input)
+        }
+    }
+
+    /// Adds a remote to the repository (GITREMOTE-060).
+    fn add_remote(&self, name: &str, fetch_address: &str, push_address: Option<&str>) -> Result<(), OperationOutcome> {
+        self.change(&["remote", "add", name, fetch_address], b"")?;
+        let push = push_address.filter(|address| !address.is_empty() && *address != fetch_address);
+        if let Some(push) = push
+            && let Err(outcome) = self.change(&["remote", "set-url", "--push", name, push], b"")
+        {
+            let _rolled_back = self.change(&["remote", "remove", name], b"");
+            return Err(outcome);
+        }
+        Ok(())
+    }
+
+    /// Changes a remote's name and addresses (GITREMOTE-060).
+    fn edit_remote(&self, remote: &str, name: &str, fetch_address: &str, push_address: Option<&str>) -> Result<(), OperationOutcome> {
+        if remote != name {
+            self.change(&["remote", "rename", remote, name], b"")?;
+        }
+        self.change(&["remote", "set-url", name, fetch_address], b"")?;
+        let push = push_address.filter(|address| !address.is_empty()).unwrap_or(fetch_address);
+        self.change(&["remote", "set-url", "--push", name, push], b"")
+    }
+
+    /// Removes a remote from the repository (GITREMOTE-060).
+    fn remove_remote(&self, name: &str) -> Result<(), OperationOutcome> {
+        self.change(&["remote", "remove", name], b"")
+    }
+
+    /// Deletes a branch on a server (GITBRANCH-053).
+    fn delete_remote_branch(&self, remote: &str, branch: &str) -> OperationOutcome {
+        let activity = format!("Deleting {branch} on {remote}");
+        match self.run_network(&["push", "--progress", remote, "--delete", branch], &activity) {
+            Ok(run) if run.status.success() => {
+                OperationOutcome::Reported { report: OperationReport::RemoteBranchDeleted { remote: remote.to_owned(), branch: branch.to_owned() } }
+            }
+            Ok(run) => OperationOutcome::Failed { reason: FailureReason::Other, message: run.message },
+            Err(outcome) => outcome,
+        }
+    }
+
     /// Returns where `path` is on disk, or `None` when no file on this computer can have that name.
     fn path_on_disk(&self, path: &RepositoryPath) -> Option<PathBuf> {
         path_from_bytes(path.as_bytes()).map(|relative| self.top_folder.join(relative))
@@ -832,7 +1414,11 @@ fn with_worktree_changes(outcome: OperationOutcome) -> OperationOutcome {
                 OperationOutcome::Failed { reason: FailureReason::ChangesInTheWay { files }, message }
             }
         }
-        outcome @ (OperationOutcome::Failed { .. } | OperationOutcome::Cancelled | OperationOutcome::Succeeded { .. }) => outcome,
+        outcome @ (OperationOutcome::Failed { .. }
+        | OperationOutcome::Reported { .. }
+        | OperationOutcome::Stopped
+        | OperationOutcome::Cancelled
+        | OperationOutcome::Succeeded { .. }) => outcome,
     }
 }
 
@@ -881,7 +1467,7 @@ fn with_ignore_problem(outcome: OperationOutcome, error: &io::Error) -> Operatio
             let text = format!("{}\n.gitignore could not be put back as it was: {error}", message.as_str());
             OperationOutcome::Failed { reason, message: GitMessage::from_output(text.as_bytes()) }
         }
-        OperationOutcome::Cancelled | OperationOutcome::Succeeded { .. } => outcome,
+        OperationOutcome::Cancelled | OperationOutcome::Succeeded { .. } | OperationOutcome::Reported { .. } | OperationOutcome::Stopped => outcome,
     }
 }
 
@@ -898,11 +1484,13 @@ fn to_failure(reading: RepositoryReading) -> OperationOutcome {
 fn with_problem(outcome: OperationOutcome, problem: &OperationOutcome) -> OperationOutcome {
     let (reason, text) = match outcome {
         OperationOutcome::Failed { reason, message } => (reason, message.as_str().to_owned()),
-        OperationOutcome::Cancelled | OperationOutcome::Succeeded { .. } => (FailureReason::Other, "The commit was cancelled.".to_owned()),
+        OperationOutcome::Cancelled | OperationOutcome::Succeeded { .. } | OperationOutcome::Reported { .. } | OperationOutcome::Stopped => {
+            (FailureReason::Other, "The commit was cancelled.".to_owned())
+        }
     };
     let detail = match problem {
         OperationOutcome::Failed { message, .. } => message.as_str(),
-        OperationOutcome::Cancelled | OperationOutcome::Succeeded { .. } => "",
+        OperationOutcome::Cancelled | OperationOutcome::Succeeded { .. } | OperationOutcome::Reported { .. } | OperationOutcome::Stopped => "",
     };
     let message = GitMessage::from_output(format!("{text}\nAll changes are still staged, because they could not be unstaged again: {detail}").as_bytes());
     OperationOutcome::Failed { reason, message }

@@ -1,6 +1,6 @@
 //! Measurement support for `cargo xtask perf`: the work on the UI thread when the Git Changes window takes over a new state (GITBASE-021).
 
-use std::{path::Path, sync::Arc, time::Instant};
+use std::{collections::BTreeMap, path::Path, sync::Arc, time::Instant};
 
 use crate::{
     ChangedFile, RepositorySnapshot,
@@ -41,6 +41,10 @@ pub fn measure_state_takeover(top_folder: &Path, files: Vec<ChangedFile>) -> Sta
         all_ignored_folders: Vec::new(),
         ignored_files: Vec::new(),
         stashes: Vec::new(),
+        remotes: Vec::new(),
+        push_remote: None,
+        server_ahead: Vec::new(),
+        conflict_hashes: BTreeMap::new(),
         last_commit: None,
     };
     let tree_started = Instant::now();

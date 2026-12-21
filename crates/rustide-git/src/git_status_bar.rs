@@ -4,10 +4,12 @@
 use std::rc::Rc;
 
 use gpui::{App, Entity, SharedString, WeakEntity};
+use rustide_commands::{MenuCommandRow, MenuItem};
 use rustide_user_interface::{GroupPlace, StatusBarGroup, StatusBarItem, StatusBarSide, register_status_bar_group, shorten_in_middle};
 
 use crate::{
     CommitCounts, GitService, OngoingOperation, OngoingOperationKind, RepositorySnapshot,
+    changes_commands::{FETCH, PULL, PUSH_REMOTE, SYNC},
     git_commands::{SHOW_BRANCH_PICKER, SHOW_REPOSITORY_PICKER, VIEW_GIT_CHANGES, VIEW_GIT_REPOSITORY},
     repository_state::RepositoryState,
 };
@@ -26,6 +28,9 @@ pub(crate) const FOLLOWING_BRANCH_ICON: &str = "branch-following";
 
 /// The glyph of the repository: an archive box.
 pub(crate) const REPOSITORY_ICON: &str = "repository";
+
+/// The glyph of a repository with a remote: the archive box with a light disc and an arrow (GITBAR-004).
+pub(crate) const REPOSITORY_WITH_REMOTE_ICON: &str = "repository-with-remote";
 
 /// How long the commits stay when the window gets narrower: they leave before the other items.
 const COMMITS_PRIORITY: u32 = 10;
@@ -70,6 +75,7 @@ fn status_bar_items(service: &WeakEntity<GitService>, app: &App) -> Vec<StatusBa
             .with_icon(COMMITS_ICON)
             .with_triangle()
             .with_command(VIEW_GIT_REPOSITORY)
+            .with_menu(|_| commits_menu())
             .with_priority(COMMITS_PRIORITY)
             .with_tooltip(tooltip(service, |shown| shown.snapshot()?.commit_counts.map(commits_tooltip)))
     });
@@ -91,7 +97,7 @@ fn status_bar_items(service: &WeakEntity<GitService>, app: &App) -> Vec<StatusBa
     let opened = service.clone();
     let repository = StatusBarItem::new(repository_text(snapshot))
         .with_id("git.repository")
-        .with_icon(REPOSITORY_ICON)
+        .with_icon(repository_icon(snapshot))
         .with_triangle()
         .with_command(SHOW_REPOSITORY_PICKER)
         .with_priority(REPOSITORY_PRIORITY)
@@ -114,6 +120,23 @@ fn repository_text(snapshot: &RepositorySnapshot) -> String {
 /// Returns the glyph of the branch of `snapshot`. A followed branch that is gone from the server counts as none (GITBAR-004).
 pub(crate) fn branch_icon(snapshot: &RepositorySnapshot) -> &'static str {
     if snapshot.followed_branch.as_ref().is_some_and(|followed| !followed.is_gone) { FOLLOWING_BRANCH_ICON } else { BRANCH_ICON }
+}
+
+/// Returns the glyph of the repository of `snapshot`: with a disc and an arrow while it has remotes (GITBAR-004).
+pub(crate) fn repository_icon(snapshot: &RepositorySnapshot) -> &'static str {
+    if snapshot.remotes.is_empty() { REPOSITORY_ICON } else { REPOSITORY_WITH_REMOTE_ICON }
+}
+
+/// Returns the rows of the menu that the outgoing and incoming commits open above the bar (GITBAR-012).
+fn commits_menu() -> Vec<MenuItem> {
+    vec![
+        MenuItem::CommandRow(MenuCommandRow::new(VIEW_GIT_REPOSITORY).with_label("View All Commits")),
+        MenuItem::Separator,
+        MenuItem::Command(FETCH),
+        MenuItem::Command(PULL),
+        MenuItem::Command(PUSH_REMOTE),
+        MenuItem::Command(SYNC),
+    ]
 }
 
 /// Returns the name of the branch of `snapshot`, or the short id of the commit when there is none, and what is in progress there (GITBAR-002, GITBAR-005).

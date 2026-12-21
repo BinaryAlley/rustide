@@ -44,7 +44,7 @@ fn files_now(repository: &TestRepository) -> Result<Vec<File>, String> {
 pub(crate) fn failure(outcome: Option<OperationOutcome>) -> Option<(FailureReason, GitMessage)> {
     match outcome {
         Some(OperationOutcome::Failed { reason, message }) => Some((reason, message)),
-        Some(OperationOutcome::Succeeded { .. } | OperationOutcome::Cancelled) | None => None,
+        Some(OperationOutcome::Succeeded { .. } | OperationOutcome::Reported { .. } | OperationOutcome::Stopped | OperationOutcome::Cancelled) | None => None,
     }
 }
 

@@ -9,7 +9,7 @@ use rustide_theme::Theme;
 
 use crate::{
     ActiveTheme, CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, CLOSE_NEW_PROJECT_LIST, CLOSE_REDO_LIST, CLOSE_UNDO_LIST, CommandDispatcher,
-    DockArea, DockingEvent, DockingService, DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuStrip, ModalDialog, NAVIGATE_BACKWARD,
+    DockArea, DockingEvent, DockingService, DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, ModalDialog, NAVIGATE_BACKWARD,
     NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT_LIST, NavigationService, QuestionId, QuestionService, REDO_LIST, SolutionService, StatusMessage,
     ToolbarItem, UNDO_LIST, UndoDirection, WindowActivation, dot_grip,
     focus_holder::FocusHolder,
@@ -24,6 +24,7 @@ use crate::{
     save_service::SaveService,
     shell_commands::EXIT,
     status_bar::render_status_bar,
+    status_bar_item::StatusBarMenuRequest,
     text_field_in_use::TextFieldInUse,
     to_color,
     tool_window_in_use::ToolWindowInUse,
@@ -74,6 +75,8 @@ pub struct MainWindow {
     redo_list: ToolbarList<UndoListPopup>,
     /// The open documents, of which the active one gets the focus when its place is gone.
     documents: Entity<DocumentWell>,
+    /// The menu that a status bar item opened above the bar, and the subscription to its events (GITBAR-012).
+    status_menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// The main window's own focus, for when neither a document nor a tool window holds it.
     focus_handle: FocusHandle,
     /// What held the focus last.
@@ -137,6 +140,7 @@ impl MainWindow {
             undo_list: ToolbarList::default(),
             redo_list: ToolbarList::default(),
             documents,
+            status_menu: None,
             focus_handle,
             focus_holder: FocusHolder::default(),
             _subscriptions: subscriptions,
@@ -217,6 +221,19 @@ impl MainWindow {
                 .collect();
             MenuPopup::with_choices(choices, origin, popup_window, popup_context)
         });
+    }
+
+    /// Opens the menu that a status bar item asked for above the bar, and forgets it once it was dismissed (GITBAR-012).
+    fn sync_status_menu(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(request) = StatusBarMenuRequest::take(context) else { return };
+        let popup = context.new(|popup_context| MenuPopup::new_above(request.items, request.origin, window, popup_context));
+        let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, context| match event {
+            MenuPopupEvent::Dismissed => {
+                this.status_menu = None;
+                context.notify();
+            }
+        });
+        self.status_menu = Some((popup, subscription));
     }
 
     /// Opens the popup of the New Project list under its button when the list is open, and closes it when it is closed
@@ -353,6 +370,7 @@ impl Focusable for MainWindow {
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         self.focus_holder.record(window, context);
+        self.sync_status_menu(window, context);
         let theme = ActiveTheme::of(context);
         let colors = &theme.colors;
         let metrics = &theme.metrics;
@@ -385,6 +403,7 @@ impl Render for MainWindow {
             .children(self.undo_list.popup())
             .children(self.redo_list.popup())
             .children(main_window_overlays(window, context))
+            .children(self.status_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(modal_blocker(window, context))
     }
 }

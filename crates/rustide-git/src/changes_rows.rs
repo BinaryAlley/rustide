@@ -15,10 +15,10 @@ use rustide_workspace::FileKind;
 use serde_json::{Value, json};
 
 use crate::{
-    ChangeKind, ChangeSection, RepositoryPath,
+    ChangeKind, ChangeSection, RepositoryPath, RepositorySnapshot,
     changes_commands::{
         COLLAPSE_ALL_CHANGES, COMPARE_WITH_UNMODIFIED, DELETE_CHANGED_FILE, EXPAND_ALL_CHANGES, IGNORE_AND_UNTRACK, IGNORE_EXTENSION, IGNORE_FILE,
-        OPEN_CHANGED_FILE, STAGE, TOGGLE_ANNOTATE, UNDO_CHANGES, UNSTAGE, VIEW_FILE_HISTORY,
+        KEEP_CURRENT, OPEN_CHANGED_FILE, STAGE, TAKE_INCOMING, TOGGLE_ANNOTATE, UNDO_CHANGES, UNSTAGE, VIEW_FILE_HISTORY,
     },
     changes_model::{ChangeNode, ChangeTrees, VisibleNode, section_at, section_index, section_name, shown_on_one_line},
     changes_view::{ChangesView, SelectedRow},
@@ -275,7 +275,7 @@ pub(crate) fn absolute_os_path(top_folder: &Path, relative_path: &RepositoryPath
 }
 
 /// Returns the rows of the context menu of the row `row` of `section` (GITCHANGES-083, GITCHANGES-084, GITCONFLICT-020).
-pub(crate) fn context_menu(section: ChangeSection, row: VisibleNode, trees: &ChangeTrees) -> Vec<MenuItem> {
+pub(crate) fn context_menu(section: ChangeSection, row: VisibleNode, trees: &ChangeTrees, snapshot: Option<&RepositorySnapshot>) -> Vec<MenuItem> {
     let path = row_command_path(section, row, trees);
     let on_row = |command: CommandId| MenuItem::CommandRow(MenuCommandRow::new(command).with_argument("path", &path));
     let node = match row {
@@ -284,7 +284,7 @@ pub(crate) fn context_menu(section: ChangeSection, row: VisibleNode, trees: &Cha
     };
     let file_kind = node.filter(|node| !node.is_folder).and_then(|node| node.file_kind);
     if file_kind.is_some_and(|kind| matches!(kind, ChangeKind::InConflict(_))) {
-        return conflict_menu(&on_row, &path);
+        return conflict_menu(&path, snapshot);
     }
     let Some(file_kind) = file_kind else {
         return folder_menu(section, &on_row, &path);
@@ -349,11 +349,21 @@ fn folder_menu(section: ChangeSection, on_row: &impl Fn(CommandId) -> MenuItem, 
     rows
 }
 
-/// Returns the context menu of a file in conflict (GITCONFLICT-020).
-fn conflict_menu(on_row: &impl Fn(CommandId) -> MenuItem, path: &str) -> Vec<MenuItem> {
+/// Returns the context menu of a file in conflict (GITCONFLICT-020, GITCONFLICT-022, GITCONFLICT-023).
+fn conflict_menu(path: &str, snapshot: Option<&RepositorySnapshot>) -> Vec<MenuItem> {
     let later = |id: &'static str, label: &'static str| MenuItem::CommandRow(MenuCommandRow::new(CommandId::new(id)).with_label(label));
+    let ongoing = snapshot.and_then(|snapshot| snapshot.ongoing_operation.as_ref());
+    let keep = MenuCommandRow::new(KEEP_CURRENT).with_argument("path", path).with_label("Keep Current (Local)");
+    let take = MenuCommandRow::new(TAKE_INCOMING).with_argument("path", path).with_label("Take Incoming (Remote)");
+    let (keep, take) = match ongoing {
+        Some(operation) => (
+            keep.with_tooltip(format!("Replace the file with the current version, from {}.", operation.current)),
+            take.with_tooltip(format!("Replace the file with the incoming version, from {}.", operation.incoming)),
+        ),
+        None => (keep, take),
+    };
     vec![
-        on_row(OPEN_CHANGED_FILE),
+        MenuItem::CommandRow(MenuCommandRow::new(OPEN_CHANGED_FILE).with_argument("path", path)),
         MenuItem::Separator,
         later("git.merge", "Merge..."),
         MenuItem::Separator,
@@ -361,8 +371,8 @@ fn conflict_menu(on_row: &impl Fn(CommandId) -> MenuItem, path: &str) -> Vec<Men
         later("git.compare-current", "Compare Current (Local)"),
         later("git.compare-incoming", "Compare Incoming (Remote)"),
         MenuItem::Separator,
-        later("git.keep-current", "Keep Current (Local)"),
-        later("git.take-incoming", "Take Incoming (Remote)"),
+        MenuItem::CommandRow(keep),
+        MenuItem::CommandRow(take),
         MenuItem::Separator,
         MenuItem::CommandRow(MenuCommandRow::new(STAGE).with_argument("path", path)),
     ]

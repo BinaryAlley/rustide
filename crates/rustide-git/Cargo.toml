@@ -35,6 +35,7 @@ gpui = { workspace = true, features = ["test-support"] }
 proptest.workspace = true
 rustide-platform = { workspace = true, features = ["fixtures"] }
 rustide-testkit.workspace = true
+rustide-user-interface = { workspace = true, features = ["fixtures"] }
 
 [[test]]
 name = "integration"

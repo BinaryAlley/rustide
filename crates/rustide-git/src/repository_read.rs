@@ -1,6 +1,7 @@
 //! The [`RepositoryRead`] type.
 
 use std::{
+    collections::BTreeMap,
     fs::{self, File},
     io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
@@ -10,9 +11,9 @@ use std::{
 };
 
 use crate::{
-    CommitCounts, FollowedBranch, GitMessage, GitProgram, GitVersion, LastCommit, OngoingOperation, OngoingOperationKind, RepositoryReading,
-    RepositorySnapshot, Stash, commit_files::count_listing, operation_files::OperationFiles, repository_status::RepositoryStatus,
-    running_program::RunningProgram, stash::stash_message_and_branch,
+    ChangeSection, CommitCounts, FollowedBranch, GitMessage, GitProgram, GitVersion, LastCommit, OngoingOperation, OngoingOperationKind, Remote, RemoteAhead,
+    RepositoryReading, RepositorySnapshot, ServerCommit, Stash, commit_files::count_listing, git_message::redact_address, operation_files::OperationFiles,
+    repository_status::RepositoryStatus, running_program::RunningProgram, stash::stash_message_and_branch,
 };
 
 /// How many bytes of what Git prints are taken over at once. A repository with 100,000 changed files has a status of about 15 MB.
@@ -77,6 +78,10 @@ impl RepositoryRead {
         let ongoing_operation = operation.map(|files| self.name_sides(files, &status));
         let commit_counts = self.count_commits(&status)?;
         let is_gone = status.commit.is_some() && status.commit_counts.is_none();
+        let remotes = self.read_remotes()?;
+        let push_remote = status.branch.as_deref().and_then(|branch| self.read_push_remote(branch));
+        let server_ahead = self.read_server_ahead(&status, &remotes)?;
+        let conflict_hashes = read_conflict_hashes(&place.top, &status.files);
         let prepared_message = ongoing_operation.is_some().then(|| self.read_prepared_message(&place.data)).flatten();
         let last_commit = status.commit.as_ref().and_then(|_| self.read_last_commit());
         let data_folders = if place.data == place.common { vec![place.data] } else { vec![place.common, place.data] };
@@ -96,6 +101,10 @@ impl RepositoryRead {
             all_ignored_folders: status.all_ignored_folders,
             ignored_files: status.ignored_files,
             stashes,
+            remotes,
+            push_remote,
+            server_ahead,
+            conflict_hashes,
         })
     }
 
@@ -250,6 +259,94 @@ impl RepositoryRead {
         Ok(Some(CommitCounts { outgoing, incoming: 0 }))
     }
 
+    /// Reads the repository's remotes and their addresses, without secrets (GITREMOTE-060, GITBASE-036).
+    fn read_remotes(&self) -> Result<Vec<Remote>, RepositoryReading> {
+        let text = self.run_in_folder(&["remote", "-v"], read_text)?.into_output()?;
+        let mut remotes: Vec<Remote> = Vec::new();
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            let Some((name, rest)) = line.split_once('\t') else { continue };
+            let (address, is_fetch) = match rest.strip_suffix(" (fetch)") {
+                Some(address) => (address, true),
+                None => match rest.strip_suffix(" (push)") {
+                    Some(address) => (address, false),
+                    None => continue,
+                },
+            };
+            match remotes.iter_mut().find(|remote| remote.name == name) {
+                Some(remote) if is_fetch && remote.fetch_address.is_empty() => remote.fetch_address = redact_address(address),
+                Some(remote) if !is_fetch && remote.push_address.is_empty() => remote.push_address = redact_address(address),
+                Some(_) => {}
+                None => {
+                    let redacted = redact_address(address);
+                    let remote = if is_fetch {
+                        Remote { name: name.to_owned(), fetch_address: redacted, push_address: String::new() }
+                    } else {
+                        Remote { name: name.to_owned(), fetch_address: String::new(), push_address: redacted }
+                    };
+                    remotes.push(remote);
+                }
+            }
+        }
+        for remote in &mut remotes {
+            if remote.fetch_address.is_empty() {
+                remote.fetch_address.clone_from(&remote.push_address);
+            }
+            if remote.push_address.is_empty() {
+                remote.push_address.clone_from(&remote.fetch_address);
+            }
+        }
+        remotes.retain(|remote| !remote.fetch_address.is_empty());
+        Ok(remotes)
+    }
+
+    /// Reads the remote that the user's configuration sets for pushing the branch `branch`, if it names one (GITREMOTE-041).
+    fn read_push_remote(&self, branch: &str) -> Option<String> {
+        let branch_key = format!("branch.{branch}.pushRemote");
+        self.read_optional_config(&branch_key).or_else(|| self.read_optional_config("remote.pushDefault"))
+    }
+
+    /// Reads the value of the Git configuration key `key`, or `None` when it is not set.
+    fn read_optional_config(&self, key: &str) -> Option<String> {
+        let run = self.run_in_folder(&["config", "--get", key], read_text).ok()?;
+        if run.status.success() { run.into_output().ok().map(|value| value.trim().to_owned()).filter(|value| !value.is_empty()) } else { None }
+    }
+
+    /// Reads the commits that the remote branches named after the checked-out branch have and the branch does not (GITREMOTE-044).
+    fn read_server_ahead(&self, status: &RepositoryStatus, remotes: &[Remote]) -> Result<Vec<RemoteAhead>, RepositoryReading> {
+        let (Some(branch), false) = (status.branch.as_deref(), remotes.is_empty()) else { return Ok(Vec::new()) };
+        let refs = self.run_in_folder(&["for-each-ref", "--format=%(refname)%00%(objectname)", "refs/remotes"], read_text)?.into_output()?;
+        let tips: Vec<(&str, &str)> = refs.lines().filter_map(|line| line.split_once('\0')).collect();
+        let mut ahead = Vec::new();
+        for remote in remotes {
+            let refname = format!("refs/remotes/{}/{branch}", remote.name);
+            let Some((_, tip)) = tips.iter().find(|(name, _)| *name == refname) else { continue };
+            if status.commit.as_deref() == Some(*tip) {
+                continue;
+            }
+            let mut arguments = vec!["log", "-z", "--format=%h%x1f%s%x1f%an%x1f%ae", tip];
+            if status.commit.is_some() {
+                arguments.extend(["--not", "HEAD"]);
+            }
+            let log = self.run_in_folder(&arguments, read_text)?.into_output()?;
+            let commits: Vec<ServerCommit> = log
+                .split('\0')
+                .filter(|record| !record.is_empty())
+                .filter_map(|record| {
+                    let mut fields = record.split('\x1f');
+                    let short_id = fields.next()?.to_owned();
+                    let summary = fields.next()?.to_owned();
+                    let name = fields.next()?;
+                    let email = fields.next()?;
+                    Some(ServerCommit { short_id, summary, author: format!("{name} <{email}>") })
+                })
+                .collect();
+            if !commits.is_empty() {
+                ahead.push(RemoteAhead { remote: remote.name.clone(), branch: branch.to_owned(), commits });
+            }
+        }
+        Ok(ahead)
+    }
+
     /// Names both sides of the operation in progress that `files` describe (GITCONFLICT-023).
     fn name_sides(&self, files: OperationFiles, status: &RepositoryStatus) -> OngoingOperation {
         let current_commit = files.current_commit.as_ref().or(status.commit.as_ref());
@@ -373,4 +470,38 @@ pub(crate) fn read_text(output: &mut dyn BufRead) -> io::Result<String> {
 /// Returns the reading for a repository that cannot be read because of `problem`.
 fn unreadable(problem: &str) -> RepositoryReading {
     RepositoryReading::Unreadable { message: GitMessage::from_output(problem.as_bytes()) }
+}
+
+/// Returns the hashes of the files in conflict on disk, by path, for telling later whether one was edited (GITCONFLICT-022).
+fn read_conflict_hashes(top_folder: &Path, files: &[crate::ChangedFile]) -> BTreeMap<crate::RepositoryPath, u64> {
+    let mut hashes = BTreeMap::new();
+    for file in files.iter().filter(|file| file.section == ChangeSection::Unmerged) {
+        if let Some(hash) = repository_file_hash(top_folder, &file.path) {
+            hashes.insert(file.path.clone(), hash);
+        }
+    }
+    hashes
+}
+
+/// Returns the FNV-1a hash of the file `path` below `top_folder`, or `None` when there is no such file.
+fn repository_file_hash(top_folder: &Path, path: &crate::RepositoryPath) -> Option<u64> {
+    let relative = path.to_path()?;
+    let place = top_folder.join(relative);
+    if !place.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut file = File::open(place).ok()?;
+    let mut hash: u64 = 0xCBF2_9CE4_8422_2325;
+    let mut buffer = [0_u8; 8192];
+    loop {
+        let count = file.read(&mut buffer).ok()?;
+        if count == 0 {
+            break;
+        }
+        for byte in buffer.get(..count)? {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
+        }
+    }
+    Some(hash)
 }

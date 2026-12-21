@@ -11,6 +11,39 @@ pub fn open_in_file_manager(folder: &Path) -> io::Result<()> {
     file_manager_command(folder).spawn().map(drop)
 }
 
+/// Opens `url` in the browser that the operating system uses for it, without waiting for the browser to end (GITREMOTE-021).
+///
+/// # Errors
+///
+/// Returns why the browser could not be started.
+pub fn open_url(url: &str) -> io::Result<()> {
+    browser_command(url).spawn().map(drop)
+}
+
+/// Returns the command that opens `url` in the browser of the operating system (GITREMOTE-021).
+#[cfg(windows)]
+fn browser_command(url: &str) -> Command {
+    let mut command = Command::new("cmd.exe");
+    command.args(["/C", "start", "", url]);
+    command
+}
+
+/// Returns the command that opens `url` in the browser of the operating system (GITREMOTE-021).
+#[cfg(target_os = "macos")]
+fn browser_command(url: &str) -> Command {
+    let mut command = Command::new("open");
+    command.arg(url);
+    command
+}
+
+/// Returns the command that opens `url` in the browser of the operating system (GITREMOTE-021).
+#[cfg(all(unix, not(target_os = "macos")))]
+fn browser_command(url: &str) -> Command {
+    let mut command = Command::new("xdg-open");
+    command.arg(url);
+    command
+}
+
 /// Starts a terminal of the operating system in `folder`, without waiting for it to end.
 ///
 /// # Errors

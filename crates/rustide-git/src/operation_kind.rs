@@ -47,6 +47,38 @@ pub(crate) enum OperationKind {
     DeleteBranch,
     /// It makes a deleted branch again.
     RestoreBranch,
+    /// It fetches from a server.
+    Fetch,
+    /// It pulls from a server.
+    Pull,
+    /// It pushes to a server.
+    Push,
+    /// It pushes the tags to a server.
+    PushTags,
+    /// It syncs with a server.
+    Sync,
+    /// It force pushes to a server.
+    ForcePush,
+    /// It commits and then pushes.
+    CommitAndPush,
+    /// It commits and then syncs.
+    CommitAndSync,
+    /// It aborts the operation in progress.
+    AbortOperation,
+    /// It continues the operation in progress.
+    ContinueOperation,
+    /// It skips the commit that an operation stopped at.
+    SkipCommit,
+    /// It replaces a file in conflict by one side's version.
+    ResolveConflict,
+    /// It adds a remote.
+    AddRemote,
+    /// It changes a remote.
+    EditRemote,
+    /// It removes a remote.
+    RemoveRemote,
+    /// It deletes a branch on a server.
+    DeleteRemoteBranch,
 }
 
 impl OperationKind {
@@ -74,6 +106,22 @@ impl OperationKind {
             GitOperation::RenameBranch { .. } => Self::RenameBranch,
             GitOperation::DeleteBranch { .. } => Self::DeleteBranch,
             GitOperation::RestoreBranch { .. } => Self::RestoreBranch,
+            GitOperation::Fetch { .. } => Self::Fetch,
+            GitOperation::Pull { .. } => Self::Pull,
+            GitOperation::Push { .. } => Self::Push,
+            GitOperation::PushTags { .. } => Self::PushTags,
+            GitOperation::ForcePush { .. } => Self::ForcePush,
+            GitOperation::Sync { .. } => Self::Sync,
+            GitOperation::CommitAndPush { .. } => Self::CommitAndPush,
+            GitOperation::CommitAndSync { .. } => Self::CommitAndSync,
+            GitOperation::AbortOperation { .. } => Self::AbortOperation,
+            GitOperation::ContinueOperation { .. } => Self::ContinueOperation,
+            GitOperation::SkipCommit { .. } => Self::SkipCommit,
+            GitOperation::ResolveConflict { .. } => Self::ResolveConflict,
+            GitOperation::AddRemote { .. } => Self::AddRemote,
+            GitOperation::EditRemote { .. } => Self::EditRemote,
+            GitOperation::RemoveRemote { .. } => Self::RemoveRemote,
+            GitOperation::DeleteRemoteBranch { .. } => Self::DeleteRemoteBranch,
         }
     }
 
@@ -101,6 +149,22 @@ impl OperationKind {
             Self::RenameBranch => "rename-branch",
             Self::DeleteBranch => "delete-branch",
             Self::RestoreBranch => "restore-branch",
+            Self::Fetch => "fetch",
+            Self::Pull => "pull",
+            Self::Push => "push",
+            Self::PushTags => "push-tags",
+            Self::ForcePush => "force-push",
+            Self::Sync => "sync",
+            Self::CommitAndPush => "commit-and-push",
+            Self::CommitAndSync => "commit-and-sync",
+            Self::AbortOperation => "abort-operation",
+            Self::ContinueOperation => "continue-operation",
+            Self::SkipCommit => "skip-commit",
+            Self::ResolveConflict => "resolve-conflict",
+            Self::AddRemote => "add-remote",
+            Self::EditRemote => "edit-remote",
+            Self::RemoveRemote => "remove-remote",
+            Self::DeleteRemoteBranch => "delete-remote-branch",
         }
     }
 
@@ -109,7 +173,7 @@ impl OperationKind {
         match self {
             Self::Stage => "Staging files",
             Self::Unstage => "Unstaging files",
-            Self::Commit => "Committing",
+            Self::Commit | Self::CommitAndPush | Self::CommitAndSync => "Committing",
             Self::SetIdentity => "Setting the name and e-mail address",
             Self::UndoChanges => "Undoing changes",
             Self::Ignore => "Updating .gitignore",
@@ -128,6 +192,20 @@ impl OperationKind {
             Self::RenameBranch => "Renaming the branch",
             Self::DeleteBranch => "Deleting the branch",
             Self::RestoreBranch => "Restoring the branch",
+            Self::Fetch => "Fetching",
+            Self::Pull => "Pulling",
+            Self::Push => "Pushing",
+            Self::PushTags => "Pushing tags",
+            Self::ForcePush => "Force pushing",
+            Self::Sync => "Syncing",
+            Self::AbortOperation => "Aborting",
+            Self::ContinueOperation => "Continuing",
+            Self::SkipCommit => "Skipping",
+            Self::ResolveConflict => "Resolving the conflict",
+            Self::AddRemote => "Adding the remote",
+            Self::EditRemote => "Changing the remote",
+            Self::RemoveRemote => "Removing the remote",
+            Self::DeleteRemoteBranch => "Deleting the branch on the server",
         }
     }
 
@@ -136,7 +214,7 @@ impl OperationKind {
         match self {
             Self::Stage => "Could not stage the files",
             Self::Unstage => "Could not unstage the files",
-            Self::Commit => "Could not commit",
+            Self::Commit | Self::CommitAndPush | Self::CommitAndSync => "Could not commit",
             Self::SetIdentity => "Could not set the name and e-mail address",
             Self::UndoChanges => "Could not undo the changes",
             Self::Ignore => "Could not ignore the files",
@@ -155,6 +233,20 @@ impl OperationKind {
             Self::RenameBranch => "Could not rename the branch",
             Self::DeleteBranch => "Could not delete the branch",
             Self::RestoreBranch => "Could not restore the branch",
+            Self::Fetch => "Could not fetch",
+            Self::Pull => "Could not pull",
+            Self::Push => "Could not push",
+            Self::PushTags => "Could not push the tags",
+            Self::ForcePush => "Could not force push",
+            Self::Sync => "Could not sync",
+            Self::AbortOperation => "Could not abort the operation",
+            Self::ContinueOperation => "Could not continue the operation",
+            Self::SkipCommit => "Could not skip the commit",
+            Self::ResolveConflict => "Could not resolve the conflict",
+            Self::AddRemote => "Could not add the remote",
+            Self::EditRemote => "Could not change the remote",
+            Self::RemoveRemote => "Could not remove the remote",
+            Self::DeleteRemoteBranch => "Could not delete the branch on the server",
         }
     }
 

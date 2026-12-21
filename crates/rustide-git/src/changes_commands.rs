@@ -1,11 +1,14 @@
 //! The commands and menus of the Git Changes window (GITCHANGES-080, GITCHANGES-083, GITCHANGES-084, GITCHANGES-090 and GITREMOTE-020).
 
-use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind, PermissionNeed};
-use rustide_user_interface::PUSH;
+use gpui::App;
+use rustide_commands::{Command, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
+use rustide_user_interface::{CommandDispatcher, SettingsRegistry};
 
 use crate::{
-    Stash,
-    git_commands::{COMMIT, VIEW_STASH_CHANGES},
+    RepositorySnapshot, Stash,
+    git_commands::VIEW_STASH_CHANGES,
+    git_service::TOGGLE_TOOLBAR_ACTION,
+    git_settings::{SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL, SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC},
 };
 
 /// Selects a row of a section's tree (GITCHANGES-090).
@@ -84,8 +87,28 @@ pub(crate) const PULL: CommandId = CommandId::new("git.pull");
 pub(crate) const PUSH_REMOTE: CommandId = CommandId::new("git.push");
 /// Syncs with a server, shown until stage 4 (GITREMOTE-001).
 pub(crate) const SYNC: CommandId = CommandId::new("git.sync");
-/// Manages the remotes, shown until stage 4 (GITREMOTE-020).
+/// Pushes all tags to a remote (GITREMOTE-046).
+pub(crate) const PUSH_TAGS: CommandId = CommandId::new("git.push-tags");
+/// Keeps the current side of a file in conflict (GITCONFLICT-022).
+pub(crate) const KEEP_CURRENT: CommandId = CommandId::new("git.keep-current");
+/// Takes the incoming side of a file in conflict (GITCONFLICT-022).
+pub(crate) const TAKE_INCOMING: CommandId = CommandId::new("git.take-incoming");
+/// Aborts the operation in progress (GITCONFLICT-030).
+pub(crate) const ABORT_OPERATION: CommandId = CommandId::new("git.abort-operation");
+/// Continues the operation in progress (GITCONFLICT-003).
+pub(crate) const CONTINUE_OPERATION: CommandId = CommandId::new("git.continue-operation");
+/// Skips the commit a rebase stopped at (GITCONFLICT-003).
+pub(crate) const SKIP_COMMIT: CommandId = CommandId::new("git.skip-commit");
+/// Opens the Manage Remotes dialog (GITREMOTE-020, GITREMOTE-060).
 pub(crate) const MANAGE_REMOTES: CommandId = CommandId::new("git.manage-remotes");
+/// The identifier of the button that opens the "..." menu beside the branch box (GITREMOTE-020).
+pub(crate) const ADDITIONAL_OPERATIONS: CommandId = CommandId::new("git.additional-operations");
+/// Adds a remote (GITREMOTE-070).
+pub(crate) const ADD_REMOTE: CommandId = CommandId::new("git.add-remote");
+/// Changes a remote (GITREMOTE-070).
+pub(crate) const EDIT_REMOTE: CommandId = CommandId::new("git.edit-remote");
+/// Removes a remote (GITREMOTE-070).
+pub(crate) const REMOVE_REMOTE: CommandId = CommandId::new("git.remove-remote");
 /// Creates a branch, shown until stage 3 (GITREMOTE-020).
 pub(crate) const NEW_BRANCH: CommandId = CommandId::new("git.new-branch");
 /// Opens the Git Repository window, shown until stage 6 (GITREMOTE-020).
@@ -155,23 +178,7 @@ const FILTER_TEXT: &[CommandParameter] =
 /// too (Fetch, Pull, Push, Sync, New Branch..., Manage Branches, Manage Remotes..., Open in ..., Create Git Repository...) are registered there alone, so that
 /// each command has one registration.
 pub(crate) fn placeholder_commands() -> Vec<Command> {
-    let commit_and_push = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&COMMIT), PermissionNeed::Always(&PUSH)]);
-    let labels: [(&'static str, &'static str, Option<&'static str>, AgentAccess); 2] = [
-        ("git.commit-and-push", "Commit All and Push", Some("commit"), commit_and_push),
-        ("git.commit-and-sync", "Commit All and Sync", Some("commit"), commit_and_push),
-    ];
-    let mut commands: Vec<Command> = labels
-        .into_iter()
-        .map(|(id, label, icon, access)| {
-            let command = Command::new(CommandId::new(id), label).with_agent_access(access);
-            match icon {
-                Some(icon) => command.with_icon(icon),
-                None => command,
-            }
-            .not_implemented()
-        })
-        .collect();
-    commands.extend(undecided_commands().into_iter().map(Command::not_implemented));
+    let mut commands: Vec<Command> = undecided_commands().into_iter().map(Command::not_implemented).collect();
     commands.extend(
         [
             (TOGGLE_OPEN_AS_DEFAULT_ACTION, "Open File as Default Action", None),
@@ -191,7 +198,7 @@ pub(crate) fn placeholder_commands() -> Vec<Command> {
 
 /// Returns the commands of later stages whose danger nobody has decided yet, which are shown as not implemented (GITCHANGES-080, GITBASE-070).
 fn undecided_commands() -> Vec<Command> {
-    let commands: Vec<(&'static str, &'static str, Option<&'static str>)> = vec![("git.open-in-browser", "Open in Browser", Some("browser-window"))];
+    let commands: Vec<(&'static str, &'static str, Option<&'static str>)> = Vec::new();
     commands
         .into_iter()
         .map(|(id, label, icon)| {
@@ -266,15 +273,39 @@ pub(crate) fn stash_context_menu(stash: &Stash) -> Vec<MenuItem> {
     ]
 }
 
-/// Returns the rows of the "..." menu beside the branch box (GITREMOTE-020).
-pub(crate) fn toolbar_menu() -> Vec<MenuItem> {
-    let submenu = |label| MenuItem::Submenu { label, items: Vec::new() };
+/// Returns the rows of the "..." menu beside the branch box (GITREMOTE-020), as `app` and the repository `snapshot` show it now.
+pub(crate) fn toolbar_menu(app: &App, snapshot: Option<&RepositorySnapshot>) -> Vec<MenuItem> {
+    let remotes = snapshot.map_or(&[][..], |snapshot| snapshot.remotes.as_slice());
+    let remote_rows = |command: CommandId| -> Vec<MenuItem> {
+        let is_enabled = CommandDispatcher::is_enabled(app, command);
+        remotes
+            .iter()
+            .map(|remote| {
+                MenuItem::CommandRow(
+                    MenuCommandRow::new(command).with_own_label(remote.name.clone()).with_argument("remote", &remote.name).available_when(is_enabled),
+                )
+            })
+            .collect()
+    };
+    let submenu = |label, command| MenuItem::Submenu { label, items: remote_rows(command) };
+    let toolbar_rows =
+        [("fetch", "Fetch", SHOW_TOOLBAR_FETCH), ("pull", "Pull", SHOW_TOOLBAR_PULL), ("push", "Push", SHOW_TOOLBAR_PUSH), ("sync", "Sync", SHOW_TOOLBAR_SYNC)]
+            .into_iter()
+            .map(|(action, label, setting)| {
+                MenuItem::CommandRow(
+                    MenuCommandRow::new(TOGGLE_TOOLBAR_ACTION)
+                        .with_argument("action", action)
+                        .with_label(label)
+                        .with_check_mark(SettingsRegistry::get(app, &setting)),
+                )
+            })
+            .collect();
     vec![
-        submenu("Fetch from"),
-        submenu("Pull from"),
-        submenu("Push to"),
-        submenu("Sync (Pull then Push) with"),
-        submenu("Push All Tags (--tags) to"),
+        submenu("Fetch from", FETCH),
+        submenu("Pull from", PULL),
+        submenu("Push to", PUSH_REMOTE),
+        submenu("Sync (Pull then Push) with", SYNC),
+        submenu("Push All Tags (--tags) to", PUSH_TAGS),
         MenuItem::Command(MANAGE_REMOTES),
         MenuItem::Separator,
         MenuItem::Command(NEW_BRANCH),
@@ -284,6 +315,6 @@ pub(crate) fn toolbar_menu() -> Vec<MenuItem> {
         MenuItem::Command(OPEN_IN_FILE_MANAGER),
         MenuItem::Command(OPEN_IN_TERMINAL),
         MenuItem::Separator,
-        submenu("Show Toolbar Actions"),
+        MenuItem::Submenu { label: "Show Toolbar Actions", items: toolbar_rows },
     ]
 }

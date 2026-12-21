@@ -375,14 +375,7 @@ fn commit_menu_when_changes_exist_should_have_the_stash_rows_implemented_and_ena
     // Assert
     assert_eq!(
         menu,
-        [
-            "Commit All",
-            "Commit All and Push (not implemented)",
-            "Commit All and Sync (not implemented)",
-            "-",
-            "Stash All (--include-untracked)",
-            "Stash All and Keep Staged (--keep-index)"
-        ]
+        ["Commit All", "Commit All and Push", "Commit All and Sync", "-", "Stash All (--include-untracked)", "Stash All and Keep Staged (--keep-index)"]
     );
     assert_eq!(enabled, [Some(json!(true)), Some(json!(true))]);
     assert!(!no_commit_enabled, "without commits stashing is disabled");

@@ -29,10 +29,11 @@ use crate::{
     bar_message::BarMessage,
     branch_picker_state::BranchPickerPlace,
     changes_commands::{
-        COLLAPSE_ALL_CHANGES, COMMIT_ALL, COMMIT_AND_PUSH, COMMIT_AND_SYNC, COMMIT_STAGED, CREATE_REPOSITORY, DROP_ALL_STASHES, DROP_STASH, EXPAND_ALL_CHANGES,
-        FETCH, OPEN_CHANGED_FILE, PULL, PUSH_REMOTE, SELECT_CHANGE, SET_CHANGES_FILTER, STAGE_ALL, SYNC, TOGGLE_AMEND, TOGGLE_CHANGES_FILTER,
-        TOGGLE_CHANGES_LIST_VIEW, TOGGLE_CHANGES_NODE, TOGGLE_CHANGES_SECTION, UNSTAGE_ALL, commit_menu, commit_or_stash_command, placeholder_commands,
-        section_menu, show_command, stash_context_menu, toolbar_menu, view_stash_changes_command, window_commands,
+        ABORT_OPERATION, ADDITIONAL_OPERATIONS, COLLAPSE_ALL_CHANGES, COMMIT_ALL, COMMIT_AND_PUSH, COMMIT_AND_SYNC, COMMIT_STAGED, CONTINUE_OPERATION,
+        CREATE_REPOSITORY, DROP_ALL_STASHES, DROP_STASH, EXPAND_ALL_CHANGES, FETCH, OPEN_CHANGED_FILE, PULL, PUSH_REMOTE, SELECT_CHANGE, SET_CHANGES_FILTER,
+        SKIP_COMMIT, STAGE_ALL, SYNC, TOGGLE_AMEND, TOGGLE_CHANGES_FILTER, TOGGLE_CHANGES_LIST_VIEW, TOGGLE_CHANGES_NODE, TOGGLE_CHANGES_SECTION, UNSTAGE_ALL,
+        commit_menu, commit_or_stash_command, placeholder_commands, section_menu, show_command, stash_context_menu, toolbar_menu, view_stash_changes_command,
+        window_commands,
     },
     changes_model::{
         ChangeTrees, SectionSort, SortColumn, TREE_SECTIONS, VisibleNode, section_at, section_index, section_name, section_of_name, shown_on_one_line,
@@ -42,7 +43,7 @@ use crate::{
     commit_messages::committed_text,
     git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, SET_COMMIT_MESSAGE, SHOW_BRANCH_PICKER, VIEW_GIT_REPOSITORY, VIEW_STASH_CHANGES},
     git_service::{OUTPUT_NAME, RunningOperationStatus},
-    git_settings::{CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW},
+    git_settings::{CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL, SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC},
     operation_command::STASHES_KEY_CONTEXT,
     repository_state::{FileCounts, RepositoryState},
     stash_details::{STASH_DETAILS_WINDOW, register_stash_details_window},
@@ -50,9 +51,6 @@ use crate::{
 
 /// The tool window's identifier (GITCHANGES-002).
 pub const GIT_CHANGES_WINDOW: ToolWindowId = ToolWindowId::new("git-changes");
-
-/// The identifier of the button that opens the "..." menu beside the branch box.
-const ADDITIONAL_OPERATIONS: CommandId = CommandId::new("git.additional-operations");
 
 /// The debug selector of all that the window holds below its title bar.
 const CONTENT: &str = "git-changes";
@@ -231,6 +229,46 @@ struct MessageBarInfo {
     action: Option<BarActionView>,
 }
 
+/// What the buttons of the operation in progress show (GITCONFLICT-003, GITCONFLICT-030).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OperationInfo {
+    /// The operation in progress, or `None` when there is none.
+    kind: Option<OngoingOperationKind>,
+    /// Whether Continue can be pressed.
+    continue_enabled: bool,
+    /// Whether Skip can be pressed.
+    skip_enabled: bool,
+    /// Whether Abort can be pressed.
+    abort_enabled: bool,
+}
+
+impl OperationInfo {
+    /// Returns whether an operation is in progress.
+    fn is_ongoing(&self) -> bool {
+        self.kind.is_some()
+    }
+
+    /// Returns whether a rebase is in progress, which replaces Commit with Continue and adds Skip.
+    fn is_rebase(&self) -> bool {
+        self.kind == Some(OngoingOperationKind::Rebase)
+    }
+}
+
+/// What a button of the operation in progress shows and does.
+#[derive(Clone, Copy)]
+struct OperationButton<'a> {
+    /// The label of the button.
+    label: &'static str,
+    /// The command that the button runs.
+    command: CommandId,
+    /// The debug selector of the button.
+    selector: &'static str,
+    /// The focus handle of the button.
+    focus: &'a FocusHandle,
+    /// Whether the button can be pressed.
+    is_enabled: bool,
+}
+
 /// All that one drawing of the window needs from the service, read at one moment.
 #[derive(Debug, Clone)]
 struct RenderSummary {
@@ -246,8 +284,12 @@ struct RenderSummary {
     message_bar: Option<MessageBarInfo>,
     /// Whether the message box is empty.
     is_message_empty: bool,
+    /// The gray text of the empty message box (GITCHANGES-030, GITCONFLICT-003).
+    message_placeholder: &'static str,
     /// The Commit button.
     commit: CommitInfo,
+    /// The buttons of the operation in progress.
+    operation: OperationInfo,
     /// The Amend check box.
     amend: AmendInfo,
     /// Whether the progress line is shown.
@@ -310,6 +352,12 @@ struct GitChangesWindow {
     commit_focus: FocusHandle,
     /// The focus handle of the Amend check box.
     amend_focus: FocusHandle,
+    /// The focus handle of Continue.
+    continue_focus: FocusHandle,
+    /// The focus handle of Skip.
+    skip_focus: FocusHandle,
+    /// The focus handle of Abort.
+    abort_focus: FocusHandle,
     /// What is expanded and selected (GITCHANGES-006, GITCHANGES-053, GITCHANGES-055).
     view: ChangesView,
     /// The trees of the repository as they were read, before the view, filter and sort of the window were applied (GITCHANGES-081, GITCHANGES-082).
@@ -350,6 +398,7 @@ struct GitChangesWindow {
 
 impl GitChangesWindow {
     /// Creates the window showing the repository of `service`.
+    #[expect(clippy::too_many_lines, reason = "the window's fields, trees and subscriptions are wired in one place, which reads best in order")]
     fn new(service: &Entity<GitService>, docking: &Entity<DockingService>, context: &mut Context<'_, Self>) -> Self {
         let style = dialog_text_field_style(context);
         let message_field = context.new(|field_context| TextField::with_several_lines("", style, field_context));
@@ -359,6 +408,9 @@ impl GitChangesWindow {
         let (trees, tree_focus) = Self::new_trees(context);
         let commit_focus = context.focus_handle();
         let amend_focus = context.focus_handle();
+        let continue_focus = context.focus_handle();
+        let skip_focus = context.focus_handle();
+        let abort_focus = context.focus_handle();
         let stashes_focus = context.focus_handle();
         let stashes_tree = create_stashes_tree(context, &stashes_focus);
         let mut subscriptions = vec![context.subscribe(&message_field, |this, _, event: &TextFieldEvent, context| this.message_changed(event, context))];
@@ -387,6 +439,9 @@ impl GitChangesWindow {
             tree_focus,
             commit_focus,
             amend_focus,
+            continue_focus,
+            skip_focus,
+            abort_focus,
             view,
             source_trees: None,
             source_top_folder: None,
@@ -582,7 +637,7 @@ impl GitChangesWindow {
             .detach();
     }
 
-    /// Carries out a change of the settings of the sections, whether the user made it elsewhere or the file was read (ADR 0004).
+    /// Carries out a change of the settings of the sections and buttons, whether the user made it elsewhere or the file was read (ADR 0004).
     fn settings_changed(&mut self, context: &mut Context<'_, Self>) {
         let is_list = SettingsRegistry::get(context, &CHANGES_LIST_VIEW);
         let is_filter_shown = SettingsRegistry::get(context, &CHANGES_FILTER_SHOWN);
@@ -603,8 +658,8 @@ impl GitChangesWindow {
         if did_change {
             self.rebuild_trees(context);
             self.push_view_to_service(context);
-            context.notify();
         }
+        context.notify();
     }
 
     /// Replaces the text of the filter boxes by `text`, leaving the box at `except` as it is (GITCHANGES-082).
@@ -872,18 +927,27 @@ impl GitChangesWindow {
         }
     }
 
-    /// Returns the branch box as it is now.
+    /// Returns the branch box as it is now. In a rebase it reads "Detached at" and the commit's short id (GITCONFLICT-003).
     fn branch_info(repository: &RepositoryState, app: &App) -> BranchInfo {
-        let text = repository.snapshot().map_or_else(String::new, |snapshot| match (&snapshot.branch, &snapshot.commit) {
-            (Some(branch), _) => branch.clone(),
-            (None, Some(commit)) => format!("{} (detached)", short_id(commit)),
-            (None, None) => String::new(),
+        let text = repository.snapshot().map_or_else(String::new, |snapshot| {
+            let is_rebase = snapshot.ongoing_operation.as_ref().is_some_and(|operation| operation.kind == OngoingOperationKind::Rebase);
+            if is_rebase {
+                return snapshot.commit.as_deref().map_or_else(|| "Detached at".to_owned(), |commit| format!("Detached at {}", short_id(commit)));
+            }
+            match (&snapshot.branch, &snapshot.commit) {
+                (Some(branch), _) => branch.clone(),
+                (None, Some(commit)) => format!("{} (detached)", short_id(commit)),
+                (None, None) => String::new(),
+            }
         });
         BranchInfo { tooltip: text.clone(), text, is_implemented: CommandDispatcher::is_implemented(app, SHOW_BRANCH_PICKER) }
     }
 
-    /// Returns the line with the outgoing and incoming commits, or what is in progress.
-    fn commits_info(repository: &RepositoryState, app: &App) -> CommitsInfo {
+    /// Returns the line with the outgoing and incoming commits, what is in progress, or what runs right now.
+    fn commits_info(service: &GitService, repository: &RepositoryState, app: &App) -> CommitsInfo {
+        if let Some(running) = service.running_operation() {
+            return CommitsInfo { text: Some(running.text()), tooltip: None, has_warning: false, is_ongoing: true, link: None };
+        }
         let link = LinkInfo::new("View all commits", VIEW_GIT_REPOSITORY.as_str(), app);
         let Some(snapshot) = repository.snapshot() else {
             return CommitsInfo { text: None, tooltip: None, has_warning: false, is_ongoing: false, link: Some(link) };
@@ -913,15 +977,34 @@ impl GitChangesWindow {
         }
     }
 
-    /// Returns the Commit button and its enabled state as they are now.
+    /// Returns the Commit button and its enabled state as they are now. In a rebase it reads "Continue" (GITCONFLICT-003).
     fn commit_info(service: &GitService, repository: &RepositoryState, app: &App) -> CommitInfo {
         let has_staged = repository.should_commit_staged();
+        let is_rebase = repository
+            .snapshot()
+            .and_then(|snapshot| snapshot.ongoing_operation.as_ref())
+            .is_some_and(|operation| operation.kind == OngoingOperationKind::Rebase);
+        if is_rebase {
+            return CommitInfo { label: "Continue", is_enabled: CommandDispatcher::is_enabled(app, CONTINUE_OPERATION), tooltip: None, has_staged };
+        }
         let problem = service.commit_problem(app);
         CommitInfo {
             label: if has_staged { "Commit Staged" } else { "Commit All" },
             is_enabled: problem.is_ok(),
             tooltip: service.commit_tooltip(app),
             has_staged,
+        }
+    }
+
+    /// Returns the buttons of the operation in progress (GITCONFLICT-003, GITCONFLICT-030).
+    fn operation_info(repository: &RepositoryState, app: &App) -> OperationInfo {
+        let kind = repository.snapshot().and_then(|snapshot| snapshot.ongoing_operation.as_ref().map(|operation| operation.kind));
+        let is_ongoing = kind.is_some();
+        OperationInfo {
+            kind,
+            continue_enabled: is_ongoing && CommandDispatcher::is_enabled(app, CONTINUE_OPERATION),
+            skip_enabled: is_ongoing && CommandDispatcher::is_enabled(app, SKIP_COMMIT),
+            abort_enabled: is_ongoing && CommandDispatcher::is_enabled(app, ABORT_OPERATION),
         }
     }
 
@@ -989,17 +1072,34 @@ impl GitChangesWindow {
         })
     }
 
-    /// Returns the buttons beside the branch box (GITREMOTE-001).
-    fn toolbar_buttons(&self) -> [ToolbarButton; 5] {
-        [
-            ToolbarButton::new(FETCH, "fetch", "Fetch").with_disabled_icon("fetch-disabled"),
-            ToolbarButton::new(PULL, "pull", "Pull").with_disabled_icon("pull-disabled"),
-            ToolbarButton::new(PUSH_REMOTE, "push", "Push").with_disabled_icon("push-disabled"),
-            ToolbarButton::new(SYNC, "sync", "Sync (Pull then Push)").with_disabled_icon("sync-disabled"),
+    /// Returns the buttons beside the branch box (GITREMOTE-001, GITREMOTE-002, GITREMOTE-030): the buttons that the settings show, or Cancel while
+    /// an operation runs, and "..." after them.
+    fn toolbar_buttons(&self, app: &App) -> Vec<ToolbarButton> {
+        let service = self.service.read(app);
+        let mut buttons = Vec::new();
+        if service.running_operation().is_some() {
+            buttons.push(ToolbarButton::new(CANCEL_OPERATION, "close", "Cancel").with_text("Cancel"));
+        } else {
+            if SettingsRegistry::get(app, &SHOW_TOOLBAR_FETCH) {
+                buttons.push(ToolbarButton::new(FETCH, "fetch", "Fetch").with_disabled_icon("fetch-disabled"));
+            }
+            if SettingsRegistry::get(app, &SHOW_TOOLBAR_PULL) {
+                buttons.push(ToolbarButton::new(PULL, "pull", "Pull").with_disabled_icon("pull-disabled"));
+            }
+            if SettingsRegistry::get(app, &SHOW_TOOLBAR_PUSH) {
+                buttons.push(ToolbarButton::new(PUSH_REMOTE, "push", "Push").with_disabled_icon("push-disabled"));
+            }
+            if SettingsRegistry::get(app, &SHOW_TOOLBAR_SYNC) {
+                buttons.push(ToolbarButton::new(SYNC, "sync", "Sync (Pull then Push)").with_disabled_icon("sync-disabled"));
+            }
+        }
+        let rows = toolbar_menu(app, service.state().snapshot());
+        buttons.push(
             ToolbarButton::new(ADDITIONAL_OPERATIONS, "additional-operations", "Additional operations")
-                .with_menu(toolbar_menu())
+                .with_menu(rows)
                 .drop_down_open(self.is_popup(PopupKind::Operations)),
-        ]
+        );
+        buttons
     }
 
     /// Returns whether the open popup is of `kind`.
@@ -1014,13 +1114,17 @@ impl GitChangesWindow {
         let notice = Self::notice(repository, app);
         let sections = self.section_list(repository, self.view.trees().map(Arc::as_ref));
         let branch = Self::branch_info(repository, app);
-        let commits = Self::commits_info(repository, app);
+        let commits = Self::commits_info(service, repository, app);
         let message_bar = Self::message_bar_info(service);
         let commit = Self::commit_info(service, repository, app);
+        let operation = Self::operation_info(repository, app);
         let progress = service.read_is_long() || service.running_operation().is_some_and(|status| status.is_long);
         let amend = Self::amend_info(service, repository, app);
         let is_message_empty = self.message_field.read(app).text().is_empty();
-        RenderSummary { notice, sections, branch, commits, message_bar, is_message_empty, commit, amend, progress }
+        let is_rebase =
+            repository.snapshot().and_then(|snapshot| snapshot.ongoing_operation.as_ref()).is_some_and(|ongoing| ongoing.kind == OngoingOperationKind::Rebase);
+        let message_placeholder = if is_rebase { "Enter a message" } else { "Enter a message <Required>" };
+        RenderSummary { notice, sections, branch, commits, message_bar, is_message_empty, message_placeholder, commit, operation, amend, progress }
     }
 
     /// Returns the state `git.changes` (GITCHANGES-091), with the part `part` of its rows.
@@ -1032,11 +1136,15 @@ impl GitChangesWindow {
         let sections: Vec<SectionInfo> = self.section_list(repository, trees.as_deref());
         let sections_json: Vec<serde_json::Value> = sections.iter().map(|info| self.section_json(info, app)).collect();
         let branch = Self::branch_info(repository, app);
-        let commits = Self::commits_info(repository, app);
+        let commits = Self::commits_info(service, repository, app);
         let commit = Self::commit_info(service, repository, app);
+        let operation = Self::operation_info(repository, app);
         let amend = Self::amend_info(service, repository, app);
-        let toolbar = toolbar_state(&self.toolbar_buttons().into_iter().map(ToolbarItem::Button).collect::<Vec<_>>(), app);
+        let toolbar = toolbar_state(&self.toolbar_buttons(app).into_iter().map(ToolbarItem::Button).collect::<Vec<_>>(), app);
         let commit_tooltip = commit.tooltip.clone();
+        let is_rebase =
+            repository.snapshot().and_then(|snapshot| snapshot.ongoing_operation.as_ref()).is_some_and(|ongoing| ongoing.kind == OngoingOperationKind::Rebase);
+        let operation_buttons = operation_buttons_state(&operation, app);
         let context_menu_rows = self.context_menu_rows_json(repository, app);
         let stashes: &[Stash] = repository.snapshot().map_or(&[], |snapshot| snapshot.stashes.as_slice());
         let (row_count, rows) = self.rows_json(part, trees.as_deref(), stashes);
@@ -1061,6 +1169,8 @@ impl GitChangesWindow {
             },
             "branchBox": { "text": branch.text, "tooltip": branch.tooltip, "isImplemented": branch.is_implemented },
             "toolbar": toolbar,
+            "messagePlaceholder": if is_rebase { "Enter a message" } else { "Enter a message <Required>" },
+            "operationButtons": operation_buttons,
             "commitsLine": {
                 "text": commits.text,
                 "tooltip": commits.tooltip,
@@ -1087,7 +1197,7 @@ impl GitChangesWindow {
             return menu_rows_state(&items, app);
         }
         match (&self.context_row, self.view.trees()) {
-            (Some(target), Some(menu_trees)) => menu_rows_state(&context_menu(target.section, target.row, menu_trees), app),
+            (Some(target), Some(menu_trees)) => menu_rows_state(&context_menu(target.section, target.row, menu_trees, repository.snapshot()), app),
             _ => serde_json::Value::Array(Vec::new()),
         }
     }
@@ -1244,12 +1354,18 @@ impl GitChangesWindow {
             targets.push(self.message_focus.clone());
         }
         targets.push(self.commit_focus.clone());
-        let amend_is_visible = {
+        let (amend_is_visible, operation) = {
             let service = self.service.read(context);
             let state = service.state();
-            Self::amend_info(service, state, context).control.is_visible()
+            (Self::amend_info(service, state, context).control.is_visible(), Self::operation_info(state, context))
         };
-        if amend_is_visible {
+        if operation.is_ongoing() {
+            if operation.is_rebase() {
+                targets.push(self.continue_focus.clone());
+                targets.push(self.skip_focus.clone());
+            }
+            targets.push(self.abort_focus.clone());
+        } else if amend_is_visible {
             targets.push(self.amend_focus.clone());
         }
         let is_filter_shown = self.view.is_filter_shown();
@@ -1588,12 +1704,32 @@ impl GitChangesWindow {
     /// Opens the "..." menu beside the branch box (GITREMOTE-020).
     fn open_operations_menu(&mut self, bounds: &ToolbarButtonBounds, window: &mut Window, context: &mut Context<'_, Self>) {
         let origin = bounds.get().map_or_else(|| point(px(0.0), px(0.0)), |bounds| point(bounds.left(), bounds.bottom()));
-        self.open_popup(PopupKind::Operations, toolbar_menu(), origin, window, context);
+        let rows = {
+            let service = self.service.read(context);
+            toolbar_menu(context, service.state().snapshot())
+        };
+        self.open_popup(PopupKind::Operations, rows, origin, window, context);
     }
 
     /// Presses the Commit button: commits what its label says, or sends the user to the message box when the message is empty (GITCHANGES-034, GITCHANGES-035).
+    /// In a rebase it continues the rebase (GITCONFLICT-003).
     fn press_commit(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
-        let has_staged = self.service.read(context).state().should_commit_staged();
+        let (has_staged, is_rebase) = {
+            let service = self.service.read(context);
+            let state = service.state();
+            (
+                state.should_commit_staged(),
+                state
+                    .snapshot()
+                    .and_then(|snapshot| snapshot.ongoing_operation.as_ref())
+                    .is_some_and(|operation| operation.kind == OngoingOperationKind::Rebase),
+            )
+        };
+        if is_rebase {
+            let outcome = CommandDispatcher::run(CONTINUE_OPERATION, &CommandArguments::default(), context);
+            tracing::debug!(?outcome, "Continue pressed");
+            return;
+        }
         let command = if has_staged { COMMIT_STAGED } else { COMMIT_ALL };
         if !CommandDispatcher::is_enabled(context, command) {
             return;
@@ -1783,6 +1919,29 @@ fn count_64(count: usize) -> u64 {
 fn section_argument(arguments: &CommandArguments) -> Result<ChangeSection, String> {
     let name = arguments.get("section").ok_or_else(|| "The section is missing.".to_owned())?;
     section_of_name(name).ok_or_else(|| format!("There is no section {name}."))
+}
+
+/// Returns the buttons of the operation in progress as the state `git.changes` shows them (GITCONFLICT-003, GITCONFLICT-030).
+fn operation_buttons_state(operation: &OperationInfo, app: &App) -> serde_json::Value {
+    if !operation.is_ongoing() {
+        return serde_json::Value::Array(Vec::new());
+    }
+    let button = |command: CommandId, label: &'static str, is_enabled: bool| {
+        serde_json::json!({
+            "kind": "button",
+            "command": command.as_str(),
+            "label": label,
+            "isEnabled": is_enabled,
+            "isImplemented": CommandDispatcher::is_implemented(app, command),
+        })
+    };
+    let mut buttons = Vec::new();
+    if operation.is_rebase() {
+        buttons.push(button(CONTINUE_OPERATION, "Continue", operation.continue_enabled));
+        buttons.push(button(SKIP_COMMIT, "Skip", operation.skip_enabled));
+    }
+    buttons.push(button(ABORT_OPERATION, "Abort", operation.abort_enabled));
+    serde_json::Value::Array(buttons)
 }
 
 /// Returns the tooltip of the button that stages or unstages all files (GITCHANGES-007, GITCHANGES-060). With the filter on, it says that only the files
@@ -2014,7 +2173,10 @@ impl GitChangesWindow {
         } else {
             let Some(target) = self.context_row else { return };
             match self.view.trees() {
-                Some(trees) => context_menu(target.section, target.row, trees),
+                Some(trees) => {
+                    let service = self.service.read(context);
+                    context_menu(target.section, target.row, trees, service.state().snapshot())
+                }
                 None => Vec::new(),
             }
         };
@@ -2200,15 +2362,16 @@ impl GitChangesWindow {
             }))
     }
 
-    /// Returns the buttons beside the branch box (GITREMOTE-001).
+    /// Returns the buttons beside the branch box (GITREMOTE-001, GITREMOTE-002, GITREMOTE-030).
     fn render_branch_toolbar(&self, theme: &Theme, context: &Context<'_, Self>) -> Div {
         let metrics = &theme.metrics;
-        let buttons: Vec<AnyElement> = self
-            .toolbar_buttons()
+        let buttons = self.toolbar_buttons(context);
+        let count = buttons.len();
+        let elements: Vec<AnyElement> = buttons
             .into_iter()
             .enumerate()
             .map(|(index, button)| {
-                if index == 4 {
+                if index + 1 == count {
                     let button_bounds = ToolbarButtonBounds::default();
                     let click_bounds = Rc::clone(&button_bounds);
                     div()
@@ -2227,7 +2390,7 @@ impl GitChangesWindow {
                 }
             })
             .collect();
-        div().flex().flex_row().items_center().flex_none().ml(to_pixels(metrics.git_changes_branch_buttons_gap)).children(buttons)
+        div().flex().flex_row().items_center().flex_none().ml(to_pixels(metrics.git_changes_branch_buttons_gap)).children(elements)
     }
 
     /// Returns the line with the outgoing and incoming commits (GITCHANGES-022).
@@ -2297,7 +2460,7 @@ impl GitChangesWindow {
                 .left(to_pixels(metrics.git_changes_message_text_inset_left))
                 .top(to_pixels(metrics.git_changes_message_text_inset_top))
                 .text_color(to_color(colors.git_box_placeholder))
-                .child("Enter a message <Required>")
+                .child(summary.message_placeholder)
         });
         let text_area = div()
             .debug_selector(|| "git-message-box".to_owned())
@@ -2348,11 +2511,10 @@ impl GitChangesWindow {
             .into_any_element()
     }
 
-    /// Returns the Commit button and the Amend check box (GITCHANGES-034, GITCHANGES-070).
-    fn render_commit_row(&self, summary: &RenderSummary, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> AnyElement {
+    /// Returns the Commit button, which is split into the commit action and its menu (GITCHANGES-034).
+    fn render_commit_split(&self, commit: &CommitInfo, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> AnyElement {
         let metrics = &theme.metrics;
         let colors = &theme.colors;
-        let commit = &summary.commit;
         let bounds = ToolbarButtonBounds::default();
         let arrow_bounds = Rc::clone(&bounds);
         let border = if commit.is_enabled { colors.git_button_border } else { colors.git_button_disabled_border };
@@ -2405,8 +2567,86 @@ impl GitChangesWindow {
             .child(div().w(to_pixels(metrics.git_changes_border)).h_full().bg(to_color(border)))
             .child(arrow)
             .child(record_bounds(Rc::clone(&bounds)));
-        let amend = self.render_amend(&summary.amend, theme, context);
-        div().flex().flex_row().items_center().flex_none().w_full().mt(to_pixels(metrics.git_changes_commit_gap)).child(split).child(amend).into_any_element()
+        split.into_any_element()
+    }
+
+    /// Returns the Commit button and the Amend check box (GITCHANGES-034, GITCHANGES-070).
+    fn render_commit_row(&self, summary: &RenderSummary, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> AnyElement {
+        let metrics = &theme.metrics;
+        let mut row = div().flex().flex_row().items_center().flex_none().w_full().mt(to_pixels(metrics.git_changes_commit_gap));
+        if summary.operation.is_rebase() {
+            let button = OperationButton {
+                label: "Continue",
+                command: CONTINUE_OPERATION,
+                selector: "git-continue-button",
+                focus: &self.continue_focus,
+                is_enabled: summary.operation.continue_enabled,
+            };
+            row = row.child(Self::render_operation_button(button, theme, window, context));
+        } else {
+            row = row.child(self.render_commit_split(&summary.commit, theme, window, context)).child(self.render_amend(&summary.amend, theme, context));
+        }
+        if summary.operation.is_ongoing() {
+            if summary.operation.is_rebase() {
+                let button = OperationButton {
+                    label: "Skip",
+                    command: SKIP_COMMIT,
+                    selector: "git-skip-button",
+                    focus: &self.skip_focus,
+                    is_enabled: summary.operation.skip_enabled,
+                };
+                row = row.child(div().ml(to_pixels(metrics.git_changes_amend_gap)).child(Self::render_operation_button(button, theme, window, context)));
+            }
+            let button = OperationButton {
+                label: "Abort",
+                command: ABORT_OPERATION,
+                selector: "git-abort-button",
+                focus: &self.abort_focus,
+                is_enabled: summary.operation.abort_enabled,
+            };
+            row = row.child(div().ml(to_pixels(metrics.git_changes_amend_gap)).child(Self::render_operation_button(button, theme, window, context)));
+        }
+        row.into_any_element()
+    }
+
+    /// Returns a button of the operation in progress, such as Abort or Continue, as wide and tall as the measurements of GITCONFLICT-003 say.
+    fn render_operation_button(button: OperationButton<'_>, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> AnyElement {
+        let metrics = &theme.metrics;
+        let colors = &theme.colors;
+        let OperationButton { label, command, selector, focus, is_enabled } = button;
+        let is_implemented = CommandDispatcher::is_implemented(context, command);
+        let (border, fill, label_color) = if !is_implemented {
+            (colors.not_implemented_text, colors.git_button_disabled_fill, colors.not_implemented_text)
+        } else if is_enabled {
+            (colors.git_button_border, colors.git_button_fill, colors.git_button_text)
+        } else {
+            (colors.git_button_disabled_border, colors.git_button_disabled_fill, colors.text_disabled)
+        };
+        let border = if focus.is_focused(window) { colors.focus_outline } else { border };
+        div()
+            .id(selector)
+            .debug_selector(move || selector.to_owned())
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .track_focus(focus)
+            .w(to_pixels(metrics.git_operation_button_width))
+            .h(to_pixels(metrics.git_operation_button_height))
+            .bg(to_color(fill))
+            .border_1()
+            .border_color(to_color(border))
+            .text_color(to_color(label_color))
+            .child(label)
+            .on_click(context.listener(move |_: &mut Self, _: &ClickEvent, _: &mut Window, context: &mut Context<'_, Self>| {
+                if !is_enabled {
+                    return;
+                }
+                let outcome = CommandDispatcher::run(command, &CommandArguments::default(), context);
+                tracing::debug!(%command, ?outcome, "operation button clicked");
+            }))
+            .into_any_element()
     }
 
     /// Returns the Amend check box and its label, with the short id of the commit it replaces while it is ticked (GITCHANGES-070, GITCHANGES-071,

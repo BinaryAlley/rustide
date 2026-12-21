@@ -5,13 +5,12 @@ use std::rc::Rc;
 use gpui::{App, Entity};
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, MenuCommandRow, MenuItem, PermissionNeed};
 use rustide_user_interface::{
-    CommandDispatcher, CommandEnablement, GroupPlace, MenuGroup, PUSH as PUSH_PERMISSION, RUN_PROGRAMS, SubmenuRowsReader, register_menu_group,
-    register_submenu_rows,
+    CommandDispatcher, CommandEnablement, GroupPlace, MenuGroup, RUN_PROGRAMS, SubmenuRowsReader, register_menu_group, register_submenu_rows,
 };
 
 use crate::{
-    COMMIT, GitService,
-    git_commands::{LOCAL_REPOSITORIES_LABEL, NEEDS_COMMIT, SWITCH_REPOSITORY, VIEW_GIT_REPOSITORY},
+    GitService,
+    git_commands::{LOCAL_REPOSITORIES_LABEL, SWITCH_REPOSITORY, VIEW_GIT_REPOSITORY},
     git_service::handler,
 };
 
@@ -63,12 +62,6 @@ const OPEN_IN_FILE_MANAGER_LABEL: &str = if cfg!(windows) { "Open in File Explor
 /// The label of [`OPEN_IN_TERMINAL`] on this system (GITMENU-001, GITREMOTE-022).
 const OPEN_IN_TERMINAL_LABEL: &str = if cfg!(windows) { "Open in Command Prompt" } else { "Open in Terminal" };
 
-/// What agents need for a command that pushes to a server (GITBASE-087).
-const NEEDS_PUSH: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&PUSH_PERMISSION)]);
-
-/// What agents need for Sync, which pulls and then pushes (GITBASE-087).
-const NEEDS_COMMIT_AND_PUSH: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&COMMIT), PermissionNeed::Always(&PUSH_PERMISSION)]);
-
 /// What agents need for a command that starts a program (ADR 0006).
 const NEEDS_RUN_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
 
@@ -76,25 +69,19 @@ const NEEDS_RUN_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[Permissi
 const OPTIONS_WINDOW_ONLY: AgentAccess = AgentAccess::UserOnly { reason: "Only the user can use the Options window." };
 
 /// The commands of the menu's rows that do nothing yet, with their labels, icons and what agents need (GITMENU-002, GITMENU-005).
-const NOT_IMPLEMENTED_COMMANDS: [Command; 9] = [
+const NOT_IMPLEMENTED_COMMANDS: [Command; 4] = [
     Command::new(CREATE_REPOSITORY, "Create Git Repository...").with_icon("create-repository"),
     Command::new(COMMIT_OR_STASH, "Commit or Stash..."),
-    Command::new(FETCH, "Fetch").with_icon("fetch"),
-    Command::new(PULL, "Pull").with_icon("pull").with_agent_access(NEEDS_COMMIT),
-    Command::new(PUSH, "Push").with_icon("push").with_agent_access(NEEDS_PUSH),
-    Command::new(SYNC, "Sync (Pull then Push)").with_icon("sync").with_agent_access(NEEDS_COMMIT_AND_PUSH),
     Command::new(MANAGE_BRANCHES, "Manage Branches").with_icon("manage-branches"),
-    Command::new(MANAGE_REMOTES, "Manage Remotes...").with_icon("gear").with_agent_access(OPTIONS_WINDOW_ONLY),
     Command::new(SHOW_SETTINGS, "Settings").with_icon("gear").with_agent_access(OPTIONS_WINDOW_ONLY),
 ];
 
 /// The commands that can run only while there is a usable repository (GITMENU-002).
-const ENABLED_WITH_REPOSITORY: [CommandId; 9] =
-    [COMMIT_OR_STASH, FETCH, PULL, PUSH, SYNC, VIEW_GIT_REPOSITORY, OPEN_IN_FILE_MANAGER, OPEN_IN_TERMINAL, MANAGE_REMOTES];
+const ENABLED_WITH_REPOSITORY: [CommandId; 5] = [COMMIT_OR_STASH, NEW_BRANCH, VIEW_GIT_REPOSITORY, OPEN_IN_FILE_MANAGER, OPEN_IN_TERMINAL];
 
 /// The commands that change the repository or talk to a server, which are disabled while a merge or the like is in progress
-/// (GITCONFLICT-004, GITREMOTE-010).
-const CHANGES_REPOSITORY: [CommandId; 4] = [FETCH, PULL, PUSH, SYNC];
+/// (GITCONFLICT-004).
+const CHANGES_REPOSITORY: [CommandId; 1] = [NEW_BRANCH];
 
 /// Adds the Git feature's rows to the Git menu of the menu strip, with their commands, their red marks and when they show and can run. It does not keep
 /// `service` alive.

@@ -1,7 +1,7 @@
 //! The [`GitService`] type.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     mem,
     path::{Path, PathBuf},
     rc::Rc,
@@ -11,21 +11,22 @@ use std::{
 
 use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, SharedString, Subscription, Task, WeakEntity};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
     AgentPermissions, BackgroundDrop, CHANGE_CLOSED_FILES, ClosedFolder, ClosedFolders, CommandAgentNeeds, CommandDispatcher, CommandHandler, CommandRunCheck,
-    DocumentEntry, DocumentWell, ExitWork, GIT_FOLDER_REFUSAL, OutputService, Question, QuestionId, QuestionService, RecentSolutions, RenamedFiles,
-    SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, ToolbarButtonBounds, drop_in_background, follow_changed_files,
-    refresh_main_window_overlays, register_exit_work,
+    DocumentEntry, DocumentWell, ExitWork, GIT_FOLDER_REFUSAL, OutputService, Question, QuestionId, QuestionService, RUN_PROGRAMS, RecentSolutions,
+    RenamedFiles, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, ToolbarButtonBounds, drop_in_background,
+    follow_changed_files, refresh_main_window_overlays, register_exit_work,
 };
 use rustide_workspace::{OutputEntry, OutputText};
 use serde_json::{Value, json};
 
 use crate::{
-    ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitScope, FailureReason, GitOperation, GitServiceOptions,
-    OngoingOperation, OngoingOperationKind, OperationOutcome, OperationRunner, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, Stash,
-    StashKind, StashReapply, SwitchKind, SystemProgramStarter,
+    ALLOW_FORCE_PUSH, ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitScope, FailureReason, GitOperation,
+    GitServiceOptions, OngoingOperationKind, OperationOutcome, OperationProgress, OperationReport, OperationRunner, RepositoryPath, RepositoryReader,
+    RepositoryReading, RepositorySnapshot, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL, SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC, Stash, StashKind, StashReapply,
+    SwitchKind, SystemProgramStarter,
     bar_message::{BarAction, BarMessage},
     branch_commands::{DeletedBranch, register_branch_commands},
     branch_dialog_form::BranchDialogForm,
@@ -34,9 +35,9 @@ use crate::{
     branch_question::{CANCEL_ANSWER as BRANCH_CANCEL_ANSWER, DELETE_ANSWER, DeleteFacts, delete_question},
     branches_data::BranchesData,
     change_marks,
-    changes_commands::STAGE_RENAME,
+    changes_commands::{MANAGE_REMOTES, OPEN_IN_BROWSER, STAGE_RENAME},
     changes_questions::{AMEND_ANSWER, AmendFacts, CANCEL_ANSWER, UNDO_ANSWER, UndoFacts, amend_question, register_change_questions, undo_question},
-    changes_selection::SelectedRows,
+    changes_selection::{SelectedPath, SelectedRows},
     commit_files_state::CommitFilesState,
     commit_messages::{CommitMessages, committed_text},
     git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, COMMIT_ENTRY, COMMIT_FILES, NEEDS_COMMIT, REFRESH, RESTORE_DELETED_BRANCH, SET_COMMIT_MESSAGE},
@@ -46,13 +47,19 @@ use crate::{
     identity::{IdentityState, register_identity_commands},
     identity_form::PendingCommit,
     known_repository::{KnownRepository, is_same_repository, scan_known_repositories},
-    operation_command::{OperationCommand, OperationContext, OperationProblem, find_stash},
+    operation_command::{OperationCommand, OperationContext, OperationProblem, delete_branch_agent_needs, find_stash},
     operation_kind::OperationKind,
-    operation_list::{BranchOutcome, OperationList, RequestedOperation},
+    operation_list::{BranchOutcome, OperationList, RequestedOperation, StartedOperation},
     program_starter::ProgramStarter,
+    remotes_dialog::{RemotesState, register_remotes_commands},
     repository_picker::register_repository_picker,
     repository_state::RepositoryState,
     saving_before_operation::{CANCEL, SAVE, WantedOperation, paths_of, register_saving_questions},
+    server_questions::{
+        ABORT_ANSWER, AbortFacts, DELETE_REMOTE_BRANCH_ANSWER, DeleteRemoteBranchFacts, FORCE_PUSH_ANSWER, ForcePushFacts, PULL_ANSWER, PULL_THEN_PUSH_ANSWER,
+        REMOVE_REMOTE_ANSWER, REPLACE_ANSWER, RemoveRemoteFacts, ReplaceFileFacts, abort_question, delete_remote_branch_question, force_push_question,
+        push_failed_question, register_server_questions, remove_remote_question, replace_file_question,
+    },
     solution_explorer as solution_explorer_provider,
     stash::{files_word, stashed_file_count},
     stash_questions::{
@@ -60,6 +67,13 @@ use crate::{
         STASH_AND_REAPPLY_ANSWER, SwitchFacts, drop_all_question, drop_question, merge_question, rebase_question, register_stash_questions, switch_question,
     },
 };
+
+/// The command that ticks or unticks a button beside the branch box (GITREMOTE-002).
+pub(crate) const TOGGLE_TOOLBAR_ACTION: CommandId = CommandId::new("git.toggle-toolbar-action");
+
+/// The argument of [`TOGGLE_TOOLBAR_ACTION`]: `fetch`, `pull`, `push` or `sync`.
+const TOOLBAR_ACTION: &[CommandParameter] =
+    &[CommandParameter { name: "action", description: "The button: fetch, pull, push or sync.", kind: ParameterKind::Text, is_required: true }];
 
 /// The command that ticks or unticks the Amend check box (GITCHANGES-070).
 pub(crate) const TOGGLE_AMEND: CommandId = CommandId::new("git.toggle-amend");
@@ -87,9 +101,6 @@ const READ_PROGRESS_DELAY: Duration = Duration::from_secs(1);
 
 /// How long an operation runs before the message bar names it and offers Cancel (GITBASE-032).
 const BAR_NAMING_DELAY: Duration = Duration::from_secs(2);
-
-/// What the message bar says while a rebase is in progress in stage 1 to 3 (GITCONFLICT-003).
-const REBASE_NOTICE: &str = "A rebase is in progress. It has to be finished in a terminal.";
 
 /// Why an operation that waited for its turn or for an answer is dropped when its solution or repository is no longer shown (GITBASE-015).
 const STALE_OPERATION_PROBLEM: &str = "Nothing was done, because another solution or repository was opened meanwhile.";
@@ -121,7 +132,7 @@ pub struct GitService {
     /// The folder of the open solution.
     pub(crate) folder: Option<PathBuf>,
     /// What is known about the repository.
-    state: Arc<RepositoryState>,
+    pub(crate) state: Arc<RepositoryState>,
     /// The number of the state, which grows when the state changes (GITBASE-094).
     state_number: u64,
     /// The read that runs. Dropping it ends the read.
@@ -160,8 +171,12 @@ pub struct GitService {
     pub(crate) identity: IdentityState,
     /// What the message bar says.
     bar_message: Option<BarMessage>,
-    /// The rebase for which the user closed the notice that it has to be finished in a terminal (GITCONFLICT-003).
-    dismissed_rebase: Option<RebaseIdentity>,
+    /// The content of the files in conflict when they were first seen, to tell when one was edited since the conflict arose (GITCONFLICT-022).
+    conflict_baseline: BTreeMap<RepositoryPath, Option<u64>>,
+    /// The remote and branch that a push-like operation that runs will push to, for the question after a refused push (GITREMOTE-042).
+    running_push_target: Option<PushTarget>,
+    /// The dialog for the repository's remotes (GITREMOTE-060).
+    pub(crate) remotes: RemotesState,
     /// The text of the message box, for each repository.
     messages: CommitMessages,
     /// The rows that the Git Changes window has selected in the sections that staging and unstaging act on (GITCHANGES-090).
@@ -291,6 +306,16 @@ enum ConfirmationFacts {
     Merge(BranchQuestionFacts),
     /// The branches of a rebase.
     Rebase(BranchQuestionFacts),
+    /// The branch on the server that a force push replaces (GITREMOTE-044).
+    ForcePush(ForcePushFacts),
+    /// The operation in progress that is aborted (GITCONFLICT-030).
+    Abort(AbortFacts),
+    /// The conflicted file that a side's version replaces (GITCONFLICT-022).
+    ReplaceFile(ReplaceFileFacts),
+    /// The remote that is removed (GITREMOTE-060).
+    RemoveRemote(RemoveRemoteFacts),
+    /// The branch on the server that is deleted (GITBRANCH-053).
+    DeleteRemoteBranch(DeleteRemoteBranchFacts),
 }
 
 impl ConfirmationFacts {
@@ -305,6 +330,11 @@ impl ConfirmationFacts {
                 | (Self::DropAll(_), Self::DropAll(_))
                 | (Self::Merge(_), Self::Merge(_))
                 | (Self::Rebase(_), Self::Rebase(_))
+                | (Self::ForcePush(_), Self::ForcePush(_))
+                | (Self::Abort(_), Self::Abort(_))
+                | (Self::ReplaceFile(_), Self::ReplaceFile(_))
+                | (Self::RemoveRemote(_), Self::RemoveRemote(_))
+                | (Self::DeleteRemoteBranch(_), Self::DeleteRemoteBranch(_))
         )
     }
 
@@ -318,8 +348,35 @@ impl ConfirmationFacts {
             Self::DropAll(_) => DROP_ALL_ANSWER,
             Self::Merge(_) => MERGE_ANSWER,
             Self::Rebase(_) => REBASE_ANSWER,
+            Self::ForcePush(_) => FORCE_PUSH_ANSWER,
+            Self::Abort(_) => ABORT_ANSWER,
+            Self::ReplaceFile(_) => REPLACE_ANSWER,
+            Self::RemoveRemote(_) => REMOVE_REMOTE_ANSWER,
+            Self::DeleteRemoteBranch(_) => DELETE_REMOTE_BRANCH_ANSWER,
         }
     }
+}
+
+/// The remote and branch that a push-like operation pushes to (GITREMOTE-042).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PushTarget {
+    /// The remote's name.
+    remote: String,
+    /// The checked-out branch's name.
+    branch: String,
+}
+
+/// Where and for what a refused push asks what to do (GITREMOTE-042).
+#[derive(Debug, Clone)]
+struct PushFailedContext {
+    /// The folder of the solution when the push was refused.
+    folder: Option<PathBuf>,
+    /// The top folder of the repository.
+    top_folder: PathBuf,
+    /// The origin of the push.
+    origin: CommandOrigin,
+    /// The remote and branch of the push.
+    target: PushTarget,
 }
 
 /// Whether a running read or operation has taken long enough to say so (GITBASE-022, GITBASE-031, GITBASE-032).
@@ -334,10 +391,12 @@ struct ServiceProgress {
 }
 
 /// What the Git Changes window shows of the operation that runs (GITBASE-031, GITBASE-032).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RunningOperationStatus {
     /// What goes on, as the beginning of a sentence, such as `Committing`.
     pub(crate) activity: &'static str,
+    /// What Git last reported about its progress, if anything (GITBASE-031).
+    pub(crate) progress: Option<OperationProgress>,
     /// Whether the operation can be stopped right now.
     pub(crate) can_cancel: bool,
     /// Whether the operation has taken long enough for the progress line.
@@ -346,19 +405,10 @@ pub(crate) struct RunningOperationStatus {
     pub(crate) is_named: bool,
 }
 
-/// What tells one rebase from another, so that a notice closed during one says it again for the next (GITCONFLICT-003).
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct RebaseIdentity {
-    /// The side with the user's own commits.
-    current: String,
-    /// The other side.
-    incoming: String,
-}
-
-impl RebaseIdentity {
-    /// Returns what tells the rebase `operation` from another.
-    fn of(operation: &OngoingOperation) -> Self {
-        Self { current: operation.current.clone(), incoming: operation.incoming.clone() }
+impl RunningOperationStatus {
+    /// Returns the text that names the operation in the status bar and the message bar, with what Git reported when it has (GITBASE-031).
+    pub(crate) fn text(&self) -> String {
+        self.progress.as_ref().map_or_else(|| format!("{}...", self.activity), OperationProgress::text)
     }
 }
 
@@ -468,7 +518,9 @@ impl GitService {
             idle_waiters: Vec::new(),
             identity: IdentityState::default(),
             bar_message: None,
-            dismissed_rebase: None,
+            conflict_baseline: BTreeMap::new(),
+            running_push_target: None,
+            remotes: RemotesState::default(),
             messages: CommitMessages::new(message_folder, context.background_executor()),
             selected_rows: SelectedRows::default(),
             progress: ServiceProgress::default(),
@@ -777,6 +829,7 @@ impl GitService {
         }
         Some(RunningOperationStatus {
             activity: started.kind.activity(),
+            progress: self.operations.running_progress().cloned(),
             can_cancel: self.check_can_cancel().is_ok(),
             is_long: self.progress.running_is_long,
             is_named: self.progress.running_is_named,
@@ -860,28 +913,9 @@ impl GitService {
         register_saving_questions(app)?;
         register_change_questions(app)?;
         register_stash_questions(app)?;
+        register_server_questions(app)?;
         for command in OperationCommand::ALL {
-            let started = service.downgrade();
-            let start = move |arguments: &CommandArguments, handler_app: &mut App| {
-                let start_operation = |this: &mut Self, context: &mut Context<'_, Self>| this.run_command(command, arguments, context);
-                let number = started.update(handler_app, start_operation).unwrap_or_else(|error| Err(error.to_string()))?;
-                // The dispatcher puts the question in the place of the number, and no operation has this one.
-                Ok(number.unwrap_or_default())
-            };
-            CommandDispatcher::register_starting(app, command.command(), Rc::new(start))?;
-            set_check(app, command.command().id, service, move |this, check_app| this.check_command(command, check_app));
-            if matches!(command, OperationCommand::IgnoreAndUntrack | OperationCommand::IgnoreFile | OperationCommand::IgnoreExtension) {
-                let needing = service.downgrade();
-                let needs: CommandAgentNeeds = Rc::new(move |_, needs_app| {
-                    let is_open = needing.upgrade().is_some_and(|git| {
-                        let git = git.read(needs_app);
-                        let Some(top_folder) = git.state.snapshot().map(|snapshot| snapshot.top_folder.clone()) else { return false };
-                        git.documents.read(needs_app).find(&top_folder.join(".gitignore")).is_some()
-                    });
-                    Ok(if is_open { Vec::new() } else { vec![&CHANGE_CLOSED_FILES] })
-                });
-                CommandDispatcher::set_agent_needs(app, command.command().id, needs);
-            }
+            Self::register_operation_command(service, command, app)?;
         }
         let toggle_amend = Command::new(TOGGLE_AMEND, "Amend").with_agent_access(NEEDS_COMMIT);
         CommandDispatcher::register(app, toggle_amend, Some(handler(service, |this, _, context| this.toggle_amend(context))))?;
@@ -900,6 +934,191 @@ impl GitService {
         let commit_files = Command::new(COMMIT_FILES, "Commit Files").with_parameters(COMMIT_ARGUMENT);
         CommandDispatcher::register(app, commit_files, Some(handler(service, Self::start_commit_files)))?;
         register_branch_commands(service, app)?;
+        register_remotes_commands(service, app)?;
+        let manage_remotes = Command::new(MANAGE_REMOTES, "Manage Remotes...")
+            .with_icon("gear")
+            .with_agent_access(rustide_commands::AgentAccess::UserOnly { reason: "Only the user can change the remotes of a repository." });
+        CommandDispatcher::register(app, manage_remotes, Some(handler(service, |this, _, context| this.open_remotes_dialog(context))))?;
+        set_check(app, MANAGE_REMOTES, service, |this, _| this.check_manage_remotes());
+        let open_browser = Command::new(OPEN_IN_BROWSER, "Open in Browser")
+            .with_icon("web-root-folder")
+            .with_agent_access(rustide_commands::AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]));
+        CommandDispatcher::register(app, open_browser, Some(handler(service, |this, _, context| this.open_in_browser(context))))?;
+        set_check(app, OPEN_IN_BROWSER, service, |this, _| this.check_open_in_browser());
+        let showing_browser = service.downgrade();
+        CommandDispatcher::set_visibility(
+            app,
+            OPEN_IN_BROWSER,
+            Rc::new(move |visible_app: &App| {
+                showing_browser
+                    .upgrade()
+                    .is_some_and(|entity| entity.read(visible_app).state().usable_snapshot().is_ok_and(|snapshot| snapshot.web_page_url().is_some()))
+            }),
+        );
+        let toggle_action = Command::new(TOGGLE_TOOLBAR_ACTION, "Show Toolbar Actions").with_parameters(TOOLBAR_ACTION);
+        CommandDispatcher::register(app, toggle_action, Some(handler(service, |_, arguments, context| Self::toggle_toolbar_action(arguments, context))))?;
+        Ok(())
+    }
+
+    /// Registers one command that starts an operation, its checks and the permissions an agent needs for it.
+    fn register_operation_command(service: &Entity<Self>, command: OperationCommand, app: &mut App) -> Result<(), CommandError> {
+        let started = service.downgrade();
+        let start = move |arguments: &CommandArguments, handler_app: &mut App| {
+            let start_operation = |this: &mut Self, context: &mut Context<'_, Self>| this.run_command(command, arguments, context);
+            let number = started.update(handler_app, start_operation).unwrap_or_else(|error| Err(error.to_string()))?;
+            // The dispatcher puts the question in the place of the number, and no operation has this one.
+            Ok(number.unwrap_or_default())
+        };
+        CommandDispatcher::register_starting(app, command.command(), Rc::new(start))?;
+        set_check(app, command.command().id, service, move |this, check_app| this.check_command(command, check_app));
+        Self::set_operation_agent_needs(service, app, command);
+        Ok(())
+    }
+
+    /// Tells the command registry which permissions an agent needs for `command`, for the commands whose needs depend on the state or differ from the
+    /// ones the command names when it is registered.
+    #[expect(clippy::too_many_lines, reason = "the dynamic permissions of the commands that depend on the state are set in one place")]
+    fn set_operation_agent_needs(service: &Entity<Self>, app: &mut App, command: OperationCommand) {
+        match command {
+            OperationCommand::IgnoreAndUntrack | OperationCommand::IgnoreFile | OperationCommand::IgnoreExtension => {
+                let needing = service.downgrade();
+                let needs: CommandAgentNeeds = Rc::new(move |_, needs_app| {
+                    let is_open = needing.upgrade().is_some_and(|git| {
+                        let git = git.read(needs_app);
+                        let Some(top_folder) = git.state.snapshot().map(|snapshot| snapshot.top_folder.clone()) else { return false };
+                        git.documents.read(needs_app).find(&top_folder.join(".gitignore")).is_some()
+                    });
+                    Ok(if is_open { Vec::new() } else { vec![&CHANGE_CLOSED_FILES] })
+                });
+                CommandDispatcher::set_agent_needs(app, command.command().id, needs);
+            }
+            OperationCommand::DeleteRemoteBranch => {
+                let needing = service.downgrade();
+                let needs: CommandAgentNeeds = Rc::new(move |arguments, needs_app| {
+                    let Some(git) = needing.upgrade() else { return Ok(delete_branch_agent_needs(None, None)) };
+                    let git = git.read(needs_app);
+                    Ok(delete_branch_agent_needs(git.state.snapshot(), arguments.get("branch")))
+                });
+                CommandDispatcher::set_agent_needs(app, command.command().id, needs);
+            }
+            OperationCommand::KeepCurrent | OperationCommand::TakeIncoming => {
+                let needing = service.downgrade();
+                let needs: CommandAgentNeeds = Rc::new(move |arguments, needs_app| {
+                    let Some(git) = needing.upgrade() else { return Ok(Vec::new()) };
+                    let git = git.read(needs_app);
+                    let target = git.conflict_target_path(arguments.get("path"));
+                    let is_edited = target.is_some_and(|path| git.is_conflict_edited(&path));
+                    Ok(if is_edited { vec![&rustide_user_interface::DISCARD_UNSAVED_WORK] } else { Vec::new() })
+                });
+                CommandDispatcher::set_agent_needs(app, command.command().id, needs);
+            }
+            OperationCommand::Stage
+            | OperationCommand::StageAll
+            | OperationCommand::Unstage
+            | OperationCommand::UnstageAll
+            | OperationCommand::CommitAll
+            | OperationCommand::CommitStaged
+            | OperationCommand::SetIdentity
+            | OperationCommand::UndoChanges
+            | OperationCommand::DeleteChangedFile
+            | OperationCommand::StageRename
+            | OperationCommand::Fetch
+            | OperationCommand::Pull
+            | OperationCommand::Push
+            | OperationCommand::PushTags
+            | OperationCommand::Sync
+            | OperationCommand::ForcePush
+            | OperationCommand::CommitAndPush
+            | OperationCommand::CommitAndSync
+            | OperationCommand::AbortOperation
+            | OperationCommand::ContinueOperation
+            | OperationCommand::SkipCommit
+            | OperationCommand::AddRemote
+            | OperationCommand::EditRemote
+            | OperationCommand::RemoveRemote
+            | OperationCommand::StashAll
+            | OperationCommand::StashAllKeepStaged
+            | OperationCommand::ApplyStash
+            | OperationCommand::PopStash
+            | OperationCommand::DropStash
+            | OperationCommand::DropAllStashes
+            | OperationCommand::RestoreDroppedStash
+            | OperationCommand::MergeBranch
+            | OperationCommand::RebaseBranch
+            | OperationCommand::CheckoutBranch
+            | OperationCommand::CheckoutRemoteBranch
+            | OperationCommand::NewBranch
+            | OperationCommand::RenameBranch
+            | OperationCommand::DeleteBranch
+            | OperationCommand::RestoreBranch => {}
+        }
+    }
+
+    /// Returns the path in conflict that Keep Current or Take Incoming acts on, from the `path` argument or the selected row of Unmerged Changes
+    /// (GITCONFLICT-022, GITCONFLICT-050).
+    fn conflict_target_path(&self, path: Option<&str>) -> Option<RepositoryPath> {
+        let snapshot = self.state.snapshot()?;
+        match path {
+            Some(text) => snapshot.named_place(text).ok().flatten(),
+            None => match self.selected_rows.unmerged.as_ref()? {
+                SelectedPath::At(selected_path) => Some(selected_path.clone()),
+                SelectedPath::Repository => None,
+            },
+        }
+    }
+
+    /// Returns why the remotes dialog cannot open now, if so.
+    fn check_manage_remotes(&self) -> Result<(), String> {
+        self.state.usable_snapshot().map(drop)
+    }
+
+    /// Opens the dialog for the repository's remotes (GITREMOTE-060).
+    fn open_remotes_dialog(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_manage_remotes()?;
+        self.show_remotes_dialog(context);
+        Ok(())
+    }
+
+    /// Returns why Open in Browser cannot run now, if so (GITREMOTE-021).
+    fn check_open_in_browser(&self) -> Result<(), String> {
+        let snapshot = self.state.usable_snapshot()?;
+        if snapshot.web_page_url().is_some() { Ok(()) } else { Err("The repository's remote has no web page.".to_owned()) }
+    }
+
+    /// Opens the repository's page at its hosting service in the system's browser, away from the user interface thread (GITREMOTE-021).
+    fn open_in_browser(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let url = self
+            .check_open_in_browser()
+            .and_then(|()| self.state.usable_snapshot()?.web_page_url().ok_or_else(|| "The repository's remote has no web page.".to_owned()))?;
+        let starter = Arc::clone(&self.program_starter);
+        context
+            .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+                let result = task_context.background_spawn(async move { starter.open_in_browser(&url) }).await;
+                if let Err(error) = result {
+                    let text = format!("The browser could not be started: {error}");
+                    let _is_updated = service.update(task_context, |this, update_context| {
+                        this.bar_message = Some(BarMessage::warning(text));
+                        update_context.notify();
+                    });
+                }
+            })
+            .detach();
+        Ok(())
+    }
+
+    /// Shows or hides the toolbar button that the `action` argument names (GITREMOTE-002).
+    fn toggle_toolbar_action(arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let action = arguments.get("action").unwrap_or_default().trim().to_ascii_lowercase();
+        let setting: Setting<bool> = match action.as_str() {
+            "fetch" => SHOW_TOOLBAR_FETCH,
+            "pull" => SHOW_TOOLBAR_PULL,
+            "push" => SHOW_TOOLBAR_PUSH,
+            "sync" => SHOW_TOOLBAR_SYNC,
+            _ => return Err(format!("{action} is not a toolbar action. Use fetch, pull, push or sync.")),
+        };
+        let is_shown = SettingsRegistry::get(context, &setting);
+        SettingsRegistry::set(context, &setting, !is_shown);
+        context.notify();
         Ok(())
     }
 
@@ -994,7 +1213,17 @@ impl GitService {
             "The New Branch or Rename Branch dialog, or null while none is open: the name typed, the base branch of the New Branch dialog, its check boxes, the list of base branches and whether Create or Rename can be pressed.",
             branch_dialog_reader,
         );
-        for id in [repository, files, identity, repositories, stashes, commit_files, branches_state, branch_dialog_state].into_iter().filter_map(Result::err) {
+        let remotes_shown = service.downgrade();
+        let remotes_reader = Rc::new(move |reader_app: &App| remotes_shown.upgrade().map_or(Value::Null, |upgraded| upgraded.read(reader_app).remotes_state()));
+        let remotes = StateRegistry::register(
+            app,
+            "git.remotes",
+            "The remotes of the Git repository, each with its name and the addresses for fetching and pushing without secrets, which remote Fetch and Push use, and whether the Manage Remotes dialog is open.",
+            remotes_reader,
+        );
+        for id in
+            [repository, files, identity, repositories, stashes, commit_files, branches_state, branch_dialog_state, remotes].into_iter().filter_map(Result::err)
+        {
             tracing::warn!(id, "a state of Git is already registered");
         }
     }
@@ -1099,7 +1328,9 @@ impl GitService {
         self.last_read = None;
         self.messages.leave();
         self.bar_message = None;
-        self.dismissed_rebase = None;
+        self.conflict_baseline.clear();
+        self.running_push_target = None;
+        self.close_remotes_dialog(context);
         self.selected_rows = SelectedRows::default();
         self.amend = AmendState::default();
         self.running_changed_paths.clear();
@@ -1255,7 +1486,6 @@ impl GitService {
         self.take_over_operations(false, context);
         self.drop_foreign_waiting_operations();
         self.start_next_operation(context);
-        self.show_rebase_notice(context);
         self.show_message(context);
         self.update_rename_offer(read_rename_epoch, context);
         // Also when nothing has changed: a folder that was gone meanwhile has to be followed anew.
@@ -1276,8 +1506,31 @@ impl GitService {
         let replaced = mem::replace(&mut self.state, Arc::new(state));
         let top_folder = self.state.snapshot().map(|snapshot| snapshot.top_folder.clone());
         self.operations.show_repository(top_folder.as_deref());
+        self.update_conflict_baseline();
         self.state_number = self.state_number.saturating_add(1);
         drop_in_background(replaced, context);
+    }
+
+    /// Notes the content of the files in conflict for the state that is shown now, so that an edit after the conflict arose can be told
+    /// (GITCONFLICT-022). Files that are no longer in conflict leave the note.
+    fn update_conflict_baseline(&mut self) {
+        let Some(snapshot) = self.state.snapshot() else {
+            self.conflict_baseline.clear();
+            return;
+        };
+        let unmerged: BTreeSet<RepositoryPath> =
+            snapshot.files.iter().filter(|file| file.section == ChangeSection::Unmerged).map(|file| file.path.clone()).collect();
+        self.conflict_baseline.retain(|path, _| unmerged.contains(path));
+        for path in unmerged {
+            self.conflict_baseline.entry(path.clone()).or_insert_with(|| snapshot.conflict_hashes.get(&path).copied());
+        }
+    }
+
+    /// Returns whether the file `path` in conflict was edited since the conflict arose (GITCONFLICT-022).
+    fn is_conflict_edited(&self, path: &RepositoryPath) -> bool {
+        let Some(baseline) = self.conflict_baseline.get(path) else { return false };
+        let current = self.state.snapshot().and_then(|snapshot| snapshot.conflict_hashes.get(path).copied());
+        *baseline != current
     }
 
     /// Drops the operations that still wait for their turn and are not for the repository `top_folder`, or are all of them when it is `None`,
@@ -1332,7 +1585,12 @@ impl GitService {
         if let Err(problem) = self.operations.check_can_start(command.kind()) {
             return Some(OperationProblem::other(problem));
         }
-        command.problem(&self.state, SettingsRegistry::get(app, &COMMIT_ALL_INCLUDES_NEW_FILES), self.is_amend_effective())
+        command.problem(
+            &self.state,
+            SettingsRegistry::get(app, &COMMIT_ALL_INCLUDES_NEW_FILES),
+            self.is_amend_effective(),
+            SettingsRegistry::get(app, &ALLOW_FORCE_PUSH),
+        )
     }
 
     /// Runs `command`, for which [`Self::check_command`] found nothing in the way, and returns the number of the operation, or `None` when there is a question
@@ -1376,15 +1634,17 @@ impl GitService {
             requested.operation,
             GitOperation::UndoChanges { .. }
                 | GitOperation::Ignore { .. }
+                | GitOperation::ResolveConflict { .. }
                 | GitOperation::ApplyStash { .. }
                 | GitOperation::PopStash { .. }
                 | GitOperation::Merge { .. }
                 | GitOperation::Rebase { .. }
                 | GitOperation::SwitchWithStash { .. }
+                | GitOperation::CheckoutRemoteWithStash { .. }
                 | GitOperation::CheckoutBranch { .. }
                 | GitOperation::CheckoutRemoteBranch { .. }
                 | GitOperation::CreateBranch { is_checked_out: true, .. }
-        );
+        ) || requested.operation.changes_working_folder();
         if !requested.documents.is_empty() && (always_asks || SettingsRegistry::get(context, &ASK_BEFORE_USING_UNSAVED_FILES)) {
             self.ask(wanted, &requested.documents, context)?;
             return Ok(None);
@@ -1404,7 +1664,8 @@ impl GitService {
         Ok(Some(number))
     }
 
-    /// Returns what the operation of `requested` asks about before it starts, or `None` when it starts at once (GITCHANGES-062, GITCHANGES-074).
+    /// Returns what the operation of `requested` asks about before it starts, or `None` when it starts at once (GITCHANGES-062, GITCHANGES-074,
+    /// GITREMOTE-044, GITCONFLICT-022, GITCONFLICT-030, GITREMOTE-060, GITBRANCH-053).
     fn confirmation_of(&self, requested: &RequestedOperation) -> Option<ConfirmationFacts> {
         let snapshot = self.state.snapshot()?;
         match &requested.operation {
@@ -1418,7 +1679,19 @@ impl GitService {
             GitOperation::Merge { branch, .. } => BranchQuestionFacts::of(snapshot, branch).map(ConfirmationFacts::Merge),
             GitOperation::Rebase { branch } => BranchQuestionFacts::of(snapshot, branch).map(ConfirmationFacts::Rebase),
             GitOperation::DeleteBranch { branch, .. } => DeleteFacts::of(snapshot, self.branches.listing(), branch).ok().map(ConfirmationFacts::Delete),
-            GitOperation::Stage { .. }
+            GitOperation::ForcePush { remote, branch } => Some(ConfirmationFacts::ForcePush(ForcePushFacts::new(snapshot, remote, branch))),
+            GitOperation::AbortOperation { operation } => Some(ConfirmationFacts::Abort(AbortFacts::new(snapshot, *operation))),
+            GitOperation::ResolveConflict { path, side } if self.is_conflict_edited(path) => {
+                Some(ConfirmationFacts::ReplaceFile(ReplaceFileFacts::new(snapshot, path.clone(), *side)))
+            }
+            GitOperation::RemoveRemote { name } => {
+                snapshot.remote(name).cloned().map(|remote| ConfirmationFacts::RemoveRemote(RemoveRemoteFacts::new(snapshot, remote)))
+            }
+            GitOperation::DeleteRemoteBranch { remote, branch } => {
+                Some(ConfirmationFacts::DeleteRemoteBranch(DeleteRemoteBranchFacts::new(snapshot, remote, branch)))
+            }
+            GitOperation::ResolveConflict { .. }
+            | GitOperation::Stage { .. }
             | GitOperation::Unstage { .. }
             | GitOperation::Commit { .. }
             | GitOperation::SetIdentity { .. }
@@ -1435,7 +1708,18 @@ impl GitService {
             | GitOperation::CheckoutRemoteBranch { .. }
             | GitOperation::CreateBranch { .. }
             | GitOperation::RenameBranch { .. }
-            | GitOperation::RestoreBranch { .. } => None,
+            | GitOperation::RestoreBranch { .. }
+            | GitOperation::Fetch { .. }
+            | GitOperation::Pull { .. }
+            | GitOperation::Push { .. }
+            | GitOperation::PushTags { .. }
+            | GitOperation::Sync { .. }
+            | GitOperation::CommitAndPush { .. }
+            | GitOperation::CommitAndSync { .. }
+            | GitOperation::ContinueOperation { .. }
+            | GitOperation::SkipCommit { .. }
+            | GitOperation::AddRemote { .. }
+            | GitOperation::EditRemote { .. } => None,
         }
     }
 
@@ -1449,6 +1733,11 @@ impl GitService {
             ConfirmationFacts::Merge(facts) => merge_question(facts, origin),
             ConfirmationFacts::Rebase(facts) => rebase_question(snapshot, facts, origin),
             ConfirmationFacts::Delete(facts) => delete_question(facts, origin),
+            ConfirmationFacts::ForcePush(facts) => force_push_question(facts, origin),
+            ConfirmationFacts::Abort(facts) => abort_question(facts, origin),
+            ConfirmationFacts::ReplaceFile(facts) => replace_file_question(snapshot, facts, origin),
+            ConfirmationFacts::RemoveRemote(facts) => remove_remote_question(facts, origin),
+            ConfirmationFacts::DeleteRemoteBranch(facts) => delete_remote_branch_question(facts, origin),
         }
     }
 
@@ -1534,7 +1823,7 @@ impl GitService {
     fn request(&mut self, wanted: &WantedOperation, context: &mut Context<'_, Self>) -> Result<RequestedOperation, String> {
         let state = Arc::clone(&self.state);
         let snapshot = state.usable_snapshot()?;
-        let is_commit = wanted.command.kind() == OperationKind::Commit;
+        let is_commit = matches!(wanted.command.kind(), OperationKind::Commit | OperationKind::CommitAndPush | OperationKind::CommitAndSync);
         let is_stash = matches!(wanted.command, OperationCommand::StashAll | OperationCommand::StashAllKeepStaged);
         let message = wanted.message.clone().unwrap_or_else(|| committed_text(self.messages.text()));
         if is_commit && message.is_empty() {
@@ -1590,7 +1879,7 @@ impl GitService {
             top_folder: snapshot.top_folder.clone(),
             origin: wanted.origin,
             typed_message,
-            is_finishing: is_commit && snapshot.ongoing_operation.is_some(),
+            is_finishing: wanted.command.kind() == OperationKind::Commit && snapshot.ongoing_operation.is_some(),
             success_message,
             is_from_dialog: wanted.from_dialog,
             branch_outcome,
@@ -1700,9 +1989,17 @@ impl GitService {
                 | GitOperation::SwitchWithStash { .. }
                 | GitOperation::CheckoutRemoteWithStash { .. }
                 | GitOperation::CheckoutBranch { .. }
-                | GitOperation::CheckoutRemoteBranch { .. } => true,
+                | GitOperation::CheckoutRemoteBranch { .. }
+                | GitOperation::CommitAndPush { scope: CommitScope::AllChanges | CommitScope::ChangesToKnownFiles, .. }
+                | GitOperation::Pull { .. }
+                | GitOperation::Sync { .. }
+                | GitOperation::CommitAndSync { .. }
+                | GitOperation::AbortOperation { .. }
+                | GitOperation::ContinueOperation { .. }
+                | GitOperation::SkipCommit { .. } => true,
                 GitOperation::Commit { scope: CommitScope::Staged, .. }
                 | GitOperation::Amend { scope: CommitScope::Staged, .. }
+                | GitOperation::CommitAndPush { scope: CommitScope::Staged, .. }
                 | GitOperation::Unstage { .. }
                 | GitOperation::SetIdentity { .. }
                 | GitOperation::DeleteFile { .. }
@@ -1711,9 +2008,18 @@ impl GitService {
                 | GitOperation::RestoreStash { .. }
                 | GitOperation::RenameBranch { .. }
                 | GitOperation::DeleteBranch { .. }
-                | GitOperation::RestoreBranch { .. } => false,
+                | GitOperation::RestoreBranch { .. }
+                | GitOperation::Fetch { .. }
+                | GitOperation::Push { .. }
+                | GitOperation::PushTags { .. }
+                | GitOperation::ForcePush { .. }
+                | GitOperation::AddRemote { .. }
+                | GitOperation::EditRemote { .. }
+                | GitOperation::RemoveRemote { .. }
+                | GitOperation::DeleteRemoteBranch { .. } => false,
                 GitOperation::UndoChanges { restore, delete } => restore.iter().chain(delete).any(|changed| changed.is_same_ignoring_case(&path)),
                 GitOperation::Ignore { .. } => path.is_same_ignoring_case(&gitignore),
+                GitOperation::ResolveConflict { path: target, .. } => target.is_same_ignoring_case(&path),
                 GitOperation::CreateBranch { is_checked_out, base, .. } => {
                     *is_checked_out && !matches!(base, crate::BranchReference::Local(name) if snapshot.branch.as_deref() == Some(name.as_str()))
                 }
@@ -1735,7 +2041,6 @@ impl GitService {
         if self.bar_message.as_ref().is_some_and(|message| !message.is_warning()) {
             self.bar_message = None;
         }
-        self.show_rebase_notice(context);
         self.progress.running_is_long = false;
         self.progress.running_is_named = false;
         self.bar_naming = None;
@@ -1775,86 +2080,73 @@ impl GitService {
     }
 
     /// Has `operation` done in the repository with the top folder `top_folder`, and returns where its outcome arrives.
-    #[expect(clippy::too_many_lines, reason = "one place starts the operation, records what its outcome needs and matches every kind of operation")]
     fn run_operation(&mut self, top_folder: &Path, operation: GitOperation, context: &mut Context<'_, Self>) -> Option<Receiver<OperationOutcome>> {
-        let commit = match &operation {
-            GitOperation::Commit { message, scope } | GitOperation::Amend { message, scope } => {
-                Some(PendingCommit { command: OperationCommand::from_commit_scope(*scope), message: message.clone() })
-            }
-            GitOperation::Stage { .. }
-            | GitOperation::Unstage { .. }
-            | GitOperation::SetIdentity { .. }
-            | GitOperation::UndoChanges { .. }
-            | GitOperation::Ignore { .. }
-            | GitOperation::DeleteFile { .. }
-            | GitOperation::Stash { .. }
-            | GitOperation::ApplyStash { .. }
-            | GitOperation::PopStash { .. }
-            | GitOperation::DropStash { .. }
-            | GitOperation::DropAllStashes
-            | GitOperation::RestoreStash { .. }
-            | GitOperation::Merge { .. }
-            | GitOperation::Rebase { .. }
-            | GitOperation::SwitchWithStash { .. }
-            | GitOperation::CheckoutBranch { .. }
-            | GitOperation::CheckoutRemoteBranch { .. }
-            | GitOperation::CreateBranch { .. }
-            | GitOperation::RenameBranch { .. }
-            | GitOperation::DeleteBranch { .. }
-            | GitOperation::RestoreBranch { .. }
-            | GitOperation::CheckoutRemoteWithStash { .. } => None,
-        };
+        let commit = pending_commit_of(&operation);
+        self.running_push_target = push_target_of(&operation);
         self.pending_drop = None;
         self.pending_switch = None;
-        match &operation {
-            GitOperation::DropStash { stash } => {
-                if let Some(found) = self.state.snapshot().and_then(|snapshot| find_stash(snapshot, stash)) {
-                    self.pending_drop = Some(DroppedStash { top_folder: top_folder.to_path_buf(), stash: found.clone() });
-                }
-            }
-            GitOperation::CheckoutBranch { branch } => {
-                self.pending_switch =
-                    Some(PendingSwitch { top_folder: top_folder.to_path_buf(), branch: branch.clone(), kind: SwitchKind::Checkout, local_branch: None });
-            }
-            GitOperation::CheckoutRemoteBranch { remote_branch, local_branch } => {
-                self.pending_switch = Some(PendingSwitch {
-                    top_folder: top_folder.to_path_buf(),
-                    branch: remote_branch.clone(),
-                    kind: SwitchKind::Checkout,
-                    local_branch: Some(local_branch.clone()),
-                });
-            }
-            GitOperation::Rebase { branch } => {
-                self.pending_switch =
-                    Some(PendingSwitch { top_folder: top_folder.to_path_buf(), branch: branch.clone(), kind: SwitchKind::Rebase, local_branch: None });
-            }
-            GitOperation::Stage { .. }
-            | GitOperation::Unstage { .. }
-            | GitOperation::Commit { .. }
-            | GitOperation::SetIdentity { .. }
-            | GitOperation::UndoChanges { .. }
-            | GitOperation::Ignore { .. }
-            | GitOperation::DeleteFile { .. }
-            | GitOperation::Amend { .. }
-            | GitOperation::Stash { .. }
-            | GitOperation::ApplyStash { .. }
-            | GitOperation::PopStash { .. }
-            | GitOperation::DropAllStashes
-            | GitOperation::RestoreStash { .. }
-            | GitOperation::Merge { .. }
-            | GitOperation::SwitchWithStash { .. }
-            | GitOperation::CheckoutRemoteWithStash { .. }
-            | GitOperation::CreateBranch { .. }
-            | GitOperation::RenameBranch { .. }
-            | GitOperation::DeleteBranch { .. }
-            | GitOperation::RestoreBranch { .. } => {}
+        if let GitOperation::DropStash { stash } = &operation
+            && let Some(found) = self.state.snapshot().and_then(|snapshot| find_stash(snapshot, stash))
+        {
+            self.pending_drop = Some(DroppedStash { top_folder: top_folder.to_path_buf(), stash: found.clone() });
+        }
+        if let GitOperation::CheckoutBranch { branch } = &operation {
+            self.pending_switch =
+                Some(PendingSwitch { top_folder: top_folder.to_path_buf(), branch: branch.clone(), kind: SwitchKind::Checkout, local_branch: None });
+        }
+        if let GitOperation::CheckoutRemoteBranch { remote_branch, local_branch } = &operation {
+            self.pending_switch = Some(PendingSwitch {
+                top_folder: top_folder.to_path_buf(),
+                branch: remote_branch.clone(),
+                kind: SwitchKind::Checkout,
+                local_branch: Some(local_branch.clone()),
+            });
+        }
+        if let GitOperation::Rebase { branch } = &operation {
+            self.pending_switch =
+                Some(PendingSwitch { top_folder: top_folder.to_path_buf(), branch: branch.clone(), kind: SwitchKind::Rebase, local_branch: None });
         }
         self.running_changed_paths = operation.changed_paths(top_folder);
         let running = self.operation_runner.as_ref()?.start_operation(top_folder, operation);
         self.identity.running_commit = commit;
         self.operations.set_canceller(running.canceller);
+        self.operations.set_is_cancellable(running.is_cancellable);
+        let number = self.operations.running().map(|started| started.number);
+        let progress = running.progress;
+        if let Some(number) = number {
+            context
+                .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+                    while let Ok(reported) = progress.recv().await {
+                        if service.update(task_context, |this, update_context| this.note_progress(number, &reported, update_context)).is_err() {
+                            return;
+                        }
+                    }
+                })
+                .detach();
+        }
         context.notify();
         Some(running.outcome)
+    }
+
+    /// Takes note of what Git reported about the operation `number` that runs, for the status bar, the message bar and automation (GITBASE-031,
+    /// GITBASE-032).
+    fn note_progress(&mut self, number: u64, reported: &OperationProgress, context: &mut Context<'_, Self>) {
+        self.operations.set_progress(number, reported.clone());
+        if self.operations.running().is_none_or(|running| running.number != number || !self.is_current_repository(&running.top_folder)) {
+            return;
+        }
+        let text = reported.text();
+        if let Some(named) = &mut self.status_texts
+            && StatusMessage::text(context) == named.shown_text
+            && StatusMessage::command(context).is_none()
+        {
+            named.shown_text = SharedString::from(text.clone());
+            StatusMessage::set(context, named.shown_text.clone());
+        }
+        if self.progress.running_is_named && self.bar_message.as_ref().is_none_or(|message| !message.is_warning()) {
+            self.bar_message = Some(BarMessage::information(text));
+        }
+        context.notify();
     }
 
     /// Ends the operation `number` before it has begun, because of `problem`: what could not be saved would be missing in it.
@@ -1875,16 +2167,35 @@ impl GitService {
     /// Takes over that the operation that ran has ended with `outcome`, or that nobody knows how, and reads what it did.
     #[expect(clippy::too_many_lines, reason = "the end of an operation updates everything it touched in one place, which reads best in order")]
     fn finish_operation(&mut self, outcome: Option<OperationOutcome>, context: &mut Context<'_, Self>) {
-        let is_done = matches!(outcome, Some(OperationOutcome::Succeeded { .. }));
+        let is_commit = self
+            .operations
+            .running()
+            .is_some_and(|running| matches!(running.kind, OperationKind::Commit | OperationKind::CommitAndPush | OperationKind::CommitAndSync));
+        let is_stash = self.operations.running().is_some_and(|running| running.kind == OperationKind::Stash);
+        let committed = match &outcome {
+            Some(
+                OperationOutcome::Succeeded { commit: Some(_) } | OperationOutcome::Reported { report: OperationReport::Pushed { after_commit: Some(_), .. } },
+            ) => true,
+            Some(OperationOutcome::Succeeded { .. }) if is_stash => true,
+            Some(OperationOutcome::Failed { reason: FailureReason::AfterCommit, .. }) if is_commit => true,
+            Some(
+                OperationOutcome::Succeeded { .. }
+                | OperationOutcome::Reported { .. }
+                | OperationOutcome::Stopped
+                | OperationOutcome::Failed { .. }
+                | OperationOutcome::Cancelled,
+            )
+            | None => false,
+        };
         let is_unknown_author = matches!(&outcome, Some(OperationOutcome::Failed { reason: FailureReason::UnknownAuthor, .. }));
-        let is_changes_in_the_way = matches!(&outcome, Some(OperationOutcome::Failed { reason: FailureReason::ChangesInTheWay { .. }, .. }));
+        let is_done = matches!(outcome, Some(OperationOutcome::Succeeded { .. }));
         let kind = self.operations.running().map(|running| running.kind);
         let failure_text = kind
             .and_then(|kind| BarMessage::for_outcome(kind, outcome.as_ref(), false))
             .filter(BarMessage::is_warning)
             .map(|message| message.text().to_owned());
         let finished_changes_worktree = self.operations.running().is_some_and(|running| running.changes_worktree);
-        let is_commit = kind == Some(OperationKind::Commit);
+        let is_changes_in_the_way = matches!(&outcome, Some(OperationOutcome::Failed { reason: FailureReason::ChangesInTheWay { .. }, .. }));
         if kind == Some(OperationKind::DropStash) {
             if is_done {
                 if let Some(dropped) = self.pending_drop.take() {
@@ -1902,7 +2213,51 @@ impl GitService {
                 self.refused_switch = None;
             }
         }
+        let push_target = self.running_push_target.take();
+        let push_failed = match (&outcome, &push_target) {
+            (Some(OperationOutcome::Failed { message, .. }), Some(target)) if is_refused_push(message.as_str()) => Some(target.clone()),
+            _ => None,
+        };
+        let is_followable = matches!(
+            &outcome,
+            Some(
+                OperationOutcome::Succeeded { .. }
+                    | OperationOutcome::Reported { .. }
+                    | OperationOutcome::Stopped
+                    | OperationOutcome::Failed { reason: FailureReason::AfterCommit, .. }
+            )
+        );
         let started = self.operations.end(outcome);
+        if let Some(started) = started.as_ref().filter(|started| started.is_from_dialog)
+            && self.is_current_repository(&started.top_folder)
+        {
+            self.finish_branch_dialog_operation(is_done, failure_text.as_deref(), context);
+        }
+        let (origin, started_top) = self.note_ended_commit(started, is_unknown_author, is_commit, committed, context);
+        let changed_paths = mem::take(&mut self.running_changed_paths);
+        let is_followed = started_top.as_deref().is_none_or(|top_folder| self.is_current_repository(top_folder));
+        let changes_working_folder = kind.is_some_and(rewrites_working_files) || finished_changes_worktree;
+        self.follow_operation_changes(changed_paths, changes_working_folder, is_followable, is_followed, context);
+        if is_followed && let (Some(target), Some(origin), Some(top_folder)) = (push_failed, origin, started_top) {
+            self.ask_push_failed(target, origin, top_folder, context);
+        }
+        self.go_on_after_operation(context);
+        if self.refresh(context).is_err() {
+            // There is no solution whose repository could be read.
+            self.take_over_operations(true, context);
+        }
+    }
+
+    /// Takes note that the operation ended with `started` known as a commit that `committed`: remembers a refused commit for want of an author, finishes
+    /// the typed message of a commit that was made and resets Amend. Returns the origin and top folder of the operation.
+    fn note_ended_commit(
+        &mut self,
+        started: Option<StartedOperation>,
+        is_unknown_author: bool,
+        is_commit: bool,
+        committed: bool,
+        context: &mut Context<'_, Self>,
+    ) -> (Option<CommandOrigin>, Option<PathBuf>) {
         let attempted = self.identity.running_commit.take();
         if is_unknown_author
             && is_commit
@@ -1910,46 +2265,86 @@ impl GitService {
         {
             self.identity.refused_commit = Some(commit);
         }
+        let origin = started.as_ref().map(|started| started.origin);
         let started_top = started.as_ref().map(|started| started.top_folder.clone());
-        if let Some(started) = started.as_ref().filter(|started| started.is_from_dialog) {
-            let is_for_shown = self.is_current_repository(&started.top_folder);
-            if is_for_shown {
-                self.finish_branch_dialog_operation(is_done, failure_text.as_deref(), context);
-            }
-        }
         if let Some(started) = started
-            && let Some(typed) = started.typed_message.filter(|_| is_done)
+            && let Some(typed) = started.typed_message.filter(|_| committed)
         {
             self.messages.finish_commit(&started.top_folder, &typed);
             self.write_messages_soon(context);
         }
-        if is_done && is_commit {
+        if committed && is_commit {
             self.amend = AmendState::default();
         }
-        let changed_paths = mem::take(&mut self.running_changed_paths);
-        if is_done && !changed_paths.is_empty() && started_top.as_deref().is_none_or(|top_folder| self.is_current_repository(top_folder)) {
+        (origin, started_top)
+    }
+
+    /// Tells the open documents to reload the files that `kind` changed on disk, or replaced (GITCHANGES-040), after an operation that is `is_followable`
+    /// and belongs to the repository that `is_followed` says.
+    fn follow_operation_changes(
+        &mut self,
+        mut changed_paths: Vec<PathBuf>,
+        changes_working_folder: bool,
+        is_followable: bool,
+        is_followed: bool,
+        context: &mut Context<'_, Self>,
+    ) {
+        if is_followable && is_followed && (changes_working_folder || !changed_paths.is_empty()) {
+            if changes_working_folder && let Some(snapshot) = self.state.snapshot() {
+                for entry in self.documents.read(context).documents() {
+                    if snapshot.document_path(entry.path()).is_some() {
+                        changed_paths.push(entry.path().to_path_buf());
+                    }
+                }
+            }
             follow_changed_files(&self.documents, &changed_paths, context);
         }
-        let changes_worktree = finished_changes_worktree && started_top.as_deref().is_none_or(|top_folder| self.is_current_repository(top_folder));
-        if is_done && changes_worktree {
-            let paths: Vec<PathBuf> = {
-                let documents = self.documents.read(context);
-                documents
-                    .documents()
-                    .iter()
-                    .filter(|entry| self.state.snapshot().is_some_and(|snapshot| snapshot.document_path(entry.path()).is_some()))
-                    .map(|entry| entry.path().to_path_buf())
-                    .collect()
-            };
-            if !paths.is_empty() {
-                follow_changed_files(&self.documents, &paths, context);
+    }
+
+    /// Asks after a refused push whether to pull and push again, only pull, or force push (GITREMOTE-042, GITREMOTE-044).
+    fn ask_push_failed(&mut self, target: PushTarget, origin: CommandOrigin, top_folder: PathBuf, context: &mut Context<'_, Self>) {
+        let is_force_push_allowed = SettingsRegistry::get(context, &ALLOW_FORCE_PUSH);
+        let question = push_failed_question(&target.remote, &target.branch, is_force_push_allowed, origin);
+        let service = context.weak_entity();
+        let context_info = PushFailedContext { folder: self.folder.clone(), top_folder, origin, target };
+        let answered = move |answer: &'static str, answer_app: &mut App| {
+            if service.update(answer_app, |this, update_context| this.follow_push_failed(&context_info, answer, update_context)).is_err() {
+                tracing::debug!("a question after a refused push was answered after the Git service was gone");
             }
+        };
+        match QuestionService::ask(context, question, answered) {
+            Ok(id) => self.question = Some(id),
+            Err(error) => tracing::warn!(%error, "the question after a refused push could not be asked"),
         }
-        self.go_on_after_operation(context);
-        if self.refresh(context).is_err() {
-            // There is no solution whose repository could be read.
-            self.take_over_operations(true, context);
+    }
+
+    /// Carries out `answer` to the question after a refused push (GITREMOTE-042).
+    fn follow_push_failed(&mut self, info: &PushFailedContext, answer: &str, context: &mut Context<'_, Self>) {
+        self.question = None;
+        if answer == CANCEL.id {
+            return;
         }
+        let is_same = self.state.usable_snapshot().is_ok_and(|snapshot| info.folder == self.folder && snapshot.top_folder == info.top_folder);
+        if !is_same {
+            StatusMessage::set(context, "Nothing was done, because another solution or repository was opened meanwhile.");
+            return;
+        }
+        let (command, arguments) = match answer {
+            PULL_THEN_PUSH_ANSWER => (OperationCommand::Sync, CommandArguments::default().with("remote", info.target.remote.as_str())),
+            PULL_ANSWER => (OperationCommand::Pull, CommandArguments::default().with("remote", info.target.remote.as_str())),
+            FORCE_PUSH_ANSWER => (OperationCommand::ForcePush, CommandArguments::default().with("remote", info.target.remote.as_str())),
+            _ => return,
+        };
+        let wanted = WantedOperation {
+            command,
+            arguments,
+            folder: info.folder.clone(),
+            top_folder: info.top_folder.clone(),
+            origin: info.origin,
+            message: None,
+            from_dialog: false,
+        };
+        self.go_on(wanted, None, context);
     }
 
     /// Cleans up after the operation that ran, and starts the next one.
@@ -1972,7 +2367,13 @@ impl GitService {
         for ended in self.operations.take_over(is_unread_too) {
             let is_current = self.is_current_repository(&ended.started.top_folder);
             let is_done = matches!(ended.outcome, Some(OperationOutcome::Succeeded { .. }));
-            let mut message = BarMessage::for_outcome(ended.started.kind, ended.outcome.as_ref(), ended.started.is_finishing && has_changes);
+            let mut message = match &ended.outcome {
+                Some(OperationOutcome::Stopped) => {
+                    let conflicts = self.state.counts().map_or(0, |counts| counts.unmerged);
+                    Some(BarMessage::stopped(ended.started.kind, conflicts))
+                }
+                _ => BarMessage::for_outcome(ended.started.kind, ended.outcome.as_ref(), ended.started.is_finishing && has_changes),
+            };
             match (&ended.started.branch_outcome, is_done && is_current) {
                 (Some(BranchOutcome::Deleted { branch, commit }), true) => {
                     self.pending_deleted_branch =
@@ -2017,7 +2418,11 @@ impl GitService {
             let problem = message.as_ref().filter(|message| message.is_warning()).map(|message| message.text().to_owned());
             self.operations.record(ended.started.number, ended.outcome.as_ref(), problem);
             if is_current {
-                self.bar_message = message;
+                let is_conflict_warning = self.bar_message.as_ref().is_some_and(BarMessage::clears_when_conflicts_are_gone)
+                    && self.state.counts().is_some_and(|counts| counts.unmerged > 0);
+                if message.is_some() || !is_conflict_warning {
+                    self.bar_message = message;
+                }
             }
             let is_identity_write = self.identity.retry.as_ref().is_some_and(|retry| retry.identity_operation == ended.started.number);
             if is_identity_write {
@@ -2029,14 +2434,18 @@ impl GitService {
                     self.go_on(retry.wanted, None, context);
                 }
             }
-            let is_refused_commit = ended.started.kind == OperationKind::Commit
-                && matches!(&ended.outcome, Some(OperationOutcome::Failed { reason: FailureReason::UnknownAuthor, .. }));
+            let is_refused_commit =
+                is_commit_kind(ended.started.kind) && matches!(&ended.outcome, Some(OperationOutcome::Failed { reason: FailureReason::UnknownAuthor, .. }));
             if is_refused_commit {
                 let pending = self.identity.refused_commit.take();
                 if is_current && let Some(pending) = pending {
                     self.show_identity_dialog(Some(pending), context);
                 }
             }
+        }
+        if self.bar_message.as_ref().is_some_and(BarMessage::clears_when_conflicts_are_gone) && self.state.counts().is_some_and(|counts| counts.unmerged == 0) {
+            self.bar_message = None;
+            context.notify();
         }
     }
 
@@ -2147,11 +2556,6 @@ impl GitService {
         self.state.snapshot().is_some_and(|snapshot| snapshot.top_folder == top_folder)
     }
 
-    /// Returns the rebase that is in progress in the shown repository, if any (GITCONFLICT-001).
-    fn rebase_in_progress(&self) -> Option<&OngoingOperation> {
-        self.state.snapshot().and_then(|snapshot| snapshot.ongoing_operation.as_ref()).filter(|operation| operation.kind == OngoingOperationKind::Rebase)
-    }
-
     /// Shows in the message bar that a file was renamed and offers to stage the rename, while both names are changes, and takes the offer away once the
     /// rename is staged or is no change any more (GITCHANGES-066).
     ///
@@ -2217,30 +2621,9 @@ impl GitService {
         }
     }
 
-    /// Shows in the message bar that a rebase has to be finished in a terminal while one is in progress (GITCONFLICT-003), unless the user closed
-    /// that notice for this rebase, and takes it away when the rebase is over. A newer message replaces an older one; a warning stays until it is
-    /// closed (GITBASE-034).
-    fn show_rebase_notice(&mut self, context: &mut Context<'_, Self>) {
-        let rebase = self.rebase_in_progress().map(RebaseIdentity::of);
-        let Some(rebase) = rebase else {
-            if self.bar_message.as_ref().is_some_and(|message| message.text() == REBASE_NOTICE) {
-                self.bar_message = None;
-                context.notify();
-            }
-            self.dismissed_rebase = None;
-            return;
-        };
-        if self.dismissed_rebase.as_ref().is_some_and(|dismissed| *dismissed != rebase) {
-            self.dismissed_rebase = None;
-        }
-        if self.dismissed_rebase.as_ref() == Some(&rebase) || self.bar_message.as_ref().is_some_and(BarMessage::is_warning) {
-            return;
-        }
-        if self.bar_message.as_ref().is_some_and(|message| message.text() == REBASE_NOTICE) {
-            return;
-        }
-        self.bar_message = Some(BarMessage::information(REBASE_NOTICE));
-        context.notify();
+    /// Returns the text that names the operation that runs, with what Git reported when it has (GITBASE-031).
+    fn running_text(&self, kind: OperationKind) -> String {
+        self.operations.running_progress().map_or_else(|| format!("{}...", kind.activity()), OperationProgress::text)
     }
 
     /// Notes which stash row the Git Changes window has selected (GITSTASH-030).
@@ -2381,7 +2764,7 @@ impl GitService {
                 this.progress.running_is_long = true;
                 let before_text = StatusMessage::text(update_context);
                 let before_command = StatusMessage::command(update_context);
-                let shown_text: SharedString = format!("{}...", kind.activity()).into();
+                let shown_text: SharedString = this.running_text(kind).into();
                 StatusMessage::set(update_context, shown_text.clone());
                 this.status_texts = Some(NamedStatusText { before_text, before_command, shown_text });
                 update_context.notify();
@@ -2403,7 +2786,7 @@ impl GitService {
                 }
                 this.progress.running_is_named = true;
                 if this.bar_message.as_ref().is_none_or(|message| !message.is_warning()) {
-                    this.bar_message = Some(BarMessage::information(format!("{}...", kind.activity())));
+                    this.bar_message = Some(BarMessage::information(this.running_text(kind)));
                 }
                 update_context.notify();
             });
@@ -2453,14 +2836,10 @@ impl GitService {
         if self.bar_message.is_some() { Ok(()) } else { Err("There is no message to close.".to_owned()) }
     }
 
-    /// Closes the message bar. Closing the notice of a rebase keeps it closed until that rebase is over (GITCONFLICT-003).
+    /// Closes the message bar.
     fn close_message(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_message()?;
-        if self.bar_message.as_ref().is_some_and(|message| message.text() == REBASE_NOTICE) {
-            self.dismissed_rebase = self.rebase_in_progress().map(RebaseIdentity::of);
-        }
         self.bar_message = None;
-        self.show_rebase_notice(context);
         context.notify();
         Ok(())
     }
@@ -2560,7 +2939,23 @@ fn success_message_of(operation: &GitOperation, snapshot: &RepositorySnapshot) -
         | GitOperation::CreateBranch { .. }
         | GitOperation::RenameBranch { .. }
         | GitOperation::DeleteBranch { .. }
-        | GitOperation::RestoreBranch { .. } => None,
+        | GitOperation::RestoreBranch { .. }
+        | GitOperation::Fetch { .. }
+        | GitOperation::Pull { .. }
+        | GitOperation::Push { .. }
+        | GitOperation::PushTags { .. }
+        | GitOperation::ForcePush { .. }
+        | GitOperation::Sync { .. }
+        | GitOperation::CommitAndPush { .. }
+        | GitOperation::CommitAndSync { .. }
+        | GitOperation::AbortOperation { .. }
+        | GitOperation::ContinueOperation { .. }
+        | GitOperation::SkipCommit { .. }
+        | GitOperation::ResolveConflict { .. }
+        | GitOperation::AddRemote { .. }
+        | GitOperation::EditRemote { .. }
+        | GitOperation::RemoveRemote { .. }
+        | GitOperation::DeleteRemoteBranch { .. } => None,
     }
 }
 
@@ -2569,6 +2964,134 @@ fn success_message_of(operation: &GitOperation, snapshot: &RepositorySnapshot) -
 fn closed_folders(reading: &RepositoryReading) -> Vec<ClosedFolder> {
     let folders = reading.snapshot().map_or(&[][..], |snapshot| &snapshot.data_folders);
     folders.iter().map(|folder| ClosedFolder::new(folder, GIT_FOLDER_REFUSAL).follow()).collect()
+}
+
+/// Returns whether the operation that ended is one that makes a commit: Commit, Amend, Commit and Push or Commit and Sync.
+const fn is_commit_kind(kind: OperationKind) -> bool {
+    matches!(kind, OperationKind::Commit | OperationKind::CommitAndPush | OperationKind::CommitAndSync)
+}
+
+/// Returns whether an operation of `kind` can rewrite files on disk that open documents hold, such as a pull or an abort (GITCHANGES-040).
+const fn rewrites_working_files(kind: OperationKind) -> bool {
+    matches!(
+        kind,
+        OperationKind::Pull
+            | OperationKind::Sync
+            | OperationKind::CommitAndSync
+            | OperationKind::AbortOperation
+            | OperationKind::ContinueOperation
+            | OperationKind::SkipCommit
+    )
+}
+
+/// Returns the commit that `operation` makes, for a refused commit message to be filled in again (GITBASE-043).
+fn pending_commit_of(operation: &GitOperation) -> Option<PendingCommit> {
+    match operation {
+        GitOperation::Commit { message, scope } | GitOperation::Amend { message, scope } => {
+            Some(PendingCommit { command: OperationCommand::from_commit_scope(*scope), message: message.clone() })
+        }
+        GitOperation::CommitAndPush { message, .. } => Some(PendingCommit { command: OperationCommand::CommitAndPush, message: message.clone() }),
+        GitOperation::CommitAndSync { message, .. } => Some(PendingCommit { command: OperationCommand::CommitAndSync, message: message.clone() }),
+        GitOperation::Stage { .. }
+        | GitOperation::Unstage { .. }
+        | GitOperation::SetIdentity { .. }
+        | GitOperation::UndoChanges { .. }
+        | GitOperation::Ignore { .. }
+        | GitOperation::DeleteFile { .. }
+        | GitOperation::Fetch { .. }
+        | GitOperation::Pull { .. }
+        | GitOperation::Push { .. }
+        | GitOperation::PushTags { .. }
+        | GitOperation::ForcePush { .. }
+        | GitOperation::Sync { .. }
+        | GitOperation::AbortOperation { .. }
+        | GitOperation::ContinueOperation { .. }
+        | GitOperation::SkipCommit { .. }
+        | GitOperation::ResolveConflict { .. }
+        | GitOperation::AddRemote { .. }
+        | GitOperation::EditRemote { .. }
+        | GitOperation::RemoveRemote { .. }
+        | GitOperation::DeleteRemoteBranch { .. }
+        | GitOperation::Stash { .. }
+        | GitOperation::ApplyStash { .. }
+        | GitOperation::PopStash { .. }
+        | GitOperation::DropStash { .. }
+        | GitOperation::DropAllStashes
+        | GitOperation::RestoreStash { .. }
+        | GitOperation::Merge { .. }
+        | GitOperation::Rebase { .. }
+        | GitOperation::SwitchWithStash { .. }
+        | GitOperation::CheckoutRemoteWithStash { .. }
+        | GitOperation::CheckoutBranch { .. }
+        | GitOperation::CheckoutRemoteBranch { .. }
+        | GitOperation::CreateBranch { .. }
+        | GitOperation::RenameBranch { .. }
+        | GitOperation::DeleteBranch { .. }
+        | GitOperation::RestoreBranch { .. } => None,
+    }
+}
+
+/// Returns the remote and branch that `operation` pushes to, when it pushes (GITREMOTE-042).
+fn push_target_of(operation: &GitOperation) -> Option<PushTarget> {
+    match operation {
+        GitOperation::Push { remote, branch, .. } | GitOperation::CommitAndPush { remote, branch, .. } => {
+            Some(PushTarget { remote: remote.clone(), branch: branch.clone() })
+        }
+        GitOperation::Sync { push_remote, branch, .. } | GitOperation::CommitAndSync { push_remote, branch, .. } => {
+            Some(PushTarget { remote: push_remote.clone(), branch: branch.clone() })
+        }
+        GitOperation::Stage { .. }
+        | GitOperation::Unstage { .. }
+        | GitOperation::Commit { .. }
+        | GitOperation::Amend { .. }
+        | GitOperation::SetIdentity { .. }
+        | GitOperation::UndoChanges { .. }
+        | GitOperation::Ignore { .. }
+        | GitOperation::DeleteFile { .. }
+        | GitOperation::Fetch { .. }
+        | GitOperation::Pull { .. }
+        | GitOperation::PushTags { .. }
+        | GitOperation::ForcePush { .. }
+        | GitOperation::AbortOperation { .. }
+        | GitOperation::ContinueOperation { .. }
+        | GitOperation::SkipCommit { .. }
+        | GitOperation::ResolveConflict { .. }
+        | GitOperation::AddRemote { .. }
+        | GitOperation::EditRemote { .. }
+        | GitOperation::RemoveRemote { .. }
+        | GitOperation::DeleteRemoteBranch { .. }
+        | GitOperation::Stash { .. }
+        | GitOperation::ApplyStash { .. }
+        | GitOperation::PopStash { .. }
+        | GitOperation::DropStash { .. }
+        | GitOperation::DropAllStashes
+        | GitOperation::RestoreStash { .. }
+        | GitOperation::Merge { .. }
+        | GitOperation::Rebase { .. }
+        | GitOperation::SwitchWithStash { .. }
+        | GitOperation::CheckoutRemoteWithStash { .. }
+        | GitOperation::CheckoutBranch { .. }
+        | GitOperation::CheckoutRemoteBranch { .. }
+        | GitOperation::CreateBranch { .. }
+        | GitOperation::RenameBranch { .. }
+        | GitOperation::DeleteBranch { .. }
+        | GitOperation::RestoreBranch { .. } => None,
+    }
+}
+
+/// Returns whether Git's message `message` says that a push was refused because the branch on the server has commits that the checked-out branch does
+/// not have (GITREMOTE-042).
+fn is_refused_push(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    [
+        "non-fast-forward",
+        "fetch first",
+        "tip of your current branch is behind",
+        "remote contains work that you do not have",
+        "updates were rejected because the remote contains work",
+    ]
+    .iter()
+    .any(|hint| lower.contains(hint))
 }
 
 /// Returns the handler that runs `run` on `service`, which it does not keep alive.

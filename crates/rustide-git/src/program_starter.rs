@@ -18,6 +18,13 @@ pub trait ProgramStarter: fmt::Debug + Send + Sync {
     ///
     /// Returns why no terminal program could be started.
     fn open_in_terminal(&self, folder: &Path) -> io::Result<()>;
+
+    /// Opens `url` in the system's browser (GITREMOTE-021).
+    ///
+    /// # Errors
+    ///
+    /// Returns why the browser could not be started.
+    fn open_in_browser(&self, url: &str) -> io::Result<()>;
 }
 
 /// The programs of the operating system that this computer runs on.
@@ -31,5 +38,9 @@ impl ProgramStarter for SystemProgramStarter {
 
     fn open_in_terminal(&self, folder: &Path) -> io::Result<()> {
         rustide_platform::open_in_terminal(folder)
+    }
+
+    fn open_in_browser(&self, url: &str) -> io::Result<()> {
+        rustide_platform::open_url(url)
     }
 }

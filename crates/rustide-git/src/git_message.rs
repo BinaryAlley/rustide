@@ -38,19 +38,25 @@ impl GitMessage {
         &self.text
     }
 
-    /// Returns the first line that names the reason, as far as that can be told: one that Git marks as an error, or else the first one that is no mere hint. It
-    /// is empty only when the message is.
+    /// Returns the first line that names the reason, as far as that can be told: one that Git marks as an error, one that a server rejected, or else the first
+    /// one that is no mere hint. It is empty only when the message is.
     pub(crate) fn reason(&self) -> &str {
         let lines = || self.text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with("hint:"));
         let first_with = |beginnings: [&str; 2]| lines().find(|line| beginnings.iter().any(|beginning| line.starts_with(beginning)));
+        let rejected = lines().find(|line| line.contains("[rejected]"));
         // When there is nothing to commit, Git says so without calling it an error, after a line that only names the branch.
-        first_with(["fatal:", "error:"]).or_else(|| first_with(["nothing ", "no changes "])).or_else(|| lines().next()).unwrap_or_default()
+        rejected.or_else(|| first_with(["fatal:", "error:"])).or_else(|| first_with(["nothing ", "no changes "])).or_else(|| lines().next()).unwrap_or_default()
     }
 
     /// Returns whether the message was longer and only its end is left.
     pub const fn is_shortened(&self) -> bool {
         self.is_shortened
     }
+}
+
+/// Returns `address` without what can be secret in it (GITBASE-036, GITBASE-091).
+pub(crate) fn redact_address(address: &str) -> String {
+    without_secrets(address.trim())
 }
 
 /// Returns `text` without what can be secret in its addresses. The work grows with the length of the text only, because a repository can make Git write

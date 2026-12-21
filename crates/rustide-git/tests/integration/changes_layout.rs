@@ -271,8 +271,18 @@ fn render_when_the_window_opens_should_mark_what_comes_later() {
         ..RepositorySnapshotOverrides::default()
     });
     let mut changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
-    let later = ["git.fetch-button", "git.pull-button", "git.push-button", "git.sync-button"];
-    let now = [COMMIT_BUTTON, COMMIT_MENU_BUTTON, "git.stage-all-button", "git-additional-operations-button", "git-branch-box-arrow"];
+    let later: [&str; 0] = [];
+    let now = [
+        COMMIT_BUTTON,
+        COMMIT_MENU_BUTTON,
+        "git.stage-all-button",
+        "git-additional-operations-button",
+        "git-branch-box-arrow",
+        "git.fetch-button",
+        "git.pull-button",
+        "git.push-button",
+        "git.sync-button",
+    ];
 
     // Act
     let washes = changes.git.boxes_painted(Theme::dark().colors.not_implemented_icon_wash);

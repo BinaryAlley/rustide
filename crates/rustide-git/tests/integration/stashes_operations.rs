@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::{
     changes_window::{ChangesWindow, modified, snapshot_of},
     git_shell::{GitShell, changed, work_folder, work_path},
+    remote_operations::add_bare_remote,
 };
 
 /// Opens the window on `repository`, whose service reads and writes with the installed Git.
@@ -293,6 +294,7 @@ fn pop_stash_when_it_applies_cleanly_should_remove_the_stash() {
 fn pop_stash_when_changes_conflict_should_keep_the_stash_and_show_unmerged_changes() {
     // Arrange
     let repository = repository_with_changes(&["a.txt"]);
+    add_bare_remote(&repository, "origin").expect("git works");
     repository.write("a.txt", "stashed\n").expect("the folder is writable");
     repository.git(["stash", "push", "--quiet", "--message", "mine"]).expect("git works");
     let stash = newest_stash(&repository);

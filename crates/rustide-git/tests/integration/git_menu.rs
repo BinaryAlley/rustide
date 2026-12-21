@@ -43,6 +43,25 @@ const NEEDS_RUN_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[Permissi
 /// The commands that only open the Options window, which belongs to the user (OPTIONS-080, OPTIONS-084).
 const OPTIONS_WINDOW_ONLY: AgentAccess = AgentAccess::UserOnly { reason: OPTIONS_WINDOW_REASON };
 
+/// Why agents cannot change the remotes of a repository (GITBASE-087).
+const REMOTES_USER_ONLY: AgentAccess = AgentAccess::UserOnly { reason: "Only the user can change the remotes of a repository." };
+
+/// Returns whether the command `id` of the Git menu does something now: the rows of stage 4 work, and the folder and terminal work since stage 2.
+fn is_implemented_now(id: &str) -> bool {
+    matches!(
+        id,
+        "git.fetch"
+            | "git.pull"
+            | "git.push"
+            | "git.sync"
+            | "git.new-branch"
+            | "git.manage-remotes"
+            | "git.open-in-browser"
+            | "git.open-in-file-manager"
+            | "git.open-in-terminal"
+    )
+}
+
 /// One row of the Git menu as the spec describes it. Every command row and submenu row of stage 1 is red (GITMENU-002, NOTDONE-001, NOTDONE-002).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Row {
@@ -115,7 +134,7 @@ const COMMANDS: [CommandExpectation; 15] = [
         access: NEEDS_RUN_PROGRAMS,
     },
     CommandExpectation { id: "git.open-in-terminal", label: OPEN_IN_TERMINAL_LABEL, shortcut: None, icon: Some("terminal"), access: NEEDS_RUN_PROGRAMS },
-    CommandExpectation { id: "git.manage-remotes", label: "Manage Remotes...", shortcut: None, icon: Some("gear"), access: OPTIONS_WINDOW_ONLY },
+    CommandExpectation { id: "git.manage-remotes", label: "Manage Remotes...", shortcut: None, icon: Some("gear"), access: REMOTES_USER_ONLY },
     CommandExpectation { id: "git.show-settings", label: "Settings", shortcut: None, icon: Some("gear"), access: OPTIONS_WINDOW_ONLY },
 ];
 
@@ -207,7 +226,7 @@ fn is_as_expected(shell: &GitShell, row: &Value, expected: Row) -> bool {
         Row::Submenu(label) => row == &json!({ "kind": "submenu", "label": label, "isImplemented": false, "rows": [] }),
         Row::Command(id, label, shortcut, icon, is_enabled) => {
             let shown = ["kind", "command", "label", "shortcut", "isEnabled", "isImplemented"].map(|name| row.get(name).cloned().unwrap_or(Value::Null));
-            let is_implemented = matches!(id, "git.open-in-file-manager" | "git.open-in-terminal" | "git.new-branch");
+            let is_implemented = is_implemented_now(id);
             shown == [json!("command"), json!(id), json!(label), json!(shortcut), json!(is_enabled), json!(is_implemented)] && icon_of(shell, id) == icon
         }
     }
@@ -311,7 +330,7 @@ fn git_menu_when_a_row_is_activated_should_report_that_its_command_is_not_implem
         let registered = command.expect("the command of the menu is registered");
         assert_eq!((registered.label, registered.shortcut, registered.icon), (expected.label, expected.shortcut, expected.icon), "command: {}", expected.id);
         assert_eq!(registered.agent_access, expected.access, "command: {}", expected.id);
-        if matches!(expected.id, "git.open-in-file-manager" | "git.open-in-terminal" | "git.new-branch") {
+        if is_implemented_now(expected.id) {
             assert_eq!((registered.availability, is_implemented), (CommandAvailability::Available, true), "command: {}", expected.id);
             if expected.id == "git.new-branch" {
                 let outcome = shell.run(expected.id, &[]);

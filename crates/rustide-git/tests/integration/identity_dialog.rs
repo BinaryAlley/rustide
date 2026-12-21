@@ -312,7 +312,23 @@ fn confirm_identity_when_the_message_changed_meanwhile_should_commit_the_attempt
         | GitOperation::CreateBranch { .. }
         | GitOperation::RenameBranch { .. }
         | GitOperation::DeleteBranch { .. }
-        | GitOperation::RestoreBranch { .. }) => format!("{other:?}"),
+        | GitOperation::RestoreBranch { .. }
+        | GitOperation::Fetch { .. }
+        | GitOperation::Pull { .. }
+        | GitOperation::Push { .. }
+        | GitOperation::PushTags { .. }
+        | GitOperation::ForcePush { .. }
+        | GitOperation::Sync { .. }
+        | GitOperation::CommitAndPush { .. }
+        | GitOperation::CommitAndSync { .. }
+        | GitOperation::AbortOperation { .. }
+        | GitOperation::ContinueOperation { .. }
+        | GitOperation::SkipCommit { .. }
+        | GitOperation::ResolveConflict { .. }
+        | GitOperation::AddRemote { .. }
+        | GitOperation::EditRemote { .. }
+        | GitOperation::RemoveRemote { .. }
+        | GitOperation::DeleteRemoteBranch { .. }) => format!("{other:?}"),
     };
     assert!(commit.end(OperationOutcome::Succeeded { commit: Some("1a2b3c4d".to_owned()) }));
     shell.answer_reads(&clean);

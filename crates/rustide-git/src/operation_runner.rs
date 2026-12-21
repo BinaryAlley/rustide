@@ -1,10 +1,14 @@
 //! The [`OperationRunner`] trait.
 
-use std::{fmt, path::Path};
+use std::{
+    fmt,
+    path::Path,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 use async_channel::Receiver;
 
-use crate::{GitOperation, OperationOutcome};
+use crate::{GitOperation, OperationOutcome, OperationProgress};
 
 /// Runs operations in repositories. [`crate::GitProgram`] does it with the installed Git.
 pub trait OperationRunner: fmt::Debug + Send + Sync {
@@ -20,10 +24,20 @@ pub struct RunningOperation {
     /// Asks the operation to stop, or `None` when it cannot be stopped (GITBASE-032). The outcome still arrives, and it can be another one than
     /// [`OperationOutcome::Cancelled`] when the operation had ended before.
     pub canceller: Option<Box<dyn FnOnce() + Send>>,
+    /// Where Git's progress arrives while the operation runs (GITBASE-031). It closes when the operation ends.
+    pub progress: Receiver<OperationProgress>,
+    /// Whether the operation can be stopped right now, for an operation whose later parts write files and cannot be stopped (GITBASE-032).
+    pub is_cancellable: Option<Arc<AtomicBool>>,
 }
 
 impl fmt::Debug for RunningOperation {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("RunningOperation").field("outcome", &self.outcome).field("can_cancel", &self.canceller.is_some()).finish()
+        formatter
+            .debug_struct("RunningOperation")
+            .field("outcome", &self.outcome)
+            .field("can_cancel", &self.canceller.is_some())
+            .field("progress", &self.progress)
+            .field("is_cancellable", &self.is_cancellable.is_some())
+            .finish_non_exhaustive()
     }
 }

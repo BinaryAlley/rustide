@@ -13,7 +13,7 @@ use rustide_editor::ZoomLevel;
 use rustide_theme::Theme;
 
 use crate::{
-    ActiveTheme, CommandDispatcher, MenuChoice, MenuGeometry, MenuRowShape, RowHighlight, icon_of_size,
+    ActiveTheme, CommandDispatcher, MenuChoice, MenuGeometry, MenuRowShape, RowHighlight, TooltipView, icon_of_size,
     menu_group::visible_rows,
     menu_place::{menu_place, submenu_place},
     popup_layer::{Popup, PopupFocus, popup_backdrop, popup_panel},
@@ -66,8 +66,10 @@ pub enum MenuPopupEvent {
 pub struct MenuPopup {
     /// The rows.
     content: MenuContent,
-    /// The window position of the menu's top left corner.
+    /// The window position of the menu's top left corner, or of its bottom left corner when it opens above the status bar (GITBAR-012).
     origin: Point<Pixels>,
+    /// Whether the menu opens with its bottom edge at `origin`, as the menus of the status bar do (GITBAR-012).
+    is_above: bool,
     /// The row index of the open submenu at each depth.
     open_path: Vec<usize>,
     /// The highlighted row of the menu opened last, or of the list.
@@ -121,6 +123,8 @@ struct ResolvedRow {
     icon: Option<&'static str>,
     /// Whether the row's command, or a command row of its submenu, is implemented (NOTDONE-001, NOTDONE-002).
     is_implemented: bool,
+    /// The tooltip of the row, if it has one (GITCONFLICT-023).
+    tooltip: Option<SharedString>,
 }
 
 /// What clicking a row does.
@@ -142,10 +146,21 @@ impl MenuPopup {
     /// Creates a menu of those of `items` whose commands are visible now ([`CommandDispatcher::set_visibility`]), whose top left corner is at `origin` in
     /// `window`, and gives it the focus.
     pub fn new(items: Vec<MenuItem>, origin: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
+        Self::with_origin(items, origin, false, window, context)
+    }
+
+    /// Creates a menu like [`MenuPopup::new`] whose bottom left corner is at `origin`, as the menus above the status bar open (GITBAR-012).
+    pub fn new_above(items: Vec<MenuItem>, origin: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
+        Self::with_origin(items, origin, true, window, context)
+    }
+
+    /// Creates a menu of `items` whose top or bottom left corner is at `origin`, as `is_above` says.
+    fn with_origin(items: Vec<MenuItem>, origin: Point<Pixels>, is_above: bool, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
         let focus = PopupFocus::take(window, context);
         Self {
             content: MenuContent::Items(visible_rows(items, context)),
             origin,
+            is_above,
             open_path: Vec::new(),
             highlight: RowHighlight::default(),
             focus,
@@ -197,6 +212,7 @@ impl MenuPopup {
         Self {
             content: rows,
             origin,
+            is_above: false,
             open_path: Vec::new(),
             highlight: RowHighlight::starting_at(checked),
             focus,
@@ -394,6 +410,7 @@ impl MenuPopup {
         let (panel_size, window_size) = (size(px(geometry.width), px(geometry.height)), window.viewport_size());
         let place = match parent {
             Some((parent_place, row_top)) => submenu_place(parent_place, row_top, panel_size, window_size),
+            None if self.is_above => menu_place(point(self.origin.x, self.origin.y - panel_size.height), panel_size, window_size),
             None => menu_place(self.origin, panel_size, window_size),
         };
         let open_row_top = open_index.and_then(|index| geometry.row_tops.get(index)).map(|top| px(*top));
@@ -471,6 +488,7 @@ impl MenuPopup {
             shortcut: None,
             icon: choice.is_checked.then_some(CHECK_ICON),
             is_implemented: CommandDispatcher::is_implemented(context, choice.command),
+            tooltip: None,
         };
         let placement = RowPlacement { depth: 0, index, top: 1.0, look };
         div()
@@ -513,6 +531,9 @@ impl MenuPopup {
             .border_color(transparent_black())
             .text_color(to_color(text_color));
         element = element.children(render_row_content(row, inner_left, geometry, theme, window));
+        if let Some(tooltip) = &row.tooltip {
+            element = element.tooltip(TooltipView::builder(tooltip.clone()));
+        }
         if !is_enabled {
             return element.into_any_element();
         }
@@ -654,6 +675,7 @@ fn resolve_row(item: &MenuItem, is_in_submenu: bool, app: &App) -> ResolvedRow {
                 shortcut: command.as_ref().and_then(|command| command.shortcut).map(SharedString::from),
                 icon: command.as_ref().and_then(|command| command.icon),
                 is_implemented,
+                tooltip: None,
             }
         }
         MenuItem::CommandRow(row) => {
@@ -662,11 +684,16 @@ fn resolve_row(item: &MenuItem, is_in_submenu: bool, app: &App) -> ResolvedRow {
                 action: if row.is_available { plain.action } else { RowAction::Disabled },
                 label: row.shown_label().map_or(plain.label, |label| label.to_owned().into()),
                 icon: if row.is_checked.is_some() { row.is_checked.and_then(|is_checked| is_checked.then_some(CHECK_ICON)) } else { plain.icon },
+                tooltip: row.tooltip.clone().map(SharedString::from),
                 ..plain
             }
         }
-        MenuItem::Submenu { label, .. } => ResolvedRow { action: RowAction::OpenSubmenu, label: (*label).into(), shortcut: None, icon: None, is_implemented },
-        MenuItem::Separator => ResolvedRow { action: RowAction::Separator, label: SharedString::default(), shortcut: None, icon: None, is_implemented },
+        MenuItem::Submenu { label, .. } => {
+            ResolvedRow { action: RowAction::OpenSubmenu, label: (*label).into(), shortcut: None, icon: None, is_implemented, tooltip: None }
+        }
+        MenuItem::Separator => {
+            ResolvedRow { action: RowAction::Separator, label: SharedString::default(), shortcut: None, icon: None, is_implemented, tooltip: None }
+        }
     }
 }
 

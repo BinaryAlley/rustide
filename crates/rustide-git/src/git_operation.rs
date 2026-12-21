@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 
 use rustide_platform::path_from_bytes;
 
-use crate::{GitMessage, RepositoryPath};
+use crate::{GitMessage, OngoingOperationKind, RepositoryPath};
 
-/// Something that changes the repository or the user's Git configuration (GITBASE-030).
+/// Something that changes the repository or the user's Git configuration, or exchanges commits with a server (GITBASE-030).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitOperation {
     /// Puts the present content of files into the next commit (GITCHANGES-060). A file in conflict counts as resolved, unless it still holds conflict markers
@@ -174,6 +174,141 @@ pub enum GitOperation {
         /// The whole id of the commit to make it at.
         commit: String,
     },
+    /// Gets the new commits and branches of `remote` without changing any file (GITREMOTE-030).
+    Fetch {
+        /// The remote's name.
+        remote: String,
+    },
+    /// Fetches `upstream_branch` from `remote` and brings its commits into the checked-out branch, by merging or, where the configuration says so, by rebasing
+    /// (GITREMOTE-032).
+    Pull {
+        /// The remote's name.
+        remote: String,
+        /// The branch's name on the server.
+        upstream_branch: String,
+    },
+    /// Sends `branch` to `remote`, and makes it follow the branch there when it follows none yet (GITREMOTE-040).
+    Push {
+        /// The remote's name.
+        remote: String,
+        /// The checked-out branch's name.
+        branch: String,
+        /// Whether the branch is made to follow the branch on `remote` after the push.
+        set_upstream: bool,
+    },
+    /// Sends the tags that `remote` does not have (GITREMOTE-046).
+    PushTags {
+        /// The remote's name.
+        remote: String,
+    },
+    /// Replaces `branch` on `remote` with the checked-out branch, if the server still has what was last fetched (GITREMOTE-044).
+    ForcePush {
+        /// The remote's name.
+        remote: String,
+        /// The checked-out branch's name.
+        branch: String,
+    },
+    /// Pulls and then pushes, as one operation (GITREMOTE-050).
+    Sync {
+        /// The remote to pull from.
+        pull_remote: String,
+        /// The branch's name on the server that is pulled.
+        upstream_branch: String,
+        /// The remote to push to.
+        push_remote: String,
+        /// The checked-out branch's name.
+        branch: String,
+        /// Whether the branch is made to follow the branch on `push_remote` after the push.
+        set_upstream: bool,
+    },
+    /// Commits and then pushes, as one operation (GITCHANGES-039).
+    CommitAndPush {
+        /// The message exactly as it is committed, with lines that start with "#" (GITCHANGES-032).
+        message: String,
+        /// What is committed.
+        scope: CommitScope,
+        /// Whether the commit replaces the last one (GITCHANGES-070).
+        is_amend: bool,
+        /// The remote's name.
+        remote: String,
+        /// The checked-out branch's name.
+        branch: String,
+        /// Whether the branch is made to follow the branch on `remote` after the push.
+        set_upstream: bool,
+    },
+    /// Commits and then syncs, as one operation (GITCHANGES-039).
+    CommitAndSync {
+        /// The message exactly as it is committed, with lines that start with "#" (GITCHANGES-032).
+        message: String,
+        /// What is committed.
+        scope: CommitScope,
+        /// Whether the commit replaces the last one (GITCHANGES-070).
+        is_amend: bool,
+        /// The remote to pull from.
+        pull_remote: String,
+        /// The branch's name on the server that is pulled.
+        upstream_branch: String,
+        /// The remote to push to.
+        push_remote: String,
+        /// The checked-out branch's name.
+        branch: String,
+        /// Whether the branch is made to follow the branch on `push_remote` after the push.
+        set_upstream: bool,
+    },
+    /// Aborts the merge, rebase, cherry-pick or revert in progress (GITCONFLICT-030).
+    AbortOperation {
+        /// What is in progress.
+        operation: OngoingOperationKind,
+    },
+    /// Continues the rebase, cherry-pick or revert in progress (GITCONFLICT-003, GITCONFLICT-050).
+    ContinueOperation {
+        /// What is in progress.
+        operation: OngoingOperationKind,
+    },
+    /// Leaves out the commit that a rebase, cherry-pick or revert stopped at (GITCONFLICT-003, GITCONFLICT-050).
+    SkipCommit {
+        /// What is in progress.
+        operation: OngoingOperationKind,
+    },
+    /// Replaces a file in conflict by the whole version of one side and resolves it (GITCONFLICT-022).
+    ResolveConflict {
+        /// The file in conflict.
+        path: RepositoryPath,
+        /// The side whose version is kept.
+        side: ConflictSide,
+    },
+    /// Adds a remote to the repository (GITREMOTE-060).
+    AddRemote {
+        /// The remote's name.
+        name: String,
+        /// The address to fetch from.
+        fetch_address: String,
+        /// The address to push to, which is the fetch address when left out.
+        push_address: Option<String>,
+    },
+    /// Changes a remote's name and addresses (GITREMOTE-060).
+    EditRemote {
+        /// The remote's present name.
+        remote: String,
+        /// The remote's new name, which is its present name when it stays.
+        name: String,
+        /// The address to fetch from.
+        fetch_address: String,
+        /// The address to push to, which is the fetch address when left out.
+        push_address: Option<String>,
+    },
+    /// Removes a remote from the repository (GITREMOTE-060).
+    RemoveRemote {
+        /// The remote's name.
+        name: String,
+    },
+    /// Deletes a branch on a server (GITBRANCH-053).
+    DeleteRemoteBranch {
+        /// The remote's name.
+        remote: String,
+        /// The branch's name on the server.
+        branch: String,
+    },
 }
 
 /// What a stash puts aside and what stays (GITSTASH-010).
@@ -212,6 +347,15 @@ pub enum StashReapply {
     Leave,
 }
 
+/// One side of a file in conflict, as Rustide calls it (GITCONFLICT-023).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConflictSide {
+    /// The side with the user's own commits, which is Git's "ours" except during a rebase.
+    Current,
+    /// The other side, which is Git's "theirs" except during a rebase.
+    Incoming,
+}
+
 impl GitOperation {
     /// Returns the files on disk that the operation changes, as paths below `top_folder`, so that open documents can follow them (GITBASE-052).
     pub(crate) fn changed_paths(&self, top_folder: &Path) -> Vec<PathBuf> {
@@ -219,7 +363,7 @@ impl GitOperation {
         let paths: Vec<Option<PathBuf>> = match self {
             Self::UndoChanges { restore, delete } => restore.iter().chain(delete).map(path_of).collect(),
             Self::Ignore { .. } => vec![Some(top_folder.join(".gitignore"))],
-            Self::DeleteFile { path } => vec![path_of(path)],
+            Self::DeleteFile { path } | Self::ResolveConflict { path, .. } => vec![path_of(path)],
             Self::Stage { .. }
             | Self::Unstage { .. }
             | Self::Commit { .. }
@@ -240,7 +384,22 @@ impl GitOperation {
             | Self::CreateBranch { .. }
             | Self::RenameBranch { .. }
             | Self::DeleteBranch { .. }
-            | Self::RestoreBranch { .. } => Vec::new(),
+            | Self::RestoreBranch { .. }
+            | Self::Fetch { .. }
+            | Self::Pull { .. }
+            | Self::Push { .. }
+            | Self::PushTags { .. }
+            | Self::ForcePush { .. }
+            | Self::Sync { .. }
+            | Self::CommitAndPush { .. }
+            | Self::CommitAndSync { .. }
+            | Self::AbortOperation { .. }
+            | Self::ContinueOperation { .. }
+            | Self::SkipCommit { .. }
+            | Self::AddRemote { .. }
+            | Self::EditRemote { .. }
+            | Self::RemoveRemote { .. }
+            | Self::DeleteRemoteBranch { .. } => Vec::new(),
         };
         paths.into_iter().flatten().collect()
     }
@@ -254,6 +413,19 @@ impl GitOperation {
                 | Self::CreateBranch { is_checked_out: true, .. }
                 | Self::SwitchWithStash { .. }
                 | Self::CheckoutRemoteWithStash { .. }
+        )
+    }
+
+    /// Returns whether the operation can replace files of the working folder in ways that are not known before it runs (GITBASE-051, GITBASE-052).
+    pub(crate) const fn changes_working_folder(&self) -> bool {
+        matches!(
+            self,
+            Self::Pull { .. }
+                | Self::Sync { .. }
+                | Self::CommitAndSync { .. }
+                | Self::AbortOperation { .. }
+                | Self::ContinueOperation { .. }
+                | Self::SkipCommit { .. }
         )
     }
 }
@@ -308,7 +480,7 @@ impl IdentityScope {
     }
 
     /// Returns the scope that `name` names, with spaces around it aside, or `None` when it names none.
-    pub(crate) fn parse(name: &str) -> Option<Self> {
+    pub fn parse(name: &str) -> Option<Self> {
         match name.trim() {
             "all" => Some(Self::AllRepositories),
             "repository" => Some(Self::ThisRepository),
@@ -336,6 +508,13 @@ pub enum OperationOutcome {
         /// The short id of the commit it made, if it made one.
         commit: Option<String>,
     },
+    /// It did what it was to do and has a result that the message bar names, such as what a fetch brought (GITREMOTE-030, GITREMOTE-040).
+    Reported {
+        /// What the message bar says.
+        report: OperationReport,
+    },
+    /// It ran and stopped where the user has work to do, such as a pull that met conflicts (GITREMOTE-034). It is a result, not a failure.
+    Stopped,
     /// It did not.
     Failed {
         /// Why.
@@ -347,6 +526,41 @@ pub enum OperationOutcome {
     Cancelled,
 }
 
+/// A result of an operation that the message bar says in our own words (GITBASE-034).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperationReport {
+    /// A fetch brought these commits for the branch (GITREMOTE-030).
+    Fetched {
+        /// The remote's name.
+        remote: String,
+        /// The branch that was counted, when there is one checked out.
+        branch: Option<String>,
+        /// How many commits are new on the branch, zero when nothing came.
+        new_commits: u64,
+    },
+    /// A push sent `branch` to `remote` (GITREMOTE-040).
+    Pushed {
+        /// The branch that was sent.
+        branch: String,
+        /// The remote's name.
+        remote: String,
+        /// The commit that was made first, when the operation also committed (GITCHANGES-039).
+        after_commit: Option<String>,
+    },
+    /// A push sent the tags to `remote` (GITREMOTE-046).
+    TagsPushed {
+        /// The remote's name.
+        remote: String,
+    },
+    /// A branch was deleted on `remote` (GITBRANCH-053).
+    RemoteBranchDeleted {
+        /// The remote's name.
+        remote: String,
+        /// The branch's name on the server.
+        branch: String,
+    },
+}
+
 /// Why an operation failed, as far as it makes a difference to what the user can do.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FailureReason {
@@ -356,11 +570,13 @@ pub enum FailureReason {
     Locked,
     /// The operation stopped because changes do not fit: files are in conflict (GITCONFLICT-002, GITSTASH-022).
     Conflicts,
-    /// Git refused to change branches because uncommitted changes are in the way, and named these files (GITBRANCH-022, GITBRANCH-063).
+    /// Git refused to change branches because uncommitted changes are in the way, and named these files (GITBRANCH-022, GITBRANCH-063, GITREMOTE-033).
     ChangesInTheWay {
         /// The files that Git named.
         files: Vec<String>,
     },
+    /// The commit that the operation made first was created, and the part after it failed (GITCHANGES-039).
+    AfterCommit,
     /// Anything else.
     Other,
 }

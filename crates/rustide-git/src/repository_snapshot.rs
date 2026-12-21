@@ -2,10 +2,11 @@
 
 use std::{
     borrow::Cow,
+    collections::BTreeMap,
     path::{Component, Path, PathBuf, is_separator},
 };
 
-use crate::{ChangeKind, ChangeSection, ChangedFile, OngoingOperation, RepositoryPath, Stash, changes_filter::ChangesFilter};
+use crate::{ChangeKind, ChangeSection, ChangedFile, OngoingOperation, Remote, RemoteAhead, RepositoryPath, Stash, changes_filter::ChangesFilter};
 
 /// Everything the Git parts show about a repository, as it was at one moment (GITBASE-010). It never changes; the next read makes a new one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,6 +43,14 @@ pub struct RepositorySnapshot {
     pub ignored_files: Vec<RepositoryPath>,
     /// The stashes of the repository, newest first (GITSTASH-002, GITSTASH-030).
     pub stashes: Vec<Stash>,
+    /// The repository's remotes, in Git's order, with addresses without secrets (GITREMOTE-060, GITREMOTE-071).
+    pub remotes: Vec<Remote>,
+    /// The remote that the user's Git configuration names for pushing, when it names one (GITREMOTE-041).
+    pub push_remote: Option<String>,
+    /// For each remote that has a branch of the checked-out branch's name, the commits that only it has (GITREMOTE-044).
+    pub server_ahead: Vec<RemoteAhead>,
+    /// The content hashes of the files in conflict as they are on disk now, for telling an edited one later (GITCONFLICT-022).
+    pub conflict_hashes: BTreeMap<RepositoryPath, u64>,
 }
 
 impl RepositorySnapshot {
@@ -103,6 +112,55 @@ impl RepositorySnapshot {
     /// does not have, in a repository with a remote that was fetched.
     pub(crate) fn is_last_commit_on_server(&self) -> bool {
         self.commit.is_some() && self.commit_counts.is_some_and(|counts| counts.outgoing == 0)
+    }
+
+    /// Returns the remote with `name`, if there is one.
+    pub fn remote(&self, name: &str) -> Option<&Remote> {
+        self.remotes.iter().find(|remote| remote.name == name)
+    }
+
+    /// Returns the remote whose branch the checked-out branch follows, if any (GITREMOTE-030, GITREMOTE-031).
+    pub fn followed_remote(&self) -> Option<&Remote> {
+        let followed = self.followed_branch.as_ref()?;
+        self.remotes
+            .iter()
+            .filter(|remote| followed.name.strip_prefix(remote.name.as_str()).is_some_and(|rest| rest.starts_with('/')))
+            .max_by_key(|remote| remote.name.len())
+    }
+
+    /// Returns the name of the branch that the checked-out branch follows, without its remote's name before it (GITREMOTE-032).
+    pub fn followed_upstream_branch(&self) -> Option<&str> {
+        let followed = self.followed_branch.as_ref()?;
+        match self.followed_remote() {
+            Some(remote) => followed.name.strip_prefix(remote.name.as_str()).and_then(|rest| rest.strip_prefix('/')),
+            None => followed.name.split_once('/').map(|(_, branch)| branch),
+        }
+    }
+
+    /// Returns the remote that Fetch and Pull would use: the one the branch follows, without one the only remote there is, or `origin` (GITREMOTE-031).
+    pub fn chosen_fetch_remote(&self) -> Option<&Remote> {
+        self.followed_remote().or_else(|| (self.remotes.len() == 1).then(|| self.remotes.first()).flatten()).or_else(|| self.remote("origin"))
+    }
+
+    /// Returns the remote that Push would use: the one the user's configuration sets for pushing, then as [`Self::chosen_fetch_remote`] (GITREMOTE-041).
+    pub fn chosen_push_remote(&self) -> Option<&Remote> {
+        self.push_remote.as_deref().and_then(|name| self.remote(name)).or_else(|| self.chosen_fetch_remote())
+    }
+
+    /// Returns whether the branch follows a branch that is on the server (GITREMOTE-010).
+    pub(crate) fn follows_server_branch(&self) -> bool {
+        self.branch.is_some() && self.followed_branch.as_ref().is_some_and(|followed| !followed.is_gone) && self.followed_remote().is_some()
+    }
+
+    /// Returns the page that Open in Browser opens: that of the remote the branch follows, or else of `origin` (GITREMOTE-021).
+    pub fn web_page_url(&self) -> Option<String> {
+        let remote = self.followed_remote().or_else(|| self.remote("origin"))?;
+        remote.web_page_url()
+    }
+
+    /// Returns the commits that the branch `branch` on `remote` has and the checked-out branch does not, when they are known (GITREMOTE-044).
+    pub fn remote_ahead(&self, remote: &str, branch: &str) -> Option<&RemoteAhead> {
+        self.server_ahead.iter().find(|ahead| ahead.remote == remote && ahead.branch == branch)
     }
 
     /// Returns the path in the repository of the open document at `path`, or `None` when it is not in it or lies in Git's own data. Letters that differ only in

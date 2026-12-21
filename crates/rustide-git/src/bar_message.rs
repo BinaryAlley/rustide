@@ -3,7 +3,28 @@
 use rustide_commands::{CommandArguments, CommandId};
 use serde_json::{Value, json};
 
-use crate::{FailureReason, GitMessage, OperationOutcome, operation_kind::OperationKind};
+use crate::{FailureReason, GitMessage, OperationOutcome, OperationReport, operation_kind::OperationKind};
+
+/// The sentence that the message bar adds when no credential helper or SSH key could answer (GITBASE-041, GITBASE-042).
+const CREDENTIAL_HELP: &str = "Set up a credential helper for this server, or an SSH key that the ssh-agent knows.";
+
+/// What in Git's output shows that it needed credentials that no helper or key could give (GITBASE-041, GITBASE-042).
+const CREDENTIAL_HINTS: [&str; 14] = [
+    "could not read username",
+    "could not read password",
+    "terminal prompts disabled",
+    "authentication failed",
+    "permission denied (publickey",
+    "host key verification failed",
+    "remote host identification has changed",
+    "the authenticity of host",
+    "http basic: access denied",
+    "support for password authentication was removed",
+    "returned error: 401",
+    "returned error: 403",
+    "invalid username or password",
+    "access denied",
+];
 
 /// A link in the message bar that runs a command, such as "Stage the Rename" (GITCHANGES-066).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,27 +61,74 @@ pub(crate) struct BarMessage {
     details: Option<GitMessage>,
     /// The link that the message offers, if any.
     action: Option<BarAction>,
+    /// Whether Rustide takes the message away once no file is in conflict any more (GITCONFLICT-002).
+    clears_when_conflicts_are_gone: bool,
 }
 
 impl BarMessage {
     /// Creates a message that is about no failure.
     pub(crate) fn information(text: impl Into<String>) -> Self {
-        Self { is_warning: false, text: text.into(), details: None, action: None }
+        Self { is_warning: false, text: text.into(), details: None, action: None, clears_when_conflicts_are_gone: false }
     }
 
     /// Creates a message that is about no failure and offers the link `action`.
     pub(crate) fn information_with_action(text: impl Into<String>, action: BarAction) -> Self {
-        Self { is_warning: false, text: text.into(), details: None, action: Some(action) }
+        Self { is_warning: false, text: text.into(), details: None, action: Some(action), clears_when_conflicts_are_gone: false }
     }
 
     /// Creates a message about something that did not work, which `problem` says in a sentence.
     pub(crate) fn warning(text: impl Into<String>) -> Self {
-        Self { is_warning: true, text: text.into(), details: None, action: None }
+        Self { is_warning: true, text: text.into(), details: None, action: None, clears_when_conflicts_are_gone: false }
     }
 
     /// Creates the message that an operation of `kind` did not work because of `problem`, which is a sentence.
     pub(crate) fn failure(kind: OperationKind, problem: &str) -> Self {
-        Self { is_warning: true, text: format!("{}. {problem}", kind.failure()), details: None, action: None }
+        Self { is_warning: true, text: format!("{}. {problem}", kind.failure()), details: None, action: None, clears_when_conflicts_are_gone: false }
+    }
+
+    /// Returns the message for an operation of `kind` that stopped with conflicts, which `conflicts` files are (GITREMOTE-034, GITCONFLICT-002).
+    pub(crate) fn stopped(kind: OperationKind, conflicts: usize) -> Self {
+        let files = if conflicts == 1 { "1 file has conflicts".to_owned() } else { format!("{conflicts} files have conflicts") };
+        let text = match kind {
+            OperationKind::Pull => format!("Pull stopped: {files}."),
+            OperationKind::Sync => format!("Pull stopped: {files}. Nothing was pushed."),
+            OperationKind::CommitAndSync => format!("The commit was created, but the pull stopped: {files}. Nothing was pushed."),
+            OperationKind::ContinueOperation
+            | OperationKind::SkipCommit
+            | OperationKind::Stage
+            | OperationKind::Unstage
+            | OperationKind::Commit
+            | OperationKind::SetIdentity
+            | OperationKind::UndoChanges
+            | OperationKind::Ignore
+            | OperationKind::DeleteFile
+            | OperationKind::Fetch
+            | OperationKind::Push
+            | OperationKind::PushTags
+            | OperationKind::ForcePush
+            | OperationKind::CommitAndPush
+            | OperationKind::AbortOperation
+            | OperationKind::ResolveConflict
+            | OperationKind::AddRemote
+            | OperationKind::EditRemote
+            | OperationKind::RemoveRemote
+            | OperationKind::DeleteRemoteBranch
+            | OperationKind::Stash
+            | OperationKind::ApplyStash
+            | OperationKind::PopStash
+            | OperationKind::DropStash
+            | OperationKind::DropAllStashes
+            | OperationKind::RestoreStash
+            | OperationKind::Merge
+            | OperationKind::Rebase
+            | OperationKind::SwitchWithStash
+            | OperationKind::Checkout
+            | OperationKind::NewBranch
+            | OperationKind::RenameBranch
+            | OperationKind::DeleteBranch
+            | OperationKind::RestoreBranch => format!("The operation stopped: {files}."),
+        };
+        Self { is_warning: true, text, details: None, action: None, clears_when_conflicts_are_gone: true }
     }
 
     /// Returns the message for an operation of `kind` that ended with `outcome`, which is `None` when nobody knows how it ended. Most that succeed have none.
@@ -72,35 +140,16 @@ impl BarMessage {
                 let rest = if leaves_changes { " Some changes were not staged and are not part of it." } else { "" };
                 Self::information(created + rest)
             }),
-            Some(OperationOutcome::Cancelled) => {
-                Some(Self::information(if kind == OperationKind::Commit { "The commit was cancelled." } else { "The operation was cancelled." }))
-            }
+            Some(OperationOutcome::Reported { report }) => Some(Self::information(report_text(report))),
+            Some(OperationOutcome::Stopped) => None,
+            Some(OperationOutcome::Cancelled) => Some(if kind == OperationKind::Commit {
+                Self::information("The commit was cancelled.")
+            } else {
+                Self::information(format!("{} was cancelled.", kind.activity()))
+            }),
             Some(OperationOutcome::Failed { reason, message }) => {
-                let cause = if matches!(kind, OperationKind::ApplyStash | OperationKind::PopStash) {
-                    stash_refusal_cause(message)
-                } else {
-                    message.reason().to_owned()
-                };
-                let cause = cause.as_str();
-                let failure = kind.failure();
-                let text = match reason {
-                    FailureReason::Conflicts => conflict_text(kind),
-                    FailureReason::Other => format!("{failure}. {cause}"),
-                    FailureReason::UnknownAuthor => {
-                        format!("{failure}, because Git does not know the name and e-mail address for your commits. {cause}")
-                    }
-                    FailureReason::Locked => {
-                        let named_cause = if cause.is_empty() { String::new() } else { format!(" {cause}") };
-                        format!(
-                            "{failure}, because another program is using the repository.{named_cause} The lock file it names may be removed when no Git is running."
-                        )
-                    }
-                    FailureReason::ChangesInTheWay { files } => {
-                        let named_cause = if cause.is_empty() { String::new() } else { format!(" {cause}") };
-                        format!("{failure}. Commit or undo the changes to these files first: {}.{named_cause}", files.join(", "))
-                    }
-                };
-                Some(Self { is_warning: true, text: text.trim_end().to_owned(), details: Some(message.clone()), action: None })
+                let text = failure_text(kind, reason, message);
+                Some(Self { is_warning: true, text, details: Some(message.clone()), action: None, clears_when_conflicts_are_gone: false })
             }
             None => Some(Self::failure(kind, "Nobody knows how it ended, because Git could not be followed.")),
         }
@@ -124,6 +173,11 @@ impl BarMessage {
     /// Returns whether the message is about something that did not work, so that it stays when the next operation starts.
     pub(crate) const fn is_warning(&self) -> bool {
         self.is_warning
+    }
+
+    /// Returns whether Rustide takes the message away once no file is in conflict any more (GITCONFLICT-002).
+    pub(crate) const fn clears_when_conflicts_are_gone(&self) -> bool {
+        self.clears_when_conflicts_are_gone
     }
 
     /// Returns the message as automation shows it.
@@ -180,9 +234,140 @@ fn conflict_text(kind: OperationKind) -> String {
         | OperationKind::NewBranch
         | OperationKind::RenameBranch
         | OperationKind::DeleteBranch
-        | OperationKind::RestoreBranch => "The operation stopped with conflicts. Resolve them in Unmerged Changes.",
+        | OperationKind::RestoreBranch
+        | OperationKind::Fetch
+        | OperationKind::Pull
+        | OperationKind::Push
+        | OperationKind::PushTags
+        | OperationKind::Sync
+        | OperationKind::ForcePush
+        | OperationKind::CommitAndPush
+        | OperationKind::CommitAndSync
+        | OperationKind::AbortOperation
+        | OperationKind::ContinueOperation
+        | OperationKind::SkipCommit
+        | OperationKind::ResolveConflict
+        | OperationKind::AddRemote
+        | OperationKind::EditRemote
+        | OperationKind::RemoveRemote
+        | OperationKind::DeleteRemoteBranch => "The operation stopped with conflicts. Resolve them in Unmerged Changes.",
     };
     text.to_owned()
+}
+
+/// Returns the sentence that the message bar says about an operation of `kind` that failed with `reason` and `message`: why, and what to do.
+fn failure_text(kind: OperationKind, reason: &FailureReason, message: &GitMessage) -> String {
+    let refusal = matches!(kind, OperationKind::ApplyStash | OperationKind::PopStash).then(|| stash_refusal_cause(message));
+    let cause = refusal.as_deref().unwrap_or_else(|| message.reason());
+    let failure = kind.failure();
+    let text = match reason {
+        FailureReason::Conflicts => conflict_text(kind),
+        FailureReason::Other => format!("{failure}. {cause}"),
+        FailureReason::UnknownAuthor => format!("{failure}, because Git does not know the name and e-mail address for your commits. {cause}"),
+        FailureReason::Locked => {
+            let named_cause = if cause.is_empty() { String::new() } else { format!(" {cause}") };
+            format!("{failure}, because another program is using the repository.{named_cause} The lock file it names may be removed when no Git is running.")
+        }
+        FailureReason::ChangesInTheWay { files } => {
+            let names: Vec<String> = if files.is_empty() { local_change_files(message.as_str()) } else { files.clone() };
+            let listed = if names.is_empty() { cause.to_owned() } else { names.join(", ") };
+            let unpushed = if kind == OperationKind::Sync { " Nothing was pushed." } else { "" };
+            format!("{failure}. The changes to {listed} must be committed or undone first.{unpushed}")
+        }
+        FailureReason::AfterCommit => match kind {
+            OperationKind::CommitAndPush => format!("The commit was created, but the push failed. {cause}"),
+            OperationKind::CommitAndSync => format!("The commit was created, but the sync failed. {cause}"),
+            OperationKind::Stage
+            | OperationKind::Unstage
+            | OperationKind::Commit
+            | OperationKind::SetIdentity
+            | OperationKind::UndoChanges
+            | OperationKind::Ignore
+            | OperationKind::DeleteFile
+            | OperationKind::Stash
+            | OperationKind::ApplyStash
+            | OperationKind::PopStash
+            | OperationKind::DropStash
+            | OperationKind::DropAllStashes
+            | OperationKind::RestoreStash
+            | OperationKind::Merge
+            | OperationKind::Rebase
+            | OperationKind::SwitchWithStash
+            | OperationKind::Checkout
+            | OperationKind::NewBranch
+            | OperationKind::RenameBranch
+            | OperationKind::DeleteBranch
+            | OperationKind::RestoreBranch
+            | OperationKind::Fetch
+            | OperationKind::Pull
+            | OperationKind::Push
+            | OperationKind::PushTags
+            | OperationKind::Sync
+            | OperationKind::ForcePush
+            | OperationKind::AbortOperation
+            | OperationKind::ContinueOperation
+            | OperationKind::SkipCommit
+            | OperationKind::ResolveConflict
+            | OperationKind::AddRemote
+            | OperationKind::EditRemote
+            | OperationKind::RemoveRemote
+            | OperationKind::DeleteRemoteBranch => format!("{failure}. {cause}"),
+        },
+    };
+    if needs_credentials(message.as_str()) { format!("{} {CREDENTIAL_HELP}", text.trim_end()) } else { text.trim_end().to_owned() }
+}
+
+/// Returns what the message bar says about `report`, in our own words (GITREMOTE-030, GITREMOTE-040, GITREMOTE-046).
+fn report_text(report: &OperationReport) -> String {
+    match report {
+        OperationReport::Fetched { remote, branch, new_commits } => {
+            if *new_commits == 0 {
+                format!("Fetched from {remote}: nothing new.")
+            } else {
+                let commits = if *new_commits == 1 { "commit" } else { "commits" };
+                match branch {
+                    Some(branch) => format!("Fetched from {remote}: {new_commits} new {commits} for {branch}."),
+                    None => format!("Fetched from {remote}: {new_commits} new {commits}."),
+                }
+            }
+        }
+        OperationReport::Pushed { branch, remote, after_commit } => match after_commit {
+            Some(id) => format!("Commit {id} was created. Pushed {branch} to {remote}."),
+            None => format!("Pushed {branch} to {remote}."),
+        },
+        OperationReport::TagsPushed { remote } => format!("Pushed the tags to {remote}."),
+        OperationReport::RemoteBranchDeleted { remote, branch } => format!("Deleted the branch {branch} on {remote}."),
+    }
+}
+
+/// Returns the files that Git says have local changes in the way of an operation (GITREMOTE-033).
+fn local_change_files(message: &str) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut is_listing = false;
+    for line in message.lines() {
+        let is_header = line.contains("would be overwritten by") || line.contains("following files would be overwritten");
+        if is_header {
+            is_listing = true;
+            continue;
+        }
+        if is_listing {
+            if line.starts_with('\t') || line.starts_with("  ") {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    files.push(trimmed.to_owned());
+                }
+            } else {
+                is_listing = false;
+            }
+        }
+    }
+    files
+}
+
+/// Returns whether `message` from Git shows that it needed credentials that no helper or key could give (GITBASE-041, GITBASE-042).
+fn needs_credentials(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    CREDENTIAL_HINTS.iter().any(|hint| lower.contains(hint))
 }
 
 #[cfg(test)]

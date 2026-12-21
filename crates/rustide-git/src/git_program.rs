@@ -134,21 +134,49 @@ impl GitProgram {
     }
 }
 
+/// Returns whether an operation of this kind may be stopped while it runs (GITBASE-032). An operation that writes files of the working folder stops being
+/// cancellable once it does so.
+fn can_be_cancelled(operation: &GitOperation) -> bool {
+    matches!(
+        operation,
+        GitOperation::Commit { .. }
+            | GitOperation::Amend { .. }
+            | GitOperation::Fetch { .. }
+            | GitOperation::Pull { .. }
+            | GitOperation::Push { .. }
+            | GitOperation::PushTags { .. }
+            | GitOperation::ForcePush { .. }
+            | GitOperation::Sync { .. }
+            | GitOperation::CommitAndPush { .. }
+            | GitOperation::CommitAndSync { .. }
+            | GitOperation::DeleteRemoteBranch { .. }
+    )
+}
+
 impl OperationRunner for GitProgram {
     fn start_operation(&self, top_folder: &Path, operation: GitOperation) -> RunningOperation {
         let (sender, outcome) = async_channel::bounded(1);
+        let (progress_sender, progress) = async_channel::unbounded();
         let cancellation = Arc::new(CommitCancellation::default());
+        let can_cancel = can_be_cancelled(&operation);
+        let is_cancellable = Arc::new(AtomicBool::new(true));
+        let flag = Arc::clone(&is_cancellable);
         let asked = Arc::clone(&cancellation);
-        let canceller = matches!(operation, GitOperation::Commit { .. } | GitOperation::Amend { .. })
-            .then(|| -> Box<dyn FnOnce() + Send> { Box::new(move || asked.cancel()) });
-        let run = OperationRun::new(self.clone(), top_folder.to_owned(), cancellation);
+        let canceller = can_cancel.then(|| -> Box<dyn FnOnce() + Send> {
+            Box::new(move || {
+                if flag.load(Ordering::SeqCst) {
+                    asked.cancel();
+                }
+            })
+        });
+        let run = OperationRun::new(self.clone(), top_folder.to_owned(), cancellation).with_progress(progress_sender, Arc::clone(&is_cancellable));
         let spawned = thread::Builder::new().name("git operation".to_owned()).spawn(move || {
             let _is_wanted: bool = sender.try_send(run.finish(&operation)).is_ok();
         });
         if let Err(error) = spawned {
             tracing::error!(%error, "nothing was changed in the repository because no thread could be started");
         }
-        RunningOperation { outcome, canceller }
+        RunningOperation { outcome, canceller, progress, is_cancellable: can_cancel.then_some(is_cancellable) }
     }
 }
 

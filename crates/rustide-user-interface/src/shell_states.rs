@@ -120,6 +120,9 @@ fn command_row_state(row: &MenuCommandRow, is_in_submenu: bool, app: &App) -> Va
     if let (Some(is_checked), Some(fields)) = (row.is_checked, state.as_object_mut()) {
         fields.insert("isChecked".to_owned(), is_checked.into());
     }
+    if let (Some(tooltip), Some(fields)) = (&row.tooltip, state.as_object_mut()) {
+        fields.insert("tooltip".to_owned(), tooltip.as_str().into());
+    }
     state
 }
 

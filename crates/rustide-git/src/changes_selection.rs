@@ -28,6 +28,8 @@ pub(crate) struct SelectedRows {
     pub(crate) changes: Option<SelectedPath>,
     /// The selected row of the section Staged Changes.
     pub(crate) staged: Option<SelectedPath>,
+    /// The selected row of the section Unmerged Changes.
+    pub(crate) unmerged: Option<SelectedPath>,
     /// The section whose tree had the focus last, whose selected row commands without a path act on when their own section has none.
     pub(crate) last_focused: Option<ChangeSection>,
 }

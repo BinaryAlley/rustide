@@ -1,6 +1,6 @@
 //! Unit tests for [`Stash`] and what its message, branch, age and tooltip say.
 
-use std::env::temp_dir;
+use std::{collections::BTreeMap, env::temp_dir};
 
 use crate::{
     ChangeKind, ChangeSection, ChangedFile, RepositoryPath, RepositorySnapshot, Stash,
@@ -112,6 +112,10 @@ fn stashed_file_count_when_files_are_staged_and_new_should_count_what_goes_aside
         all_ignored_folders: Vec::new(),
         ignored_files: Vec::new(),
         stashes: Vec::new(),
+        remotes: Vec::new(),
+        push_remote: None,
+        server_ahead: Vec::new(),
+        conflict_hashes: BTreeMap::new(),
     };
 
     // Act

@@ -351,6 +351,14 @@ pub struct ThemeMetrics {
     pub new_item_dialog_width: LogicalPixels,
     /// The width of the dialog that asks for the name and e-mail address of commits (GITBASE-043).
     pub identity_dialog_width: LogicalPixels,
+    /// The width of the dialog that says a push was refused (GITREMOTE-042).
+    pub push_failed_dialog_width: LogicalPixels,
+    /// The height of the dialog that says a push was refused (GITREMOTE-042).
+    pub push_failed_dialog_height: LogicalPixels,
+    /// The width of the Abort, Continue and Skip buttons of the Git Changes window (GITCONFLICT-003).
+    pub git_operation_button_width: LogicalPixels,
+    /// The height of the Abort, Continue and Skip buttons of the Git Changes window (GITCONFLICT-003).
+    pub git_operation_button_height: LogicalPixels,
     /// The size of a round button in a dialog (GITBASE-043).
     pub dialog_radio_size: LogicalPixels,
     /// The width that the box for the name of a new item keeps however long the folder before it is (FILEOP-021).

@@ -1,4 +1,4 @@
-//! The questions whether documents with unsaved changes are saved before Git reads their files (GITBASE-050), and what they are about.
+//! The questions whether documents with unsaved changes are saved before Git reads or replaces their files (GITBASE-050, GITBASE-051), and what they are about.
 
 use std::{
     collections::BTreeSet,
@@ -7,7 +7,7 @@ use std::{
 
 use gpui::App;
 use rustide_commands::{CommandArguments, CommandError, CommandId, CommandOrigin};
-use rustide_user_interface::{DocumentEntry, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService};
+use rustide_user_interface::{DocumentEntry, PUSH, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService};
 
 use crate::{COMMIT, operation_command::OperationCommand};
 
@@ -77,6 +77,15 @@ const SAVE_BEFORE_POP_STASH: QuestionKind = QuestionKind {
     user_only: None,
 };
 
+/// Whether documents are saved before an operation that can replace files (GITBASE-051). What goes on from here pulls, aborts, continues or skips, so
+/// for an agent that needs Commit (GITBASE-084, GITBASE-087).
+const SAVE_BEFORE_OPERATION: QuestionKind = QuestionKind {
+    id: "git.save-before-operation",
+    description: "Whether documents with unsaved changes are saved before an operation that can replace their files runs.",
+    answers: &[QuestionAnswer { permissions: &[&COMMIT], ..SAVE }, QuestionAnswer { permissions: &[&COMMIT], ..DO_NOT_SAVE }, CANCEL],
+    user_only: None,
+};
+
 /// Whether documents are saved before a branch is merged into the current one (GITBASE-051). What goes on from here merges, so for an agent that counts too.
 const SAVE_BEFORE_MERGE: QuestionKind = QuestionKind {
     id: "git.save-before-merge",
@@ -98,6 +107,23 @@ const SAVE_BEFORE_REBASE: QuestionKind = QuestionKind {
 const SAVE_BEFORE_CHECKOUT: QuestionKind = QuestionKind {
     id: "git.save-before-checkout",
     description: "Whether documents with unsaved changes are saved before a branch is checked out or created.",
+    answers: &[SAVE, DO_NOT_SAVE, CANCEL],
+    user_only: None,
+};
+
+/// Whether documents are saved before a commit that is followed by a push or a sync (GITCHANGES-039). Both parts count for an agent (GITBASE-084).
+const SAVE_BEFORE_COMMIT_AND_PUSH: QuestionKind = QuestionKind {
+    id: "git.save-before-commit-and-push",
+    description: "Whether documents with unsaved changes are saved before all changes are committed, pushed or synced.",
+    answers: &[QuestionAnswer { permissions: &[&COMMIT, &PUSH], ..SAVE }, QuestionAnswer { permissions: &[&COMMIT, &PUSH], ..DO_NOT_SAVE }, CANCEL],
+    user_only: None,
+};
+
+/// Whether documents are saved before a file in conflict is replaced by one side's version (GITCONFLICT-022). Replacing can be taken back with Undo in an
+/// open editor, so answers need no permission of their own (GITBASE-084).
+const SAVE_BEFORE_TAKE_SIDE: QuestionKind = QuestionKind {
+    id: "git.save-before-take-side",
+    description: "Whether documents with unsaved changes are saved before a conflicted file is replaced by one side's version.",
     answers: &[SAVE, DO_NOT_SAVE, CANCEL],
     user_only: None,
 };
@@ -151,89 +177,102 @@ impl WantedOperation {
             count if count >= COUNTED_DOCUMENTS => format!("{count} files have unsaved changes."),
             _ => "These files have unsaved changes.".to_owned(),
         };
-        let wording = self.wording();
+        let words = question_words(self.command);
         Question {
-            kind: wording.kind.id,
+            kind: words.kind.id,
             origin: self.origin,
-            title: wording.title.into(),
-            text: format!("{files} {}", wording.rest).into(),
+            title: words.title.into(),
+            text: format!("{files} {}", words.rest).into(),
             items: QuestionItem::for_documents(unsaved, app),
             note: None,
-            labels: vec![(SAVE.id, wording.save.into()), (DO_NOT_SAVE.id, wording.do_not_save.into()), (CANCEL.id, "Cancel".into())],
-        }
-    }
-
-    /// Returns the words that the question of the operation uses (GITBASE-050, GITBASE-051).
-    fn wording(&self) -> QuestionWording {
-        match self.command {
-            OperationCommand::CommitAll | OperationCommand::CommitStaged => {
-                QuestionWording::new(SAVE_BEFORE_COMMIT, "Commit All", COMMIT_REST, "Save and Commit", "Commit Without Saving")
-            }
-            OperationCommand::UndoChanges => QuestionWording::new(SAVE_BEFORE_UNDO, "Undo Changes", EDITS_REST, "Save and Undo", "Undo Without Saving"),
-            OperationCommand::IgnoreAndUntrack | OperationCommand::IgnoreFile | OperationCommand::IgnoreExtension => {
-                QuestionWording::new(SAVE_BEFORE_IGNORE, "Ignore", IGNORE_REST, "Save and Ignore", "Ignore Without Saving")
-            }
-            OperationCommand::StashAll | OperationCommand::StashAllKeepStaged => {
-                QuestionWording::new(SAVE_BEFORE_STASH, "Stash", STASH_REST, "Save and Stash", "Stash Without Saving")
-            }
-            OperationCommand::ApplyStash => QuestionWording::new(SAVE_BEFORE_APPLY_STASH, "Apply Stash", EDITS_REST, "Save and Apply", "Apply Without Saving"),
-            OperationCommand::PopStash => QuestionWording::new(SAVE_BEFORE_POP_STASH, "Pop Stash", EDITS_REST, "Save and Pop", "Pop Without Saving"),
-            OperationCommand::MergeBranch => QuestionWording::new(SAVE_BEFORE_MERGE, "Merge", MERGE_REST, "Save and Merge", "Merge Without Saving"),
-            OperationCommand::RebaseBranch => QuestionWording::new(SAVE_BEFORE_REBASE, "Rebase", EDITS_REST, "Save and Rebase", "Rebase Without Saving"),
-            OperationCommand::CheckoutBranch | OperationCommand::CheckoutRemoteBranch => QuestionWording::new(
-                SAVE_BEFORE_CHECKOUT,
-                "Checkout Branch",
-                "Without saving, they are not part of the checkout.",
-                "Save and Checkout",
-                "Checkout Without Saving",
-            ),
-            OperationCommand::NewBranch => QuestionWording::new(
-                SAVE_BEFORE_CHECKOUT,
-                "New Branch",
-                "Without saving, they are not part of the new branch.",
-                "Save and Create Branch",
-                "Create Branch Without Saving",
-            ),
-            OperationCommand::RenameBranch | OperationCommand::DeleteBranch | OperationCommand::RestoreBranch => QuestionWording::new(
-                SAVE_BEFORE_CHECKOUT,
-                "Branch",
-                "Without saving, the editors keep the edits that are not on disk.",
-                "Save and Continue",
-                "Continue Without Saving",
-            ),
-            OperationCommand::Stage
-            | OperationCommand::StageAll
-            | OperationCommand::Unstage
-            | OperationCommand::UnstageAll
-            | OperationCommand::SetIdentity
-            | OperationCommand::DeleteChangedFile
-            | OperationCommand::StageRename
-            | OperationCommand::DropStash
-            | OperationCommand::DropAllStashes
-            | OperationCommand::RestoreDroppedStash => QuestionWording::new(SAVE_BEFORE_STAGING, "Stage", STAGE_REST, "Save and Stage", "Stage Without Saving"),
+            labels: vec![
+                (SAVE.id, format!("Save and {}", words.verb).into()),
+                (DO_NOT_SAVE.id, format!("{} Without Saving", words.verb).into()),
+                (CANCEL.id, "Cancel".into()),
+            ],
         }
     }
 }
 
-/// The words that the question before an operation uses.
-struct QuestionWording {
-    /// The kind of the question.
+/// The kind and words of the question before an operation of a command is saved for.
+struct QuestionWords {
+    /// The kind of question.
     kind: QuestionKind,
-    /// Its title.
+    /// The title of the question box.
     title: &'static str,
-    /// What follows the count of files with unsaved changes.
+    /// The sentence that follows the number of files.
     rest: &'static str,
-    /// The label of the answer that saves.
-    save: &'static str,
-    /// The label of the answer that does not save.
-    do_not_save: &'static str,
+    /// The verb of the answers, such as `Commit` for `Save and Commit` and `Commit Without Saving`.
+    verb: &'static str,
 }
 
-impl QuestionWording {
-    /// Returns the words of the kind `kind` with the title `title`.
-    const fn new(kind: QuestionKind, title: &'static str, rest: &'static str, save: &'static str, do_not_save: &'static str) -> Self {
-        Self { kind, title, rest, save, do_not_save }
+/// Returns the kind and words of the question before `command` runs.
+fn question_words(command: OperationCommand) -> QuestionWords {
+    match command {
+        OperationCommand::CommitAll | OperationCommand::CommitStaged => words(SAVE_BEFORE_COMMIT, "Commit All", COMMIT_REST, "Commit"),
+        OperationCommand::CommitAndPush => words(SAVE_BEFORE_COMMIT_AND_PUSH, "Commit and Push", COMMIT_REST, "Commit"),
+        OperationCommand::CommitAndSync => words(SAVE_BEFORE_COMMIT_AND_PUSH, "Commit and Sync", COMMIT_REST, "Commit"),
+        OperationCommand::Sync => {
+            words(SAVE_BEFORE_COMMIT_AND_PUSH, "Sync", "Without saving, the files on disk stay as they are, and Git may refuse the pull.", "Sync")
+        }
+        OperationCommand::Pull => {
+            words(SAVE_BEFORE_OPERATION, "Pull", "Without saving, the files on disk stay as they are, and Git may refuse the pull.", "Pull")
+        }
+        OperationCommand::AbortOperation => {
+            words(SAVE_BEFORE_OPERATION, "Abort", "Without saving, the files on disk stay as they are, and the edits stay in the documents.", "Abort")
+        }
+        OperationCommand::ContinueOperation => {
+            words(SAVE_BEFORE_OPERATION, "Continue", "Without saving, the files on disk stay as they are, and the edits stay in the documents.", "Continue")
+        }
+        OperationCommand::SkipCommit => {
+            words(SAVE_BEFORE_OPERATION, "Skip", "Without saving, the files on disk stay as they are, and the edits stay in the documents.", "Skip")
+        }
+        OperationCommand::KeepCurrent | OperationCommand::TakeIncoming => words(
+            SAVE_BEFORE_TAKE_SIDE,
+            if command == OperationCommand::KeepCurrent { "Keep Current (Local)" } else { "Take Incoming (Remote)" },
+            "Without saving, the edits stay in the documents, if the editor keeps them.",
+            "Replace",
+        ),
+        OperationCommand::UndoChanges => words(SAVE_BEFORE_UNDO, "Undo Changes", EDITS_REST, "Undo"),
+        OperationCommand::IgnoreAndUntrack | OperationCommand::IgnoreFile | OperationCommand::IgnoreExtension => {
+            words(SAVE_BEFORE_IGNORE, "Ignore", IGNORE_REST, "Ignore")
+        }
+        OperationCommand::StashAll | OperationCommand::StashAllKeepStaged => words(SAVE_BEFORE_STASH, "Stash", STASH_REST, "Stash"),
+        OperationCommand::ApplyStash => words(SAVE_BEFORE_APPLY_STASH, "Apply Stash", EDITS_REST, "Apply"),
+        OperationCommand::PopStash => words(SAVE_BEFORE_POP_STASH, "Pop Stash", EDITS_REST, "Pop"),
+        OperationCommand::MergeBranch => words(SAVE_BEFORE_MERGE, "Merge", MERGE_REST, "Merge"),
+        OperationCommand::RebaseBranch => words(SAVE_BEFORE_REBASE, "Rebase", EDITS_REST, "Rebase"),
+        OperationCommand::CheckoutBranch | OperationCommand::CheckoutRemoteBranch => {
+            words(SAVE_BEFORE_CHECKOUT, "Checkout Branch", "Without saving, they are not part of the checkout.", "Checkout")
+        }
+        OperationCommand::NewBranch => words(SAVE_BEFORE_CHECKOUT, "New Branch", "Without saving, they are not part of the new branch.", "Create Branch"),
+        OperationCommand::RenameBranch | OperationCommand::DeleteBranch | OperationCommand::RestoreBranch => {
+            words(SAVE_BEFORE_CHECKOUT, "Branch", IGNORE_REST, "Continue")
+        }
+        OperationCommand::Stage
+        | OperationCommand::StageAll
+        | OperationCommand::Unstage
+        | OperationCommand::UnstageAll
+        | OperationCommand::SetIdentity
+        | OperationCommand::DeleteChangedFile
+        | OperationCommand::StageRename
+        | OperationCommand::DropStash
+        | OperationCommand::DropAllStashes
+        | OperationCommand::RestoreDroppedStash
+        | OperationCommand::Fetch
+        | OperationCommand::Push
+        | OperationCommand::PushTags
+        | OperationCommand::ForcePush
+        | OperationCommand::AddRemote
+        | OperationCommand::EditRemote
+        | OperationCommand::RemoveRemote
+        | OperationCommand::DeleteRemoteBranch => words(SAVE_BEFORE_STAGING, "Stage", STAGE_REST, "Stage"),
     }
+}
+
+/// Returns the question words that save with the verb `verb`, whose title is `title`, the sentence after the files is `rest`, for a question of `kind`.
+const fn words(kind: QuestionKind, title: &'static str, rest: &'static str, verb: &'static str) -> QuestionWords {
+    QuestionWords { kind, title, rest, verb }
 }
 
 /// Registers the questions of this file.
@@ -253,6 +292,9 @@ pub(crate) fn register_saving_questions(app: &mut App) -> Result<(), CommandErro
         SAVE_BEFORE_MERGE,
         SAVE_BEFORE_REBASE,
         SAVE_BEFORE_CHECKOUT,
+        SAVE_BEFORE_OPERATION,
+        SAVE_BEFORE_COMMIT_AND_PUSH,
+        SAVE_BEFORE_TAKE_SIDE,
     ]
     .into_iter()
     .try_for_each(|kind| QuestionService::register(app, kind).map_err(|_| CommandError::DuplicateId { id: CommandId::new(kind.id) }))

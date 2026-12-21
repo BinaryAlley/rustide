@@ -221,14 +221,13 @@ fn commits_line_when_an_operation_is_in_progress_should_say_so() {
     }
 }
 
-/// Covers GITREMOTE-003, GITREMOTE-020, GITCHANGES-007 and GITBASE-070: the buttons for the server are there and marked, and so is every row of their menu.
+/// Covers GITREMOTE-001, GITREMOTE-003, GITREMOTE-020, GITCHANGES-007 and GITBASE-070: the buttons for the server are there since stage 4, and the rows
+/// of their menu that belong to later stages are marked.
 #[test]
-fn toolbar_when_the_window_opens_should_have_the_buttons_of_later_stages() {
+fn toolbar_when_the_window_opens_should_have_the_buttons_of_the_server() {
     // Arrange
     let mut changes = ChangesWindow::with_files(sample()).expect("the window opens");
     let names = ["Fetch", "Pull", "Push", "Sync (Pull then Push)", "Additional operations"];
-    let (file_manager, terminal) =
-        if cfg!(windows) { ("Open in File Explorer", "Open in Command Prompt") } else { ("Open in File Manager", "Open in Terminal") };
     let rows = [
         "Fetch from",
         "Pull from",
@@ -241,8 +240,8 @@ fn toolbar_when_the_window_opens_should_have_the_buttons_of_later_stages() {
         "Manage Branches",
         "-",
         "Open in Browser",
-        file_manager,
-        terminal,
+        if cfg!(windows) { "Open in File Explorer" } else { "Open in File Manager" },
+        if cfg!(windows) { "Open in Command Prompt" } else { "Open in Terminal" },
         "-",
         "Show Toolbar Actions",
     ];
@@ -254,11 +253,8 @@ fn toolbar_when_the_window_opens_should_have_the_buttons_of_later_stages() {
     changes.click("git-additional-operations-button");
 
     // Assert
-    let expected_toolbar = [marked(names[0]), marked(names[1]), marked(names[2]), marked(names[3]), names[4].to_owned()];
-    let expected_menu = rows
-        .iter()
-        .map(|name| if *name == file_manager || *name == terminal || *name == "New Branch..." { (*name).to_owned() } else { marked(name) })
-        .collect::<Vec<_>>();
+    let expected_toolbar = names.map(str::to_owned).to_vec();
+    let expected_menu = rows.iter().map(|name| if *name == "Manage Branches" { marked(name) } else { (*name).to_owned() }).collect::<Vec<_>>();
     assert_eq!(toolbar, expected_toolbar);
     assert_eq!(menu, expected_menu);
     assert!(changes.is_drawn("menu-0"), "the menu opens, so that its red rows can be seen");
@@ -303,8 +299,8 @@ fn commit_menu_when_something_is_staged_or_not_should_name_it() {
         let mut changes = ChangesWindow::with_files(files).expect("the window opens");
         let expected = [
             format!("Commit {what}"),
-            format!("Commit {what} and Push (not implemented)"),
-            format!("Commit {what} and Sync (not implemented)"),
+            format!("Commit {what} and Push"),
+            format!("Commit {what} and Sync"),
             "-".to_owned(),
             "Stash All (--include-untracked)".to_owned(),
             "Stash All and Keep Staged (--keep-index)".to_owned(),
@@ -702,10 +698,9 @@ fn commit_menu_when_its_commands_are_registered_should_have_the_icon_of_each_row
     assert_eq!(icons, expected.map(|(_, icon)| icon), "the menu rows of the Commit button");
 }
 
-/// Covers GITCONFLICT-003 and GITCONFLICT-001: during a rebase the Commit button is disabled, and the message bar says that it has to be finished in a
-/// terminal.
+/// Covers GITCONFLICT-003 and GITCONFLICT-001: during a rebase the Commit button becomes Continue, and Skip and Abort stand beside it.
 #[test]
-fn commit_button_when_a_rebase_is_in_progress_should_say_in_the_message_bar_that_it_finishes_in_a_terminal() {
+fn commit_button_when_a_rebase_is_in_progress_should_offer_continue_skip_and_abort() {
     // Arrange
     let rebase = OngoingOperation {
         kind: OngoingOperationKind::Rebase,
@@ -723,8 +718,15 @@ fn commit_button_when_a_rebase_is_in_progress_should_say_in_the_message_bar_that
     let changes = ChangesWindow::with_snapshot(&snapshot).expect("the window opens");
 
     // Assert
-    assert_eq!(changes.field("/commitButton/isEnabled"), Some(json!(false)), "committing is not offered during a rebase");
-    assert!(changes.bar_text().to_lowercase().contains("terminal"), "the message bar says where the rebase is finished: {:?}", changes.bar_text());
+    assert_eq!(changes.text("/commitButton/label"), "Continue", "Continue replaces Commit during a rebase");
+    assert_eq!(changes.field("/commitButton/isEnabled"), Some(json!(true)), "it can continue when no file is in conflict");
+    let buttons = changes.field("/operationButtons").and_then(|buttons| buttons.as_array().cloned()).unwrap_or_default();
+    let commands: Vec<String> = buttons.iter().filter_map(|button| button.get("command").and_then(|command| command.as_str()).map(str::to_owned)).collect();
+    assert_eq!(commands, ["git.continue-operation", "git.skip-commit", "git.abort-operation"]);
+    let short = snapshot.commit.as_deref().map_or_else(String::new, |commit| commit.chars().take(8).collect());
+    assert_eq!(changes.text("/branchBox/text"), format!("Detached at {short}"), "the branch box names the commit");
+    assert_eq!(changes.text("/messagePlaceholder"), "Enter a message", "the message box asks for a message without <Required>");
+    assert_eq!(changes.bar_text(), "", "no notice about a terminal stands in the bar");
 }
 
 /// Covers GITCONFLICT-004: while a merge or the like is in progress, fetching, pulling, pushing and syncing are disabled, and so are creating a branch and
@@ -864,10 +866,10 @@ fn commit_button_when_disabled_for_another_reason_should_have_no_tooltip() {
     assert_eq!(tooltips, [false; 3], "no tooltip on the Commit button");
 }
 
-/// Covers GITCONFLICT-003 and GITBASE-034: while a rebase is in progress, the message bar keeps saying that it has to be finished in a terminal, also after
-/// another operation ran and ended.
+/// Covers GITCONFLICT-003 and GITBASE-034: while a rebase is in progress, no notice about a terminal stands in the message bar, also after another
+/// operation ran and ended, and the buttons for the rebase stay.
 #[test]
-fn message_bar_when_staging_during_a_rebase_should_keep_saying_it_finishes_in_a_terminal() {
+fn message_bar_when_staging_during_a_rebase_should_not_name_a_terminal() {
     // Arrange
     let rebase = OngoingOperation {
         kind: OngoingOperationKind::Rebase,
@@ -887,10 +889,12 @@ fn message_bar_when_staging_during_a_rebase_should_keep_saying_it_finishes_in_a_
     changes.run("git.stage-all", &[]);
     changes.git.shell.end_next_operation(DONE, &snapshot).expect("staging ran");
     let after = changes.bar_text();
+    let label = changes.text("/commitButton/label");
 
     // Assert
-    assert!(before.to_lowercase().contains("terminal"), "the bar names the rebase before: {before:?}");
-    assert!(after.to_lowercase().contains("terminal"), "the bar still names the rebase after staging: {after:?}");
+    assert_eq!(before, "", "the bar does not ask for a terminal before: {before:?}");
+    assert_eq!(after, "", "the bar does not ask for a terminal after staging: {after:?}");
+    assert_eq!(label, "Continue", "Continue stays offered while the rebase goes on");
 }
 
 /// Covers GITREMOTE-003, NOTDONE-002 and NOTDONE-005: the "..." button beside the branch box is marked as not implemented exactly while no row of its menu
@@ -914,9 +918,9 @@ fn additional_operations_when_a_row_of_its_menu_is_implemented_should_no_longer_
     assert_eq!(state, (Some(json!(true)), false), "a row works, so the button is not red");
 }
 
-/// Covers GITCONFLICT-003: the rebase notice goes away when the rebase ends, stays closed once the user closed it, and comes back for a later rebase.
+/// Covers GITCONFLICT-003: no notice about a terminal comes back for a rebase, also after the message bar was closed or another state was read.
 #[test]
-fn message_bar_when_a_rebase_notice_is_closed_or_ends_should_stay_or_return_as_the_rebase_says() {
+fn message_bar_when_a_rebase_runs_should_not_notice_a_terminal() {
     // Arrange
     let rebase = OngoingOperation {
         kind: OngoingOperationKind::Rebase,
@@ -944,15 +948,15 @@ fn message_bar_when_a_rebase_notice_is_closed_or_ends_should_stay_or_return_as_t
     let after_starting_again = changes.bar_text();
 
     // Assert
-    assert!(shown.to_lowercase().contains("terminal"), "the rebase is named at first: {shown:?}");
-    assert_eq!(after_closing, "", "a closed notice stays closed while the rebase goes on");
-    assert_eq!(after_ending, "", "it is gone when the rebase is over");
-    assert!(after_starting_again.to_lowercase().contains("terminal"), "a later rebase says it again: {after_starting_again:?}");
+    assert_eq!(shown, "", "the bar does not ask for a terminal at first: {shown:?}");
+    assert_eq!(after_closing, "", "the bar stays empty while the rebase goes on");
+    assert_eq!(after_ending, "", "it is empty when the rebase is over");
+    assert_eq!(after_starting_again, "", "a later rebase does not ask for a terminal either: {after_starting_again:?}");
 }
 
-/// Covers GITCONFLICT-003 and GITBASE-015: what is in progress belongs to the repository of the solution, so another solution shows its own notice.
+/// Covers GITCONFLICT-003 and GITBASE-015: what is in progress belongs to the repository of the solution, so another solution shows its own state.
 #[test]
-fn message_bar_when_another_solution_is_opened_should_show_the_rebase_notice_of_its_own_repository() {
+fn branch_box_when_another_solution_is_opened_should_show_its_own_rebase() {
     // Arrange
     let rebase = OngoingOperation {
         kind: OngoingOperationKind::Rebase,
@@ -973,25 +977,25 @@ fn message_bar_when_another_solution_is_opened_should_show_the_rebase_notice_of_
     });
     let other_rebasing = RepositorySnapshot { ongoing_operation: Some(rebase), ..plain.clone() };
     let mut changes = ChangesWindow::with_snapshot(&rebasing).expect("the window opens");
-    let first = changes.bar_text();
+    let first = changes.text("/branchBox/text");
 
     // Act
     changes.git.shell.close_solution();
     changes.git.shell.open_solution(&other_folder);
     changes.git.shell.answer_next(RepositoryReading::Ready(Box::new(plain))).expect("the other repository is read");
-    let without_rebase = changes.bar_text();
+    let without_rebase = changes.text("/branchBox/text");
     changes.git.shell.refresh();
     changes.git.shell.answer_next(RepositoryReading::Ready(Box::new(other_rebasing))).expect("the repository is read");
 
     // Assert
-    assert!(first.to_lowercase().contains("terminal"), "the first repository names its rebase: {first:?}");
-    assert_eq!(without_rebase, "", "the other repository has no rebase");
-    assert!(changes.bar_text().to_lowercase().contains("terminal"), "then its own rebase is named: {:?}", changes.bar_text());
+    assert!(first.starts_with("Detached at"), "the first repository names its rebase commit: {first:?}");
+    assert_eq!(without_rebase, "main", "the other repository shows its branch");
+    assert!(changes.text("/branchBox/text").starts_with("Detached at"), "then its own rebase commit is named: {:?}", changes.text("/branchBox/text"));
 }
 
-/// Covers GITCONFLICT-003: a notice closed during one rebase says it again for the next rebase, even when no read saw the first one end.
+/// Covers GITCONFLICT-003: the bar stays empty when one rebase is followed by another without a read in between.
 #[test]
-fn message_bar_when_another_rebase_begins_without_a_read_in_between_should_name_it_again() {
+fn message_bar_when_another_rebase_begins_without_a_read_in_between_should_stay_empty() {
     // Arrange
     let first = OngoingOperation {
         kind: OngoingOperationKind::Rebase,
@@ -1017,13 +1021,12 @@ fn message_bar_when_another_rebase_begins_without_a_read_in_between_should_name_
     let after = changes.bar_text();
 
     // Assert
-    assert!(shown.to_lowercase().contains("terminal"), "the first rebase is named: {shown:?}");
-    assert_eq!(closed, "", "the notice was closed");
-    assert!(after.to_lowercase().contains("terminal"), "the next rebase is named again: {after:?}");
+    assert_eq!(shown, "", "the first rebase puts no notice in the bar: {shown:?}");
+    assert_eq!(closed, "", "the bar was closed");
+    assert_eq!(after, "", "the next rebase puts no notice in the bar either: {after:?}");
 }
 
-/// Covers GITCONFLICT-003 and GITBASE-034: a failure while a rebase is in progress stays until it is closed, and then the bar says again that the rebase
-/// has to be finished in a terminal.
+/// Covers GITCONFLICT-003 and GITBASE-034: a failure while a rebase is in progress stays until it is closed, and the bar is empty afterwards.
 #[test]
 fn message_bar_when_staging_fails_during_a_rebase_should_keep_the_failure_until_it_is_closed() {
     // Arrange
@@ -1050,13 +1053,12 @@ fn message_bar_when_staging_fails_during_a_rebase_should_keep_the_failure_until_
 
     // Assert
     assert!(failed.contains("index locked"), "the failure stays while the rebase goes on: {failed:?}");
-    assert!(after_closing.to_lowercase().contains("terminal"), "the rebase is named once the failure is closed: {after_closing:?}");
+    assert_eq!(after_closing, "", "the bar is empty once the failure is closed: {after_closing:?}");
 }
 
-/// Covers GITCONFLICT-003 and GITBASE-034: when a rebase begins while an older information message is in the bar, the bar says that the rebase has
-/// to be finished in a terminal.
+/// Covers GITCONFLICT-003 and GITBASE-034: when a rebase begins while an older information message is in the bar, no notice about a terminal replaces it.
 #[test]
-fn message_bar_when_a_rebase_begins_after_a_commit_succeeded_should_name_the_rebase() {
+fn message_bar_when_a_rebase_begins_after_a_commit_succeeded_should_keep_the_commit_message() {
     // Arrange
     let rebase = OngoingOperation {
         kind: OngoingOperationKind::Rebase,
@@ -1080,12 +1082,13 @@ fn message_bar_when_a_rebase_begins_after_a_commit_succeeded_should_name_the_reb
 
     // Assert
     assert!(after_commit.contains("1a2b3c4d"), "the commit is named first: {after_commit:?}");
-    assert!(after_rebase.to_lowercase().contains("terminal"), "the bar names the rebase that began: {after_rebase:?}");
+    assert!(!after_rebase.to_lowercase().contains("terminal"), "no notice about a terminal replaces it: {after_rebase:?}");
+    assert_eq!(after_rebase, after_commit, "the commit message stays while the rebase begins");
 }
 
-/// Covers GITCONFLICT-003: the notice goes away by itself when the rebase ends while the notice is still shown.
+/// Covers GITCONFLICT-003: no notice about a terminal appears while a rebase runs or after it ends.
 #[test]
-fn message_bar_when_a_rebase_ends_while_its_notice_is_shown_should_take_the_notice_away() {
+fn message_bar_when_a_rebase_ends_should_stay_empty() {
     // Arrange
     let rebase = OngoingOperation {
         kind: OngoingOperationKind::Rebase,
@@ -1108,8 +1111,8 @@ fn message_bar_when_a_rebase_ends_while_its_notice_is_shown_should_take_the_noti
     let after_ending = changes.bar_text();
 
     // Assert
-    assert!(shown.to_lowercase().contains("terminal"), "the rebase is named while it goes on: {shown:?}");
-    assert_eq!(after_ending, "", "the notice goes when the rebase is over");
+    assert_eq!(shown, "", "nothing is in the bar while the rebase goes on: {shown:?}");
+    assert_eq!(after_ending, "", "nothing is in the bar when the rebase is over");
 }
 
 /// Covers GITCHANGES-007: the Amend check box has a tooltip that opens below it while the pointer rests on it.

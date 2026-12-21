@@ -111,6 +111,7 @@ fn create_when_called_should_register_the_built_in_features_once() {
             "git.changes",
             "git.commit-files",
             "git.identity",
+            "git.remotes",
             "git.repositories",
             "git.repository",
             "git.stashes",

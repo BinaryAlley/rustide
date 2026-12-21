@@ -259,7 +259,7 @@ fn commit_commands_when_the_state_changes_should_be_enabled_as_there_is_somethin
         for (command, _) in ["git.commit-all", "git.commit-staged"].into_iter().zip(expected).filter(|(_, can_run)| !can_run) {
             let reason = refusal(&shell.run(command, &[]));
             assert!(!reason.is_empty(), "case: {case}, {command}");
-            assert!(!case.starts_with("a rebase") || reason.contains("terminal"), "case: {case}, {command}: {reason}");
+            assert!(!case.starts_with("a rebase") || reason.contains("Continue or abort"), "case: {case}, {command}: {reason}");
             assert!(shell.next_operation().is_none(), "case: {case}, {command}");
         }
     }

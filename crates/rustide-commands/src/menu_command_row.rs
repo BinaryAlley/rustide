@@ -22,12 +22,30 @@ pub struct MenuCommandRow {
     pub is_checked: Option<bool>,
     /// Whether it can be chosen while its command is enabled.
     pub is_available: bool,
+    /// The tooltip, when the row has one of its own (GITCONFLICT-023).
+    pub tooltip: Option<String>,
 }
 
 impl MenuCommandRow {
     /// Creates a row that runs `command`, with its label and without a check mark.
     pub fn new(command: CommandId) -> Self {
-        Self { command, arguments: CommandArguments::default(), label: None, own_label: None, access_key: None, is_checked: None, is_available: true }
+        Self {
+            command,
+            arguments: CommandArguments::default(),
+            label: None,
+            own_label: None,
+            access_key: None,
+            is_checked: None,
+            is_available: true,
+            tooltip: None,
+        }
+    }
+
+    /// Returns the row with `tooltip` shown while the pointer rests on it.
+    #[must_use]
+    pub fn with_tooltip(mut self, tooltip: String) -> Self {
+        self.tooltip = Some(tooltip);
+        self
     }
 
     /// Returns the row with `value` for the parameter `name` of its command.

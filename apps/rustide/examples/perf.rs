@@ -746,6 +746,10 @@ fn snapshot_with_files(top_folder: &Path, files: Vec<ChangedFile>) -> Repository
         ignored_folders: Vec::new(),
         all_ignored_folders: Vec::new(),
         ignored_files: Vec::new(),
+        remotes: Vec::new(),
+        push_remote: None,
+        server_ahead: Vec::new(),
+        conflict_hashes: BTreeMap::new(),
         last_commit: None,
         stashes: Vec::new(),
     }

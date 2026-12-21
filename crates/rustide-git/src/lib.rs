@@ -54,11 +54,15 @@ mod operation_command;
 mod operation_files;
 mod operation_kind;
 mod operation_list;
+mod operation_progress;
 mod operation_run;
 mod operation_runner;
 #[cfg(feature = "perf")]
 mod perf;
 mod program_starter;
+mod remote;
+mod remote_ahead;
+mod remotes_dialog;
 mod repository_path;
 mod repository_picker;
 mod repository_read;
@@ -69,6 +73,8 @@ mod repository_state;
 mod repository_status;
 mod running_program;
 mod saving_before_operation;
+mod server_commit;
+mod server_questions;
 mod solution_explorer;
 mod solution_explorer_status;
 mod stash;
@@ -88,20 +94,28 @@ pub use commit_file::CommitFile;
 pub use git_commands::COMMIT;
 pub use git_message::GitMessage;
 pub use git_operation::{
-    BranchReference, CommitScope, FailureReason, GitOperation, IdentityScope, OperationOutcome, StashApplyMode, StashKind, StashReapply, SwitchKind,
+    BranchReference, CommitScope, ConflictSide, FailureReason, GitOperation, IdentityScope, OperationOutcome, OperationReport, StashApplyMode, StashKind,
+    StashReapply, SwitchKind,
 };
 pub use git_program::GitProgram;
 pub use git_service::GitService;
 pub use git_service_options::GitServiceOptions;
-pub use git_settings::{ASK_BEFORE_USING_UNSAVED_FILES, CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW, COMMIT_ALL_INCLUDES_NEW_FILES, COMMIT_CHANGES_AFTER_MERGE};
+pub use git_settings::{
+    ALLOW_FORCE_PUSH, ASK_BEFORE_USING_UNSAVED_FILES, CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW, COMMIT_ALL_INCLUDES_NEW_FILES, COMMIT_CHANGES_AFTER_MERGE,
+    SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL, SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC,
+};
 pub use git_version::GitVersion;
 pub use ongoing_operation::{OngoingOperation, OngoingOperationKind, OperationStep};
+pub use operation_progress::OperationProgress;
 pub use operation_runner::{OperationRunner, RunningOperation};
 #[cfg(feature = "perf")]
 pub use perf::{StateTakeoverWork, measure_state_takeover};
 pub use program_starter::{ProgramStarter, SystemProgramStarter};
+pub use remote::Remote;
+pub use remote_ahead::RemoteAhead;
 pub use repository_path::RepositoryPath;
 pub use repository_reader::{RepositoryReader, RunningBranchRead, RunningRead};
 pub use repository_reading::RepositoryReading;
 pub use repository_snapshot::{CommitCounts, FollowedBranch, LastCommit, RepositorySnapshot};
+pub use server_commit::ServerCommit;
 pub use stash::Stash;

@@ -156,7 +156,7 @@ impl RepositoryStatus {
 }
 
 /// Reads the next record, which ends with a zero byte, into `record` without that byte. Returns whether there was one.
-pub(crate) fn read_record(output: &mut impl BufRead, record: &mut Vec<u8>) -> io::Result<bool> {
+pub(crate) fn read_record(output: &mut (impl BufRead + ?Sized), record: &mut Vec<u8>) -> io::Result<bool> {
     record.clear();
     if output.read_until(0, record)? == 0 {
         return Ok(false);

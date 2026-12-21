@@ -1,16 +1,44 @@
 //! The [`StatusBarItem`] type.
 
-use std::{fmt, rc::Rc};
+use std::{cell::Cell, fmt, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, point, px,
+    AnyElement, App, Bounds, Div, ElementId, Global, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels, Point, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point, px,
 };
-use rustide_commands::{CommandArguments, CommandId};
+use rustide_commands::{CommandArguments, CommandId, MenuItem};
 use rustide_theme::Theme;
 use serde_json::{Value, json};
 
-use crate::{CommandDispatcher, TooltipMemory, icon, text_measure::text_width, to_color, toolbar::DISABLED_ICON_OPACITY, triangle::triangle};
+use crate::{CommandDispatcher, TooltipMemory, icon, menu_rows_state, text_measure::text_width, to_color, toolbar::DISABLED_ICON_OPACITY, triangle::triangle};
+
+/// The menu a status bar item asked to open above the bar, for the main window to show (GITBAR-012).
+#[derive(Debug, Clone)]
+pub(crate) struct StatusBarMenuRequestData {
+    /// The rows of the menu.
+    pub(crate) items: Vec<MenuItem>,
+    /// Where the menu's bottom left corner goes: the upper left corner of the item.
+    pub(crate) origin: Point<Pixels>,
+}
+
+/// What the status bar asks the main window to open, if anything.
+#[derive(Debug, Default)]
+pub(crate) struct StatusBarMenuRequest {
+    /// The menu to open.
+    pub(crate) request: Option<StatusBarMenuRequestData>,
+}
+
+impl StatusBarMenuRequest {
+    /// Takes the menu that the status bar asked to open, if there is one.
+    pub(crate) fn take(app: &mut App) -> Option<StatusBarMenuRequestData> {
+        app.default_global::<Self>().request.take()
+    }
+}
+
+impl Global for StatusBarMenuRequest {}
+
+/// Words the rows of the menu of an item.
+type MenuRowsReader = Rc<dyn Fn(&App) -> Vec<MenuItem>>;
 
 /// The steps in which a progress bar fills.
 const PROGRESS_STEPS: u16 = 10_000;
@@ -53,6 +81,10 @@ pub struct StatusBarItem {
     command: Option<CommandId>,
     /// How long the item stays where room is short; `None` when it always shows.
     priority: Option<u32>,
+    /// The rows of the menu that a click opens above the bar, if it opens one (GITBAR-012).
+    menu: Option<MenuRowsReader>,
+    /// Where the item was drawn in the last frame, for the menu that opens above it.
+    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl StatusBarItem {
@@ -62,19 +94,31 @@ impl StatusBarItem {
     }
 
     /// Creates an item that shows only the icon `icon`.
-    pub const fn from_icon(icon: &'static str) -> Self {
+    pub fn from_icon(icon: &'static str) -> Self {
         Self::with_value(None).with_icon(icon)
     }
 
     /// Creates an item that shows a progress bar, filled by the share that `completed` is of `total` (BUILD-054). It is empty when `total` is 0, and full when
     /// `completed` is more than `total`.
-    pub const fn from_progress(completed: usize, total: usize) -> Self {
+    pub fn from_progress(completed: usize, total: usize) -> Self {
         Self::with_value(Some(ItemValue::Progress { completed, total }))
     }
 
     /// Creates an item that shows `value`.
-    const fn with_value(value: Option<ItemValue>) -> Self {
-        Self { id: None, icon: None, value, has_triangle: false, has_warning_dot: false, tooltip: None, fill_while: None, command: None, priority: Some(0) }
+    fn with_value(value: Option<ItemValue>) -> Self {
+        Self {
+            id: None,
+            icon: None,
+            value,
+            has_triangle: false,
+            has_warning_dot: false,
+            tooltip: None,
+            fill_while: None,
+            command: None,
+            priority: Some(0),
+            menu: None,
+            bounds: Rc::new(Cell::new(None)),
+        }
     }
 
     /// Returns the item with the identifier `id`, unique among the items of all features, such as `git.branch`.
@@ -129,6 +173,30 @@ impl StatusBarItem {
         self
     }
 
+    /// Returns the item opening the menu that `rows` names above the bar when it is clicked (GITBAR-012). The item is implemented while one row of
+    /// the menu is (NOTDONE-002, NOTDONE-006).
+    #[must_use]
+    pub fn with_menu(mut self, rows: impl Fn(&App) -> Vec<MenuItem> + 'static) -> Self {
+        self.menu = Some(Rc::new(rows));
+        self
+    }
+
+    /// Returns whether the item is implemented: a menu item while one row of its menu is, any other while its command is (NOTDONE-004, NOTDONE-006).
+    fn is_implemented(&self, app: &App) -> bool {
+        match &self.menu {
+            Some(rows) => CommandDispatcher::is_menu_implemented(app, &rows(app)),
+            None => self.command.is_none_or(|command| CommandDispatcher::is_implemented(app, command)),
+        }
+    }
+
+    /// Returns whether a click on the item does something.
+    fn is_enabled(&self, app: &App) -> bool {
+        match &self.menu {
+            Some(_) => self.is_implemented(app),
+            None => self.command.is_none_or(|command| CommandDispatcher::is_enabled(app, command)),
+        }
+    }
+
     /// Returns the item with the priority `priority` instead of 0.
     ///
     /// Where room is short, the item with the lowest priority is left out first, at whichever end of the bar it stands, and of two with the same priority the
@@ -181,14 +249,16 @@ impl StatusBarItem {
             Some(ItemValue::Progress { completed, total }) => (None, Some(json!({ "completed": completed, "total": total }))),
             None => (None, None),
         };
+        let is_actionable = self.command.is_some() || self.menu.is_some();
         present_fields(json!({
             "id": self.id,
             "side": side,
             "text": text,
             "tooltip": self.tooltip.as_ref().map(|tooltip| tooltip(app).to_string()),
             "command": self.command.map(CommandId::as_str),
-            "isImplemented": self.command.map(|command| CommandDispatcher::is_implemented(app, command)),
-            "isEnabled": self.command.map(|command| CommandDispatcher::is_enabled(app, command)),
+            "isImplemented": is_actionable.then(|| self.is_implemented(app)),
+            "isEnabled": is_actionable.then(|| self.is_enabled(app)),
+            "menu": self.menu.as_ref().map(|rows| menu_rows_state(&rows(app), app)),
             "progress": progress,
             "hasWarningDot": self.has_warning_dot.then_some(true),
             "isLeftOut": is_left_out.then_some(true),
@@ -197,8 +267,8 @@ impl StatusBarItem {
 
     /// Returns the item as it is drawn, known by `key`.
     pub(crate) fn render(&self, key: &SharedString, theme: &Theme, window: &mut Window, app: &mut App) -> AnyElement {
-        let is_implemented = self.command.is_none_or(|command| CommandDispatcher::is_implemented(app, command));
-        let is_enabled = self.command.is_none_or(|command| CommandDispatcher::is_enabled(app, command));
+        let is_implemented = self.is_implemented(app);
+        let is_enabled = self.is_enabled(app);
         let text_color = to_color(if is_implemented { theme.colors.status_bar_text } else { theme.colors.not_implemented_text });
         let mut item = div()
             .id(ElementId::Name(format!("{key}-status-bar-item").into()))
@@ -220,16 +290,27 @@ impl StatusBarItem {
         if self.has_triangle {
             item = item.child(render_triangle(text_color, is_implemented, key, theme));
         }
-        if let Some(command) = self.command
-            && is_enabled
-        {
+        if (self.command.is_some() || self.menu.is_some()) && is_enabled {
             let hover_fill = to_color(theme.colors.status_bar_item_hover_fill);
-            item = if self.fill_while.as_ref().is_some_and(|is_active| is_active(app)) {
-                item.bg(hover_fill).on_click(move |_, _, click_app| run_clicked(command, click_app))
+            if self.fill_while.as_ref().is_some_and(|is_active| is_active(app)) {
+                item = item.bg(hover_fill);
             } else {
-                item.hover(move |style| style.bg(hover_fill)).on_click(move |_, _, click_app| run_clicked(command, click_app))
-            };
+                item = item.hover(move |style| style.bg(hover_fill));
+            }
+            if let Some(rows) = self.menu.clone() {
+                let bounds = Rc::clone(&self.bounds);
+                item = item.on_click(move |_, _, click_app| {
+                    let items = rows(click_app);
+                    let origin = bounds.get().map_or_else(|| point(px(0.0), px(0.0)), |bounds| point(bounds.left(), bounds.top()));
+                    click_app.default_global::<StatusBarMenuRequest>().request = Some(StatusBarMenuRequestData { items, origin });
+                    click_app.refresh_windows();
+                });
+            } else if let Some(command) = self.command {
+                item = item.on_click(move |_, _, click_app| run_clicked(command, click_app));
+            }
         }
+        let recorded = Rc::clone(&self.bounds);
+        item = item.child(canvas(move |bounds, _, _| recorded.set(Some(bounds)), |_, (), _, _| {}).absolute().top_0().left_0().size_full());
         if let Some(text) = self.tooltip.clone() {
             item = TooltipMemory::attach(item, key, move |tooltip_app| text(tooltip_app), false, window, app);
         }
