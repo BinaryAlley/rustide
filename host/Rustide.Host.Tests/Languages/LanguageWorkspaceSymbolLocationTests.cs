@@ -1,0 +1,201 @@
+using Rustide.Host.Languages;
+using Rustide.Host.Protocol;
+using Rustide.Host.Tests.Fixtures;
+
+namespace Rustide.Host.Tests.Languages;
+
+/// <summary>
+/// Tests for <see cref="LanguageWorkspace.FindSymbolLocationsAsync"/> (specs/editor/go-to-definition.md).
+/// <see cref="LocatedText"/> marks the position asked about with <c>$$</c> and each expected destination with <c>«name»</c>.
+/// </summary>
+public sealed class LanguageWorkspaceSymbolLocationTests(CompletionSolution solution) : IClassFixture<CompletionSolution>
+{
+    private static uint ShelfPosition => (uint)ClassifiedText.OffsetOf(SampleCode.ShelfAndUse, "class Shelf", "Shelf");
+
+    [Theory]
+    [InlineData("type named in a use", "class «Shelf»;\nclass Use { $$Shelf s; }")]
+    [InlineData("method named in a use", "class Shelf { void «Add»() { } void Fill() { $$Add(); } }")]
+    [InlineData("in the middle of a use", "class «Shelf»;\nclass Use { S$$helf s; }")]
+    [InlineData("directly behind a use", "class «Shelf»;\nclass Use { Shelf$$ s; }")]
+    [InlineData("in the middle of the declaration", "class «Sh$$elf»;\nclass Use { Shelf s; }")]
+    [InlineData("type with several declarations", "partial class «Shelf» { }\npartial class «Shelf» { }\nclass Use { $$Shelf s; }")]
+    [InlineData("type with a constructor, named in a creation", "class «Shelf» { public Shelf() { } }\nclass Use { Shelf s = new $$Shelf(); }")]
+    public async Task FindSymbolLocationsAsync_WhenTheRelationIsDefinition_ShouldReturnTheDeclarations(string symbol, string marked) =>
+        await AssertInLooseAsync("definition", marked, $"GODEF-002 {symbol}");
+
+    [Theory]
+    [InlineData("a class", "class «Base»;\nclass $$Derived : Base { }")]
+    [InlineData("an interface a class implements", "interface «IRun» { void Go(); }\nclass $$Runner : IRun { }")]
+    [InlineData("an interface another interface extends", "interface «IBase» { }\ninterface $$IDerived : IBase { }")]
+    [InlineData("an overridden method", "class Base { public virtual void «Go»() { } }\nclass Derived : Base { public override void $$Go() { } }")]
+    [InlineData("an interface member a class implements", "interface IRun { void «Go»(); }\nclass Runner : IRun { public void $$Go() { } }")]
+    public async Task FindSymbolLocationsAsync_WhenTheRelationIsBase_ShouldReturnTheBaseSymbols(string symbol, string marked) =>
+        await AssertInLooseAsync("base", marked, $"GODEF-003 {symbol}");
+
+    [Theory]
+    [InlineData("an interface a class implements", "interface IShape { }\nclass «Circle» : IShape { }\nclass Use { $$IShape shape; }")]
+    [InlineData("a member of an interface", "interface IShape { void $$Area(); }\nclass Circle : IShape { public void «Area»() { } }")]
+    [InlineData("an abstract member", "abstract class Shape { public abstract void $$Draw(); }\nclass Circle : Shape { public override void «Draw»() { } }")]
+    [InlineData("a class another class derives from", "class «Derived» : Base { }\nclass Base { }\nclass Use { $$Base b; }")]
+    public async Task FindSymbolLocationsAsync_WhenTheRelationIsImplementation_ShouldReturnTheImplementations(string symbol, string marked) =>
+        await AssertInLooseAsync("implementation", marked, $"GODEF-004 {symbol}");
+
+    /// <summary>Covers GODEF-011: no symbol at the position gives no places.</summary>
+    [Theory]
+    [InlineData("a keyword", "public $$class Shelf;")]
+    [InlineData("the middle of a keyword", "public cl$$ass Shelf;")]
+    [InlineData("a comment", "// the She$$lf\nclass Shelf;")]
+    [InlineData("a string", "class Shelf { string _name = \"She$$lf\"; }")]
+    [InlineData("white space", "class  $$  Shelf;")]
+    [InlineData("a number", "class Shelf { int _count = 1$$2; }")]
+    [InlineData("the end of the file", "class Shelf;\n$$")]
+    [InlineData("an empty text", "$$")]
+    public async Task FindSymbolLocationsAsync_WhenNoSymbolIsAtThePosition_ShouldReturnNoPlaces(string place, string marked)
+    {
+        // Arrange
+        (string text, uint position, _) = LocatedText.Parse(SampleCode.LoosePath, marked);
+        using LanguageWorkspace workspace = new();
+        workspace.OpenDocument(SampleCode.LoosePath, 1, text);
+
+        // Act
+        SymbolLocationOutcome outcome =
+            await workspace.FindSymbolLocationsAsync(SampleCode.LoosePath, 1, position, SymbolRelation.Definition, TestContext.Current.CancellationToken);
+
+        // Assert
+        LocatedText.AssertLocations([], outcome, $"GODEF-011 {place}");
+    }
+
+    /// <summary>Covers GODEF-011: a class without a base in source, a method no one overrides, and a class with nothing derived have no places.</summary>
+    [Theory]
+    [InlineData("base of a class with no source base", "class $$Solo;", "base")]
+    [InlineData("implementations of a method no one overrides", "class Shelf { void $$Add() { } }", "implementation")]
+    [InlineData("implementations of a sealed class", "sealed class $$Solo;", "implementation")]
+    public async Task FindSymbolLocationsAsync_WhenThereIsNoDestination_ShouldReturnNoPlaces(string caseName, string marked, string relation)
+    {
+        // Arrange
+        (string text, uint position, _) = LocatedText.Parse(SampleCode.LoosePath, marked);
+        using LanguageWorkspace workspace = new();
+        workspace.OpenDocument(SampleCode.LoosePath, 1, text);
+
+        // Act
+        SymbolLocationOutcome outcome =
+            await workspace.FindSymbolLocationsAsync(SampleCode.LoosePath, 1, position, relation, TestContext.Current.CancellationToken);
+
+        // Assert
+        LocatedText.AssertLocations([], outcome, caseName);
+    }
+
+    /// <summary>Covers GODEF-002, GODEF-011 and GODEF-013: in a loose file, and in its text as it is now, which no file has.</summary>
+    [Fact]
+    public async Task FindSymbolLocationsAsync_WhenALooseDocumentChanged_ShouldFindThePlacesInTheNewText()
+    {
+        // Arrange
+        (string text, _, IReadOnlyList<SymbolLocation> expected) = LocatedText.Parse(SampleCode.LoosePath, "class «Shelf»;\nclass Use { Shelf s; }\nclass More { Shelf t; }\n");
+        using LanguageWorkspace workspace = new();
+        workspace.OpenDocument(SampleCode.LoosePath, 1, SampleCode.ShelfAndUse);
+        uint end = (uint)SampleCode.ShelfAndUse.Length;
+        Assert.True(workspace.ChangeDocument(SampleCode.LoosePath, 2, [new DocumentChange(end, end, text[(int)end..])]));
+        uint position = (uint)text.IndexOf("Shelf s", StringComparison.Ordinal) + 1;
+
+        // Act
+        SymbolLocationOutcome outcome =
+            await workspace.FindSymbolLocationsAsync(SampleCode.LoosePath, 2, position, SymbolRelation.Definition, TestContext.Current.CancellationToken);
+
+        // Assert
+        LocatedText.AssertLocations(expected, outcome, "the changed text");
+    }
+
+    /// <summary>Covers GODEF-002, GODEF-010 and GODEF-011: definitions in another project of the solution.</summary>
+    [Fact]
+    public async Task FindSymbolLocationsAsync_WhenTheDefinitionIsInAnotherFile_ShouldReturnThatFile()
+    {
+        // Arrange
+        string modelPath = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(solution.DocumentPath)!, "..", "Models", "Shelf.cs"));
+        const string marked = "using Models;\n\nclass Use { $$Shelf s; }\n";
+        (string text, uint position, _) = LocatedText.Parse(solution.DocumentPath, marked);
+        OpenedText opened = solution.Open(marked);
+        SymbolLocation expected = new(modelPath, 3, 14, 3, 19);
+
+        // Act
+        SymbolLocationOutcome outcome =
+            await solution.Workspace.FindSymbolLocationsAsync(solution.DocumentPath, opened.Version, position, SymbolRelation.Definition, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.Equal(text, opened.Text);
+        LocatedText.AssertLocations([expected], outcome, "a definition in another project");
+    }
+
+    /// <summary>Covers GODEF-012: a document not open at the version asked about is cancelled.</summary>
+    [Theory]
+    [InlineData("older than the document's", 1UL, true)]
+    [InlineData("newer than the document's", 3UL, true)]
+    [InlineData("of a path that is not open", 2UL, false)]
+    public async Task FindSymbolLocationsAsync_WhenTheHostDoesNotHaveTheVersion_ShouldReturnCancelled(string versionKind, ulong version, bool isOpen)
+    {
+        // Arrange
+        using LanguageWorkspace workspace = new();
+        if (isOpen)
+        {
+            workspace.OpenDocument(SampleCode.LoosePath, 2, SampleCode.ShelfAndUse);
+        }
+
+        // Act
+        SymbolLocationOutcome outcome =
+            await workspace.FindSymbolLocationsAsync(SampleCode.LoosePath, version, ShelfPosition, SymbolRelation.Definition, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.True(outcome is SymbolLocationOutcome.Cancelled, $"GODEF-012 version {versionKind}: got {outcome}");
+    }
+
+    /// <summary>Covers GODEF-012.</summary>
+    [Theory]
+    [InlineData(1U)]
+    [InlineData(uint.MaxValue)]
+    public async Task FindSymbolLocationsAsync_WhenThePositionIsBehindTheEnd_ShouldReturnFailed(uint distance)
+    {
+        // Arrange
+        using LanguageWorkspace workspace = new();
+        workspace.OpenDocument(SampleCode.LoosePath, 1, SampleCode.ShelfAndUse);
+        uint position = (uint)Math.Min(uint.MaxValue, (ulong)SampleCode.ShelfAndUse.Length + distance);
+
+        // Act
+        SymbolLocationOutcome outcome =
+            await workspace.FindSymbolLocationsAsync(SampleCode.LoosePath, 1, position, SymbolRelation.Definition, TestContext.Current.CancellationToken);
+
+        // Assert
+        Assert.NotEmpty(Assert.IsType<SymbolLocationOutcome.Failed>(outcome).Message);
+    }
+
+    /// <summary>Covers GODEF-010 and GODEF-012.</summary>
+    [Fact]
+    public async Task FindSymbolLocationsAsync_WhenTheRequestIsAlreadyCancelled_ShouldReturnCancelled()
+    {
+        // Arrange
+        using LanguageWorkspace workspace = new();
+        workspace.OpenDocument(SampleCode.LoosePath, 1, SampleCode.ShelfAndUse);
+        using CancellationTokenSource cancellation = new();
+        await cancellation.CancelAsync();
+
+        // Act
+        SymbolLocationOutcome outcome =
+            await workspace.FindSymbolLocationsAsync(SampleCode.LoosePath, 1, ShelfPosition, SymbolRelation.Definition, cancellation.Token);
+
+        // Assert
+        Assert.IsType<SymbolLocationOutcome.Cancelled>(outcome);
+    }
+
+    private async Task AssertInLooseAsync(string relation, string marked, string testCase)
+    {
+        // Arrange
+        (string text, uint position, IReadOnlyList<SymbolLocation> expected) = LocatedText.Parse(SampleCode.LoosePath, marked);
+        using LanguageWorkspace workspace = new();
+        workspace.OpenDocument(SampleCode.LoosePath, 1, text);
+
+        // Act
+        SymbolLocationOutcome outcome =
+            await workspace.FindSymbolLocationsAsync(SampleCode.LoosePath, 1, position, relation, TestContext.Current.CancellationToken);
+
+        // Assert
+        LocatedText.AssertLocations(expected, outcome, testCase);
+    }
+}

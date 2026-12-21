@@ -211,7 +211,7 @@ The File menu names the active document in some items; this spec writes it as Cu
   |---|---|---|---|---|
   | 1 | Go To ▸ | | none | submenu, MENUBAR-031 |
   | 2 | Find and Replace ▸ | | none | submenu, MENUBAR-031 |
-  | 3 | Go To Base | Alt+Home | none | none yet |
+  | 3 | Go To Base | Alt+Home | none | `edit.go-to-base` |
   | — | | | | |
   | 4 | Undo | Ctrl+Z | arrow curving over to the left, light gray | `edit.undo` |
   | 5 | Redo (disabled) | Ctrl+Y | arrow curving over to the right | `edit.redo` |
@@ -282,7 +282,7 @@ The File menu names the active document in some items; this spec writes it as Cu
   | Advanced | Format Document (Ctrl+E, D), Format Selection (Ctrl+E, F), Tabify Selected Lines, Untabify Selected Lines, Make Uppercase `edit.make-uppercase`, Make Lowercase `edit.make-lowercase`, Move Selected Lines Up `edit.move-selected-lines-up`, Move Selected Lines Down `edit.move-selected-lines-down`, Delete Horizontal White Space `edit.delete-horizontal-white-space`, Expand Selection to Containing Block `edit.expand-selection-to-containing-block`, Expand Selection `edit.expand-selection`, Contract Selection `edit.contract-selection`, View White Space (Ctrl+E, S), Word Wrap (Ctrl+E, W), Incremental Search (Ctrl+I), Toggle Line Comment `edit.toggle-line-comment`, Toggle Block Comment (Ctrl+Shift+/), Sort Lines (Shift+Alt+L, Shift+Alt+S), Join Lines (Shift+Alt+L, Shift+Alt+J), Next subword (Ctrl+Alt+Right Arrow), Previous subword (Ctrl+Alt+Left Arrow), Expand Selection to Line (Shift+Alt+E), Comment Selection `edit.comment-selection`, Uncomment Selection `edit.uncomment-selection`, Increase Line Indent, Decrease Line Indent, Set End of Line Sequence ▸, Set Indentation ▸ |
   | Bookmarks | Toggle Bookmark (Ctrl+B, T), Enable All Bookmarks, Enable Bookmark (Ctrl+B, E), Previous Bookmark (Ctrl+B, P), Next Bookmark (Ctrl+B, N), Clear Bookmarks (Ctrl+B, C) — Previous Bookmark In Folder, Next Bookmark In Folder — Previous Bookmark In Document, Next Bookmark In Document, Clear All Bookmarks In Document — Add Task List Shortcut (Ctrl+K, H) |
   | Outlining | Toggle Outlining Expansion `edit.toggle-outlining-expansion`, Toggle All Outlining `edit.toggle-all-outlining`, Stop Outlining `edit.stop-outlining`, Stop Hiding Current (Ctrl+M, Ctrl+U), Collapse to Definitions `edit.collapse-to-definitions` |
-  | [Completion List] | Sort Usings, Remove and Sort Usings — List Members `edit.list-members`, Parameter Info (Ctrl+K, P), Quick Info `edit.quick-info`, Complete Word `edit.complete-word`, Toggle Completion Mode `edit.toggle-completion-mode` — Surround With... (Ctrl+K, S), Insert Snippet... (Ctrl+K, X) |
+  | [Completion List] | Sort Usings, Remove and Sort Usings (Ctrl+R, Ctrl+G) — List Members `edit.list-members`, Parameter Info (Ctrl+K, P), Quick Info `edit.quick-info`, Complete Word `edit.complete-word`, Toggle Completion Mode `edit.toggle-completion-mode` — Surround With... (Ctrl+K, S), Insert Snippet... (Ctrl+K, X) |
   | Multiple Carets | Insert Next Matching Caret `edit.insert-next-matching-caret`, Insert Carets at All Matching `edit.insert-carets-at-all-matching`, Remove Last Caret (Shift+Alt+,), Move Last Caret Down (Shift+Alt+/), Rotate Primary Caret Down, Rotate Primary Caret Up |
   | Refactor | Rename... (F2) — Encapsulate Field... (Ctrl+R, E), Extract Interface... (Ctrl+R, I), Remove Parameters... (Ctrl+R, V), Reorder Parameters... (Ctrl+R, O) |
 

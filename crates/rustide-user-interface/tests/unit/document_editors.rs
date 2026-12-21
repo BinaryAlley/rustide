@@ -8,7 +8,7 @@ use std::{
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Render, SharedString, Task, TestAppContext, Window, div};
 use serde_json::Value;
 
-use super::{active_document, editor_for, open_document, set_main_document_well};
+use super::{active_document, editor_for, main_document_well, open_document, set_main_document_well};
 use crate::{DocumentEditorFactory, DocumentEntry, DocumentView, DocumentWell, register_document_editor};
 
 /// Returns a factory called `id` that accepts the paths `can_open` accepts; it is never asked to open one.
@@ -112,10 +112,25 @@ fn active_document_and_open_document_when_no_document_well_is_set_up_should_find
     let context = TestAppContext::single();
 
     // Act
-    let (active, open) = context.read(|app| (active_document(app).is_some(), open_document(app, Path::new("/work/a.cs")).is_some()));
+    let (active, open, well) =
+        context.read(|app| (active_document(app).is_some(), open_document(app, Path::new("/work/a.cs")).is_some(), main_document_well(app).is_some()));
 
     // Assert
-    assert_eq!((active, open), (false, false));
+    assert_eq!((active, open, well), (false, false, false));
+}
+
+#[test]
+fn main_document_well_when_set_up_should_return_the_well_the_other_lookups_read() {
+    // Arrange
+    let context = TestAppContext::single();
+    let documents = context.update(|app| app.new(|_| DocumentWell::new()));
+
+    // Act
+    context.update(|app| set_main_document_well(app, &documents));
+    let found = context.read(main_document_well);
+
+    // Assert
+    assert_eq!(found, Some(documents));
 }
 
 #[test]

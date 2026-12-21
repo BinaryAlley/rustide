@@ -3,7 +3,8 @@
 use crate::{
     BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest,
     CompletionRequest, CountReferencesRequest, DescribeSymbolRequest, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification,
-    EvaluateProjectsRequest, HighlightSymbolRequest, InheritanceMarginRequest, OpenWorkspaceRequest, SourceFilesAddedNotification, WorkspaceClosedNotification,
+    EvaluateProjectsRequest, HighlightSymbolRequest, InheritanceMarginRequest, OpenWorkspaceRequest, SourceFilesAddedNotification, SymbolLocationRequest,
+    WorkspaceClosedNotification,
 };
 
 /// Any message the frontend sends to the host.
@@ -42,6 +43,8 @@ pub enum MessageToHost {
     DescribeSymbolRequest(DescribeSymbolRequest),
     /// See [`InheritanceMarginRequest`].
     InheritanceMarginRequest(InheritanceMarginRequest),
+    /// See [`SymbolLocationRequest`].
+    SymbolLocationRequest(SymbolLocationRequest),
     /// See [`BuildSolutionRequest`].
     BuildSolutionRequest(BuildSolutionRequest),
     /// See [`BuildOutputTakenNotification`].

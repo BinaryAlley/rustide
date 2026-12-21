@@ -6,7 +6,7 @@ use crate::{
     BuildOutputTakenNotification, BuildSolutionRequest, CancelRequestNotification, ClassifyRequest, CompletionCommitRequest, CompletionDescriptionRequest,
     CompletionRequest, CompletionTrigger, CountReferencesRequest, DescribeSymbolRequest, DocumentChange, DocumentChangedNotification,
     DocumentClosedNotification, DocumentOpenedNotification, EvaluateProjectsRequest, HighlightSymbolRequest, MessageToHost, OpenWorkspaceRequest, RequestId,
-    SourceFilesAddedNotification, Utf16Offset, WorkspaceClosedNotification,
+    SourceFilesAddedNotification, SymbolLocationRequest, SymbolRelation, Utf16Offset, WorkspaceClosedNotification,
 };
 
 #[test]
@@ -137,6 +137,27 @@ fn serialize_when_message_is_a_highlight_symbol_request_should_name_its_type_and
 
     // Assert
     assert_eq!(json, r#"{"type":"highlightSymbolRequest","body":{"requestId":3,"path":"C:/a.cs","version":2,"position":6}}"#);
+    let round_tripped: MessageToHost = serde_json::from_str(&json).expect("serialized output always deserializes");
+    assert_eq!(round_tripped, message);
+}
+
+/// Covers GODEF-010.
+#[test]
+fn serialize_when_message_is_a_symbol_location_request_should_name_its_type_and_return_when_read_again() {
+    // Arrange
+    let message = MessageToHost::SymbolLocationRequest(SymbolLocationRequest {
+        request_id: RequestId::new(3),
+        path: "C:/a.cs".to_owned(),
+        version: 2,
+        position: Utf16Offset::new(6),
+        relation: SymbolRelation::Implementation,
+    });
+
+    // Act
+    let json = serde_json::to_string(&message).expect("a message always serializes");
+
+    // Assert
+    assert_eq!(json, r#"{"type":"symbolLocationRequest","body":{"requestId":3,"path":"C:/a.cs","version":2,"position":6,"relation":"implementation"}}"#);
     let round_tripped: MessageToHost = serde_json::from_str(&json).expect("serialized output always deserializes");
     assert_eq!(round_tripped, message);
 }

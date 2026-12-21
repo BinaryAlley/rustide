@@ -595,6 +595,47 @@ public sealed class HostSessionTests
             $"a cancelled request should be answered as cancelled, or described if it had finished, not {response.Outcome}");
     }
 
+    /// <summary>Covers GODEF-002 to GODEF-004 and GODEF-010: each answer belongs to the version asked about, though the document changes right after.</summary>
+    [Fact]
+    public async Task RunAsync_WhenSymbolLocationsAreFound_ShouldAnswerEachRequestWithItsOutcome()
+    {
+        // Arrange
+        const string text = "class Base;\nclass Derived : Base { }\n";
+        uint baseDeclaration = (uint)ClassifiedText.OffsetOf(text, "class Base", "Base");
+        uint derivedDeclaration = (uint)ClassifiedText.OffsetOf(text, "class Derived", "Derived");
+        uint baseInBaseList = (uint)ClassifiedText.OffsetOf(text, "class Derived : Base", "Base");
+        string[] lines =
+        [
+            DocumentOpenedLine(SampleCode.LoosePath, 1, text),
+            SymbolLocationLine(70, SampleCode.LoosePath, 1, baseInBaseList, "definition"),
+            SymbolLocationLine(71, SampleCode.LoosePath, 1, derivedDeclaration, "base"),
+            SymbolLocationLine(72, SampleCode.LoosePath, 1, baseDeclaration, "implementation"),
+            SymbolLocationLine(73, SampleCode.LoosePath, 1, 0, "definition"),
+            SymbolLocationLine(74, SampleCode.LoosePath, 2, baseInBaseList, "definition"),
+            SymbolLocationLine(75, SampleCode.LoosePath, 1, 1_000, "definition"),
+        ];
+        HostOutput output = new();
+
+        // Act
+        await new HostSession(new StringReader(string.Join("\n", lines)), output.Writer, TextWriter.Null).RunAsync();
+
+        // Assert
+        SymbolLocationResponse[] responses = [.. output.SymbolLocationResponses.OrderBy(response => response.RequestId)];
+        Assert.Equal([70UL, 71UL, 72UL, 73UL, 74UL, 75UL], responses.Select(response => response.RequestId));
+        AssertLocations([new SymbolLocation(SampleCode.LoosePath, 1, 7, 1, 11)], responses[0].Outcome, "definition");
+        AssertLocations([new SymbolLocation(SampleCode.LoosePath, 1, 7, 1, 11)], responses[1].Outcome, "base");
+        AssertLocations([new SymbolLocation(SampleCode.LoosePath, 2, 7, 2, 14)], responses[2].Outcome, "implementation");
+        AssertLocations([], responses[3].Outcome, "no symbol");
+        Assert.IsType<SymbolLocationOutcome.Cancelled>(responses[4].Outcome);
+        Assert.IsType<SymbolLocationOutcome.Failed>(responses[5].Outcome);
+    }
+
+    private static void AssertLocations(IReadOnlyList<SymbolLocation> expected, SymbolLocationOutcome outcome, string testCase)
+    {
+        Assert.True(outcome is SymbolLocationOutcome.Completed, $"{testCase}: got {outcome}");
+        Assert.True(expected.SequenceEqual(((SymbolLocationOutcome.Completed)outcome).Locations), $"{testCase}: got {outcome}");
+    }
+
     /// <summary>Covers REFHINT-030 and REFHINT-031.</summary>
     [Fact]
     public async Task RunAsync_WhenReferencesAreCounted_ShouldAnswerEachRequestWithItsOutcome()
@@ -856,6 +897,9 @@ public sealed class HostSessionTests
 
     private static string DescribeSymbolLine(ulong requestId, string path, ulong version, uint position) =>
         JsonSerializer.Serialize(new { type = "describeSymbolRequest", body = new { requestId, path, version, position } });
+
+    private static string SymbolLocationLine(ulong requestId, string path, ulong version, uint position, string relation) =>
+        JsonSerializer.Serialize(new { type = "symbolLocationRequest", body = new { requestId, path, version, position, relation } });
 
     private static string CountReferencesLine(ulong requestId, string path, ulong version, uint position, uint limit) =>
         JsonSerializer.Serialize(new { type = "countReferencesRequest", body = new { requestId, path, version, position, limit } });

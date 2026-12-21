@@ -4,5 +4,5 @@
 internal static class ProtocolVersion
 {
     /// <summary>The version this host speaks. The frontend refuses a host that reports another one.</summary>
-    public const uint Current = 10;
+    public const uint Current = 11;
 }

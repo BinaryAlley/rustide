@@ -15,7 +15,7 @@ use rustide_text::{ByteOffset, TextChange, TextEdit, TextSnapshot};
 use crate::{
     CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart,
     GlobalImports, InheritanceMarginItem, InheritanceRelationship, LanguageDocument, LanguageService, LanguageServiceError, ReferenceCount, SymbolHighlight,
-    SymbolHighlightKind, SymbolInformation, fixtures::FakeLanguageDocument,
+    SymbolHighlightKind, SymbolInformation, SymbolLocation, SymbolRelation, fixtures::FakeLanguageDocument,
 };
 
 /// A [`LanguageService`] that records every document it opened, every version and change each document was given,
@@ -154,6 +154,48 @@ impl FakeLanguageService {
     /// Answers the inheritance margin call numbered `call` with `answer`. A call whose future was dropped never gives it.
     pub fn answer_inheritance_with(&self, call: usize, answer: Result<Vec<InheritanceMarginItem>, LanguageServiceError>) {
         let waker = self.shared.lock().inheritance_calls.get_mut(call).and_then(|found| found.give(answer));
+        wake(waker);
+    }
+
+    /// Makes every later symbol location call for `relation` answer `locations`.
+    pub fn set_symbol_locations(&self, relation: SymbolRelation, locations: Vec<SymbolLocation>) {
+        self.shared.lock().symbol_locations.push((relation, locations));
+    }
+
+    /// Makes every later symbol location call wait until the test answers it.
+    pub fn hold_symbol_locations(&self) {
+        self.shared.lock().held_kinds.push(FakeCallKind::SymbolLocations);
+    }
+
+    /// Returns every symbol location call, oldest first, as the number of the document it was made on, the text, the position and the relation.
+    pub fn symbol_location_calls(&self) -> Vec<(usize, TextSnapshot, ByteOffset, SymbolRelation)> {
+        let shared = self.shared.lock();
+        shared.symbol_location_calls.iter().map(|call| (call.document, call.request.snapshot.clone(), call.request.position, call.request.relation)).collect()
+    }
+
+    /// Returns how many symbol location calls are still waiting for their answer, with their future kept.
+    pub fn pending_symbol_location_count(&self) -> usize {
+        self.shared.lock().symbol_location_calls.iter().filter(|call| call.is_pending()).count()
+    }
+
+    /// Returns whether the future of the symbol location call numbered `call` was dropped before it gave its answer, which cancels the call.
+    pub fn is_symbol_locations_cancelled(&self, call: usize) -> bool {
+        self.shared.lock().symbol_location_calls.get(call).is_some_and(FakeCall::is_cancelled)
+    }
+
+    /// Answers the symbol location call numbered `call` as an unheld call is answered.
+    pub fn answer_symbol_locations(&self, call: usize) {
+        let answer = {
+            let shared = self.shared.lock();
+            let Some(found) = shared.symbol_location_calls.get(call) else { return };
+            shared.symbol_locations_for(found.request.relation)
+        };
+        self.answer_symbol_locations_with(call, Ok(answer));
+    }
+
+    /// Answers the symbol location call numbered `call` with `answer`. A call whose future was dropped never gives it.
+    pub fn answer_symbol_locations_with(&self, call: usize, answer: Result<Vec<SymbolLocation>, LanguageServiceError>) {
+        let waker = self.shared.lock().symbol_location_calls.get_mut(call).and_then(|found| found.give(answer));
         wake(waker);
     }
 
@@ -469,6 +511,10 @@ pub(crate) struct FakeLanguageServiceShared {
     pub(crate) information: Vec<SymbolInformation>,
     /// Every describe symbol call, oldest first.
     pub(crate) information_calls: Vec<FakeCall<FakeInformationRequest, Option<SymbolInformation>>>,
+    /// The places chosen for each relation, oldest first; the last one chosen for a relation wins.
+    pub(crate) symbol_locations: Vec<(SymbolRelation, Vec<SymbolLocation>)>,
+    /// Every symbol location call, oldest first.
+    pub(crate) symbol_location_calls: Vec<FakeCall<FakeSymbolLocationRequest, Vec<SymbolLocation>>>,
     /// The items complete calls offer; `None` offers no list.
     pub(crate) offered_items: Option<Vec<CompletionItem>>,
     /// Every complete call, oldest first.
@@ -530,6 +576,16 @@ impl FakeLanguageServiceShared {
     /// Returns what there is to tell about `position`.
     pub(crate) fn information_at(&self, position: ByteOffset) -> Option<SymbolInformation> {
         self.information.iter().find(|known| known.range.start <= position && position <= known.range.end).cloned()
+    }
+
+    /// Returns the symbol location calls, for the future of one of them.
+    pub(crate) const fn symbol_location_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeSymbolLocationRequest, Vec<SymbolLocation>>> {
+        &mut self.symbol_location_calls
+    }
+
+    /// Returns the places chosen for `relation`, or none when none were chosen.
+    pub(crate) fn symbol_locations_for(&self, relation: SymbolRelation) -> Vec<SymbolLocation> {
+        self.symbol_locations.iter().rev().find(|(chosen, _)| *chosen == relation).map_or_default(|(_, locations)| locations.clone())
     }
 
     /// Returns where `snapshot` has the name that `position` is in or directly behind, when it is a symbol.
@@ -673,6 +729,8 @@ pub(crate) enum FakeCallKind {
     InheritanceMargin,
     /// [`LanguageDocument::describe_symbol`].
     DescribeSymbol,
+    /// [`LanguageDocument::find_symbol_locations`].
+    SymbolLocations,
     /// [`LanguageDocument::complete`].
     Complete,
     /// [`LanguageDocument::describe_completion`].
@@ -719,6 +777,17 @@ pub(crate) struct FakeInformationRequest {
     pub(crate) snapshot: TextSnapshot,
     /// The place asked about.
     pub(crate) position: ByteOffset,
+}
+
+/// What a symbol location call asked.
+#[derive(Debug)]
+pub(crate) struct FakeSymbolLocationRequest {
+    /// The text it was made for.
+    pub(crate) snapshot: TextSnapshot,
+    /// The place asked about.
+    pub(crate) position: ByteOffset,
+    /// Which places were asked for.
+    pub(crate) relation: SymbolRelation,
 }
 
 /// Returns the name that begins at `name` in `snapshot`.

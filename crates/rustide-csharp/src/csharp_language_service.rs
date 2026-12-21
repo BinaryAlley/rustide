@@ -13,14 +13,14 @@ use rustide_host_protocol::{
     DescribeSymbolRequest, DescriptionSection, DescriptionSectionKind, DocumentChange, EntryAccessibility, HighlightKind, HighlightSymbolOutcome,
     HighlightSymbolRequest, HighlightedRange, InheritanceMarginItem as ProtocolInheritanceMarginItem, InheritanceMarginOutcome, InheritanceMarginRequest,
     InheritanceRelationship as ProtocolInheritanceRelationship, InheritanceTarget as ProtocolInheritanceTarget, MessageFromHost, MessageToHost,
-    SymbolDescription, Utf16Offset,
+    SymbolDescription, SymbolLocation, SymbolLocationOutcome, SymbolLocationRequest, SymbolRelation as ProtocolSymbolRelation, Utf16Offset,
 };
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
     CompletionTrigger, DescriptionPart, GlobalImports, InformationSection, InformationSectionKind, InheritanceMarginItem, InheritancePlace,
     InheritanceRelationship, InheritanceTarget, LanguageDocument, LanguageService, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription,
-    PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingReferenceCount, ReferenceCount, SemanticClassification, SymbolHighlight,
-    SymbolHighlightKind, SymbolInformation, Utf16Column,
+    PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, ReferenceCount, SemanticClassification,
+    SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolRelation, Utf16Column,
 };
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot};
@@ -182,6 +182,27 @@ impl LanguageDocument for CSharpLanguageDocument {
         })
     }
 
+    fn find_symbol_locations(&mut self, snapshot: &TextSnapshot, position: ByteOffset, relation: SymbolRelation) -> PendingSymbolLocations {
+        let path = self.path.to_string_lossy().into_owned();
+        let version = snapshot.version().get();
+        let position = utf16_offset(snapshot, position);
+        let relation = match relation {
+            SymbolRelation::Definition => ProtocolSymbolRelation::Definition,
+            SymbolRelation::Base => ProtocolSymbolRelation::Base,
+            SymbolRelation::Implementation => ProtocolSymbolRelation::Implementation,
+        };
+        let pending =
+            self.host.request(|request_id| MessageToHost::SymbolLocationRequest(SymbolLocationRequest { request_id, path, version, position, relation }));
+        answer(pending, |answered| {
+            let MessageFromHost::SymbolLocationResponse(response) = answered else { return None };
+            Some(match response.outcome {
+                SymbolLocationOutcome::Completed { locations } => Ok(locations.into_iter().map(location_of).collect()),
+                SymbolLocationOutcome::Cancelled => Err(LanguageServiceError::Outdated),
+                SymbolLocationOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
+            })
+        })
+    }
+
     fn describe_completion(&mut self, item: CompletionItemId) -> PendingDescription {
         let path = self.path.to_string_lossy().into_owned();
         let entry_id = item.get();
@@ -337,6 +358,17 @@ fn parts_of(parts: Vec<rustide_host_protocol::DescriptionPart>) -> Vec<Descripti
         text: part.text,
     };
     parts.into_iter().map(part_of).collect()
+}
+
+/// Returns the place the host's `location` names.
+fn location_of(location: SymbolLocation) -> LanguageSymbolLocation {
+    LanguageSymbolLocation {
+        path: PathBuf::from(location.path),
+        start_line: location.start_line,
+        start_column: location.start_column,
+        end_line: location.end_line,
+        end_column: location.end_column,
+    }
 }
 
 /// Returns the completion item the host's `entry` describes.

@@ -305,7 +305,7 @@ pub use document_commands::{
     ACTIVATE_DOCUMENT, CHOOSE_FROM_TAB_LIST, CLOSE_DOCUMENT, CLOSE_TAB_LIST, DISMISS_TAB_OVERFLOW_HINT, MOVE_TAB, NEXT_DOCUMENT, OPEN_FILE, PIN_TAB,
     PREVIOUS_DOCUMENT, SAVE, SAVE_ALL, SET_TAB_LAYOUT, TAB_LIST, save_changed_documents,
 };
-pub use document_editors::{DocumentEditorFactory, DocumentOpener, active_document, open_document, register_document_editor};
+pub use document_editors::{DocumentEditorFactory, DocumentOpener, active_document, main_document_well, open_document, register_document_editor};
 pub use document_edits::{DocumentEdits, DocumentEditsEvent, DocumentEditsFollower};
 pub use document_entry::DocumentEntry;
 pub use document_focus::DocumentFocus;
@@ -317,6 +317,7 @@ pub use documents_page::register_documents_page;
 pub use dot_grip::{DotGripOrientation, corner_grip, dot_grip};
 pub use dotted_line::dotted_outline;
 pub use earlier_texts::EarlierTexts;
+pub use edit_menu::outlining_menu_items;
 pub use edit_target::EditTarget;
 pub use editor_font::{character_width, editor_font};
 pub use error::{DockingError, DocumentError, QuestionError, RegistrationError};

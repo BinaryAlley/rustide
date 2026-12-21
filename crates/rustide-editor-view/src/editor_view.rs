@@ -31,7 +31,7 @@ use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, ReversibleEdits, Tex
 use rustide_user_interface::{
     ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, LanguageKnowledge, MenuPopup, OpenSolutionSaves, Span, StatusMessage,
     SurfaceCorner, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection,
-    UnfinishedSaves, drop_in_background, first_beside_corner, first_to_show, to_color,
+    UnfinishedSaves, drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
 };
 use rustide_workspace::{RecoveredSave, TextFile};
 use serde_json::{Value, json};
@@ -42,6 +42,7 @@ use crate::{
     classified_ranges::ClassifiedRanges,
     completion_list_view::{EditorCompletion, completion_mode_name},
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
+    editor_context_menu::editor_context_menu,
     editor_geometry::{EditorGeometry, hint_height_in_rows, to_float},
     editor_marks::EditorMarks,
     editor_navigation::NavigationReport,
@@ -143,6 +144,12 @@ pub struct EditorView {
     is_refused: bool,
     /// The open zoom list and the subscription to its events.
     pub(crate) zoom_menu: Option<(Entity<MenuPopup>, Subscription)>,
+    /// The open context menu and the subscription to its events (EDCTX-003).
+    pub(crate) context_menu: Option<(Entity<MenuPopup>, Subscription)>,
+    /// Where a context menu was asked for by a right click, opened at the next drawing where a window is at hand.
+    pub(crate) pending_context_menu: Option<Point<Pixels>>,
+    /// The request for the destinations of a symbol under way; dropping it cancels the request (GODEF-005).
+    pub(crate) symbol_navigation_task: Option<Task<()>>,
     /// The caret's blinking.
     pub(crate) caret_blink: CaretBlink,
     /// The zoom box, where a zoom can be typed (EDITOR-042), and the subscription to what it reports.
@@ -227,6 +234,39 @@ impl DocumentClassification {
     }
 }
 
+/// What the app's language registrations give a new editor for its file.
+struct OpenedDocument {
+    /// Finds the file's regions for outlining and guides.
+    structure_provider: Option<Arc<dyn StructureProvider>>,
+    /// The marker that starts a line comment.
+    line_comment: Option<&'static str>,
+    /// Decides how deep a line must be indented.
+    indentation_provider: Option<Arc<dyn IndentationProvider>>,
+    /// The brackets and quotes whose closers typing inserts.
+    bracket_pairs: &'static [BracketPair],
+    /// Where Enter between braces puts the opening brace.
+    opening_brace_style: OpeningBraceStyle,
+    /// Tells what the file's pieces mean for coloring.
+    language_service: Option<Arc<dyn LanguageService>>,
+    /// The coloring of the file by its language's classifier.
+    classification: Option<DocumentClassification>,
+}
+
+impl OpenedDocument {
+    /// Returns what the language registrations of `app` give the file at `path`.
+    fn of(app: &App, path: &Path) -> Self {
+        Self {
+            structure_provider: structure_provider_for(app, path),
+            line_comment: line_comment_for(app, path),
+            indentation_provider: indentation_provider_for(app, path),
+            bracket_pairs: bracket_pairs_for(app, path).unwrap_or_default(),
+            opening_brace_style: opening_brace_style_for(app, path).unwrap_or_default(),
+            language_service: language_service_for(app, path),
+            classification: DocumentClassification::start(app, path),
+        }
+    }
+}
+
 /// The semantic pass of an open document's coloring: its language document, how much of the text it has classified
 /// and what it was last asked (SYNTAX-008).
 struct DocumentSemantics {
@@ -301,14 +341,9 @@ impl EditorView {
     /// a background thread.
     #[expect(clippy::too_many_lines, reason = "the view's fields and their subscriptions are set up in one place, which reads best in order")]
     pub fn open(path: PathBuf, app: &mut App) -> Entity<Self> {
-        let structure_provider = structure_provider_for(app, &path);
-        let indentation_provider = indentation_provider_for(app, &path);
-        let (bracket_pairs, opening_brace_style) = Self::brackets_and_brace_style_for(app, &path);
-        let language_service = language_service_for(app, &path);
-        let classification = DocumentClassification::start(app, &path);
+        let opened = OpenedDocument::of(app, &path);
         app.new(|context: &mut Context<'_, Self>| {
             let mut view = Self {
-                line_comment: line_comment_for(context, &path),
                 path,
                 state: DocumentState::Loading,
                 focus_handle: context.focus_handle(),
@@ -324,14 +359,15 @@ impl EditorView {
                 caret_position_room: CaretPositionRoom::default(),
                 drag: None,
                 marked: None,
-                structure_provider,
-                indentation_provider,
-                bracket_pairs,
-                opening_brace_style,
+                structure_provider: opened.structure_provider,
+                line_comment: opened.line_comment,
+                indentation_provider: opened.indentation_provider,
+                bracket_pairs: opened.bracket_pairs,
+                opening_brace_style: opened.opening_brace_style,
                 structure_task: None,
                 measuring_task: None,
-                classification,
-                language_service,
+                classification: opened.classification,
+                language_service: opened.language_service,
                 semantics: None,
                 visibility: DocumentVisibility::Hidden,
                 _subscriptions: Self::follow_surroundings(context),
@@ -340,6 +376,9 @@ impl EditorView {
                 destination: None,
                 is_refused: false,
                 zoom_menu: None,
+                context_menu: None,
+                pending_context_menu: None,
+                symbol_navigation_task: None,
                 caret_blink: CaretBlink::default(),
                 zoom_field: Self::new_zoom_field(context),
                 wheel_zoom_notches: 0.0,
@@ -363,11 +402,6 @@ impl EditorView {
             view.load(context);
             view
         })
-    }
-
-    /// Returns the brackets and the opening brace style of the file at `path`, or their defaults when no provider serves it.
-    fn brackets_and_brace_style_for(app: &App, path: &Path) -> (&'static [BracketPair], OpeningBraceStyle) {
-        (bracket_pairs_for(app, path).unwrap_or_default(), opening_brace_style_for(app, path).unwrap_or_default())
     }
 
     /// Returns the text field of the zoom box (EDITOR-042) and the subscription that follows what is typed into it.
@@ -1274,7 +1308,7 @@ impl EditorView {
                 })
             }
         };
-        self.with_inheritance(self.with_change_tracking(state))
+        self.with_change_tracking(self.with_inheritance(self.with_context_menu(state, app)))
     }
 
     /// Returns `state` with the inheritance margin's fields added (INHERIT-041).
@@ -1282,6 +1316,15 @@ impl EditorView {
         if let Some(fields) = state.as_object_mut() {
             fields.insert("inheritanceMargin".to_owned(), json!(self.inheritance_state()));
             fields.insert("inheritanceMarginMenu".to_owned(), self.inheritance_menu_state());
+        }
+        state
+    }
+
+    /// Returns `state` with the context menu rows and whether the menu is open added (EDCTX-007).
+    fn with_context_menu(&self, mut state: Value, app: &App) -> Value {
+        if let Some(fields) = state.as_object_mut() {
+            fields.insert("contextMenu".to_owned(), menu_rows_state(&editor_context_menu(), app));
+            fields.insert("isContextMenuOpen".to_owned(), self.context_menu.is_some().into());
         }
         state
     }

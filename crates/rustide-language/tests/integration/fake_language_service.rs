@@ -7,7 +7,7 @@ use std::{
 
 use rustide_language::{
     CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart, LanguageService,
-    LanguageServiceError,
+    LanguageServiceError, SymbolLocation, SymbolRelation,
     fixtures::{CompletionItemFixture, CompletionItemOverrides, FakeLanguageService},
 };
 use rustide_syntax::Classification;
@@ -200,4 +200,48 @@ fn answer_description_with_and_answer_commit_with_when_held_should_give_the_test
     assert!(matches!(described, Poll::Ready(Err(LanguageServiceError::Unavailable { .. }))), "unexpected answer: {described:?}");
     assert_eq!(commit.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Err(LanguageServiceError::Outdated)));
     assert!(!service.is_description_cancelled(0) && !service.is_commit_cancelled(0), "both answers were given");
+}
+
+#[test]
+fn find_symbol_locations_when_configured_should_answer_per_relation_and_record_the_call() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let base = SymbolLocation { path: "C:/Sample/Base.cs".to_owned().into(), start_line: 1, start_column: 7, end_line: 1, end_column: 11 };
+    service.set_symbol_locations(SymbolRelation::Base, vec![base.clone()]);
+    let snapshot = TextSnapshot::new(TYPED, TextVersion::new(4));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+
+    // Act
+    let mut base_answer = document.find_symbol_locations(&snapshot, ByteOffset::new(12), SymbolRelation::Base);
+    let mut definition_answer = document.find_symbol_locations(&snapshot, ByteOffset::new(13), SymbolRelation::Definition);
+
+    // Assert
+    assert_eq!(base_answer.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(vec![base])));
+    assert_eq!(definition_answer.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(Vec::new())));
+    let calls: Vec<(usize, u64, ByteOffset, SymbolRelation)> =
+        service.symbol_location_calls().into_iter().map(|(called, asked, position, relation)| (called, asked.version().get(), position, relation)).collect();
+    assert_eq!(calls, [(0, 4, ByteOffset::new(12), SymbolRelation::Base), (0, 4, ByteOffset::new(13), SymbolRelation::Definition)]);
+}
+
+#[test]
+fn answer_symbol_locations_when_held_should_wait_and_see_a_cancelled_call() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    service.hold_symbol_locations();
+    let snapshot = TextSnapshot::new(TYPED, TextVersion::new(4));
+    let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
+    let mut first = document.find_symbol_locations(&snapshot, ByteOffset::new(6), SymbolRelation::Definition);
+    let mut second = document.find_symbol_locations(&snapshot, ByteOffset::new(6), SymbolRelation::Implementation);
+    let waiting =
+        (first.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), second.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+
+    // Act
+    drop(second);
+    service.answer_symbol_locations_with(0, Err(LanguageServiceError::Outdated));
+
+    // Assert
+    assert_eq!(waiting, (true, true), "held calls have no answer until the test gives one");
+    assert!(service.is_symbol_locations_cancelled(1));
+    assert_eq!(first.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Err(LanguageServiceError::Outdated)));
+    assert_eq!(service.pending_symbol_location_count(), 0);
 }

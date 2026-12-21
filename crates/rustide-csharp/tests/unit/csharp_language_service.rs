@@ -11,12 +11,13 @@ use rustide_host_protocol::{
     CompletionOutcome, CompletionRequest, CompletionResponse, CompletionTrigger as ProtocolCompletionTrigger, CountReferencesOutcome, CountReferencesRequest,
     CountReferencesResponse, DescribeSymbolOutcome, DescribeSymbolResponse, DescriptionPart as ProtocolDescriptionPart, DescriptionSection,
     DescriptionSectionKind, DocumentChange, DocumentChangedNotification, DocumentClosedNotification, DocumentOpenedNotification, EntryAccessibility,
-    HighlightKind, HighlightSymbolOutcome, HighlightSymbolResponse, HighlightedRange, MessageFromHost, MessageToHost, SymbolDescription, Utf16Offset,
+    HighlightKind, HighlightSymbolOutcome, HighlightSymbolResponse, HighlightedRange, MessageFromHost, MessageToHost, SymbolDescription, SymbolLocation,
+    SymbolLocationOutcome, SymbolLocationResponse, SymbolRelation as ProtocolSymbolRelation, Utf16Offset,
 };
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionTrigger,
     DescriptionPart, InformationSection, InformationSectionKind, LanguageService, LanguageServiceError, ReferenceCount, SymbolHighlight, SymbolHighlightKind,
-    SymbolInformation,
+    SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolRelation,
 };
 use rustide_syntax::{Classification, ClassifiedSpan};
 use rustide_text::{ByteOffset, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion};
@@ -2342,4 +2343,129 @@ fn inheritance_margin_when_lines_or_columns_are_impossible_should_leave_them_out
             ],
         }]))
     );
+}
+
+/// Covers GODEF-010 and GODEF-013: the place goes out in UTF-16 with the version and the relation, and the places come back unchanged.
+#[test]
+fn find_symbol_locations_when_host_answers_should_ask_with_the_relation_and_return_the_places() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let opened = TextSnapshot::new("class Shelf; Shelf s;", TextVersion::new(3));
+    let snapshot = TextSnapshot::new("/* é𝄞 */\nclass Shelf; Shelf s;", TextVersion::new(4));
+    let mut document = service.open_document(&path, &opened);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    document.update(&snapshot, Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(13) }));
+    let sent = SymbolLocation { path: "C:/Sample/Models/Shelf.cs".to_owned(), start_line: 3, start_column: 14, end_line: 3, end_column: 19 };
+    let expected = LanguageSymbolLocation { path: "C:/Sample/Models/Shelf.cs".into(), start_line: 3, start_column: 14, end_line: 3, end_column: 19 };
+    let cases = [
+        (SymbolRelation::Definition, ProtocolSymbolRelation::Definition),
+        (SymbolRelation::Base, ProtocolSymbolRelation::Base),
+        (SymbolRelation::Implementation, ProtocolSymbolRelation::Implementation),
+    ];
+
+    for (relation, sent_relation) in cases {
+        let mut locating = document.find_symbol_locations(&snapshot, ByteOffset::new(21), relation);
+        assert!(locating.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+        let Some(MessageToHost::SymbolLocationRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::SymbolLocationRequest(_)))
+        else {
+            panic!("the service asks the host for the places");
+        };
+        host.send(&MessageFromHost::SymbolLocationResponse(SymbolLocationResponse {
+            request_id: request.request_id,
+            outcome: SymbolLocationOutcome::Completed { locations: vec![sent.clone()] },
+        }))
+        .expect("the client reads the host's messages");
+
+        // Act
+        let result = fake_host.wait_for(locating);
+
+        // Assert
+        assert_eq!(request.path, path.to_string_lossy(), "relation: {relation:?}");
+        assert_eq!((request.version, request.position, request.relation), (4, Utf16Offset::new(18), sent_relation), "relation: {relation:?}");
+        assert_eq!(result, Some(Ok(vec![expected.clone()])), "relation: {relation:?}");
+    }
+}
+
+/// Covers GODEF-010.
+#[test]
+fn find_symbol_locations_when_host_does_not_complete_should_return_the_matching_error() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let cases = [
+        ("cancelled", SymbolLocationOutcome::Cancelled, LanguageServiceError::Outdated),
+        (
+            "failed",
+            SymbolLocationOutcome::Failed { message: "no compilation for é".to_owned() },
+            LanguageServiceError::Failed { message: "no compilation for é".to_owned() },
+        ),
+    ];
+
+    for (case, outcome, expected) in cases {
+        let mut locating = document.find_symbol_locations(&snapshot, ByteOffset::new(6), SymbolRelation::Definition);
+        assert!(locating.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+        let Some(MessageToHost::SymbolLocationRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::SymbolLocationRequest(_)))
+        else {
+            panic!("the service asks the host for the places");
+        };
+        host.send(&MessageFromHost::SymbolLocationResponse(SymbolLocationResponse { request_id: request.request_id, outcome }))
+            .expect("the client reads the host's messages");
+
+        // Act
+        let result = fake_host.wait_for(locating);
+
+        // Assert
+        assert_eq!(result, Some(Err(expected)), "case: {case}");
+    }
+}
+
+/// Covers GODEF-010 and GODEF-012: a host that stops or answers with another message cannot be used, and a dropped request is cancelled.
+#[test]
+fn find_symbol_locations_when_host_stops_or_answers_another_message_should_not_return_locations() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut wrong = document.find_symbol_locations(&snapshot, ByteOffset::new(6), SymbolRelation::Definition);
+    assert!(wrong.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::SymbolLocationRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::SymbolLocationRequest(_))) else {
+        panic!("the service asks the host for the places");
+    };
+    host.send(&MessageFromHost::DescribeSymbolResponse(DescribeSymbolResponse {
+        request_id: request.request_id,
+        outcome: DescribeSymbolOutcome::Described { description: None },
+    }))
+    .expect("the client reads the host's messages");
+    let unnoticed = fake_host.wait_for(wrong);
+    let mut dropped = document.find_symbol_locations(&snapshot, ByteOffset::new(6), SymbolRelation::Definition);
+    assert!(dropped.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::SymbolLocationRequest(cancelled)) = host.receive_until(|message| matches!(message, MessageToHost::SymbolLocationRequest(_))) else {
+        panic!("the service asks the host for the places");
+    };
+
+    // Act
+    drop(dropped);
+    let cancellation = host.receive();
+    let mut stopped = document.find_symbol_locations(&snapshot, ByteOffset::new(6), SymbolRelation::Definition);
+    assert!(stopped.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    host.receive_until(|message| matches!(message, MessageToHost::SymbolLocationRequest(_))).expect("the service asks the host for the places");
+    host.exit();
+    let unavailable = fake_host.wait_for(stopped);
+
+    // Assert
+    assert!(matches!(unnoticed, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected result: {unnoticed:?}");
+    assert_eq!(cancellation, Some(MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id: cancelled.request_id })));
+    assert!(matches!(unavailable, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected result: {unavailable:?}");
 }

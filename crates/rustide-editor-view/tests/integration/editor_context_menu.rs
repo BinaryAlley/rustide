@@ -1,0 +1,254 @@
+//! Integration tests for the text editor's context menu (specs/editor/editor-context-menu.md): its rows, the rows that are
+//! not implemented yet, its icons, and opening it with the mouse.
+
+use std::{ops::Range, slice};
+
+use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, point, px};
+use rustide_commands::CommandAvailability;
+use rustide_user_interface::CommandDispatcher;
+use serde_json::{Value, json};
+
+use crate::{
+    editor_fixture::EditorFixture,
+    text_surface_shell::{LOWER, SurfaceShell, lower_fill, surface_of},
+};
+
+/// One row of the menu as the capture shows it, without the Copilot row and its separator (EDCTX-001, EDCTX-002).
+#[derive(Debug)]
+enum ExpectedRow {
+    /// A row that runs a command: its identifier, label, shortcut and whether it works.
+    Command(&'static str, &'static str, Option<&'static str>, bool),
+    /// A submenu row: its label and whether something in it works.
+    Submenu(&'static str, bool),
+    /// A separator line.
+    Line,
+}
+
+/// The rows of the context menu in order (EDCTX-001 to EDCTX-006).
+const EXPECTED_ROWS: [ExpectedRow; 35] = [
+    ExpectedRow::Command("edit.quick-actions", "Quick Actions and Refactorings...", Some("Ctrl+."), false),
+    ExpectedRow::Command("edit.rename", "Rename...", Some("F2"), false),
+    ExpectedRow::Command("edit.remove-and-sort-usings", "Remove and Sort Usings", Some("Ctrl+R, Ctrl+G"), false),
+    ExpectedRow::Line,
+    ExpectedRow::Command("edit.peek-definition", "Peek Definition", Some("Alt+F12"), false),
+    ExpectedRow::Command("edit.go-to-definition", "Go To Definition", Some("F12"), true),
+    ExpectedRow::Command("edit.go-to-base", "Go To Base", Some("Alt+Home"), true),
+    ExpectedRow::Command("edit.go-to-implementation", "Go To Implementation", Some("Ctrl+F12"), true),
+    ExpectedRow::Command("edit.find-all-references", "Find All References", Some("Ctrl+K, R"), false),
+    ExpectedRow::Command("edit.view-call-hierarchy", "View Call Hierarchy", Some("Ctrl+K, Ctrl+T"), false),
+    ExpectedRow::Command("edit.track-value-source", "Track Value Source", None, false),
+    ExpectedRow::Line,
+    ExpectedRow::Command("editor.run-tests", "Run Tests", Some("Ctrl+R, T"), false),
+    ExpectedRow::Command("editor.debug-tests", "Debug Tests", Some("Ctrl+R, Ctrl+T"), false),
+    ExpectedRow::Command("editor.show-in-test-explorer", "Show in Test Explorer", None, false),
+    ExpectedRow::Command("editor.create-unit-tests", "Create Unit Tests", None, false),
+    ExpectedRow::Line,
+    ExpectedRow::Submenu("Breakpoint", false),
+    ExpectedRow::Line,
+    ExpectedRow::Command("editor.run-to-cursor", "Run To Cursor", Some("Ctrl+F10"), false),
+    ExpectedRow::Command("editor.force-run-to-cursor", "Force Run To Cursor", None, false),
+    ExpectedRow::Line,
+    ExpectedRow::Command("editor.execute-in-interactive", "Execute in Interactive", Some("Ctrl+E, Ctrl+E"), false),
+    ExpectedRow::Line,
+    ExpectedRow::Submenu("Snippet", false),
+    ExpectedRow::Line,
+    ExpectedRow::Command("edit.cut", "Cut", Some("Ctrl+X"), true),
+    ExpectedRow::Command("edit.copy", "Copy", Some("Ctrl+C"), true),
+    ExpectedRow::Command("edit.paste", "Paste", Some("Ctrl+V"), true),
+    ExpectedRow::Line,
+    ExpectedRow::Submenu("Annotation", false),
+    ExpectedRow::Line,
+    ExpectedRow::Submenu("Outlining", true),
+    ExpectedRow::Line,
+    ExpectedRow::Submenu("Git", false),
+];
+
+/// Returns the text of the field `name` of `row`, or an empty one.
+fn text<'row>(row: &'row Value, name: &str) -> &'row str {
+    row.get(name).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// Returns the rows of the context menu as the state of the active document lists them.
+fn rows(fixture: &EditorFixture) -> Vec<Value> {
+    fixture.state().get("contextMenu").and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+/// Returns whether `row` is what `expected` says.
+fn is_as_expected(row: &Value, expected: &ExpectedRow) -> bool {
+    match *expected {
+        ExpectedRow::Command(command, label, shortcut, is_implemented) => {
+            (
+                text(row, "kind"),
+                text(row, "command"),
+                text(row, "label"),
+                row.get("shortcut").and_then(Value::as_str),
+                row.get("isImplemented").and_then(Value::as_bool),
+            ) == ("command", command, label, shortcut, Some(is_implemented))
+        }
+        ExpectedRow::Submenu(label, is_implemented) => {
+            (text(row, "kind"), text(row, "label"), row.get("isImplemented").and_then(Value::as_bool)) == ("submenu", label, Some(is_implemented))
+        }
+        ExpectedRow::Line => text(row, "kind") == "separator",
+    }
+}
+
+/// Returns the row of the menu with the label `label`.
+fn row_with_label(fixture: &EditorFixture, label: &str) -> Value {
+    rows(fixture).into_iter().find(|row| text(row, "label") == label).unwrap_or(Value::Null)
+}
+
+/// Returns where the character range `range` of the active document is in the window, in logical pixels.
+#[expect(clippy::expect_used, reason = "text that is not in view must fail the test that needs its place")]
+fn place_of(shell: &mut SurfaceShell, range: Range<usize>) -> Point<Pixels> {
+    shell.mark(&LOWER, slice::from_ref(&range));
+    let painted = shell.painted(lower_fill).first().map(|quad| quad.bounds).expect("the text is in view");
+    shell.update(|surface, app| surface.set_marks(&LOWER, None, app));
+    let scale = shell.window.update(|window, _| window.scale_factor());
+    let center = painted.center();
+    point(px(center.x.as_f32() / scale), px(center.y.as_f32() / scale))
+}
+
+/// Presses the right mouse button at `position`.
+fn right_click(shell: &mut SurfaceShell, position: Point<Pixels>) {
+    let modifiers = Modifiers::none();
+    shell.window.simulate_event(MouseDownEvent { button: MouseButton::Right, position, modifiers, click_count: 1, first_mouse: false });
+    shell.window.simulate_event(MouseUpEvent { button: MouseButton::Right, position, modifiers, click_count: 1 });
+    shell.draw();
+}
+
+/// Covers EDCTX-001, EDCTX-002, EDCTX-005 and EDCTX-006: the state lists every row as captured, without the Copilot row.
+#[test]
+fn context_menu_state_when_read_should_list_the_rows_of_the_capture_without_copilot() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Use.cs", "class Use { }\n").expect("the file opens");
+
+    // Act
+    let state = fixture.state();
+    let shown = rows(&fixture);
+
+    // Assert
+    assert_eq!(state.get("isContextMenuOpen"), Some(&json!(false)));
+    assert_eq!(shown.len(), EXPECTED_ROWS.len(), "{shown:#?}");
+    for (index, (row, expected)) in shown.iter().zip(&EXPECTED_ROWS).enumerate() {
+        assert!(is_as_expected(row, expected), "row {index}: {row} is not {expected:?}");
+    }
+    let serialized = serde_json::to_string(&state).expect("the state always serializes").to_lowercase();
+    assert!(!serialized.contains("copilot"), "no Copilot row, icon or command is in the state");
+    let commands = fixture.context.read(CommandDispatcher::commands);
+    assert!(
+        commands.iter().all(|command| !command.id.as_str().to_lowercase().contains("copilot") && !command.label.to_lowercase().contains("copilot")),
+        "no Copilot command is registered"
+    );
+}
+
+/// Covers EDCTX-003, EDCTX-004 and EDCTX-006: commands, icons and submenus follow the command registry.
+#[test]
+fn context_menu_when_open_should_mark_what_is_not_implemented_and_share_the_outlining_rows() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Use.cs", "class Use { }\n").expect("the file opens");
+    let commands = fixture.context.read(CommandDispatcher::commands);
+    let find_command = |id: &str| commands.iter().find(|command| command.id.as_str() == id).cloned();
+
+    // Act
+    let expected_icons = [
+        ("edit.quick-actions", Some("quick-actions")),
+        ("edit.rename", Some("rename")),
+        ("edit.peek-definition", Some("peek-definition")),
+        ("edit.go-to-definition", Some("go-to-definition")),
+        ("edit.view-call-hierarchy", Some("call-hierarchy")),
+        ("editor.run-tests", Some("run-tests")),
+        ("editor.debug-tests", Some("debug-tests")),
+        ("edit.cut", Some("cut")),
+        ("edit.copy", Some("copy")),
+        ("edit.paste", Some("paste")),
+        ("edit.go-to-base", None),
+        ("edit.go-to-implementation", None),
+        ("edit.find-all-references", None),
+        ("edit.track-value-source", None),
+    ];
+    let icons: Vec<(&str, Option<&'static str>)> = expected_icons.iter().map(|(id, _)| (*id, find_command(id).and_then(|found| found.icon))).collect();
+    let outlining = row_with_label(&fixture, "Outlining");
+    let outlining_labels: Vec<&str> = outlining.get("rows").and_then(Value::as_array).into_iter().flatten().map(|row| text(row, "label")).collect();
+    let empty_submenus = ["Breakpoint", "Snippet", "Annotation", "Git"].map(|label| {
+        let row = row_with_label(&fixture, label);
+        (row.get("rows").and_then(Value::as_array).map(Vec::len), row.get("isImplemented").and_then(Value::as_bool))
+    });
+
+    // Assert
+    assert_eq!(icons, expected_icons);
+    for id in
+        ["edit.quick-actions", "edit.peek-definition", "edit.find-all-references", "edit.view-call-hierarchy", "edit.track-value-source", "editor.run-tests"]
+    {
+        assert_eq!(find_command(id).map(|found| found.availability), Some(CommandAvailability::NotImplemented), "{id}");
+    }
+    assert!(outlining_labels.contains(&"Toggle Outlining Expansion") && outlining_labels.contains(&"Collapse to Definitions"), "{outlining_labels:?}");
+    assert_eq!(empty_submenus, [(Some(0), Some(false)); 4]);
+    let paste = rows(&fixture).into_iter().find(|row| text(row, "command") == "edit.paste").unwrap_or(Value::Null);
+    assert_eq!(paste.get("isEnabled").and_then(Value::as_bool), Some(false), "Paste is disabled with nothing on the clipboard");
+    let implemented: Vec<&str> = fixture
+        .context
+        .read(|app| commands.iter().filter(|command| CommandDispatcher::is_implemented(app, command.id)).map(|command| command.id.as_str()).collect());
+    assert!(implemented.contains(&"edit.go-to-definition") && implemented.contains(&"edit.go-to-base") && implemented.contains(&"edit.go-to-implementation"));
+    assert!(implemented.iter().all(|id| !id.contains("copilot")));
+}
+
+/// Covers EDCTX-003 and EDCTX-005: a right click opens the menu, moves the caret when it is outside the selection, keeps the selection when it is inside, and
+/// Esc closes it.
+#[test]
+fn pointer_down_when_the_right_button_is_pressed_should_open_the_menu_and_place_the_caret() {
+    // Arrange
+    let mut shell = SurfaceShell::new("Shop.cs", "class Shelf { void Fill() { Shelf s; } }\n").expect("the document opens");
+    let position = place_of(&mut shell, 12..13);
+
+    // Act
+    right_click(&mut shell, position);
+    let (is_open, caret) = (shell.fixture.state().get("isContextMenuOpen").cloned(), shell.fixture.selection());
+
+    // Assert
+    assert_eq!(is_open, Some(json!(true)));
+    assert_eq!(caret, (13, 13), "the right click in the middle of the character at byte 12 placed the caret at the nearer boundary");
+    shell.window.simulate_keystrokes("escape");
+    shell.draw();
+    assert_eq!(shell.fixture.state().get("isContextMenuOpen"), Some(&json!(false)), "Esc closes the menu");
+}
+
+/// Covers EDCTX-003: a right click inside the selection keeps it.
+#[test]
+fn pointer_down_when_the_right_button_is_pressed_inside_the_selection_should_keep_it() {
+    // Arrange
+    let mut shell = SurfaceShell::new("Shop.cs", "class Shelf { }\n").expect("the document opens");
+    shell.run("editor.set-selection", &[("anchor", "0"), ("head", "11")]);
+    let position = place_of(&mut shell, 2..3);
+
+    // Act
+    right_click(&mut shell, position);
+
+    // Assert
+    assert_eq!(shell.fixture.selection(), (0, 11));
+    assert_eq!(shell.fixture.state().get("isContextMenuOpen"), Some(&json!(true)));
+}
+
+/// Covers EDCTX-005: closing the document takes its open menu away.
+#[test]
+fn close_document_when_the_context_menu_is_open_should_close_it() {
+    // Arrange
+    let mut shell = SurfaceShell::new("Shop.cs", "class Shelf { }\n").expect("the document opens");
+    shell.fixture.open("Other.cs", "class Other { }\n").expect("the other file opens");
+    shell.draw();
+    shell.surface = surface_of(&shell.fixture).expect("the other document shows its text");
+    let path = shell.fixture.active_path().unwrap_or_default();
+    let position = place_of(&mut shell, 1..2);
+    right_click(&mut shell, position);
+    let was_open = shell.fixture.state().get("isContextMenuOpen").cloned();
+
+    // Act
+    shell.run("window.close-document", &[("path", &path)]);
+    let is_drawn = shell.window.debug_bounds("menu-0").is_some();
+
+    // Assert
+    assert_eq!(was_open, Some(json!(true)));
+    assert_eq!(shell.fixture.state().get("isContextMenuOpen"), Some(&json!(false)), "the document left has no menu open");
+    assert!(!is_drawn, "the menu is gone from the window");
+}

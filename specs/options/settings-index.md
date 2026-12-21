@@ -56,6 +56,9 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Show guides for code level constructs | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-020 | on | on | fixed in the spec | — |
 | Editor | Show guides for comments and preprocessor regions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-020 | off | off | fixed in the spec | — |
 | Editor | Show selection matches | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | SYMHIGH-021 | on | on | setting exists | `editor.show-selection-matches` |
+| Editor | Enable mouse click to perform Go to Definition | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | GODEF-007 | on | on | setting exists | `editor.enable-go-to-definition-on-click` |
+| Editor | Use modifier key for mouse-click navigation | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | GODEF-007 | Ctrl | Ctrl | setting exists | `editor.go-to-definition-click-modifier`; the window has no list control yet (OPTIONS-041, OPTIONS-079) |
+| Editor | Open definition in peek view | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | off | behavior missing | left out: peek view is not implemented |
 | Editor | Show file health indicator | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-045 | on | on | fixed in the spec | shown only once there are diagnostics |
 | Editor | Line spacing | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-026 | 1.0 | 1.0 | fixed in the spec | other values are out of scope in text-editor.md |
 | Editor | Show editing context in the editor | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-041 | on | on | fixed in the spec | — |

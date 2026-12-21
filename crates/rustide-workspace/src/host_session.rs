@@ -47,6 +47,7 @@ pub(crate) fn run_host_session(
             | MessageFromHost::HighlightSymbolResponse(_)
             | MessageFromHost::DescribeSymbolResponse(_)
             | MessageFromHost::InheritanceMarginResponse(_)
+            | MessageFromHost::SymbolLocationResponse(_)
             | MessageFromHost::BuildStartedNotification(_)
             | MessageFromHost::ProjectBuildStartedNotification(_)
             | MessageFromHost::BuildOutputNotification(_)

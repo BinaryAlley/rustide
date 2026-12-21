@@ -38,6 +38,7 @@ internal static class MessageCodec
             HighlightSymbolResponse => ("highlightSymbolResponse", ProtocolJsonContext.Default.HighlightSymbolResponse),
             DescribeSymbolResponse => ("describeSymbolResponse", ProtocolJsonContext.Default.DescribeSymbolResponse),
             InheritanceMarginResponse => ("inheritanceMarginResponse", ProtocolJsonContext.Default.InheritanceMarginResponse),
+            SymbolLocationResponse => ("symbolLocationResponse", ProtocolJsonContext.Default.SymbolLocationResponse),
             BuildStartedNotification => ("buildStartedNotification", ProtocolJsonContext.Default.BuildStartedNotification),
             ProjectBuildStartedNotification => ("projectBuildStartedNotification", ProtocolJsonContext.Default.ProjectBuildStartedNotification),
             BuildOutputNotification => ("buildOutputNotification", ProtocolJsonContext.Default.BuildOutputNotification),
@@ -86,6 +87,7 @@ internal static class MessageCodec
                 "highlightSymbolRequest" => body.Deserialize(ProtocolJsonContext.Default.HighlightSymbolRequest),
                 "describeSymbolRequest" => body.Deserialize(ProtocolJsonContext.Default.DescribeSymbolRequest),
                 "inheritanceMarginRequest" => body.Deserialize(ProtocolJsonContext.Default.InheritanceMarginRequest),
+                "symbolLocationRequest" => body.Deserialize(ProtocolJsonContext.Default.SymbolLocationRequest),
                 "buildSolutionRequest" => body.Deserialize(ProtocolJsonContext.Default.BuildSolutionRequest),
                 "buildOutputTakenNotification" => body.Deserialize(ProtocolJsonContext.Default.BuildOutputTakenNotification),
                 _ => throw new InvalidMessageException($"unknown message type `{messageType}`"),
@@ -106,6 +108,10 @@ internal static class MessageCodec
             if (message is CompletionRequest { Trigger: CompletionTrigger.Typed { Character: var typed } } && !IsOneCharacter(typed))
             {
                 throw new InvalidMessageException("the field `character` is not one character");
+            }
+            if (message is SymbolLocationRequest { Relation: not (SymbolRelation.Definition or SymbolRelation.Base or SymbolRelation.Implementation) } unknownRelation)
+            {
+                throw new InvalidMessageException($"the field `relation` is not a known relation: `{unknownRelation.Relation}`");
             }
             if (message is CompletionCommitRequest { CommitCharacter: { } committing } && !IsOneCharacter(committing))
             {

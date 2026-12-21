@@ -11,7 +11,7 @@ use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
     CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, GlobalImports, InheritanceMarginItem, LanguageServiceError,
-    ReferenceCount, SymbolHighlight, SymbolInformation,
+    ReferenceCount, SymbolHighlight, SymbolInformation, SymbolLocation, SymbolRelation,
 };
 
 /// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the
@@ -40,6 +40,10 @@ pub type PendingInformation = Pin<Box<dyn Future<Output = Result<Option<SymbolIn
 
 /// The answer to [`LanguageDocument::inheritance_margin`]. Dropping it before it is ready cancels the request.
 pub type PendingInheritanceMargin = Pin<Box<dyn Future<Output = Result<Vec<InheritanceMarginItem>, LanguageServiceError>> + Send>>;
+
+/// The answer to [`LanguageDocument::find_symbol_locations`]: the places found, in order, none where there is no symbol or destination.
+/// Dropping it before it is ready cancels the request.
+pub type PendingSymbolLocations = Pin<Box<dyn Future<Output = Result<Vec<SymbolLocation>, LanguageServiceError>> + Send>>;
 
 /// One open document, as a [`crate::LanguageService`] follows it. Dropping it tells the language service that the
 /// document was closed.
@@ -109,6 +113,17 @@ pub trait LanguageDocument: Send {
     /// A language whose declarations have no inheritance margin leaves the default, which answers an empty list.
     fn inheritance_margin(&mut self, snapshot: &TextSnapshot, range: Range<ByteOffset>, global_imports: GlobalImports) -> PendingInheritanceMargin {
         _ = (snapshot, range, global_imports);
+        Box::pin(ready(Ok(Vec::new())))
+    }
+
+    /// Finds the places that `relation` asks about for the symbol at `position` in `snapshot`, the version last given
+    /// (specs/editor/go-to-definition.md). The position is in a name or directly behind it. The places have lines and
+    /// columns counted from 1, columns in UTF-16 code units; the list is empty where there is no symbol or no such place
+    /// in source.
+    ///
+    /// A language that finds no such places leaves the default, which answers an empty list.
+    fn find_symbol_locations(&mut self, snapshot: &TextSnapshot, position: ByteOffset, relation: SymbolRelation) -> PendingSymbolLocations {
+        _ = (snapshot, position, relation);
         Box::pin(ready(Ok(Vec::new())))
     }
 

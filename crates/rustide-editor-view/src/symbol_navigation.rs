@@ -1,0 +1,200 @@
+//! Go To Definition, Go To Base and Go To Implementation (specs/editor/go-to-definition.md): the commands, the click with a
+//! modifier key, their settings, and asking the language service where to go.
+
+use std::rc::Rc;
+
+use gpui::{App, AppContext as _, Context, Modifiers};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId};
+use rustide_editor::EditorModel;
+use rustide_language::{LanguageServiceError, SymbolLocation, SymbolRelation};
+use rustide_text::{ByteOffset, TextVersion};
+use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry, StatusMessage, main_document_well, open_at_place};
+use rustide_workspace::SourcePosition;
+
+use crate::{
+    EditorView,
+    completion_commands::PATH_PARAMETERS,
+    editor_commands::{KEY_CONTEXT, target_editor},
+    editor_view::report,
+};
+
+/// Go To Definition (GODEF-001).
+pub(crate) const GO_TO_DEFINITION: CommandId = CommandId::new("edit.go-to-definition");
+/// Go To Base (GODEF-001).
+pub(crate) const GO_TO_BASE: CommandId = CommandId::new("edit.go-to-base");
+/// Go To Implementation (GODEF-001).
+pub(crate) const GO_TO_IMPLEMENTATION: CommandId = CommandId::new("edit.go-to-implementation");
+
+/// Whether a click with a modifier key goes to the definition of a name (GODEF-007).
+pub(crate) const ENABLE_GO_TO_DEFINITION_ON_CLICK: Setting<bool> = Setting {
+    name: "editor.enable-go-to-definition-on-click",
+    default: true,
+    description: "Whether holding a modifier key while clicking a name in the text goes to its definition.",
+};
+
+/// Which modifier key that click holds (GODEF-007).
+pub(crate) const GO_TO_DEFINITION_CLICK_MODIFIER: Setting<GoToDefinitionClickModifier> = Setting {
+    name: "editor.go-to-definition-click-modifier",
+    default: GoToDefinitionClickModifier::Ctrl,
+    description: "Which modifier key a click holds to go to the definition of a name in the text: ctrl, alt, or ctrl-alt.",
+};
+
+/// The modifier key a click holds to go to the definition of a name (GODEF-007).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum GoToDefinitionClickModifier {
+    /// Alt.
+    Alt,
+    /// Ctrl.
+    #[default]
+    Ctrl,
+    /// Ctrl and Alt together.
+    CtrlAlt,
+}
+
+impl GoToDefinitionClickModifier {
+    /// Returns whether `modifiers` holds this modifier key and no other.
+    const fn matches(self, modifiers: Modifiers) -> bool {
+        if modifiers.shift || modifiers.platform || modifiers.function {
+            return false;
+        }
+        match self {
+            Self::Alt => modifiers.alt && !modifiers.control,
+            Self::Ctrl => modifiers.control && !modifiers.alt,
+            Self::CtrlAlt => modifiers.control && modifiers.alt,
+        }
+    }
+}
+
+/// Registers the commands, their shortcuts and the settings of going to a symbol's destinations (GODEF-001, GODEF-007).
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when a command or setting is already registered.
+pub(crate) fn register_symbol_navigation(app: &mut App) -> Result<(), CommandError> {
+    SettingsRegistry::register(app, &ENABLE_GO_TO_DEFINITION_ON_CLICK).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
+    SettingsRegistry::register(app, &GO_TO_DEFINITION_CLICK_MODIFIER).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
+    let commands = [
+        (GO_TO_DEFINITION, "Go To Definition", "F12", SymbolRelation::Definition, Some("go-to-definition")),
+        (GO_TO_BASE, "Go To Base", "Alt+Home", SymbolRelation::Base, None),
+        (GO_TO_IMPLEMENTATION, "Go To Implementation", "Ctrl+F12", SymbolRelation::Implementation, None),
+    ];
+    for (id, label, shortcut, relation, icon) in commands {
+        let mut command = Command::new(id, label).with_shortcut(shortcut).with_shortcut_context(KEY_CONTEXT).with_parameters(PATH_PARAMETERS);
+        if let Some(icon) = icon {
+            command = command.with_icon(icon);
+        }
+        CommandDispatcher::set_enablement(
+            app,
+            id,
+            Rc::new(|enabled_app| target_editor(None, enabled_app).is_ok_and(|editor| editor.read(enabled_app).model().is_some())),
+        );
+        let run = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
+            let editor = target_editor(arguments.get("path"), run_app)?;
+            run_app.update_entity(&editor, |view, context| view.start_symbol_navigation(relation, context))
+        });
+        CommandDispatcher::register(app, command, Some(run))?;
+    }
+    Ok(())
+}
+
+impl EditorView {
+    /// Asks the language service where the symbol at the caret leads for `relation`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why no request could start: the file is not open, or its language has no service.
+    pub(crate) fn start_symbol_navigation(&mut self, relation: SymbolRelation, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.model_mut()?;
+        let position = self.model().map_or_default(|model| model.selection().head);
+        self.start_symbol_navigation_at(relation, position, context)
+    }
+
+    /// Asks the language service where the symbol at `position` leads for `relation`, replacing a request under way.
+    ///
+    /// # Errors
+    ///
+    /// Returns why no request could start: the file is not open, or its language has no service.
+    pub(crate) fn start_symbol_navigation_at(&mut self, relation: SymbolRelation, position: ByteOffset, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let snapshot = self.model().map(EditorModel::snapshot).ok_or_else(|| format!("{} is still loading.", self.file_path().display()))?;
+        let version = snapshot.version();
+        let request = match self.language_document() {
+            Some(document) => document.find_symbol_locations(&snapshot, position, relation),
+            None => return Err(format!("No language service finds symbols in {}.", self.file_path().display())),
+        };
+        let task = context.spawn(async move |view, task_context| {
+            let answer = request.await;
+            let resolved = view.update(task_context, |this, update_context| {
+                this.symbol_navigation_task = None;
+                this.finish_symbol_navigation(relation, version, answer, update_context);
+            });
+            if let Err(error) = resolved {
+                tracing::debug!(%error, "an editor closed before its symbol destinations arrived");
+            }
+        });
+        self.symbol_navigation_task = Some(task);
+        Ok(())
+    }
+
+    /// Takes `answer` about the text at `version`: an answer for another text is dropped (GODEF-005); the first place is
+    /// gone to, or the status bar says why nothing was found.
+    pub(crate) fn finish_symbol_navigation(
+        &mut self,
+        relation: SymbolRelation,
+        version: TextVersion,
+        answer: Result<Vec<SymbolLocation>, LanguageServiceError>,
+        context: &mut Context<'_, Self>,
+    ) {
+        if self.model().is_none_or(|model| model.version() != version) {
+            return;
+        }
+        match answer {
+            Ok(locations) => match locations.into_iter().next() {
+                Some(location) => Self::go_to_symbol_location(location, context),
+                None => report(context, no_destination_message(relation).to_owned()),
+            },
+            Err(LanguageServiceError::Outdated) => {}
+            Err(error) => report(context, format!("{} failed: {error}", command_label(relation))),
+        }
+    }
+
+    /// Goes to `location`: brings its document to the front and selects the name there (GODEF-002 to GODEF-004).
+    fn go_to_symbol_location(location: SymbolLocation, context: &mut Context<'_, Self>) {
+        let place = SourcePosition { line: location.start_line, column: Some(location.start_column) }..SourcePosition {
+            line: location.end_line,
+            column: Some(location.end_column),
+        };
+        let path = location.path;
+        context.defer(move |app| {
+            let opened = main_document_well(app)
+                .ok_or_else(|| "No document well is open.".to_owned())
+                .and_then(|documents| open_at_place(&documents, &path, Some(place), app));
+            if let Err(message) = opened {
+                StatusMessage::set(app, message);
+            }
+        });
+    }
+
+    /// Returns whether a click with `modifiers` goes to the definition, as the settings say (GODEF-007).
+    pub(crate) fn is_go_to_definition_click(modifiers: Modifiers, app: &App) -> bool {
+        SettingsRegistry::get(app, &ENABLE_GO_TO_DEFINITION_ON_CLICK) && SettingsRegistry::get(app, &GO_TO_DEFINITION_CLICK_MODIFIER).matches(modifiers)
+    }
+}
+
+/// Returns the command's label for the relation.
+const fn command_label(relation: SymbolRelation) -> &'static str {
+    match relation {
+        SymbolRelation::Definition => "Go To Definition",
+        SymbolRelation::Base => "Go To Base",
+        SymbolRelation::Implementation => "Go To Implementation",
+    }
+}
+
+/// Returns what the status bar says when the relation found no place in source.
+const fn no_destination_message(relation: SymbolRelation) -> &'static str {
+    match relation {
+        SymbolRelation::Definition => "No definition found in source.",
+        SymbolRelation::Base => "No base symbol found in source.",
+        SymbolRelation::Implementation => "No implementation found in source.",
+    }
+}

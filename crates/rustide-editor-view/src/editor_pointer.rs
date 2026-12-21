@@ -4,6 +4,7 @@
 use gpui::{Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window, px};
 use rustide_commands::CommandArguments;
 use rustide_editor::{EditorModel, Selection, ZoomLevel};
+use rustide_language::SymbolRelation;
 use rustide_text::LineIndex;
 
 use crate::{
@@ -40,6 +41,16 @@ impl EditorView {
                 self.select_lines(line, line, context)
             }
             EditorArea::Text => {
+                if Self::is_go_to_definition_click(event.modifiers, context) && self.language_document().is_some() {
+                    let result = match self.offset_at(event.position) {
+                        Some(offset) => self.start_symbol_navigation_at(SymbolRelation::Definition, offset, context),
+                        None => Ok(()),
+                    };
+                    if let Err(message) = result {
+                        report(context, message);
+                    }
+                    return;
+                }
                 self.click_count = self.click_count.saturating_add(1);
                 self.click_text(event, context)
             }
@@ -181,7 +192,7 @@ impl EditorView {
     }
 
     /// Selects `selection` through the same action automation runs.
-    fn set_selection(&mut self, selection: Selection, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub(crate) fn set_selection(&mut self, selection: Selection, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.select(CaretAction::SetSelection, selection, context)
     }
 

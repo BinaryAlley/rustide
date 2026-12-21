@@ -1,10 +1,10 @@
 //! [`SurfaceShell`]: the text editor with the main window and an open document, and what a feature puts on its [`TextSurfaceHandle`]: kinds of marks and a box.
 
-use std::{cmp::Ordering, ops::Range, sync::Arc};
+use std::{cmp::Ordering, ops::Range, slice, sync::Arc};
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Quad, Render, Styled as _, VisualTestContext, Window,
-    div, px, size,
+    AnyView, App, AppContext as _, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Pixels, Point, Quad, Render, Styled as _,
+    VisualTestContext, Window, div, point, px, size,
 };
 use rustide_editor::TextMarks;
 use rustide_text::ByteOffset;
@@ -204,6 +204,21 @@ pub(crate) fn surface_of(fixture: &EditorFixture) -> Result<TextSurfaceHandle, S
         let entry = documents.active().ok_or("no document is open")?;
         entry.text_surface(app)?.ok_or_else(|| "the document shows no text".to_owned())
     })
+}
+
+/// Returns where the text in `range`, counted in bytes, is in the window of `shell`, in logical pixels.
+///
+/// # Panics
+///
+/// Panics when the text is not in view, which makes the test fail.
+#[expect(clippy::expect_used, reason = "text that is not in view must fail the test that needs its place")]
+pub(crate) fn place_of(shell: &mut SurfaceShell, range: Range<usize>) -> Point<Pixels> {
+    shell.mark(&LOWER, slice::from_ref(&range));
+    let painted = shell.painted(lower_fill).first().map(|quad| quad.bounds).expect("the text is in view");
+    shell.update(|surface, app| surface.set_marks(&LOWER, None, app));
+    let scale = shell.window.update(|window, _| window.scale_factor());
+    let center = painted.center();
+    point(px(center.x.as_f32() / scale), px(center.y.as_f32() / scale))
 }
 
 /// Returns `range`, counted in bytes, as a range of offsets.

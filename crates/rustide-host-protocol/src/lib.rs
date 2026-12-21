@@ -51,6 +51,8 @@ mod project_number;
 mod protocol_version;
 mod request_id;
 mod source_files_added_notification;
+mod symbol_location_request;
+mod symbol_location_response;
 mod utf16_offset;
 mod workspace_closed_notification;
 
@@ -101,5 +103,7 @@ pub use project_number::ProjectNumber;
 pub use protocol_version::PROTOCOL_VERSION;
 pub use request_id::RequestId;
 pub use source_files_added_notification::SourceFilesAddedNotification;
+pub use symbol_location_request::{SymbolLocationRequest, SymbolRelation};
+pub use symbol_location_response::{SymbolLocation, SymbolLocationOutcome, SymbolLocationResponse};
 pub use utf16_offset::Utf16Offset;
 pub use workspace_closed_notification::WorkspaceClosedNotification;

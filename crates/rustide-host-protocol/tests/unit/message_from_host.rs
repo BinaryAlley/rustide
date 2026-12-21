@@ -6,7 +6,7 @@ use crate::{
     CompletionOutcome, CompletionResponse, CountReferencesOutcome, CountReferencesResponse, DescribeSymbolOutcome, DescribeSymbolResponse, DescriptionPart,
     DocumentChange, EntryAccessibility, EvaluateProjectsResponse, EvaluationCompletion, HighlightKind, HighlightSymbolOutcome, HighlightSymbolResponse,
     HighlightedRange, HostReadyNotification, LanguageKnowledgeChangedNotification, MessageFromHost, OpenWorkspaceResponse, ProjectBuildFinishedNotification,
-    ProjectBuildOutcome, ProjectBuildStartedNotification, ProjectNumber, RequestId, Utf16Offset,
+    ProjectBuildOutcome, ProjectBuildStartedNotification, ProjectNumber, RequestId, SymbolLocation, SymbolLocationOutcome, SymbolLocationResponse, Utf16Offset,
 };
 
 #[test]
@@ -81,6 +81,29 @@ fn serialize_when_message_is_a_highlight_symbol_response_should_name_its_type_an
     assert_eq!(
         json,
         r#"{"type":"highlightSymbolResponse","body":{"requestId":2,"outcome":{"kind":"completed","highlights":[{"start":6,"end":11,"kind":"definition"}]}}}"#
+    );
+    let round_tripped: MessageFromHost = serde_json::from_str(&json).expect("serialized output always deserializes");
+    assert_eq!(round_tripped, message);
+}
+
+/// Covers GODEF-010.
+#[test]
+fn serialize_when_message_is_a_symbol_location_response_should_name_its_type_and_return_when_read_again() {
+    // Arrange
+    let message = MessageFromHost::SymbolLocationResponse(SymbolLocationResponse {
+        request_id: RequestId::new(2),
+        outcome: SymbolLocationOutcome::Completed {
+            locations: vec![SymbolLocation { path: "C:/a.cs".to_owned(), start_line: 1, start_column: 2, end_line: 1, end_column: 7 }],
+        },
+    });
+
+    // Act
+    let json = serde_json::to_string(&message).expect("a message always serializes");
+
+    // Assert
+    assert_eq!(
+        json,
+        r#"{"type":"symbolLocationResponse","body":{"requestId":2,"outcome":{"kind":"completed","locations":[{"path":"C:/a.cs","startLine":1,"startColumn":2,"endLine":1,"endColumn":7}]}}}"#
     );
     let round_tripped: MessageFromHost = serde_json::from_str(&json).expect("serialized output always deserializes");
     assert_eq!(round_tripped, message);

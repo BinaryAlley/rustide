@@ -651,6 +651,61 @@ internal sealed class LanguageWorkspace : IDisposable
         }
     }
 
+
+    /// <summary>
+    /// Finds the source places for the symbol at <paramref name="position"/> of the open document at <paramref name="path"/>
+    /// that <paramref name="relation"/> asks about (GODEF-002 to GODEF-004, GODEF-010), in the texts as they are when it is
+    /// called.
+    /// </summary>
+    /// <param name="path">The document's absolute path.</param>
+    /// <param name="version">The version of the text the position refers to.</param>
+    /// <param name="position">The position, in UTF-16 code units.</param>
+    /// <param name="relation">Which places to find, one of <see cref="SymbolRelation"/>.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>
+    /// The places, none when there is no symbol or no such place in source; or cancelled when the document is not open at
+    /// that version or the request was cancelled; or failed when the position is outside the text.
+    /// </returns>
+    public async Task<SymbolLocationOutcome> FindSymbolLocationsAsync(
+        string path,
+        ulong version,
+        uint position,
+        string relation,
+        CancellationToken cancellationToken)
+    {
+        using IDisposable waiting = _backgroundWork.GiveWay();
+        Document? roslynDocument;
+        bool isLoose;
+        lock (_lock)
+        {
+            if (!_documents.TryGetValue(path, out MirroredDocument? document) || document.Version != version)
+            {
+                return new SymbolLocationOutcome.Cancelled();
+            }
+            if (position > document.Text.Length)
+            {
+                return new SymbolLocationOutcome.Failed($"the position {position} is outside the text, which is {document.Text.Length} code units long");
+            }
+            isLoose = document.IsLoose;
+            roslynDocument = (isLoose ? _looseSolution : _solution)?.GetDocument(document.Id);
+        }
+        if (roslynDocument is null)
+        {
+            return new SymbolLocationOutcome.Cancelled();
+        }
+        // The document is read: the rest runs off the thread that reads the frontend's messages.
+        await Task.Yield();
+        try
+        {
+            return new SymbolLocationOutcome.Completed(
+                await SymbolLocations.FindAsync(roslynDocument, (int)position, relation, isLoose, cancellationToken).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new SymbolLocationOutcome.Cancelled();
+        }
+    }
+
     /// <inheritdoc/>
     public void Dispose()
     {

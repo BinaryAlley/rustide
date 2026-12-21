@@ -223,6 +223,7 @@ impl FakeHostProcess {
                 | MessageToHost::HighlightSymbolRequest(_)
                 | MessageToHost::DescribeSymbolRequest(_)
                 | MessageToHost::InheritanceMarginRequest(_)
+                | MessageToHost::SymbolLocationRequest(_)
                 | MessageToHost::CompletionRequest(_)
                 | MessageToHost::CompletionDescriptionRequest(_)
                 | MessageToHost::CompletionCommitRequest(_)

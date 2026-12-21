@@ -126,6 +126,7 @@ impl EditorView {
             .overflow_hidden()
             .track_focus(&self.focus_handle)
             .on_mouse_down(MouseButton::Left, context.listener(Self::pointer_down))
+            .on_mouse_down(MouseButton::Right, context.listener(Self::pointer_down_secondary))
             .on_scroll(context.listener(Self::wheel))
             .child(text_canvas(paint, recorded, scroll_bar_width))
             .children(mark_tooltips)
@@ -321,6 +322,9 @@ impl EditorView {
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        if let Some(position) = self.pending_context_menu.take() {
+            Self::defer_open_context_menu(position, window, context);
+        }
         // The view may have scrolled by the wheel or the scroll bar to text the semantic pass has not classified yet.
         self.refresh_semantics(context);
         self.follow_window(window.is_window_active(), context);
@@ -358,6 +362,7 @@ impl Render for EditorView {
             .child(text_area)
             .children(bars)
             .children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone()))
+            .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(navigation_popup)
             .children(completion_list)
             .children(information)

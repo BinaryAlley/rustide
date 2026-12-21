@@ -102,6 +102,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             case InheritanceMarginRequest request:
                 StartRequest(request.RequestId, cancellationToken => AnswerInheritanceMarginAsync(request, cancellationToken), readsDocuments: true);
                 break;
+            case SymbolLocationRequest request:
+                StartRequest(request.RequestId, cancellationToken => AnswerSymbolLocationsAsync(request, cancellationToken), readsDocuments: true);
+                break;
             case WorkspaceClosedNotification:
                 _workspace.CloseSolution();
                 break;
@@ -244,6 +247,22 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             outcome = new DescribeSymbolOutcome.Failed(exception.Message);
         }
         output.Write(new DescribeSymbolResponse(request.RequestId, outcome));
+    }
+
+    private async Task AnswerSymbolLocationsAsync(SymbolLocationRequest request, CancellationToken cancellationToken)
+    {
+        SymbolLocationOutcome outcome;
+        try
+        {
+            outcome = await _workspace
+                .FindSymbolLocationsAsync(request.Path, request.Version, request.Position, request.Relation, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            outcome = new SymbolLocationOutcome.Failed(exception.Message);
+        }
+        output.Write(new SymbolLocationResponse(request.RequestId, outcome));
     }
 
     /// <summary>

@@ -14,6 +14,8 @@ use crate::{
     completion_list_view::register_completion_preferences,
     csharp_options::register_csharp_options,
     editor_commands::register_editor_commands,
+    editor_context_menu::register_editor_context_menu,
+    editor_options::register_editor_options,
     go_to_line::register_go_to_line,
     horizontal_scroll_bar::HORIZONTAL_SCROLL_BAR_LOCATION,
     inheritance_margin::register_inheritance_margin,
@@ -23,6 +25,7 @@ use crate::{
     register_language,
     symbol_highlights::register_highlights,
     symbol_information::register_symbol_information,
+    symbol_navigation::register_symbol_navigation,
 };
 
 /// The text editor's identifier among the document editors.
@@ -110,6 +113,9 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_symbol_information(app)?;
     register_inheritance_margin(app)?;
     register_go_to_line(app)?;
+    register_editor_context_menu(app)?;
+    register_symbol_navigation(app)?;
+    register_editor_options(app)?;
     register_csharp_options(app)
 }
 

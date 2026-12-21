@@ -39,9 +39,9 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Settings | Auto-detect UTF-8 encoding without signature | check box | on | — | looks at the bytes when a file does not say its encoding | not decided |
   | Settings | Follow project coding conventions | check box | on | — | the project's `.editorconfig` goes before these options | not decided |
   | Settings | Enable audio cues | check box | off | — | a sound when the caret comes to a line with an error, a warning or a breakpoint | not decided |
-  | Settings | Enable mouse click to perform Go to Definition | check box as a heading | on | — | — | not decided |
-  | Settings > mouse click | Use modifier key: | list | Ctrl | Alt, Ctrl, Ctrl + Alt (documentation) | the key to hold for it | not decided |
-  | Settings > mouse click | Open definition in peek view | check box | off | — | shows the definition inside the document, without going there | not decided |
+  | Settings | Enable mouse click to perform Go to Definition | check box as a heading | on | — | — | `editor.enable-go-to-definition-on-click` (GODEF-007) |
+  | Settings > mouse click | Use modifier key: | list | Ctrl | Alt, Ctrl, Ctrl + Alt (documentation) | the key to hold for it | `editor.go-to-definition-click-modifier` (GODEF-007); the setting works, its list control is not in the options window yet (OPTIONS-041, OPTIONS-079) |
+  | Settings > mouse click | Open definition in peek view | check box | off | — | shows the definition inside the document, without going there | left out: peek view is not implemented yet |
   | Settings | Enable image hover preview | check box | on | — | shows the image a piece of text names while the pointer is over it | not decided |
   | Settings > Sticky scroll | Group the current scopes within a scrollable region of the editor window | check box | off | — | the first lines of the surrounding blocks stay at the top while scrolling | as off |
   | Settings > Sticky scroll | Maximum sticky lines: | number | 5 | — | — | not decided |

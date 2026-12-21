@@ -29,7 +29,7 @@ const EDITOR_CONTEXT: &str = "Editor";
 
 /// The Edit menu's commands that do nothing yet: identifier, label, shortcut text and icon. The text editor registers its own commands, one that does nothing
 /// yet among them. A command whose keys in the product do something else in Rustide has no shortcut (MENUBAR-031).
-const EDIT_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 59] = [
+const EDIT_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 58] = [
     ("edit.go-to-text", "Go To Text...", Some("Shift+Alt+F"), None),
     ("edit.go-to-all", "Go To All...", Some("Ctrl+T"), None),
     ("edit.go-to-file", "Go To File...", None, None),
@@ -42,7 +42,6 @@ const EDIT_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 59] = [
     ("edit.go-to-last-edit-location", "Go To Last Edit Location", Some("Ctrl+Shift+Bkspce"), None),
     ("edit.quick-find", "Quick Find", Some("Ctrl+F"), None),
     ("edit.find-in-files", "Find in Files", Some("Ctrl+Shift+F"), None),
-    ("edit.go-to-base", "Go To Base", Some("Alt+Home"), None),
     ("edit.show-clipboard-history", "Show Clipboard History", Some("Ctrl+Shift+V"), Some("paste")),
     ("edit.insert-file-as-text", "Insert File As Text...", None, None),
     ("edit.next-method", "Next Method", None, None),
@@ -77,14 +76,14 @@ const EDIT_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 59] = [
     ("edit.hide-selection", "Hide Selection", None, None),
     ("edit.stop-hiding-current", "Stop Hiding Current", Some("Ctrl+M, Ctrl+U"), None),
     ("edit.sort-usings", "Sort Usings", None, None),
-    ("edit.remove-and-sort-usings", "Remove and Sort Usings", None, None),
+    ("edit.remove-and-sort-usings", "Remove and Sort Usings", Some("Ctrl+R, Ctrl+G"), None),
     ("edit.parameter-info", "Parameter Info", Some("Ctrl+K, P"), None),
     ("edit.surround-with", "Surround With...", Some("Ctrl+K, S"), None),
     ("edit.insert-snippet", "Insert Snippet...", Some("Ctrl+K, X"), None),
     ("edit.remove-last-caret", "Remove Last Caret", Some("Shift+Alt+,"), None),
     ("edit.rotate-primary-caret-down", "Rotate Primary Caret Down", None, None),
     ("edit.rotate-primary-caret-up", "Rotate Primary Caret Up", None, None),
-    (RENAME, "Rename...", Some("F2"), None),
+    (RENAME, "Rename...", Some("F2"), Some("rename")),
     ("edit.encapsulate-field", "Encapsulate Field...", Some("Ctrl+R, E"), None),
     ("edit.extract-interface", "Extract Interface...", Some("Ctrl+R, I"), None),
     ("edit.remove-parameters", "Remove Parameters...", Some("Ctrl+R, V"), None),
@@ -263,6 +262,11 @@ fn agent_access(id: &str) -> AgentAccess {
 /// Returns the rows of the Edit menu (MENUBAR-028).
 pub(crate) fn edit_menu() -> Vec<MenuItem> {
     menu_items(EDIT)
+}
+
+/// Returns the rows of the Outlining submenu (MENUBAR-031), which the text editor's context menu shares (EDCTX-006).
+pub fn outlining_menu_items() -> Vec<MenuItem> {
+    menu_items(OUTLINING)
 }
 
 /// Returns `rows` as menu rows.

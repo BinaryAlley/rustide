@@ -199,6 +199,38 @@ public sealed class MessageCodecDecodeTests
     }
 
     [Theory]
+    [InlineData("definition", """{"type":"symbolLocationRequest","body":{"requestId":6,"path":"C:/Sample/Program.cs","version":3,"position":10,"relation":"definition"}}""", 6UL, "C:/Sample/Program.cs", 3UL, 10U, "definition")]
+    [InlineData("base", """{"type":"symbolLocationRequest","body":{"requestId":6,"path":"C:/Sample/Program.cs","version":3,"position":10,"relation":"base"}}""", 6UL, "C:/Sample/Program.cs", 3UL, 10U, "base")]
+    [InlineData("implementation", """{"type":"symbolLocationRequest","body":{"relation":"implementation","position":4294967295,"version":18446744073709551615,"path":"é𝄞","requestId":18446744073709551615}}""", ulong.MaxValue, "é𝄞", ulong.MaxValue, uint.MaxValue, "implementation")]
+    public void DecodeMessageToHost_WhenLineIsSymbolLocationRequest_ShouldReturnTheRequest(
+        string relationName,
+        string line,
+        ulong requestId,
+        string path,
+        ulong version,
+        uint position,
+        string relation)
+    {
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost(line);
+
+        // Assert
+        Assert.True(new SymbolLocationRequest(requestId, path, version, position, relation).Equals(message), $"{relationName}: got {message}");
+    }
+
+    [Fact]
+    public void DecodeMessageToHost_WhenSymbolLocationRequestNamesAnotherRelation_ShouldThrow()
+    {
+        // Act
+        InvalidMessageException exception = Assert.Throws<InvalidMessageException>(
+            () => MessageCodec.DecodeMessageToHost(
+                """{"type":"symbolLocationRequest","body":{"requestId":6,"path":"C:/Sample/Program.cs","version":3,"position":10,"relation":"resolve"}}"""));
+
+        // Assert
+        Assert.Contains("resolve", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("usual values", """{"type":"countReferencesRequest","body":{"requestId":6,"path":"C:/Sample/Program.cs","version":3,"position":10,"limit":99}}""", 6UL, "C:/Sample/Program.cs", 3UL, 10U, 99U)]
     [InlineData("the largest values in another order", """{"type":"countReferencesRequest","body":{"limit":4294967295,"position":4294967295,"version":18446744073709551615,"path":"é𝄞","requestId":18446744073709551615}}""", ulong.MaxValue, "é𝄞", ulong.MaxValue, uint.MaxValue, uint.MaxValue)]
     public void DecodeMessageToHost_WhenLineIsCountReferencesRequest_ShouldReturnTheRequest(

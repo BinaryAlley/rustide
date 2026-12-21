@@ -205,6 +205,30 @@ public sealed class MessageCodecEncodeTests
         Assert.Equal("""{"type":"highlightSymbolResponse","body":""" + expectedBody + "}\n", line);
     }
 
+    /// <summary>Covers GODEF-010.</summary>
+    [Theory]
+    [InlineData("completed", """{"requestId":9,"outcome":{"kind":"completed","locations":[{"path":"C:/Sample/Shelf.cs","startLine":3,"startColumn":14,"endLine":3,"endColumn":19}]}}""")]
+    [InlineData("no destination", """{"requestId":9,"outcome":{"kind":"completed","locations":[]}}""")]
+    [InlineData("cancelled", """{"requestId":9,"outcome":{"kind":"cancelled"}}""")]
+    [InlineData("failed", """{"requestId":9,"outcome":{"kind":"failed","message":"the position is after the text"}}""")]
+    public void EncodeLine_WhenMessageIsSymbolLocationResponse_ShouldProduceTheWireFormat(string kind, string expectedBody)
+    {
+        // Arrange
+        SymbolLocationOutcome outcome = kind switch
+        {
+            "completed" => new SymbolLocationOutcome.Completed([new SymbolLocation("C:/Sample/Shelf.cs", 3, 14, 3, 19)]),
+            "no destination" => new SymbolLocationOutcome.Completed([]),
+            "cancelled" => new SymbolLocationOutcome.Cancelled(),
+            _ => new SymbolLocationOutcome.Failed("the position is after the text"),
+        };
+
+        // Act
+        string line = Encode(new SymbolLocationResponse(9, outcome));
+
+        // Assert
+        Assert.Equal("""{"type":"symbolLocationResponse","body":""" + expectedBody + "}\n", line);
+    }
+
     /// <summary>Covers SYMINFO-040 and SYMINFO-041.</summary>
     [Theory]
     [InlineData("described", """{"requestId":6,"outcome":{"kind":"described","description":{"start":6,"end":4294967295,"entryKind":"class","accessibility":"internal","sections":[{"kind":"signature","parts":[{"text":"class","classification":"keyword"},{"text":" Shelf","classification":null}]},{"kind":"documentation","parts":[]},{"kind":"remarks","parts":[]},{"kind":"more","parts":[]}]}}}""")]

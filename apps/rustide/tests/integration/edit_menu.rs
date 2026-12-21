@@ -25,7 +25,7 @@ enum Row {
 const EDIT_ROWS: [Row; 29] = [
     Row::Submenu("Go To", true),
     Row::Submenu("Find and Replace", true),
-    Row::Red("edit.go-to-base", "Go To Base", Some("Alt+Home"), None),
+    Row::Runs("edit.go-to-base", "Go To Base", Some("Alt+Home"), None),
     Row::Line,
     Row::Runs("edit.undo", "Undo", Some("Ctrl+Z"), Some("undo")),
     Row::Runs("edit.redo", "Redo", Some("Ctrl+Y"), Some("redo")),
@@ -152,7 +152,7 @@ const SUBMENU_ROWS: [(&str, &[Row]); 8] = [
         "Completion List",
         &[
             Row::Red("edit.sort-usings", "Sort Usings", None, None),
-            Row::Red("edit.remove-and-sort-usings", "Remove and Sort Usings", None, None),
+            Row::Red("edit.remove-and-sort-usings", "Remove and Sort Usings", Some("Ctrl+R, Ctrl+G"), None),
             Row::Line,
             Row::Runs("edit.list-members", "List Members", Some("Ctrl+J"), None),
             Row::Red("edit.parameter-info", "Parameter Info", Some("Ctrl+K, P"), None),
@@ -178,7 +178,7 @@ const SUBMENU_ROWS: [(&str, &[Row]); 8] = [
     (
         "Refactor",
         &[
-            Row::Red("edit.rename", "Rename...", Some("F2"), None),
+            Row::Red("edit.rename", "Rename...", Some("F2"), Some("rename")),
             Row::Line,
             Row::Red("edit.encapsulate-field", "Encapsulate Field...", Some("Ctrl+R, E"), None),
             Row::Red("edit.extract-interface", "Extract Interface...", Some("Ctrl+R, I"), None),

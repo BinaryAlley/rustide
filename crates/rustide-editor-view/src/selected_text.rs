@@ -13,9 +13,7 @@ use rustide_commands::{CommandError, CommandId};
 use rustide_editor::TextMarks;
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
 use rustide_text_search::{SnapshotSearch, TextPattern, TextQuery};
-use rustide_user_interface::{
-    GroupPlace, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, Setting, SettingsRegistry, TextMarkKind, register_options_page,
-};
+use rustide_user_interface::{Setting, SettingsRegistry, TextMarkKind};
 
 use crate::EditorView;
 
@@ -24,15 +22,6 @@ pub(crate) const SHOW_SELECTION_MATCHES: Setting<bool> = Setting {
     name: "editor.show-selection-matches",
     default: true,
     description: "Whether the other places with the selected text are marked in the document and in its scroll bar.",
-};
-
-/// The page of the options window with the setting.
-const GENERAL_PAGE: OptionsEntry = OptionsEntry {
-    id: "text-editor.general",
-    name: "General",
-    parent: Some("text-editor"),
-    place: Some(GroupPlace::new(100)),
-    search_words: &["highlight", "selection"],
 };
 
 /// The most characters of a selected text whose other places are marked (SYMHIGH-010).
@@ -83,17 +72,13 @@ impl Drop for RunningSearch {
     }
 }
 
-/// Registers the setting of the marks and its page of the options window.
+/// Registers the setting of the marks; its page of the options window is registered with the editor's other general settings.
 ///
 /// # Errors
 ///
-/// Returns [`CommandError::DuplicateId`] when the setting or the page is already registered.
+/// Returns [`CommandError::DuplicateId`] when the setting is already registered.
 pub(crate) fn register_selected_text(app: &mut App) -> Result<(), CommandError> {
-    let duplicate = |id| CommandError::DuplicateId { id: CommandId::new(id) };
-    SettingsRegistry::register(app, &SHOW_SELECTION_MATCHES).map_err(duplicate)?;
-    let setting = OptionsSetting::check_box(&SHOW_SELECTION_MATCHES, "Show selection matches").harmless_for_agents();
-    let display = OptionsItem::Group { heading: Some(OptionsHeading::Text("Display")), items: vec![OptionsItem::Setting(setting)] };
-    register_options_page(app, OptionsPage { entry: GENERAL_PAGE, contents: vec![display] }).map_err(|_| duplicate(GENERAL_PAGE.id))
+    SettingsRegistry::register(app, &SHOW_SELECTION_MATCHES).map_err(|id| CommandError::DuplicateId { id: CommandId::new(id) })
 }
 
 impl EditorView {

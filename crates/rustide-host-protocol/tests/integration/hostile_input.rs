@@ -1,6 +1,6 @@
 //! Hostile-input tests for [`rustide_host_protocol::decode_message_from_host`]: lines that no well-behaved host writes.
 
-use rustide_host_protocol::{CompletionOutcome, MessageFromHost, ProtocolError, decode_message_from_host};
+use rustide_host_protocol::{CompletionOutcome, MessageFromHost, ProtocolError, SymbolLocationOutcome, decode_message_from_host};
 
 #[test]
 fn decode_message_from_host_when_line_is_malformed_should_return_invalid_message() {
@@ -63,6 +63,56 @@ fn decode_message_from_host_when_completion_answer_is_malformed_should_return_in
         // Assert
         assert!(matches!(result, Err(ProtocolError::InvalidMessage { .. })), "case: {case}, unexpected result: {:?}", result.as_ref().map(|_| ()));
     }
+}
+
+/// Covers GODEF-010 and GODEF-012.
+#[test]
+fn decode_message_from_host_when_a_symbol_location_answer_is_malformed_should_return_invalid_message() {
+    // Arrange
+    let cases = [
+        (
+            "a negative line",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","locations":[{"path":"a","startLine":-1,"startColumn":1,"endLine":1,"endColumn":1}]}}}"#,
+        ),
+        (
+            "a line past 32 bits",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":4294967296}]}}}"#,
+        ),
+        (
+            "a location without a path",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","locations":[{"startLine":1,"startColumn":1,"endLine":1,"endColumn":1}]}}}"#,
+        ),
+        (
+            "an unknown relation in a request",
+            r#"{"type":"symbolLocationRequest","body":{"requestId":1,"path":"a","version":1,"position":0,"relation":"resolve"}}"#,
+        ),
+        ("a location list that is not a list", r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","locations":{}}}}"#),
+        (
+            "a truncated location answer",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","locations":[{"path":"a","sta"#,
+        ),
+    ];
+
+    for (case, line) in cases {
+        // Act
+        let result = decode_message_from_host(line);
+
+        // Assert
+        assert!(matches!(result, Err(ProtocolError::InvalidMessage { .. })), "case: {case}, unexpected result: {:?}", result.as_ref().map(|_| ()));
+    }
+}
+
+/// Covers GODEF-010.
+#[test]
+fn decode_message_from_host_when_a_symbol_location_answer_is_empty_should_decode_no_locations() {
+    // Act
+    let result = decode_message_from_host(r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","locations":[]}}}"#);
+
+    // Assert
+    let Ok(MessageFromHost::SymbolLocationResponse(response)) = result else {
+        panic!("a well-formed answer decodes: {:?}", result.as_ref().map(|_| ()));
+    };
+    assert!(matches!(&response.outcome, SymbolLocationOutcome::Completed { locations } if locations.is_empty()));
 }
 
 #[test]

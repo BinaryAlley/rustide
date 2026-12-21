@@ -13,10 +13,10 @@ use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
     CompletionItemId, CompletionTrigger, GlobalImports, LanguageDocument, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription,
-    PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingReferenceCount, SemanticClassification,
+    PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, SemanticClassification, SymbolRelation,
     fixtures::fake_language_service::{
         FakeCall, FakeCallKind, FakeClassifyRequest, FakeCommitRequest, FakeCompleteRequest, FakeCountRequest, FakeHighlightRequest, FakeInformationRequest,
-        FakeInheritanceRequest, FakeLanguageServiceShared,
+        FakeInheritanceRequest, FakeLanguageServiceShared, FakeSymbolLocationRequest,
     },
 };
 
@@ -94,6 +94,14 @@ impl LanguageDocument for FakeLanguageDocument {
         let call = shared.information_calls.len();
         shared.information_calls.push(FakeCall::new(self.document, FakeInformationRequest { snapshot: snapshot.clone(), position }, answer));
         Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::information_calls_mut, call })
+    }
+
+    fn find_symbol_locations(&mut self, snapshot: &TextSnapshot, position: ByteOffset, relation: SymbolRelation) -> PendingSymbolLocations {
+        let mut shared = self.shared.lock();
+        let answer = (!shared.is_held(FakeCallKind::SymbolLocations)).then(|| Ok(shared.symbol_locations_for(relation)));
+        let call = shared.symbol_location_calls.len();
+        shared.symbol_location_calls.push(FakeCall::new(self.document, FakeSymbolLocationRequest { snapshot: snapshot.clone(), position, relation }, answer));
+        Box::pin(FakeAnswer { shared: Arc::clone(&self.shared), calls: FakeLanguageServiceShared::symbol_location_calls_mut, call })
     }
 
     fn complete(&mut self, snapshot: &TextSnapshot, caret: ByteOffset, trigger: CompletionTrigger) -> PendingCompletion {

@@ -434,6 +434,7 @@ The contract for pages, an extension point (AGENTS.md rules 57 to 60). All of it
   | Ask before staging or committing unsaved files: `git.ask-before-using-unsaved-files`, for the user only | GITBASE-053 | Source Control > Git Global Settings (decision) |
   | Show the Output window when a build starts; show the Error List when a build fails. Both are on by default | BUILD-050, BUILD-051 | Projects and Solutions > General (capture) |
   | Light or dark tooltips | GITBASE-064 | Environment > General (decision) |
+  | Modifier key for mouse-click navigation: `editor.go-to-definition-click-modifier` | GODEF-007 | Text Editor > General (capture: "Use modifier key:") |
 
   Choices made with a button of their own window, such as the severities of the Error List (ERRORLIST-012) and word wrap
   in Output (OUTPUT-033), are not repeated here.

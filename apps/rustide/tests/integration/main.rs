@@ -8,6 +8,7 @@ mod dangerous_commands;
 mod dialogs_that_fail;
 mod edit_menu;
 mod edit_shell;
+mod editor_context_menu;
 mod error_list_window;
 mod escape_in_tool_windows;
 mod exiting;
