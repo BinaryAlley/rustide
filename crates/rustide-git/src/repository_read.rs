@@ -44,7 +44,7 @@ struct RepositoryPlace {
     common: PathBuf,
 }
 
-/// The branch references of a repository, as `for-each-ref` prints them.
+/// The branch and tag references of a repository, as `for-each-ref` prints them.
 #[derive(Debug)]
 struct BranchRefs {
     /// The names of the local branches, without `refs/heads/`.
@@ -53,6 +53,8 @@ struct BranchRefs {
     remote_names: Vec<String>,
     /// The full reference name and the commit of each remote branch.
     remote_tips: Vec<(String, String)>,
+    /// The tags, sorted by name without regard to case (GITHISTORY-091).
+    tags: Vec<TagInfo>,
 }
 
 /// What came out of one run of Git.
@@ -88,9 +90,9 @@ impl RepositoryRead {
             status.swap_conflict_sides();
         }
         let ongoing_operation = operation.map(|files| self.name_sides(files, &status));
-        let commit_counts = self.count_commits(&status)?;
         let is_gone = status.commit.is_some() && status.commit_counts.is_none();
         let remotes = self.read_remotes()?;
+        let commit_counts = self.count_commits(&status, !remotes.is_empty())?;
         let push_remote = status.branch.as_deref().and_then(|branch| self.read_push_remote(branch));
         let branch_refs = self.read_branch_refs()?;
         let server_ahead = self.read_server_ahead(&status, &remotes, &branch_refs.remote_tips)?;
@@ -99,7 +101,7 @@ impl RepositoryRead {
         let last_commit = status.commit.as_ref().and_then(|_| self.read_last_commit());
         let data_folders = if place.data == place.common { vec![place.data] } else { vec![place.common, place.data] };
         let stashes = self.read_stashes();
-        let tags = self.read_tags();
+        let tags = branch_refs.tags;
         Ok(RepositorySnapshot {
             top_folder: place.top,
             data_folders,
@@ -227,19 +229,6 @@ impl RepositoryRead {
         stashes
     }
 
-    /// Reads the tags of the repository, sorted by name without regard to case (GITHISTORY-091). What cannot be read leaves them out, since a repository
-    /// that can be read must stay readable.
-    fn read_tags(&self) -> Vec<TagInfo> {
-        let tags = self.run_in_folder(&["for-each-ref", history_read::REFS_FORMAT, "refs/tags"], read_text).and_then(GitRun::into_output);
-        match tags {
-            Ok(tags) => history_read::parse_tags(&tags),
-            Err(reading) => {
-                tracing::warn!(?reading, "the tags of the repository could not be read");
-                Vec::new()
-            }
-        }
-    }
-
     /// Returns the stash that one record of `git stash list` describes, or `None` when it cannot be understood.
     fn stash_from_record(&self, record: &[&[u8]]) -> Option<Stash> {
         let [id, place, subject, date, timestamp, parents, raw] = record else { return None };
@@ -275,10 +264,10 @@ impl RepositoryRead {
         read(&ARGUMENTS).or_else(|_| read(&[&ARGUMENTS[..], &["--no-renames"]].concat()))
     }
 
-    /// Returns how far the branch and the server are apart (GITCHANGES-022).
-    fn count_commits(&self, status: &RepositoryStatus) -> Result<Option<CommitCounts>, RepositoryReading> {
+    /// Returns how far the branch and the server are apart (GITCHANGES-022), knowing whether the repository has any remote.
+    fn count_commits(&self, status: &RepositoryStatus, has_remotes: bool) -> Result<Option<CommitCounts>, RepositoryReading> {
         let (Some(commit), None) = (&status.commit, status.commit_counts) else { return Ok(status.commit_counts) };
-        if self.run_in_folder(&["remote"], read_text)?.into_output()?.is_empty() {
+        if !has_remotes {
             return Ok(None);
         }
         let count = self.run_in_folder(&["rev-list", "--count", commit, "--not", "--remotes"], read_text)?.into_output()?;
@@ -321,26 +310,43 @@ impl RepositoryRead {
         Ok(remotes.filter(|remote| !remote.fetch_address.is_empty()).collect())
     }
 
-    /// Reads the remote that the user's configuration sets for pushing the branch `branch`, if it names one (GITREMOTE-041).
+    /// Reads the remote that the user's configuration sets for pushing the branch `branch`, if it names one (GITREMOTE-041), in one Git call.
     fn read_push_remote(&self, branch: &str) -> Option<String> {
-        let branch_key = format!("branch.{branch}.pushRemote");
-        self.read_optional_config(&branch_key).or_else(|| self.read_optional_config("remote.pushDefault"))
+        let output =
+            self.run_in_folder(&["config", "-z", "--get-regexp", "^(branch\\..*\\.pushremote|remote\\.pushdefault)$"], read_text).ok()?.into_output().ok()?;
+        let mut branch_push_remote = None;
+        let mut default_push_remote = None;
+        for record in output.split('\0').filter(|record| !record.is_empty()) {
+            let Some((key, value)) = record.split_once('\n') else { continue };
+            let value = value.trim();
+            if value.is_empty() {
+                continue;
+            }
+            if key == "remote.pushdefault" {
+                default_push_remote = Some(value.to_owned());
+            } else if let Some(name) = key.strip_prefix("branch.")
+                && key.ends_with(".pushremote")
+                && name.strip_suffix(".pushremote") == Some(branch)
+            {
+                branch_push_remote = Some(value.to_owned());
+            }
+        }
+        branch_push_remote.or(default_push_remote)
     }
 
-    /// Reads the value of the Git configuration key `key`, or `None` when it is not set.
-    fn read_optional_config(&self, key: &str) -> Option<String> {
-        let run = self.run_in_folder(&["config", "--get", key], read_text).ok()?;
-        if run.status.success() { run.into_output().ok().map(|value| value.trim().to_owned()).filter(|value| !value.is_empty()) } else { None }
-    }
-
-    /// Reads the local and remote branch references of the repository (GITBRANCH-053, GITBRANCH-060, GITREMOTE-044).
+    /// Reads the local and remote branch references and the tags of the repository in one Git call (GITBRANCH-053, GITBRANCH-060, GITREMOTE-044,
+    /// GITHISTORY-091). What cannot be read of the tags leaves them out, since a repository that can be read must stay readable.
     fn read_branch_refs(&self) -> Result<BranchRefs, RepositoryReading> {
-        let format = "--format=%(refname)%00%(objectname)%00%(symref)";
-        let text = self.run_in_folder(&["for-each-ref", format, "refs/heads", "refs/remotes"], read_text)?.into_output()?;
-        let mut refs = BranchRefs { local_names: Vec::new(), remote_names: Vec::new(), remote_tips: Vec::new() };
+        let text = self.run_in_folder(&["for-each-ref", history_read::REFS_FORMAT, "refs/heads", "refs/remotes", "refs/tags"], read_text)?.into_output()?;
+        let mut refs = BranchRefs { local_names: Vec::new(), remote_names: Vec::new(), remote_tips: Vec::new(), tags: Vec::new() };
+        let mut tag_lines = String::new();
         for line in text.lines() {
             let mut fields = line.split('\0');
-            let (Some(reference), Some(object), Some(symref)) = (fields.next(), fields.next(), fields.next()) else { continue };
+            let (Some(reference), Some(object), Some(_object_type), Some(_peeled), Some(_upstream), Some(symref)) =
+                (fields.next(), fields.next(), fields.next(), fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
             if !symref.is_empty() {
                 continue;
             }
@@ -349,8 +355,12 @@ impl RepositoryRead {
             } else if let Some(name) = reference.strip_prefix("refs/remotes/") {
                 refs.remote_names.push(name.to_owned());
                 refs.remote_tips.push((reference.to_owned(), object.to_owned()));
+            } else if reference.starts_with("refs/tags/") {
+                tag_lines.push_str(line);
+                tag_lines.push('\n');
             }
         }
+        refs.tags = history_read::parse_tags(&tag_lines);
         Ok(refs)
     }
 

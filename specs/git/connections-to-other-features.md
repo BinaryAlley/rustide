@@ -80,12 +80,11 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
 
   A renamed file shows the red check mark, a file in conflict a warning triangle (decision). This answers question 16
   of [../solution-explorer/tree.md](../solution-explorer/tree.md) as far as public sources allow.
-- **GITLINK-021** (L2) — **A node above files** shows the red check mark when anything under it is modified, new or
-  deleted, and the padlock otherwise; a project and the solution are judged by everything under them in the tree
-  (decision; the product does it differently: a project and the solution show the state of their own file only, so a
-  project with a changed file in it can have the padlock, and a folder kept the padlock with changed, new and renamed
-  files in it, observed; open question 5). A node that is no file or folder, such as Dependencies, has no glyph
-  (inferred).
+- **GITLINK-021** (L2) — **A node above files** is judged by its own path: a folder shows the padlock while it is known
+  and unchanged, even when a file in it is modified, new or deleted; a project and the solution show the state of their
+  own file only, so a project with a changed file in it has the padlock (operator, 2026-12-21, in a side-by-side
+  comparison with the product; this answers open question 5, which had chosen otherwise). A solution folder and a node
+  that is no file or folder, such as Dependencies, has no glyph (observed in the same comparison).
 - **GITLINK-022** (L2) — The glyphs come and change without moving any row, as the slot is always kept (SETREE-008).
   Only visible rows ask for their glyph, so a solution of 111,000 rows scrolls as before (AGENTS.md rule 24; decision).
   While the first state is being read the slots are empty.
@@ -190,4 +189,6 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
    (Ctrl+\, Ctrl+3), "Right File Only" (Ctrl+\, Ctrl+4), a line, "Ignore Trim Whitespace" (Ctrl+\, Ctrl+Space) and
    "Auto-Synchronize Views" (Ctrl+\, Ctrl+Down Arrow), both on.
 5. For the operator: should a folder, a project and the solution show the red check mark when anything under them has
-   changed, although the product does not (GITLINK-021)? Default: yes, as it stands there.
+   changed, although the product does not (GITLINK-021)? *Answered (operator, 2026-12-21):* no; match the product: a
+   folder keeps the padlock, a project and the solution show their own file's state only, and a solution folder has no
+   glyph.

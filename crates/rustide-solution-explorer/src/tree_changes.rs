@@ -44,11 +44,6 @@ impl TreeChanges {
         &self.nodes
     }
 
-    /// Returns whether the node `node_id` is a changed file or has one below it.
-    pub(crate) fn contains(&self, node_id: NodeId) -> bool {
-        self.nodes.contains(&node_id)
-    }
-
     /// Returns whether these changes were worked out for the tree `tree`.
     pub(crate) fn is_for(&self, tree: &Arc<SolutionTree>) -> bool {
         Arc::ptr_eq(&self.tree, tree)

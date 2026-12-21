@@ -117,10 +117,10 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   | Git changes, the default (operator, 2026-12-18) | `git` | the file's version in the last commit | added, changed and deleted lines, each with a look of its own (EDITOR-133) |
   | File changes | `file` | the file as it was when it was opened | changed lines only: yellow when changed since the file was last saved, green when changed and saved (public documentation) |
 
-  Each mark also says whether the change is saved (EDITOR-008). The marks stand in a column 5 px wide at 90% zoom (about
-  6 px at 100%), whose right side is 2 px left of the outlining margin's glyphs, and are as tall as their lines
-  (capture). They mark whole lines, not characters, and follow every edit without making typing wait (AGENTS.md rule 24;
-  decision).
+  Each mark also says whether the change is saved (EDITOR-008). The marks stand in a column 5 px wide at 100% zoom
+  (about 4.5 px at 90%; 5 px on screen in the operator's side-by-side comparison with the product at 91%, 2026-12-21),
+  whose right side is 2 px left of the outlining margin's glyphs, and are as tall as their lines (capture). They mark
+  whole lines, not characters, and follow every edit without making typing wait (AGENTS.md rule 24; decision).
 - **EDITOR-008** — **Hollow means not saved, filled means saved** (published screenshots; capture: hollow yellow
   outlines beside lines just typed). A mark is one box around a whole run of consecutive lines with the same kind of
   change and the same state, with no line between the rows; a collapsed row counts as one row and takes the mark of the
@@ -133,13 +133,15 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   | Change since the last commit | Saved | Not saved |
   |---|---|---|
   | Added lines | filled green box | hollow green box |
-  | Changed lines | blue box crossed by thin dark diagonal stripes, about 7 px apart (capture; that it stands for saved changes is inferred) | hollow blue box with blue diagonal stripes inside |
+  | Changed lines | blue box crossed by short dark diagonal slashes, about 7 px apart (capture; that it stands for saved changes is inferred) | hollow blue box with blue diagonal slashes inside |
   | Deleted lines | filled red triangle, pointing right, on the border between the two lines where they were | the triangle's outline (decision) |
 
   A line set back to its committed text has no mark, also while that is not saved yet, since it equals the last commit
-  (decision). Where deleted lines meet changed ones, the lines count as changed (decision). Resting the pointer on a
-  mark shows what it stands for, in our own words, such as "Added, not saved" (published screenshot for the kind of
-  text).
+  (decision). Where lines are replaced by a block of new lines, all the lines of that block count as changed, also when
+  there are more new lines than old ones; only a block that replaces no old line is added. This covers deleted lines
+  meeting changed ones and added lines meeting them alike (operator, 2026-12-21, in a side-by-side comparison with the
+  product). Resting the pointer on a mark shows what it stands for, in our own words, such as "Added, not saved"
+  (published screenshot for the kind of text).
 - **EDITOR-134** — **Without a committed version.** With the choice "Git changes", a file that has no version in the
   last commit gets the marks of "File changes" instead: without a repository, outside it, in a repository without
   commits, a new file, also once it is staged, an ignored file, and a file Git cannot read (decision). It fits the
@@ -430,10 +432,12 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   bar's full width, at the place in the bar that matches the caret's line in the document (capture; THEMEDARK-061). It
   is beside the thumb while the line is in view, and beside its middle when the line is in the middle of the view
   (operator with a capture, 2026-12-20); the same holds for the other marks.
-- **EDITOR-038** — The vertical scroll bar also shows the marks of EDITOR-007 at its left side, 6 px wide, at the place
-  that matches the lines, in the same colors, filled or hollow in the same way; a deletion is a small filled or hollow
-  box in red (published screenshot; capture for the striped blue one and its width). A mark is at least 3 px tall
-  (decision). Other marks (errors, breakpoints, find results) are out of scope.
+- **EDITOR-038** — The vertical scroll bar also shows the marks of EDITOR-007 at its left side, 5 px wide (operator's
+  side-by-side comparison with the product, 2026-12-21), at the place that matches the lines, in the same colors, filled
+  or hollow in the same way; a deletion is a filled or hollow box in red as tall as a line, centred on the place where
+  the lines were, so it reaches the changed lines below it (published screenshot; capture for the striped blue one and
+  its width; operator, 2026-12-21). A mark is as tall as the lines it covers and at least 3 px tall (decision). Other
+  marks (errors, breakpoints, find results) are out of scope.
 - **EDITOR-039** — **The horizontal scroll bar** is a left triangle, a thumb 9 px tall in the same gray as the vertical
   thumb, and a right triangle (capture). Where it is, is the setting `editor.horizontal-scroll-bar-location` (options
   page, "Editor horizontal scrollbar location"), which agents may change:

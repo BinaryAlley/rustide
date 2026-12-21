@@ -11,7 +11,7 @@ use std::{
     thread,
 };
 
-use rustide_platform::{RecycleBin, ignores_letter_case};
+use rustide_platform::{RecycleBin, hide_console_window, ignores_letter_case};
 
 use crate::{
     CommitFile, CommitSets, GitMessage, GitOperation, HistoryReading, HistoryRequest, OperationRunner, RefsReading, RepositoryPath, RepositoryReader,
@@ -124,9 +124,11 @@ impl GitProgram {
         self.is_new_enough.store(true, Ordering::Relaxed);
     }
 
-    /// Returns the command that runs Git without arguments, in an environment that points it to no other repository.
+    /// Returns the command that runs Git without arguments, in an environment that points it to no other repository and without a console window of its
+    /// own on Windows (GITBASE-016).
     fn command(&self) -> Command {
         let mut command = Command::new(&self.path);
+        hide_console_window(&mut command);
         for variable in REPOSITORY_VARIABLES {
             command.env_remove(variable);
         }

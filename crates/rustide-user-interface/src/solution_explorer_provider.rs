@@ -48,10 +48,10 @@ pub type ObserveFn = Rc<dyn Fn(&mut App, Rc<dyn Fn(&mut App)>) -> Subscription>;
 /// # What a provider gives
 ///
 /// - An identifier, unique among the providers of the application, such as `git`.
-/// - [`file_status`](Self::file_status): the status of the file at a path, or `None` when it has none to show, as while the first state is still being read or
-///   when the file lies outside the repository. It is asked only for the visible rows of the tree, each time they are drawn or read, so it answers from memory
-///   and does no work that grows with the solution. The path is compared with the provider's paths as the operating system compares paths: where disks usually
-///   ignore case, another spelling names the same file (GITLINK-020).
+/// - [`file_status`](Self::file_status): the status of the file, folder, project file or solution file at a path, or `None` when it has none to show, as while
+///   the first state is still being read or when the path lies outside the repository. It is asked only for the visible rows of the tree, each time they are
+///   drawn or read, so it answers from memory and does no work that grows with the solution. The path is compared with the provider's paths as the operating
+///   system compares paths: where disks usually ignore case, another spelling names the same file (GITLINK-020).
 /// - [`changed_files`](Self::changed_files): the absolute paths of the files that have changes, which the pending changes filter shows with the nodes above
 ///   them, as `None` while there is no state to show. A provider returns the same shared value while its state has not changed, so that the Solution Explorer
 ///   can tell that nothing changed. The files are compared with the tree's paths as the operating system compares paths, the same way as `file_status`.
@@ -65,8 +65,10 @@ pub type ObserveFn = Rc<dyn Fn(&mut App, Rc<dyn Fn(&mut App)>) -> Subscription>;
 /// # What it gets in return
 ///
 /// - The Solution Explorer draws each status in the status slot of its row, with its tooltip and keeping the slot of every other row, and puts the state in the
-///   `status` field of the row in the state `solution-explorer.tree` (GITLINK-022, GITLINK-023). The nodes above files show the red check mark when the tree
-///   holds a changed file below them and the padlock otherwise; nodes that are no file or folder show none (GITLINK-021).
+///   `status` field of the row in the state `solution-explorer.tree` (GITLINK-022, GITLINK-023). Files, folders, projects and the solution are asked by their
+///   own path: a folder shows the padlock while it is known and unchanged, and a project and the solution show the state of their own file only, so a file
+///   changed inside a project leaves the folders and the solution with the padlock (GITLINK-021). Nodes that have no path, such as solution folders and
+///   dependencies, show none.
 /// - The pending changes filter of the toolbar shows only the files with changes and the nodes above them, following the provider as it changes, and search
 ///   works inside it (GITLINK-024). Nodes that stay keep what the user expanded or collapsed as the provider changes (GITBASE-015).
 /// - The rows of the "Git" submenu appear in the context menus of the kinds of node that have that submenu and in the Solution Explorer's state.

@@ -431,25 +431,22 @@ impl SolutionExplorer {
         Ok(())
     }
 
-    /// Returns the status glyph of the node `node` of the tree `shown`: the first provider's status for a file, the red check mark for a node above changed
-    /// files and the padlock otherwise, and none for other kinds of node or while no provider has a state (GITLINK-020, GITLINK-021, GITLINK-022).
-    fn node_status(&self, shown: &ExplorerTree, node_id: NodeId, node: &SolutionNode, app: &App) -> Option<TreeStatus> {
+    /// Returns the status glyph of the node `node`: the first provider's status for its path, for a file, a folder (the padlock while known and unchanged), a
+    /// project (judged by its own file) and the solution (judged by its own file), and none for virtual or non-file nodes and while no provider has a state
+    /// (GITLINK-020, GITLINK-021, GITLINK-022).
+    fn node_status(&self, node: &SolutionNode, app: &App) -> Option<TreeStatus> {
         match node.kind() {
-            NodeKind::File(_) => {
-                let path = node.path()?;
-                self.providers.read(app).all().iter().find_map(|provider| (provider.file_status)(path, app))
-            }
-            NodeKind::Solution
-            | NodeKind::SolutionFolder
+            NodeKind::File(_)
+            | NodeKind::Solution
             | NodeKind::Project(_)
             | NodeKind::FailedProject
             | NodeKind::Folder
             | NodeKind::PropertiesFolder
             | NodeKind::WebRootFolder => {
-                let changes = self.changes.as_ref().filter(|changes| changes.is_for(shown.solution_tree()))?;
-                Some(if changes.contains(node_id) { TreeStatus::Modified } else { TreeStatus::Unchanged })
+                let path = node.path()?;
+                self.providers.read(app).all().iter().find_map(|provider| (provider.file_status)(path, app))
             }
-            NodeKind::Dependencies | NodeKind::DependencyGroup(_) | NodeKind::Dependency(_) => None,
+            NodeKind::SolutionFolder | NodeKind::Dependencies | NodeKind::DependencyGroup(_) | NodeKind::Dependency(_) => None,
         }
     }
 
@@ -459,7 +456,7 @@ impl SolutionExplorer {
         if self.providers.read(app).all().is_empty() {
             return shown.tree_rows(range);
         }
-        shown.tree_rows_with_status(range, |node_id, node| self.node_status(shown, node_id, node, app))
+        shown.tree_rows_with_status(range, |_, node| self.node_status(node, app))
     }
 
     /// Returns the context menu of `node`, with the "Git" submenu filled by what the providers give it (GITLINK-025).
@@ -632,7 +629,7 @@ impl SolutionExplorer {
     fn state(&self, part: StatePart, app: &App) -> Value {
         let tree = self.shown_tree();
         let selected = tree.and_then(|shown| shown.selected().and_then(|node_id| shown.node(node_id).map(|node| (node, shown.is_expanded(node_id)))));
-        let rows = tree.map_or_default(|shown| shown.rows_state(part, &|node_id, node| self.node_status(shown, node_id, node, app)));
+        let rows = tree.map_or_default(|shown| shown.rows_state(part, &|_, node| self.node_status(node, app)));
         json!({
             "toolbar": toolbar_state(&self.toolbar_items(), app),
             "search": self.search_state(app),

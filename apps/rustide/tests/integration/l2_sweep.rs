@@ -166,8 +166,8 @@ fn answer_request_when_the_pending_changes_filter_is_used_should_read_the_status
             GitLinksShell::status(&before, "src"),
             GitLinksShell::status(&before, SOLUTION_ROW)
         ],
-        [json!("modified"), json!("unchanged"), json!("modified"), json!("modified")],
-        "every row of the full tree carries its status"
+        [json!("modified"), json!("unchanged"), Value::Null, json!("unchanged")],
+        "every row of the full tree carries its status, the solution folder none and the solution its own file's"
     );
     assert!(matches!(filtered, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "filter outcome: {filtered:?}");
     assert_eq!(GitLinksShell::outline(&filtered_rows), [SOLUTION_ROW, "  src", "    Changed.cs"], "the filter shows the changed file and its nodes");
@@ -177,7 +177,7 @@ fn answer_request_when_the_pending_changes_filter_is_used_should_read_the_status
             GitLinksShell::status(&filtered_rows, "src"),
             GitLinksShell::status(&filtered_rows, SOLUTION_ROW)
         ],
-        [json!("modified"), json!("modified"), json!("modified")],
+        [json!("modified"), Value::Null, json!("unchanged")],
         "the filtered rows carry their status"
     );
     let button = filter_button(&filtered_state);
@@ -218,7 +218,7 @@ fn answer_request_when_rows_are_read_in_a_part_or_searched_inside_the_filter_sho
     assert_eq!(part.get("rowCount"), Some(&json!(3)));
     assert_eq!(
         [GitLinksShell::status(&part_rows, SOLUTION_ROW), GitLinksShell::status(&part_rows, "src")],
-        [json!("modified"), json!("modified")],
+        [json!("unchanged"), Value::Null],
         "rows read in a part carry their status"
     );
     assert!(matches!(searched, AutomationResponse::CommandRun { outcome: RunOutcome::Completed { .. } }), "search outcome: {searched:?}");

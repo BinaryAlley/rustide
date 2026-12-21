@@ -10,7 +10,7 @@ use rustide_user_interface::{ChangeMarkKind, LineChange};
 use crate::{
     change_tracking::{ChangeTracking, ComparedWith, FrameChangeMark, ResolvedChange, SavedDiff, ScrollBarLayout},
     editor_frame::{EditorFrame, Viewport},
-    editor_geometry::EditorGeometry,
+    editor_geometry::{EditorGeometry, mark_top},
 };
 
 /// The width of a character in the drawn tests.
@@ -177,4 +177,40 @@ fn scroll_bar_marks_when_marks_exist_should_stay_inside_the_bar_in_order() {
     assert!(found.iter().all(|mark| mark.top >= 0.0 && mark.top + mark.height <= 300.0 && mark.height >= 3.0), "{found:?}");
     assert!(found.windows(2).all(|pair| pair[0].top < pair[1].top), "{found:?}");
     assert_eq!(found[2].kind, ChangeMarkKind::Deleted);
+}
+
+/// Covers EDITOR-038 and the operator's comparison with Visual Studio (2026-12-21): a mark in the scroll bar is as tall as the lines it covers, and a
+/// deletion is a box as tall as a line, centred where the lines were, so it reaches the changed lines after it.
+#[test]
+fn scroll_bar_marks_when_a_mark_covers_lines_should_be_as_tall_as_its_lines() {
+    // Arrange: one changed line, two added lines, a deletion, then two changed lines.
+    let text = "x\n".repeat(22);
+    let model = model(&text);
+    let display = model.outlining().display_map();
+    let tracking = tracking(
+        vec![
+            mark(ChangeMarkKind::Changed, 5..6, true),
+            mark(ChangeMarkKind::Added, 10..12, true),
+            mark(ChangeMarkKind::Deleted, 15..15, false),
+            mark(ChangeMarkKind::Changed, 16..18, true),
+        ],
+        ComparedWith::LastCommit,
+    );
+    let layout = ScrollBarLayout { rows: 22, visible: 5, track: 300.0, minimum: 3.0, hint_height: 0.0 };
+
+    // Act
+    let found = tracking.scroll_bar_marks(display, model.snapshot().line_count(), layout);
+
+    // Assert
+    assert_eq!(found.len(), 4, "{found:?}");
+    let step =
+        mark_top(1.0, layout.rows, layout.visible, layout.track, layout.minimum) - mark_top(0.0, layout.rows, layout.visible, layout.track, layout.minimum);
+    let is_near = |actual: f32, expected: f32| (actual - expected).abs() < 0.01;
+    assert!(step > layout.minimum, "the test layout has room for lines: step {step}");
+    assert!(is_near(found[0].height, step + layout.minimum), "one changed line: {found:?}");
+    assert!(is_near(found[1].height, 2.0 * step + layout.minimum), "two added lines: {found:?}");
+    assert!(is_near(found[2].height, step + layout.minimum), "a deletion as tall as a line: {found:?}");
+    let boundary = mark_top(15.0, layout.rows, layout.visible, layout.track, layout.minimum);
+    assert!(is_near(found[2].top + found[2].height / 2.0, boundary), "the deletion is centred where the lines were: {found:?}");
+    assert!(is_near(found[3].height, 2.0 * step + layout.minimum), "two changed lines: {found:?}");
 }

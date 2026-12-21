@@ -67,19 +67,31 @@ fn line_changes_when_lines_are_added_changed_or_deleted_should_return_whole_line
     }
 }
 
-/// Covers EDITOR-133: where deleted lines meet changed ones, the changed lines count as changed and no triangle is added, and an added line beside a changed
-/// one stays added.
+/// Covers EDITOR-133: where deleted lines meet changed ones, the changed lines count as changed and no triangle is added.
 #[test]
 fn line_changes_when_deletions_meet_changes_should_count_the_lines_as_changed() {
     // Arrange: two lines become one, so one line is changed and one deleted.
     let changed_and_deleted = changes("a\nb", "x");
-    // Arrange: one line becomes two, so one is changed and one added.
-    let changed_and_added = changes("a", "x\ny");
 
     // Assert
     assert!(changed_and_deleted.iter().all(|change| change.kind == ChangeMarkKind::Changed), "{changed_and_deleted:?}");
-    assert!(changed_and_added.iter().any(|change| change.kind == ChangeMarkKind::Changed), "{changed_and_added:?}");
-    assert!(changed_and_added.iter().any(|change| change.kind == ChangeMarkKind::Added), "{changed_and_added:?}");
+    assert_eq!(changed_and_deleted.len(), 1, "{changed_and_deleted:?}");
+}
+
+/// Covers EDITOR-133 and the operator's comparison with Visual Studio (2026-12-21): when one line becomes several inside the same changed block, all the
+/// lines of the block show as changed, not as changed followed by added.
+#[test]
+fn line_changes_when_one_line_becomes_several_should_mark_them_all_changed() {
+    // Arrange: one line is replaced by three lines before an unchanged line.
+    let right = "x\ny\nz\nend\n";
+
+    // Act
+    let found = changes("a\nend\n", right);
+
+    // Assert
+    let lines = line_range(right, 0..3);
+    let expected = LineChange { kind: ChangeMarkKind::Changed, range: ByteOffset::new(lines.start)..ByteOffset::new(lines.end) };
+    assert_eq!(found, vec![expected]);
 }
 
 /// Covers AGENTS.md rule 25: a change carries byte offsets of the text it was computed for, and of no other.

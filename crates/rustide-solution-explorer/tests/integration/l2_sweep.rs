@@ -69,7 +69,7 @@ fn state_when_a_provider_registers_after_the_solution_explorer_should_show_its_s
     let filtered = shell.rows();
 
     // Assert
-    assert_eq!(statuses, [json!("new"), json!("modified"), json!("modified")], "the provider's statuses appear on the tree");
+    assert_eq!(statuses, [json!("new"), json!("unchanged"), json!("unchanged")], "the provider's statuses appear on the tree");
     assert_eq!(outcome, CommandOutcome::Completed);
     assert_eq!(filtered, [SOLUTION_ROW, "  Sample.Library", "    CUSTOMERUPPER.txt"], "the provider's changed files fill the filter");
 }
@@ -133,7 +133,7 @@ fn run_when_the_pending_changes_filter_is_used_without_a_solution_should_fail_an
 }
 
 /// Covers GITLINK-020, GITLINK-021 and GITLINK-024: where disks ignore case, another spelling of a changed file's path names the same tree node, so the
-/// nodes above it are modified and the pending changes filter shows it.
+/// pending changes filter shows it, while the folders and the solution above it keep their padlock.
 #[test]
 fn state_when_a_changed_path_differs_only_in_case_should_mark_its_nodes_and_show_it_in_the_filter() {
     // Arrange
@@ -149,11 +149,10 @@ fn state_when_a_changed_path_differs_only_in_case_should_mark_its_nodes_and_show
     let rows = shell.shell.rows();
 
     // Assert
+    assert_eq!(statuses, [json!("unchanged"), json!("unchanged"), json!("unchanged")], "the folders and the solution show their padlock");
     if DISKS_USUALLY_IGNORE_CASE {
-        assert_eq!(statuses, [json!("modified"), json!("modified"), json!("modified")], "the file's nodes are modified");
         assert_eq!(rows, [SOLUTION_ROW, "  Sample.App", "    Models", "      Customer.cs"], "the filter shows the file and its nodes");
     } else {
-        assert_eq!(statuses, [json!("unchanged"), json!("unchanged"), json!("unchanged")], "another spelling is another file here");
         assert_eq!(rows, Vec::<String>::new(), "the filter shows nothing");
     }
 }
@@ -212,8 +211,8 @@ fn state_when_rows_are_paged_or_shown_by_the_filter_or_a_search_should_carry_the
     // Assert
     assert_eq!(
         [status_in(&paged, "OrderService.cs"), status_in(&paged, "Program.cs"), status_in(&paged, "Customer.cs"), status_in(&paged, SOLUTION_ROW)],
-        [json!("modified"), json!("new"), json!("conflict"), json!("modified")],
-        "rows read in parts carry their status, files and nodes above them alike"
+        [json!("modified"), json!("new"), json!("conflict"), json!("unchanged")],
+        "rows read in parts carry their status, files marked and the solution with its padlock"
     );
     assert_eq!(
         filtered_outline,
@@ -222,23 +221,24 @@ fn state_when_rows_are_paged_or_shown_by_the_filter_or_a_search_should_carry_the
     );
     assert_eq!(
         [status_in(&filtered, "Customer.cs"), status_in(&filtered, "Services"), status_in(&filtered, SOLUTION_ROW)],
-        [json!("conflict"), json!("modified"), json!("modified")],
+        [json!("conflict"), json!("unchanged"), json!("unchanged")],
         "the filtered tree's rows carry their status"
     );
     assert_eq!(searched_outline, [SOLUTION_ROW, "  Sample.Library", "    Services", "      [Order]Service.cs"], "the search inside the filter");
     assert_eq!(
         [status_in(&searched, "OrderService.cs"), status_in(&searched, "Services"), status_in(&searched, SOLUTION_ROW)],
-        [json!("modified"), json!("modified"), json!("modified")],
+        [json!("modified"), json!("unchanged"), json!("unchanged")],
         "the searched tree's rows carry their status"
     );
 }
 
-/// Covers GITLINK-021: a project and the solution are judged by the files under them in the tree, so a changed project file leaves them with the padlock.
+/// Covers GITLINK-021 and the operator's comparison with Visual Studio (2026-12-21): a project shows the state of its own file, so a changed project
+/// file marks the project, leaves the folders and the solution with their padlock, and is not a file node of the pending changes filter.
 #[test]
-fn state_when_only_the_project_file_changed_should_keep_the_project_and_the_solution_unchanged() {
+fn state_when_only_the_project_file_changed_should_mark_only_the_project() {
     // Arrange
     let project = sample_path("Sample.App/Sample.App.csproj");
-    let shell = SourceControlShell::with_source(FakeSource::with([], vec![project])).expect("the shell can be set up");
+    let shell = SourceControlShell::with_source(FakeSource::with([(project.clone(), TreeStatus::Modified)], vec![project])).expect("the shell can be set up");
     shell.expand("Sample.App");
 
     // Act
@@ -248,7 +248,11 @@ fn state_when_only_the_project_file_changed_should_keep_the_project_and_the_solu
     let filtered = shell.shell.rows();
 
     // Assert
-    assert_eq!(statuses, [json!("unchanged"), json!("unchanged"), json!("unchanged")], "the project file is not a node under the project");
+    assert_eq!(
+        statuses,
+        [json!("modified"), json!("unchanged"), json!("unchanged")],
+        "the project is judged by its own file; the folder and the solution keep the padlock"
+    );
     assert_eq!(filtered, Vec::<String>::new(), "no file node is changed");
 }
 

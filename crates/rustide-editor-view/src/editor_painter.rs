@@ -466,17 +466,22 @@ fn mark_colors(kind: ChangeMarkKind, is_saved: bool, is_file_changes: bool, colo
     }
 }
 
-/// Paints the diagonal stripes of a changed-line mark across `bounds`, `stripe_period` apart and `stripe_thickness` thick.
+/// Paints the short dark diagonal slashes of a changed-line mark inside `bounds`, `stripe_period` apart and `stripe_thickness` thick (EDITOR-133).
 fn paint_stripes(bounds: Bounds<Pixels>, stripe_period: f32, stripe_thickness: f32, color: Hsla, window: &mut Window) {
     let (left, top) = (f32::from(bounds.left()), f32::from(bounds.top()));
     let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    let period = stripe_period.max(1.0);
-    let mut builder = PathBuilder::stroke(px(stripe_thickness.max(1.0)));
-    let mut offset = -height;
-    while offset < width {
-        builder.move_to(point(px(left + offset), px(top + height)));
-        builder.line_to(point(px(left + offset + height), px(top)));
-        offset += period;
+    let period = stripe_period.max(2.0);
+    let thickness = stripe_thickness.max(1.0);
+    let inset = thickness.min(width / 4.0);
+    let span = (width - 2.0 * inset).max(1.0);
+    let dash = (period * 0.72).min(height.max(1.0));
+    let center = left + width / 2.0;
+    let mut builder = PathBuilder::stroke(px(thickness));
+    let mut dash_top = top + (period - dash).max(0.0) / 2.0;
+    while dash_top < top + height {
+        builder.move_to(point(px(center - span / 2.0), px(dash_top + dash)));
+        builder.line_to(point(px(center + span / 2.0), px(dash_top)));
+        dash_top += period;
     }
     match builder.build() {
         Ok(path) => window.with_content_mask(Some(ContentMask { bounds }), |window| window.paint_path(path, color)),

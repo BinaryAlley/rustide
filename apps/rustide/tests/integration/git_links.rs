@@ -190,8 +190,8 @@ fn menu_lines(submenu: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Covers GITLINK-001, GITLINK-020, GITLINK-021 and GITLINK-023: the Solution Explorer shows the state of each file as its glyph's status, and the folder
-/// and the solution above the files are modified when anything under them in the tree is, while other files keep the padlock.
+/// Covers GITLINK-001, GITLINK-020, GITLINK-021 and GITLINK-023: the Solution Explorer shows the state of each file as its glyph's status, the solution
+/// folder has no glyph, and the solution shows the state of its own file only while other files keep the padlock.
 #[test]
 fn state_when_git_has_changes_should_show_the_status_of_each_file_and_the_nodes_above_them() {
     // Arrange
@@ -201,23 +201,24 @@ fn state_when_git_has_changes_should_show_the_status_of_each_file_and_the_nodes_
 
     // Act
     let cases = [
-        ("Changed.cs", "modified"),
-        ("Staged.cs", "modified"),
-        ("New.cs", "new"),
-        ("Clash.cs", "conflict"),
-        ("Ignored.log", "ignored"),
-        ("Clean.cs", "unchanged"),
-        ("src", "modified"),
-        (SOLUTION_ROW, "modified"),
+        ("Changed.cs", json!("modified")),
+        ("Staged.cs", json!("modified")),
+        ("New.cs", json!("new")),
+        ("Clash.cs", json!("conflict")),
+        ("Ignored.log", json!("ignored")),
+        ("Clean.cs", json!("unchanged")),
+        ("src", Value::Null),
+        (SOLUTION_ROW, json!("unchanged")),
     ];
 
     // Assert
     for (text, expected) in cases {
-        assert_eq!(shell.status_of(text), json!(expected), "{text}");
+        assert_eq!(shell.status_of(text), expected, "{text}");
     }
 }
 
-/// Covers GITLINK-021: a file with changes on disk that the solution does not show leaves the folder and the solution with the padlock.
+/// Covers GITLINK-021: a file with changes on disk that the solution does not show leaves the solution folder without a glyph and the solution with the
+/// padlock.
 #[test]
 fn state_when_only_a_file_outside_the_tree_changed_should_keep_the_padlock() {
     // Arrange
@@ -229,7 +230,7 @@ fn state_when_only_a_file_outside_the_tree_changed_should_keep_the_padlock() {
     let statuses = ["Clean.cs", "src", SOLUTION_ROW].map(|text| shell.status_of(text));
 
     // Assert
-    assert_eq!(statuses, [json!("unchanged"), json!("unchanged"), json!("unchanged")]);
+    assert_eq!(statuses, [json!("unchanged"), Value::Null, json!("unchanged")]);
 }
 
 /// Covers GITLINK-002, GITLINK-024 and SETOOL-011: the pending changes filter shows only the files with changes and the nodes above them, the search works
@@ -292,7 +293,11 @@ fn run_when_the_pending_changes_filter_turns_on_should_show_only_changed_files_a
     assert_eq!(turned_off, CommandOutcome::Completed);
     assert_eq!(off_again.get("isChecked"), Some(&json!(false)), "{off_again}");
     assert_eq!(restored, full, "turning the filter off shows the whole tree again");
-    assert_eq!(statuses, [json!("unchanged"), json!("modified"), json!("modified")], "the glyphs follow the new state");
+    assert_eq!(
+        statuses,
+        [json!("unchanged"), json!("modified"), json!("unchanged")],
+        "the glyphs follow the new state, and the solution keeps the state of its own file"
+    );
 }
 
 /// Covers GITLINK-025: the selected node's context menu has a "Git" submenu whose rows are Git's commands with the file's state choosing Stage or Unstage,

@@ -102,31 +102,29 @@ impl ChangeMarks {
 /// Returns the runs of lines in `right` that differ from `left`, in order (GITLINK-031, EDITOR-133).
 ///
 /// Upper and lower case and spaces count, line breaks do not. Lines of `left` that `right` does not have at the same place make a [`ChangeMarkKind::Deleted`]
-/// range at the place in `right` where they stood. Where deleted lines meet changed ones, the changed lines stand for both and count as changed.
+/// range at the place in `right` where they stood. Where lines of `left` are replaced by lines of `right`, all the lines of `right` in that run count as
+/// changed, also when there are more of them than the lines they replace; only a run that replaces no line is added.
 pub fn line_changes(left: &TextSnapshot, right: &TextSnapshot) -> Vec<LineChange> {
     let comparison = LineComparison::new(left, right);
     let rows = comparison.rows();
     let mut result = Vec::new();
     for run in comparison.differences() {
         let rows_in_run = rows.get(run.clone()).unwrap_or_default();
-        let mut changed_lines: Option<Range<usize>> = None;
-        let mut added_lines: Option<Range<usize>> = None;
+        let mut right_lines: Option<Range<usize>> = None;
+        let mut has_left = false;
         let mut has_deleted = false;
         for row in rows_in_run {
-            match (row.left, row.right) {
-                (Some(_), Some(line)) => changed_lines = Some(extend_lines(changed_lines, line)),
-                (None, Some(line)) => added_lines = Some(extend_lines(added_lines, line)),
-                (Some(_), None) => has_deleted = true,
-                (None, None) => {}
+            if row.left.is_some() {
+                has_left = true;
+                has_deleted = has_deleted || row.right.is_none();
+            }
+            if let Some(line) = row.right {
+                right_lines = Some(extend_lines(right_lines, line));
             }
         }
-        if let Some(lines) = changed_lines {
-            result.push(LineChange { kind: ChangeMarkKind::Changed, range: byte_range_of(right, lines) });
-            if let Some(added) = added_lines {
-                result.push(LineChange { kind: ChangeMarkKind::Added, range: byte_range_of(right, added) });
-            }
-        } else if let Some(lines) = added_lines {
-            result.push(LineChange { kind: ChangeMarkKind::Added, range: byte_range_of(right, lines) });
+        if let Some(lines) = right_lines {
+            let kind = if has_left { ChangeMarkKind::Changed } else { ChangeMarkKind::Added };
+            result.push(LineChange { kind, range: byte_range_of(right, lines) });
         } else if has_deleted {
             let boundary = rows.get(run.end).and_then(|row| row.right).map_or_else(|| right.length(), |line| line_offset(right, line));
             result.push(LineChange { kind: ChangeMarkKind::Deleted, range: boundary..boundary });

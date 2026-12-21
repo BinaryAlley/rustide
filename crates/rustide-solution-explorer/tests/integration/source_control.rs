@@ -44,8 +44,8 @@ fn sample_source() -> FakeSource {
     FakeSource::with(statuses, changed)
 }
 
-/// Covers GITLINK-020, GITLINK-021 and GITLINK-023: status glyphs on files, the nodes above them judged by what is under them in the tree, no glyph on
-/// other kinds of node, and the state carried in `status`.
+/// Covers GITLINK-020, GITLINK-021 and GITLINK-023: status glyphs on files, the padlock on folders and on projects and the solution judged by their own
+/// file (operator's comparison with Visual Studio, 2026-12-21), no glyph on other kinds of node, and the state carried in `status`.
 #[test]
 fn state_when_a_provider_gives_statuses_should_show_them_on_files_and_on_the_nodes_above_them() {
     // Arrange
@@ -61,13 +61,13 @@ fn state_when_a_provider_gives_statuses_should_show_them_on_files_and_on_the_nod
         ("CUSTOMERUPPER.txt", Some(json!("unchanged"))),
         ("OrderServiceTests.cs", Some(json!("unchanged"))),
         ("readme.md", Some(json!("unchanged"))),
-        ("Services", Some(json!("modified"))),
-        ("Models", Some(json!("modified"))),
-        ("Sample.App", Some(json!("modified"))),
-        ("Sample.Library", Some(json!("modified"))),
+        ("Services", Some(json!("unchanged"))),
+        ("Models", Some(json!("unchanged"))),
+        ("Sample.App", Some(json!("unchanged"))),
+        ("Sample.Library", Some(json!("unchanged"))),
         ("Sample.Library.Tests", Some(json!("unchanged"))),
-        ("docs", Some(json!("unchanged"))),
-        (SOLUTION_ROW, Some(json!("modified"))),
+        ("docs", Some(Value::Null)),
+        (SOLUTION_ROW, Some(json!("unchanged"))),
     ];
 
     // Assert
@@ -94,7 +94,7 @@ fn state_when_a_changed_file_is_not_in_the_tree_should_keep_the_padlock() {
         .collect();
 
     // Assert
-    assert_eq!(statuses, vec![json!("unchanged"); 6]);
+    assert_eq!(statuses, [json!("unchanged"), Value::Null, json!("unchanged"), json!("unchanged"), json!("unchanged"), json!("unchanged")]);
 }
 
 /// Covers GITLINK-022: while the first state is being read, every status slot stays empty.
@@ -177,7 +177,7 @@ fn state_when_a_project_holds_many_files_should_ask_the_provider_only_for_visibl
     assert_eq!(rows_of(&part).len(), 20);
 }
 
-/// Covers GITLINK-024: the glyphs and the nodes above them follow the provider as the files change.
+/// Covers GITLINK-024: the glyphs follow the provider as the files change, and a project and the solution show the state of their own file only.
 #[test]
 fn state_when_the_provider_changes_should_update_the_glyphs_and_the_nodes_above_them() {
     // Arrange
@@ -188,6 +188,8 @@ fn state_when_the_provider_changes_should_update_the_glyphs_and_the_nodes_above_
     // Act
     shell.change_source(|state| {
         state.statuses.insert(project_file("Sample.Library", "Services/OrderService.cs"), TreeStatus::Modified);
+        state.statuses.insert(sample_path("Sample.Library/Sample.Library.csproj"), TreeStatus::Modified);
+        state.statuses.insert(solution_file(), TreeStatus::Modified);
         state.changed.push(project_file("Sample.Library", "Services/OrderService.cs"));
     });
     let after = [status_of(&shell, "OrderService.cs"), status_of(&shell, "Sample.Library"), status_of(&shell, SOLUTION_ROW)];
@@ -195,6 +197,26 @@ fn state_when_the_provider_changes_should_update_the_glyphs_and_the_nodes_above_
     // Assert
     assert_eq!(before, [Some(json!("unchanged")), Some(json!("unchanged")), Some(json!("unchanged"))]);
     assert_eq!(after, [Some(json!("modified")), Some(json!("modified")), Some(json!("modified"))]);
+}
+
+/// Covers GITLINK-020 and GITLINK-021 and the operator's comparison with Visual Studio (2026-12-21): a folder keeps the padlock when a file in it
+/// changes, and only a project or the solution whose own file changed shows the red check mark.
+#[test]
+fn state_when_only_a_file_inside_a_folder_changes_should_keep_the_folders_and_solution_unchanged() {
+    // Arrange
+    let changed = project_file("Sample.Library", "Services/OrderService.cs");
+    let shell = SourceControlShell::with_source(FakeSource::with([(changed.clone(), TreeStatus::Modified)], vec![changed])).expect("the shell can be set up");
+    expand_all(&shell);
+
+    // Act
+    let statuses = ["OrderService.cs", "Services", "Sample.Library", SOLUTION_ROW].map(|text| status_of(&shell, text));
+
+    // Assert
+    assert_eq!(
+        statuses,
+        [Some(json!("modified")), Some(json!("unchanged")), Some(json!("unchanged")), Some(json!("unchanged"))],
+        "the modified file has the red check mark, the folders and solution its padlock"
+    );
 }
 
 /// Covers GITLINK-024 and SETOOL-011: the pending changes filter shows only the files with changes and the nodes above them, follows the state, and the
@@ -238,7 +260,7 @@ fn run_when_the_pending_changes_filter_is_toggled_should_show_only_changed_files
     shell.expand("Sample.Library");
     shell.expand("Services");
     assert_eq!(status_of(&shell, "OrderService.cs"), Some(json!("unchanged")), "glyphs follow the state while the filter is off too");
-    assert_eq!(status_of(&shell, "Sample.App"), Some(json!("modified")), "and show what changed");
+    assert_eq!(status_of(&shell, "Sample.App"), Some(json!("unchanged")), "a project shows only the state of its own file");
 }
 
 /// Covers GITLINK-024: with the pending changes filter on, a search looks only among the files that have changes and the nodes above them.
