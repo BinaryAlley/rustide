@@ -1554,9 +1554,22 @@ impl GitService {
         }
         let saved: Vec<PathBuf> = self.unsaved_documents.iter().filter(|path| well.find(path).is_some_and(|entry| !entry.is_dirty(context))).cloned().collect();
         self.unsaved_documents = unsaved().map(Path::to_owned).collect();
+        self.note_saved_conflicts(&saved);
         let is_only_ignored = self.state.snapshot().is_some_and(|snapshot| !saved.is_empty() && saved.iter().all(|path| snapshot.is_ignored(path)));
         if !saved.is_empty() && self.state.can_change() && !is_only_ignored {
             self.note_change(context);
+        }
+    }
+
+    /// Notes that the files of `saved` documents that are in conflict were written, so that replacing one asks first even before the next read has
+    /// taken over the new content (GITCONFLICT-022).
+    fn note_saved_conflicts(&mut self, saved: &[PathBuf]) {
+        let Some(snapshot) = self.state.snapshot() else { return };
+        for path in saved {
+            let Some(relative) = snapshot.document_path(path) else { continue };
+            if snapshot.files.iter().any(|file| file.section == ChangeSection::Unmerged && file.path == relative) {
+                self.conflict_baseline.insert(relative, None);
+            }
         }
     }
 
