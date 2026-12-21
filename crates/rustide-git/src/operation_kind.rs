@@ -321,3 +321,7 @@ impl OperationKind {
         matches!((self, following), (Self::Stage | Self::Unstage, Self::Stage | Self::Unstage))
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/operation_kind.rs"]
+mod tests;

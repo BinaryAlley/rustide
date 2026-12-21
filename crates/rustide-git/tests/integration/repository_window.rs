@@ -5,7 +5,7 @@
 
 use std::{fmt::Write as _, fs, path::PathBuf, thread, time::Duration};
 
-use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, px};
+use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, VisualTestContext, px};
 use rustide_commands::{CommandId, CommandOutcome};
 use rustide_git::{fixtures::TestRepository, register_git_changes_window, register_git_repository_window};
 use rustide_user_interface::{CommandDispatcher, SettingsRegistry, StatePart, StateRegistry};
@@ -292,6 +292,25 @@ fn open_when_called_should_show_the_branches_history_and_title() {
         .and_then(|entries| entries.iter().find(|entry| entry.get("path").and_then(Value::as_str) == Some(DOCUMENT)))
         .and_then(|entry| entry.get("isFile"));
     assert_eq!(is_file, Some(&Value::Bool(false)), "the window is a non-file document: {documents}");
+}
+
+/// Returns the window of the dialog that is open beside the main window `window`, once it has drawn.
+fn dialog_window(window: &mut GitWindow) -> Option<VisualTestContext> {
+    window.window.run_until_parked();
+    window.shell.context.run_until_parked();
+    let main = window.window.update(|window, _| window.window_handle());
+    let handle = window.shell.context.windows().into_iter().find(|handle| *handle != main)?;
+    let dialog = VisualTestContext::from_window(handle, &window.shell.context);
+    dialog.run_until_parked();
+    Some(dialog)
+}
+
+/// Clicks the middle of the element with the debug selector `selector` in `dialog`.
+fn click_in(dialog: &mut VisualTestContext, selector: &'static str) -> bool {
+    let Some(bounds) = dialog.debug_bounds(selector) else { return false };
+    dialog.simulate_click(bounds.center(), Modifiers::none());
+    dialog.run_until_parked();
+    true
 }
 
 /// Returns the message of the commit at `index` of `state`.
@@ -1388,4 +1407,90 @@ fn go_to_parent_and_child_shortcuts_should_select_the_commit_before_and_the_newe
     // Assert
     assert_eq!(after_parent.get("selectedCommit"), Some(&json!(parent)), "Alt+PgDn selects the parent");
     assert_eq!(after_child.get("selectedCommit"), Some(&json!(head)), "Alt+PgUp selects the newer commit again");
+}
+
+/// Covers GITHISTORY-060, GITHISTORY-062 and QUESTION-025: the New Tag and Squash Commits dialogs draw their boxes, take typed text, move the focus with
+/// Tab and close with Escape or Enter.
+#[test]
+#[expect(clippy::too_many_lines, reason = "the test walks through the boxes and keys of both dialogs")]
+fn history_dialogs_when_used_with_their_boxes_and_keys_should_edit_and_close() {
+    // Arrange
+    let repo = example_repository();
+    let head = repo.git(["rev-parse", "HEAD"]).expect("the head");
+    let older = repo.git(["rev-parse", "HEAD~1"]).expect("the commit before it");
+    let mut window = RepositoryWindow::open(repo).expect("the window opens");
+    drop(window.settle());
+
+    // Act: the New Tag dialog shows its boxes, takes text and closes with Escape.
+    let shown = window.run("git.show-new-tag-dialog", &[("commit", &head)]);
+    let mut dialog = dialog_window(&mut window.git).expect("the New Tag dialog window opens");
+    let fields =
+        ["new-tag-name-label", "new-tag-message-label", "new-tag-name-box", "new-tag-message-box"].map(|selector| dialog.debug_bounds(selector).is_some());
+    assert!(click_in(&mut dialog, "new-tag-name-box"), "the name box is drawn");
+    dialog.simulate_input("v2");
+    dialog.run_until_parked();
+    let after_name = window.state().get("newTag").cloned().unwrap_or_default();
+    dialog.simulate_keystrokes("tab");
+    dialog.run_until_parked();
+    dialog.simulate_input("Release 2");
+    dialog.run_until_parked();
+    let after_message = window.state().get("newTag").cloned().unwrap_or_default();
+    dialog.simulate_keystrokes("escape");
+    dialog.run_until_parked();
+    let after_escape = window.state().get("newTag").cloned().unwrap_or_default();
+    window.git.window.run_until_parked();
+
+    // Act: typing the name of another tag and pressing Enter creates it.
+    drop(window.run("git.show-new-tag-dialog", &[("commit", &head)]));
+    let mut creating = dialog_window(&mut window.git).expect("the New Tag dialog opens again");
+    assert!(click_in(&mut creating, "new-tag-name-box"), "the name box is drawn");
+    creating.simulate_input("v3");
+    creating.run_until_parked();
+    creating.simulate_keystrokes("enter");
+    creating.run_until_parked();
+    drop(window.settle());
+    let tags = window.wait_state("git.tags", |state| {
+        state.get("tags").and_then(Value::as_array).is_some_and(|tags| tags.iter().any(|tag| tag.get("name") == Some(&json!("v3"))))
+    });
+
+    // Act: the Squash Commits dialog takes text, closes with Escape, and Enter asks the question.
+    let commits = format!("{head},{older}");
+    drop(window.run("git.show-squash-commits-dialog", &[("commits", &commits)]));
+    let mut squash = dialog_window(&mut window.git).expect("the Squash Commits dialog window opens");
+    let squash_drawn = squash.debug_bounds("squash-message-label").is_some() && squash.debug_bounds("dialog-text-box").is_some();
+    assert!(click_in(&mut squash, "dialog-text-box"), "the message box is drawn");
+    squash.simulate_keystrokes("ctrl-a");
+    squash.simulate_input("Squashed");
+    squash.run_until_parked();
+    let squash_form = window.state().get("squash").cloned().unwrap_or_default();
+    squash.simulate_keystrokes("tab");
+    squash.simulate_keystrokes("shift-tab");
+    squash.run_until_parked();
+    squash.simulate_keystrokes("escape");
+    squash.run_until_parked();
+    let squash_after_escape = window.state().get("squash").cloned().unwrap_or_default();
+    window.git.window.run_until_parked();
+
+    drop(window.run("git.show-squash-commits-dialog", &[("commits", &commits)]));
+    let mut squashing = dialog_window(&mut window.git).expect("the Squash Commits dialog opens again");
+    assert!(click_in(&mut squashing, "dialog-text-box"), "the message box is drawn");
+    squashing.simulate_keystrokes("ctrl-a");
+    squashing.simulate_input("Squashed");
+    squashing.run_until_parked();
+    squashing.simulate_keystrokes("enter");
+    squashing.run_until_parked();
+    let question = window.wait_question("git.squash-commits");
+    drop(window.answer("cancel"));
+
+    // Assert
+    assert!(matches!(shown, CommandOutcome::Completed), "{shown:?}");
+    assert_eq!(fields, [true; 4], "the labels and boxes of the New Tag dialog are drawn");
+    assert_eq!(after_name.get("name"), Some(&json!("v2")), "{after_name}");
+    assert_eq!(after_message.get("message"), Some(&json!("Release 2")), "{after_message}");
+    assert_eq!(after_escape, Value::Null, "Escape closes the dialog");
+    assert!(tags.get("tags").and_then(Value::as_array).is_some_and(|tags| tags.iter().any(|tag| tag.get("name") == Some(&json!("v3")))), "{tags}");
+    assert!(squash_drawn, "the label and box of the Squash Commits dialog are drawn");
+    assert_eq!(squash_form.get("message"), Some(&json!("Squashed")), "{squash_form}");
+    assert_eq!(squash_after_escape, Value::Null, "Escape closes the dialog");
+    assert_eq!(question.get("kind"), Some(&json!("git.squash-commits")), "{question}");
 }

@@ -342,3 +342,105 @@ fn branch_picker_more_button_when_clicked_should_open_the_manage_branches_menu()
     assert!(menu_drawn, "the menu is drawn");
     assert!(!is_manage_implemented, "Manage Branches comes in stage 6");
 }
+
+/// Covers GITBRANCH-040, GITBRANCH-041, GITBRANCH-042 and QUESTION-025: the "Based on:" list opens, filters and switches tabs, its rows become the base,
+/// the check boxes change with the mouse and the keyboard, and Escape or Enter close the dialog.
+#[test]
+#[expect(clippy::too_many_lines, reason = "the test walks through the list, the boxes and the keys of the dialogs")]
+fn branch_dialog_new_branch_when_its_list_boxes_and_keys_are_used_should_follow_them() {
+    // Arrange
+    let repository = repository_with_remote();
+    let shell = shell_with_repository(&repository);
+    let mut window = window_with_changes(shell);
+    open_picker(&mut window);
+    assert!(window.click("git-branch-picker-new-branch"), "New Branch is drawn");
+    let mut dialog = dialog_window(&mut window).expect("the New Branch dialog opens");
+
+    // Act: the "Based on:" list opens and the filter box takes text.
+    let base_clicked = click_in(&mut dialog, "git-branch-base-box");
+    let after_base_click = branch_dialog(&window.shell);
+    dialog.simulate_keystrokes("tab");
+    dialog.run_until_parked();
+    dialog.simulate_input("ma");
+    dialog.run_until_parked();
+    let while_filtered = branch_dialog(&window.shell);
+    let filtered_rows = dialog.debug_bounds("git-branch-base-row-0").is_some();
+    dialog.simulate_keystrokes("ctrl-a");
+    dialog.simulate_keystrokes("backspace");
+    dialog.run_until_parked();
+    let cleared = branch_dialog(&window.shell);
+
+    // Act: the Remotes tab and a row of it choose the base.
+    let remotes_clicked = click_in(&mut dialog, "git-branch-base-tab-remotes");
+    let on_remotes = branch_dialog(&window.shell);
+    let remote_rows = [dialog.debug_bounds("git-branch-base-row-0").is_some(), dialog.debug_bounds("git-branch-base-row-1").is_some()];
+    let row_clicked = click_in(&mut dialog, "git-branch-base-row-0");
+    let after_row = branch_dialog(&window.shell);
+
+    // Act: the mouse ticks the check boxes.
+    let track_clicked = click_in(&mut dialog, "git-branch-track");
+    let checkout_clicked = click_in(&mut dialog, "git-branch-checkout");
+    let toggled = branch_dialog(&window.shell);
+
+    // Act: Tab and Shift+Tab move the focus, and Escape closes without a branch.
+    dialog.simulate_keystrokes("tab");
+    dialog.simulate_keystrokes("shift-tab");
+    dialog.run_until_parked();
+    dialog.simulate_keystrokes("escape");
+    dialog.run_until_parked();
+    let after_escape = branch_dialog(&window.shell);
+
+    // Act: a second dialog ticks "Checkout branch" with Tab and Space, then presses Create with Space.
+    drop(window.shell.run("git.new-branch", &[]));
+    window.window.run_until_parked();
+    let mut second = dialog_window(&mut window).expect("the New Branch dialog opens again");
+    second.simulate_input("second branch");
+    second.simulate_keystrokes("tab tab");
+    second.simulate_keystrokes("space");
+    second.run_until_parked();
+    let after_space = branch_dialog(&window.shell);
+    second.simulate_keystrokes("tab");
+    second.simulate_keystrokes("space");
+    finish_all(&mut window.shell);
+    window.window.run_until_parked();
+    let after_confirm = branch_dialog(&window.shell);
+    let created = repository.git(["branch", "--list", "second-branch"]).unwrap_or_default();
+
+    // Act: a third dialog walks to Cancel with Tab, closes with Space, and Enter in the name box creates another branch.
+    drop(window.shell.run("git.new-branch", &[]));
+    window.window.run_until_parked();
+    let mut third = dialog_window(&mut window).expect("the New Branch dialog opens a third time");
+    third.simulate_keystrokes("tab tab tab tab");
+    third.simulate_keystrokes("space");
+    third.run_until_parked();
+    let after_cancel = branch_dialog(&window.shell);
+
+    drop(window.shell.run("git.new-branch", &[]));
+    window.window.run_until_parked();
+    let mut fourth = dialog_window(&mut window).expect("the New Branch dialog opens a fourth time");
+    fourth.simulate_input("entered");
+    fourth.simulate_keystrokes("enter");
+    finish_all(&mut window.shell);
+    window.window.run_until_parked();
+    let entered = repository.git(["branch", "--list", "entered"]).unwrap_or_default();
+
+    // Assert
+    assert!(base_clicked && remotes_clicked && row_clicked, "base {base_clicked}, remotes {remotes_clicked}, row {row_clicked}");
+    assert_eq!(after_base_click.get("baseList").and_then(|list| list.get("isOpen")), Some(&json!(true)), "{after_base_click}");
+    assert_eq!(while_filtered.get("baseList").and_then(|list| list.get("filter")), Some(&json!("ma")), "{while_filtered}");
+    assert!(filtered_rows, "the matching branch row is drawn");
+    assert_eq!(cleared.get("baseList").and_then(|list| list.get("filter")), Some(&json!("")), "{cleared}");
+    assert_eq!(on_remotes.get("baseList").and_then(|list| list.get("tab")), Some(&json!("remotes")), "{on_remotes}");
+    assert_eq!(remote_rows, [true, true], "the remote branches are listed");
+    assert_eq!(after_row.get("isBaseRemote"), Some(&json!(true)), "{after_row}");
+    assert_eq!(after_row.get("basedOn").and_then(Value::as_str).map(|name| name.starts_with("origin/")), Some(true), "{after_row}");
+    assert!(track_clicked && checkout_clicked);
+    assert_eq!(toggled.get("isTrackChecked"), Some(&json!(true)), "{toggled}");
+    assert_eq!(toggled.get("isCheckoutChecked"), Some(&json!(false)), "{toggled}");
+    assert_eq!(after_escape, Value::Null, "Escape closes the dialog");
+    assert_eq!(after_space.get("isCheckoutChecked"), Some(&json!(false)), "Space ticks the focused check box: {after_space}");
+    assert_eq!(after_confirm, Value::Null, "Space on Create closes the dialog: {after_confirm}");
+    assert_eq!(created.trim(), "second-branch", "the branch is created");
+    assert_eq!(after_cancel, Value::Null, "Space on Cancel closes the dialog");
+    assert_eq!(entered.split_whitespace().last(), Some("entered"), "Enter in the name box creates the branch");
+}
