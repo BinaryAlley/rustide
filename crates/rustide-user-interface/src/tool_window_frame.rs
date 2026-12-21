@@ -210,6 +210,7 @@ fn render_title_button(title_button: &TitleButton, window: &mut Window, app: &mu
 fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: ToolWindowId, theme: &Theme) -> AnyElement {
     let colors = &theme.colors;
     let metrics = &theme.metrics;
+    let line = to_color(colors.pane_border);
     let tabs = titles.iter().map(|(id, title)| {
         let id = *id;
         let is_selected = id == selected;
@@ -218,12 +219,16 @@ fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: Too
         div()
             .id(name)
             .debug_selector(move || selector)
+            .relative()
             .h_full()
             .flex()
             .items_center()
             .px(px(metrics.tab_padding.get()))
+            .border_r_1()
+            .border_color(line)
+            .when(is_selected, |tab| tab.bg(to_color(colors.tool_window_background)).child(div().absolute().bottom_0().left_0().right_0().h(px(1.0)).bg(line)))
+            .when(!is_selected, |tab| tab.child(div().absolute().top_0().left_0().right_0().h(px(1.0)).bg(line)))
             .text_color(to_color(if is_selected { colors.text_primary } else { colors.text_dim }))
-            .when(is_selected, |tab| tab.bg(to_color(colors.tool_window_background)).border_b_1().border_color(to_color(colors.pane_border)))
             .child(title.clone())
             .on_click(move |_, _, app| run_for(SHOW_TOOL_WINDOW, id, app))
     });
@@ -232,9 +237,8 @@ fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: Too
         .flex_row()
         .h(px(metrics.tab_strip_height.get()))
         .flex_none()
-        .border_t_1()
-        .border_color(to_color(colors.pane_border))
-        .bg(to_color(colors.frame_background))
+        .bg(to_color(colors.tool_window_background))
         .children(tabs)
+        .child(div().relative().flex_1().h_full().child(div().absolute().top_0().left_0().right_0().h(px(1.0)).bg(line)))
         .into_any_element()
 }

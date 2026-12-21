@@ -3,11 +3,15 @@
 
 #![expect(clippy::expect_used, reason = "the tests set up a real repository and the windows; a setup that fails must fail the test")]
 
-use std::{fmt::Write as _, fs, path::PathBuf, thread, time::Duration};
+use std::{fmt::Write as _, fs, path::PathBuf, sync::Arc, thread, time::Duration};
 
 use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, VisualTestContext, px};
 use rustide_commands::{CommandId, CommandOutcome};
-use rustide_git::{fixtures::TestRepository, register_git_changes_window, register_git_repository_window};
+use rustide_git::{
+    AuthorImageDownloader, DOWNLOAD_AUTHOR_IMAGES,
+    fixtures::{FakeAuthorImageDownloader, TestRepository},
+    register_git_changes_window, register_git_repository_window,
+};
 use rustide_user_interface::{CommandDispatcher, SettingsRegistry, StatePart, StateRegistry};
 use serde_json::{Value, json};
 
@@ -35,7 +39,16 @@ impl RepositoryWindow {
 
     /// Registers the Git Repository window and the Git Changes window over `repo`, without opening either.
     fn registered(repo: TestRepository) -> Result<Self, String> {
-        let mut shell = GitShell::with_program(&repo.program()).map_err(|error| error.to_string())?;
+        Self::registered_with_downloader(repo, None)
+    }
+
+    /// Registers the Git Repository window and the Git Changes window over `repo`, with `downloader` for author pictures, without opening either.
+    fn registered_with_downloader(repo: TestRepository, downloader: Option<Arc<dyn AuthorImageDownloader>>) -> Result<Self, String> {
+        let mut shell = match downloader {
+            Some(downloader) => GitShell::with_program_and_downloader(&repo.program(), downloader),
+            None => GitShell::with_program(&repo.program()),
+        }
+        .map_err(|error| error.to_string())?;
         shell.open_solution(&repo.folder());
         shell.finish_reading();
         let git = GitWindow::with_tool_windows(shell, move |app, service, docking| {
@@ -44,6 +57,13 @@ impl RepositoryWindow {
         })?;
         let repository = Self { git, repo };
         repository.git.shell.context.executor().allow_parking();
+        Ok(repository)
+    }
+
+    /// Registers the windows over `repo` with `downloader` for author pictures and opens the Git Repository window.
+    fn open_with_downloader(repo: TestRepository, downloader: Arc<dyn AuthorImageDownloader>) -> Result<Self, String> {
+        let mut repository = Self::registered_with_downloader(repo, Some(downloader))?;
+        repository.show_repository()?;
         Ok(repository)
     }
 
@@ -1493,4 +1513,132 @@ fn history_dialogs_when_used_with_their_boxes_and_keys_should_edit_and_close() {
     assert_eq!(squash_form.get("message"), Some(&json!("Squashed")), "{squash_form}");
     assert_eq!(squash_after_escape, Value::Null, "Escape closes the dialog");
     assert_eq!(question.get("kind"), Some(&json!("git.squash-commits")), "{question}");
+}
+
+/// Covers GITHISTORY-035: a commit's author shows the downloaded picture in place of the initials, and the picture of one address is asked for once.
+#[test]
+fn render_when_author_picture_downloads_should_show_it_instead_of_initials() {
+    // Arrange
+    let repo = example_repository();
+    let downloader = FakeAuthorImageDownloader::new();
+    let mut window = RepositoryWindow::open_with_downloader(repo, Arc::new(downloader.clone())).expect("the repository window opens");
+
+    // Act
+    let mut picture_drawn = false;
+    for _ in 0..500 {
+        window.git.window.run_until_parked();
+        picture_drawn = window.is_drawn("git-author-picture-image");
+        if picture_drawn {
+            break;
+        }
+        thread::park_timeout(Duration::from_millis(2));
+    }
+
+    // Assert
+    let requests = downloader.requests();
+    assert!(picture_drawn, "the downloaded picture is drawn in the author column");
+    assert!(!window.is_drawn("git-author-initials"), "the initials are gone once the picture is there");
+    assert_eq!(requests.len(), 1, "the three commits of the same author ask for one picture: {requests:?}");
+    assert!(requests[0].starts_with("https://www.gravatar.com/avatar/") && requests[0].ends_with("?s=64&d=404"), "url: {}", requests[0]);
+}
+
+/// Covers GITHISTORY-035: with downloading author images switched off, no picture is asked for and the initials stay.
+#[test]
+fn render_when_downloading_author_images_is_off_should_keep_the_initials_and_ask_for_nothing() {
+    // Arrange
+    let repo = example_repository();
+    let downloader = FakeAuthorImageDownloader::new();
+    let mut window = RepositoryWindow::registered_with_downloader(repo, Some(Arc::new(downloader.clone()))).expect("the repository window registers");
+    let is_on_by_default = window.git.shell.context.read(|app| SettingsRegistry::get(app, &DOWNLOAD_AUTHOR_IMAGES));
+    window.git.shell.context.update(|app| SettingsRegistry::set(app, &DOWNLOAD_AUTHOR_IMAGES, false));
+
+    // Act
+    window.show_repository().expect("the repository window opens");
+    window.git.window.run_until_parked();
+
+    // Assert
+    assert!(is_on_by_default, "downloading author images is on by default");
+    assert!(downloader.requests().is_empty(), "nothing is asked for: {:?}", downloader.requests());
+    assert!(window.is_drawn("git-author-initials"), "the initials are drawn");
+    assert!(!window.is_drawn("git-author-picture-image"), "no picture is drawn");
+}
+
+/// Covers GITHISTORY-035: when downloading a picture fails, the author keeps the initials.
+#[test]
+fn render_when_author_picture_cannot_be_downloaded_should_keep_the_initials() {
+    // Arrange
+    let repo = example_repository();
+    let downloader = FakeAuthorImageDownloader::new();
+    downloader.fail_every_download();
+    let mut window = RepositoryWindow::open_with_downloader(repo, Arc::new(downloader.clone())).expect("the repository window opens");
+
+    // Act
+    for _ in 0..500 {
+        window.git.window.run_until_parked();
+        if !downloader.requests().is_empty() {
+            break;
+        }
+        thread::park_timeout(Duration::from_millis(2));
+    }
+    window.git.window.run_until_parked();
+    window.git.window.run_until_parked();
+
+    // Assert
+    assert!(!downloader.requests().is_empty(), "the picture was asked for");
+    assert!(window.is_drawn("git-author-initials"), "the initials stay when no picture arrived");
+    assert!(!window.is_drawn("git-author-picture-image"), "no picture is drawn");
+}
+
+/// Covers GITHISTORY-035: switching downloading author images on while the window is open asks for the pictures and shows them.
+#[test]
+fn render_when_downloading_author_images_is_switched_on_should_download_and_show_the_picture() {
+    // Arrange
+    let repo = example_repository();
+    let downloader = FakeAuthorImageDownloader::new();
+    let mut window = RepositoryWindow::registered_with_downloader(repo, Some(Arc::new(downloader.clone()))).expect("the repository window registers");
+    window.git.shell.context.update(|app| SettingsRegistry::set(app, &DOWNLOAD_AUTHOR_IMAGES, false));
+    window.show_repository().expect("the repository window opens");
+    window.git.window.run_until_parked();
+    let initials_while_off = window.is_drawn("git-author-initials");
+    let requests_while_off = downloader.requests().len();
+
+    // Act
+    window.git.shell.context.update(|app| SettingsRegistry::set(app, &DOWNLOAD_AUTHOR_IMAGES, true));
+    let mut picture_drawn = false;
+    for _ in 0..500 {
+        window.git.window.run_until_parked();
+        picture_drawn = window.is_drawn("git-author-picture-image");
+        if picture_drawn {
+            break;
+        }
+        thread::park_timeout(Duration::from_millis(2));
+    }
+
+    // Assert
+    assert!(initials_while_off && requests_while_off == 0, "while off, the initials show and nothing is asked for");
+    assert!(picture_drawn, "the picture is drawn once downloading is switched on");
+    assert!(!window.is_drawn("git-author-initials"), "the initials give way to the picture");
+}
+
+/// Covers GITHISTORY-035: a GitHub noreply address asks for the author's GitHub picture.
+#[test]
+fn render_when_author_has_a_github_noreply_address_should_ask_for_the_github_picture() {
+    // Arrange
+    let repo = TestRepository::new().expect("a temporary repository is made");
+    repo.git(["config", "user.email", "42+Octo@users.noreply.github.com"]).expect("the author address is set");
+    repo.commit_file("a.txt", "one\n").expect("the commit is made");
+    let downloader = FakeAuthorImageDownloader::new();
+    let window = RepositoryWindow::open_with_downloader(repo, Arc::new(downloader.clone())).expect("the repository window opens");
+
+    // Act
+    for _ in 0..500 {
+        window.git.window.run_until_parked();
+        if !downloader.requests().is_empty() {
+            break;
+        }
+        thread::park_timeout(Duration::from_millis(2));
+    }
+
+    // Assert
+    assert_eq!(downloader.requests(), ["https://avatars.githubusercontent.com/u/42?s=64"]);
 }

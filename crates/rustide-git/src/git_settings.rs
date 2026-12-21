@@ -66,6 +66,14 @@ pub const CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER: Setting<bool> = Setting
     description: "Check out a branch when it is double-clicked or Enter is pressed on it in the Git Repository window. This is for the user only.",
 };
 
+/// Whether pictures of commit authors are downloaded for the Git Repository window (GITHISTORY-035). The operator's product shows them, so they are on by
+/// default; when off, authors show circles with their initials.
+pub const DOWNLOAD_AUTHOR_IMAGES: Setting<bool> = Setting {
+    name: "git.download-author-images",
+    default: true,
+    description: "Download author pictures from GitHub for noreply addresses and from Gravatar for others in the Git Repository window. Off shows initials.",
+};
+
 /// Whether the Git Repository window is restored when Rustide starts (GITHISTORY-004).
 pub const RESTORE_GIT_REPOSITORY_WINDOW: Setting<bool> = Setting {
     name: "git.restore-git-repository-window",
@@ -87,6 +95,7 @@ pub(crate) fn register_git_settings(app: &mut App) {
         SHOW_TOOLBAR_PUSH,
         SHOW_TOOLBAR_SYNC,
         CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER,
+        DOWNLOAD_AUTHOR_IMAGES,
         RESTORE_GIT_REPOSITORY_WINDOW,
     ] {
         if let Err(name) = SettingsRegistry::register(app, &setting) {

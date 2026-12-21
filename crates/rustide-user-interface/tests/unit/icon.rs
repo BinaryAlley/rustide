@@ -19,6 +19,20 @@ fn icon_asset_path_when_scale_differs_should_pick_the_smallest_size_that_is_larg
 }
 
 #[test]
+fn icon_asset_path_when_an_icon_is_drawn_at_half_size_should_pick_its_own_export() {
+    // Arrange
+    let cases = [(0.5, 8), (0.625, 10), (0.75, 12), (1.0, 16), (1.5, 24)];
+
+    for (scale_factor, size) in cases {
+        // Act
+        let path = icon_asset_path("status-plus", scale_factor);
+
+        // Assert
+        assert_eq!(path, format!("icons/{size}/status-plus.png"), "case: {scale_factor}");
+    }
+}
+
+#[test]
 fn file_icon_when_given_each_file_kind_should_name_an_exported_icon() {
     // Arrange
     let cases = [

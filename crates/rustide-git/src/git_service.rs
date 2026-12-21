@@ -10,7 +10,7 @@ use std::{
 };
 
 use async_channel::{Receiver, Sender};
-use gpui::{App, AppContext as _, AsyncApp, Context, Entity, SharedString, Subscription, Task, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Image, SharedString, Subscription, Task, WeakEntity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
@@ -23,10 +23,12 @@ use rustide_workspace::{OutputEntry, OutputText};
 use serde_json::{Value, json};
 
 use crate::{
-    ALLOW_FORCE_PUSH, ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitFile, CommitScope, FailureReason,
-    GitOperation, GitServiceOptions, OngoingOperationKind, OperationOutcome, OperationProgress, OperationReport, OperationRunner, RepositoryPath,
-    RepositoryReader, RepositoryReading, RepositorySnapshot, ResetMode, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL, SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC, Stash,
-    StashKind, StashReapply, SwitchKind, SystemProgramStarter,
+    ALLOW_FORCE_PUSH, ASK_BEFORE_USING_UNSAVED_FILES, COMMIT_ALL_INCLUDES_NEW_FILES, ChangeKind, ChangeSection, CommitFile, CommitScope,
+    DOWNLOAD_AUTHOR_IMAGES, FailureReason, GitOperation, GitServiceOptions, OngoingOperationKind, OperationOutcome, OperationProgress, OperationReport,
+    OperationRunner, RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot, ResetMode, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL,
+    SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC, Stash, StashKind, StashReapply, SwitchKind, SystemProgramStarter,
+    author_image_downloader::AuthorImageDownloader,
+    author_pictures::{AuthorPictures, picture_from_bytes},
     bar_message::{BarAction, BarMessage},
     branch_commands::{DeletedBranch, register_branch_commands},
     branch_dialog_form::BranchDialogForm,
@@ -274,6 +276,10 @@ pub struct GitService {
     pending_undo: Option<PendingUndo>,
     /// The Git Repository window, while it is registered, whose branch filter the command `git.set-branch-filter` also sets (GITHISTORY-016).
     pub(crate) git_repository_window: Option<WeakEntity<GitRepositoryWindow>>,
+    /// The pictures of commit authors that were downloaded (GITHISTORY-035).
+    author_pictures: AuthorPictures,
+    /// What downloads the pictures of commit authors. Without one, authors show circles with their initials.
+    author_image_downloader: Option<Arc<dyn AuthorImageDownloader>>,
 }
 
 /// What the read of the repository counted of the commits on no branch (GITBRANCH-033).
@@ -325,6 +331,8 @@ struct ServiceSetup {
     program_starter: Arc<dyn ProgramStarter>,
     /// Where everything Git wrote goes, for the Details link of the message bar.
     output: Option<OutputText>,
+    /// What downloads the pictures of commit authors (GITHISTORY-035).
+    author_image_downloader: Option<Arc<dyn AuthorImageDownloader>>,
 }
 
 /// Whether the Amend check box is ticked, and what ticking it put into the message box (GITCHANGES-070, GITCHANGES-071).
@@ -581,11 +589,11 @@ impl GitService {
         documents: &Entity<DocumentWell>,
         app: &mut App,
     ) -> Result<Entity<Self>, CommandError> {
-        let GitServiceOptions { reader, operation_runner, message_folder, folder_watch, program_starter } = options;
+        let GitServiceOptions { reader, operation_runner, message_folder, folder_watch, program_starter, author_image_downloader } = options;
         let marks_reader = Arc::clone(&reader);
         let program_starter: Arc<dyn ProgramStarter> = program_starter.unwrap_or_else(|| Arc::new(SystemProgramStarter));
         let output = OutputService::register(app, OUTPUT_NAME).ok();
-        let setup = ServiceSetup { reader, operation_runner, message_folder, folder_watch, program_starter, output };
+        let setup = ServiceSetup { reader, operation_runner, message_folder, folder_watch, program_starter, output, author_image_downloader };
         let service = app.new(|context: &mut Context<'_, Self>| Self::new_service(setup, solution, documents, context));
         Self::follow_renames(&service, app);
         Self::register_parts(&service, app, marks_reader)?;
@@ -597,7 +605,7 @@ impl GitService {
     /// Returns the service of a newly opened application, with `setup` as what it works with.
     #[expect(clippy::too_many_lines, reason = "creating the service sets up all its parts in one place, which reads best in order")]
     fn new_service(setup: ServiceSetup, solution: &Entity<SolutionService>, documents: &Entity<DocumentWell>, context: &mut Context<'_, Self>) -> Self {
-        let ServiceSetup { reader, operation_runner, message_folder, folder_watch, program_starter, output } = setup;
+        let ServiceSetup { reader, operation_runner, message_folder, folder_watch, program_starter, output, author_image_downloader } = setup;
         let (followed_folders, wanted_folders) = async_channel::unbounded();
         let subscriptions = Self::subscriptions(context, solution, documents);
         Self {
@@ -670,6 +678,8 @@ impl GitService {
             known_history: None,
             pending_undo: None,
             git_repository_window: None,
+            author_pictures: AuthorPictures::default(),
+            author_image_downloader,
         }
     }
 
@@ -747,6 +757,39 @@ impl GitService {
     /// Returns what reads the repository in the background, for the Git Repository window's history and branches (GITHISTORY-037).
     pub(crate) fn repository_reader(&self) -> Arc<dyn RepositoryReader> {
         Arc::clone(&self.reader)
+    }
+
+    /// Returns the downloaded picture of the author with `email`, if one arrived (GITHISTORY-035).
+    pub(crate) fn author_picture(&self, email: &str) -> Option<Arc<Image>> {
+        self.author_pictures.picture(email)
+    }
+
+    /// Asks for the pictures of the authors with `emails` that were not asked for yet, away from the user interface thread, unless downloading author images
+    /// is off (GITHISTORY-035).
+    pub(crate) fn request_author_pictures<'email>(&mut self, emails: impl Iterator<Item = &'email str>, context: &mut Context<'_, Self>) {
+        if !SettingsRegistry::get(context, &DOWNLOAD_AUTHOR_IMAGES) {
+            return;
+        }
+        let Some(downloader) = self.author_image_downloader.as_ref().map(Arc::clone) else { return };
+        let requests: Vec<(String, String)> = emails.filter_map(|email| self.author_pictures.request(email)).collect();
+        for (key, url) in requests {
+            let service = context.weak_entity();
+            let downloader = Arc::clone(&downloader);
+            context
+                .spawn(async move |_, task_context: &mut AsyncApp| {
+                    let picture = task_context.background_spawn(async move { downloader.download(&url).ok().and_then(picture_from_bytes) }).await;
+                    if service
+                        .update(task_context, |this, update_context| {
+                            this.author_pictures.store(&key, picture);
+                            update_context.notify();
+                        })
+                        .is_err()
+                    {
+                        tracing::debug!("the Git service was gone before a picture of an author arrived");
+                    }
+                })
+                .detach();
+        }
     }
 
     /// Returns the place in the repository of the changed file that the Git Changes window has selected, for View History (GITCHANGES-083).
@@ -3886,3 +3929,7 @@ async fn watch_folders(mut watch: FolderWatch, wanted_folders: Receiver<Vec<Path
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/git_service.rs"]
+mod tests;

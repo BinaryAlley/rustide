@@ -10,8 +10,8 @@ use std::{
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Render, SharedString, Task, TestAppContext, Window, div};
 use rustide_commands::{CommandArguments, CommandError, CommandId, CommandOutcome};
 use rustide_git::{
-    ChangeKind, ChangeSection, ChangedFile, GitProgram, GitService, GitServiceOptions, OperationOutcome, OperationRunner, RepositoryPath, RepositoryReader,
-    RepositoryReading, RepositorySnapshot,
+    AuthorImageDownloader, ChangeKind, ChangeSection, ChangedFile, GitProgram, GitService, GitServiceOptions, OperationOutcome, OperationRunner,
+    RepositoryPath, RepositoryReader, RepositoryReading, RepositorySnapshot,
     fixtures::{FakeOperation, FakeOperationRunner, FakeRead, FakeRepositoryReader},
 };
 use rustide_platform::{FolderChangeReporter, FolderWatch, FolderWatchEvents};
@@ -21,6 +21,23 @@ use rustide_user_interface::{
 };
 use rustide_workspace::{HostLaunchOptions, SolutionFile, SolutionLoad, SolutionLoadEvent};
 use serde_json::Value;
+
+/// The parts that only some tests of a shell give it.
+struct ShellExtras {
+    /// Where unfinished commit messages are kept.
+    message_folder: Option<PathBuf>,
+    /// What starts the file manager and terminals.
+    program_starter: Option<Arc<dyn rustide_git::ProgramStarter>>,
+    /// What downloads pictures of commit authors.
+    author_image_downloader: Option<Arc<dyn AuthorImageDownloader>>,
+}
+
+impl ShellExtras {
+    /// Returns no extra parts.
+    const fn none() -> Self {
+        Self { message_folder: None, program_starter: None, author_image_downloader: None }
+    }
+}
 
 /// The pause after the last change until the state is read, and a little more (GITBASE-013).
 pub(crate) const PAUSE: Duration = Duration::from_millis(600);
@@ -133,7 +150,8 @@ impl GitShell {
         let reader = FakeRepositoryReader::default();
         let (watch, events, changes) = FolderWatch::with_reporter();
         let operations = FakeOperationRunner::default();
-        Self::with_options((Arc::new(reader.clone()), Arc::new(operations.clone())), (reader, operations), (watch, events), changes, message_folder, None)
+        let extras = ShellExtras { message_folder: message_folder.map(Path::to_path_buf), ..ShellExtras::none() };
+        Self::with_options((Arc::new(reader.clone()), Arc::new(operations.clone())), (reader, operations), (watch, events), changes, extras)
     }
 
     /// Creates the shell with no solution open, whose service starts the file manager and terminals with `starter` (GITREMOTE-022).
@@ -145,7 +163,8 @@ impl GitShell {
         let reader = FakeRepositoryReader::default();
         let (watch, events, changes) = FolderWatch::with_reporter();
         let operations = FakeOperationRunner::default();
-        Self::with_options((Arc::new(reader.clone()), Arc::new(operations.clone())), (reader, operations), (watch, events), changes, None, Some(starter))
+        let extras = ShellExtras { program_starter: Some(starter), ..ShellExtras::none() };
+        Self::with_options((Arc::new(reader.clone()), Arc::new(operations.clone())), (reader, operations), (watch, events), changes, extras)
     }
 
     /// Creates the shell with no solution open, whose service reads and works with `program`. It hears of no changes by itself.
@@ -160,8 +179,24 @@ impl GitShell {
             (FakeRepositoryReader::default(), FakeOperationRunner::default()),
             (watch, events),
             changes,
-            None,
-            None,
+            ShellExtras::none(),
+        )
+    }
+
+    /// Creates the shell with no solution open, whose service reads and works with `program` and downloads pictures of commit authors with `downloader`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the service could not be created.
+    pub(crate) fn with_program_and_downloader(program: &GitProgram, downloader: Arc<dyn AuthorImageDownloader>) -> Result<Self, CommandError> {
+        let (watch, events, changes) = FolderWatch::with_reporter();
+        let extras = ShellExtras { author_image_downloader: Some(downloader), ..ShellExtras::none() };
+        Self::with_options(
+            (Arc::new(program.clone()), Arc::new(program.clone())),
+            (FakeRepositoryReader::default(), FakeOperationRunner::default()),
+            (watch, events),
+            changes,
+            extras,
         )
     }
 
@@ -173,7 +208,7 @@ impl GitShell {
     pub(crate) fn with_reader_and_watch(used_reader: Arc<dyn RepositoryReader>, used_watch: (FolderWatch, FolderWatchEvents)) -> Result<Self, CommandError> {
         let (_, _, changes) = FolderWatch::with_reporter();
         let operations = FakeOperationRunner::default();
-        Self::with_options((used_reader, Arc::new(operations.clone())), (FakeRepositoryReader::default(), operations), used_watch, changes, None, None)
+        Self::with_options((used_reader, Arc::new(operations.clone())), (FakeRepositoryReader::default(), operations), used_watch, changes, ShellExtras::none())
     }
 
     /// Creates the shell from its parts: what the service uses, and the stand-ins that the test asks.
@@ -182,9 +217,9 @@ impl GitShell {
         (reader, operations): (FakeRepositoryReader, FakeOperationRunner),
         (watch, events): (FolderWatch, FolderWatchEvents),
         changes: FolderChangeReporter,
-        message_folder: Option<&Path>,
-        program_starter: Option<Arc<dyn rustide_git::ProgramStarter>>,
+        extras: ShellExtras,
     ) -> Result<Self, CommandError> {
+        let ShellExtras { message_folder, program_starter, author_image_downloader } = extras;
         let context = TestAppContext::single();
         let host = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let (solution, documents, service) = context.update(|app| {
@@ -194,11 +229,15 @@ impl GitShell {
             register_shell_commands(app, &solution, &documents)?;
             let options = GitServiceOptions::new(used_reader).with_operation_runner(used_operations).with_folder_watch(watch, events);
             let options = match message_folder {
-                Some(folder) => options.with_message_folder(folder.to_owned()),
+                Some(folder) => options.with_message_folder(folder),
                 None => options,
             };
             let options = match program_starter {
                 Some(starter) => options.with_program_starter(starter),
+                None => options,
+            };
+            let options = match author_image_downloader {
+                Some(downloader) => options.with_author_image_downloader(downloader),
                 None => options,
             };
             let service = GitService::create(options, &solution, &documents, app)?;

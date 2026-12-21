@@ -4,6 +4,9 @@
 //! [`RepositoryReader`] and [`OperationRunner`] are where the rest of the crate meets Git. Everything that shows something about the repository takes it from
 //! one [`RepositorySnapshot`], so all parts show the same state (GITBASE-010).
 
+mod author_image_downloader;
+mod author_picture_url;
+mod author_pictures;
 mod bar_message;
 mod branch;
 mod branch_commands;
@@ -97,6 +100,7 @@ mod stash_questions;
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 
+pub use author_image_downloader::AuthorImageDownloader;
 pub use branch::{Branch, BranchCommit, UniqueCommits};
 pub use branch_list::BranchList;
 pub use branch_reading::BranchListing;
@@ -114,8 +118,8 @@ pub use git_service::GitService;
 pub use git_service_options::GitServiceOptions;
 pub use git_settings::{
     ALLOW_FORCE_PUSH, ASK_BEFORE_USING_UNSAVED_FILES, CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW, CHECK_OUT_BRANCHES_WITH_DOUBLE_CLICK_OR_ENTER,
-    COMMIT_ALL_INCLUDES_NEW_FILES, COMMIT_CHANGES_AFTER_MERGE, RESTORE_GIT_REPOSITORY_WINDOW, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL, SHOW_TOOLBAR_PUSH,
-    SHOW_TOOLBAR_SYNC,
+    COMMIT_ALL_INCLUDES_NEW_FILES, COMMIT_CHANGES_AFTER_MERGE, DOWNLOAD_AUTHOR_IMAGES, RESTORE_GIT_REPOSITORY_WINDOW, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL,
+    SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC,
 };
 pub use git_version::GitVersion;
 pub use history_types::{

@@ -444,3 +444,52 @@ fn branch_dialog_new_branch_when_its_list_boxes_and_keys_are_used_should_follow_
     assert_eq!(after_cancel, Value::Null, "Space on Cancel closes the dialog");
     assert_eq!(entered.split_whitespace().last(), Some("entered"), "Enter in the name box creates the branch");
 }
+
+/// Covers GITBRANCH-001 and GITBRANCH-003: opening the picker from the branch box draws it over the window and moves nothing of the layout.
+#[test]
+fn branch_box_when_the_picker_opens_should_keep_the_layout_where_it_was() {
+    // Arrange
+    let repository = repository_with_two_branches();
+    let shell = shell_with_repository(&repository);
+    let mut window = window_with_changes(shell);
+    let box_before = window.bounds("git-branch-box").expect("the branch box is drawn");
+    let button_before = window.bounds("git-commit-button").expect("the commit button is drawn");
+    let status_before = window.bounds("status-bar-message");
+
+    // Act
+    open_picker(&mut window);
+
+    // Assert
+    let box_after = window.bounds("git-branch-box").expect("the branch box stays drawn");
+    let button_after = window.bounds("git-commit-button");
+    let status_after = window.bounds("status-bar-message");
+    let panel = window.bounds("git-branch-picker-panel").expect("the picker is drawn");
+    assert_eq!(box_after, box_before, "the branch box stays where it was");
+    assert_eq!(button_after, Some(button_before), "the commit button stays where it was");
+    assert_eq!(status_after, status_before, "the status bar stays at the bottom of the window: {status_before:?} -> {status_after:?}");
+    assert!((panel.top() - box_after.bottom()).abs() <= px(1.0), "the panel hangs from the branch box: {panel:?}, {box_after:?}");
+}
+
+/// Covers GITBRANCH-003: opening the picker from the status bar draws it above the bar and moves nothing of the layout.
+#[test]
+fn status_bar_when_the_picker_opens_should_keep_the_layout_where_it_was() {
+    // Arrange
+    let repository = repository_with_two_branches();
+    let shell = shell_with_repository(&repository);
+    let mut window = window_with_changes(shell);
+    let box_before = window.bounds("git-branch-box").expect("the branch box is drawn");
+    let status_before = window.bounds("status-bar-message").expect("the status bar is drawn");
+
+    // Act
+    drop(window.shell.run("git.show-branch-picker", &[]));
+    finish_branch_reading(&mut window.shell);
+    window.window.run_until_parked();
+
+    // Assert
+    let box_after = window.bounds("git-branch-box").expect("the branch box stays drawn");
+    let status_after = window.bounds("status-bar-message");
+    let panel = window.bounds("git-branch-picker-panel").expect("the picker is drawn");
+    assert_eq!(box_after, box_before, "the branch box stays where it was");
+    assert_eq!(status_after, Some(status_before), "the status bar stays at the bottom of the window: {status_before:?} -> {status_after:?}");
+    assert!(panel.bottom() <= status_before.top(), "the panel opens above the status bar: {panel:?}, {status_before:?}");
+}

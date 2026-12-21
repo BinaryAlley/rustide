@@ -98,7 +98,8 @@ license to copy any drawing (AGENTS.md rule 16).
 - **THEMEDARK-031** — Neutral icon frame: light gray, about #B2B2B2.
 - **THEMEDARK-032** — Solution emblem: violet, about #6A41B1.
 - **THEMEDARK-033** — Globe and other blue icon parts: about #51B4FF; blue padlock and flask liquid: #55AAFF.
-- **THEMEDARK-034** — Red status glyphs (check, disc): #F44B56. Green status plus: #73D073.
+- **THEMEDARK-034** — Red status glyphs (check, disc): #F44B56. Green status plus: a 5 x 5 bright plus in #83D583 inside
+  a 7 x 7 darker outline in #4E4E4E (operator capture, 2026-12-21; the earlier published screenshot showed #73D073).
 - **THEMEDARK-035** — Gold key (secrets entry): about #FCCC5A.
 
 ### Main window frame

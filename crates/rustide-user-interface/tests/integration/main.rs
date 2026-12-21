@@ -95,6 +95,7 @@ mod taskbar_button;
 mod text_field_with_lines;
 mod text_surface_handle;
 mod tool_window_edit_commands;
+mod tool_window_frame;
 mod tool_window_title_and_place;
 mod toolbar_groups;
 mod toolbar_menu_implemented;

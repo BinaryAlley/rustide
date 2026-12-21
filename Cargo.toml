@@ -46,6 +46,7 @@ futures-channel = "0.3"
 gpui = { git = "https://github.com/zed-industries/gpui", rev = "531fd5df2f7fb9c6f8406f885c5254dfa5755ba9" }
 gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "531fd5df2f7fb9c6f8406f885c5254dfa5755ba9", features = ["font-kit", "wayland", "x11"] }
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+md-5 = "0.10"
 notify = "9"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = [
@@ -89,6 +90,8 @@ rustide-theme = { path = "crates/rustide-theme" }
 rustide-user-interface = { path = "crates/rustide-user-interface" }
 rustide-workspace = { path = "crates/rustide-workspace" }
 rustix = { version = "1.1", default-features = false, features = ["std"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 streaming-iterator = "0.1"
@@ -99,6 +102,7 @@ tracing = "0.1"
 tree-sitter = "0.27"
 tree-sitter-c-sharp = "0.25"
 tree-sitter-language = "0.1"
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider"] }
 windows = "0.62"
 windows-core = "0.62"
 windows-sys = "0.61"

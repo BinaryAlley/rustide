@@ -29,7 +29,9 @@ another. The branch tree of the Git Repository window offers the same commands
   box: it starts directly under the box's bottom border, their left borders are in line, and it is wider than the box,
   reaching under the buttons beside it (capture). While it is open the box has a lighter fill (capture; THEMEDARK-163).
   A second click, Esc, a click elsewhere or choosing a branch closes it (Esc and choosing: observed). From the status
-  bar the same picker opens above the bar, at the right edge of the main window, 350 px wide (observed).
+  bar the same picker opens above the bar, at the right edge of the main window, 350 px wide (observed). However the
+  picker opens, it is drawn over the main window and moves nothing of the window's layout: the panes, tab strips and
+  status bar stay where they were (operator, 2026-12-21).
 - **GITBRANCH-002** (stage 3) — From top to bottom it holds (capture): a line with the filter box, the button "New
   Branch" and a "..." button; two tabs, "Locals" and "Remotes", in bold; a 1 px line across; and the list. The selected
   tab has a 2 px light gray line under it, as wide as its label plus 1 px on each side. A tab under the pointer has

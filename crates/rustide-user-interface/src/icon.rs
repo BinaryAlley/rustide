@@ -6,8 +6,9 @@ use rustide_workspace::{FileKind, Severity};
 
 use crate::to_pixels;
 
-/// The pixel sizes icons are exported at, smallest first.
-const EXPORTED_SIZES: [u16; 5] = [16, 20, 24, 32, 48];
+/// The pixel sizes icons are exported at, smallest first. Sizes 8, 10 and 12 serve icons drawn at half of 16 logical pixels, such as the status glyphs of
+/// tree rows, at the 100%, 125% and 150% display scales.
+const EXPORTED_SIZES: [u16; 8] = [8, 10, 12, 16, 20, 24, 32, 48];
 
 /// The size icons are drawn at, in logical pixels.
 const ICON_SIZE: f32 = 16.0;

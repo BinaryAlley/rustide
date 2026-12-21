@@ -11,10 +11,10 @@ use std::{
 
 use async_channel::Sender;
 use gpui::{
-    AnyElement, App, AppContext as _, AsyncApp, Bounds, ClickEvent, ClipboardItem, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight,
+    AnyElement, App, AppContext as _, AsyncApp, Bounds, ClickEvent, ClipboardItem, Context, ElementId, Entity, FocusHandle, Focusable, FontWeight, Image,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, UniformListScrollHandle, WeakEntity, Window, canvas, div, prelude::FluentBuilder as _,
-    px, transparent_black, uniform_list,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, UniformListScrollHandle, WeakEntity, Window, canvas, div, img,
+    prelude::FluentBuilder as _, px, transparent_black, uniform_list,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome, MenuCommandRow, MenuItem};
 use rustide_theme::Theme;
@@ -26,8 +26,8 @@ use rustide_user_interface::{
 };
 
 use crate::{
-    CommitCounts, CommitFile, CommitLabel, CommitLabelKind, CommitPerson, CommitSets, GitMessage, GitService, HistoryCommit, HistoryReading, HistoryRequest,
-    RefsReading, RepositoryPath, RepositoryReading, RepositorySnapshot,
+    CommitCounts, CommitFile, CommitLabel, CommitLabelKind, CommitPerson, CommitSets, DOWNLOAD_AUTHOR_IMAGES, GitMessage, GitService, HistoryCommit,
+    HistoryReading, HistoryRequest, RefsReading, RepositoryPath, RepositoryReading, RepositorySnapshot,
     bar_message::BarMessage,
     commit_file_tree::{CommitFileTree, CommitTreeRow},
     git_commands::{CLOSE_MESSAGE, REFRESH},
@@ -353,7 +353,10 @@ impl GitRepositoryWindow {
             context.subscribe(&history_filter_field, |this, _, event: &TextFieldEvent, context| this.history_filter_changed(event, context)),
             context.subscribe(&tree, |this, _, event: &TreeViewEvent, context| this.tree_event(event, context)),
             context.subscribe(&details_tree, |this, _, event: &TreeViewEvent, context| this.details_tree_event(event, context)),
-            context.observe_global::<SettingsRegistry>(|_, context| context.notify()),
+            context.observe_global::<SettingsRegistry>(|this, context| {
+                this.request_author_pictures(&this.commits, context);
+                context.notify();
+            }),
         ];
         context
             .spawn(async move |window: WeakEntity<Self>, task_context: &mut AsyncApp| {
@@ -703,6 +706,7 @@ impl GitRepositoryWindow {
                 self.graph_carry = carry;
                 self.has_more = reading.has_more;
                 self.history_error = None;
+                self.request_author_pictures(&self.commits, context);
             }
             Err(problem) => {
                 self.history_error = Some(problem);
@@ -763,7 +767,11 @@ impl GitRepositoryWindow {
                 let (graph, carry) =
                     if self.first_parent_only { layout_graph_first_parent(&reading.commits, carry) } else { layout_graph(&reading.commits, carry) };
                 self.graph.extend(graph);
+                let first_new = self.commits.len();
                 self.commits.extend(reading.commits);
+                if let Some(fresh) = self.commits.get(first_new..) {
+                    self.request_author_pictures(fresh, context);
+                }
                 self.graph_carry = carry;
                 self.has_more = reading.has_more;
             }
@@ -779,6 +787,24 @@ impl GitRepositoryWindow {
             self.load_more(context);
         }
         context.notify();
+    }
+
+    /// Asks the Git service for the pictures of the authors and committers of `commits` (GITHISTORY-035).
+    fn request_author_pictures(&self, commits: &[HistoryCommit], context: &mut Context<'_, Self>) {
+        let emails: Vec<String> =
+            commits.iter().flat_map(|commit| [&commit.author.email, &commit.committer.email]).filter(|email| !email.trim().is_empty()).cloned().collect();
+        if emails.is_empty() {
+            return;
+        }
+        self.service.update(context, |git, git_context| git.request_author_pictures(emails.iter().map(String::as_str), git_context));
+    }
+
+    /// Returns the downloaded picture of `person`, when downloading author images is on and one arrived (GITHISTORY-035).
+    fn author_picture(&self, person: &CommitPerson, app: &App) -> Option<Arc<Image>> {
+        if !SettingsRegistry::get(app, &DOWNLOAD_AUTHOR_IMAGES) {
+            return None;
+        }
+        self.service.read(app).author_picture(&person.email)
     }
 
     /// Tells the Git service what the window has read of the references and the history, for checks of a commit before it asks
@@ -3322,7 +3348,8 @@ impl GitRepositoryWindow {
                     render_labels(&labels, graph_row.map_or(0, |lanes| lanes.node_color), metrics.git_history_labels_width.get(), &theme, window);
                 let message = commit.subject().to_owned();
                 let message_color = if message.is_empty() { colors.not_implemented_text } else { colors.git_history_message_text };
-                let author_cell = render_author(&commit.author, &theme);
+                let author_picture = self.author_picture(&commit.author, app);
+                let author_cell = render_author(&commit.author, author_picture.as_ref(), &theme);
                 let date = commit.author_date.clone();
                 let short = commit.short_id();
                 let tooltip_text = commit_tooltip(commit, self.top_folder(app).as_deref());
@@ -3707,8 +3734,11 @@ impl GitRepositoryWindow {
                 .child(history_button("git-details-amend", "Amend", theme, context, AMEND_COMMIT_MESSAGE, amend_arguments))
                 .child(history_button("git-details-cancel-edit", "Cancel", theme, context, CANCEL_EDIT_COMMIT_MESSAGE, CommandArguments::default()))
         });
-        let author_row = render_person_line(&commit.author, "Author", &commit.author_date, theme);
-        let committer_row = commit.has_other_committer().then(|| render_person_line(&commit.committer, "Committer", &commit.committer_date, theme));
+        let author_picture = self.author_picture(&commit.author, context);
+        let author_row = render_person_line(&commit.author, "Author", &commit.author_date, author_picture.as_ref(), theme);
+        let committer_picture = self.author_picture(&commit.committer, context);
+        let committer_row =
+            commit.has_other_committer().then(|| render_person_line(&commit.committer, "Committer", &commit.committer_date, committer_picture.as_ref(), theme));
         let files_count = self.details_files.len();
         let changes_menu_bounds = ToolbarButtonBounds::default();
         let changes_menu_bounds_click = Rc::clone(&changes_menu_bounds);
@@ -4028,8 +4058,9 @@ fn render_labels(labels: &[CommitLabel], color_index: usize, width: f32, theme: 
     row.into_any_element()
 }
 
-/// Returns the author's picture and name for a commit row (GITHISTORY-032, GITHISTORY-035).
-fn render_author(person: &CommitPerson, theme: &Theme) -> AnyElement {
+/// Returns the author's picture and name for a commit row (GITHISTORY-032, GITHISTORY-035). The picture is `picture` when one was downloaded, and a circle
+/// with the author's initials in a color worked out from the name otherwise.
+fn render_author(person: &CommitPerson, picture: Option<&Arc<Image>>, theme: &Theme) -> AnyElement {
     let metrics = &theme.metrics;
     let colors = &theme.colors;
     if person.name.is_empty() {
@@ -4049,6 +4080,12 @@ fn render_author(person: &CommitPerson, theme: &Theme) -> AnyElement {
         colors.document_tab_pink,
     ];
     let fill = palette.get(color_index(&person.name, palette.len())).copied().unwrap_or(colors.document_tab_gray);
+    let picture_size = to_pixels(metrics.git_history_author_picture);
+    let picture_content = if let Some(image) = picture {
+        img(Arc::clone(image)).debug_selector(|| "git-author-picture-image".to_owned()).size(picture_size).rounded_full().into_any_element()
+    } else {
+        div().debug_selector(|| "git-author-initials".to_owned()).child(initials(&person.name)).into_any_element()
+    };
     div()
         .size_full()
         .flex()
@@ -4060,14 +4097,10 @@ fn render_author(person: &CommitPerson, theme: &Theme) -> AnyElement {
                 .id("git-author-picture")
                 .debug_selector(|| "git-author-picture".to_owned())
                 .flex_none()
-                .size(to_pixels(metrics.git_history_author_picture))
+                .size(picture_size)
                 .rounded_full()
-                .bg(to_color(fill))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(to_color(colors.git_label_text))
-                .child(initials(&person.name)),
+                .when(picture.is_none(), |disc| disc.bg(to_color(fill)).flex().items_center().justify_center().text_color(to_color(colors.git_label_text)))
+                .child(picture_content),
         )
         .child(
             div()
@@ -4082,12 +4115,12 @@ fn render_author(person: &CommitPerson, theme: &Theme) -> AnyElement {
 }
 
 /// Returns the row of an author or committer in the commit details (GITHISTORY-050).
-fn render_person_line(person: &CommitPerson, role: &'static str, date: &str, theme: &Theme) -> AnyElement {
+fn render_person_line(person: &CommitPerson, role: &'static str, date: &str, picture: Option<&Arc<Image>>, theme: &Theme) -> AnyElement {
     let colors = &theme.colors;
     if person.name.is_empty() {
         return div().text_color(to_color(colors.text_secondary)).child(format!("{role}: ")).into_any_element();
     }
-    let picture = render_author(person, theme);
+    let picture = render_author(person, picture, theme);
     div()
         .debug_selector({
             let selector = match role {

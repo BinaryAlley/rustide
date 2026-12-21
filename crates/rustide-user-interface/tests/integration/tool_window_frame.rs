@@ -1,0 +1,116 @@
+//! Integration tests for the frame of a tool window group: its title bar, its tab strip and the borders around them (specs/shell/docking.md DOCK-005 to
+//! DOCK-007).
+
+use gpui::{AppContext as _, Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
+use rustide_commands::{Command, CommandError, CommandId, CommandOutcome};
+use rustide_theme::Theme;
+use rustide_user_interface::{
+    ActiveTheme, DefaultPlace, DockArea, DockSide, DockingService, DocumentWell, SHOW_TOOL_WINDOW, StatusMessage, ToolWindowEntry, ToolWindowId,
+    register_docking_commands, register_tool_window, to_color, tool_window,
+};
+
+use crate::docking::{BlankToolWindow, EXPLORER, run_for};
+
+/// The tool window that shares the pane with [`EXPLORER`] as its second tab.
+const CHANGES: ToolWindowId = ToolWindowId::new("changes");
+
+/// Creates a docking service with [`EXPLORER`] on the right and [`CHANGES`] as a tab after it.
+///
+/// # Errors
+///
+/// Returns why a command could not be registered.
+fn docking_with_shared_pane(context: &TestAppContext) -> Result<Entity<DockingService>, CommandError> {
+    context.update(|app| {
+        app.set_global(ActiveTheme(Theme::dark()));
+        app.set_global(StatusMessage::default());
+        let docking = app.new(|_| DockingService::new(0.25));
+        register_docking_commands(app, &docking)?;
+        let windows = [
+            (EXPLORER, "Explorer", DefaultPlace::Edge(DockSide::Right), "test.show-explorer"),
+            (CHANGES, "Changes", DefaultPlace::TabAfter(EXPLORER), "test.show-changes"),
+        ];
+        for (id, title, place, show) in windows {
+            let view = app.new(|view_context| BlankToolWindow::new(view_context));
+            let entry = ToolWindowEntry::new(title, &view, app);
+            register_tool_window(app, &docking, id, tool_window(entry, place), Command::new(CommandId::new(show), title))?;
+        }
+        Ok(docking)
+    })
+}
+
+/// Draws the dock area of `docking` in a window.
+fn draw(context: &mut TestAppContext, docking: &Entity<DockingService>) -> VisualTestContext {
+    let shown = docking.clone();
+    let window_handle =
+        context.add_window(move |window, window_context| DockArea::new(shown, window_context.new(|_| DocumentWell::new()), window, window_context));
+    let window = VisualTestContext::from_window(window_handle.into(), context);
+    window.simulate_resize(size(px(1200.0), px(800.0)));
+    window.run_until_parked();
+    window
+}
+
+/// Returns the visible parts of the lines painted in `color`, in logical pixels. A plain border is painted as one strip per edge, clipped to that edge.
+fn lines_painted(window: &mut VisualTestContext, color: gpui::Hsla) -> Vec<Bounds<Pixels>> {
+    let (quads, scale_factor) = window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));
+    quads
+        .iter()
+        .filter(|quad| quad.background.as_solid() == Some(color))
+        .map(|quad| quad.bounds.intersect(&quad.content_mask.bounds).map(|length| px(length.as_f32() / scale_factor)))
+        .filter(|bounds| bounds.size.width > px(0.0) && bounds.size.height > px(0.0))
+        .collect()
+}
+
+/// Returns whether `outer` spans `inner` vertically to within a pixel.
+fn spans_height(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
+    outer.top() <= inner.top() + px(1.0) && outer.bottom() >= inner.bottom() - px(1.0)
+}
+
+/// Returns whether `outer` spans `inner` horizontally to within a pixel.
+fn spans_width(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
+    outer.left() <= inner.left() + px(1.0) && outer.right() >= inner.right() - px(1.0)
+}
+
+/// Covers DOCK-005, DOCK-006 and DOCK-007: tabs of one pane are set off from each other by vertical lines, the selected tab is joined to the content and
+/// outlined at its sides and bottom, and an unselected tab sits below the line between the content and the strip.
+#[test]
+fn render_when_two_windows_share_a_pane_should_draw_them_as_tabs() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let docking = docking_with_shared_pane(&context).expect("the commands are new");
+    let mut window = draw(&mut context, &docking);
+    assert_eq!(run_for(&context, SHOW_TOOL_WINDOW, CHANGES), CommandOutcome::Completed);
+    window.run_until_parked();
+    let explorer = window.debug_bounds("tool-window-tab-explorer").expect("the unselected tab is drawn");
+    let changes = window.debug_bounds("tool-window-tab-changes").expect("the selected tab is drawn");
+    let border = to_color(Theme::dark().colors.pane_border);
+
+    // Act
+    let borders = lines_painted(&mut window, border);
+
+    // Assert
+    let divider = borders.iter().any(|bounds| {
+        bounds.size.width <= px(1.5)
+            && (bounds.center().x - changes.left()).abs() <= px(1.0)
+            && spans_height(*bounds, explorer)
+            && spans_height(*bounds, changes)
+    });
+    assert!(divider, "a vertical line sets the tabs apart: tabs {explorer:?} and {changes:?}, borders {borders:?}");
+    let bottom = borders
+        .iter()
+        .any(|bounds| bounds.size.height <= px(1.5) && (bounds.center().y - (changes.bottom() - px(0.5))).abs() <= px(1.0) && spans_width(*bounds, changes));
+    assert!(bottom, "the selected tab has a line along its bottom: {changes:?}, borders {borders:?}");
+    let top_over_selected = borders.iter().any(|bounds| {
+        bounds.size.height <= px(1.5)
+            && (bounds.center().y - (changes.top() + px(0.5))).abs() <= px(1.0)
+            && bounds.left() <= changes.center().x
+            && changes.center().x <= bounds.right()
+    });
+    assert!(!top_over_selected, "the selected tab is joined to the content above it: {changes:?}, borders {borders:?}");
+    let top_over_unselected = borders.iter().any(|bounds| {
+        bounds.size.height <= px(1.5)
+            && (bounds.center().y - (explorer.top() + px(0.5))).abs() <= px(1.0)
+            && bounds.left() <= explorer.center().x
+            && explorer.center().x <= bounds.right()
+    });
+    assert!(top_over_unselected, "an unselected tab sits below the line under the content: {explorer:?}, borders {borders:?}");
+}

@@ -40,9 +40,13 @@ questions.
 
 - **DOCK-005** — When several tool windows share one pane, a strip of tabs runs along the bottom of the pane, one tab
   per window, labeled with the window's title (for example "Solution Explorer", "Git Changes", "Notifications").
-  Tabs are as wide as their label plus padding, left-aligned.
-- **DOCK-006** — The selected tab is joined to the pane's content: there is no line between them, and the tab has a
-  one-pixel line along its bottom. Unselected tabs sit below a one-pixel line that separates them from the content.
+  Tabs are as wide as their label plus 5 px padding on each side, left-aligned, and each tab has a 1 px right border in
+  the pane border color that sets it off from the next one (operator capture, 2026-12-21). The strip has the pane's
+  fill, a 1 px line in the pane border color runs between the content and the unselected tabs and continues to the right
+  edge past the last tab, and the strip is 20 px high including its lines (capture, 2026-12-21).
+- **DOCK-006** — The selected tab is joined to the pane's content: there is no line between them, and the tab is
+  outlined by 1 px lines along its left and right sides and its bottom (operator capture, 2026-12-21). Unselected tabs
+  sit below the one-pixel line that separates them from the content.
 - **DOCK-007** — The selected tab's label is near-white; unselected labels are a dimmer gray.
 - **DOCK-008** — The tab group shows the selected window's content; its title bar shows the selected window's title.
 
@@ -324,7 +328,7 @@ scale (100%, MAINWIN measurements; inferred).
 | Tab strip lines, Dark | #3D3D3D, 1 px | pixel sample |
 | Selected tab label, Dark | near-white, brightest sample #FAFAFA | pixel sample |
 | Unselected tab label, Dark | about #B2B2B2 | pixel sample |
-| Gap between tab labels | about 12 px | label extents |
+| Gap between tab labels | about 11 px: 5 px padding on each side and the 1 px border between them | label extents |
 | Dock target size | 32 × 32 px including a 1 px border | pixel row and column |
 | Gap between dock targets in the cross | 4 px | pixel row |
 | Cross plate margin around the targets | 4 px | pixel row |

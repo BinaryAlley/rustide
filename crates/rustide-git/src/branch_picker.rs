@@ -789,7 +789,6 @@ impl Render for BranchPicker {
             .child(list_with_empty);
         div()
             .id("git-branch-picker")
-            .size_full()
             .child(backdrop)
             .child(deferred(anchored().position(origin).child(panel)).with_priority(2))
             .children(self.popup.as_ref().map(|popup| popup.popup.clone()))

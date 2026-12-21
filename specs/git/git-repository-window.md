@@ -139,9 +139,21 @@ THEMEDARK-175 to THEMEDARK-183.
   rest). A ring hides the line inside it, so the line does not cross the circles (operator, 2026-12-21). The selected
   commit is a filled disc, not a square, and its part of the line is near-white (capture; operator, 2026-12-21). The
   outgoing commit's upward arrow has its head centred on its vertical stem (operator, 2026-12-21).
-- **GITHISTORY-035** (stage 6) — **The author's picture** is a disc with the initials of the name, in a color worked
-  out from it. Rustide does not fetch pictures from any server, as that would tell the server whose work the user looks
-  at (AGENTS.md rule 56; decision; the product fetches them only when a setting is on, public documentation).
+- **GITHISTORY-035** (stage 6) — **The author's picture** is the author's own image, a 16 px disc, in the history rows and
+  in the author and committer lines of the commit details (operator, 2026-12-21: the product shows the GitHub avatar of
+  the committer, where Rustide showed initials). Rustide downloads it away from the user interface thread, once for each
+  e-mail address, and shows the circle with the initials of the name, in a color worked out from it, until the picture
+  arrives or when no picture can be downloaded. The address of the picture comes from the commit's author e-mail:
+  GitHub's picture for a GitHub noreply address (`ID+login@users.noreply.github.com` gives
+  `https://avatars.githubusercontent.com/u/ID?s=64`; `login@users.noreply.github.com` gives
+  `https://github.com/login.png?size=64`), and Gravatar's picture for every other address, looked up by the MD5 hash of
+  the address in lowercase (`https://www.gravatar.com/avatar/HASH?s=64&d=404`; public documentation of the product's
+  setting says the address is hashed with MD5 before it goes to Gravatar). The setting `git.download-author-images`
+  controls downloading; it is on by default (operator's product shows pictures, 2026-12-21; see
+  [../options/pages/source-control.md](../options/pages/source-control.md)), and while it is off no request is made and
+  authors show their initials. Downloads use HTTPS with the operating system's root certificates, keep at most 512 KiB
+  and only PNG, JPEG, GIF or WebP data, and give up after 10 seconds. A failed or refused download is not tried again
+  while Rustide runs.
 - **GITHISTORY-036** (stage 6) — **Dates** are a short date followed by the time (capture), in the format and time zone
   of the operating system (inferred).
 - **GITHISTORY-037** (stage 6) — **Large histories.** The newest commits show within half a second, whatever the size
@@ -274,7 +286,7 @@ Image pixels at 100% display scaling (inferred), from the capture.
 
 ## Out of scope
 
-- Pull requests, author pictures from a server, linked worktrees and submodules as sections of their own.
+- Pull requests, linked worktrees and submodules as sections of their own.
 
 ## Open questions
 

@@ -1,0 +1,98 @@
+//! Unit tests for the web addresses of author pictures (GITHISTORY-035).
+
+use crate::author_picture_url::{author_picture_url, normalized_email};
+
+#[test]
+fn author_picture_url_when_email_is_github_noreply_with_number_should_use_github_avatar_by_id() {
+    // Arrange
+    let cases = [
+        ("147156862+BinaryAlley@users.noreply.github.com", "https://avatars.githubusercontent.com/u/147156862?s=64"),
+        (" 42+some-user@users.noreply.github.com ", "https://avatars.githubusercontent.com/u/42?s=64"),
+    ];
+
+    for (email, expected) in cases {
+        // Act
+        let url = author_picture_url(email);
+
+        // Assert
+        assert_eq!(url.as_deref(), Some(expected), "case: {email:?}");
+    }
+}
+
+#[test]
+fn author_picture_url_when_email_is_legacy_github_noreply_should_use_github_avatar_by_login() {
+    // Arrange
+    let cases = [
+        ("octocat@users.noreply.github.com", "https://github.com/octocat.png?size=64"),
+        ("Octo-Cat@USERS.NOREPLY.GITHUB.COM", "https://github.com/octo-cat.png?size=64"),
+    ];
+
+    for (email, expected) in cases {
+        // Act
+        let url = author_picture_url(email);
+
+        // Assert
+        assert_eq!(url.as_deref(), Some(expected), "case: {email:?}");
+    }
+}
+
+#[test]
+fn author_picture_url_when_email_is_other_address_should_use_gravatar_with_its_hash() {
+    // Arrange
+    let cases = [
+        ("test@example.com", "https://www.gravatar.com/avatar/55502f40dc8b7c769880b10874abc9d0?s=64&d=404"),
+        ("Ada@Example.org ", "https://www.gravatar.com/avatar/5bfcf2d8e394674550332640d72db509?s=64&d=404"),
+    ];
+
+    for (email, expected) in cases {
+        // Act
+        let url = author_picture_url(email);
+
+        // Assert
+        assert_eq!(url.as_deref(), Some(expected), "case: {email:?}");
+    }
+}
+
+#[test]
+fn author_picture_url_when_email_is_missing_or_malformed_should_have_no_address() {
+    // Arrange
+    let cases = ["", "   ", "no-at-sign", "@example.com", "user@", "two@@example.com", "user name@example.com", "user@exam\nple.com"];
+
+    for email in cases {
+        // Act
+        let url = author_picture_url(email);
+
+        // Assert
+        assert_eq!(url, None, "case: {email:?}");
+    }
+}
+
+#[test]
+fn author_picture_url_when_noreply_login_has_other_characters_should_not_put_them_in_a_github_address() {
+    // Arrange
+    let cases =
+        ["123+bad/user@users.noreply.github.com", "123+@users.noreply.github.com", "abc+name@users.noreply.github.com", "na me@users.noreply.github.com"];
+
+    for email in cases {
+        // Act
+        let url = author_picture_url(email);
+
+        // Assert
+        let address = url.unwrap_or_default();
+        assert!(address.starts_with("https://www.gravatar.com/avatar/") || address.is_empty(), "case: {email:?}, address: {address:?}");
+    }
+}
+
+#[test]
+fn normalized_email_when_called_should_trim_and_lowercase_the_address() {
+    // Arrange
+    let cases = [("  Ada@Example.ORG ", Some("ada@example.org".to_owned())), ("PLAIN", None), ("", None)];
+
+    for (email, expected) in cases {
+        // Act
+        let normalized = normalized_email(email);
+
+        // Assert
+        assert_eq!(normalized, expected, "case: {email:?}");
+    }
+}

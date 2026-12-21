@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use rustide_platform::{FolderWatch, FolderWatchEvents};
 
-use crate::{GitProgram, OperationRunner, ProgramStarter, RepositoryReader};
+use crate::{AuthorImageDownloader, GitProgram, OperationRunner, ProgramStarter, RepositoryReader, author_image_downloader::SystemAuthorImageDownloader};
 
 /// The name of the folder for unfinished commit messages in Rustide's configuration folder (GITCHANGES-031).
 const MESSAGE_FOLDER: &str = "commit-messages";
@@ -22,19 +22,22 @@ pub struct GitServiceOptions {
     pub(crate) folder_watch: Option<(FolderWatch, FolderWatchEvents)>,
     /// What starts the file manager and a terminal. Without one, the service uses the programs of the operating system.
     pub(crate) program_starter: Option<Arc<dyn ProgramStarter>>,
+    /// What downloads the pictures of commit authors. Without one, authors show circles with their initials.
+    pub(crate) author_image_downloader: Option<Arc<dyn AuthorImageDownloader>>,
 }
 
 impl GitServiceOptions {
     /// Creates the options of a service that reads with `reader`.
     pub fn new(reader: Arc<dyn RepositoryReader>) -> Self {
-        Self { reader, operation_runner: None, message_folder: None, folder_watch: None, program_starter: None }
+        Self { reader, operation_runner: None, message_folder: None, folder_watch: None, program_starter: None, author_image_downloader: None }
     }
 
     /// Creates the options of a service that works with the Git program on this computer and keeps what it has to remember in Rustide's configuration folder,
     /// if there is one. Every Rustide that is no test uses these.
     pub fn for_installed_git(configuration_folder: Option<PathBuf>) -> Self {
         let program = Arc::new(GitProgram::from_environment());
-        let options = Self::new(Arc::<GitProgram>::clone(&program)).with_operation_runner(program);
+        let options =
+            Self::new(Arc::<GitProgram>::clone(&program)).with_operation_runner(program).with_author_image_downloader(Arc::new(SystemAuthorImageDownloader));
         match configuration_folder {
             Some(folder) => options.with_message_folder(folder.join(MESSAGE_FOLDER)),
             None => options,
@@ -66,6 +69,13 @@ impl GitServiceOptions {
     #[must_use]
     pub fn with_program_starter(mut self, starter: Arc<dyn ProgramStarter>) -> Self {
         self.program_starter = Some(starter);
+        self
+    }
+
+    /// Returns the options of a service that downloads the pictures of commit authors with `downloader` (GITHISTORY-035).
+    #[must_use]
+    pub fn with_author_image_downloader(mut self, downloader: Arc<dyn AuthorImageDownloader>) -> Self {
+        self.author_image_downloader = Some(downloader);
         self
     }
 }

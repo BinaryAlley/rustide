@@ -1,7 +1,9 @@
 # Exports every icon source in assets/icons/source/ to the PNG files the application loads, one folder per pixel size:
 #     .\build\export-icons.ps1
-# Sizes 16, 20, 24, 32 and 48 pixels serve the 100%, 125%, 150%, 200% and 300% display scales. The sources are drawn on
-# a 16 x 16 grid with vector shape layers, so each size is rendered from the vectors, not scaled from a bitmap.
+# Sizes 16, 20, 24, 32 and 48 pixels serve the 100%, 125%, 150%, 200% and 300% display scales for 16-pixel icons. Sizes
+# 8, 10 and 12 pixels serve icons drawn at half size, such as the status glyphs of tree rows, at the 100%, 125% and 150%
+# scales; at 200% and 300% those use 16 and 24 pixels. The sources are drawn on a 16 x 16 grid with vector shape layers,
+# so each size is rendered from the vectors, not scaled from a bitmap.
 # The output goes to assets/icons/exported/<size>/<name>.png. That folder is generated anew on every run, so an icon whose
 # source was removed disappears from it too. Never edit the exported files by hand. Several images are rendered at the same
 # time into a folder beside it, which takes its place only when all are there, so a build that runs meanwhile never finds
@@ -12,7 +14,7 @@
 
 $ErrorActionPreference = 'Stop'
 
-$iconSizes = @(16, 20, 24, 32, 48)
+$iconSizes = @(8, 10, 12, 16, 20, 24, 32, 48)
 $applicationIconSizes = @(16, 20, 24, 32, 40, 48, 64, 256)
 
 . (Join-Path $PSScriptRoot 'environment.ps1')

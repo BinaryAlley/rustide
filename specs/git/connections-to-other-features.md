@@ -79,8 +79,12 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   | red disc with a dark bar | ignored by Git | observed |
 
   A renamed file shows the red check mark, a file in conflict a warning triangle (decision). In the operator's
-  side-by-side comparison the blue padlock is 6 px wide and 8 px tall (2026-12-21). This answers question 16 of
-  [../solution-explorer/tree.md](../solution-explorer/tree.md) as far as public sources allow.
+  side-by-side comparison the blue padlock is 6 px wide and 8 px tall (2026-12-21). The green plus is a 5 × 5 px
+  bright plus (`#83D583`, 1 px arms) inside a 7 × 7 px darker plus outline (`#4E4E4E`, 3 px arms) (operator, 2026-12-21).
+  Rustide draws it in `status-plus.pcraft` on the 16 × 16 grid with edges on even coordinates and exports it at 8, 10 and
+  12 pixels as well as the sizes of full icons, so that a status glyph drawn at 8 logical pixels is rendered crisp from
+  the vectors at 100%, 125% and 150% display scaling, and from the 16 and 24 pixel exports at 200% and 300%. This answers
+  question 16 of [../solution-explorer/tree.md](../solution-explorer/tree.md) as far as public sources allow.
 - **GITLINK-021** (L2) — **A node above files** is judged by its own path: a folder shows the padlock while it is known
   and unchanged, even when a file in it is modified, new or deleted; a project and the solution show the state of their
   own file only, so a project with a changed file in it has the padlock (operator, 2026-12-21, in a side-by-side
