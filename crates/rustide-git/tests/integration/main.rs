@@ -46,6 +46,7 @@ mod server_operations;
 mod server_window;
 mod stage2_repair;
 mod stage2_sweep;
+mod stage6_sweep;
 mod stage_two_operations;
 mod stashes_operations;
 mod stashes_window;
