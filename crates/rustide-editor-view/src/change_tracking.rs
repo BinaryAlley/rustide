@@ -254,16 +254,14 @@ struct LocalComparison {
 /// How the scroll bar's change marks are laid out (EDITOR-038).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ScrollBarLayout {
-    /// How many rows high everything that can be scrolled is.
+    /// How many text rows the document has.
     pub(crate) rows: usize,
-    /// How many rows are in view.
+    /// How many text rows are in view.
     pub(crate) visible: usize,
     /// The height of the bar.
     pub(crate) track: f32,
     /// The least height of a mark.
     pub(crate) minimum: f32,
-    /// How high a hint between rows is, in heights of a row.
-    pub(crate) hint_height: f32,
 }
 
 /// Where the marks in the scroll bar were worked out for.
@@ -918,33 +916,29 @@ fn scroll_bar_marks_of(marks: &[ResolvedChange], is_file_changes: bool, line_cou
     // How tall one row of the text is in the mapped part of the bar.
     let (_, marked_height) = marked_part(layout.rows, layout.visible, layout.track, layout.minimum);
     let step = (marked_height - layout.minimum) / to_float(rows.saturating_sub(1).max(1));
-    let last_offset = to_float(rows.saturating_sub(1));
     let mut found = Vec::with_capacity(marks.len());
     for mark in marks {
         match mark.kind {
             ChangeMarkKind::Deleted => {
+                // Reference hints take no room here: the marks stand for the lines of the text (EDITOR-038).
                 let offset = if mark.lines.start == 0 {
-                    place.display.offset_of_row(DisplayRow::new(0), layout.hint_height)
+                    0.0
                 } else if mark.lines.start >= line_count {
-                    let last = DisplayRow::new(place.display.row_count().saturating_sub(1));
-                    place.display.offset_of_row(last, layout.hint_height)
+                    to_float(place.display.row_count().saturating_sub(1))
                 } else {
-                    let row = place.display.row_of_line(LineIndex::new(mark.lines.start));
-                    place.display.offset_of_row(row, layout.hint_height)
+                    to_float(place.display.row_of_line(LineIndex::new(mark.lines.start)).get())
                 };
                 let height = (step + layout.minimum).min(layout.track).max(layout.minimum);
                 let boundary = mark_top(offset, rows, layout.visible, layout.track, layout.minimum);
-                let top = (boundary - height / 2.0).clamp(0.0, (layout.track - height).max(0.0));
+                let top = (boundary - layout.minimum / 2.0).clamp(0.0, (layout.track - height).max(0.0));
                 found.push(ScrollBarChangeMark { kind: ChangeMarkKind::Deleted, is_saved: mark.is_saved, is_file_changes, top, height });
             }
             ChangeMarkKind::Added | ChangeMarkKind::Changed => {
                 let start_line = mark.lines.start.min(line_count.saturating_sub(1));
                 let end_line = mark.lines.end.saturating_sub(1).min(line_count.saturating_sub(1));
-                let start_row = place.display.row_of_line(LineIndex::new(start_line));
-                let end_row = place.display.row_of_line(LineIndex::new(end_line));
-                let start_offset = place.display.offset_of_row(start_row, layout.hint_height);
+                let start_offset = to_float(place.display.row_of_line(LineIndex::new(start_line)).get());
                 // The mark reaches past the last line it covers, not only to its top.
-                let end_offset = (place.display.offset_of_row(end_row, layout.hint_height) + 1.0).min(last_offset);
+                let end_offset = to_float(place.display.row_of_line(LineIndex::new(end_line)).get()) + 1.0;
                 let top = mark_top(start_offset, rows, layout.visible, layout.track, layout.minimum);
                 let bottom = mark_top(end_offset, rows, layout.visible, layout.track, layout.minimum) + layout.minimum;
                 found.push(ScrollBarChangeMark { kind: mark.kind, is_saved: mark.is_saved, is_file_changes, top, height: (bottom - top).max(layout.minimum) });

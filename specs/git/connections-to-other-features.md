@@ -78,8 +78,9 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   | green plus | new | capture for the glyph; meaning inferred |
   | red disc with a dark bar | ignored by Git | observed |
 
-  A renamed file shows the red check mark, a file in conflict a warning triangle (decision). This answers question 16
-  of [../solution-explorer/tree.md](../solution-explorer/tree.md) as far as public sources allow.
+  A renamed file shows the red check mark, a file in conflict a warning triangle (decision). In the operator's
+  side-by-side comparison the blue padlock is 6 px wide and 8 px tall (2026-12-21). This answers question 16 of
+  [../solution-explorer/tree.md](../solution-explorer/tree.md) as far as public sources allow.
 - **GITLINK-021** (L2) — **A node above files** is judged by its own path: a folder shows the padlock while it is known
   and unchanged, even when a file in it is modified, new or deleted; a project and the solution show the state of their
   own file only, so a project with a changed file in it has the padlock (operator, 2026-12-21, in a side-by-side

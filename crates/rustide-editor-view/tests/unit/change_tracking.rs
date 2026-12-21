@@ -169,7 +169,7 @@ fn scroll_bar_marks_when_marks_exist_should_stay_inside_the_bar_in_order() {
     );
 
     // Act
-    let layout = ScrollBarLayout { rows: 101, visible: 20, track: 300.0, minimum: 3.0, hint_height: 0.0 };
+    let layout = ScrollBarLayout { rows: 101, visible: 20, track: 300.0, minimum: 3.0 };
     let found = tracking.scroll_bar_marks(display, model.snapshot().line_count(), layout);
 
     // Assert
@@ -180,7 +180,7 @@ fn scroll_bar_marks_when_marks_exist_should_stay_inside_the_bar_in_order() {
 }
 
 /// Covers EDITOR-038 and the operator's comparison with Visual Studio (2026-12-21): a mark in the scroll bar is as tall as the lines it covers, and a
-/// deletion is a box as tall as a line, centred where the lines were, so it reaches the changed lines after it.
+/// deletion is a box as tall as a line, starting just above the line and reaching the changed lines after it.
 #[test]
 fn scroll_bar_marks_when_a_mark_covers_lines_should_be_as_tall_as_its_lines() {
     // Arrange: one changed line, two added lines, a deletion, then two changed lines.
@@ -196,7 +196,7 @@ fn scroll_bar_marks_when_a_mark_covers_lines_should_be_as_tall_as_its_lines() {
         ],
         ComparedWith::LastCommit,
     );
-    let layout = ScrollBarLayout { rows: 22, visible: 5, track: 300.0, minimum: 3.0, hint_height: 0.0 };
+    let layout = ScrollBarLayout { rows: 22, visible: 5, track: 300.0, minimum: 3.0 };
 
     // Act
     let found = tracking.scroll_bar_marks(display, model.snapshot().line_count(), layout);
@@ -211,6 +211,7 @@ fn scroll_bar_marks_when_a_mark_covers_lines_should_be_as_tall_as_its_lines() {
     assert!(is_near(found[1].height, 2.0 * step + layout.minimum), "two added lines: {found:?}");
     assert!(is_near(found[2].height, step + layout.minimum), "a deletion as tall as a line: {found:?}");
     let boundary = mark_top(15.0, layout.rows, layout.visible, layout.track, layout.minimum);
-    assert!(is_near(found[2].top + found[2].height / 2.0, boundary), "the deletion is centred where the lines were: {found:?}");
+    assert!(is_near(found[2].top, boundary - layout.minimum / 2.0), "the deletion starts just above the line: {found:?}");
+    assert!(found[2].top + found[2].height > found[3].top, "the deletion reaches the changed lines after it: {found:?}");
     assert!(is_near(found[3].height, 2.0 * step + layout.minimum), "two changed lines: {found:?}");
 }

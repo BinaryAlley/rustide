@@ -824,9 +824,9 @@ fn dark_theme_when_called_should_color_the_change_marks_as_specified() {
     let colors = dark_theme().colors;
 
     // Assert
-    assert_eq!((colors.change_mark, colors.change_mark_saved), (rgb(0xD0, 0xB1, 0x32), rgb(0x55, 0xB1, 0x55)), "THEMEDARK-059");
-    assert_eq!((colors.change_mark_added, colors.change_mark_changed), (rgb(0x55, 0xB1, 0x55), rgb(0x00, 0x78, 0xD4)), "THEMEDARK-291");
-    assert_eq!((colors.change_mark_changed_stripes, colors.change_mark_deleted), (rgb(0x1C, 0x26, 0x2D), rgb(0xFF, 0x66, 0x66)), "THEMEDARK-291");
+    assert_eq!((colors.change_mark, colors.change_mark_saved), (rgb(0xD0, 0xB1, 0x32), rgb(0x10, 0x7C, 0x10)), "THEMEDARK-059");
+    assert_eq!((colors.change_mark_added, colors.change_mark_changed), (rgb(0x10, 0x7C, 0x10), rgb(0x00, 0x78, 0xD4)), "THEMEDARK-291");
+    assert_eq!((colors.change_mark_changed_stripes, colors.change_mark_deleted), (rgb(0x1C, 0x26, 0x2D), rgb(0xDF, 0x62, 0x62)), "THEMEDARK-291");
 }
 
 /// Covers EDITOR-007, EDITOR-008, EDITOR-133 and EDITOR-038: the sizes of the change marks in the margin and in the scroll bar.

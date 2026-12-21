@@ -3440,6 +3440,7 @@ impl GitRepositoryWindow {
         let colors =
             [theme.colors.git_graph_first_line, theme.colors.git_graph_violet_line, theme.colors.git_graph_green_line, theme.colors.git_graph_orange_line];
         let selected_color = to_color(theme.colors.git_graph_selected);
+        let row_background = to_color(if is_selected { theme.colors.git_history_selected_fill } else { theme.colors.tool_window_background });
         let lane_width = metrics.git_history_graph_lane.get();
         let stroke_width = metrics.git_history_graph_line.get();
         let ring_size = metrics.git_history_graph_ring.get();
@@ -3466,10 +3467,12 @@ impl GitRepositoryWindow {
                 if row.is_merge || is_selected {
                     let size = px(disc_size);
                     let node = Bounds::new(gpui::point(x - px(disc_size / 2.0), center_y - px(disc_size / 2.0)), gpui::size(size, size));
-                    window.paint_quad(gpui::fill(node, node_color));
+                    window.paint_quad(gpui::quad(node, px(disc_size / 2.0), node_color, px(0.0), transparent_black(), gpui::BorderStyle::Solid));
                 } else {
                     let size = px(ring_size);
                     let node = Bounds::new(gpui::point(x - px(ring_size / 2.0), center_y - px(ring_size / 2.0)), gpui::size(size, size));
+                    // The node covers the line inside its ring, so the line is not seen across it (GITHISTORY-034).
+                    window.paint_quad(gpui::quad(node, px(ring_size / 2.0), row_background, px(0.0), transparent_black(), gpui::BorderStyle::Solid));
                     window.paint_quad(gpui::quad(node, px(ring_size / 2.0), transparent_black(), px(stroke_width), node_color, gpui::BorderStyle::Solid));
                 }
             },
@@ -4134,7 +4137,8 @@ fn shorten_label(text: &str, width: f32, theme: &Theme, window: &Window) -> Stri
     }
 }
 
-/// Paints an arrow pointing up in `bounds`, for an outgoing commit (GITHISTORY-032).
+/// Paints an arrow pointing up in `bounds`, for an outgoing commit (GITHISTORY-032). Its stem and head share one centre, so the head stands centred on
+/// the stem (operator's comparison with Visual Studio, 2026-12-21).
 fn paint_up_arrow(bounds: Bounds<Pixels>, color: gpui::Hsla, metrics: &rustide_theme::ThemeMetrics, window: &mut Window) {
     let center_x = bounds.left() + bounds.size.width / 2.0;
     let inset = to_pixels(metrics.git_history_arrow_inset);
@@ -4142,15 +4146,15 @@ fn paint_up_arrow(bounds: Bounds<Pixels>, color: gpui::Hsla, metrics: &rustide_t
     let bottom = bounds.top() + bounds.size.height - inset;
     let half = to_pixels(metrics.git_history_arrow_half);
     let head = to_pixels(metrics.git_history_arrow_head);
-    let mut builder = gpui::PathBuilder::fill();
-    builder.add_polygon(&[gpui::point(center_x, top), gpui::point(center_x + half, top + head), gpui::point(center_x - half, top + head)], true);
+    let mut builder = gpui::PathBuilder::stroke(to_pixels(metrics.git_history_arrow_stroke));
+    builder.move_to(gpui::point(center_x, bottom));
+    builder.line_to(gpui::point(center_x, top));
+    builder.move_to(gpui::point(center_x - half, top + head));
+    builder.line_to(gpui::point(center_x, top));
+    builder.line_to(gpui::point(center_x + half, top + head));
     if let Ok(path) = builder.build() {
         window.paint_path(path, color);
     }
-    let stem_width = metrics.git_history_graph_line.get();
-    let stem_half = to_pixels(metrics.git_history_graph_line) / 2.0;
-    let stem = Bounds::new(gpui::point(center_x - stem_half, top + head), gpui::size(px(stem_width), bottom - (top + head)));
-    window.paint_quad(gpui::fill(stem, color));
 }
 
 /// Returns the tooltip of a commit row: the whole id, author and committer with e-mail address and date, the repository's path and the whole message

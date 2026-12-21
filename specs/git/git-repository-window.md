@@ -136,7 +136,9 @@ THEMEDARK-175 to THEMEDARK-183.
   says what it is and the whole name, such as "Local Branch: main" (observed).
 - **GITHISTORY-034** (stage 6) — **The graph** draws each line of commits as a 2 px line in a color of its own, with a
   ring for each commit and a filled disc for a merge (capture for a single blue line; public documentation for the
-  rest). The selected commit and its part of the line are near-white (capture).
+  rest). A ring hides the line inside it, so the line does not cross the circles (operator, 2026-12-21). The selected
+  commit is a filled disc, not a square, and its part of the line is near-white (capture; operator, 2026-12-21). The
+  outgoing commit's upward arrow has its head centred on its vertical stem (operator, 2026-12-21).
 - **GITHISTORY-035** (stage 6) — **The author's picture** is a disc with the initials of the name, in a color worked
   out from it. Rustide does not fetch pictures from any server, as that would tell the server whose work the user looks
   at (AGENTS.md rule 56; decision; the product fetches them only when a setting is on, public documentation).

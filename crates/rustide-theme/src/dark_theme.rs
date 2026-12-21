@@ -123,11 +123,11 @@ const fn dark_colors() -> ThemeColors {
         collapsed_box_border: ThemeColor::rgb(0x74, 0x74, 0x74),
         collapsed_box_text: ThemeColor::rgb(0x80, 0x80, 0x80),
         change_mark: ThemeColor::rgb(0xD0, 0xB1, 0x32),                 // THEMEDARK-059
-        change_mark_saved: ThemeColor::rgb(0x55, 0xB1, 0x55),           // THEMEDARK-059
-        change_mark_added: ThemeColor::rgb(0x55, 0xB1, 0x55),           // THEMEDARK-291
+        change_mark_saved: ThemeColor::rgb(0x10, 0x7C, 0x10),           // THEMEDARK-059
+        change_mark_added: ThemeColor::rgb(0x10, 0x7C, 0x10),           // THEMEDARK-291
         change_mark_changed: ThemeColor::rgb(0x00, 0x78, 0xD4),         // THEMEDARK-291
         change_mark_changed_stripes: ThemeColor::rgb(0x1C, 0x26, 0x2D), // THEMEDARK-291
-        change_mark_deleted: ThemeColor::rgb(0xFF, 0x66, 0x66),         // THEMEDARK-291
+        change_mark_deleted: ThemeColor::rgb(0xDF, 0x62, 0x62),         // THEMEDARK-291
         editor_bottom_bar: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
         zoom_box_fill: ThemeColor::rgb(0x38, 0x38, 0x38),
         zoom_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),
@@ -367,8 +367,8 @@ const fn dark_metrics() -> ThemeMetrics {
         tree_row_button_width: LogicalPixels::new(18.0),
         tree_row_letter_slot: LogicalPixels::new(20.0),
         tree_row_strikethrough: LogicalPixels::new(1.0),
-        tree_status_slot_width: LogicalPixels::new(11.0),
-        tree_status_glyph_size: LogicalPixels::new(10.0),
+        tree_status_slot_width: LogicalPixels::new(10.0),
+        tree_status_glyph_size: LogicalPixels::new(8.0),
         icon_size: LogicalPixels::new(16.0),
         menu_row_height: LogicalPixels::new(22.0),
         menu_icon_column: LogicalPixels::new(30.0),
@@ -416,7 +416,7 @@ const fn dark_metrics() -> ThemeMetrics {
         editor_change_mark_stripe_thickness: LogicalPixels::new(1.0),
         editor_change_mark_triangle_width: LogicalPixels::new(8.0),
         editor_change_mark_triangle_height: LogicalPixels::new(10.0),
-        editor_change_mark_scroll_width: LogicalPixels::new(5.0),
+        editor_change_mark_scroll_width: LogicalPixels::new(6.0),
         editor_change_mark_scroll_min_height: LogicalPixels::new(3.0),
         editor_outlining_margin: LogicalPixels::new(16.0),
         editor_text_inset: LogicalPixels::new(4.0),
@@ -747,6 +747,7 @@ const fn dark_metrics() -> ThemeMetrics {
         git_history_arrow_inset: LogicalPixels::new(3.0),
         git_history_arrow_half: LogicalPixels::new(4.0),
         git_history_arrow_head: LogicalPixels::new(5.0),
+        git_history_arrow_stroke: LogicalPixels::new(1.0),
         zoom_factor: 1.0,
     }
 }

@@ -163,8 +163,8 @@ so their true colors may be slightly brighter.
 - **THEMEDARK-058** — Collapsed region: row fill #232323; box border #747474 (corners #7F7F7F); box text gray,
   brightest #808080.
 - **THEMEDARK-059** — Change mark of "File changes" (EDITOR-007): yellow #D0B132 for changes not saved (at 100% zoom; at
-  90% #BA9F30, brightest #CDAE31), green #55B155 for saved ones, the green of THEMEDARK-291 (decision; not measured in
-  this mode).
+  90% #BA9F30, brightest #CDAE31), green #107C10 for saved ones, the green of THEMEDARK-291 (decision; not measured in
+  this mode; changed with THEMEDARK-291 on 2026-12-21).
 - **THEMEDARK-060** — Editor bottom bar fill: #2E2E2E. Zoom box fill #383838, border #424242. Indentation and line
   ending item borders: #3E3E42. Bottom bar text: brightest #F6F6F6. Separator: #B6BDC5. File health check glyph:
   green #92E492.
@@ -571,8 +571,9 @@ controls they name. The question dialog and the New Item dialog have no values o
 
   The order is down the left half, then down the right half.
 - **THEMEDARK-291** — Change marks of "Git changes" (EDITOR-133), in the margin and the scroll bar, each its own token:
-  added green #55B155 and deleted red #FF6666 (published screenshots); changed blue #0078D4, its dark stripes #1C262D
-  (capture). Hollow marks have an outline of 1 px in the same color.
+  added green #107C10 and deleted red #DF6262 (operator's capture of the product, 2026-12-21; the published screenshots
+  had #55B155 and #FF6666); changed blue #0078D4, its dark stripes #1C262D (capture). Hollow marks have an outline of
+  1 px in the same color.
 
 ### Test Explorer
 
@@ -671,7 +672,7 @@ are there.
 | Options window, THEMEDARK-240 to THEMEDARK-247 | as listed | not measured; taken from the controls they name |
 | File operations, THEMEDARK-280 to THEMEDARK-283 | as listed | THEMEDARK-280 and THEMEDARK-281: pixels of our own captures; the others taken from the controls they name |
 | Document tab colors, THEMEDARK-290 | as listed | teal: pixel runs, operator's captures; the others: center pixel of each swatch in a published screenshot |
-| Change marks, THEMEDARK-291 | as listed | blue: pixel columns, operator's capture; green and red: center pixel in a published screenshot |
+| Change marks, THEMEDARK-291 | as listed | blue and dark stripes: pixel columns, operator's capture; green #107C10 and red #DF6262: pixel runs of the operator's capture of the product, 2026-12-21 |
 | Search box in the editor, THEMEDARK-324 to THEMEDARK-327 | as listed | pixel runs, operator's captures; the opacity of THEMEDARK-324 calculated from the two values, which agree in all three channels |
 | Area that a search is limited to, THEMEDARK-328 | as listed | pixel runs, operator's capture; the opacity is calculated from a second capture, where the fill lies over the frame of the current line. The border lies between pixels in most places; the value is that of a fully covered pixel |
 | Marks of a symbol and of a selected text, THEMEDARK-329 to THEMEDARK-332 | as listed | pixel runs, operator's captures; the borders are approximate; the opacity of THEMEDARK-331 calculated from its look on two backgrounds |

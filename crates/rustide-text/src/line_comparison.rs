@@ -63,13 +63,20 @@ fn numbered_lines<'text>(text: &'text TextSnapshot, numbers: &mut HashMap<Cow<'t
 
 /// Returns the pairs of equal lines that are to be beside each other, from top to bottom.
 fn matched_lines(left: &[usize], right: &[usize]) -> Vec<(usize, usize)> {
+    // The lines both texts end with stay beside each other, so that a final empty line after the last line break is not paired with a blank line inside
+    // the other text (a line break does not count; EDITOR-133).
+    let suffix = left.iter().rev().zip(right.iter().rev()).take_while(|(one, other)| one == other).count();
+    let left_part = left.get(..left.len().saturating_sub(suffix)).unwrap_or_default();
+    let right_part = right.get(..right.len().saturating_sub(suffix)).unwrap_or_default();
     // A line that the other side does not have at all is never in a pair. Without those, texts with nothing in common are no work.
-    let (left_lines, left_places) = lines_also_in(left, right);
-    let (right_lines, right_places) = lines_also_in(right, left);
-    equal_pairs(&left_lines, &right_lines)
+    let (left_lines, left_places) = lines_also_in(left_part, right_part);
+    let (right_lines, right_places) = lines_also_in(right_part, left_part);
+    let mut pairs: Vec<(usize, usize)> = equal_pairs(&left_lines, &right_lines)
         .into_iter()
         .filter_map(|(left_index, right_index)| left_places.get(left_index).copied().zip(right_places.get(right_index).copied()))
-        .collect()
+        .collect();
+    pairs.extend((left.len() - suffix..left.len()).zip(right.len() - suffix..right.len()));
+    pairs
 }
 
 /// Returns those of `lines` that are in `others` too, and the index that each of them has in `lines`.

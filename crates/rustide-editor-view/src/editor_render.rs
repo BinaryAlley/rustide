@@ -98,11 +98,10 @@ impl EditorView {
         let triangle_height = metrics.editor_change_mark_triangle_height.get() * geometry.scale;
         let marks = self.change_tracking.frame_marks(model, frame, geometry, self.scroll_top, triangle_height);
         let layout = ScrollBarLayout {
-            rows: self.scrolled_height(),
+            rows: display.row_count().max(1),
             visible: geometry.rows_in(track_height),
             track: track_height,
             minimum: metrics.editor_change_mark_scroll_min_height.get(),
-            hint_height: self.hint_height,
         };
         let scroll_bar = self.change_tracking.scroll_bar_marks(display, model.snapshot().line_count(), layout);
         let tooltips = change_mark_tooltips(&marks, geometry);

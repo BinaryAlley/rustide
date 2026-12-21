@@ -874,6 +874,8 @@ pub struct ThemeMetrics {
     pub git_history_arrow_half: LogicalPixels,
     /// The height of the outgoing arrow's head (GITHISTORY-032).
     pub git_history_arrow_head: LogicalPixels,
+    /// The thickness of the lines of the outgoing arrow (GITHISTORY-032).
+    pub git_history_arrow_stroke: LogicalPixels,
     /// How many times as large as usual all this is, which is 1 but over a text that is zoomed ([`crate::Theme::over_text_at`]). For the few distances that
     /// are part of a drawing and no size of the theme.
     pub zoom_factor: f32,

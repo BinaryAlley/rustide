@@ -94,6 +94,23 @@ fn line_changes_when_one_line_becomes_several_should_mark_them_all_changed() {
     assert_eq!(found, vec![expected]);
 }
 
+/// Covers EDITOR-133 and the operator's comparison with Visual Studio (2026-12-21): the empty line after the last line break is not paired with a blank
+/// line inside the other text, which would split one replaced block into changed lines and a following added block.
+#[test]
+fn line_changes_when_both_texts_end_with_a_line_break_should_keep_the_last_empty_line_at_the_end() {
+    // Arrange: the last line of each text is empty after its final line break; the right text also has an empty line inside.
+    let left = "a\nb\nc\nd\n";
+    let right = "a\nx\ny\n\nz\nw\n";
+
+    // Act
+    let found = changes(left, right);
+
+    // Assert
+    let lines = line_range(right, 1..6);
+    let expected = LineChange { kind: ChangeMarkKind::Changed, range: ByteOffset::new(lines.start)..ByteOffset::new(lines.end) };
+    assert_eq!(found, vec![expected]);
+}
+
 /// Covers AGENTS.md rule 25: a change carries byte offsets of the text it was computed for, and of no other.
 #[test]
 fn line_changes_when_the_right_text_is_edited_should_return_ranges_of_that_text() {

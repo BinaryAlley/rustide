@@ -432,12 +432,14 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   bar's full width, at the place in the bar that matches the caret's line in the document (capture; THEMEDARK-061). It
   is beside the thumb while the line is in view, and beside its middle when the line is in the middle of the view
   (operator with a capture, 2026-12-20); the same holds for the other marks.
-- **EDITOR-038** — The vertical scroll bar also shows the marks of EDITOR-007 at its left side, 5 px wide (operator's
-  side-by-side comparison with the product, 2026-12-21), at the place that matches the lines, in the same colors, filled
-  or hollow in the same way; a deletion is a filled or hollow box in red as tall as a line, centred on the place where
-  the lines were, so it reaches the changed lines below it (published screenshot; capture for the striped blue one and
-  its width; operator, 2026-12-21). A mark is as tall as the lines it covers and at least 3 px tall (decision). Other
-  marks (errors, breakpoints, find results) are out of scope.
+- **EDITOR-038** — The vertical scroll bar also shows the marks of EDITOR-007 at its left side, 6 px wide (capture;
+  confirmed in the operator's side-by-side comparison with the product, 2026-12-21), at the place that matches the lines,
+  in the same colors, filled or hollow in the same way. The marks stand for the text's lines alone: reference hints above
+  lines take no room in them, so they do not shift marks or open gaps around hinted lines (operator, 2026-12-21). A
+  deletion is a filled or hollow box in red as tall as a line, starting just above the line and reaching the changed
+  lines below it (published screenshot; capture for the striped blue one and its width; operator, 2026-12-21). A mark is
+  as tall as the lines it covers and at least 3 px tall (decision). Other marks (errors, breakpoints, find results) are
+  out of scope.
 - **EDITOR-039** — **The horizontal scroll bar** is a left triangle, a thumb 9 px tall in the same gray as the vertical
   thumb, and a right triangle (capture). Where it is, is the setting `editor.horizontal-scroll-bar-location` (options
   page, "Editor horizontal scrollbar location"), which agents may change:
