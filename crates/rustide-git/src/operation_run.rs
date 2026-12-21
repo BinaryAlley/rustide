@@ -67,6 +67,8 @@ pub(crate) struct OperationRun {
     progress: Option<Sender<OperationProgress>>,
     /// Whether the operation can be stopped right now, shared with the service (GITBASE-032).
     is_cancellable: Option<Arc<AtomicBool>>,
+    /// Whether the user confirmed staging files in conflict that still hold conflict markers (GITCONFLICT-021).
+    is_conflict_markers_confirmed: bool,
 }
 
 /// The commit that an operation makes before it pushes or syncs (GITCHANGES-039).
@@ -120,7 +122,23 @@ impl OperationRun {
     pub(crate) fn new(program: GitProgram, top_folder: PathBuf, cancellation: Arc<CommitCancellation>) -> Self {
         let questions = RepositoryRead::new(program.clone(), top_folder.clone(), Arc::default());
         let recycle_bin = program.recycle_bin();
-        Self { program, top_folder, questions, cancellation, lock_patience: LOCK_PATIENCE, recycle_bin, progress: None, is_cancellable: None }
+        Self {
+            program,
+            top_folder,
+            questions,
+            cancellation,
+            lock_patience: LOCK_PATIENCE,
+            recycle_bin,
+            progress: None,
+            is_cancellable: None,
+            is_conflict_markers_confirmed: false,
+        }
+    }
+
+    /// Returns the operation that stages files whose conflict markers the user confirmed to stage anyway (GITCONFLICT-021).
+    pub(crate) fn with_confirmed_conflict_markers(mut self) -> Self {
+        self.is_conflict_markers_confirmed = true;
+        self
     }
 
     /// Returns the operation that reports Git's progress to `progress` and shares whether it can be stopped right now through `is_cancellable`
@@ -284,8 +302,10 @@ impl OperationRun {
     /// Merges `branch` into the current branch (GITBRANCH-060). A conflict is reported as [`FailureReason::Conflicts`]; changes that are in the way are
     /// left to Git, which refuses them (GITBRANCH-063).
     fn merge(&self, branch: &str, is_commit_made: bool) -> Result<(), OperationOutcome> {
+        let branch = checked_argument(branch, "The branch")?;
+        let reference = self.branch_reference(branch);
         let mode = if is_commit_made { "--no-edit" } else { "--no-commit" };
-        let run = self.change_run(&["merge", mode, branch], b"")?;
+        let run = self.change_run(&["merge", mode, &reference], b"")?;
         if run.status.success() {
             return Ok(());
         }
@@ -296,7 +316,9 @@ impl OperationRun {
     /// Puts the current branch's own commits on top of `branch` (GITBRANCH-061). Conflicts leave the rebase in progress; a refusal because of uncommitted
     /// changes is [`FailureReason::ChangesInTheWay`] (GITBRANCH-063).
     fn rebase(&self, branch: &str) -> Result<(), OperationOutcome> {
-        let run = self.change_run(&["rebase", branch], b"")?;
+        let branch = checked_argument(branch, "The branch")?;
+        let reference = self.branch_reference(branch);
+        let run = self.change_run(&["rebase", &reference], b"")?;
         if run.status.success() {
             return Ok(());
         }
@@ -377,6 +399,22 @@ impl OperationRun {
     fn has_unmerged(&self) -> Result<bool, OperationOutcome> {
         let unmerged = self.ask(&["ls-files", "--unmerged", "-z"], |output| read_paths(output, |record| record.get(..)))?;
         Ok(!unmerged.is_empty())
+    }
+
+    /// Returns the full reference of `branch`, which tells a branch from a tag of the same name: the local branch when there is one, otherwise the
+    /// remote branch as the picker shows it, and the local reference when there is neither so that Git refuses it (GITBRANCH-060, GITBRANCH-061).
+    fn branch_reference(&self, branch: &str) -> String {
+        let local = format!("refs/heads/{branch}");
+        if self.reference_exists(&local) {
+            return local;
+        }
+        let remote = format!("refs/remotes/{branch}");
+        if self.reference_exists(&remote) { remote } else { local }
+    }
+
+    /// Returns whether `reference` names a commit in the repository.
+    fn reference_exists(&self, reference: &str) -> bool {
+        self.ask(&["rev-parse", "--verify", "--quiet", reference], read_text).is_ok()
     }
 
     /// Switches to the local branch `branch` (GITBRANCH-020).
@@ -628,7 +666,9 @@ impl OperationRun {
     /// folder, staging the deletion must not stage what is in the folder.
     fn stage(&self, paths: &[RepositoryPath]) -> Result<(), OperationOutcome> {
         self.check_temporary_files(paths)?;
-        self.check_conflicts(paths)?;
+        if !self.is_conflict_markers_confirmed {
+            self.check_conflicts(paths)?;
+        }
         self.check_presence(paths)?;
         self.change(&["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], &zero_separated(paths))
     }
@@ -1491,7 +1531,7 @@ fn read_committed_entries(mut output: &mut dyn BufRead, wanted: &HashSet<&[u8]>)
 /// Returns the number of the first line of the file at `path` that is a conflict marker, or `None` when there is none or no such file. Git leaves at least
 /// seven of the same character at the start of a line, with a space or nothing after them. The line of "=" between the versions is not looked for, because it
 /// can be a heading, and it never stands alone.
-fn marker_line(path: &Path) -> io::Result<Option<usize>> {
+pub(crate) fn marker_line(path: &Path) -> io::Result<Option<usize>> {
     let file = match File::open(path) {
         Ok(file) if file.metadata()?.is_file() => file,
         Ok(_) => return Ok(None),

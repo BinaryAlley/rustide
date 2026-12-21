@@ -244,7 +244,8 @@ impl BarMessage {
             }),
             Some(OperationOutcome::Failed { reason, message }) => {
                 let text = failure_text(kind, reason, message);
-                Some(Self { is_warning: true, text, details: Some(message.clone()), action: None, clears_when_conflicts_are_gone: false, commit_link: None })
+                let clears_when_conflicts_are_gone = matches!(reason, FailureReason::Conflicts);
+                Some(Self { is_warning: true, text, details: Some(message.clone()), action: None, clears_when_conflicts_are_gone, commit_link: None })
             }
             None => Some(Self::failure(kind, "Nobody knows how it ended, because Git could not be followed.")),
         }

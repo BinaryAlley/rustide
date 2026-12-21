@@ -4,8 +4,9 @@ use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, Comman
 use rustide_user_interface::{DELETE_FILES, DISCARD_UNSAVED_WORK, PUSH as PUSH_PERMISSION};
 
 use crate::{
-    BranchReference, COMMIT, ChangeKind, ChangeSection, ChangedFile, CommitScope, ConflictSide, GitOperation, IdentityScope, OngoingOperationKind,
+    BranchList, BranchReference, COMMIT, ChangeKind, ChangeSection, ChangedFile, CommitScope, ConflictSide, GitOperation, IdentityScope, OngoingOperationKind,
     RepositoryPath, RepositorySnapshot, ResetMode, Stash, StashApplyMode, StashKind,
+    branch_name::name_rules_problem,
     changes_filter::ChangesFilter,
     changes_selection::{SelectedPath, SelectedRows},
     commit_messages::committed_text,
@@ -1058,7 +1059,7 @@ impl OperationCommand {
                 }
                 Ok(GitOperation::Rebase { branch })
             }
-            Self::CheckoutBranch => required_argument(arguments, "branch").map(|branch| GitOperation::CheckoutBranch { branch }),
+            Self::CheckoutBranch => branch_argument(arguments).map(|branch| GitOperation::CheckoutBranch { branch }),
             Self::CheckoutRemoteBranch => checkout_remote_branch_operation(arguments),
             Self::NewBranch => new_branch_operation(arguments),
             Self::RenameBranch => rename_branch_operation(arguments),
@@ -1328,6 +1329,9 @@ fn delete_remote_branch_operation(snapshot: &RepositorySnapshot, arguments: &Com
     let Some((remote, branch)) = remote_branch_parts(snapshot, branch) else {
         return Err(format!("{branch} is not a branch of a remote. Only branches on a server can be deleted here."));
     };
+    if branch.starts_with('-') {
+        return Err(format!("The branch name {branch} cannot begin with a dash."));
+    }
     Ok(GitOperation::DeleteRemoteBranch { remote, branch })
 }
 
@@ -1421,8 +1425,20 @@ pub(crate) fn remote_branch_parts(snapshot: &RepositorySnapshot, branch: &str) -
 }
 
 /// Returns the permissions that an agent needs for `git.delete-branch` with `branch` in `snapshot`.
-pub(crate) fn delete_branch_agent_needs(snapshot: Option<&RepositorySnapshot>, branch: Option<&str>) -> Vec<&'static rustide_commands::AgentPermission> {
-    let is_remote = snapshot.zip(branch).is_some_and(|(snapshot, branch)| remote_branch_parts(snapshot, branch).is_some());
+pub(crate) fn delete_branch_agent_needs(
+    snapshot: Option<&RepositorySnapshot>,
+    listing: Option<&BranchList>,
+    branch: Option<&str>,
+) -> Vec<&'static rustide_commands::AgentPermission> {
+    let Some((snapshot, branch)) = snapshot.zip(branch) else { return vec![&COMMIT] };
+    let is_remote = match listing {
+        Some(listing) => listing.remote_named(branch).is_some() && listing.local_named(branch).is_none(),
+        None => {
+            snapshot.remote_branch_names.iter().any(|name| name == branch)
+                && !snapshot.local_branch_names.iter().any(|name| name == branch)
+                && snapshot.branch.as_deref() != Some(branch)
+        }
+    };
     if is_remote { vec![&PUSH_PERMISSION] } else { vec![&COMMIT] }
 }
 
@@ -1469,10 +1485,16 @@ fn stash_mode_argument(arguments: &CommandArguments) -> Result<StashApplyMode, S
     }
 }
 
-/// Returns the branch that a command names, without spaces around it.
+/// Returns the branch that a command names, without spaces around it, or why the name cannot be used as a branch name (GITBRANCH-061, GITBRANCH-070).
 fn branch_argument(arguments: &CommandArguments) -> Result<String, String> {
     let branch = arguments.get("branch").map_or_default(str::trim);
-    if branch.is_empty() { Err("A branch is needed.".to_owned()) } else { Ok(branch.to_owned()) }
+    if branch.is_empty() {
+        return Err("A branch is needed.".to_owned());
+    }
+    if let Some(problem) = name_rules_problem(branch) {
+        return Err(problem.to_owned());
+    }
+    Ok(branch.to_owned())
 }
 
 /// Returns the argument `name` of `arguments`, or a sentence that says that it is missing.

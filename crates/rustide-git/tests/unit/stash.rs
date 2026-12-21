@@ -117,6 +117,9 @@ fn stashed_file_count_when_files_are_staged_and_new_should_count_what_goes_aside
         push_remote: None,
         server_ahead: Vec::new(),
         conflict_hashes: BTreeMap::new(),
+        conflict_markers: BTreeMap::new(),
+        local_branch_names: Vec::new(),
+        remote_branch_names: Vec::new(),
     };
 
     // Act

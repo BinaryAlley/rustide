@@ -11,9 +11,10 @@ use std::{
 };
 
 use crate::{
-    ChangeSection, CommitCounts, FollowedBranch, GitMessage, GitProgram, GitVersion, LastCommit, OngoingOperation, OngoingOperationKind, Remote, RemoteAhead,
-    RepositoryReading, RepositorySnapshot, ServerCommit, Stash, TagInfo, commit_files::count_listing, history_read, operation_files::OperationFiles,
-    repository_status::RepositoryStatus, running_program::RunningProgram, stash::stash_message_and_branch,
+    ChangeSection, ChangedFile, CommitCounts, FollowedBranch, GitMessage, GitProgram, GitVersion, LastCommit, OngoingOperation, OngoingOperationKind, Remote,
+    RemoteAhead, RepositoryPath, RepositoryReading, RepositorySnapshot, ServerCommit, Stash, TagInfo, commit_files::count_listing, history_read,
+    operation_files::OperationFiles, operation_run::marker_line, repository_status::RepositoryStatus, running_program::RunningProgram,
+    stash::stash_message_and_branch,
 };
 
 /// How many bytes of what Git prints are taken over at once. A repository with 100,000 changed files has a status of about 15 MB.
@@ -41,6 +42,17 @@ struct RepositoryPlace {
     data: PathBuf,
     /// The folder with the data it shares with linked worktrees, which mostly is the same.
     common: PathBuf,
+}
+
+/// The branch references of a repository, as `for-each-ref` prints them.
+#[derive(Debug)]
+struct BranchRefs {
+    /// The names of the local branches, without `refs/heads/`.
+    local_names: Vec<String>,
+    /// The names of the remote branches, without `refs/remotes/`.
+    remote_names: Vec<String>,
+    /// The full reference name and the commit of each remote branch.
+    remote_tips: Vec<(String, String)>,
 }
 
 /// What came out of one run of Git.
@@ -80,8 +92,9 @@ impl RepositoryRead {
         let is_gone = status.commit.is_some() && status.commit_counts.is_none();
         let remotes = self.read_remotes()?;
         let push_remote = status.branch.as_deref().and_then(|branch| self.read_push_remote(branch));
-        let server_ahead = self.read_server_ahead(&status, &remotes)?;
-        let conflict_hashes = read_conflict_hashes(&place.top, &status.files);
+        let branch_refs = self.read_branch_refs()?;
+        let server_ahead = self.read_server_ahead(&status, &remotes, &branch_refs.remote_tips)?;
+        let (conflict_hashes, conflict_markers) = read_conflict_files(&place.top, &status.files);
         let prepared_message = ongoing_operation.is_some().then(|| self.read_prepared_message(&place.data)).flatten();
         let last_commit = status.commit.as_ref().and_then(|_| self.read_last_commit());
         let data_folders = if place.data == place.common { vec![place.data] } else { vec![place.common, place.data] };
@@ -107,6 +120,9 @@ impl RepositoryRead {
             push_remote,
             server_ahead,
             conflict_hashes,
+            conflict_markers,
+            local_branch_names: branch_refs.local_names,
+            remote_branch_names: branch_refs.remote_names,
         })
     }
 
@@ -317,19 +333,43 @@ impl RepositoryRead {
         if run.status.success() { run.into_output().ok().map(|value| value.trim().to_owned()).filter(|value| !value.is_empty()) } else { None }
     }
 
+    /// Reads the local and remote branch references of the repository (GITBRANCH-053, GITBRANCH-060, GITREMOTE-044).
+    fn read_branch_refs(&self) -> Result<BranchRefs, RepositoryReading> {
+        let format = "--format=%(refname)%00%(objectname)%00%(symref)";
+        let text = self.run_in_folder(&["for-each-ref", format, "refs/heads", "refs/remotes"], read_text)?.into_output()?;
+        let mut refs = BranchRefs { local_names: Vec::new(), remote_names: Vec::new(), remote_tips: Vec::new() };
+        for line in text.lines() {
+            let mut fields = line.split('\0');
+            let (Some(reference), Some(object), Some(symref)) = (fields.next(), fields.next(), fields.next()) else { continue };
+            if !symref.is_empty() {
+                continue;
+            }
+            if let Some(name) = reference.strip_prefix("refs/heads/") {
+                refs.local_names.push(name.to_owned());
+            } else if let Some(name) = reference.strip_prefix("refs/remotes/") {
+                refs.remote_names.push(name.to_owned());
+                refs.remote_tips.push((reference.to_owned(), object.to_owned()));
+            }
+        }
+        Ok(refs)
+    }
+
     /// Reads the commits that the remote branches named after the checked-out branch have and the branch does not (GITREMOTE-044).
-    fn read_server_ahead(&self, status: &RepositoryStatus, remotes: &[Remote]) -> Result<Vec<RemoteAhead>, RepositoryReading> {
+    fn read_server_ahead(
+        &self,
+        status: &RepositoryStatus,
+        remotes: &[Remote],
+        remote_tips: &[(String, String)],
+    ) -> Result<Vec<RemoteAhead>, RepositoryReading> {
         let (Some(branch), false) = (status.branch.as_deref(), remotes.is_empty()) else { return Ok(Vec::new()) };
-        let refs = self.run_in_folder(&["for-each-ref", "--format=%(refname)%00%(objectname)", "refs/remotes"], read_text)?.into_output()?;
-        let tips: Vec<(&str, &str)> = refs.lines().filter_map(|line| line.split_once('\0')).collect();
         let mut ahead = Vec::new();
         for remote in remotes {
             let refname = format!("refs/remotes/{}/{branch}", remote.name);
-            let Some((_, tip)) = tips.iter().find(|(name, _)| *name == refname) else { continue };
-            if status.commit.as_deref() == Some(*tip) {
+            let Some((_, tip)) = remote_tips.iter().find(|(name, _)| *name == refname) else { continue };
+            if status.commit.as_deref() == Some(tip.as_str()) {
                 continue;
             }
-            let mut arguments = vec!["log", "-z", "--format=%h%x00%ae%x00%an%x00%s", tip];
+            let mut arguments = vec!["log", "-z", "--format=%h%x00%ae%x00%an%x00%s", tip.as_str()];
             if status.commit.is_some() {
                 arguments.extend(["--not", "HEAD"]);
             }
@@ -477,21 +517,26 @@ fn unreadable(problem: &str) -> RepositoryReading {
     RepositoryReading::Unreadable { message: GitMessage::from_output(problem.as_bytes()) }
 }
 
-/// Returns the hashes of the files in conflict on disk, by path, for telling later whether one was edited (GITCONFLICT-022).
-fn read_conflict_hashes(top_folder: &Path, files: &[crate::ChangedFile]) -> BTreeMap<crate::RepositoryPath, u64> {
+/// Returns the hashes of the files in conflict on disk, by path, for telling later whether one was edited (GITCONFLICT-022), and the first line with a
+/// conflict marker of each that has one (GITCONFLICT-021).
+fn read_conflict_files(top_folder: &Path, files: &[ChangedFile]) -> (BTreeMap<RepositoryPath, u64>, BTreeMap<RepositoryPath, usize>) {
     let mut hashes = BTreeMap::new();
+    let mut markers = BTreeMap::new();
     for file in files.iter().filter(|file| file.section == ChangeSection::Unmerged) {
-        if let Some(hash) = repository_file_hash(top_folder, &file.path) {
+        let Some(relative) = file.path.to_path() else { continue };
+        let place = top_folder.join(relative);
+        if let Some(hash) = repository_file_hash(&place) {
             hashes.insert(file.path.clone(), hash);
         }
+        if let Ok(Some(line)) = marker_line(&place) {
+            markers.insert(file.path.clone(), line);
+        }
     }
-    hashes
+    (hashes, markers)
 }
 
-/// Returns the FNV-1a hash of the file `path` below `top_folder`, or `None` when there is no such file.
-fn repository_file_hash(top_folder: &Path, path: &crate::RepositoryPath) -> Option<u64> {
-    let relative = path.to_path()?;
-    let place = top_folder.join(relative);
+/// Returns the FNV-1a hash of the file at `place`, or `None` when there is no such file.
+fn repository_file_hash(place: &Path) -> Option<u64> {
     if !place.metadata().ok()?.is_file() {
         return None;
     }

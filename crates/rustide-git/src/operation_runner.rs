@@ -15,6 +15,12 @@ pub trait OperationRunner: fmt::Debug + Send + Sync {
     /// Starts `operation` in the repository whose top folder is `top_folder` and returns at once. Whoever calls it never has two operations running
     /// (GITBASE-030).
     fn start_operation(&self, top_folder: &Path, operation: GitOperation) -> RunningOperation;
+
+    /// Starts `operation`, which the user confirmed after a question, such as staging files that still hold conflict markers (GITCONFLICT-021). Runners that
+    /// do not tell the two apart do what [`OperationRunner::start_operation`] does.
+    fn start_confirmed_operation(&self, top_folder: &Path, operation: GitOperation) -> RunningOperation {
+        self.start_operation(top_folder, operation)
+    }
 }
 
 /// An operation that was started. Unlike a read it goes on when this is dropped, because nothing may be ended halfway (GITBASE-095).

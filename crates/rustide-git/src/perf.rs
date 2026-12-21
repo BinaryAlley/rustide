@@ -46,6 +46,9 @@ pub fn measure_state_takeover(top_folder: &Path, files: Vec<ChangedFile>) -> Sta
         push_remote: None,
         server_ahead: Vec::new(),
         conflict_hashes: BTreeMap::new(),
+        conflict_markers: BTreeMap::new(),
+        local_branch_names: Vec::new(),
+        remote_branch_names: Vec::new(),
         last_commit: None,
     };
     let tree_started = Instant::now();

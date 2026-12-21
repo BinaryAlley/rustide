@@ -7,10 +7,13 @@ use rustide_commands::{CommandError, CommandId, CommandOrigin};
 use rustide_platform::RecycleBin;
 use rustide_user_interface::{DISCARD_UNSAVED_WORK, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService};
 
-use crate::{COMMIT, RepositoryPath, RepositorySnapshot};
+use crate::{COMMIT, ChangeSection, RepositoryPath, RepositorySnapshot};
 
 /// The identifier of the undo confirmation question (GITCHANGES-062).
 pub(crate) const UNDO_CHANGES_KIND: &str = "git.undo-changes";
+
+/// The identifier of the question before staging files in conflict that still hold conflict markers (GITCONFLICT-021).
+pub(crate) const STAGE_WITH_MARKERS_KIND: &str = "git.stage-with-markers";
 
 /// The identifier of the question before amending a commit that is on a server (GITCHANGES-074).
 pub(crate) const AMEND_ON_SERVER_KIND: &str = "git.amend-on-server";
@@ -21,6 +24,9 @@ pub(crate) const UNDO_ANSWER: &str = "undo";
 /// The answer that amends the commit.
 pub(crate) const AMEND_ANSWER: &str = "amend";
 
+/// The answer that stages files that still hold conflict markers (GITCONFLICT-021).
+pub(crate) const STAGE_ANYWAY_ANSWER: &str = "stage-anyway";
+
 /// The answer that starts nothing.
 pub(crate) const CANCEL_ANSWER: &str = "cancel";
 
@@ -29,6 +35,9 @@ const UNDO: QuestionAnswer = QuestionAnswer { id: UNDO_ANSWER, permissions: &[&D
 
 /// The answer that amends a commit on the server. For an agent it needs Commit (GITBASE-084, GITBASE-087).
 const AMEND: QuestionAnswer = QuestionAnswer { id: AMEND_ANSWER, permissions: &[&COMMIT], is_default: false, is_way_out: false };
+
+/// The answer that stages files that still hold conflict markers. For an agent it needs no permission, because staging is harmless (GITBASE-084).
+const STAGE_ANYWAY: QuestionAnswer = QuestionAnswer { id: STAGE_ANYWAY_ANSWER, permissions: &[], is_default: false, is_way_out: false };
 
 /// The default answer and way out of these questions (QUESTION-020, QUESTION-021).
 const CANCEL: QuestionAnswer = QuestionAnswer { id: CANCEL_ANSWER, permissions: &[], is_default: true, is_way_out: true };
@@ -49,13 +58,21 @@ const AMEND_ON_SERVER: QuestionKind = QuestionKind {
     user_only: None,
 };
 
+/// The question before staging files in conflict that still hold conflict markers (GITCONFLICT-021).
+const STAGE_WITH_MARKERS: QuestionKind = QuestionKind {
+    id: STAGE_WITH_MARKERS_KIND,
+    description: "Whether files in conflict that still hold conflict markers are staged as they are, which resolves the conflict with the markers in them.",
+    answers: &[STAGE_ANYWAY, CANCEL],
+    user_only: None,
+};
+
 /// Registers the questions of this file.
 ///
 /// # Errors
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_change_questions(app: &mut App) -> Result<(), CommandError> {
-    [UNDO_CHANGES, AMEND_ON_SERVER]
+    [UNDO_CHANGES, AMEND_ON_SERVER, STAGE_WITH_MARKERS]
         .into_iter()
         .try_for_each(|kind| QuestionService::register(app, kind).map_err(|_| CommandError::DuplicateId { id: CommandId::new(kind.id) }))
 }
@@ -153,6 +170,64 @@ pub(crate) fn absolute_folder(top_folder: &Path, path: &RepositoryPath) -> Optio
         place.push(part);
     }
     Some(place.display().to_string())
+}
+
+/// The files in conflict that still hold conflict markers, with the first line that has one (GITCONFLICT-021, GITBASE-063).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StageMarkersFacts {
+    /// The repository's top folder.
+    pub(crate) top_folder: PathBuf,
+    /// The files that hold conflict markers, sorted by path, each with its first line.
+    pub(crate) files: Vec<(RepositoryPath, usize)>,
+}
+
+impl StageMarkersFacts {
+    /// Returns the facts of staging `paths`, of which those in conflict in `snapshot` that hold conflict markers are named, or `None` when none does.
+    pub(crate) fn of(snapshot: &RepositorySnapshot, paths: &[RepositoryPath]) -> Option<Self> {
+        let mut files: Vec<(RepositoryPath, usize)> = paths
+            .iter()
+            .filter(|path| snapshot.files.iter().any(|file| file.section == ChangeSection::Unmerged && file.path == **path))
+            .filter_map(|path| snapshot.conflict_markers.get(path).map(|line| (path.clone(), *line)))
+            .collect();
+        files.sort_unstable_by(|(one, _), (other, _)| one.as_bytes().cmp(other.as_bytes()));
+        files.dedup_by(|(one, _), (other, _)| one == other);
+        (!files.is_empty()).then(|| Self { top_folder: snapshot.top_folder.clone(), files })
+    }
+}
+
+/// Returns the question before staging files that still hold conflict markers (GITCONFLICT-021, GITBASE-061).
+pub(crate) fn stage_markers_question(facts: &StageMarkersFacts, origin: CommandOrigin) -> Question {
+    let items = facts
+        .files
+        .iter()
+        .map(|(path, line)| {
+            let shown = path.to_shown_text();
+            let name = shown.rsplit('/').next().unwrap_or(&shown).to_owned();
+            QuestionItem::new(SharedString::from(name)).with_path(absolute_path(&facts.top_folder, path)).with_detail(format!("line {line}"))
+        })
+        .collect();
+    let text = match facts.files.as_slice() {
+        [(path, line)] => format!(
+            "{} still holds a conflict marker in line {line}. Staging it resolves the conflict with the file as it is on disk, markers included.",
+            path.to_shown_text()
+        ),
+        [(path, line), ..] => format!(
+            "{} files in conflict still hold conflict markers, the first in {} in line {line}. Staging them resolves the conflicts with the files as they are on disk, markers included.",
+            facts.files.len(),
+            path.to_shown_text()
+        ),
+        [] => "Files in conflict still hold conflict markers. Staging them resolves the conflicts with the files as they are on disk, markers included."
+            .to_owned(),
+    };
+    Question {
+        kind: STAGE_WITH_MARKERS_KIND,
+        origin,
+        title: "Stage with Conflict Markers".into(),
+        text: text.into(),
+        items,
+        note: Some("The conflict markers are committed as they are unless you remove them later.".into()),
+        labels: vec![(STAGE_ANYWAY_ANSWER, "Stage Anyway".into()), (CANCEL_ANSWER, "Cancel".into())],
+    }
 }
 
 /// What the amend question names, and what a question that was answered must still find (GITBASE-063).

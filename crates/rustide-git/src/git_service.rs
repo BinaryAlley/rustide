@@ -36,7 +36,10 @@ use crate::{
     branches_data::BranchesData,
     change_marks,
     changes_commands::{MANAGE_REMOTES, OPEN_IN_BROWSER, STAGE_RENAME},
-    changes_questions::{AMEND_ANSWER, AmendFacts, CANCEL_ANSWER, UNDO_ANSWER, UndoFacts, amend_question, register_change_questions, undo_question},
+    changes_questions::{
+        AMEND_ANSWER, AmendFacts, CANCEL_ANSWER, STAGE_ANYWAY_ANSWER, StageMarkersFacts, UNDO_ANSWER, UndoFacts, amend_question, register_change_questions,
+        stage_markers_question, undo_question,
+    },
     changes_selection::{SelectedPath, SelectedRows},
     commit_files_state::CommitFilesState,
     commit_messages::{CommitMessages, committed_text},
@@ -181,6 +184,8 @@ pub struct GitService {
     bar_message: Option<BarMessage>,
     /// The content of the files in conflict when they were first seen, to tell when one was edited since the conflict arose (GITCONFLICT-022).
     conflict_baseline: BTreeMap<RepositoryPath, Option<u64>>,
+    /// The numbers of stage operations whose conflict markers the user confirmed to stage anyway (GITCONFLICT-021).
+    confirmed_marker_stages: BTreeSet<u64>,
     /// The remote and branch that a push-like operation that runs will push to, for the question after a refused push (GITREMOTE-042).
     running_push_target: Option<PushTarget>,
     /// The dialog for the repository's remotes (GITREMOTE-060).
@@ -400,6 +405,8 @@ enum ConfirmationFacts {
     RemoveRemote(RemoveRemoteFacts),
     /// The branch on the server that is deleted (GITBRANCH-053).
     DeleteRemoteBranch(DeleteRemoteBranchFacts),
+    /// The files in conflict that still hold conflict markers and are staged anyway (GITCONFLICT-021).
+    StageMarkers(StageMarkersFacts),
 }
 
 impl ConfirmationFacts {
@@ -425,6 +432,7 @@ impl ConfirmationFacts {
                 | (Self::ReplaceFile(_), Self::ReplaceFile(_))
                 | (Self::RemoveRemote(_), Self::RemoveRemote(_))
                 | (Self::DeleteRemoteBranch(_), Self::DeleteRemoteBranch(_))
+                | (Self::StageMarkers(_), Self::StageMarkers(_))
         )
     }
 
@@ -449,6 +457,7 @@ impl ConfirmationFacts {
             Self::ReplaceFile(_) => REPLACE_ANSWER,
             Self::RemoveRemote(_) => REMOVE_REMOTE_ANSWER,
             Self::DeleteRemoteBranch(_) => DELETE_REMOTE_BRANCH_ANSWER,
+            Self::StageMarkers(_) => STAGE_ANYWAY_ANSWER,
         }
     }
 }
@@ -616,6 +625,7 @@ impl GitService {
             identity: IdentityState::default(),
             bar_message: None,
             conflict_baseline: BTreeMap::new(),
+            confirmed_marker_stages: BTreeSet::new(),
             running_push_target: None,
             remotes: RemotesState::default(),
             messages: CommitMessages::new(message_folder, context.background_executor()),
@@ -1129,9 +1139,9 @@ impl GitService {
             OperationCommand::DeleteRemoteBranch => {
                 let needing = service.downgrade();
                 let needs: CommandAgentNeeds = Rc::new(move |arguments, needs_app| {
-                    let Some(git) = needing.upgrade() else { return Ok(delete_branch_agent_needs(None, None)) };
+                    let Some(git) = needing.upgrade() else { return Ok(delete_branch_agent_needs(None, None, None)) };
                     let git = git.read(needs_app);
-                    Ok(delete_branch_agent_needs(git.state.snapshot(), arguments.get("branch")))
+                    Ok(delete_branch_agent_needs(git.state.snapshot(), git.branches.listing(), arguments.get("branch")))
                 });
                 CommandDispatcher::set_agent_needs(app, command.command().id, needs);
             }
@@ -1474,6 +1484,7 @@ impl GitService {
         self.messages.leave();
         self.bar_message = None;
         self.conflict_baseline.clear();
+        self.confirmed_marker_stages.clear();
         self.running_push_target = None;
         self.close_remotes_dialog(context);
         self.selected_rows = SelectedRows::default();
@@ -1541,9 +1552,10 @@ impl GitService {
         if unsaved().eq(self.unsaved_documents.iter().map(PathBuf::as_path)) {
             return;
         }
-        let is_one_saved = self.unsaved_documents.iter().any(|path| well.find(path).is_some_and(|entry| !entry.is_dirty(context)));
+        let saved: Vec<PathBuf> = self.unsaved_documents.iter().filter(|path| well.find(path).is_some_and(|entry| !entry.is_dirty(context))).cloned().collect();
         self.unsaved_documents = unsaved().map(Path::to_owned).collect();
-        if is_one_saved && self.state.can_change() {
+        let is_only_ignored = self.state.snapshot().is_some_and(|snapshot| !saved.is_empty() && saved.iter().all(|path| snapshot.is_ignored(path)));
+        if !saved.is_empty() && self.state.can_change() && !is_only_ignored {
             self.note_change(context);
         }
     }
@@ -1731,6 +1743,35 @@ impl GitService {
             fields.insert("message".to_owned(), self.bar_message.as_ref().map_or(Value::Null, BarMessage::to_json));
         }
         state
+    }
+
+    /// Returns why the branch that `command` names in `arguments` cannot be used in `snapshot`, when it cannot (GITBRANCH-053, GITBRANCH-060,
+    /// GITBRANCH-061, GITBRANCH-070). A branch known from the branch list is checked there, otherwise against the branch names that the snapshot
+    /// holds; a branch that is only in a snapshot that does not list branches is left to Git for a rebase.
+    fn check_branch_argument(&self, command: OperationCommand, snapshot: &RepositorySnapshot, arguments: &CommandArguments) -> Result<(), String> {
+        let Some(branch) = arguments.get("branch").map(str::trim).filter(|branch| !branch.is_empty()) else { return Ok(()) };
+        let exists = self.branch_exists(snapshot, branch);
+        if command == OperationCommand::MergeBranch && exists != Some(true) {
+            return Err(format!("There is no branch named {branch}."));
+        }
+        if command == OperationCommand::RebaseBranch && exists == Some(false) {
+            return Err(format!("There is no branch named {branch}."));
+        }
+        Ok(())
+    }
+
+    /// Returns whether `branch` is a branch of the repository in `snapshot`, or `None` when the snapshot does not tell which branches exist.
+    fn branch_exists(&self, snapshot: &RepositorySnapshot, branch: &str) -> Option<bool> {
+        if snapshot.branch.as_deref() == Some(branch) {
+            return Some(true);
+        }
+        if let Some(listing) = self.branches.listing() {
+            return Some(listing.local_named(branch).is_some() || listing.remote_named(branch).is_some());
+        }
+        if snapshot.local_branch_names.is_empty() && snapshot.remote_branch_names.is_empty() {
+            return None;
+        }
+        Some(snapshot.local_branch_names.iter().any(|name| name == branch) || snapshot.remote_branch_names.iter().any(|name| name == branch))
     }
 
     /// Returns why `command` cannot run right now, if so. An operation that is in the way comes first, because it ends by itself.
@@ -1958,8 +1999,8 @@ impl GitService {
             GitOperation::DeleteRemoteBranch { remote, branch } => {
                 Some(ConfirmationFacts::DeleteRemoteBranch(DeleteRemoteBranchFacts::new(snapshot, remote, branch)))
             }
+            GitOperation::Stage { paths } => StageMarkersFacts::of(snapshot, paths).map(ConfirmationFacts::StageMarkers),
             GitOperation::ResolveConflict { .. }
-            | GitOperation::Stage { .. }
             | GitOperation::Unstage { .. }
             | GitOperation::Commit { .. }
             | GitOperation::SetIdentity { .. }
@@ -2037,6 +2078,7 @@ impl GitService {
             ConfirmationFacts::ReplaceFile(facts) => replace_file_question(snapshot, facts, origin),
             ConfirmationFacts::RemoveRemote(facts) => remove_remote_question(facts, origin),
             ConfirmationFacts::DeleteRemoteBranch(facts) => delete_remote_branch_question(facts, origin),
+            ConfirmationFacts::StageMarkers(facts) => stage_markers_question(facts, origin),
         }
     }
 
@@ -2129,7 +2171,11 @@ impl GitService {
             _ => *asked == current,
         };
         if is_same {
-            self.operations.add(requested);
+            let is_confirmed_stage = matches!(asked, ConfirmationFacts::StageMarkers(_));
+            let number = self.operations.add(requested);
+            if is_confirmed_stage {
+                self.confirmed_marker_stages.insert(number);
+            }
             self.start_next_operation(context);
         } else {
             let pending_count = if let ConfirmationFacts::Reset(current_facts) = &current
@@ -2190,6 +2236,7 @@ impl GitService {
                 commits_after_merge: SettingsRegistry::get(context, &COMMIT_CHANGES_AFTER_MERGE),
             },
         )?;
+        self.check_branch_argument(wanted.command, snapshot, &wanted.arguments)?;
         if let GitOperation::DeleteBranch { branch, commit } = &mut operation
             && let Ok(facts) = DeleteFacts::of(snapshot, self.branches.listing(), branch)
         {
@@ -2566,6 +2613,7 @@ impl GitService {
             return;
         }
         let Some((number, requested)) = self.operations.start_next() else { return };
+        let allows_conflict_markers = self.confirmed_marker_stages.remove(&number);
         let RequestedOperation { operation, top_folder, documents, origin, .. } = requested;
         self.dropped_stash = None;
         self.pending_deleted_branch = None;
@@ -2599,7 +2647,11 @@ impl GitService {
                 }
                 return;
             }
-            let Ok(running) = service.update(task_context, |this, update_context| this.run_operation(&top_folder, operation, update_context)) else { return };
+            let Ok(running) =
+                service.update(task_context, |this, update_context| this.run_operation(&top_folder, operation, allows_conflict_markers, update_context))
+            else {
+                return;
+            };
             let outcome = match running {
                 Some(outcome) => outcome.recv().await.ok(),
                 None => None,
@@ -2612,7 +2664,13 @@ impl GitService {
     }
 
     /// Has `operation` done in the repository with the top folder `top_folder`, and returns where its outcome arrives.
-    fn run_operation(&mut self, top_folder: &Path, operation: GitOperation, context: &mut Context<'_, Self>) -> Option<Receiver<OperationOutcome>> {
+    fn run_operation(
+        &mut self,
+        top_folder: &Path,
+        operation: GitOperation,
+        allows_conflict_markers: bool,
+        context: &mut Context<'_, Self>,
+    ) -> Option<Receiver<OperationOutcome>> {
         let commit = pending_commit_of(&operation);
         self.running_push_target = push_target_of(&operation);
         self.pending_drop = None;
@@ -2639,7 +2697,9 @@ impl GitService {
                 Some(PendingSwitch { top_folder: top_folder.to_path_buf(), branch: branch.clone(), kind: SwitchKind::Rebase, local_branch: None });
         }
         self.running_changed_paths = operation.changed_paths(top_folder);
-        let running = self.operation_runner.as_ref()?.start_operation(top_folder, operation);
+        let runner = self.operation_runner.as_ref()?;
+        let running =
+            if allows_conflict_markers { runner.start_confirmed_operation(top_folder, operation) } else { runner.start_operation(top_folder, operation) };
         self.identity.running_commit = commit;
         self.operations.set_canceller(running.canceller);
         self.operations.set_is_cancellable(running.is_cancellable);

@@ -53,6 +53,13 @@ pub struct RepositorySnapshot {
     pub server_ahead: Vec<RemoteAhead>,
     /// The content hashes of the files in conflict as they are on disk now, for telling an edited one later (GITCONFLICT-022).
     pub conflict_hashes: BTreeMap<RepositoryPath, u64>,
+    /// The first line with a conflict marker of each file in conflict that has one (GITCONFLICT-021).
+    pub conflict_markers: BTreeMap<RepositoryPath, usize>,
+    /// The names of the local branches, as Git lists them, for checking a branch argument before asking (GITBRANCH-053, GITBRANCH-060).
+    pub local_branch_names: Vec<String>,
+    /// The names of the remote branches as the picker shows them, such as `origin/main`, for checking a branch argument before asking
+    /// (GITBRANCH-053, GITBRANCH-060).
+    pub remote_branch_names: Vec<String>,
 }
 
 impl RepositorySnapshot {

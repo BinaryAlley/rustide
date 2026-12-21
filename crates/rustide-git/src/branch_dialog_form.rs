@@ -154,6 +154,14 @@ impl BranchDialogForm {
         }
     }
 
+    /// Takes the branch that the renamed branch follows from `listing`, once the branch list has arrived (GITBRANCH-050).
+    pub(crate) fn update_follows(&mut self, listing: Option<&BranchList>) {
+        let BranchDialogKind::Rename { branch, follows } = &mut self.kind else { return };
+        if let Some(found) = listing.and_then(|listing| listing.local_named(branch)) {
+            follows.clone_from(&found.follows);
+        }
+    }
+
     /// Returns the branch on the server that the renamed branch follows, if any.
     pub(crate) fn follows(&self) -> Option<&str> {
         match &self.kind {

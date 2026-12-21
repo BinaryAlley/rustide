@@ -34,7 +34,6 @@ use crate::{
     git_service::{handler, set_check},
     operation_command::{
         BRANCH as BRANCH_ARGUMENTS, NEW_BRANCH as NEW_BRANCH_ARGUMENTS, OperationCommand, RENAME_BRANCH as RENAME_BRANCH_ARGUMENTS, delete_branch_agent_needs,
-        remote_branch_parts,
     },
     saving_before_operation::WantedOperation,
 };
@@ -210,7 +209,7 @@ fn set_agent_needs(service: &Entity<GitService>, app: &mut App) {
     let delete_needs: CommandAgentNeeds = Rc::new(move |arguments, needs_app| {
         let Some(entity) = delete.upgrade() else { return Ok(vec![&crate::COMMIT]) };
         let git = entity.read(needs_app);
-        Ok(delete_branch_agent_needs(git.state().snapshot(), arguments.get("branch")))
+        Ok(delete_branch_agent_needs(git.state().snapshot(), git.branches.listing(), arguments.get("branch")))
     });
     CommandDispatcher::set_agent_needs(app, DELETE_BRANCH, delete_needs);
 }
@@ -354,6 +353,10 @@ impl GitService {
 
     /// Notes that the list of branches changed, so that the picker and the dialog draw it and check names again.
     pub(crate) fn after_branches_changed(&mut self, context: &mut Context<'_, Self>) {
+        let listing = self.branches.listing();
+        if let Some(form) = &mut self.branch_dialog {
+            form.update_follows(listing);
+        }
         if self.picker.is_open {
             refresh_main_window_overlays(context);
         }
@@ -451,6 +454,7 @@ impl GitService {
     /// following it (GITBRANCH-020, GITBRANCH-023).
     pub(crate) fn checkout_branch_command(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let Some(name) = arguments.get("branch").filter(|value| !value.is_empty()) else { return Err("The branch is missing.".to_owned()) };
+        check_branch_argument(name)?;
         self.check_command(OperationCommand::CheckoutBranch, context)?;
         let mut is_missing = false;
         let target = {
@@ -617,6 +621,7 @@ impl GitService {
     /// Opens the Rename dialog for `arguments["branch"]`, or renames it when `name` is there too (GITBRANCH-050).
     pub(crate) fn rename_branch_command(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let Some(branch) = arguments.get("branch").filter(|value| !value.is_empty()) else { return Err("The branch is missing.".to_owned()) };
+        check_branch_argument(branch)?;
         self.check_command(OperationCommand::RenameBranch, context)?;
         let Some(new_name) = arguments.get("name") else {
             let needs_read = {
@@ -702,12 +707,28 @@ impl GitService {
     /// Deletes the local branch that `arguments` names, after asking (GITBRANCH-052, GITBASE-060, GITBASE-063).
     pub(crate) fn delete_branch_command(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
         let Some(branch) = arguments.get("branch").filter(|value| !value.is_empty()) else { return Err("The branch is missing.".to_owned()) };
+        check_branch_argument(branch)?;
         let is_remote = {
             let Some(snapshot) = self.state().snapshot() else { return Err("No solution is open.".to_owned()) };
             match self.branches.listing() {
-                Some(listing) if listing.local_named(branch).is_some() => false,
-                Some(listing) if listing.remote_named(branch).is_some() => true,
-                _ => remote_branch_parts(snapshot, branch).is_some(),
+                Some(listing) => {
+                    if listing.local_named(branch).is_some() {
+                        false
+                    } else if listing.remote_named(branch).is_some() {
+                        true
+                    } else {
+                        return Err(format!("There is no branch named {branch}."));
+                    }
+                }
+                None => {
+                    if snapshot.local_branch_names.iter().any(|name| name == branch) || snapshot.branch.as_deref() == Some(branch) {
+                        false
+                    } else if snapshot.remote_branch_names.iter().any(|name| name == branch) {
+                        true
+                    } else {
+                        return Err(format!("There is no branch named {branch}."));
+                    }
+                }
             }
         };
         if is_remote {
@@ -1197,6 +1218,11 @@ fn is_commit_reference(base_name: &str, commit: Option<&str>) -> bool {
 fn tab_argument(arguments: &CommandArguments) -> Result<BranchTab, String> {
     let name = arguments.get("tab").ok_or_else(|| "The tab is missing.".to_owned())?;
     BranchTab::parse(name).ok_or_else(|| format!("There is no tab {name}. Use locals or remotes."))
+}
+
+/// Returns why `branch` cannot be a branch name a command takes, when it cannot (GITBRANCH-061, GITBRANCH-070).
+fn check_branch_argument(branch: &str) -> Result<(), String> {
+    name_rules_problem(branch).map_or(Ok(()), |problem| Err(problem.to_owned()))
 }
 
 /// Returns the boolean that `text` names: `true` or `false`.

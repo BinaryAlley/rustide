@@ -62,6 +62,9 @@ impl RepositorySnapshotFixture {
             push_remote: overrides.push_remote.resolve(|| None),
             server_ahead: overrides.server_ahead.resolve(Vec::new),
             conflict_hashes: overrides.conflict_hashes.resolve(BTreeMap::new),
+            conflict_markers: overrides.conflict_markers.resolve(BTreeMap::new),
+            local_branch_names: overrides.local_branch_names.resolve(Vec::new),
+            remote_branch_names: overrides.remote_branch_names.resolve(Vec::new),
             branch,
             top_folder,
         }
@@ -120,4 +123,10 @@ pub struct RepositorySnapshotOverrides {
     pub server_ahead: Override<Vec<RemoteAhead>>,
     /// The content hashes of the files in conflict.
     pub conflict_hashes: Override<BTreeMap<RepositoryPath, u64>>,
+    /// The first line with a conflict marker of each file in conflict that has one.
+    pub conflict_markers: Override<BTreeMap<RepositoryPath, usize>>,
+    /// The names of the local branches.
+    pub local_branch_names: Override<Vec<String>>,
+    /// The names of the remote branches, as the picker shows them.
+    pub remote_branch_names: Override<Vec<String>>,
 }
