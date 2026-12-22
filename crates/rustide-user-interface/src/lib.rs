@@ -389,7 +389,7 @@ pub use output_viewport::OutputViewport;
 pub use path_dialog::PathDialog;
 #[cfg(any(test, feature = "fixtures"))]
 pub use path_dialog::fail_path_dialogs;
-pub use pointer_capture::pointer_capture;
+pub use pointer_capture::{DRAG_THRESHOLD, pointer_capture};
 pub use popup_layer::{PopupFocus, popup_backdrop, popup_panel};
 pub use prepared_question::PreparedQuestion;
 pub use question::Question;

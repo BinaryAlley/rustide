@@ -16,8 +16,8 @@ use rustide_text::{
 
 use crate::{
     BracketPair, ClassificationMap, ClassificationToUpdate, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider,
-    LineMeasuring, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining, PreparedChange, ReferenceHints, RegionIndex, SavePoint, Selection,
-    SelectionMode, Selections, StepId, StructureKind, StructureRegion, TextToChange, UpdatedClassification, VirtualSpace, ZoomLevel,
+    LineMeasuring, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining, PaneCarets, PreparedChange, ReferenceHints, RegionIndex, SavePoint,
+    Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion, TextToChange, UpdatedClassification, VirtualSpace, ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_left, word_right},
     caret_steps::home_offset,
@@ -264,6 +264,34 @@ impl EditorModel {
         let fitted =
             selections.all().map(|selection| Selection::new(snapshot.floor_to_character(selection.anchor), snapshot.floor_to_character(selection.head)));
         self.replace_selections(Selections::from_selections(fitted, selections.primary_index()));
+    }
+
+    /// Swaps the carets and selections with `carets`, those of the other pane of a split editor, so that the model edits at the other pane's carets
+    /// and `carets` holds what the model had (SPLIT-012). Nothing of what is under way is lost: a rectangle that is selected, the selections that
+    /// Expand Selection grew from and the pairs that typing inserted go along. The run of typing goes on too, so this can be done just to look at the other
+    /// pane; [`Self::end_typing_run`] ends it.
+    ///
+    /// When the text has changed since `carets` were given in exchange, they are moved along first (AGENTS.md rule 25), and only the carets and their
+    /// selections are left of them.
+    pub fn exchange_carets(&mut self, carets: &mut PaneCarets) {
+        let version = self.buffer.version();
+        if carets.version != version {
+            *carets = PaneCarets::new(carets.selections_in(&self.buffer), version);
+        }
+        mem::swap(&mut self.selections, &mut carets.selections);
+        mem::swap(&mut self.column_selection, &mut carets.column_selection);
+        mem::swap(&mut self.expansions, &mut carets.expansions);
+        mem::swap(&mut self.inserted_pairs, &mut carets.inserted_pairs);
+    }
+
+    /// Returns where `carets`, those of the other pane of a split editor, and their selections are in the text as it is now (SPLIT-012).
+    pub fn selections_of(&self, carets: &PaneCarets) -> Selections {
+        carets.selections_in(&self.buffer)
+    }
+
+    /// Ends the run of typing, so that what is typed next is a step of its own to undo, as moving the caret does.
+    pub const fn end_typing_run(&mut self) {
+        self.history.break_merging();
     }
 
     /// Adds a caret with `selection`, keeping the others, as Ctrl+Alt+click and Ctrl+Alt+drag do; the new caret becomes
@@ -2313,7 +2341,7 @@ impl SwapPlacement {
 
 /// A rectangle of column carets under way: where it started and where its moving corner is (EDITOR-103).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ColumnSelection {
+pub(crate) struct ColumnSelection {
     /// The line and visual column where it started.
     anchor: (LineIndex, usize),
     /// The line and column of its moving corner.

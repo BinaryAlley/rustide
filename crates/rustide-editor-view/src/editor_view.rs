@@ -21,8 +21,8 @@ use parking_lot::Mutex;
 use rustide_commands::CommandArguments;
 use rustide_editor::{
     BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, IndentationProvider, LetterCase, Movement, OpeningBraceStyle,
-    PreparedChange, ReferenceHints, RegionIndex, Selection, SelectionMode, StepId, StructureProvider, TextToChange, ZoomLevel, offset_at_visual_column,
-    visual_column,
+    PreparedChange, ReferenceHints, RegionIndex, Selection, SelectionMode, Selections, StepId, StructureProvider, TextToChange, VirtualSpace, ZoomLevel,
+    offset_at_visual_column, visual_column,
 };
 use rustide_language::{LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_platform::PathDestination;
@@ -56,6 +56,8 @@ use crate::{
     },
     navigation_bar::NavigationBarState,
     scrolled_rows::TopRow,
+    split_drag::SplitDrag,
+    split_editor::EditorSplit,
     symbol_information::InformationBox,
 };
 
@@ -95,7 +97,7 @@ pub struct EditorView {
     /// How many columns the view is scrolled right.
     pub(crate) scroll_left: f32,
     /// The place to show as soon as everything it takes for that was drawn. Scrolling ends it.
-    waiting_place: Option<PlaceToShow>,
+    pub(crate) waiting_place: Option<PlaceToShow>,
     /// Where the text area was drawn last, for hit testing; set while painting.
     pub(crate) text_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The geometry of the last frame.
@@ -189,6 +191,11 @@ pub struct EditorView {
     pub(crate) step_names: HashMap<StepId, SharedString>,
     /// What the file is written like on either side of the steps that put the text of the disk in place.
     pub(crate) loadings: HashMap<StepId, LoadedStep>,
+    /// The split in two panes, while the editor is split (SPLIT-005). The fields above that are about what is in view and where the carets are, are then
+    /// those of one pane.
+    pub(crate) split: Option<EditorSplit>,
+    /// What the pointer is dragging of the split: the split button or the divider (SPLIT-003, SPLIT-016).
+    pub(crate) split_drag: Option<SplitDrag>,
 }
 
 /// How a file is written: its encoding and its line breaks.
@@ -398,6 +405,8 @@ impl EditorView {
                 wanted_focus: None,
                 step_names: HashMap::new(),
                 loadings: HashMap::new(),
+                split: None,
+                split_drag: None,
             };
             view.load(context);
             view
@@ -405,7 +414,7 @@ impl EditorView {
     }
 
     /// Returns the text field of the zoom box (EDITOR-042) and the subscription that follows what is typed into it.
-    fn new_zoom_field(context: &mut Context<'_, Self>) -> (Entity<TextField>, Subscription) {
+    pub(crate) fn new_zoom_field(context: &mut Context<'_, Self>) -> (Entity<TextField>, Subscription) {
         let theme = ActiveTheme::of(context);
         let style = TextFieldStyle {
             caret: to_color(theme.colors.caret),
@@ -981,7 +990,7 @@ impl EditorView {
 
     /// Scrolls so that `line` is `offset_from_top` rows below the top of the view, as it was before outlining changed
     /// the rows around it (EDITOR-094).
-    fn keep_line_at(&mut self, line: LineIndex, offset_from_top: f32) {
+    pub(crate) fn keep_line_at(&mut self, line: LineIndex, offset_from_top: f32) {
         let Some(row) = self.model().map(|model| model.outlining().display_map().row_of_line(line)) else { return };
         self.scroll_to(self.offset_of_row(row) - offset_from_top, self.scroll_left);
     }
@@ -1276,17 +1285,7 @@ impl EditorView {
                     "lineCount": snapshot.line_count(),
                     "isModified": model.is_modified(),
                     "selection": { "anchor": model.selection().anchor.get(), "head": model.selection().head.get() },
-                    "selections": model
-                        .selections()
-                        .all()
-                        .zip(model.selections().virtual_spaces())
-                        .map(|(each, space)| json!({
-                            "anchor": each.anchor.get(),
-                            "head": each.head.get(),
-                            "anchorColumnsPastLineEnd": space.anchor,
-                            "headColumnsPastLineEnd": space.head,
-                        }))
-                        .collect::<Vec<Value>>(),
+                    "selections": selections_state(model.selections()),
                     "primarySelection": model.selections().primary_index(),
                     "caret": { "line": model.caret_line().get().saturating_add(1), "character": model.caret_character_column().saturating_add(1) },
                     "zoomPercent": model.zoom().get(),
@@ -1308,7 +1307,7 @@ impl EditorView {
                 })
             }
         };
-        self.with_change_tracking(self.with_inheritance(self.with_context_menu(state, app)))
+        self.with_split(self.with_change_tracking(self.with_inheritance(self.with_context_menu(state, app))))
     }
 
     /// Returns `state` with the inheritance margin's fields added (INHERIT-041).
@@ -1796,6 +1795,19 @@ async fn work_in_if_large(
 /// Shows `message` in the status bar.
 pub(crate) fn report(app: &mut App, message: String) {
     StatusMessage::set(app, message);
+}
+
+/// Returns `selections` as automation shows them: the ends of each as offsets into the text, and how many columns past the end of its line each end is.
+pub(crate) fn selections_state(selections: &Selections) -> Vec<Value> {
+    let state = |(each, space): (Selection, VirtualSpace)| {
+        json!({
+            "anchor": each.anchor.get(),
+            "head": each.head.get(),
+            "anchorColumnsPastLineEnd": space.anchor,
+            "headColumnsPastLineEnd": space.head,
+        })
+    };
+    selections.all().zip(selections.virtual_spaces()).map(state).collect()
 }
 
 #[cfg(test)]

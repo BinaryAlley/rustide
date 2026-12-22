@@ -9,9 +9,13 @@ use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, ReversibleEdits, Tex
 
 use crate::{
     BraceStructureProvider, BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, LetterCase, Movement,
-    NavigationMember, NavigationOutline, NavigationType, OpeningBraceStyle, RegionIndex, Selection, SelectionMode, Selections, StructureProvider, VirtualSpace,
-    ZoomLevel, editor_model::moved_before_insertions, text_columns,
+    NavigationMember, NavigationOutline, NavigationType, OpeningBraceStyle, PaneCarets, RegionIndex, Selection, SelectionMode, Selections, StructureProvider,
+    VirtualSpace, ZoomLevel, editor_model::moved_before_insertions, text_columns,
 };
+
+/// A change of the text while a pane's carets are kept: what the case is called, the start and the end of the text that is replaced, what replaces it, and
+/// the anchor and head of the kept selection before and after.
+type KeptCaretsCase = (&'static str, usize, usize, &'static str, (usize, usize), (usize, usize));
 
 /// Returns a model of `text` with line feeds and default settings.
 fn model(text: &str) -> EditorModel {
@@ -52,6 +56,11 @@ fn virtual_heads_of(model: &EditorModel) -> Vec<usize> {
 /// Returns every selection of the model as its anchor and head.
 fn carets_of(model: &EditorModel) -> Vec<(usize, usize)> {
     model.selections().all().map(|selection| (selection.anchor.get(), selection.head.get())).collect()
+}
+
+/// Returns the selections of `carets` in the text of `model` as it is now, each as its anchor and head.
+fn carets_of_pane(model: &EditorModel, carets: &PaneCarets) -> Vec<(usize, usize)> {
+    model.selections_of(carets).all().map(|selection| (selection.anchor.get(), selection.head.get())).collect()
 }
 
 #[test]
@@ -2930,4 +2939,130 @@ fn navigation_outline_when_text_is_edited_should_follow_the_edit() {
     // Assert
     let found = editor.navigation_outline().and_then(|outline| outline.types().first()).expect("the type is kept");
     assert_eq!(found.declaration.end.get(), 23);
+}
+
+/// Covers SPLIT-012: each pane of a split editor has its own carets, and the model holds those of one pane at a time.
+#[test]
+fn exchange_carets_when_the_text_is_unchanged_should_swap_the_carets_and_give_them_back() {
+    // Arrange
+    let mut editor = model("one two three");
+    editor.set_selection(Selection::new(ByteOffset::new(4), ByteOffset::new(7)));
+    let mut other = PaneCarets::at_start(editor.version());
+
+    // Act
+    editor.exchange_carets(&mut other);
+    let of_other_pane = carets_of(&editor);
+    let kept: Vec<Selection> = other.selections().all().collect();
+    editor.exchange_carets(&mut other);
+
+    // Assert
+    assert_eq!(of_other_pane, [(0, 0)], "the model edits at the other pane's caret");
+    assert_eq!(kept, [Selection::new(ByteOffset::new(4), ByteOffset::new(7))], "the first pane's selection is kept");
+    assert_eq!(carets_of(&editor), [(4, 7)], "a second exchange gives the first pane's selection back");
+    assert_eq!(carets_of_pane(&editor, &other), [(0, 0)]);
+}
+
+/// Covers SPLIT-012: what one pane selected as a rectangle is still a rectangle when the pane gets its carets back.
+#[test]
+fn exchange_carets_when_a_rectangle_is_selected_should_give_the_rectangle_back() {
+    // Arrange
+    let mut editor = model("abcd\nefgh\n");
+    editor.select_column_rectangle((LineIndex::new(0), 1), (LineIndex::new(1), 3));
+    let rectangle = editor.selected_rectangle();
+    let mut other = PaneCarets::at_start(editor.version());
+
+    // Act
+    editor.exchange_carets(&mut other);
+    let of_other_pane = editor.selected_rectangle();
+    editor.exchange_carets(&mut other);
+
+    // Assert
+    assert!(rectangle.is_some(), "the rectangle is selected");
+    assert_eq!(of_other_pane, None, "the other pane has no rectangle");
+    assert_eq!(editor.selected_rectangle(), rectangle);
+}
+
+/// Covers SPLIT-012 and AGENTS.md rule 25: the carets of the pane that is not edited move along with the text.
+#[test]
+fn exchange_carets_when_the_text_changed_meanwhile_should_move_the_kept_carets_along() {
+    let cases: [KeptCaretsCase; 5] = [
+        ("text inserted before it", 0, 0, "abc", (10, 12), (13, 15)),
+        ("text inserted behind it", 12, 12, "abc", (4, 6), (4, 6)),
+        ("text inserted where it stands", 4, 4, "abc", (4, 4), (4, 4)),
+        ("the text around it replaced", 2, 9, "x", (4, 6), (2, 2)),
+        ("the text up to its end deleted", 5, 13, "", (13, 13), (5, 5)),
+    ];
+
+    for (case, start, end, typed, kept, expected) in cases {
+        // Arrange
+        let mut editor = model("one two three");
+        editor.set_selection(Selection::new(ByteOffset::new(kept.0), ByteOffset::new(kept.1)));
+        let mut other = PaneCarets::at_start(editor.version());
+        editor.exchange_carets(&mut other);
+        editor.set_selection(Selection::new(ByteOffset::new(start), ByteOffset::new(end)));
+        editor.insert_text(typed).expect("the edit applies");
+
+        // Act
+        let read = carets_of_pane(&editor, &other);
+        editor.exchange_carets(&mut other);
+
+        // Assert
+        assert_eq!(read, [expected], "case: {case}: reading the carets shows where they are now");
+        assert_eq!(carets_of(&editor), [expected], "case: {case}");
+        assert_eq!(other.version(), editor.version(), "case: {case}: what was given in exchange belongs to the text as it is");
+    }
+}
+
+/// Covers SPLIT-012: carets of the other pane that come to stand at one place are one caret.
+#[test]
+fn exchange_carets_when_the_text_between_kept_carets_was_deleted_should_merge_them() {
+    // Arrange
+    let mut editor = with_carets("one two three", &[(2, 2), (6, 6)]);
+    let mut other = PaneCarets::at_start(editor.version());
+    editor.exchange_carets(&mut other);
+    editor.set_selection(Selection::new(ByteOffset::new(1), ByteOffset::new(8)));
+    editor.insert_text("").expect("the edit applies");
+
+    // Act
+    editor.exchange_carets(&mut other);
+
+    // Assert
+    assert_eq!(carets_of(&editor), [(1, 1)]);
+}
+
+/// Covers SPLIT-012: looking at the carets of the other pane changes nothing.
+#[test]
+fn selections_of_when_the_text_changed_should_leave_the_kept_carets_and_the_model_as_they_are() {
+    // Arrange
+    let mut editor = model("one two three");
+    let mut other = PaneCarets::at_start(editor.version());
+    editor.set_selection(caret(8));
+    editor.exchange_carets(&mut other);
+    let version = other.version();
+    editor.insert_text("zero ").expect("the edit applies");
+
+    // Act
+    let read = carets_of_pane(&editor, &other);
+
+    // Assert
+    assert_eq!(read, [(13, 13)]);
+    assert_eq!(other.version(), version, "the kept carets still belong to the text that they were kept for");
+    assert_eq!(carets_of(&editor), [(5, 5)]);
+}
+
+/// Covers SPLIT-013: typing that goes on after the focus was in the other pane is a step of its own to undo.
+#[test]
+fn end_typing_run_when_typing_goes_on_should_undo_the_later_typing_alone() {
+    // Arrange
+    let mut editor = model("");
+    editor.insert_text("a").expect("the edit applies");
+    editor.insert_text("b").expect("the edit applies");
+
+    // Act
+    editor.end_typing_run();
+    editor.insert_text("c").expect("the edit applies");
+    editor.undo().expect("the undo applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "ab");
 }

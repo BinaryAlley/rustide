@@ -157,20 +157,20 @@ pub(crate) fn register_go_to_line(app: &mut App) -> Result<(), CommandError> {
         GO_TO_LINE,
         Rc::new(|enabled_app| target_editor(None, enabled_app).is_ok_and(|editor| editor.read(enabled_app).model().is_some())),
     );
-    register(app, open, |view, arguments, context| view.go_to_line_or_ask(arguments.get("line"), context))?;
+    register_for_editor(app, open, |view, arguments, context| view.go_to_line_or_ask(arguments.get("line"), context))?;
     let set_line = Command::new(SET_LINE_TO_GO_TO, "Set Line to Go To").with_parameters(SET_LINE_PARAMETERS);
-    register(app, set_line, |view, arguments, context| view.set_line_to_go_to(arguments.get("text").unwrap_or_default(), context))?;
+    register_for_editor(app, set_line, |view, arguments, context| view.set_line_to_go_to(arguments.get("text").unwrap_or_default(), context))?;
     let confirm = Command::new(CONFIRM_GO_TO_LINE, "Confirm Go To Line").with_parameters(&[PATH_PARAMETER]);
-    register(app, confirm, |view, _, context| view.confirm_go_to_line(context))?;
+    register_for_editor(app, confirm, |view, _, context| view.confirm_go_to_line(context))?;
     let cancel = Command::new(CANCEL_GO_TO_LINE, "Cancel Go To Line").with_parameters(&[PATH_PARAMETER]);
-    register(app, cancel, |view, _, context| view.cancel_go_to_line(context))
+    register_for_editor(app, cancel, |view, _, context| view.cancel_go_to_line(context))
 }
 
 /// What a command does with the editor that it is about.
-type EditorDeed = fn(&mut EditorView, &CommandArguments, &mut Context<'_, EditorView>) -> Result<(), String>;
+pub(crate) type EditorDeed = fn(&mut EditorView, &CommandArguments, &mut Context<'_, EditorView>) -> Result<(), String>;
 
 /// Registers `command`, which does `deed` with the editor that its argument `path` names, or with the active one.
-fn register(app: &mut App, command: Command, deed: EditorDeed) -> Result<(), CommandError> {
+pub(crate) fn register_for_editor(app: &mut App, command: Command, deed: EditorDeed) -> Result<(), CommandError> {
     let run = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
         let editor = target_editor(arguments.get("path"), run_app)?;
         run_app.update_entity(&editor, |view, context| deed(view, arguments, context))

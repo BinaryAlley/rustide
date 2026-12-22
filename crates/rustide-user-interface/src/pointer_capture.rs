@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, DispatchPhase, IntoElement, Modifiers, MouseButton, MouseMoveEvent, MouseUpEvent, Styled as _, Subscription, Window, canvas};
 
-/// How far the pointer moves with the button down before a press becomes a drag.
-pub(crate) const DRAG_THRESHOLD: f32 = 4.0;
+/// How far the pointer moves with the button down before a press becomes a drag, in pixels.
+pub const DRAG_THRESHOLD: f32 = 4.0;
 
 /// Ends a drag in a window when Esc is pressed there.
 type EscapeHandler = Rc<dyn Fn(&mut Window, &mut App)>;

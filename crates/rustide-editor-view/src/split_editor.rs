@@ -1,0 +1,409 @@
+//! The split of an editor in two panes, one above the other (specs/editor/split-editor.md): the [`EditorSplit`] that an [`EditorView`] has while it is
+//! split, the commands, and what automation shows of the panes.
+
+use std::{cell::Cell, mem, rc::Rc};
+
+use gpui::{App, Bounds, Context, Entity, Pixels, Subscription};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
+use rustide_editor::{PaneCarets, Selections};
+use rustide_text::{LineIndex, TextSnapshot};
+use rustide_user_interface::{CommandDispatcher, GroupPlace, MenuGroup, TextField, TextSurfaceFocus, register_menu_group};
+use serde_json::{Value, json};
+
+use crate::{
+    EditorView,
+    change_tracking::ScrollBarMarks,
+    completion_commands::PATH_PARAMETER,
+    editor_changes::{TopLine, line_now},
+    editor_commands::target_editor,
+    editor_geometry::EditorGeometry,
+    editor_navigation::NavigationReport,
+    editor_view::{PlaceToShow, selections_state},
+    go_to_line::register_for_editor,
+    horizontal_scroll_bar::DrawnScrollBar,
+    scrolled_rows::TopRow,
+};
+
+/// Window > Split, and the split button of the navigation bar (SPLIT-004).
+pub(crate) const SPLIT_EDITOR: CommandId = CommandId::new("window.split-editor");
+
+/// Window > Remove Split (SPLIT-018).
+pub(crate) const REMOVE_SPLIT: CommandId = CommandId::new("window.remove-split");
+
+/// Moves the divider, as dragging it does (SPLIT-016).
+pub(crate) const MOVE_SPLIT: CommandId = CommandId::new("window.move-split");
+
+/// Goes to the other pane (SPLIT-014).
+const NEXT_SPLIT_PANE: CommandId = CommandId::new("window.next-split-pane");
+
+/// Goes to the other pane too, which with two panes is the previous one as well (SPLIT-014).
+const PREVIOUS_SPLIT_PANE: CommandId = CommandId::new("window.previous-split-pane");
+
+/// The rows of the Window menu that split an editor and take the split away.
+const SPLIT_MENU_GROUP: &str = "editor.split";
+
+/// The upper pane's share of a split in half (SPLIT-002).
+const HALF: f32 = 0.5;
+
+/// The input of [`SPLIT_EDITOR`].
+const SPLIT_PARAMETERS: &[CommandParameter] = &[
+    PATH_PARAMETER,
+    CommandParameter {
+        name: "share",
+        description: "The upper pane's part of the height that both panes have together: a number above 0 and below 1. Half when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
+/// The input of [`MOVE_SPLIT`].
+const MOVE_PARAMETERS: &[CommandParameter] = &[
+    PATH_PARAMETER,
+    CommandParameter {
+        name: "share",
+        description: "The upper pane's part of the height that both panes have together: a number above 0 and below 1.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+];
+
+/// The input of [`REMOVE_SPLIT`].
+const REMOVE_PARAMETERS: &[CommandParameter] = &[
+    PATH_PARAMETER,
+    CommandParameter {
+        name: "keep",
+        description: "The pane that stays: upper or lower. The pane with the focus when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
+/// What an editor has while it is split in two panes (SPLIT-005). The editor's own fields are about one pane: the one with the focus, except for the moment in
+/// which the other one is drawn or scrolled. What the other pane has of its own is kept here.
+pub(crate) struct EditorSplit {
+    /// The pane with the focus.
+    focused: SplitPane,
+    /// Whether the editor's own fields are about the other pane right now.
+    is_exchanged: bool,
+    /// The upper pane's part of the height that both panes have together.
+    upper_share: f32,
+    /// The pane that the editor's own fields are not about.
+    kept: KeptPane,
+    /// The top and the height of the room that both panes and the divider have, as it was drawn last; set while painting.
+    pub(crate) area: Rc<Cell<Option<(Pixels, Pixels)>>>,
+}
+
+impl EditorSplit {
+    /// Returns the pane with the focus.
+    pub(crate) const fn focused(&self) -> SplitPane {
+        self.focused
+    }
+
+    /// Returns the upper pane's part of the height that both panes have together.
+    pub(crate) const fn upper_share(&self) -> f32 {
+        self.upper_share
+    }
+}
+
+/// One of the two panes of a split editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum SplitPane {
+    /// The pane above the divider.
+    Upper,
+    /// The pane below the divider.
+    Lower,
+}
+
+impl SplitPane {
+    /// Returns the other pane.
+    pub(crate) const fn other(self) -> Self {
+        match self {
+            Self::Upper => Self::Lower,
+            Self::Lower => Self::Upper,
+        }
+    }
+
+    /// Returns what commands and the state call the pane.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Upper => "upper",
+            Self::Lower => "lower",
+        }
+    }
+
+    /// Returns the pane that is called `name`.
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        [Self::Upper, Self::Lower].into_iter().find(|pane| pane.name() == name)
+    }
+}
+
+/// What a pane of a split editor has of its own, kept while the editor's own fields are about the other pane.
+struct KeptPane {
+    /// The carets and their selections.
+    carets: PaneCarets,
+    /// How far the pane is scrolled down, in heights of a row.
+    scroll_top: f32,
+    /// The row that this brought to the top.
+    top_row: TopRow,
+    /// How many columns the pane is scrolled right.
+    scroll_left: f32,
+    /// The place to show as soon as everything it takes for that was drawn.
+    waiting_place: Option<PlaceToShow>,
+    /// Where the text area was drawn last.
+    text_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The geometry of the last frame.
+    geometry: Option<EditorGeometry>,
+    /// What the last frame was made with for the horizontal scroll bar.
+    horizontal_scroll_bar: DrawnScrollBar,
+    /// The change marks in the vertical scroll bar as they were worked out last.
+    scroll_bar_change_marks: ScrollBarMarks,
+    /// The zoom box of the pane's bottom bar and the subscription to what it reports.
+    zoom_field: (Entity<TextField>, Subscription),
+    /// The line at the top of the pane, which tells where the pane is when lines above it come or go (SPLIT-012); `None` for a pane at the beginning.
+    top_line: Option<TopLine>,
+}
+
+impl EditorView {
+    /// Returns the split, while the editor is split.
+    pub(crate) const fn split(&self) -> Option<&EditorSplit> {
+        self.split.as_ref()
+    }
+
+    /// Returns whether the editor's own fields are about the pane with the focus: always, except while the other pane is drawn or scrolled.
+    pub(crate) fn holds_focused_pane(&self) -> bool {
+        self.split.as_ref().is_none_or(|split| !split.is_exchanged)
+    }
+
+    /// Makes the editor's own fields those of the other pane and keeps the ones it had, so that everything that draws, scrolls and edits a pane does so
+    /// for the other one. Each pane stays at its lines and its carets stay at their text, whatever the other one changed meanwhile (SPLIT-012). An editor that
+    /// is not split stays as it is.
+    pub(crate) fn exchange_panes(&mut self) {
+        let Some(mut split) = self.split.take() else { return };
+        let top_line = self.top_line();
+        let kept = &mut split.kept;
+        mem::swap(&mut self.scroll_top, &mut kept.scroll_top);
+        mem::swap(&mut self.top_row, &mut kept.top_row);
+        mem::swap(&mut self.scroll_left, &mut kept.scroll_left);
+        mem::swap(&mut self.waiting_place, &mut kept.waiting_place);
+        mem::swap(&mut self.text_bounds, &mut kept.text_bounds);
+        mem::swap(&mut self.geometry, &mut kept.geometry);
+        mem::swap(&mut self.zoom_field, &mut kept.zoom_field);
+        self.horizontal_scroll_bar.exchange_drawn(&mut kept.horizontal_scroll_bar);
+        self.change_tracking.exchange_scroll_bar_marks(&mut kept.scroll_bar_change_marks);
+        if let Ok(model) = self.model_mut() {
+            model.exchange_carets(&mut kept.carets);
+        }
+        let top_line = mem::replace(&mut kept.top_line, top_line);
+        split.is_exchanged = !split.is_exchanged;
+        self.split = Some(split);
+        self.keep_top_line(top_line);
+    }
+
+    /// Gives `pane` the focus, so that typing and every command act on it (SPLIT-013). What was open at the other pane's caret closes, and what is typed next
+    /// is a step of its own to undo.
+    pub(crate) fn focus_pane(&mut self, pane: SplitPane, context: &mut Context<'_, Self>) {
+        if !self.split.as_ref().is_some_and(|split| split.focused != pane) {
+            return;
+        }
+        self.close_completion(context);
+        self.close_information(context);
+        self.drag = None;
+        self.marked = None;
+        self.exchange_panes();
+        if let Some(split) = &mut self.split {
+            split.focused = pane;
+            split.is_exchanged = false;
+        }
+        if let Ok(model) = self.model_mut() {
+            model.end_typing_run();
+        }
+        self.follow_highlights(context);
+        self.follow_navigation(NavigationReport::Edits, context);
+        self.restart_caret_blink(context);
+        context.notify();
+    }
+
+    /// Returns `state`, what automation shows of the document, with the split added (SPLIT-021).
+    pub(crate) fn with_split(&self, mut state: Value) -> Value {
+        if let Some(fields) = state.as_object_mut() {
+            fields.insert("split".to_owned(), self.split_state());
+        }
+        state
+    }
+
+    /// Returns the split as state: `null` while the editor is one pane.
+    fn split_state(&self) -> Value {
+        let (Some(split), Some(model)) = (&self.split, self.model()) else { return Value::Null };
+        let snapshot = model.snapshot();
+        let display = model.outlining().display_map();
+        let held = if split.is_exchanged { split.focused.other() } else { split.focused };
+        let own = PaneState { selections: model.selections().clone(), first_line: display.line_of_row(self.row_at_top()), scroll_left: self.scroll_left };
+        let kept_top = split.kept.top_line.and_then(|(version, start, _)| line_now(model, version, start)).unwrap_or_default();
+        let kept = PaneState {
+            selections: model.selections_of(&split.kept.carets),
+            first_line: display.line_of_row(display.row_of_line(kept_top)),
+            scroll_left: split.kept.scroll_left,
+        };
+        let (upper, lower) = if held == SplitPane::Upper { (own, kept) } else { (kept, own) };
+        let pane = |pane: SplitPane, of_pane: &PaneState| of_pane.to_json(pane, pane == split.focused, &snapshot);
+        json!({
+            "upperShare": share_number(split.upper_share),
+            "focusedPane": split.focused.name(),
+            "panes": [pane(SplitPane::Upper, &upper), pane(SplitPane::Lower, &lower)],
+        })
+    }
+
+    /// Splits the editor: the new pane is the upper one, at the beginning of the text, and the editor as it is becomes the lower one, with the focus
+    /// (SPLIT-005). The upper pane gets `share` of the height, or half of it.
+    fn split_in_two(&mut self, share: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let share = share.map_or(Ok(HALF), parse_share)?;
+        let version = self.model_mut()?.version();
+        if self.split.is_some() {
+            return Err(format!("{} is split already.", self.file_path().display()));
+        }
+        let kept = KeptPane {
+            carets: PaneCarets::at_start(version),
+            scroll_top: 0.0,
+            top_row: TopRow::default(),
+            scroll_left: 0.0,
+            waiting_place: None,
+            text_bounds: Rc::new(Cell::new(None)),
+            geometry: self.geometry,
+            horizontal_scroll_bar: DrawnScrollBar::default(),
+            scroll_bar_change_marks: ScrollBarMarks::default(),
+            zoom_field: Self::new_zoom_field(context),
+            top_line: None,
+        };
+        let area = Rc::new(Cell::new(self.panes_area(context)));
+        self.split = Some(EditorSplit { focused: SplitPane::Lower, is_exchanged: false, upper_share: share, kept, area });
+        context.notify();
+        Ok(())
+    }
+
+    /// Makes the editor one pane again: the pane called `keep` stays, or the one with the focus, and what the other one had of its own is forgotten
+    /// (SPLIT-018).
+    fn remove_split(&mut self, keep: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let focused = self.split.as_ref().map(EditorSplit::focused).ok_or_else(|| self.not_split())?;
+        let keep = match keep {
+            Some(name) => SplitPane::named(name).ok_or_else(|| format!("The pane that stays is upper or lower, not {name}."))?,
+            None => focused,
+        };
+        self.focus_pane(keep, context);
+        self.split = None;
+        self.split_drag = None;
+        context.notify();
+        Ok(())
+    }
+
+    /// Moves the divider so that the upper pane gets `share` of the height (SPLIT-016).
+    fn move_split(&mut self, share: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let share = parse_share(share.ok_or_else(|| "The argument share is missing.".to_owned())?)?;
+        let not_split = self.not_split();
+        let split = self.split.as_mut().ok_or(not_split)?;
+        split.upper_share = share;
+        context.notify();
+        Ok(())
+    }
+
+    /// Gives the other pane the focus, and its text the keyboard focus (SPLIT-014).
+    fn go_to_other_pane(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let other = self.split.as_ref().map(|split| split.focused.other()).ok_or_else(|| self.not_split())?;
+        self.focus_pane(other, context);
+        self.wanted_focus = Some(TextSurfaceFocus::Text);
+        Ok(())
+    }
+
+    /// Returns what a command says that needs a split editor while this one is one pane.
+    fn not_split(&self) -> String {
+        format!("{} is not split.", self.file_path().display())
+    }
+}
+
+/// What the state shows of one pane.
+struct PaneState {
+    /// The carets and their selections, in the text as it is now.
+    selections: Selections,
+    /// The line at the top of the pane.
+    first_line: LineIndex,
+    /// How many columns the pane is scrolled right.
+    scroll_left: f32,
+}
+
+impl PaneState {
+    /// Returns the state of `pane`, which shows the text of `snapshot` and has the focus or not, as `is_focused` says.
+    fn to_json(&self, pane: SplitPane, is_focused: bool, snapshot: &TextSnapshot) -> Value {
+        let head = self.selections.primary().head;
+        let line = snapshot.line_of(head);
+        let line_start = snapshot.line_start(line).unwrap_or_default();
+        let characters = snapshot.text_in(line_start..head).map_or(0, |before| before.chars().count());
+        let character = characters.saturating_add(self.selections.primary_virtual_space().head);
+        json!({
+            "pane": pane.name(),
+            "isFocused": is_focused,
+            "firstVisibleLine": self.first_line.get().saturating_add(1),
+            "scrollLeft": f64::from(self.scroll_left),
+            "caret": { "line": line.get().saturating_add(1), "character": character.saturating_add(1) },
+            "selections": selections_state(&self.selections),
+            "primarySelection": self.selections.primary_index(),
+        })
+    }
+}
+
+/// Registers the commands of the split editor and their rows of the Window menu (SPLIT-004, SPLIT-018, SPLIT-020).
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when one of the commands or the group of menu rows is already registered.
+pub(crate) fn register_split_editor(app: &mut App) -> Result<(), CommandError> {
+    CommandDispatcher::set_enablement(
+        app,
+        SPLIT_EDITOR,
+        Rc::new(|enabled_app| active_editor_is(enabled_app, |view| view.model().is_some() && view.split.is_none())),
+    );
+    CommandDispatcher::set_visibility(app, SPLIT_EDITOR, Rc::new(|shown_app| !active_editor_is(shown_app, |view| view.split.is_some())));
+    for id in [REMOVE_SPLIT, MOVE_SPLIT, NEXT_SPLIT_PANE, PREVIOUS_SPLIT_PANE] {
+        CommandDispatcher::set_enablement(app, id, Rc::new(|enabled_app| active_editor_is(enabled_app, |view| view.split.is_some())));
+    }
+    CommandDispatcher::set_visibility(app, REMOVE_SPLIT, Rc::new(|shown_app| active_editor_is(shown_app, |view| view.split.is_some())));
+    let split = Command::new(SPLIT_EDITOR, "Split").with_icon("split-editor").with_parameters(SPLIT_PARAMETERS);
+    register_for_editor(app, split, |view, arguments, context| view.split_in_two(arguments.get("share"), context))?;
+    let remove = Command::new(REMOVE_SPLIT, "Remove Split").with_parameters(REMOVE_PARAMETERS);
+    register_for_editor(app, remove, |view, arguments, context| view.remove_split(arguments.get("keep"), context))?;
+    let move_split = Command::new(MOVE_SPLIT, "Move Split").with_parameters(MOVE_PARAMETERS);
+    register_for_editor(app, move_split, |view, arguments, context| view.move_split(arguments.get("share"), context))?;
+    for (id, label) in [(NEXT_SPLIT_PANE, "Next Split Pane"), (PREVIOUS_SPLIT_PANE, "Previous Split Pane")] {
+        register_for_editor(app, Command::new(id, label).with_parameters(&[PATH_PARAMETER]), |view, _, context| view.go_to_other_pane(context))?;
+    }
+    let rows = MenuGroup {
+        id: SPLIT_MENU_GROUP,
+        menu: &["Window"],
+        place: GroupPlace::new(100),
+        items: vec![MenuItem::Command(SPLIT_EDITOR), MenuItem::Command(REMOVE_SPLIT)],
+    };
+    register_menu_group(app, rows).map_err(|_| CommandError::DuplicateId { id: CommandId::new(SPLIT_MENU_GROUP) })
+}
+
+/// Returns whether the active document is a text editor of which `check` holds.
+fn active_editor_is(app: &App, check: fn(&EditorView) -> bool) -> bool {
+    target_editor(None, app).is_ok_and(|editor| check(editor.read(app)))
+}
+
+/// Returns the share that `text` is: a number above 0 and below 1.
+pub(crate) fn parse_share(text: &str) -> Result<f32, String> {
+    let share = text.trim().parse::<f32>().ok().filter(|share| *share > 0.0 && *share < 1.0);
+    share.ok_or_else(|| format!("The share of the upper pane is a number above 0 and below 1, such as 0.5, not \"{text}\"."))
+}
+
+/// Returns `share` as the state shows it: the number as it is written, without the digits that only come from how it is stored.
+pub(crate) fn share_number(share: f32) -> f64 {
+    share.to_string().parse().unwrap_or_else(|_| f64::from(share))
+}
+
+/// Returns the arguments of a command that acts on the editor `view`, whether it is the active one or not.
+pub(crate) fn arguments_for(view: &EditorView) -> CommandArguments {
+    CommandArguments::default().with("path", view.file_path().to_string_lossy())
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/split_editor.rs"]
+mod tests;

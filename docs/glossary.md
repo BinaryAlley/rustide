@@ -82,6 +82,10 @@ this list (see `docs/technical/templates/RustConventions.md`).
   or inherit something, and the list of **inheritance targets** that opens from an icon (`InheritanceMargin`). Each
   target has an **inheritance relationship** to the declaration: what it is to it, such as a base type or an
   implementing member (`InheritanceRelationship`).
+- **Split editor**: an editor that shows its document in two **panes**, the **upper pane** and the **lower pane**, with
+  the **divider** between them (`EditorSplit`, `SplitPane`). Both panes show the one text with its one undo history;
+  each has its own scroll position and its own **pane carets** (`PaneCarets`): the carets and selections it keeps
+  while the other pane has the focus. The upper pane's **share** is its part of the height both panes have together.
 
 ## Shell
 

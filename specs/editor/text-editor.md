@@ -1157,7 +1157,7 @@ captured item. Single-pixel samples as above.
   highlighted box around other occurrences of a word (seen on one word in a capture).
 - Reference hint rows above declarations, test status hints, quick action glyphs (a small screwdriver seen left of the
   text), completion lists, error squiggles, the file health indicator's contents and code cleanup.
-- The navigation bar (DOCWELL-020) and splitting the editor.
+- The navigation bar (DOCWELL-020). Splitting the editor is in [split-editor.md](split-editor.md).
 - The option that lets a single caret stand past a line's end everywhere (EDITOR-116 allows it only for column
   carets).
 - The option that makes Shift+Alt+arrows a box selection instead of column carets (EDITOR-103); drag and drop of

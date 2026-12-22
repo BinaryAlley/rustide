@@ -1,7 +1,7 @@
 //! Change tracking in the text editor: the marks beside added, changed and deleted lines, compared with the file as it was opened or with its last
 //! commit (EDITOR-007, EDITOR-008, EDITOR-133 to EDITOR-135, GITLINK-030 to GITLINK-034).
 
-use std::{cell::RefCell, cmp::Ordering, ops::Range, rc::Rc};
+use std::{cell::RefCell, cmp::Ordering, mem, ops::Range, rc::Rc};
 
 use gpui::{App, AppContext as _, Context, Subscription, Task};
 use rustide_commands::{CommandError, CommandId};
@@ -275,6 +275,11 @@ struct ScrollBarPlace {
     layout: ScrollBarLayout,
 }
 
+/// The marks in one scroll bar as they were worked out last, and where for. Each pane of a split editor has its own, because its scroll bar has its own
+/// height (SPLIT-006).
+#[derive(Debug, Default)]
+pub(crate) struct ScrollBarMarks(RefCell<Option<(ScrollBarPlace, Rc<[ScrollBarChangeMark]>)>>);
+
 /// The change marks of one open document and how they stay up to date (EDITOR-007, GITLINK-031).
 #[derive(Debug)]
 pub(crate) struct ChangeTracking {
@@ -305,7 +310,7 @@ pub(crate) struct ChangeTracking {
     /// The provider request under way. Replacing it ends the one before.
     provider_task: Option<Task<()>>,
     /// Where the scroll bar marks were worked out for, and the marks.
-    scroll_bar: RefCell<Option<(ScrollBarPlace, Rc<[ScrollBarChangeMark]>)>>,
+    scroll_bar: ScrollBarMarks,
     /// Follows the setting and the announcements of the provider.
     _subscriptions: Vec<Subscription>,
 }
@@ -326,7 +331,7 @@ impl Default for ChangeTracking {
             provider_generation: 0,
             local_task: None,
             provider_task: None,
-            scroll_bar: RefCell::new(None),
+            scroll_bar: ScrollBarMarks::default(),
             _subscriptions: Vec::new(),
         }
     }
@@ -354,7 +359,7 @@ impl ChangeTracking {
         self.provider_generation = self.provider_generation.saturating_add(1);
         self.local_task = None;
         self.provider_task = None;
-        self.scroll_bar.replace(None);
+        self.scroll_bar.0.replace(None);
         self.revision = self.revision.saturating_add(1);
     }
 
@@ -383,14 +388,20 @@ impl ChangeTracking {
 
     /// Returns the marks in the scroll bar, worked out again only when the marks, the view or the size of the bar changed.
     pub(crate) fn scroll_bar_marks(&self, display: &rustide_editor::DisplayMap, line_count: usize, layout: ScrollBarLayout) -> Rc<[ScrollBarChangeMark]> {
+        let known = &self.scroll_bar.0;
         let is_current =
-            self.scroll_bar.borrow().as_ref().is_some_and(|(known, _)| known.revision == self.revision && known.layout == layout && known.display == *display);
+            known.borrow().as_ref().is_some_and(|(known, _)| known.revision == self.revision && known.layout == layout && known.display == *display);
         if !is_current {
             let place = ScrollBarPlace { revision: self.revision, display: display.clone(), layout };
             let marks: Rc<[ScrollBarChangeMark]> = scroll_bar_marks_of(&self.marks, self.compared_with == ComparedWith::File, line_count, &place).into();
-            self.scroll_bar.replace(Some((place, marks)));
+            known.replace(Some((place, marks)));
         }
-        self.scroll_bar.borrow().as_ref().map_or_else(|| Rc::from([]), |(_, marks)| Rc::clone(marks))
+        known.borrow().as_ref().map_or_else(|| Rc::from([]), |(_, marks)| Rc::clone(marks))
+    }
+
+    /// Exchanges the marks in the scroll bar as they were worked out last for `other`: those of the scroll bar of another pane of the editor (SPLIT-006).
+    pub(crate) const fn exchange_scroll_bar_marks(&mut self, other: &mut ScrollBarMarks) {
+        mem::swap(&mut self.scroll_bar, other);
     }
 
     /// Returns the marks to draw in the margin, from the top of the text to the bottom, in the frame as it is now.
@@ -437,7 +448,7 @@ impl EditorView {
             self.change_tracking.provider_generation = self.change_tracking.provider_generation.saturating_add(1);
             self.change_tracking.provider_state = ProviderState::Unavailable;
             self.change_tracking.revision = self.change_tracking.revision.saturating_add(1);
-            self.change_tracking.scroll_bar.replace(None);
+            self.change_tracking.scroll_bar.0.replace(None);
             return;
         }
         self.change_tracking.is_too_large = false;
@@ -630,7 +641,7 @@ impl EditorView {
     /// Notes that the resolved marks changed, so that the scroll bar works them out again.
     fn finish_rebuild(&mut self) {
         self.change_tracking.revision = self.change_tracking.revision.saturating_add(1);
-        self.change_tracking.scroll_bar.replace(None);
+        self.change_tracking.scroll_bar.0.replace(None);
     }
 
     /// Returns the change tracking fields of the document's state (EDITOR-135).

@@ -1,5 +1,7 @@
 //! Where the editor's horizontal scroll bar is (EDITOR-039).
 
+use std::mem;
+
 use gpui::{Context, Subscription};
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{Setting, SettingsRegistry};
@@ -39,7 +41,7 @@ pub(crate) struct HorizontalScrollBarPlace {
 
 /// What a frame was made with.
 #[derive(Debug, Clone, Copy, Default)]
-struct DrawnScrollBar {
+pub(crate) struct DrawnScrollBar {
     /// Whether the scroll bar is shown in it.
     is_shown: bool,
     /// How high the row above the bottom bar is that the scroll bar has when it is shown, or `None` when its place is in the bottom bar.
@@ -64,6 +66,12 @@ impl HorizontalScrollBarPlace {
     pub(crate) fn draw(&mut self, is_shown: bool, room: f32, metrics: &ThemeMetrics) {
         let is_above_bottom_bar = self.is_above_bottom_bar(room, metrics.editor_horizontal_scroll_bar_room.get());
         self.drawn = DrawnScrollBar { is_shown, row_height: is_above_bottom_bar.then(|| metrics.editor_bottom_bar_height.get()) };
+    }
+
+    /// Exchanges what the last frame was made with for `other`: what the last frame of another pane of the editor was made with (SPLIT-006). The setting
+    /// is one for both.
+    pub(crate) const fn exchange_drawn(&mut self, other: &mut DrawnScrollBar) {
+        mem::swap(&mut self.drawn, other);
     }
 
     /// Returns whether the scroll bar is shown in the frame.

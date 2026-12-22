@@ -51,6 +51,7 @@ impl EditorView {
         let metrics = &theme.metrics;
         let track_height = f32::from(size_now.height);
         let (change_marks, scroll_bar_change_marks, mark_tooltips) = self.change_mark_frame(theme, model, &frame, &geometry, track_height);
+        let is_pane_with_focus = self.holds_focused_pane();
         let paint = EditorPaint {
             searched_area: self.marks.searched_area(model, &frame, (&geometry, viewport)),
             marks: self.marks.behind_text(model, &frame, (&geometry, viewport), metrics.editor_caret_width.get(), &theme.colors),
@@ -73,9 +74,9 @@ impl EditorView {
             hint_font: (gpui::font(theme.fonts.user_interface_family), px(theme.fonts.reference_hint_size.get() * zoom.factor())),
             scrolled_height: self.scrolled_height(),
             rows: (self.scroll_top, self.offset_of_row(caret_row)),
-            is_focused: self.focus_handle.is_focused(window),
-            is_caret_visible: self.caret_blink.is_visible(),
-            is_dragging: self.drag.is_some(),
+            is_pane_with_focus,
+            is_caret_shown: is_pane_with_focus && self.focus_handle.is_focused(window) && self.caret_blink.is_visible(),
+            is_dragging: is_pane_with_focus && self.drag.is_some(),
             view: context.entity(),
             typing_receiver: self.typing_receiver.clone(),
             focus_handle: self.focus_handle.clone(),
@@ -109,7 +110,9 @@ impl EditorView {
         (marks, scroll_bar, tooltips)
     }
 
-    /// Returns the text area with its change-mark tooltips and the corner box around it, painted with `paint` (EDITOR-133).
+    /// Returns the text area with its change-mark tooltips and the corner box around it, painted with `paint` (EDITOR-133). Of a split editor, the pane
+    /// with the focus has the corner box, and the wheel scrolls the pane that the pointer is over (SPLIT-011, SPLIT-015). A press in the text of either pane
+    /// gives the editor the keyboard focus, and the keys are bound in the same contexts whichever pane the focus came through.
     fn render_text_container(
         &mut self,
         paint: EditorPaint,
@@ -120,6 +123,7 @@ impl EditorView {
     ) -> AnyElement {
         self.geometry = Some(paint.geometry);
         let recorded = Rc::clone(&self.text_bounds);
+        let is_pane_with_focus = paint.is_pane_with_focus;
         let text = div()
             .relative()
             .size_full()
@@ -127,11 +131,14 @@ impl EditorView {
             .track_focus(&self.focus_handle)
             .on_mouse_down(MouseButton::Left, context.listener(Self::pointer_down))
             .on_mouse_down(MouseButton::Right, context.listener(Self::pointer_down_secondary))
-            .on_scroll(context.listener(Self::wheel))
             .child(text_canvas(paint, recorded, scroll_bar_width))
             .children(mark_tooltips)
             .children(icons);
-        let text = self.with_key_contexts(text);
+        let area = div().debug_selector(|| "editor-text-area".to_owned()).flex_1().min_h_0().relative();
+        if !is_pane_with_focus {
+            return area.child(self.with_key_contexts(text.on_scroll(context.listener(Self::wheel_in_other_pane)))).into_any_element();
+        }
+        let text = self.with_key_contexts(text.on_scroll(context.listener(Self::wheel)));
         let shown = context.entity();
         let corner = self.corner.render(scroll_bar_width, move |app| {
             shown.update(app, |view, shown_context| {
@@ -139,7 +146,17 @@ impl EditorView {
                 shown_context.notify();
             });
         });
-        div().debug_selector(|| "editor-text-area".to_owned()).flex_1().min_h_0().relative().child(text).children(corner).into_any_element()
+        area.child(text).children(corner).into_any_element()
+    }
+
+    /// Returns one pane of the editor: the text area and what is under it.
+    pub(crate) fn render_pane(&mut self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Vec<AnyElement> {
+        let mut pane = vec![self.render_text_area(theme, window, context)];
+        self.place_horizontal_scroll_bar(theme, window);
+        if let Some(model) = self.model() {
+            pane.extend(self.render_bars(model, theme, window, context));
+        }
+        pane
     }
 
     /// Returns the size of the text area as it was drawn last, or what it will be about before that.
@@ -351,16 +368,14 @@ impl Render for EditorView {
         }
         self.follow_hint_height(&theme.metrics);
         let navigation_bar = self.render_navigation_bar(&theme, window, context);
-        let text_area = self.render_text_area(&theme, window, context);
-        self.place_horizontal_scroll_bar(&theme, window);
-        let bars = self.model().map_or_default(|model| self.render_bars(model, &theme, window, context));
+        let panes = self.render_panes(&theme, window, context);
         let navigation_popup = self.render_navigation_popup(&theme, window, context);
         let completion_list = self.render_completion_list(&theme, window);
         let information = self.render_information(&theme, window, context);
         let inheritance_menu = self.inheritance_menu.as_ref().map(|(popup, _)| popup.clone());
         root.children(navigation_bar)
-            .child(text_area)
-            .children(bars)
+            .children(panes)
+            .children(self.render_split_drag(context))
             .children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(navigation_popup)
@@ -374,7 +389,7 @@ impl Render for EditorView {
 /// the text pointer over the text but not over the margins (EDITOR-059).
 fn text_canvas(paint: EditorPaint, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, scroll_bar_width: f32) -> impl IntoElement {
     let text_left = paint.geometry.text_left;
-    let (view, watched_view) = (paint.view.clone(), paint.view.clone());
+    let (view, watched_view) = (paint.view.clone(), paint.is_pane_with_focus.then(|| paint.view.clone()));
     let (hint_tops, hint_height) = (paint.frame.hints.iter().map(|hint| hint.top).collect::<Vec<f32>>(), paint.geometry.hint_height);
     canvas(
         move |bounds, prepaint_window, app| {
@@ -403,7 +418,10 @@ fn text_canvas(paint: EditorPaint, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, s
         },
         move |bounds, (text_hitbox, hint_hitboxes), paint_window, app| {
             paint_window.set_cursor_style(CursorStyle::IBeam, &text_hitbox);
-            watch_pointer(&watched_view, &text_hitbox, paint_window);
+            // The box about the symbol under the pointer shows over the pane with the focus (SPLIT-015).
+            if let Some(watched_view) = &watched_view {
+                watch_pointer(watched_view, &text_hitbox, paint_window);
+            }
             for hint in &hint_hitboxes {
                 paint_window.set_cursor_style(CursorStyle::Arrow, hint);
             }

@@ -16,7 +16,7 @@ const LOADING_STEP: &str = "Load from Disk";
 const FEATURE_STEP: &str = "Change";
 
 /// The line at the top of the view: where it starts in the text at a version, and how many rows it is below the top, which is none or less.
-type TopLine = (TextVersion, ByteOffset, f32);
+pub(crate) type TopLine = (TextVersion, ByteOffset, f32);
 
 impl EditorView {
     /// Changes the text as `step` says. The carets, the selections and what is in view stay at their text.
@@ -144,12 +144,25 @@ impl EditorView {
     }
 
     /// Returns the line at the top of the view.
-    fn top_line(&self) -> Option<TopLine> {
+    pub(crate) fn top_line(&self) -> Option<TopLine> {
         let model = self.model()?;
         let display = model.outlining().display_map();
         let line = display.line_of_row(self.row_at_top());
         let start = model.snapshot().line_start(line)?;
         Some((model.version(), start, self.offset_of_row(display.row_of_line(line)) - self.scroll_top))
+    }
+
+    /// Scrolls so that `top_line`, which was at the top of the view before the text changed, is where it was, wherever the text has it now. This is for a
+    /// view that the change did not come from, such as the other pane of a split editor (SPLIT-012): a place that waits to be shown goes on waiting.
+    pub(crate) fn keep_top_line(&mut self, top_line: Option<TopLine>) {
+        let line = top_line.and_then(|(version, start, offset)| Some((line_now(self.model()?, version, start)?, offset)));
+        let Some((line, offset_from_top)) = line else {
+            self.follow_rows();
+            return;
+        };
+        let waiting_place = self.waiting_place.take();
+        self.keep_line_at(line, offset_from_top);
+        self.waiting_place = waiting_place;
     }
 
     /// Brings everything up to date after a change that found the text at `version`, with what was in view still there.
@@ -161,7 +174,7 @@ impl EditorView {
 }
 
 /// Returns the line in which the place `start` of the text at `version` is now.
-fn line_now(model: &EditorModel, version: TextVersion, start: ByteOffset) -> Option<LineIndex> {
+pub(crate) fn line_now(model: &EditorModel, version: TextVersion, start: ByteOffset) -> Option<LineIndex> {
     let offset = model.map_offset(start, version, Bias::Left).ok()?;
     Some(model.snapshot().line_of(offset))
 }

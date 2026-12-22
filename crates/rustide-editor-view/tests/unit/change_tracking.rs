@@ -1,6 +1,6 @@
 //! Unit tests for the change marks of the text editor.
 
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
 use rustide_editor::{BraceStructureProvider, EditorModel, EditorSettings, StructureProvider, ZoomLevel};
 use rustide_text::{ByteOffset, LineEnding, LineIndex, TextSnapshot, TextVersion};
@@ -8,7 +8,7 @@ use rustide_theme::Theme;
 use rustide_user_interface::{ChangeMarkKind, LineChange};
 
 use crate::{
-    change_tracking::{ChangeTracking, ComparedWith, FrameChangeMark, ResolvedChange, SavedDiff, ScrollBarLayout},
+    change_tracking::{ChangeTracking, ComparedWith, FrameChangeMark, ResolvedChange, SavedDiff, ScrollBarLayout, ScrollBarMarks},
     editor_frame::{EditorFrame, Viewport},
     editor_geometry::{EditorGeometry, InheritanceMarginPlace, mark_top},
 };
@@ -184,6 +184,35 @@ fn scroll_bar_marks_when_marks_exist_should_stay_inside_the_bar_in_order() {
     assert!(found.iter().all(|mark| mark.top >= 0.0 && mark.top + mark.height <= 300.0 && mark.height >= 3.0), "{found:?}");
     assert!(found.windows(2).all(|pair| pair[0].top < pair[1].top), "{found:?}");
     assert_eq!(found[2].kind, ChangeMarkKind::Deleted);
+}
+
+/// Covers SPLIT-006: each pane of a split editor keeps the marks of its own scroll bar, so that neither works out the other's again with every frame.
+#[test]
+fn exchange_scroll_bar_marks_when_two_scroll_bars_take_turns_should_keep_the_marks_of_each() {
+    // Arrange
+    let text = "x\n".repeat(100);
+    let model = model(&text);
+    let display = model.outlining().display_map();
+    let line_count = model.snapshot().line_count();
+    let mut tracking = tracking(vec![mark(ChangeMarkKind::Added, 60..62, false)], ComparedWith::LastCommit);
+    let high = ScrollBarLayout { rows: 101, visible: 20, track: 300.0, minimum: 3.0 };
+    let low = ScrollBarLayout { rows: 101, visible: 10, track: 150.0, minimum: 3.0 };
+    let mut of_other_pane = ScrollBarMarks::default();
+    let in_high = tracking.scroll_bar_marks(display, line_count, high);
+    tracking.exchange_scroll_bar_marks(&mut of_other_pane);
+    let in_low = tracking.scroll_bar_marks(display, line_count, low);
+
+    // Act
+    tracking.exchange_scroll_bar_marks(&mut of_other_pane);
+    let in_high_again = tracking.scroll_bar_marks(display, line_count, high);
+    tracking.exchange_scroll_bar_marks(&mut of_other_pane);
+    let in_low_again = tracking.scroll_bar_marks(display, line_count, low);
+
+    // Assert
+    assert!(Rc::ptr_eq(&in_high, &in_high_again), "the marks of the high scroll bar were kept while the low one was drawn");
+    assert!(Rc::ptr_eq(&in_low, &in_low_again), "the marks of the low scroll bar were kept while the high one was drawn");
+    let tops = (in_high.first().map(|mark| mark.top), in_low.first().map(|mark| mark.top));
+    assert!(tops.0 > tops.1 && tops.1.is_some(), "each scroll bar has the mark at its own height: {tops:?}");
 }
 
 /// Covers EDITOR-038 and the operator's comparison with Visual Studio (2026-12-21): a mark in the scroll bar is as tall as the lines it covers, and a

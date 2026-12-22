@@ -61,10 +61,10 @@ pub(crate) struct EditorPaint {
     pub(crate) scrolled_height: usize,
     /// How many heights of a row the view is scrolled down, and how far down the caret's row is, with the hints above it.
     pub(crate) rows: (f32, f32),
-    /// Whether the editor has the focus: the caret shows only then.
-    pub(crate) is_focused: bool,
-    /// Whether the blinking caret is in its shown phase.
-    pub(crate) is_caret_visible: bool,
+    /// Whether typing goes to what is painted: the editor's one pane, or the pane of a split editor that has the focus (SPLIT-013).
+    pub(crate) is_pane_with_focus: bool,
+    /// Whether the carets are drawn: the editor has the focus, of a split editor this pane has it, and the blinking caret is in its shown phase.
+    pub(crate) is_caret_shown: bool,
     /// Whether the pointer is dragging in the editor: the drag then follows the pointer anywhere in the window.
     pub(crate) is_dragging: bool,
     /// The view, which takes the platform's text input.
@@ -131,9 +131,11 @@ pub(crate) fn text_area(bounds: Bounds<Pixels>, scroll_bar_width: f32) -> Bounds
 /// Paints `paint` in `bounds`.
 pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
     let area = text_area(bounds, paint.scroll_bar.0);
-    match &paint.typing_receiver {
-        Some(receiver) => window.handle_input(&paint.focus_handle, ElementInputHandler::new(area, receiver.clone()), app),
-        None => window.handle_input(&paint.focus_handle, ElementInputHandler::new(area, paint.view.clone()), app),
+    if paint.is_pane_with_focus {
+        match &paint.typing_receiver {
+            Some(receiver) => window.handle_input(&paint.focus_handle, ElementInputHandler::new(area, receiver.clone()), app),
+            None => window.handle_input(&paint.focus_handle, ElementInputHandler::new(area, paint.view.clone()), app),
+        }
     }
     if paint.is_dragging {
         follow_drag(&paint.view, window);
@@ -178,7 +180,7 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
         for outline in &paint.frame.outlines {
             paint_outline(*outline, &at, paint, window);
         }
-        if paint.is_focused && paint.is_caret_visible {
+        if paint.is_caret_shown {
             for (left, top) in paint.frame.carets.iter().copied().filter(|(left, _)| *left >= geometry.text_left) {
                 window.paint_quad(fill(rectangle(left, top, paint.caret_width, geometry.line_height), to_color(colors.caret)));
             }

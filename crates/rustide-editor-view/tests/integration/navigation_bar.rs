@@ -1014,9 +1014,9 @@ fn navigation_bar_when_the_text_changes_while_a_list_is_open_should_build_the_li
     assert!(shell.bounds("navigation-box-member").is_some_and(|bounds| bounds == member));
 }
 
-/// Covers DOCWELL-022: the split button is drawn with the not-implemented wash and command.
+/// Covers DOCWELL-022 as revised and SPLIT-001: the split button's command works, so the button is drawn without the not-implemented wash.
 #[test]
-fn navigation_bar_when_the_split_button_is_shown_should_be_marked_not_implemented() {
+fn navigation_bar_when_the_split_button_is_shown_should_be_drawn_as_implemented() {
     // Arrange
     let mut shell = NavShell::new(cart_outline, "Cart.cs", CART);
     let split = shell.bounds("navigation-split-button").expect("the split button is drawn");
@@ -1026,10 +1026,10 @@ fn navigation_bar_when_the_split_button_is_shown_should_be_marked_not_implemente
     let wash = shell.painted(to_color(Theme::dark().colors.not_implemented_icon_wash));
 
     // Assert
-    assert!(!is_implemented);
+    assert!(is_implemented);
     assert!(
-        wash.iter().any(|quad| quad.bounds.left().as_f32() >= split.left().as_f32() - 1.0 && quad.bounds.right().as_f32() <= split.right().as_f32() + 1.0),
-        "the split button is drawn with the not-implemented wash: {wash:?} in {split:?}"
+        !wash.iter().any(|quad| quad.bounds.left().as_f32() >= split.left().as_f32() - 1.0 && quad.bounds.right().as_f32() <= split.right().as_f32() + 1.0),
+        "the split button is drawn without the not-implemented wash: {wash:?} in {split:?}"
     );
 }
 

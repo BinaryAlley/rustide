@@ -20,6 +20,7 @@ mod opening_at_places;
 mod prepared_changes;
 mod reference_hints;
 mod selected_text;
+mod split_editor;
 mod symbol_highlights;
 mod symbol_information;
 mod symbol_navigation;

@@ -23,6 +23,7 @@ use crate::{
     navigation_bar::register_navigation_bar,
     reference_hints::register_reference_hints,
     register_language,
+    split_editor::register_split_editor,
     symbol_highlights::register_highlights,
     symbol_information::register_symbol_information,
     symbol_navigation::register_symbol_navigation,
@@ -113,6 +114,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_symbol_information(app)?;
     register_inheritance_margin(app)?;
     register_go_to_line(app)?;
+    register_split_editor(app)?;
     register_editor_context_menu(app)?;
     register_symbol_navigation(app)?;
     register_editor_options(app)?;

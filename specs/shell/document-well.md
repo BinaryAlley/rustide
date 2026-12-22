@@ -303,8 +303,10 @@ drop-downs".
   inner width of 1882 px (DOCWELL-042).
 - **DOCWELL-022** — The button at the right end of the navigation bar shows a light gray glyph of two short arrows
   pointing away from a pair of horizontal lines (11 × 13 px). It splits the editor into two panes (inferred from the
-  glyph; the Window menu's Split command does the same, public documentation). Splitting is out of scope here; the
-  button is drawn with the not-implemented wash (AGENTS.md rule 30).
+  glyph; the Window menu's Split command does the same, public documentation).
+  *Revised (2026-12-22):* splitting is specified in [../editor/split-editor.md](../editor/split-editor.md); the button,
+  its tooltip and its gestures are SPLIT-001 to SPLIT-003, and while the editor is split the button is not shown
+  (SPLIT-009). The button is no longer drawn with the not-implemented wash.
 - **DOCWELL-042** — **What the boxes show** (capture, 2026-12-21; DOCWELL-021):
   - The project box shows the project of the open solution that the file belongs to: its project glyph (the project's
     kind, as the Solution Explorer shows it) and its name, for example `Nemera.Domain` with the C# project glyph. A
@@ -511,7 +513,7 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
   off; moving tabs with Ctrl+Shift+Page Up and Ctrl+Shift+Page Down (a newer product version's keys, which clash with
   the editor's Ctrl+Shift+Page Up selection keys).
 - The document tab context menu and the gear's options menu.
-- Splitting an editor (DOCWELL-022) and Window > New Window.
+- Window > New Window. Splitting an editor (DOCWELL-022) is in [../editor/split-editor.md](../editor/split-editor.md).
 - The diff view's own toolbar seen in an earlier capture.
 - Restoring closed tabs (Ctrl+K, Ctrl+Z, public documentation) and numbered tab shortcuts of newer versions.
 - Members of a partial class declared in another file in the navigation bar's lists (grayed out in the product).

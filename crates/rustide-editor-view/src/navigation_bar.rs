@@ -90,9 +90,6 @@ const PREVIOUS_NAVIGATION_BOX: CommandId = CommandId::new("editor.navigation-bar
 /// The command that returns the keyboard focus from the navigation bar to the text.
 const LEAVE_NAVIGATION_BAR: CommandId = CommandId::new("editor.navigation-bar.leave");
 
-/// The command of the split button at the right end of the navigation bar (DOCWELL-022); splitting is not built yet.
-const SPLIT_EDITOR: CommandId = CommandId::new("window.split-editor");
-
 /// The input of the command that opens a box's list.
 const OPEN_PARAMETERS: &[CommandParameter] = &[
     PATH_PARAMETER,
@@ -493,7 +490,7 @@ pub(crate) fn register_navigation_bar(app: &mut App) -> Result<(), CommandError>
         }
         CommandDispatcher::register(app, registered, Some(handler_for(command.action)))?;
     }
-    CommandDispatcher::register(app, Command::new(SPLIT_EDITOR, "Split Editor").with_icon("split-editor").not_implemented(), None)
+    Ok(())
 }
 
 /// Returns the handler that runs `action` on the target editor.
@@ -827,21 +824,7 @@ impl EditorView {
         let open = self.navigation.open.as_ref().map(|list| list.box_kind);
         let boxes: Vec<AnyElement> =
             NavigationBox::ALL.into_iter().map(|kind| self.render_navigation_box(kind, open == Some(kind), theme, window, app)).collect();
-        let implemented = CommandDispatcher::is_implemented(app, SPLIT_EDITOR);
-        let wash = (!implemented).then(|| div().absolute().inset_0().bg(to_color(theme.colors.not_implemented_icon_wash)));
-        let split = div()
-            .id("navigation-split-button")
-            .debug_selector(|| "navigation-split-button".to_owned())
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(to_pixels(theme.metrics.navigation_split_button_width))
-            .h(to_pixels(theme.metrics.navigation_bar_height))
-            .bg(to_color(theme.colors.menu_fill))
-            .tooltip(TooltipView::builder("Split Editor"))
-            .child(div().relative().child(icon("split-editor", window)).children(wash))
-            .on_click(|_, _, click_app| run_command(SPLIT_EDITOR, &CommandArguments::default(), click_app));
+        let (split, split_gap) = self.render_split_end(self.navigation.view.clone(), theme, window);
         Some(
             div()
                 .id("navigation-bar")
@@ -865,7 +848,7 @@ impl EditorView {
                         .flex_row()
                         .flex_1()
                         .min_w_0()
-                        .mr(to_pixels(theme.metrics.navigation_split_gap))
+                        .mr(split_gap)
                         .gap(to_pixels(theme.metrics.navigation_box_gap))
                         .h(to_pixels(theme.metrics.navigation_box_open_height))
                         .children(boxes),

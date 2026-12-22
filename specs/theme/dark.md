@@ -662,6 +662,11 @@ are there.
   (THEMEDARK-048) with a 1 px #808080 border and #FAFAFA text (THEMEDARK-005); an open box is filled #3D3D3D with a
   1 px #707070 border (THEMEDARK-048). Scroll bar track THEMEDARK-020, thumb and arrow glyphs THEMEDARK-017 (#4D4D4D
   and #999999).
+- **THEMEDARK-380** — Split editor (SPLIT-008, SPLIT-009, observed in the operator's capture of 2026-12-22): the divider
+  between the two panes is 6 px of the frame background, #1F1F1F (THEMEDARK-036), like the splitter between docked
+  panes. While the editor is split, the place of the split button in the navigation bar's row is 1 px of the bar's
+  background (THEMEDARK-062) and then the scroll bar track, #2E2E2E (THEMEDARK-017). A pane is at least 48 px high
+  while the divider is dragged (decision, not observed).
 
 ## Measurements
 

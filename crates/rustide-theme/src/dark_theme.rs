@@ -837,6 +837,8 @@ const fn dark_metrics() -> ThemeMetrics {
         navigation_box_gap: LogicalPixels::new(5.0),
         navigation_split_gap: LogicalPixels::new(2.0),
         navigation_split_button_width: LogicalPixels::new(18.0),
+        navigation_split_scroll_bar_gap: LogicalPixels::new(1.0),
+        editor_split_pane_min_height: LogicalPixels::new(48.0),
         navigation_box_icon_left: LogicalPixels::new(2.0),
         navigation_box_text_left: LogicalPixels::new(20.0),
         navigation_box_arrow_right: LogicalPixels::new(2.0),

@@ -532,19 +532,24 @@ const HARMLESS: &[&str] = &[
     "window.dock-tool-window",
     "window.float",
     "window.go-to-active-document",
+    "window.move-split",
     "window.move-tab",
     "window.next-difference",
     "window.next-document",
+    "window.next-split-pane",
     "window.pin-tab",
     "window.position-menu",
     "window.previous-difference",
     "window.previous-document",
+    "window.previous-split-pane",
+    "window.remove-split",
     "window.reset-window-layout",
     "window.resize-pane",
     "window.search",
     "window.set-tab-layout",
     "window.show-tool-window",
     "window.slide-in",
+    "window.split-editor",
     "window.tab-list",
     "window.tab-well-options",
 ];
@@ -800,7 +805,6 @@ const UNDECIDED: &[(&str, &str)] = &[
     ("tools.import-and-export-settings", "it can replace all settings of the user"),
     ("tools.manage-preview-features", "it can switch on what is not finished"),
     ("view.open-with", "it can start another program"),
-    ("window.split-editor", "it splits the editor into panes, and what happens to them is not decided"),
 ];
 
 /// Sets up the workbench as both apps do and returns what `read` returns.
