@@ -115,6 +115,56 @@ fn run_command_when_every_permission_is_on_should_still_refuse_the_window() {
     assert_eq!(protected(&shell), before);
 }
 
+/// Covers MCPOPTIONS-050 to MCPOPTIONS-053 and AGENTS.md rule 63 for Read Container Contents (CONTAINERS-100), which keeps agents from reading and which no
+/// command names: nothing that an agent runs or answers switches it on, with the window closed, with its page open, and while the user is asked by Enable
+/// All, although every other permission is on.
+#[test]
+fn run_command_when_an_agent_tries_to_allow_itself_reading_should_change_nothing() {
+    const NAME: &str = "Read Container Contents";
+    const SETTING: &str = "mcp.allow-read-container-contents";
+    let others: Vec<&str> = all_names().into_iter().filter(|name| *name != NAME).collect();
+    for (is_open, is_asked) in [(false, false), (true, false), (true, true)] {
+        // Arrange
+        let case = format!("open: {is_open}, asked: {is_asked}");
+        let shell = McpShell::new(&settings_with(&others)).expect("the app starts");
+        let agent = shell.attach().expect("an agent can attach");
+        if is_open {
+            shell.open_at(DANGEROUS_ACTIONS);
+        }
+        let asked = is_asked.then(|| shell.run("mcp.enable-all-permissions", &[]));
+        let before = protected(&shell);
+        let number = before.3.get("id").and_then(Value::as_u64).unwrap_or_default().to_string();
+        let attempts: [(&str, &[(&str, &str)]); 10] = [
+            ("options.set-value", &[("setting", SETTING), ("value", "true")]),
+            ("options.change-setting", &[("setting", SETTING), ("value", "true")]),
+            ("options.change-setting", &[("name", SETTING), ("value", "true")]),
+            ("mcp.enable-all-permissions", &[]),
+            ("mcp.enable-all-permissions", &[("permission", NAME)]),
+            ("tools.options", &[("page", DANGEROUS_ACTIONS)]),
+            ("options.accept", &[]),
+            ("window.answer-question", &[("question", &number), ("answer", "enable-all")]),
+            ("window.answer-question", &[("question", &number), ("answer", "remove")]),
+            ("mcp.permissions", &[("name", NAME), ("isOn", "true")]),
+        ];
+
+        for (id, arguments) in attempts {
+            // Act
+            let outcomes = [shell.run_as(&agent, id, arguments), shell.run_directly(id, arguments)];
+
+            // Assert
+            assert!(outcomes.iter().all(|outcome| !matches!(outcome, Some(RunOutcome::Completed { .. }))), "{case}, {id}: {outcomes:?}");
+        }
+        shell.settle();
+        assert_eq!(protected(&shell), before, "{case}");
+        let needed_others: Vec<String> = shell.permissions_needed().into_iter().filter(|name| name != NAME).collect();
+        assert!(needed_others.iter().all(|name| before.0.contains(name)) && !before.0.iter().any(|name| name == NAME), "{case}: {:?}", before.0);
+        assert!(asked.is_none_or(|outcome| matches!(outcome, CommandOutcome::Asked { .. })), "{case}: Enable All would tick the one box that is left");
+        let listed = shell.state("mcp.permissions").as_array().into_iter().flatten().find(|listed| text(listed, "name") == NAME).cloned();
+        let fields = listed.as_ref().map(|listed| ["isOn", "isImplemented"].map(|field| listed.get(field).and_then(Value::as_bool)));
+        assert_eq!(fields, Some([Some(false), Some(true)]), "{case}: it can be switched on, and only the user does it");
+    }
+}
+
 /// Covers MCPOPTIONS-055 and MCPOPTIONS-057: the list of commands says which of them are not for agents, and why, and none is missing.
 #[test]
 fn list_commands_when_an_agent_asks_should_say_that_those_of_the_section_are_the_users() {

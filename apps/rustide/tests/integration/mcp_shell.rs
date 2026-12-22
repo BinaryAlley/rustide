@@ -51,7 +51,7 @@ pub(crate) struct Permission {
     pub(crate) description: &'static str,
 }
 
-/// The permissions in the order of the page.
+/// The permissions in the order of the page: Rustide's own groups, and below them the group of the Containers window (MCPOPTIONS-022, CONTAINERS-100).
 pub(crate) const PERMISSIONS: [Permission; 13] = [
     Permission {
         group: "Your Files",

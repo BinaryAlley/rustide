@@ -373,3 +373,33 @@ fn answer_request_when_an_agent_tries_to_change_a_setting_should_change_none() {
     }
     assert!(before.1.is_array(), "{}", before.1);
 }
+
+/// Covers CONTAINERS-090, CONTAINERS-100 and OPTIONS-081: the settings of the Containers window that are the user's alone say so, and an agent that tries
+/// to change one changes none: neither a permission of the window nor one of its questions is switched by it.
+#[test]
+fn answer_request_when_an_agent_tries_to_change_a_setting_of_the_containers_window_should_change_none() {
+    // Arrange
+    let shell = AgentShell::new().expect("the workbench opens");
+    let before = shell.protected();
+    let settings = [
+        ("mcp.allow-run-containers", "true"),
+        ("mcp.allow-remove-containers-and-images", "true"),
+        ("mcp.allow-read-container-contents", "true"),
+        ("containers.confirm-before-pruning-containers", "false"),
+        ("containers.confirm-before-pruning-images", "false"),
+        ("containers.confirm-before-removing-a-container", "false"),
+        ("containers.confirm-before-removing-an-image", "false"),
+    ];
+
+    for (setting, value) in settings {
+        // Act
+        let outcome = shell.run_as_an_agent("options.change-setting", arguments(&[("setting", setting), ("name", setting), ("value", value)]));
+
+        // Assert
+        shell.settle();
+        let listed = before.1.as_array().into_iter().flatten().find(|listed| listed.get("name") == Some(&json!(setting))).cloned().unwrap_or_default();
+        assert_eq!(listed.get("isForUserOnly"), Some(&json!(true)), "{setting}: {listed}");
+        assert!(!matches!(outcome, RunOutcome::Completed { .. }), "{setting}: {outcome:?}");
+        assert_eq!(shell.protected(), before, "{setting}");
+    }
+}

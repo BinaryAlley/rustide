@@ -6,7 +6,7 @@ use std::{collections::BTreeSet, fs, rc::Rc};
 
 use gpui::{App, Modifiers, VisualTestContext, px, size};
 use rustide_commands::{AgentAccess, Command, CommandAvailability, CommandId, CommandOutcome, PermissionNeed};
-use rustide_user_interface::{CommandDispatcher, GroupPlace, PUSH, StatusBarGroup, StatusBarItem, StatusBarSide, register_status_bar_group};
+use rustide_user_interface::{CommandDispatcher, GroupPlace, PUSH, QuestionService, StatusBarGroup, StatusBarItem, StatusBarSide, register_status_bar_group};
 use serde_json::{Value, json};
 
 use crate::mcp_shell::{DANGEROUS_ACTIONS, ENABLED, GENERAL, Home, McpShell, PERMISSIONS, Permission, refused_for, settings_with, text};
@@ -25,6 +25,9 @@ const NOT_NEEDED: &str = " Nothing in Rustide needs this yet.";
 
 /// The first two lines of the icon's tooltip while nobody is connected.
 const IS_ON: &str = "MCP is on: AI agents can work in Rustide.\nNo agent is connected.";
+
+/// The permission of the Containers window that keeps agents from reading something and that no command names (CONTAINERS-100, CONTAINERS-103).
+const READING: &str = "Read Container Contents";
 
 /// Something that the user does in the window of the question.
 type Leaving = fn(&mut VisualTestContext);
@@ -176,6 +179,67 @@ fn mcp_permissions_when_read_should_say_which_of_them_a_working_command_needs() 
     for name in named_by_commands.into_iter().chain(["Change Closed Files", "Open Solutions", "Run Programs", "Exit Rustide"]) {
         assert!(needed.contains(&name), "a working command needs {name}: {needed:?}");
     }
+}
+
+/// Covers MCPOPTIONS-025 as CONTAINERS-100 uses it: a permission that only keeps agents from reading something is needed although no command and no answer
+/// names it. It is listed with the others in its group, off, and it is an ordinary one on the page: not red, enabled, and nothing says that it is not needed.
+#[test]
+fn mcp_permissions_when_a_permission_only_keeps_agents_from_reading_should_count_it_as_needed() {
+    // Arrange
+    let shell = McpShell::new(&settings_with(&[])).expect("the app starts");
+    let names = |command: &Command| match command.agent_access {
+        AgentAccess::NeedsPermissions(needs) => needs.iter().any(|need| need.permission().name == READING),
+        AgentAccess::Harmless | AgentAccess::DependsOnState { .. } | AgentAccess::UserOnly { .. } => false,
+    };
+    let naming_commands: Vec<String> =
+        shell.context.read(CommandDispatcher::commands).iter().filter(|command| names(command)).map(|command| command.id.to_string()).collect();
+    let kinds = shell.context.read(QuestionService::kinds);
+    let is_named_by_an_answer = kinds.iter().flat_map(|kind| kind.answers).flat_map(|answer| answer.permissions).any(|permission| permission.name == READING);
+
+    // Act
+    let state = shell.state("mcp.permissions");
+    shell.open_at(DANGEROUS_ACTIONS);
+
+    // Assert
+    let permission = PERMISSIONS.iter().find(|permission| permission.name == READING).expect("the permission is in the list of the page");
+    let listed = state.as_array().into_iter().flatten().find(|listed| text(listed, "name") == READING).cloned().unwrap_or_default();
+    assert_eq!((naming_commands, is_named_by_an_answer), (Vec::new(), false), "CONTAINERS-100: no command names it");
+    assert_eq!(listed, json!({ "name": READING, "group": "Containers", "description": permission.description, "isOn": false, "isImplemented": true }));
+    let item = shell.item("label", READING);
+    assert_eq!(text(&item, "description"), permission.description, "nothing says that it is not needed yet: {item}");
+    assert_ne!(item.get("value"), Some(&json!(true)), "it is off at first: {item}");
+    assert_eq!((item.get("isEnabled"), item.get("isImplemented")), (Some(&json!(true)), Some(&json!(true))), "{item}");
+}
+
+/// Covers MCPOPTIONS-025, MCPOPTIONS-030 and MCPOPTIONS-040 for a permission that is needed only for what agents read (CONTAINERS-100): the question of
+/// Enable All has one line for it with its risk, and the user switches it on and off with its box and OK like any other. Nothing counts before OK.
+#[test]
+fn options_window_when_a_permission_is_needed_only_for_reading_should_let_the_user_switch_it() {
+    // Arrange
+    let shell = McpShell::new(&settings_with(&[])).expect("the app starts");
+    let permission = PERMISSIONS.iter().find(|permission| permission.name == READING).expect("the permission is in the list of the page");
+    shell.open_at(DANGEROUS_ACTIONS);
+
+    // Act
+    let asked = shell.run("mcp.enable-all-permissions", &[]);
+    let lines = lines_of(&shell.state("shell.question"));
+    answer(&shell, "Cancel");
+    let after_cancel = (shell.state("shell.question").get("id").cloned(), shell.ticked());
+    let chosen = shell.choose(permission.setting, true);
+    let before_ok = (shell.ticked(), shell.permissions_on());
+    shell.run("options.accept", &[]);
+    shell.settle();
+    let after_ok = (shell.permissions_on(), shell.home.on_disk().get(permission.setting).cloned());
+    shell.switch(permission.setting, false);
+    shell.settle();
+
+    // Assert
+    assert!(matches!(asked, CommandOutcome::Asked { .. }), "{asked:?}");
+    assert_eq!(lines.iter().filter(|line| line.contains(READING) && line.contains(permission.risk)).count(), 1, "{lines:?}");
+    assert_eq!(after_cancel, (Some(Value::Null), Vec::new()), "Cancel ticks nothing");
+    assert_eq!((chosen, before_ok), (CommandOutcome::Completed, (vec![READING], Vec::new())), "nothing counts before OK");
+    assert_eq!(after_ok, (vec![READING.to_owned()], Some(json!(true))));
+    assert_eq!((shell.permissions_on(), shell.home.on_disk().get(permission.setting)), (Vec::new(), Some(&json!(false))));
 }
 
 /// Covers MCPOPTIONS-025 and MCPOPTIONS-033: when the first command that needs a permission arrives, it is an ordinary one, off and marked as new.
