@@ -28,13 +28,13 @@ const READING: &str = "Reading from the container engine...";
 const NO_CLIENT: &str = "No container engine client was found. Rustide looks for the programs docker and podman.";
 
 /// What the window says when the client ended with an error (CONTAINERS-016).
-const NO_ANSWER: &str = "The container engine did not answer. It may not be running.";
+pub(crate) const NO_ANSWER: &str = "The container engine did not answer. It may not be running.";
 
 /// What the window says, and what an action fails with, when the client took too long (CONTAINERS-016, CONTAINERS-110).
-const TOO_LATE: &str = "The container engine's client did not answer in time, so Rustide ended it.";
+pub(crate) const TOO_LATE: &str = "The container engine's client did not answer in time, so Rustide ended it.";
 
 /// What the window says when the client printed too much (CONTAINERS-016).
-const TOO_MUCH: &str = "The container engine's client printed more than Rustide reads, so nothing is shown.";
+pub(crate) const TOO_MUCH: &str = "The container engine's client printed more than Rustide reads, so nothing is shown.";
 
 /// What the window says when nothing that the client printed could be understood (CONTAINERS-016).
 const NOT_UNDERSTOOD: &str = "Rustide could not understand what the container engine's client printed.";
@@ -43,19 +43,19 @@ const NOT_UNDERSTOOD: &str = "Rustide could not understand what the container en
 const LOG_TOO_LONG: &str = "The log is longer than Rustide reads.";
 
 /// A time limit that no test waits for: a client is not ended for it while a test runs.
-const FAR: Duration = Duration::from_secs(3_600);
+pub(crate) const FAR: Duration = Duration::from_secs(3_600);
 
 /// A time limit for a client that never ends, in a test in which no other client has to answer within it.
-const SHORT: Duration = Duration::from_millis(300);
+pub(crate) const SHORT: Duration = Duration::from_millis(300);
 
 /// A time limit for reads of which some have to succeed: long enough for the fake client to answer, short enough to wait for.
-const PATIENT: Duration = Duration::from_secs(3);
+pub(crate) const PATIENT: Duration = Duration::from_secs(3);
 
 /// A limit of bytes that the sample engine's listings and descriptions stay below, and that a test's long output goes beyond.
-const SMALL: usize = 16 * 1024;
+pub(crate) const SMALL: usize = 16 * 1024;
 
 /// Returns the limits of the spec with `read_time` for reads, `action_time` for actions and `prune_time` for pruning.
-fn limits_with_times(read_time: Duration, action_time: Duration, prune_time: Duration) -> EngineLimits {
+pub(crate) fn limits_with_times(read_time: Duration, action_time: Duration, prune_time: Duration) -> EngineLimits {
     EngineLimits { read_time, action_time, prune_time, ..EngineLimits::default() }
 }
 
