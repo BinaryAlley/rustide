@@ -1,4 +1,7 @@
 //! The editor view drawn with gpui, and the text document editor that opens files in it.
+//!
+//! A feature shows an editor between the lines of another one through the editor decoration [`EmbeddedEditor`], whose documentation is the contract of
+//! that extension point.
 
 mod caret_position;
 mod change_tracking;
@@ -24,6 +27,7 @@ mod editor_render;
 mod editor_surface;
 mod editor_undo;
 mod editor_view;
+mod embedded_editor;
 mod failed_requests;
 mod focused_commands;
 mod go_to_line;
@@ -33,10 +37,12 @@ mod inheritance_margin;
 mod inheritance_menu;
 mod language_support;
 mod navigation_bar;
+mod peek_definition;
 mod reference_counting;
 mod reference_hints;
 mod scrolled_rows;
 mod selected_text;
+mod shared_language_document;
 mod split_drag;
 mod split_editor;
 mod split_render;
@@ -51,6 +57,7 @@ mod symbol_results_window;
 mod text_editor;
 
 pub use editor_view::EditorView;
+pub use embedded_editor::{EmbeddedEditor, EmbeddedStrip, EmbeddedStripContent};
 pub use language_support::{LanguageSupport, new_file_contents_for, register_language};
 pub use symbol_results_window::register_symbol_results_window;
 pub use text_editor::{TEXT_EDITOR, register_text_editor};

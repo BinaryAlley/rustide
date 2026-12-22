@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::edit_shell::EditShell;
 
 /// Returns `state`, as an agent reads it through automation, or null when it cannot be read.
-fn read_state(shell: &EditShell, state: &str) -> Value {
+pub(crate) fn read_state(shell: &EditShell, state: &str) -> Value {
     match shell.context.update(|app| answer_request(AutomationRequest::ReadState { state: state.to_owned(), start: None, count: None }, app)) {
         AutomationResponse::State { value, .. } => value,
         AutomationResponse::Commands { .. } | AutomationResponse::CommandRun { .. } | AutomationResponse::States { .. } | AutomationResponse::Error { .. } => {
@@ -21,7 +21,7 @@ fn read_state(shell: &EditShell, state: &str) -> Value {
 }
 
 /// Registers `service` as the language service of C# files, after the workbench's own registrations.
-fn use_language_service(shell: &EditShell, service: &Arc<FakeLanguageService>) {
+pub(crate) fn use_language_service(shell: &EditShell, service: &Arc<FakeLanguageService>) {
     let registered: Arc<dyn LanguageService> = Arc::<FakeLanguageService>::clone(service);
     shell.context.update(|app| {
         register_language(
@@ -64,6 +64,7 @@ fn answer_request_when_reading_the_context_menu_should_list_its_commands_and_omi
         ("edit.go-to-definition", "Go To Definition", Some("F12"), true),
         ("edit.go-to-base", "Go To Base", Some("Alt+Home"), true),
         ("edit.go-to-implementation", "Go To Implementation", Some("Ctrl+F12"), true),
+        ("edit.peek-definition", "Peek Definition", Some("Alt+F12"), true),
         ("edit.quick-actions", "Quick Actions and Refactorings...", Some("Ctrl+."), false),
         ("editor.run-tests", "Run Tests", Some("Ctrl+R, T"), false),
     ];

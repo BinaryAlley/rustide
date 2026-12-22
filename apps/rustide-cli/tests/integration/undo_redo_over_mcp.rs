@@ -13,13 +13,13 @@ use tempfile::TempDir;
 use crate::workbench_over_mcp::{entry_of, git_that_reads_nothing, mcp_session, tool_call, tool_result};
 
 /// A workbench with an agent connected to it, and a folder of files the agent may open.
-struct Agent {
+pub(crate) struct Agent {
     /// The application.
-    context: TestAppContext,
+    pub(crate) context: TestAppContext,
     /// The agent's connection.
     client: ChannelAutomationClient,
     /// The folder; removed when the value is dropped.
-    folder: TempDir,
+    pub(crate) folder: TempDir,
     /// Keeps the workbench.
     _workbench: Workbench,
 }
@@ -30,7 +30,7 @@ impl Agent {
     /// # Errors
     ///
     /// Returns why the workbench or the folder could not be made.
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         let context = TestAppContext::single();
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).map_err(|error| error.to_string())?;
@@ -41,7 +41,7 @@ impl Agent {
     }
 
     /// Calls the tool `name` with `arguments`, and returns its result and whether it is an error.
-    fn call(&self, name: &str, arguments: &Value) -> (Value, bool) {
+    pub(crate) fn call(&self, name: &str, arguments: &Value) -> (Value, bool) {
         let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
         let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
         let messages = [initialize, initialized, tool_call(2, name, arguments)];
@@ -51,7 +51,7 @@ impl Agent {
     }
 
     /// Reads the state behind the tool `name`.
-    fn read(&self, name: &str) -> Value {
+    pub(crate) fn read(&self, name: &str) -> Value {
         self.call(name, &json!({})).0
     }
 
@@ -60,7 +60,7 @@ impl Agent {
     /// # Errors
     ///
     /// Returns why the file could not be written.
-    fn open(&self, name: &str, text: &str) -> Result<String, String> {
+    pub(crate) fn open(&self, name: &str, text: &str) -> Result<String, String> {
         let path = self.folder.path().join(name);
         fs::write(&path, text).map_err(|error| error.to_string())?;
         let path = path.to_string_lossy().into_owned();

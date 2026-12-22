@@ -21,6 +21,7 @@ use crate::{
     inheritance_margin::register_inheritance_margin,
     language_support::{data_file_contents, has_slash_line_comments, is_brace_language, is_data_file},
     navigation_bar::register_navigation_bar,
+    peek_definition::register_peek_definition,
     reference_hints::register_reference_hints,
     register_language,
     split_editor::register_split_editor,
@@ -117,6 +118,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_split_editor(app)?;
     register_editor_context_menu(app)?;
     register_symbol_navigation(app)?;
+    register_peek_definition(app)?;
     register_editor_options(app)?;
     register_csharp_options(app)
 }

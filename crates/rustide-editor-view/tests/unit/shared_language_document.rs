@@ -1,0 +1,217 @@
+//! Unit tests for [`SharedLanguageDocument`].
+
+use std::{
+    future::Future,
+    path::Path,
+    pin::Pin,
+    task::{Context, Poll, Waker},
+};
+
+use rustide_language::{
+    CompletionItemId, CompletionTrigger, GlobalImports, LanguageDocument as _, LanguageService as _, LanguageServiceError, SymbolRelation,
+    fixtures::FakeLanguageService,
+};
+use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
+
+use crate::shared_language_document::SharedLanguageDocument;
+
+/// The text the documents of the tests are opened with.
+const TEXT: &str = "class Target;\n";
+
+/// Returns `text` as the version numbered `version`.
+fn snapshot(text: &str, version: u64) -> TextSnapshot {
+    TextSnapshot::new(text, TextVersion::new(version))
+}
+
+/// Returns the owner of a document that `service` opened with [`TEXT`] as the version 1.
+fn owner(service: &FakeLanguageService) -> SharedLanguageDocument {
+    let opened = snapshot(TEXT, 1);
+    SharedLanguageDocument::owning(service.open_document(Path::new("Target.cs"), &opened), opened)
+}
+
+/// Returns the answer of `pending` when it is there already.
+fn answer_now<F: Future + Unpin>(mut pending: F) -> Option<F::Output> {
+    match Pin::new(&mut pending).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(answer) => Some(answer),
+        Poll::Pending => None,
+    }
+}
+
+#[test]
+fn update_when_the_owner_is_told_about_a_text_should_tell_the_document() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let mut document = owner(&service);
+
+    // Act
+    document.update(&snapshot("class Other;\n", 2), None);
+
+    // Assert
+    let updates = service.updates(0);
+    assert_eq!(updates.len(), 1);
+    assert!(updates.first().is_some_and(|(given, _)| given.version() == TextVersion::new(2)));
+    assert!(!document.is_follower());
+}
+
+#[test]
+fn update_when_a_follower_is_told_about_a_text_should_tell_the_document_nothing() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let document = owner(&service);
+    let mut follower = document.follower();
+
+    // Act
+    follower.update(&snapshot("class Other;\n", 7), None);
+
+    // Assert
+    assert_eq!(service.updates(0).len(), 0, "PEEK-006: only the owner tells the document about the text");
+    assert!(follower.is_follower());
+    assert!(follower.follower().is_follower(), "a follower of a follower follows the same owner");
+}
+
+#[test]
+fn find_symbol_locations_when_a_follower_asks_should_ask_about_the_text_the_owner_gave_last() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let mut document = owner(&service);
+    let mut follower = document.follower();
+    let given = snapshot("class Longer;\n", 2);
+    document.update(&given, None);
+
+    // Act
+    let answer = answer_now(follower.find_symbol_locations(&snapshot("class Longer;\n", 40), ByteOffset::new(6), SymbolRelation::Definition));
+
+    // Assert
+    let calls = service.symbol_location_calls();
+    let asked = calls.first().expect("the document was asked");
+    assert_eq!(asked.1.version(), given.version(), "the document knows the owner's versions only");
+    assert_eq!((asked.2, asked.3), (ByteOffset::new(6), SymbolRelation::Definition));
+    assert!(matches!(answer, Some(Ok(_))));
+}
+
+#[test]
+fn find_symbol_locations_when_the_text_of_the_follower_has_another_length_should_fail_as_outdated() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let document = owner(&service);
+    let mut follower = document.follower();
+
+    // Act
+    let answer = answer_now(follower.find_symbol_locations(&snapshot("class Target;\n\n", 1), ByteOffset::new(6), SymbolRelation::Definition));
+
+    // Assert
+    assert!(matches!(answer, Some(Err(LanguageServiceError::Outdated))), "the follower's text is not the owner's yet");
+    assert_eq!(service.symbol_location_calls().len(), 0, "the document is not asked about a text it does not have");
+}
+
+#[test]
+fn ask_when_the_owner_is_gone_should_fail_every_request_of_a_follower_as_outdated() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let document = owner(&service);
+    let mut follower = document.follower();
+    let text = snapshot(TEXT, 1);
+    let whole = ByteOffset::new(0)..text.length();
+
+    // Act
+    drop(document);
+    let classified = answer_now(follower.classify(&text, whole.clone()));
+    let counted = answer_now(follower.count_references(&text, ByteOffset::new(6), 99));
+    let highlighted = answer_now(follower.highlight_symbol(&text, ByteOffset::new(6)));
+    let described = answer_now(follower.describe_symbol(&text, ByteOffset::new(6)));
+    let inherited = answer_now(follower.inheritance_margin(&text, whole, GlobalImports::LeftOut));
+    let found = answer_now(follower.find_symbol_locations(&text, ByteOffset::new(6), SymbolRelation::Definition));
+
+    // Assert
+    assert!(service.is_closed(0), "the document closes with its owner, whatever follows it");
+    assert!(matches!(classified, Some(Err(LanguageServiceError::Outdated))));
+    assert!(matches!(counted, Some(Err(LanguageServiceError::Outdated))));
+    assert!(matches!(highlighted, Some(Err(LanguageServiceError::Outdated))));
+    assert!(matches!(described, Some(Err(LanguageServiceError::Outdated))));
+    assert!(matches!(inherited, Some(Err(LanguageServiceError::Outdated))));
+    assert!(matches!(found, Some(Err(LanguageServiceError::Outdated))));
+    assert_eq!(follower.service_run(), 0);
+}
+
+#[test]
+fn ask_when_a_follower_has_the_text_of_the_owner_should_pass_every_question_about_the_text_on() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let document = owner(&service);
+    let mut follower = document.follower();
+    let text = snapshot(TEXT, 30);
+    let whole = ByteOffset::new(0)..text.length();
+
+    // Act
+    let classified = answer_now(follower.classify(&text, whole.clone()));
+    let counted = answer_now(follower.count_references(&text, ByteOffset::new(6), 99));
+    let highlighted = answer_now(follower.highlight_symbol(&text, ByteOffset::new(6)));
+    let described = answer_now(follower.describe_symbol(&text, ByteOffset::new(6)));
+    let inherited = answer_now(follower.inheritance_margin(&text, whole, GlobalImports::LeftOut));
+
+    // Assert
+    let owned = TextVersion::new(1);
+    assert!(service.classify_calls().first().is_some_and(|call| call.1.version() == owned));
+    assert_eq!(service.count_calls().len(), 1);
+    assert!(service.highlight_calls().first().is_some_and(|call| call.1.version() == owned));
+    assert!(service.information_calls().first().is_some_and(|call| call.1.version() == owned));
+    assert!(service.inheritance_calls().first().is_some_and(|call| call.1.version() == owned));
+    assert!(matches!(classified, Some(Ok(_))));
+    assert!(matches!(counted, Some(Ok(_))));
+    assert!(matches!(highlighted, Some(Ok(_))));
+    assert!(matches!(described, Some(Ok(_))));
+    assert!(matches!(inherited, Some(Ok(_))));
+}
+
+#[test]
+fn complete_when_a_follower_asks_should_answer_no_list_and_ask_the_document_nothing() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let document = owner(&service);
+    let mut follower = document.follower();
+    let text = snapshot(TEXT, 1);
+
+    // Act
+    let list = answer_now(follower.complete(&text, ByteOffset::new(6), CompletionTrigger::Invoked));
+    let description = answer_now(follower.describe_completion(CompletionItemId::new(0)));
+    let commit = answer_now(follower.commit_completion(&text, CompletionItemId::new(0), None));
+
+    // Assert
+    assert!(matches!(list, Some(Ok(None))), "PEEK-007: a follower changes no text, so it lists nothing to insert");
+    assert!(matches!(description, Some(Err(LanguageServiceError::Outdated))));
+    assert!(matches!(commit, Some(Err(LanguageServiceError::Outdated))));
+    assert!(service.complete_calls().is_empty() && service.describe_calls().is_empty() && service.commit_calls().is_empty());
+}
+
+#[test]
+fn complete_when_the_owner_asks_should_ask_the_document() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let mut document = owner(&service);
+    let text = snapshot(TEXT, 1);
+
+    // Act
+    let list = answer_now(document.complete(&text, ByteOffset::new(6), CompletionTrigger::Invoked));
+    let description = answer_now(document.describe_completion(CompletionItemId::new(0)));
+    let commit = answer_now(document.commit_completion(&text, CompletionItemId::new(0), None));
+
+    // Assert
+    assert!(list.is_some() && description.is_some() && commit.is_some());
+    assert_eq!((service.complete_calls().len(), service.describe_calls().len(), service.commit_calls().len()), (1, 1, 1));
+}
+
+#[test]
+fn service_run_when_the_language_service_was_started_anew_should_be_the_same_for_owner_and_follower() {
+    // Arrange
+    let service = FakeLanguageService::default();
+    let document = owner(&service);
+    let follower = document.follower();
+    let before = document.service_run();
+
+    // Act
+    service.restart();
+
+    // Assert
+    assert!(document.service_run() > before);
+    assert_eq!(follower.service_run(), document.service_run());
+}

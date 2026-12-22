@@ -7,6 +7,7 @@ use rustide_user_interface::{EditTarget, TextField};
 use crate::{
     EditorView,
     editor_commands::{CaretAction, EditAction, EditorAction, editor_of},
+    embedded_editor::editor_with_keyboard,
 };
 
 /// An editor command that acts on a text field while one has the focus, and that a tool window answers with a command of its own, or not at all, while the
@@ -100,7 +101,7 @@ impl FocusedAction {
     pub(crate) fn run_or_editor(self, id: CommandId, app: &mut App) -> Result<Option<Entity<EditorView>>, String> {
         match EditTarget::current(app) {
             Some(EditTarget::TextField(field)) => self.run_on_field(&field, app).map(|()| None),
-            Some(EditTarget::Document(entry)) => editor_of(&entry).map(Some),
+            Some(EditTarget::Document(entry)) => editor_of(&entry).map(|editor| Some(editor_with_keyboard(editor, app))),
             Some(EditTarget::ToolWindow(commands)) => commands.run(id, app).map(|()| None),
             None => Err("No document and no text field has the keyboard focus.".to_owned()),
         }

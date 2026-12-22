@@ -30,7 +30,7 @@ const EXPECTED_ROWS: [ExpectedRow; 35] = [
     ExpectedRow::Command("edit.rename", "Rename...", Some("F2"), false),
     ExpectedRow::Command("edit.remove-and-sort-usings", "Remove and Sort Usings", Some("Ctrl+R, Ctrl+G"), false),
     ExpectedRow::Line,
-    ExpectedRow::Command("edit.peek-definition", "Peek Definition", Some("Alt+F12"), false),
+    ExpectedRow::Command("edit.peek-definition", "Peek Definition", Some("Alt+F12"), true),
     ExpectedRow::Command("edit.go-to-definition", "Go To Definition", Some("F12"), true),
     ExpectedRow::Command("edit.go-to-base", "Go To Base", Some("Alt+Home"), true),
     ExpectedRow::Command("edit.go-to-implementation", "Go To Implementation", Some("Ctrl+F12"), true),
@@ -178,9 +178,7 @@ fn context_menu_when_open_should_mark_what_is_not_implemented_and_share_the_outl
 
     // Assert
     assert_eq!(icons, expected_icons);
-    for id in
-        ["edit.quick-actions", "edit.peek-definition", "edit.find-all-references", "edit.view-call-hierarchy", "edit.track-value-source", "editor.run-tests"]
-    {
+    for id in ["edit.quick-actions", "edit.find-all-references", "edit.view-call-hierarchy", "edit.track-value-source", "editor.run-tests"] {
         assert_eq!(find_command(id).map(|found| found.availability), Some(CommandAvailability::NotImplemented), "{id}");
     }
     assert!(outlining_labels.contains(&"Toggle Outlining Expansion") && outlining_labels.contains(&"Collapse to Definitions"), "{outlining_labels:?}");
@@ -191,6 +189,7 @@ fn context_menu_when_open_should_mark_what_is_not_implemented_and_share_the_outl
         .context
         .read(|app| commands.iter().filter(|command| CommandDispatcher::is_implemented(app, command.id)).map(|command| command.id.as_str()).collect());
     assert!(implemented.contains(&"edit.go-to-definition") && implemented.contains(&"edit.go-to-base") && implemented.contains(&"edit.go-to-implementation"));
+    assert!(implemented.contains(&"edit.peek-definition"), "PEEK-001: Peek Definition is implemented");
     assert!(implemented.iter().all(|id| !id.contains("copilot")));
 }
 

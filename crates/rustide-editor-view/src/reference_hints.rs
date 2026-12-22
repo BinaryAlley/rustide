@@ -59,7 +59,8 @@ impl EditorView {
 
     /// Shows the hints or hides them, as the setting says. What is at the top of the view stays there (REFHINT-011).
     pub(crate) fn show_or_hide_hints(&mut self, context: &mut Context<'_, Self>) {
-        let should_show = SettingsRegistry::get(context, &SHOW_REFERENCE_HINTS);
+        // An embedded editor has no hints (PEEK-005).
+        let should_show = SettingsRegistry::get(context, &SHOW_REFERENCE_HINTS) && !self.embedding.is_inside();
         let Ok(model) = self.model_mut() else { return };
         if model.outlining().shows_reference_hints() == should_show {
             return;
@@ -76,6 +77,9 @@ impl EditorView {
 
     /// Tells the counting what has changed in this document since it was told last, and lets it go on.
     pub(crate) fn follow_counting(&mut self, context: &mut Context<'_, Self>) {
+        if self.embedding.is_inside() {
+            return;
+        }
         let Some(version) = self.model().map(EditorModel::version) else { return };
         let service_run = self.service_run();
         match self.counted_state.replace((version, service_run)) {

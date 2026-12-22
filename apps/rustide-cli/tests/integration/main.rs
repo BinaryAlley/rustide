@@ -20,6 +20,7 @@ mod mcp_session;
 mod mcp_switch;
 mod new_files_over_mcp;
 mod output_over_mcp;
+mod peek_definition_over_mcp;
 mod quick_find_over_mcp;
 mod session_end;
 mod split_editor_over_mcp;

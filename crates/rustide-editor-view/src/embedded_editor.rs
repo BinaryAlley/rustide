@@ -1,0 +1,658 @@
+//! Editors embedded between the lines of another editor: the editor decoration "embedded editor" (PEEK-018), which Peek Definition is built on.
+
+use std::{
+    fmt, mem,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+
+use gpui::{
+    AnyElement, App, BorrowAppContext as _, Context, Entity, EntityId, Global, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _,
+    Subscription, WeakEntity, Window, div, px,
+};
+use rustide_editor::{DisplayRow, EditorModel, EditorSettings, Selection};
+use rustide_platform::{PathDestination, is_same_path};
+use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextEdit, TextEncoding, TextSnapshot, TextVersion};
+use rustide_theme::{Theme, ThemeMetrics};
+use rustide_user_interface::{ActiveTheme, DocumentView as _, DocumentVisibility, FileAccess, TextSurfaceFocus, open_document, to_color};
+use rustide_workspace::SourcePosition;
+
+use crate::{
+    EditorView,
+    editor_geometry::{EditorGeometry, rows_to_hold, to_float},
+    editor_view::STRUCTURE_DELAY,
+    shared_language_document::SharedLanguageDocument,
+};
+
+/// The word in the key context of the text of an embedded editor, beside the editor's own, so that a key can mean something else there.
+pub(crate) const EMBEDDED_KEY_CONTEXT: &str = "EmbeddedEditor";
+
+/// What the step is called that brings the text of an embedded editor up to the text of the document it shows. Nobody sees it: an embedded editor undoes
+/// nothing.
+const FOLLOWED_STEP: &str = "Change in Document";
+
+/// An editor that stands between the lines of another editor, its host: the editor decoration that a feature such as Peek Definition is built on (PEEK-018).
+///
+/// # The contract
+///
+/// A feature provides:
+///
+/// - the editor inside, which it makes with [`EditorView::open_embedded`] on the host, for a file and a place in it;
+/// - the line of the host that the editor stands below, its height with the strip, and optionally a strip of its own above the editor, which it draws;
+/// - the moment: it shows the editor with [`EditorView::embed`] and takes it away with [`EditorView::remove_embedded`]. One editor is embedded in a host at a
+///   time: embedding another replaces the one that was there, which stays alive for as long as the feature keeps it, with its caret and scroll position.
+///
+/// It gets in return:
+///
+/// - room between the lines (PEEK-004): whole rows of the host, below the row that shows the line, which stay with the line while the text is edited and
+///   outlining hides it, and which everything that draws rows moves around;
+/// - the same editor as a document's on the file (PEEK-005), without navigation bar, zoom box, reference hints and change marks, on the background of embedded
+///   editors, with the caret at the place and that line second from the top, and a bar beside the block that the place opens (PEEK-008);
+/// - the text of the open document when the file is open in a tab, the host's included, followed at the cost of each change, and the file's text from the disk
+///   otherwise; the language service sees one document per file throughout (PEEK-006);
+/// - a text that cannot be changed (PEEK-007);
+/// - the keyboard (PEEK-013): the editor inside has it from the moment it is embedded, a click moves it, [`EditorView::set_keyboard_inside`] moves it for the
+///   feature, and every editor command that names no document acts on the part that has it.
+///
+/// It may rely on this: nothing of the editor inside is drawn while its room is scrolled out of view, opening it reads no file on the user interface
+/// thread, and typing in the host costs what it cost without it (PEEK-017). The file is read on behalf of whoever the [`FileAccess`] stands for that the
+/// feature passes, so an embedded editor that an agent asked for shows no text of a file that the agent may not open (PEEK-016).
+#[derive(Debug)]
+pub struct EmbeddedEditor {
+    /// The editor inside, made by [`EditorView::open_embedded`] on the host.
+    pub editor: Entity<EditorView>,
+    /// The line of the host that the editor stands below.
+    pub line: LineIndex,
+    /// How high the editor is with its strip, in pixels. The room is as many whole rows of the host as it takes to hold that.
+    pub height: f32,
+    /// The strip above the editor inside.
+    pub strip: Option<EmbeddedStrip>,
+}
+
+/// Draws what is in the strip above an embedded editor, over its whole width. It is called while the host is drawn, so it reads nothing of the host.
+pub type EmbeddedStripContent = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+/// The strip above an embedded editor, which the feature draws that embedded it.
+#[derive(Clone)]
+pub struct EmbeddedStrip {
+    /// How high the strip is, in pixels.
+    pub height: f32,
+    /// Draws what is in the strip.
+    pub render: EmbeddedStripContent,
+}
+
+impl fmt::Debug for EmbeddedStrip {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("EmbeddedStrip").field("height", &self.height).finish_non_exhaustive()
+    }
+}
+
+/// The editor embedded in an editor, and for an embedded editor what it is embedded in.
+#[derive(Default)]
+pub(crate) struct Embedding {
+    /// What an embedded editor is inside of; `None` for the editor of a document.
+    inside: Option<InsideHost>,
+    /// The editor embedded in this one.
+    slot: Option<EmbeddedSlot>,
+}
+
+/// What an embedded editor knows about where it is.
+struct InsideHost {
+    /// The editor it is embedded in.
+    host: WeakEntity<EditorView>,
+    /// What the one may do who asked for it, on whose behalf the file is read.
+    access: FileAccess,
+    /// The place to show as soon as the text is there.
+    place: Option<SourcePosition>,
+    /// Where the block begins that the bar marks, in the text at a version (PEEK-008).
+    marked_block: Option<(ByteOffset, TextVersion)>,
+    /// The document whose text is shown in place of the file's.
+    followed: Option<FollowedSource>,
+}
+
+/// The document whose text an embedded editor shows, or the embedded editor that read the file first.
+struct FollowedSource {
+    /// The version of that text which the embedded editor shows.
+    version: TextVersion,
+    /// Whether it is a document, and not an embedded editor that read the file.
+    is_document: bool,
+    /// Follow the document's changes and its closing.
+    _subscriptions: [Subscription; 2],
+}
+
+/// The editor embedded in a host.
+struct EmbeddedSlot {
+    /// The editor and what its feature said about it.
+    embedded: EmbeddedEditor,
+    /// Whether the editor inside has the keyboard, and not the host's own text.
+    has_keyboard: bool,
+    /// Whether the focus must go to the part that has the keyboard, with the next drawing.
+    wants_focus: bool,
+}
+
+/// What an embedded editor gets of the document whose text it shows, or of the embedded editor that read the file first.
+pub(crate) struct FollowedText {
+    /// The editor whose text it is.
+    source: WeakEntity<EditorView>,
+    /// Whether that is the editor of a document.
+    is_document: bool,
+    /// The document's text.
+    snapshot: TextSnapshot,
+    /// What the file is written like.
+    written_as: (TextEncoding, LineEnding),
+    /// The document's settings.
+    settings: EditorSettings,
+    /// Where the document's path was found to lead.
+    destination: Option<PathDestination>,
+    /// The language service's view of the document, to ask through.
+    language_document: Option<SharedLanguageDocument>,
+}
+
+/// The caret and the marked block of an embedded editor whose text is put in place anew.
+pub(crate) struct KeptPlace {
+    /// The selection.
+    selection: Selection,
+    /// Where the marked block begins.
+    marked_block: Option<ByteOffset>,
+}
+
+/// Every embedded editor there is, so that a document which opens a file finds those that show it (PEEK-006).
+#[derive(Default)]
+struct EmbeddedEditors {
+    /// The editors, with those that are gone until the list is next read.
+    editors: Vec<WeakEntity<EditorView>>,
+}
+
+impl Global for EmbeddedEditors {}
+
+impl Embedding {
+    /// Returns what an editor has that is embedded in `host`, reads its file with `access` and shows `place`.
+    fn inside(host: WeakEntity<EditorView>, access: FileAccess, place: SourcePosition) -> Self {
+        Self { inside: Some(InsideHost { host, access, place: Some(place), marked_block: None, followed: None }), slot: None }
+    }
+
+    /// Returns whether this is an embedded editor.
+    pub(crate) const fn is_inside(&self) -> bool {
+        self.inside.is_some()
+    }
+
+    /// Returns what the one may do who asked for an embedded editor.
+    pub(crate) fn access(&self) -> Option<&FileAccess> {
+        self.inside.as_ref().map(|inside| &inside.access)
+    }
+
+    /// Returns the editor that an embedded editor is in, while there is one.
+    pub(crate) fn host(&self) -> Option<Entity<EditorView>> {
+        self.inside.as_ref()?.host.upgrade()
+    }
+
+    /// Checks that the text can be changed, which the text of an embedded editor cannot (PEEK-007).
+    ///
+    /// # Errors
+    ///
+    /// Returns what the status bar says about an embedded editor on the file at `path`.
+    pub(crate) fn check_writable(&self, path: &Path) -> Result<(), String> {
+        if self.inside.is_none() {
+            return Ok(());
+        }
+        let file = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+        Err(format!("The peek view shows {file} read-only. Promote it to a document to edit it."))
+    }
+
+    /// Returns whether an embedded editor shows the text of an open document, and not that of its file.
+    pub(crate) fn follows_document(&self) -> bool {
+        self.inside.as_ref().and_then(|inside| inside.followed.as_ref()).is_some_and(|followed| followed.is_document)
+    }
+}
+
+impl KeptPlace {
+    /// Puts the selection into `model`, which holds the text anew, and returns where the marked block begins there.
+    pub(crate) fn put(&self, model: &mut EditorModel) -> Option<(ByteOffset, TextVersion)> {
+        let snapshot = model.snapshot();
+        let inside = |offset: ByteOffset| snapshot.floor_to_character(offset.min(snapshot.length()));
+        model.set_selection(Selection::new(inside(self.selection.anchor), inside(self.selection.head)));
+        self.marked_block.map(|offset| (inside(offset), snapshot.version()))
+    }
+}
+
+impl EditorView {
+    /// Opens the file at `path` in an editor to embed in this one, with [`Self::embed`]. Its caret goes to `place` and that line is the second from the top,
+    /// as soon as the text is there. The file is read with `access`, in the background; when a document has it open, that document's text is shown.
+    pub fn open_embedded(&mut self, path: PathBuf, place: SourcePosition, access: FileAccess, context: &mut Context<'_, Self>) -> Entity<Self> {
+        let host = context.weak_entity();
+        let text = if is_same_path(&path, self.file_path()) {
+            self.text_to_follow(host.clone())
+        } else {
+            editor_with_file(&path, context.entity_id(), context).and_then(|source| {
+                let followed = source.downgrade();
+                source.update(context, |view, _| view.text_to_follow(followed))
+            })
+        };
+        let editor = Self::open_as(path, Embedding::inside(host, access, place), text, context);
+        context.default_global::<EmbeddedEditors>().editors.push(editor.downgrade());
+        editor
+    }
+
+    /// Shows `embedded` below its line, in place of the editor that was embedded before, gives it the keyboard, and scrolls no further than it takes to show
+    /// the line and the editor.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was embedded: the text of this editor is not open.
+    pub fn embed(&mut self, embedded: EmbeddedEditor, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let metrics = ActiveTheme::of(context).metrics;
+        let visibility = self.visibility();
+        let model = self.model_mut()?;
+        let line = embedded.line.min(model.snapshot().last_line());
+        model.set_row_gap(Some((line, rows_to_hold(embedded.height, &metrics, model.zoom()))));
+        if let Some(before) = self.embedding.slot.take().filter(|before| before.embedded.editor != embedded.editor) {
+            before.embedded.editor.update(context, |view, view_context| view.set_visibility(DocumentVisibility::Hidden, view_context));
+        }
+        embedded.editor.update(context, |view, view_context| view.set_visibility(visibility, view_context));
+        self.embedding.slot = Some(EmbeddedSlot { embedded, has_keyboard: true, wants_focus: true });
+        self.reveal_embedded();
+        context.notify();
+        Ok(())
+    }
+
+    /// Takes the embedded editor away and returns it. The rows get their places back, and the keyboard returns to this editor's text when the editor inside
+    /// had it.
+    pub fn remove_embedded(&mut self, context: &mut Context<'_, Self>) -> Option<EmbeddedEditor> {
+        let slot = self.embedding.slot.take()?;
+        if let Ok(model) = self.model_mut() {
+            model.set_row_gap(None);
+        }
+        self.follow_rows();
+        if slot.has_keyboard {
+            self.wanted_focus = Some(TextSurfaceFocus::Text);
+        }
+        slot.embedded.editor.update(context, |view, view_context| view.set_visibility(DocumentVisibility::Hidden, view_context));
+        context.notify();
+        Some(slot.embedded)
+    }
+
+    /// Returns the editor embedded in this one.
+    pub fn embedded(&self) -> Option<&EmbeddedEditor> {
+        self.embedding.slot.as_ref().map(|slot| &slot.embedded)
+    }
+
+    /// Returns the line that the embedded editor stands below now, and how many rows of this editor it takes.
+    pub fn embedded_place(&self) -> Option<(LineIndex, usize)> {
+        self.embedding.slot.as_ref()?;
+        self.model()?.row_gap()
+    }
+
+    /// Returns whether the embedded editor has the keyboard, and not this editor's own text.
+    pub fn has_keyboard_inside(&self) -> bool {
+        self.embedding.slot.as_ref().is_some_and(|slot| slot.has_keyboard)
+    }
+
+    /// Gives the keyboard to the embedded editor, or back to this editor's own text. The focus follows with the next drawing.
+    pub fn set_keyboard_inside(&mut self, is_inside: bool, context: &mut Context<'_, Self>) {
+        let Some(slot) = self.embedding.slot.as_mut() else { return };
+        slot.has_keyboard = is_inside;
+        slot.wants_focus = true;
+        context.notify();
+    }
+
+    /// Returns the first and the last line of the block that the bar of an embedded editor marks: from the line of its place to the last line of the block
+    /// which that line opens (PEEK-008).
+    pub fn marked_block_lines(&self) -> Option<(LineIndex, LineIndex)> {
+        let (offset, version) = self.embedding.inside.as_ref()?.marked_block?;
+        let model = self.model()?;
+        let snapshot = model.snapshot();
+        let first = snapshot.line_of(model.map_offset(offset, version, Bias::Right).ok()?);
+        let last = model.outlining().region_at_header(first, &snapshot).map_or(first, |region| region.close_line(&snapshot));
+        Some((first, last.max(first)))
+    }
+
+    /// Returns whether this embedded editor shows the text of an open document, and not that of its file.
+    pub fn follows_document(&self) -> bool {
+        self.embedding.follows_document()
+    }
+
+    /// Tells the host of an embedded editor that the editor inside has the keyboard, and an editor of a document that its own text has it.
+    pub(crate) fn take_keyboard(&mut self, context: &mut Context<'_, Self>) {
+        match self.embedding.host() {
+            Some(host) => host.update(context, |view, host_context| view.set_keyboard_inside(true, host_context)),
+            None => self.set_keyboard_inside(false, context),
+        }
+    }
+
+    /// Returns what an embedded editor needs to show this document's text, or `None` while the text is not open.
+    fn text_to_follow(&mut self, source: WeakEntity<Self>) -> Option<FollowedText> {
+        let language_document = self.language_document_to_follow();
+        let written_as = self.written_as()?;
+        let model = self.model()?;
+        Some(FollowedText {
+            source,
+            is_document: !self.embedding.is_inside(),
+            snapshot: model.snapshot(),
+            written_as,
+            settings: *model.settings(),
+            destination: self.path_destination().cloned(),
+            language_document,
+        })
+    }
+
+    /// Returns the caret and the marked block of an embedded editor that has a text, for the text that is put in place of it. The coloring by syntax starts
+    /// anew then, since it knows the old text.
+    pub(crate) fn place_to_keep(&mut self, context: &mut Context<'_, Self>) -> Option<KeptPlace> {
+        let inside = self.embedding.inside.as_ref()?;
+        let model = self.model()?;
+        let marked_block = inside.marked_block.and_then(|(offset, version)| model.map_offset(offset, version, Bias::Right).ok());
+        let kept = KeptPlace { selection: model.selection(), marked_block };
+        self.restart_classification(context);
+        Some(kept)
+    }
+
+    /// Takes over where the marked block begins in the text that was put in place.
+    pub(crate) fn set_marked_block(&mut self, marked_block: Option<(ByteOffset, TextVersion)>) {
+        if let Some(inside) = self.embedding.inside.as_mut() {
+            inside.marked_block = marked_block;
+        }
+    }
+
+    /// Shows the text of the document that `text` is of, in place of the file's, and follows it from now on (PEEK-006). The one who asked for this editor
+    /// must be allowed to see the file; otherwise the editor says why not.
+    pub(crate) fn follow(&mut self, text: FollowedText, context: &mut Context<'_, Self>) {
+        self.stop_loading();
+        let refusal = self.embedding.access().and_then(|access| access.check(self.file_path(), text.destination.as_ref()).err());
+        let subscriptions = text.source.upgrade().map(|source| {
+            [
+                context.observe(&source, |this, changed, observe_context| this.follow_source_change(&changed, observe_context)),
+                context.observe_release(&source, |this, _, release_context| this.read_file_again(release_context)),
+            ]
+        });
+        let (Some(subscriptions), None) = (subscriptions, &refusal) else {
+            self.set_followed(None);
+            self.set_path_destination(text.destination, refusal.is_some());
+            match refusal {
+                Some(message) => self.show_opened_text(Err(message), None, context),
+                None => self.load(context),
+            }
+            return;
+        };
+        let kept = self.place_to_keep(context);
+        let mut model = EditorModel::of_snapshot(text.snapshot.clone(), text.written_as.1, text.settings);
+        let marked_block = kept.and_then(|place| place.put(&mut model));
+        self.set_marked_block(marked_block);
+        self.set_followed(Some(FollowedSource { version: text.snapshot.version(), is_document: text.is_document, _subscriptions: subscriptions }));
+        self.set_path_destination(text.destination, false);
+        self.show_opened_text(Ok((model, text.written_as.0)), text.language_document, context);
+    }
+
+    /// Takes over which document's text this embedded editor shows.
+    fn set_followed(&mut self, followed: Option<FollowedSource>) {
+        if let Some(inside) = self.embedding.inside.as_mut() {
+            inside.followed = followed;
+        }
+    }
+
+    /// Reads the file again when the document closes whose text this embedded editor showed (PEEK-006).
+    fn read_file_again(&mut self, context: &mut Context<'_, Self>) {
+        self.set_followed(None);
+        self.close_language_document();
+        self.load(context);
+    }
+
+    /// Brings the text up to that of the document `source`, at the cost of what changed there, and keeps the line at the top of the view where it is
+    /// (PEEK-006, PEEK-017). When the change is not known, the whole text is taken over anew.
+    fn follow_source_change(&mut self, source: &Entity<Self>, context: &mut Context<'_, Self>) {
+        let Some(known) = self.embedding.inside.as_ref().and_then(|inside| inside.followed.as_ref()).map(|followed| followed.version) else { return };
+        // The document says that it changed whenever anything of it did; mostly its text is the same.
+        let newer = source.read(context).model().filter(|model| model.version() != known).map(|model| (model.snapshot(), model.changed_since(known)));
+        let Some((snapshot, change)) = newer else { return };
+        let edit = match change {
+            Ok(Some(change)) => snapshot.text_in(change.start..change.new_end).ok().map(|text| TextEdit::new(change.start..change.old_end, text.into_owned())),
+            Ok(None) => None,
+            Err(_) => return self.follow_anew(source, context),
+        };
+        let top = self.top_line_place();
+        let before = self.model().map(EditorModel::version);
+        if let Some(edit) = edit {
+            let changed = self.model_mut().and_then(|model| model.change_text(vec![edit], FOLLOWED_STEP).map_err(|error| error.to_string()));
+            if changed.is_err() {
+                return self.follow_anew(source, context);
+            }
+        }
+        if let Some(followed) = self.embedding.inside.as_mut().and_then(|inside| inside.followed.as_mut()) {
+            followed.version = snapshot.version();
+        }
+        self.follow_text_change(before, top, context);
+    }
+
+    /// Takes the whole text of the document `source` over anew.
+    fn follow_anew(&mut self, source: &Entity<Self>, context: &mut Context<'_, Self>) {
+        let followed = source.downgrade();
+        match source.update(context, |view, _| view.text_to_follow(followed)) {
+            Some(text) => self.follow(text, context),
+            None => self.read_file_again(context),
+        }
+    }
+
+    /// Returns where the line at the top of the view begins, at which version of the text, and how far below the top of the view its row is.
+    fn top_line_place(&self) -> Option<(ByteOffset, TextVersion, f32)> {
+        let model = self.model()?;
+        let row = self.row_at_top();
+        let line = model.outlining().display_map().line_of_row(row);
+        Some((model.snapshot().line_start(line)?, model.version(), self.offset_of_row(row) - self.scroll_top))
+    }
+
+    /// Brings everything up to date that follows the text, after it was brought up to the followed document's from the version `before`, with the line of
+    /// `top` where it was.
+    fn follow_text_change(&mut self, before: Option<TextVersion>, top: Option<(ByteOffset, TextVersion, f32)>, context: &mut Context<'_, Self>) {
+        if self.model().map(EditorModel::version) != before {
+            self.marked = None;
+            self.schedule_structure(STRUCTURE_DELAY, context);
+            self.schedule_classification(context);
+        }
+        self.follow_rows();
+        let kept_line = top.and_then(|(offset, version, below_top)| {
+            let model = self.model()?;
+            Some((model.snapshot().line_of(model.map_offset(offset, version, Bias::Right).ok()?), below_top))
+        });
+        if let Some((line, below_top)) = kept_line {
+            self.keep_line_at(line, below_top);
+        }
+        if self.visibility() == DocumentVisibility::Shown {
+            self.refresh_semantics(context);
+        }
+        context.notify();
+    }
+
+    /// Shows the text of the document or embedded editor that has this embedded editor's file open, if there is one, and returns whether it does (PEEK-006).
+    /// The editor of a document never follows another.
+    pub(crate) fn follow_open_text(&mut self, context: &mut Context<'_, Self>) -> bool {
+        if !self.embedding.is_inside() {
+            return false;
+        }
+        let Some(source) = editor_with_file(self.file_path(), context.entity_id(), context) else { return false };
+        let followed = source.downgrade();
+        let Some(text) = source.update(context, |view, _| view.text_to_follow(followed)) else { return false };
+        self.follow(text, context);
+        true
+    }
+
+    /// Lets the embedded editors that show this document's file close what the language service has open for them, before the document opens the file
+    /// there itself (PEEK-006).
+    pub(crate) fn take_file_from_embedded(&self, context: &mut Context<'_, Self>) {
+        if self.embedding.is_inside() {
+            return;
+        }
+        for editor in embedded_on(self.file_path(), context) {
+            editor.update(context, |view, _| view.close_language_document());
+        }
+    }
+
+    /// Lets the embedded editors that show this document's file show the document's text from now on (PEEK-006). When the document has none, they read the
+    /// file again.
+    pub(crate) fn give_text_to_embedded(&mut self, context: &mut Context<'_, Self>) {
+        if self.embedding.is_inside() {
+            return;
+        }
+        let source = context.weak_entity();
+        for editor in embedded_on(self.file_path(), context) {
+            let text = self.text_to_follow(source.clone());
+            editor.update(context, |view, view_context| match text {
+                Some(text) => view.follow(text, view_context),
+                None => view.load(view_context),
+            });
+        }
+    }
+
+    /// Puts the caret of an embedded editor at the place it was opened for, once, with that line second from the top, and marks the block there (PEEK-005,
+    /// PEEK-008). A place past the end of the text is in the last line.
+    pub(crate) fn show_embedded_place(&mut self) {
+        if self.model().is_none() {
+            return;
+        }
+        let Some(place) = self.embedding.inside.as_mut().and_then(|inside| inside.place.take()) else { return };
+        let Ok(model) = self.model_mut() else { return };
+        let snapshot = model.snapshot();
+        let index = |number: u32| usize::try_from(number).unwrap_or(usize::MAX).saturating_sub(1);
+        let line = LineIndex::new(index(place.line)).min(snapshot.last_line());
+        let line_text = snapshot.line_text(line).unwrap_or_default();
+        let in_line = TextSnapshot::new(&line_text, TextVersion::default()).offset_of_utf16(place.column.map_or(0, index));
+        let offset = ByteOffset::new(snapshot.line_start(line).unwrap_or_default().get().saturating_add(in_line.get())).min(snapshot.length());
+        model.set_selection(Selection::new(offset, offset));
+        let version = model.version();
+        let row = model.outlining().display_map().row_of_line(line);
+        self.set_marked_block(Some((offset, version)));
+        self.scroll_to(self.offset_of_row(DisplayRow::new(row.get().saturating_sub(1))), 0.0);
+    }
+
+    /// Shows or hides the embedded editor with this one, so that it asks the language service only while it is on screen.
+    pub(crate) fn show_or_hide_embedded(&self, visibility: DocumentVisibility, context: &mut Context<'_, Self>) {
+        if let Some(slot) = &self.embedding.slot {
+            slot.embedded.editor.update(context, |view, view_context| view.set_visibility(visibility, view_context));
+        }
+    }
+
+    /// Scrolls no further than it takes to show the line of the embedded editor and the editor, or as much of it as fits (PEEK-004).
+    fn reveal_embedded(&mut self) {
+        self.follow_rows();
+        let Some((row, rows)) = self.model().and_then(|model| model.outlining().display_map().gap()).map(|gap| (gap.row, gap.rows)) else { return };
+        let top = self.offset_of_row(row);
+        self.reveal_rows(top, top + 1.0 + to_float(rows));
+    }
+
+    /// Gives the focus to the part that has the keyboard, and keeps the room of the embedded editor fitting. Called with every drawing.
+    pub(crate) fn follow_embedded(&mut self, metrics: &ThemeMetrics, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(slot) = self.embedding.slot.as_mut() else { return };
+        let inside = slot.embedded.editor.read(context).focus_handle.clone();
+        // The focus comes back to the text of this editor when its document is activated; the keyboard stays where it was.
+        if mem::take(&mut slot.wants_focus) || (slot.has_keyboard && self.focus_handle.is_focused(window)) {
+            let handle = if slot.has_keyboard { inside } else { self.focus_handle.clone() };
+            window.defer(context, move |deferred_window, app| deferred_window.focus(&handle, app));
+        } else if inside.is_focused(window) {
+            slot.has_keyboard = true;
+        }
+        self.fit_embedded(metrics);
+    }
+
+    /// Keeps the room of the embedded editor as many rows high as its height takes at the zoom of this editor (PEEK-004).
+    pub(crate) fn fit_embedded(&mut self, metrics: &ThemeMetrics) {
+        let Some(height) = self.embedding.slot.as_ref().map(|slot| slot.embedded.height) else { return };
+        let Ok(model) = self.model_mut() else { return };
+        let rows = rows_to_hold(height, metrics, model.zoom());
+        if let Some((line, _)) = model.row_gap().filter(|(_, known)| *known != rows) {
+            model.set_row_gap(Some((line, rows)));
+            self.follow_rows();
+        }
+    }
+
+    /// Returns the embedded editor with its strip, where its room is, and what keeps the pointer in the margins beside it from reaching the rows. Nothing
+    /// is drawn while the room is out of view (PEEK-017).
+    pub(crate) fn render_embedded(
+        &self,
+        geometry: &EditorGeometry,
+        scroll_bar_width: f32,
+        theme: &Theme,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) -> Vec<AnyElement> {
+        let (Some(slot), Some(model)) = (self.embedding.slot.as_ref(), self.model()) else { return Vec::new() };
+        let display = model.outlining().display_map();
+        let Some(gap) = display.gap() else { return Vec::new() };
+        let top = geometry.y_of_shown_row(display, gap.row, self.scroll_top) + geometry.line_height;
+        let height = to_float(gap.rows) * geometry.line_height;
+        let view_height = self.text_bounds.get().map_or(f32::INFINITY, |bounds| f32::from(bounds.size.height));
+        if top + height <= 0.0 || top >= view_height {
+            return Vec::new();
+        }
+        let frame_line = || div().flex_none().h(px(theme.metrics.embedded_editor_frame.get())).bg(to_color(theme.colors.embedded_editor_frame));
+        let strip = slot.embedded.strip.as_ref().map(|strip| div().flex_none().h(px(strip.height)).child((strip.render)(window, context)));
+        let view = div()
+            .debug_selector(|| "editor-embedded".to_owned())
+            .absolute()
+            .top(px(top))
+            .left(px(geometry.text_left))
+            .right(px(scroll_bar_width))
+            .h(px(height))
+            .occlude()
+            .flex()
+            .flex_col()
+            .bg(to_color(theme.colors.editor_surface))
+            .child(frame_line())
+            .children(strip)
+            .child(div().flex_1().min_h_0().child(slot.embedded.editor.clone()))
+            .child(frame_line());
+        let margins = div().absolute().top(px(top)).left_0().w(px(geometry.text_left)).h(px(height)).occlude();
+        vec![margins.into_any_element(), view.into_any_element()]
+    }
+
+    /// Returns the bar beside the marked block of an embedded editor, over its rows in view (PEEK-008).
+    pub(crate) fn render_marked_block(&self, geometry: &EditorGeometry, theme: &Theme) -> Option<AnyElement> {
+        let (first, last) = self.marked_block_lines()?;
+        let display = self.model()?.outlining().display_map();
+        let view_height = self.text_bounds.get().map_or(f32::INFINITY, |bounds| f32::from(bounds.size.height));
+        let top = geometry.y_of_shown_row(display, display.row_of_line(first), self.scroll_top).max(0.0);
+        let bottom = (geometry.y_of_shown_row(display, display.row_of_line(last), self.scroll_top) + geometry.line_height).min(view_height);
+        (bottom > top).then(|| {
+            div()
+                .debug_selector(|| "editor-marked-block".to_owned())
+                .absolute()
+                .top(px(top))
+                .left(px(geometry.change_mark_left))
+                .w(px(theme.metrics.peek_definition_bar_width.get() * geometry.scale))
+                .h(px(bottom - top))
+                .bg(to_color(theme.colors.peek_definition_bar))
+                .into_any_element()
+        })
+    }
+}
+
+/// Returns the editor that has the keyboard where `editor` is: the editor embedded in it while that has it, or `editor` itself (PEEK-013).
+pub(crate) fn editor_with_keyboard(editor: Entity<EditorView>, app: &App) -> Entity<EditorView> {
+    let inside = editor.read(app).embedding.slot.as_ref().filter(|slot| slot.has_keyboard).map(|slot| slot.embedded.editor.clone());
+    inside.unwrap_or(editor)
+}
+
+/// Returns the editor that has the file at `path` open for the language service, other than the editor `asking`: that of the document, or else an embedded
+/// editor that read the file.
+fn editor_with_file(path: &Path, asking: EntityId, app: &App) -> Option<Entity<EditorView>> {
+    let of_document = open_document(app, path).and_then(|entry| entry.view().clone().downcast::<EditorView>().ok());
+    let embedded = || {
+        let editors = &app.try_global::<EmbeddedEditors>()?.editors;
+        // The one that asks is being changed right now, and must not be read.
+        editors.iter().filter_map(WeakEntity::upgrade).filter(|editor| editor.entity_id() != asking).find(|editor| {
+            let view = editor.read(app);
+            view.owns_language_document() && is_same_path(view.file_path(), path)
+        })
+    };
+    of_document.filter(|editor| editor.entity_id() != asking).or_else(embedded)
+}
+
+/// Returns the embedded editors on the file at `path`, and forgets those that are gone.
+fn embedded_on(path: &Path, app: &mut App) -> Vec<Entity<EditorView>> {
+    let Some(mut editors) = app.try_global::<EmbeddedEditors>().map(|embedded| embedded.editors.clone()) else { return Vec::new() };
+    editors.retain(|editor| editor.upgrade().is_some());
+    let on_path = editors.iter().filter_map(WeakEntity::upgrade).filter(|editor| is_same_path(editor.read(app).file_path(), path)).collect();
+    app.update_global::<EmbeddedEditors, ()>(|embedded, _| embedded.editors = editors);
+    on_path
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/embedded_editor.rs"]
+mod tests;

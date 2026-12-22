@@ -1,0 +1,575 @@
+//! Peek Definition (specs/editor/peek-definition.md): the commands, the request, the definitions peeked at so far, the strip with their dots, the setting
+//! and the state. It is built on the embedded editor of the text editor (PEEK-018).
+
+use std::{borrow::Cow, path::PathBuf, rc::Rc};
+
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_editor::{DisplayRow, EditorModel};
+use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation};
+use rustide_text::{ByteOffset, LineIndex, TextVersion};
+use rustide_theme::Theme;
+use rustide_user_interface::{
+    ActiveTheme, CommandDispatcher, FileAccess, Setting, SettingsRegistry, TooltipView, active_document, icon, main_document_well, open_at_place, text_width,
+    to_color, to_pixels,
+};
+use rustide_workspace::SourcePosition;
+use serde_json::{Value, json};
+
+use crate::{
+    EditorView,
+    completion_commands::PATH_PARAMETERS,
+    editor_commands::{KEY_CONTEXT, editor_of, target_editor},
+    editor_view::report,
+    embedded_editor::{EmbeddedEditor, EmbeddedStrip},
+};
+
+/// Peek Definition (PEEK-001).
+pub(crate) const PEEK_DEFINITION: CommandId = CommandId::new("edit.peek-definition");
+/// Shows the definition peeked at before the current one (PEEK-010).
+const PEEK_PREVIOUS: CommandId = CommandId::new("editor.peek-previous");
+/// Shows the definition peeked at after the current one (PEEK-010).
+const PEEK_NEXT: CommandId = CommandId::new("editor.peek-next");
+/// Shows the definition with a number: a click on its dot (PEEK-010).
+const PEEK_SHOW: CommandId = CommandId::new("editor.peek-show");
+/// Opens the file of the current definition as a document (PEEK-011).
+const PEEK_PROMOTE: CommandId = CommandId::new("editor.peek-promote");
+/// Closes the peek view (PEEK-012).
+const PEEK_CLOSE: CommandId = CommandId::new("editor.peek-close");
+/// Moves the keyboard between the peek view and the document (PEEK-013).
+const PEEK_SWITCH_FOCUS: CommandId = CommandId::new("editor.peek-switch-focus");
+
+/// Where Esc closes the peek view: in the text of the editor inside it, whose key context has the editor's word and that of embedded editors (PEEK-012).
+const CLOSE_KEY_CONTEXT: &str = "Editor && EmbeddedEditor";
+
+/// The input of `editor.peek-show`.
+const SHOW_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "index",
+    description: "The number of a definition among the entries that the state peekDefinition lists, counted from 1.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// Whether the click that goes to a definition peeks at it instead (PEEK-014).
+pub(crate) const OPEN_DEFINITION_IN_PEEK_VIEW: Setting<bool> = Setting {
+    name: "editor.open-definition-in-peek-view",
+    default: false,
+    description: "Whether clicking a name while holding the modifier key shows its definition in a peek view between the lines, in place of going there.",
+};
+
+/// What the status bar says when the language service finds no definition and names no symbol (PEEK-003).
+const NO_DEFINITION: &str = "No definition found in source.";
+
+/// What a command answers that needs a peek view when the active document has none.
+const NO_PEEK_VIEW: &str = "No peek view is open in the active document.";
+
+/// The definitions peeked at from a document, one after the other, and which of them its peek view shows (PEEK-010).
+pub(crate) struct PeekSession {
+    /// The definitions, in the order in which they were peeked at.
+    entries: Vec<PeekEntry>,
+    /// Which one is shown, counted from 0.
+    current: usize,
+}
+
+/// A definition that was peeked at.
+struct PeekEntry {
+    /// The name of the symbol, as the language service gave it.
+    symbol: String,
+    /// Where the definition is.
+    location: SymbolLocation,
+    /// The editor that shows it, which keeps its caret and scroll position while another entry is shown.
+    editor: Entity<EditorView>,
+}
+
+/// What the strip above the peek view shows (PEEK-009, PEEK-010).
+struct PeekStrip {
+    /// The tooltip of the dot of each entry.
+    dots: Vec<SharedString>,
+    /// Which entry is shown, counted from 0.
+    current: usize,
+    /// The file name on the tab.
+    file: SharedString,
+    /// The full path, which is the tab's tooltip.
+    path: SharedString,
+}
+
+/// Registers the commands, their shortcuts and the setting of Peek Definition (PEEK-001, PEEK-014).
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when a command or the setting is already registered.
+pub(crate) fn register_peek_definition(app: &mut App) -> Result<(), CommandError> {
+    SettingsRegistry::register(app, &OPEN_DEFINITION_IN_PEEK_VIEW).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
+    let peek = Command::new(PEEK_DEFINITION, "Peek Definition")
+        .with_shortcut("Alt+F12")
+        .with_shortcut_context(KEY_CONTEXT)
+        .with_parameters(PATH_PARAMETERS)
+        .with_icon("peek-definition");
+    CommandDispatcher::set_enablement(
+        app,
+        PEEK_DEFINITION,
+        Rc::new(|enabled_app| target_editor(None, enabled_app).is_ok_and(|editor| editor.read(enabled_app).model().is_some())),
+    );
+    let run_peek = Rc::new(|arguments: &CommandArguments, run_app: &mut App| {
+        let editor = target_editor(arguments.get("path"), run_app)?;
+        let access = FileAccess::now(run_app);
+        run_app.update_entity(&editor, |view, context| view.start_peek(access, context))
+    });
+    CommandDispatcher::register(app, peek, Some(run_peek))?;
+    register_on_view(
+        app,
+        Command::new(PEEK_PREVIOUS, "Previous Peeked Definition").with_shortcut("Ctrl+Alt+-").with_shortcut_context(KEY_CONTEXT),
+        |session| session.current > 0,
+        |view, _, context| view.show_peek_entry_beside(false, context),
+    )?;
+    register_on_view(
+        app,
+        Command::new(PEEK_NEXT, "Next Peeked Definition").with_shortcut("Ctrl+Alt+=").with_shortcut_context(KEY_CONTEXT),
+        |session| session.current.saturating_add(1) < session.entries.len(),
+        |view, _, context| view.show_peek_entry_beside(true, context),
+    )?;
+    register_on_view(
+        app,
+        Command::new(PEEK_SHOW, "Show Peeked Definition").with_parameters(SHOW_PARAMETERS),
+        |_| true,
+        |view, arguments, context| {
+            let text = arguments.get("index").ok_or_else(|| "The argument index is missing.".to_owned())?;
+            let number: usize = text.parse().map_err(|_| format!("The index must be a whole number from 1 on, not {text}."))?;
+            view.show_peek_entry(number.wrapping_sub(1), context)
+        },
+    )?;
+    register_promote(app)?;
+    register_on_view(
+        app,
+        Command::new(PEEK_CLOSE, "Close Peek View").with_shortcut("Esc").with_shortcut_context(CLOSE_KEY_CONTEXT),
+        |_| true,
+        |view, _, context| view.close_peek(context),
+    )?;
+    // Shift+Esc closes a tool window elsewhere; in the editor it belongs to the peek view while there is one.
+    register_on_view(
+        app,
+        Command::new(PEEK_SWITCH_FOCUS, "Switch Between Peek View and Document").with_shortcut("Shift+Esc").with_preferred_context(KEY_CONTEXT),
+        |_| true,
+        |view, _, context| {
+            view.set_keyboard_inside(!view.has_keyboard_inside(), context);
+            Ok(())
+        },
+    )
+}
+
+/// Registers the command that promotes the peek view (PEEK-011). The file opens while the command runs, and not later, so that it opens on behalf of
+/// whoever runs the command; the view closes only when the file did open.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when the command is already registered.
+fn register_promote(app: &mut App) -> Result<(), CommandError> {
+    let promote = Rc::new(|_: &CommandArguments, run_app: &mut App| {
+        let host = peek_host(run_app)?;
+        let (path, place) = host.read(run_app).promoted_place(run_app)?;
+        let documents = main_document_well(run_app).ok_or_else(|| "No document well is open.".to_owned())?;
+        open_at_place(&documents, &path, Some(place..place), run_app)?;
+        run_app.update_entity(&host, EditorView::close_promoted)
+    });
+    enable_with_view(app, PEEK_PROMOTE, |_| true);
+    CommandDispatcher::register(
+        app,
+        Command::new(PEEK_PROMOTE, "Promote Peek View to Document").with_shortcut("Ctrl+Alt+Home").with_shortcut_context(KEY_CONTEXT),
+        Some(promote),
+    )
+}
+
+/// Registers `command`, which runs `run` on the editor of the active document while that has a peek view for which `is_enabled` holds.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when the command is already registered.
+fn register_on_view(
+    app: &mut App,
+    command: Command,
+    is_enabled: fn(&PeekSession) -> bool,
+    run: fn(&mut EditorView, &CommandArguments, &mut Context<'_, EditorView>) -> Result<(), String>,
+) -> Result<(), CommandError> {
+    enable_with_view(app, command.id, is_enabled);
+    let handler = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
+        let host = peek_host(run_app)?;
+        run_app.update_entity(&host, |view, context| {
+            if view.peek.is_none() {
+                return Err(NO_PEEK_VIEW.to_owned());
+            }
+            run(view, arguments, context)
+        })
+    });
+    CommandDispatcher::register(app, command, Some(handler))
+}
+
+/// Makes the command `id` enabled while the active document has a peek view for which `is_enabled` holds.
+fn enable_with_view(app: &mut App, id: CommandId, is_enabled: fn(&PeekSession) -> bool) {
+    CommandDispatcher::set_enablement(
+        app,
+        id,
+        Rc::new(move |enabled_app| peek_host(enabled_app).is_ok_and(|host| host.read(enabled_app).peek.as_ref().is_some_and(is_enabled))),
+    );
+}
+
+/// Returns the editor of the active document, whose peek view the commands act on, or why there is none.
+fn peek_host(app: &App) -> Result<Entity<EditorView>, String> {
+    editor_of(&active_document(app).ok_or_else(|| "No document is open.".to_owned())?)
+}
+
+impl EditorView {
+    /// Asks the language service for the definition of the symbol at the caret, to peek at it. The file of the definition is read with `access`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why no request could start: the file is not open, or its language has no service.
+    pub(crate) fn start_peek(&mut self, access: FileAccess, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.model_mut()?;
+        let position = self.model().map_or_default(|model| model.selection().head);
+        self.start_peek_at(position, access, context)
+    }
+
+    /// Asks the language service for the definition of the symbol at `position`, to peek at it, replacing a request for a symbol's places that is under way
+    /// (PEEK-003).
+    ///
+    /// # Errors
+    ///
+    /// Returns why no request could start: the file is not open, or its language has no service.
+    pub(crate) fn start_peek_at(&mut self, position: ByteOffset, access: FileAccess, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let snapshot = self.model().map(EditorModel::snapshot).ok_or_else(|| format!("{} is still loading.", self.file_path().display()))?;
+        let version = snapshot.version();
+        let request = match self.language_document() {
+            Some(document) => document.find_symbol_locations(&snapshot, position, SymbolRelation::Definition),
+            None => return Err(format!("No language service finds symbols in {}.", self.file_path().display())),
+        };
+        let line = snapshot.line_of(position);
+        let task = context.spawn(async move |view, task_context| {
+            let answer = request.await;
+            let resolved = view.update(task_context, |this, update_context| {
+                this.symbol_navigation_task = None;
+                this.finish_peek((version, line), answer, access, update_context);
+            });
+            if let Err(error) = resolved {
+                tracing::debug!(%error, "an editor closed before the definition to peek at arrived");
+            }
+        });
+        self.symbol_navigation_task = Some(task);
+        Ok(())
+    }
+
+    /// Takes `answer` about the symbol in the line `asked.1` of the text at the version `asked.0`. An answer for another text is dropped (PEEK-003). The
+    /// first place is shown in the peek view, or the status bar says why nothing is (PEEK-015, PEEK-019).
+    fn finish_peek(
+        &mut self,
+        asked: (TextVersion, LineIndex),
+        answer: Result<SymbolLocations, LanguageServiceError>,
+        access: FileAccess,
+        context: &mut Context<'_, Self>,
+    ) {
+        if self.model().is_none_or(|model| model.version() != asked.0) {
+            return;
+        }
+        match answer {
+            Ok(SymbolLocations { symbol, locations }) => match locations.into_iter().next() {
+                Some(location) => {
+                    // An editor inside a peek view adds to the definitions of the document it is in. Later, because that document reads the editors
+                    // embedded in it, and this one is being changed right now.
+                    let inside_of = self.embedding.host();
+                    let host = inside_of.clone().unwrap_or_else(|| context.entity());
+                    let below = inside_of.is_none().then_some(asked.1);
+                    context.defer(move |app| host.update(app, |view, host_context| view.add_peek_entry(symbol, location, below, access, host_context)));
+                }
+                None if symbol.is_empty() => report(context, NO_DEFINITION.to_owned()),
+                None => report(context, format!("The definition of '{symbol}' is not in source. Peeking at definitions from metadata is not supported yet.")),
+            },
+            Err(LanguageServiceError::Outdated) => {}
+            Err(error) => report(context, format!("Peek Definition failed: {error}")),
+        }
+    }
+
+    /// Shows the definition of `symbol` at `location` in the peek view. With `below`, the definition was peeked at from this document's own text: the view
+    /// opens below that line, with this definition alone. Without it, the definition was peeked at from inside the view: it becomes the entry after the
+    /// current one, and those that stood there are dropped (PEEK-002, PEEK-010).
+    fn add_peek_entry(&mut self, symbol: String, location: SymbolLocation, below: Option<LineIndex>, access: FileAccess, context: &mut Context<'_, Self>) {
+        let place = SourcePosition { line: location.start_line, column: Some(location.start_column) };
+        let kept = if below.is_none() { self.peek.take().zip(self.embedded_place()) } else { None };
+        let Some(line) = below.or_else(|| kept.as_ref().map(|(_, (line, _))| *line)) else { return };
+        let editor = self.open_embedded(location.path.clone(), place, access, context);
+        let entry = PeekEntry { symbol, location, editor };
+        let session = match kept {
+            Some((mut session, _)) => {
+                session.entries.truncate(session.current.saturating_add(1));
+                session.entries.push(entry);
+                session.current = session.entries.len().saturating_sub(1);
+                session
+            }
+            None => PeekSession { entries: vec![entry], current: 0 },
+        };
+        self.peek = Some(session);
+        if let Err(message) = self.show_current_peek(line, context) {
+            self.peek = None;
+            report(context, message);
+        }
+    }
+
+    /// Embeds the editor of the current entry below `line`, under the strip that shows the entries as they are now.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing is shown: there is no entry, or the text of this document is not open.
+    fn show_current_peek(&mut self, line: LineIndex, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let theme = ActiveTheme::of(context);
+        let session = self.peek.as_ref().ok_or_else(|| NO_PEEK_VIEW.to_owned())?;
+        let entry = session.entries.get(session.current).ok_or_else(|| NO_PEEK_VIEW.to_owned())?;
+        let shown = Rc::new(PeekStrip {
+            dots: session.entries.iter().map(|each| format!("{} ({})", file_name(&each.location), each.location.path.display()).into()).collect(),
+            current: session.current,
+            file: file_name(&entry.location).into(),
+            path: entry.location.path.display().to_string().into(),
+        });
+        let strip = EmbeddedStrip {
+            height: theme.metrics.peek_strip_height.get(),
+            render: Rc::new(move |window: &mut Window, app: &mut App| render_strip(&shown, window, app)),
+        };
+        let embedded = EmbeddedEditor { editor: entry.editor.clone(), line, height: theme.metrics.peek_view_height.get(), strip: Some(strip) };
+        self.embed(embedded, context)
+    }
+
+    /// Shows the entry numbered `index`, counted from 0, in the peek view (PEEK-010).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing changes: no peek view is open, or it has no such entry.
+    fn show_peek_entry(&mut self, index: usize, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let count = self.peek.as_ref().map_or(0, |session| session.entries.len());
+        let (line, _) = self.embedded_place().ok_or_else(|| NO_PEEK_VIEW.to_owned())?;
+        let session = self.peek.as_mut().filter(|_| index < count).ok_or_else(|| format!("The peek view has {count} definitions, counted from 1."))?;
+        session.current = index;
+        self.show_current_peek(line, context)
+    }
+
+    /// Shows the entry after the current one, or before it (PEEK-010).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing changes: no peek view is open, or the current entry is the last one on that side.
+    fn show_peek_entry_beside(&mut self, is_next: bool, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let current = self.peek.as_ref().map_or(0, |session| session.current);
+        let index = if is_next { current.checked_add(1) } else { current.checked_sub(1) };
+        let index = index.ok_or_else(|| "The peek view shows the first definition that was peeked at.".to_owned())?;
+        self.show_peek_entry(index, context).map_err(|_| "The peek view shows the last definition that was peeked at.".to_owned())
+    }
+
+    /// Returns the file of the entry that the peek view shows, with the place of the caret of the editor inside, for the document that the file is opened
+    /// as (PEEK-011).
+    ///
+    /// # Errors
+    ///
+    /// Returns that no peek view is open.
+    fn promoted_place(&self, app: &App) -> Result<(PathBuf, SourcePosition), String> {
+        let session = self.peek.as_ref().ok_or_else(|| NO_PEEK_VIEW.to_owned())?;
+        let entry = session.entries.get(session.current).ok_or_else(|| NO_PEEK_VIEW.to_owned())?;
+        let of_name = SourcePosition { line: entry.location.start_line, column: Some(entry.location.start_column) };
+        Ok((entry.location.path.clone(), entry.editor.read(app).caret_place().unwrap_or(of_name)))
+    }
+
+    /// Closes the peek view whose file was opened as a document. The keyboard stays with that document (PEEK-011).
+    ///
+    /// # Errors
+    ///
+    /// Returns that no peek view is open.
+    fn close_promoted(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.set_keyboard_inside(false, context);
+        self.close_peek(context)
+    }
+
+    /// Closes the peek view with all its entries, whose requests end with their editors (PEEK-012).
+    ///
+    /// # Errors
+    ///
+    /// Returns that no peek view is open.
+    fn close_peek(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.peek.take().ok_or_else(|| NO_PEEK_VIEW.to_owned())?;
+        self.remove_embedded(context);
+        Ok(())
+    }
+
+    /// Returns where the caret is, as a line counted from 1 and a column in UTF-16 code units counted from 1.
+    fn caret_place(&self) -> Option<SourcePosition> {
+        let model = self.model()?;
+        let (snapshot, head) = (model.snapshot(), model.selection().head);
+        let line = snapshot.line_of(head);
+        let column = snapshot.utf16_of(head).saturating_sub(snapshot.utf16_of(snapshot.line_start(line)?));
+        let number = |index: usize| u32::try_from(index.saturating_add(1)).unwrap_or(u32::MAX);
+        Some(SourcePosition { line: number(line.get()), column: Some(number(column)) })
+    }
+
+    /// Returns whether the click that goes to a definition peeks at it instead, as the setting says (PEEK-014).
+    pub(crate) fn peeks_on_click(app: &App) -> bool {
+        SettingsRegistry::get(app, &OPEN_DEFINITION_IN_PEEK_VIEW)
+    }
+
+    /// Returns `state` with the peek view of the document added (PEEK-016).
+    pub(crate) fn with_peek_view(&self, mut state: Value, app: &App) -> Value {
+        if let Some(fields) = state.as_object_mut() {
+            fields.insert("peekDefinition".to_owned(), self.peek_state(app).unwrap_or(Value::Null));
+        }
+        state
+    }
+
+    /// Returns what automation shows about the peek view, or `None` without one.
+    fn peek_state(&self, app: &App) -> Option<Value> {
+        let session = self.peek.as_ref()?;
+        let (line, rows) = self.embedded_place()?;
+        let entries: Vec<Value> = session
+            .entries
+            .iter()
+            .map(|entry| {
+                json!({
+                    "path": entry.location.path.display().to_string(),
+                    "file": file_name(&entry.location),
+                    "symbol": entry.symbol,
+                    "line": entry.location.start_line,
+                    "column": entry.location.start_column,
+                    "endLine": entry.location.end_line,
+                    "endColumn": entry.location.end_column,
+                })
+            })
+            .collect();
+        Some(json!({
+            "line": line.get().saturating_add(1),
+            "rows": rows,
+            "hasKeyboard": self.has_keyboard_inside(),
+            "current": session.current.saturating_add(1),
+            "entries": entries,
+            "editor": session.entries.get(session.current).map(|entry| entry.editor.read(app).inside_state()),
+        }))
+    }
+
+    /// Returns what automation shows about this editor as the one inside a peek view: what is to see there, as a document's state does. A file that the one
+    /// who peeked may not read was never read, and the state says why (PEEK-016).
+    fn inside_state(&self) -> Value {
+        let path = self.file_path().display().to_string();
+        let Some(model) = self.model() else {
+            return match self.load_error() {
+                Some(error) => json!({ "path": path, "status": "failed", "error": error }),
+                None => json!({ "path": path, "status": "loading" }),
+            };
+        };
+        let (snapshot, display) = (model.snapshot(), model.outlining().display_map());
+        let first_row = self.row_at_top().get();
+        let rows = first_row..first_row.saturating_add(self.rows_below_top().saturating_add(1)).min(display.row_count());
+        let visible: Vec<Cow<'_, str>> = rows.filter_map(|row| snapshot.line_text(display.line_of_row(DisplayRow::new(row)))).collect();
+        let number = |line: LineIndex| line.get().saturating_add(1);
+        json!({
+            "path": path,
+            "status": "ready",
+            "textFrom": if self.follows_document() { "document" } else { "file" },
+            "isReadOnly": true,
+            "version": model.version().get(),
+            "zoomPercent": model.zoom().get(),
+            "caret": { "line": number(model.caret_line()), "character": model.caret_character_column().saturating_add(1) },
+            "selection": { "anchor": model.selection().anchor.get(), "head": model.selection().head.get() },
+            "firstVisibleLine": number(display.line_of_row(self.row_at_top())),
+            "definitionLines": self.marked_block_lines().map(|(first, last)| json!([number(first), number(last)])),
+            "visibleText": visible.join("\n"),
+        })
+    }
+}
+
+/// Returns the file name of the place `location`.
+fn file_name(location: &SymbolLocation) -> String {
+    location.path.file_name().map_or_else(|| location.path.display().to_string(), |name| name.to_string_lossy().into_owned())
+}
+
+/// Runs the command `command` of a control in the strip.
+fn run_in_strip(command: CommandId, arguments: &CommandArguments, app: &mut App) {
+    let outcome = CommandDispatcher::run(command, arguments, app);
+    tracing::debug!(%command, ?outcome, "a control of the peek view was used");
+}
+
+/// Draws the strip above the peek view: the dots of the definitions peeked at so far, from two on, and at the right end the tab of the file with the buttons
+/// that promote and close (PEEK-009, PEEK-010).
+fn render_strip(shown: &PeekStrip, window: &mut Window, app: &mut App) -> AnyElement {
+    let theme = ActiveTheme::of(app);
+    let metrics = &theme.metrics;
+    let tab_width = 2.0 * (metrics.peek_tab_text_inset.get() + metrics.embedded_editor_frame.get())
+        + f32::from(text_width(window, &theme, &shown.file))
+        + 2.0 * (metrics.peek_tab_button_gap.get() + metrics.icon_size.get());
+    let dots = (shown.dots.len() > 1).then(|| render_dots(shown, tab_width, &theme));
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_end()
+        .font_family(theme.fonts.user_interface_family)
+        .text_size(to_pixels(theme.fonts.user_interface_size))
+        .children(dots)
+        .child(render_file_tab(shown, &theme, window))
+        .into_any_element()
+}
+
+/// Draws the tab of the file in the strip: its name, the button that promotes and the button that closes (PEEK-009).
+fn render_file_tab(shown: &PeekStrip, theme: &Theme, window: &Window) -> AnyElement {
+    let (colors, metrics) = (&theme.colors, &theme.metrics);
+    let frame = px(metrics.embedded_editor_frame.get());
+    let button = |name: &'static str, icon_name: &'static str, tooltip: &'static str, command: CommandId| {
+        div()
+            .id(name)
+            .debug_selector(move || name.to_owned())
+            .flex_none()
+            .tooltip(TooltipView::builder(tooltip))
+            .child(icon(icon_name, window))
+            .on_click(move |_, _, click_app| run_in_strip(command, &CommandArguments::default(), click_app))
+    };
+    let buttons = [button("peek-promote", "pin-lying", "Promote to Document", PEEK_PROMOTE), button("peek-close", "close", "Close", PEEK_CLOSE)];
+    div()
+        .id("peek-file-tab")
+        .debug_selector(|| "peek-file-tab".to_owned())
+        .flex_none()
+        .h_full()
+        .flex()
+        .items_center()
+        .gap(px(metrics.peek_tab_button_gap.get()))
+        .px(px(metrics.peek_tab_text_inset.get()))
+        .bg(to_color(colors.peek_tab_fill))
+        .border_t(frame)
+        .border_l(frame)
+        .border_r(frame)
+        .border_color(to_color(colors.embedded_editor_frame))
+        .text_color(to_color(colors.peek_tab_text))
+        .tooltip(TooltipView::builder(shown.path.clone()))
+        .child(shown.file.clone())
+        .children(buttons)
+        .into_any_element()
+}
+
+/// Draws the row of dots in the strip, one for each definition peeked at, with the current one filled (PEEK-010). The row ends at its measured place left
+/// of the right edge, or a dot's width before the tab when the tab, which is `tab_width` wide, reaches further.
+fn render_dots(shown: &PeekStrip, tab_width: f32, theme: &Theme) -> AnyElement {
+    let (colors, metrics) = (&theme.colors, &theme.metrics);
+    let dot_size = metrics.peek_dot_size.get();
+    let dot = |index: usize, tooltip: &SharedString| {
+        let number = index.saturating_add(1);
+        let shape = div().id(("peek-dot", index)).debug_selector(move || format!("peek-dot-{number}")).flex_none().size(px(dot_size)).rounded_full();
+        let shape = if index == shown.current {
+            shape.bg(to_color(colors.peek_current_dot))
+        } else {
+            shape.border(px(metrics.peek_dot_ring.get())).border_color(to_color(colors.peek_dot))
+        };
+        shape.tooltip(TooltipView::builder(tooltip.clone())).on_click(move |_, _, click_app| {
+            run_in_strip(PEEK_SHOW, &CommandArguments::default().with("index", number.to_string()), click_app);
+        })
+    };
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(metrics.peek_dot_gap.get()))
+        .mr(px((metrics.peek_dots_right.get() - tab_width).max(dot_size)))
+        .children(shown.dots.iter().enumerate().map(|(index, tooltip)| dot(index, tooltip)))
+        .into_any_element()
+}

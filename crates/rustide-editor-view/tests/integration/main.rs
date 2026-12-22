@@ -17,6 +17,7 @@ mod language_support;
 mod navigation_bar;
 mod new_file_contents;
 mod opening_at_places;
+mod peek_definition;
 mod prepared_changes;
 mod reference_hints;
 mod selected_text;

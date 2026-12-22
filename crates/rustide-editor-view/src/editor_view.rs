@@ -46,6 +46,7 @@ use crate::{
     editor_geometry::{EditorGeometry, hint_height_in_rows, to_float},
     editor_marks::EditorMarks,
     editor_navigation::NavigationReport,
+    embedded_editor::{Embedding, FollowedText},
     failed_requests::FailedRequests,
     go_to_line::GoToLineForm,
     horizontal_scroll_bar::HorizontalScrollBarPlace,
@@ -55,7 +56,9 @@ use crate::{
         bracket_pairs_for, classifier_for, indentation_provider_for, language_service_for, line_comment_for, opening_brace_style_for, structure_provider_for,
     },
     navigation_bar::NavigationBarState,
+    peek_definition::PeekSession,
     scrolled_rows::TopRow,
+    shared_language_document::SharedLanguageDocument,
     split_drag::SplitDrag,
     split_editor::EditorSplit,
     symbol_information::InformationBox,
@@ -63,7 +66,7 @@ use crate::{
 
 /// How long the text must stay unchanged before its structure is worked out again, so typing does not start a new
 /// computation for every key.
-const STRUCTURE_DELAY: Duration = Duration::from_millis(150);
+pub(crate) const STRUCTURE_DELAY: Duration = Duration::from_millis(150);
 
 /// How long the text and the view must stay unchanged before the semantic pass asks for the lines in view, after an
 /// edit or after scrolling to text it has not classified, so typing and scrolling do not send the language service a
@@ -196,6 +199,10 @@ pub struct EditorView {
     pub(crate) split: Option<EditorSplit>,
     /// What the pointer is dragging of the split: the split button or the divider (SPLIT-003, SPLIT-016).
     pub(crate) split_drag: Option<SplitDrag>,
+    /// The editor embedded between the lines of this one, and for an embedded editor what it is embedded in (PEEK-018).
+    pub(crate) embedding: Embedding,
+    /// The definitions peeked at from this document, while its peek view is open (PEEK-010).
+    pub(crate) peek: Option<PeekSession>,
 }
 
 /// How a file is written: its encoding and its line breaks.
@@ -277,8 +284,8 @@ impl OpenedDocument {
 /// The semantic pass of an open document's coloring: its language document, how much of the text it has classified
 /// and what it was last asked (SYNTAX-008).
 struct DocumentSemantics {
-    /// The language service's view of the document.
-    document: Box<dyn LanguageDocument>,
+    /// The language service's view of the document: its own, or for an embedded editor that of the document that has the file open (PEEK-006).
+    document: SharedLanguageDocument,
     /// The version of the text the document was last given.
     given_version: TextVersion,
     /// The version of the text being classified, or `None` before the first request.
@@ -346,8 +353,14 @@ impl fmt::Debug for EditorView {
 impl EditorView {
     /// Opens the file at `path` in a new editor view, which shows that it is loading until the file has been read on
     /// a background thread.
-    #[expect(clippy::too_many_lines, reason = "the view's fields and their subscriptions are set up in one place, which reads best in order")]
     pub fn open(path: PathBuf, app: &mut App) -> Entity<Self> {
+        Self::open_as(path, Embedding::default(), None, app)
+    }
+
+    /// Opens the file at `path` in a new editor view that is embedded as `embedding` says. With `text` it shows the text of an open document in place of
+    /// the file's; otherwise it reads the file as [`Self::open`] does.
+    #[expect(clippy::too_many_lines, reason = "the view's fields and their subscriptions are set up in one place, which reads best in order")]
+    pub(crate) fn open_as(path: PathBuf, embedding: Embedding, text: Option<FollowedText>, app: &mut App) -> Entity<Self> {
         let opened = OpenedDocument::of(app, &path);
         app.new(|context: &mut Context<'_, Self>| {
             let mut view = Self {
@@ -407,8 +420,13 @@ impl EditorView {
                 loadings: HashMap::new(),
                 split: None,
                 split_drag: None,
+                embedding,
+                peek: None,
             };
-            view.load(context);
+            match text {
+                Some(text) => view.follow(text, context),
+                None => view.load(context),
+            }
             view
         })
     }
@@ -489,13 +507,15 @@ impl EditorView {
     ///
     /// Returns why it is.
     pub(crate) fn check_access(&self, app: &App) -> Result<(), String> {
+        self.embedding.check_writable(&self.path)?;
         FileAccess::now(app).check(&self.path, self.destination.as_ref())
     }
 
-    /// Starts reading the file on a background thread, where it turns out first whether an agent that opens it may see it.
-    fn load(&mut self, context: &mut Context<'_, Self>) {
+    /// Starts reading the file on a background thread, where it turns out first whether an agent that opens it may see it. An embedded editor reads on
+    /// behalf of the one who asked for it.
+    pub(crate) fn load(&mut self, context: &mut Context<'_, Self>) {
         let path = self.path.clone();
-        let access = FileAccess::now(context);
+        let access = self.embedding.access().cloned().unwrap_or_else(|| FileAccess::now(context));
         let files_in_change = FilesInChange::of(context);
         let read = context.background_spawn(async move {
             let destination = access.follow(&path)?;
@@ -526,16 +546,44 @@ impl EditorView {
     /// Shows the file read, or why it could not be.
     fn finish_load(&mut self, result: Result<TextFile, String>, context: &mut Context<'_, Self>) {
         self.load_task = None;
-        self.state = match result {
-            Ok(file) => {
-                let indentation = Indentation::detect(&file.text).unwrap_or(Indentation::Spaces);
-                let settings = EditorSettings { indentation, ..EditorSettings::default() };
-                let mut model = EditorModel::new(&file.text, file.line_ending.unwrap_or_else(LineEnding::of_system), settings);
-                model.set_indentation_provider(self.indentation_provider.clone());
-                model.set_bracket_pairs(self.bracket_pairs);
-                model.set_opening_brace_style(self.opening_brace_style);
-                DocumentState::Ready { model: Box::new(model), encoding: file.encoding }
-            }
+        // The language service sees one document per file (PEEK-006): an embedded editor shows the text of whoever has the file open, and gives way to a
+        // document that opens it.
+        if self.follow_open_text(context) {
+            return;
+        }
+        self.take_file_from_embedded(context);
+        // An embedded editor that showed the text of a document until that closed keeps its caret.
+        let kept = self.place_to_keep(context);
+        let mut marked_block = None;
+        let opened = result.map(|file| {
+            let indentation = Indentation::detect(&file.text).unwrap_or(Indentation::Spaces);
+            let settings = EditorSettings { indentation, ..EditorSettings::default() };
+            let mut model = EditorModel::new(&file.text, file.line_ending.unwrap_or_else(LineEnding::of_system), settings);
+            model.set_indentation_provider(self.indentation_provider.clone());
+            model.set_bracket_pairs(self.bracket_pairs);
+            model.set_opening_brace_style(self.opening_brace_style);
+            marked_block = kept.as_ref().and_then(|place| place.put(&mut model));
+            (model, file.encoding)
+        });
+        if kept.is_some() {
+            self.set_marked_block(marked_block);
+        }
+        self.show_opened_text(opened, None, context);
+        self.give_text_to_embedded(context);
+    }
+
+    /// Shows `opened`, the text with its encoding or why there is none, and starts everything that follows the text. `document` is the language service's
+    /// view of the text when another editor has the file open; without it the language service of the file opens one for this editor.
+    pub(crate) fn show_opened_text(
+        &mut self,
+        opened: Result<(EditorModel, TextEncoding), String>,
+        document: Option<SharedLanguageDocument>,
+        context: &mut Context<'_, Self>,
+    ) {
+        // First, so that the language service hears of the closed document before the one that is opened for the same file.
+        self.semantics = None;
+        self.state = match opened {
+            Ok((model, encoding)) => DocumentState::Ready { model: Box::new(model), encoding },
             Err(message) => DocumentState::Failed(message),
         };
         self.marks = EditorMarks::default();
@@ -545,10 +593,12 @@ impl EditorView {
         self.measuring_task = None;
         self.measure_lines(context);
         self.schedule_classification(context);
-        if let (Some(classifier), Some(model)) = (self.language_service.take(), self.model()) {
-            let snapshot = model.snapshot();
-            let document = classifier.open_document(&self.path, &snapshot);
-            self.semantics = Some(DocumentSemantics {
+        if let Some(snapshot) = self.model().map(EditorModel::snapshot) {
+            let document = document.or_else(|| {
+                let service = self.language_service.take().or_else(|| language_service_for(context, &self.path))?;
+                Some(SharedLanguageDocument::owning(service.open_document(&self.path, &snapshot), snapshot.clone()))
+            });
+            self.semantics = document.map(|document| DocumentSemantics {
                 document,
                 given_version: snapshot.version(),
                 classified_version: None,
@@ -560,9 +610,47 @@ impl EditorView {
                 task: None,
             });
         }
+        self.show_embedded_place();
         self.refresh_semantics(context);
         self.follow_navigation(NavigationReport::Edits, context);
         context.notify();
+    }
+
+    /// Starts the coloring by syntax anew, for a text that is not the one colored so far.
+    pub(crate) fn restart_classification(&mut self, context: &mut Context<'_, Self>) {
+        self.classification = DocumentClassification::start(context, &self.path);
+    }
+
+    /// Closes the language service's view of the document, so that another editor can open the file there.
+    pub(crate) fn close_language_document(&mut self) {
+        self.semantics = None;
+    }
+
+    /// Returns a follower of the language service's view of the document, given the current text first.
+    pub(crate) fn language_document_to_follow(&mut self) -> Option<SharedLanguageDocument> {
+        self.update_language_document();
+        self.semantics.as_ref().map(|semantics| semantics.document.follower())
+    }
+
+    /// Returns whether the language service's view of the document is this editor's own.
+    pub(crate) fn owns_language_document(&self) -> bool {
+        self.semantics.as_ref().is_some_and(|semantics| !semantics.document.is_follower())
+    }
+
+    /// Returns where the path was found to lead when the file was read.
+    pub(crate) const fn path_destination(&self) -> Option<&PathDestination> {
+        self.destination.as_ref()
+    }
+
+    /// Takes over where the path leads and whether the file is closed to the one who asked for this editor, from the document whose text it shows.
+    pub(crate) fn set_path_destination(&mut self, destination: Option<PathDestination>, is_refused: bool) {
+        self.destination = destination;
+        self.is_refused = is_refused;
+    }
+
+    /// Stops reading the file, whose text another editor gives.
+    pub(crate) fn stop_loading(&mut self) {
+        self.load_task = None;
     }
 
     /// Follows what changes outside the document, while the returned subscriptions are kept.
@@ -735,7 +823,8 @@ impl EditorView {
     /// language service serves, and until the file is open.
     pub(crate) fn language_document(&mut self) -> Option<&mut (dyn LanguageDocument + 'static)> {
         self.update_language_document();
-        self.semantics.as_mut().map(|semantics| semantics.document.as_mut())
+        let document: &mut (dyn LanguageDocument + 'static) = &mut self.semantics.as_mut()?.document;
+        Some(document)
     }
 
     /// Follows text replaced outside the editor commands, as committing a completion does: works out the structure,
@@ -765,7 +854,7 @@ impl EditorView {
     }
 
     /// Works out the text's regions on a background thread after `delay`, unless the text changes first.
-    fn schedule_structure(&mut self, delay: Duration, context: &mut Context<'_, Self>) {
+    pub(crate) fn schedule_structure(&mut self, delay: Duration, context: &mut Context<'_, Self>) {
         let (Some(provider), Some(model)) = (self.structure_provider.clone(), self.model()) else { return };
         let snapshot = model.snapshot();
         let executor = context.background_executor().clone();
@@ -821,7 +910,7 @@ impl EditorView {
     /// Classifies the current text on a background thread, so its colors follow the edit (SYNTAX-004); when a
     /// classification is already running, runs again as soon as it ends, since the document classifier takes one text
     /// at a time, each as a change from the one before.
-    fn schedule_classification(&mut self, context: &mut Context<'_, Self>) {
+    pub(crate) fn schedule_classification(&mut self, context: &mut Context<'_, Self>) {
         let Some(model) = self.model() else { return };
         let snapshot = model.snapshot();
         let version = snapshot.version();
@@ -927,6 +1016,9 @@ impl EditorView {
             EditorAction::Outlining(outlining) => apply_outlining(model, outlining, arguments)?,
             EditorAction::View(view) => {
                 self.apply_view(view, arguments)?;
+                if self.embedded().is_some() {
+                    self.fit_embedded(&ActiveTheme::of(context).metrics);
+                }
                 self.refresh_semantics(context);
                 context.notify();
                 return Ok(());
@@ -1031,7 +1123,7 @@ impl EditorView {
     /// Scrolls to `top` rows and `left` columns, kept so that the last line can reach the top of the view
     /// (EDITOR-029) and the view never scrolls left of the text.
     pub(crate) fn scroll_to(&mut self, top: f32, left: f32) {
-        self.scroll_top = top.clamp(0.0, self.offset_of_row(self.last_row()));
+        self.scroll_top = top.clamp(0.0, self.last_scroll_top());
         self.note_top_row();
         self.scroll_left = left.max(0.0);
         self.waiting_place = None;
@@ -1133,6 +1225,12 @@ impl EditorView {
         });
         let place = beside_corner.unwrap_or(first);
         self.scroll_to(place.0, place.1);
+    }
+
+    /// Scrolls no further than it takes so that everything from `first` to `end`, in heights of a row below the beginning of the text, is inside the view,
+    /// or its beginning when it is higher than the view.
+    pub(crate) fn reveal_rows(&mut self, first: f32, end: f32) {
+        self.reveal(Span { start: first, end }, Span { start: self.scroll_left, end: self.scroll_left + 1.0 }, None);
     }
 
     /// Returns whether the horizontal scroll bar is needed while the view is scrolled `scroll_left` columns right: the widest line is wider than the text
@@ -1307,7 +1405,7 @@ impl EditorView {
                 })
             }
         };
-        self.with_split(self.with_change_tracking(self.with_inheritance(self.with_context_menu(state, app))))
+        self.with_peek_view(self.with_split(self.with_change_tracking(self.with_inheritance(self.with_context_menu(state, app)))), app)
     }
 
     /// Returns `state` with the inheritance margin's fields added (INHERIT-041).
@@ -1651,6 +1749,7 @@ impl rustide_user_interface::DocumentView for EditorView {
 
     fn set_visibility(&mut self, visibility: DocumentVisibility, context: &mut Context<'_, Self>) {
         self.visibility = visibility;
+        self.show_or_hide_embedded(visibility, context);
         match visibility {
             DocumentVisibility::Shown => {
                 self.resume_inheritance();

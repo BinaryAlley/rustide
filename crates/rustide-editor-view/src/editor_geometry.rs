@@ -158,14 +158,15 @@ impl EditorGeometry {
         (to_float(row.get()) - scroll_top) * self.line_height
     }
 
-    /// Returns the top of `row` of `display`, below the hints above it, when the view is scrolled `scroll_top` heights of a row down.
+    /// Returns the top of `row` of `display`, below the hints and the row gap above it, when the view is scrolled `scroll_top` heights of a row down.
     pub(crate) fn y_of_shown_row(&self, display: &DisplayMap, row: DisplayRow, scroll_top: f32) -> f32 {
-        self.y_of_row(row, scroll_top - to_float(display.hints_above(row)) * self.hint_height_in_rows())
+        let between_rows = to_float(display.hints_above(row)) * self.hint_height_in_rows() + to_float(display.gap_rows_above(row));
+        self.y_of_row(row, scroll_top - between_rows)
     }
 
     /// Returns what of `display` is at `y` when the view is scrolled `scroll_top` heights of a row down.
     pub(crate) fn place_at(&self, display: &DisplayMap, y: f32, scroll_top: f32) -> RowPlace {
-        if display.hint_rows(DisplayRow::default()..DisplayRow::new(usize::MAX)).is_empty() {
+        if display.gap().is_none() && display.hint_rows(DisplayRow::default()..DisplayRow::new(usize::MAX)).is_empty() {
             return RowPlace { row: self.row_at(y, scroll_top), is_in_hint: false };
         }
         display.place_at(y / self.line_height + scroll_top, self.hint_height_in_rows())
@@ -197,6 +198,11 @@ fn heights(metrics: &ThemeMetrics, zoom: ZoomLevel) -> (f32, f32) {
 pub(crate) fn hint_height_in_rows(metrics: &ThemeMetrics, zoom: ZoomLevel) -> f32 {
     let (line_height, hint_height) = heights(metrics, zoom);
     hint_height / line_height
+}
+
+/// Returns how many whole rows at `zoom` it takes to hold `height` pixels, at least one (PEEK-004).
+pub(crate) fn rows_to_hold(height: f32, metrics: &ThemeMetrics, zoom: ZoomLevel) -> usize {
+    to_count((height / heights(metrics, zoom).0).ceil()).max(1)
 }
 
 /// The shortest the vertical scroll bar's thumb gets, so it can still be grabbed.

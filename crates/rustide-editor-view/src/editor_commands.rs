@@ -8,7 +8,7 @@ use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandPar
 use rustide_editor::EditorModel;
 use rustide_user_interface::{CommandDispatcher, CommandEnablement, CommandHandler, DocumentEntry, READ_THE_CLIPBOARD, active_document, open_document};
 
-use crate::{EditorView, focused_commands::FocusedAction};
+use crate::{EditorView, embedded_editor::editor_with_keyboard, focused_commands::FocusedAction};
 
 /// The key context of the editor: its commands' shortcuts work only while an editor holds the focus.
 pub(crate) const KEY_CONTEXT: &str = "Editor";
@@ -495,11 +495,11 @@ fn handler_for(id: CommandId, action: EditorAction) -> CommandHandler {
 /// Returns the editor of the open document at `path`, or of the active document when `path` is `None`, or why there
 /// is none.
 pub(crate) fn target_editor(path: Option<&str>, app: &App) -> Result<Entity<EditorView>, String> {
-    let entry = match path {
-        Some(path) => open_document(app, Path::new(path)).ok_or_else(|| format!("{path} is not open."))?,
-        None => active_document(app).ok_or_else(|| "No document is open.".to_owned())?,
-    };
-    editor_of(&entry)
+    match path {
+        Some(path) => editor_of(&open_document(app, Path::new(path)).ok_or_else(|| format!("{path} is not open."))?),
+        // A command that names no document acts on the part of the active one that has the keyboard (PEEK-013).
+        None => Ok(editor_with_keyboard(editor_of(&active_document(app).ok_or_else(|| "No document is open.".to_owned())?)?, app)),
+    }
 }
 
 /// Returns the text editor that shows the document `entry`, or why there is none: another editor shows it.

@@ -24,6 +24,7 @@ use crate::{
     editor_frame::{EditorFrame, Viewport},
     editor_geometry::{EditorGeometry, horizontal_thumb, marked_part, to_float},
     editor_painter::{ChangeMarkMetrics, EditorPaint, paint_editor, text_area},
+    embedded_editor::EMBEDDED_KEY_CONTEXT,
     symbol_information::{OPEN_INFORMATION_KEY_CONTEXT, watch_pointer},
 };
 
@@ -81,7 +82,9 @@ impl EditorView {
             typing_receiver: self.typing_receiver.clone(),
             focus_handle: self.focus_handle.clone(),
         };
-        let icons = self.render_inheritance_icons(&paint, theme, window, context);
+        let mut icons = self.render_inheritance_icons(&paint, theme, window, context);
+        icons.extend(self.render_marked_block(&paint.geometry, theme));
+        icons.extend(self.render_embedded(&paint.geometry, scroll_bar_width, theme, window, context));
         self.render_text_container(paint, scroll_bar_width, mark_tooltips, icons, context)
     }
 
@@ -175,7 +178,8 @@ impl EditorView {
     /// Returns the words that keys pressed in the text are bound by: its own, and that of the box in the corner.
     fn text_key_context(&self) -> SharedString {
         let own = if self.completion.is_open() { OPEN_LIST_KEY_CONTEXT } else { KEY_CONTEXT };
-        self.corner.key_context(own)
+        let context = self.corner.key_context(own);
+        if self.embedding.is_inside() { format!("{context} {EMBEDDED_KEY_CONTEXT}").into() } else { context }
     }
 
     /// Brings the marks in the vertical scroll bar up to date with the text.
@@ -280,25 +284,28 @@ impl EditorView {
                 .text_color(to_color(colors.editor_bottom_bar_text))
                 .child(text)
         };
-        let zoom_box = div()
-            .id("editor-zoom-box")
-            .debug_selector(|| "editor-zoom-box".to_owned())
-            .w(to_pixels(metrics.zoom_box_width))
-            .h_full()
-            .flex()
-            .items_center()
-            .justify_between()
-            .pl(px(2.0))
-            .bg(to_color(colors.zoom_box_fill))
-            .border_1()
-            .border_color(to_color(colors.zoom_box_border))
-            .text_color(to_color(colors.editor_bottom_bar_text))
-            .child(div().flex_1().h_full().child(self.zoom_field.0.clone()))
-            .child(icon("dropdown-arrow", window))
-            .on_mouse_down(
-                MouseButton::Left,
-                context.listener(|this, zoom_event: &MouseDownEvent, zoom_window, zoom_context| this.open_zoom_menu(zoom_event, zoom_window, zoom_context)),
-            );
+        // An embedded editor zooms with the wheel and the commands, and has no zoom box (PEEK-005).
+        let zoom_box = (!self.embedding.is_inside()).then(|| {
+            div()
+                .id("editor-zoom-box")
+                .debug_selector(|| "editor-zoom-box".to_owned())
+                .w(to_pixels(metrics.zoom_box_width))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .pl(px(2.0))
+                .bg(to_color(colors.zoom_box_fill))
+                .border_1()
+                .border_color(to_color(colors.zoom_box_border))
+                .text_color(to_color(colors.editor_bottom_bar_text))
+                .child(div().flex_1().h_full().child(self.zoom_field.0.clone()))
+                .child(icon("dropdown-arrow", window))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    context.listener(|this, zoom_event: &MouseDownEvent, zoom_window, zoom_context| this.open_zoom_menu(zoom_event, zoom_window, zoom_context)),
+                )
+        });
         div()
             .debug_selector(|| "editor-bottom-bar".to_owned())
             .h(to_pixels(metrics.editor_bottom_bar_height))
@@ -310,7 +317,7 @@ impl EditorView {
             .text_size(to_pixels(theme.fonts.user_interface_size))
             .font_family(theme.fonts.user_interface_family)
             .text_color(to_color(colors.editor_bottom_bar_text))
-            .child(zoom_box)
+            .children(zoom_box)
             .child(middle)
             .child(div().debug_selector(|| "editor-caret-position".to_owned()).min_w(self.caret_position_room.width()).flex().justify_end().child(position))
             .child(boxed(model.settings().indentation.short_name()))
@@ -349,7 +356,12 @@ impl Render for EditorView {
         self.sync_inheritance_menu(window, context);
         self.follow_navigation_focus(self.focus_handle.is_focused(window));
         self.take_wanted_navigation_focus(window, context);
-        let theme = ActiveTheme::of(context);
+        let mut theme = ActiveTheme::of(context);
+        if self.embedding.is_inside() {
+            // An embedded editor is the same editor on another background (PEEK-005).
+            theme.colors.editor_surface = theme.colors.embedded_editor_surface;
+        }
+        self.follow_embedded(&theme.metrics, window, context);
         let root = div().size_full().flex().flex_col().bg(to_color(theme.colors.editor_surface));
         let message = self.load_error().map(ToOwned::to_owned).or_else(|| self.model().is_none().then(|| format!("Opening {}...", self.file_path().display())));
         if let Some(message) = message {

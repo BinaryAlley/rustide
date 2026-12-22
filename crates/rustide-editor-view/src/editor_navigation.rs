@@ -27,6 +27,10 @@ impl EditorView {
     /// `report` has movements in it, the main caret's single movement (NAVHIST-020). Anything else, such as a
     /// caret moved by outlining or by going to a place, is only remembered.
     pub(crate) fn follow_navigation(&mut self, report: NavigationReport, context: &mut Context<'_, Self>) {
+        // The caret of an embedded editor is in no document that Navigate Backward could go back to.
+        if self.embedding.is_inside() {
+            return;
+        }
         let Some(model) = self.model() else { return };
         let snapshot = model.snapshot();
         let caret = snapshot.position_of(model.selection().head);

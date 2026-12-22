@@ -31,6 +31,7 @@ mod options_and_agents;
 mod options_tree;
 mod output_window;
 mod path_dialogs;
+mod peek_definition;
 mod quick_find;
 mod quick_find_block;
 mod quick_find_border;

@@ -1,4 +1,5 @@
-//! Which rows of an editor are in view, and how the view stays at its text while the hints between the rows come and go (REFHINT-011).
+//! Which rows of an editor are in view, and how the view stays at its text while the hints and the row gap between the rows come and go (REFHINT-011,
+//! PEEK-004).
 
 use rustide_editor::{DisplayRow, EditorModel, ZoomLevel, to_count, to_float};
 use rustide_theme::ThemeMetrics;
@@ -55,12 +56,20 @@ impl EditorView {
             self.model().map_or(0, |model| model.outlining().display_map().hint_rows(DisplayRow::new(first)..DisplayRow::new(end)).len())
         };
         let hints = hints_in(top, top.saturating_add(rows).saturating_add(1)).max(hints_in(top.saturating_sub(rows), top.saturating_add(1)));
-        rows.saturating_sub(to_count((to_float(hints) * self.hint_height).ceil())).max(1)
+        // A row gap that takes most of the view leaves few rows to move by; half a page is the least, so that the caret gets past the gap.
+        let gap_rows = self.model().and_then(|model| model.outlining().display_map().gap()).map_or(0, |gap| gap.rows.min(rows / 2));
+        rows.saturating_sub(to_count((to_float(hints) * self.hint_height).ceil())).saturating_sub(gap_rows).max(1)
     }
 
     /// Returns how many rows high everything is that can be scrolled, as the scroll bar shows it: the rows with the hints between them.
     pub(crate) fn scrolled_height(&self) -> usize {
-        to_count(self.offset_of_row(self.last_row()).ceil()).saturating_add(1)
+        to_count(self.last_scroll_top().ceil()).saturating_add(1)
+    }
+
+    /// Returns how far down the view scrolls at most, in heights of a row: until the last row is at its top (EDITOR-029), or the end of a gap that stands
+    /// below the last row (PEEK-004).
+    pub(crate) fn last_scroll_top(&self) -> f32 {
+        self.offset_of_row(DisplayRow::new(self.last_row().get().saturating_add(1))) - 1.0
     }
 
     /// Returns the last row of the text.
@@ -101,10 +110,13 @@ impl EditorView {
         self.model().map_or_else(|| DisplayRow::new(to_count(offset)), |model| model.outlining().display_map().place_at(offset, self.hint_height).row)
     }
 
-    /// Returns whether there is a hint less than a page above or below the top of the view.
+    /// Returns whether there is a hint or a row gap less than a page above or below the top of the view.
     fn has_hints_near(&self) -> bool {
         let (top, page) = (self.row_at_top().get(), self.page_rows().saturating_add(1));
         let near = DisplayRow::new(top.saturating_sub(page))..DisplayRow::new(top.saturating_add(page));
-        self.model().is_some_and(|model| !model.outlining().display_map().hint_rows(near).is_empty())
+        self.model().is_some_and(|model| {
+            let display = model.outlining().display_map();
+            display.gap().is_some_and(|gap| near.contains(&gap.row)) || !display.hint_rows(near).is_empty()
+        })
     }
 }

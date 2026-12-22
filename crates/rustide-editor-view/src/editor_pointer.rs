@@ -6,6 +6,7 @@ use rustide_commands::CommandArguments;
 use rustide_editor::{EditorModel, Selection, ZoomLevel};
 use rustide_language::SymbolRelation;
 use rustide_text::LineIndex;
+use rustide_user_interface::FileAccess;
 
 use crate::{
     EditorView,
@@ -22,6 +23,7 @@ impl EditorView {
     /// Handles a press of the left button.
     pub(crate) fn pointer_down(&mut self, event: &MouseDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         window.focus(&self.focus_handle, context);
+        self.take_keyboard(context);
         let (Some(geometry), Some(bounds)) = (self.geometry, self.text_bounds.get()) else { return };
         let local_x = f32::from(event.position.x - bounds.origin.x);
         if local_x >= f32::from(bounds.size.width) {
@@ -43,6 +45,7 @@ impl EditorView {
             EditorArea::Text => {
                 if Self::is_go_to_definition_click(event.modifiers, context) && self.language_document().is_some() {
                     let result = match self.offset_at(event.position) {
+                        Some(offset) if Self::peeks_on_click(context) => self.start_peek_at(offset, FileAccess::now(context), context),
                         Some(offset) => self.start_symbol_navigation_at(SymbolRelation::Definition, offset, context),
                         None => Ok(()),
                     };

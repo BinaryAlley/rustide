@@ -427,6 +427,10 @@ impl ChangeTracking {
 impl EditorView {
     /// Starts change tracking for the text just loaded into the view.
     pub(crate) fn change_tracking_loaded(&mut self, context: &mut Context<'_, Self>) {
+        // An embedded editor has no change marks (PEEK-005).
+        if self.embedding.is_inside() {
+            return;
+        }
         let Some(snapshot) = self.model().map(EditorModel::snapshot) else { return };
         self.change_tracking.reset();
         self.change_tracking.open(snapshot);
@@ -435,6 +439,9 @@ impl EditorView {
 
     /// Brings the marks up to date after the text changed, was loaded from disk or was saved.
     pub(crate) fn follow_change_tracking(&mut self, context: &mut Context<'_, Self>) {
+        if self.embedding.is_inside() {
+            return;
+        }
         let Some(model) = self.model() else { return };
         let snapshot = model.snapshot();
         if snapshot.length().get() > MAXIMUM_CHANGE_MARK_BYTES {

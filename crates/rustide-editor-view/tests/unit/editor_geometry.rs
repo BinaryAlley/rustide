@@ -4,7 +4,8 @@ use rustide_editor::{DisplayRow, EditorSettings, ZoomLevel};
 use rustide_theme::Theme;
 
 use crate::editor_geometry::{
-    EditorArea, EditorGeometry, InheritanceMarginPlace, horizontal_thumb, mark_top, row_thumb, scroll_for_thumb, to_count, to_float, vertical_thumb,
+    EditorArea, EditorGeometry, InheritanceMarginPlace, horizontal_thumb, mark_top, row_thumb, rows_to_hold, scroll_for_thumb, to_count, to_float,
+    vertical_thumb,
 };
 
 /// The character width the tests use at 100%.
@@ -309,4 +310,44 @@ fn inheritance_icon_left_should_center_the_icon_in_its_margin() {
     assert!((zoomed.inheritance_icon_left(side * 2.0) - zoomed.inheritance_left).abs() < f32::EPSILON);
     let centered = combined.inheritance_icon_left(side) + side / 2.0;
     assert!((centered - combined.indicator_right / 2.0).abs() < 0.01, "the combined icon is centered in the indicator margin: {centered}");
+}
+
+/// Covers PEEK-004: the room of an embedded editor is whole rows, as many as hold its height.
+#[test]
+fn rows_to_hold_when_the_height_is_no_whole_number_of_rows_should_round_up() {
+    // Arrange
+    let metrics = Theme::dark().metrics;
+    let line_height = geometry(100, 48, &EditorSettings::default()).line_height;
+    let height = 21.5 * line_height;
+
+    // Act
+    let rows = rows_to_hold(height, &metrics, ZoomLevel::new(100));
+
+    // Assert
+    assert_eq!(rows, 22);
+    assert_eq!(rows_to_hold(22.0 * line_height, &metrics, ZoomLevel::new(100)), 22, "a whole number of rows is kept");
+}
+
+/// Covers PEEK-004: zooming the document changes how many of its rows hold the same height.
+#[test]
+fn rows_to_hold_when_zoomed_in_should_take_fewer_rows() {
+    // Arrange
+    let metrics = Theme::dark().metrics;
+    let height = metrics.peek_view_height.get();
+
+    // Act
+    let (normal, zoomed) = (rows_to_hold(height, &metrics, ZoomLevel::new(100)), rows_to_hold(height, &metrics, ZoomLevel::new(200)));
+
+    // Assert
+    assert!(zoomed < normal, "{zoomed} rows at 200% and {normal} at 100%");
+    assert!(zoomed >= normal / 2);
+}
+
+#[test]
+fn rows_to_hold_when_there_is_no_height_should_take_one_row() {
+    // Act
+    let rows = rows_to_hold(0.0, &Theme::dark().metrics, ZoomLevel::new(100));
+
+    // Assert
+    assert_eq!(rows, 1);
 }

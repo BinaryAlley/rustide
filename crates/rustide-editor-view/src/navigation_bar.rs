@@ -986,9 +986,11 @@ impl EditorView {
         NavigationListKey { version, caret, selected_project: self.navigation.selected_project.clone(), tree_version }
     }
 
-    /// Returns whether the navigation bar shows (DOCWELL-047).
+    /// Returns whether the navigation bar shows (DOCWELL-047). An embedded editor has none (PEEK-005).
     pub(crate) fn navigation_bar_is_visible(&self, app: &App) -> bool {
-        SettingsRegistry::get(app, &SHOW_NAVIGATION_BAR) && self.model().is_some_and(|model| model.navigation_outline().is_some())
+        !self.embedding.is_inside()
+            && SettingsRegistry::get(app, &SHOW_NAVIGATION_BAR)
+            && self.model().is_some_and(|model| model.navigation_outline().is_some())
     }
 
     /// Builds the open list again when the text, the caret or the solution changed, and measures its widest row once.

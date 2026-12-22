@@ -649,6 +649,7 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
         "editor.highlight-symbol-references",
         "editor.include-global-imports-in-inheritance-margin",
         "editor.navigation-bar",
+        "editor.open-definition-in-peek-view",
         "editor.show-inheritance-margin",
         "editor.show-reference-hints",
         "editor.show-remarks-in-symbol-information",

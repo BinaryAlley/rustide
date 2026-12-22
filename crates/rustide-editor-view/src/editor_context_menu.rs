@@ -10,13 +10,12 @@ use crate::{
     EditorView,
     editor_commands::KEY_CONTEXT,
     editor_view::report,
+    peek_definition::PEEK_DEFINITION,
     symbol_navigation::{GO_TO_BASE, GO_TO_DEFINITION, GO_TO_IMPLEMENTATION},
 };
 
 /// Quick Actions and Refactorings... (EDCTX-001).
 const QUICK_ACTIONS: &str = "edit.quick-actions";
-/// Peek Definition (EDCTX-001).
-const PEEK_DEFINITION: &str = "edit.peek-definition";
 /// Find All References (EDCTX-001).
 const FIND_ALL_REFERENCES: &str = "edit.find-all-references";
 /// View Call Hierarchy (EDCTX-001).
@@ -64,9 +63,8 @@ struct Placeholder {
 }
 
 /// The rows of the menu whose commands do nothing yet (EDCTX-004).
-const PLACEHOLDERS: [Placeholder; 12] = [
+const PLACEHOLDERS: [Placeholder; 11] = [
     Placeholder { id: QUICK_ACTIONS, label: "Quick Actions and Refactorings...", shortcut: Some("Ctrl+."), icon: Some("quick-actions"), needs_programs: false },
-    Placeholder { id: PEEK_DEFINITION, label: "Peek Definition", shortcut: Some("Alt+F12"), icon: Some("peek-definition"), needs_programs: false },
     Placeholder { id: FIND_ALL_REFERENCES, label: "Find All References", shortcut: Some("Ctrl+K, R"), icon: None, needs_programs: false },
     Placeholder {
         id: VIEW_CALL_HIERARCHY,
@@ -115,7 +113,7 @@ pub(crate) fn editor_context_menu() -> Vec<MenuItem> {
         MenuItem::Command(RENAME),
         MenuItem::Command(REMOVE_AND_SORT_USINGS),
         MenuItem::Separator,
-        MenuItem::Command(CommandId::new(PEEK_DEFINITION)),
+        MenuItem::Command(PEEK_DEFINITION),
         MenuItem::Command(GO_TO_DEFINITION),
         MenuItem::Command(GO_TO_BASE),
         MenuItem::Command(GO_TO_IMPLEMENTATION),
@@ -179,6 +177,7 @@ impl EditorView {
             return;
         }
         window.focus(&self.focus_handle, context);
+        self.take_keyboard(context);
         if !self.is_on_hint(event.position)
             && let Some(offset) = self.offset_at(event.position)
         {
