@@ -2,6 +2,7 @@
 
 mod console_host;
 mod console_host_window;
+mod containers_limits_over_mcp;
 mod containers_over_mcp;
 mod dangerous_actions_over_mcp;
 mod debugging_over_mcp;
