@@ -297,8 +297,8 @@ fn manager_field(shell: &impl ShellState, field: &str) -> Value {
 
 /// Covers BUILDCONFIG-001, BUILDCONFIG-002, BUILDCONFIG-007, STARTBAR-001, STARTBAR-002, STARTBAR-004, STARTBAR-005, STARTBAR-006 and STARTBAR-041: the
 /// toolbar shows the two answer boxes after the undo and redo group, then the five start controls with their labels, tooltips and enablement. The startup
-/// item and Start Without Debugging work; the others are marked as not implemented. The solution of this shell has no project, so there is no startup
-/// item, and Start Without Debugging is disabled.
+/// item, Start (DEBUGRUN-075) and Start Without Debugging work; the others are marked as not implemented. The solution of this shell has no project, so
+/// there is no startup item, and Start and Start Without Debugging are disabled.
 #[test]
 fn debug_toolbar_when_solution_is_open_should_show_boxes_and_start_controls_in_order() {
     // Arrange
@@ -326,7 +326,7 @@ fn debug_toolbar_when_solution_is_open_should_show_boxes_and_start_controls_in_o
     let controls: Vec<Value> = entries.iter().skip(configuration_index.saturating_add(2)).take(5).cloned().collect();
     let expected = [
         ("debug.select-startup-item", "Startup Item", "Startup Item", true, true),
-        ("debug.start", "Start", "Start (F5)", true, false),
+        ("debug.start", "Start", "Start (F5)", false, true),
         ("debug.start-without-debugging", "Start Without Debugging", "Start Without Debugging (Ctrl+F5)", false, true),
         ("debug.hot-reload", "Hot Reload", "Hot Reload (Alt+F10)", false, false),
         (
@@ -359,8 +359,8 @@ fn debug_toolbar_when_solution_is_open_should_show_boxes_and_start_controls_in_o
     }
 }
 
-/// Covers BUILDCONFIG-020, BUILDCONFIG-060 and STARTBAR-021: the state lists the solution's names in order, the default active pair, and the rows of Start's
-/// list, which runs commands that are not implemented yet.
+/// Covers BUILDCONFIG-020, BUILDCONFIG-060, STARTBAR-021 and DEBUGRUN-075: the state lists the solution's names in order, the default active pair, and the
+/// rows of Start's list, of which Start works and the other runs a command that is not implemented yet.
 #[test]
 fn configurations_when_solution_is_open_should_list_names_active_pair_and_start_list_rows() {
     // Arrange
@@ -384,10 +384,8 @@ fn configurations_when_solution_is_open_should_list_names_active_pair_and_start_
     let commands: Vec<&str> = rows.iter().filter_map(|row| row.get("command").and_then(Value::as_str)).collect();
     assert_eq!(commands, ["debug.start", "solution-explorer.configure-startup-projects"]);
     assert_eq!(rows.first().and_then(|row| row.get("label")), Some(&json!("Start")));
-    assert!(
-        rows.iter().filter(|row| row.get("kind") != Some(&json!("separator"))).all(|row| row.get("isImplemented") == Some(&json!(false))),
-        "Start's rows are red until stage R: {rows:?}"
-    );
+    let implemented: Vec<Option<&Value>> = rows.iter().filter(|row| row.get("kind") != Some(&json!("separator"))).map(|row| row.get("isImplemented")).collect();
+    assert_eq!(implemented, [Some(&json!(true)), Some(&json!(false))], "Start works, and the row below it is red until its command does: {rows:?}");
 }
 
 /// Covers BUILDCONFIG-021, BUILDCONFIG-022, BUILDCONFIG-060 and BUILDCONFIG-062: choosing a pair changes the active boxes at once, writes it to the
@@ -1050,8 +1048,9 @@ fn build_solution_when_configurations_are_dirty_should_save_them_first_and_use_t
     assert!(solution.contains("Staging"), "the configuration was saved before the build started: {solution}");
 }
 
-/// Covers STARTBAR-001, STARTBAR-002, STARTBAR-021, STARTBAR-031, STARTBAR-040 and STARTBAR-041: the Start and linked browsers lists open and close, list
-/// their rows in the state with their commands, labels, check marks and enablement, and running their not-implemented commands says so.
+/// Covers STARTBAR-001, STARTBAR-002, STARTBAR-021, STARTBAR-031, STARTBAR-040, STARTBAR-041 and DEBUGRUN-075: the Start and linked browsers lists open and
+/// close, and list their rows in the state with their commands, labels, check marks and enablement. Start is not enabled in a solution without a project
+/// that can be started: it fails, and starts neither a build nor a debugger.
 #[test]
 fn start_and_linked_browsers_lists_when_opened_should_list_their_rows() {
     // Arrange
@@ -1066,6 +1065,8 @@ fn start_and_linked_browsers_lists_when_opened_should_list_their_rows() {
     let linked_entry = toolbar_entry(&shell, "debug.refresh-linked-browsers").map_or_default(|(_, entry)| entry);
     let linked_close = shell.run("debug.close-linked-browsers-list");
     let outcome = shell.run("debug.start");
+    let is_start_enabled = shell.is_enabled("debug.start");
+    let (session, starts) = (shell.state("debug.session"), shell.state("debug.starts"));
     let startup = shell.run("debug.select-startup-item");
 
     // Assert
@@ -1097,7 +1098,9 @@ fn start_and_linked_browsers_lists_when_opened_should_list_their_rows() {
         linked_rows.iter().filter(|row| row.get("kind") != Some(&json!("separator"))).all(|row| row.get("isImplemented") == Some(&json!(false))),
         "the rows are red until their controls work: {linked_rows:?}"
     );
-    assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{outcome:?}");
+    assert!(matches!(outcome, CommandOutcome::Failed { .. }) && !is_start_enabled, "Start is not enabled, so it fails: {outcome:?}");
+    assert_eq!((session, starts), (json!({ "state": "stopped" }), json!({ "isStarting": false, "starts": [] })), "no debugger was started");
+    assert!(shell.host.try_next_start().is_none(), "a process was started to build");
     assert!(matches!(&startup, CommandOutcome::Failed { message } if message.contains("can be started")), "the solution has no project: {startup:?}");
 }
 

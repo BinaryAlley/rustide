@@ -403,7 +403,7 @@ fn starts_when_many_programs_were_started_should_list_the_last_twenty() {
     assert_eq!((numbers.first(), numbers.last()), (Some(&json!(21)), Some(&json!(2))));
 }
 
-/// Covers STARTBAR-040 and NOTDONE-006: the toolbar tells that Start Without Debugging works, and that Start does not yet.
+/// Covers STARTBAR-040, NOTDONE-006 and DEBUGRUN-075: the toolbar tells that Start Without Debugging works, and that Start does too.
 #[test]
 fn debug_toolbar_when_read_should_tell_that_start_without_debugging_is_implemented() {
     // Arrange
@@ -416,5 +416,5 @@ fn debug_toolbar_when_read_should_tell_that_start_without_debugging_is_implement
     let entry_of = |command: &str| toolbar.as_array().into_iter().flatten().find(|entry| entry.get("command") == Some(&json!(command))).cloned();
     let without_debugging = entry_of(START_WITHOUT_DEBUGGING).expect("Start Without Debugging is in the toolbar");
     assert_eq!((without_debugging.get("isImplemented"), without_debugging.get("isEnabled")), (Some(&json!(true)), Some(&json!(true))));
-    assert_eq!(entry_of("debug.start").and_then(|entry| entry.get("isImplemented").cloned()), Some(json!(false)));
+    assert_eq!(entry_of("debug.start").and_then(|entry| entry.get("isImplemented").cloned()), Some(json!(true)));
 }
