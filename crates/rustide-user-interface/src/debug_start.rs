@@ -33,3 +33,7 @@ impl fmt::Debug for DebugStart {
             .finish_non_exhaustive()
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/debug_start.rs"]
+mod tests;
