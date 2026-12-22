@@ -35,8 +35,9 @@ The stages are shared by the three specs of this folder.
 
 ### States
 
-- **DEBUGRUN-001** (stage 1) — The session is stopped, running or paused, and every command below says in which of them
-  it is enabled. Commands that are not enabled are dimmed (observed).
+- **DEBUGRUN-001** (stage 1) — The session is stopped, starting, running or paused (DEBUGRUN-076 says when it is
+  which), and every command below says in which of them it is enabled. Commands that are not enabled are dimmed
+  (observed; `starting` is a decision, no capture shows it).
 - **DEBUGRUN-002** (stage 1) — **Marks of a session** (observed while paused): the window title reads
   "Shop (Debugging)"; the status bar has its own color (THEMEDARK-308); Start becomes Continue; the controls of
   DEBUGRUN-010 come onto the toolbar. The title while the program runs is "Shop (Running)" (inferred).
@@ -62,7 +63,7 @@ The stages are shared by the three specs of this folder.
   | Control | Icon | Shortcut | Enabled | Stage |
   |---|---|---|---|---|
   | Break All | two upright bars | Ctrl+Alt+Break | running | 1 |
-  | Stop Debugging | red square | Shift+F5 | running, paused | 1 |
+  | Stop Debugging | red square | Shift+F5 | starting, running, paused | 1 |
   | Restart | round arrow, blue | Ctrl+Shift+F5 | running, paused | 3 |
   | — | separator | | | |
   | Show Next Statement | arrow to the right, white | Alt+Num * | paused | 1 |
@@ -72,50 +73,62 @@ The stages are shared by the three specs of this folder.
   | — | separator | | | |
   | Show Threads in Source | two threads | | paused | 3 |
 
+  The controls are on the toolbar from the moment a session begins until it has ended, also while it is starting,
+  when only Stop Debugging is enabled (decision, DEBUGRUN-075). Break All, Stop Debugging and the three steps run the
+  commands of DEBUGRUN-075; Restart is `debug.restart`, Show Next Statement `debug.show-next-statement` and Show
+  Threads in Source `debug.show-threads-in-source` (decision).
+
 - **DEBUGRUN-011** (stage 3) — **A second row** holds Process, Thread and Stack Frame, each a label and a list that
   shows and changes the current one, and buttons that flag threads (observed). An entry reads "[16116] Shop.App.exe" or
   "[32004] Main Thread" (observed).
 - **DEBUGRUN-012** (stage 1) — **The Continue button's list** has (observed): Continue; then the launch profiles,
   dimmed; then the project's debug properties and Configure Startup Projects.... The configuration and platform boxes
   are dimmed during a session (observed).
-- **DEBUGRUN-013** (stage 1, commands of later stages in the not-implemented red) — **The Debug menu** (observed). "—"
-  before a row marks a separator before it:
+- **DEBUGRUN-013** (stage 1, commands of later stages in the not-implemented red) — **The Debug menu** (observed; the
+  ids are a decision). "—" before a row marks a separator before it. A session is there from the moment it begins
+  until it has ended (DEBUGRUN-076):
 
-  | Row | Shortcut | When |
-  |---|---|---|
-  | Windows ▸ (DEBUGRUN-014) | | |
-  | — Start Debugging; Continue during a session | F5 | |
-  | Start Without Debugging | Ctrl+F5 | not during a session |
-  | Break All | Ctrl+Alt+Break | during a session |
-  | Stop Debugging | Shift+F5 | during a session |
-  | Detach All | | during a session |
-  | Terminate All | | during a session |
-  | Restart | Ctrl+Shift+F5 | during a session |
-  | Apply Code Changes (the Hot Reload command) | Alt+F10 | |
-  | Performance Profiler... | Alt+F2 | |
-  | Relaunch Performance Profiler | Shift+Alt+F2 | |
-  | Attach to Process... | Ctrl+Alt+P | |
-  | Reattach to Process | Shift+Alt+P | not during a session |
-  | Debug Dump File | | |
-  | Other Debug Targets ▸ | | |
-  | — Step Into | F11 | |
-  | Step Over | F10 | |
-  | Step Out | Shift+F11 | during a session |
-  | — Quick Watch... (VARIABLES-040) | Ctrl+D, Q | during a session |
-  | — Toggle Breakpoint | F9 | |
-  | New Breakpoint ▸ | | |
-  | Delete All Breakpoints | Ctrl+Shift+F9 | dimmed without any |
-  | Disable All Breakpoints | | shown with any |
-  | — Clear All Data Tips, Export Data Tips..., Import Data Tips... | | |
-  | — Save Dump As... | | during a session |
-  | — Options... | | |
-  | the startup project's name and "Debug Properties" | | |
+  | Row | Command | Shortcut | When |
+  |---|---|---|---|
+  | Windows ▸ (DEBUGRUN-014) | | | |
+  | — Start; Continue while the session is paused (DEBUGRUN-075) | `debug.start` | F5 | |
+  | Start Without Debugging | `debug.start-without-debugging` | Ctrl+F5 | not during a session |
+  | Break All | `debug.break-all` | Ctrl+Alt+Break | during a session |
+  | Stop Debugging | `debug.stop-debugging` | Shift+F5 | during a session |
+  | Detach All | `debug.detach-all` | | during a session |
+  | Terminate All | `debug.terminate-all` | | during a session |
+  | Restart | `debug.restart` | Ctrl+Shift+F5 | during a session |
+  | Apply Code Changes (the Hot Reload command) | `debug.hot-reload` | Alt+F10 | |
+  | Performance Profiler... | `debug.performance-profiler` | Alt+F2 | |
+  | Relaunch Performance Profiler | `debug.relaunch-performance-profiler` | Shift+Alt+F2 | |
+  | Attach to Process... | `debug.attach-to-process` | Ctrl+Alt+P | |
+  | Reattach to Process | `debug.reattach-to-process` | Shift+Alt+P | not during a session |
+  | Debug Dump File | `debug.debug-dump-file` | | |
+  | Other Debug Targets ▸ | | | |
+  | — Step Into | `debug.step-into` | F11 | |
+  | Step Over | `debug.step-over` | F10 | |
+  | Step Out | `debug.step-out` | Shift+F11 | during a session |
+  | — Quick Watch... (VARIABLES-040) | `debug.quick-watch` | Ctrl+D, Q | during a session |
+  | — Toggle Breakpoint | `debug.toggle-breakpoint` | F9 | |
+  | New Breakpoint ▸ | | | |
+  | Delete All Breakpoints | `debug.delete-all-breakpoints` | Ctrl+Shift+F9 | dimmed without any |
+  | Disable All Breakpoints | `debug.disable-all-breakpoints` | | shown with any |
+  | — Clear All Data Tips, Export Data Tips..., Import Data Tips... | `debug.clear-all-data-tips`, `debug.export-data-tips`, `debug.import-data-tips` | | |
+  | — Save Dump As... | `debug.save-dump-as` | | during a session |
+  | — Options... | `debug.options` | | |
+  | the startup project's name and "Debug Properties" | `debug.debug-properties` | | |
+
+  The first row of the second group is called as its command is: Start, where the product's row reads "Start
+  Debugging" (decision: one command has one label, and the toolbar calls it Start, STARTBAR-001; open question 7).
 
 - **DEBUGRUN-014** (stage 1, as above) — **Windows ▸** during a session holds (observed): Breakpoints (Ctrl+D, B),
   Exception Settings (Ctrl+Alt+E), Output, Show Diagnostic Tools (Ctrl+Alt+F2); Tasks (Ctrl+Shift+D, K), Parallel Stacks
   (Ctrl+D, S), Parallel Watch ▸; Watch ▸, Autos (Ctrl+D, A), Locals (Ctrl+D, L), Immediate (Ctrl+D, I); Call Stack
   (Ctrl+D, C), Threads (Ctrl+D, T), Modules (Ctrl+D, M), Processes (Ctrl+D, P); Memory ▸, Disassembly (Ctrl+Alt+D),
-  Registers (Ctrl+D, R). Rows for single frameworks and for graphics processors are left out (decision).
+  Registers (Ctrl+D, R). Rows for single frameworks and for graphics processors are left out (decision). The rows run
+  the commands that show these windows, which are named after them, such as `view.breakpoints`, `view.call-stack` and
+  `view.locals`; Output runs `view.output`, and Show Diagnostic Tools `view.diagnostic-tools` (decision). The submenu
+  holds the same rows without a session (decision: what it holds then was not captured).
 
 ### Starting and stopping
 
@@ -216,15 +229,19 @@ The stages are shared by the three specs of this folder.
   stage can honor are part of it (AGENTS.md rule 57).
 - **DEBUGRUN-071** (stage 1) — All commands work headless and through MCP (AGENTS.md rules 22, 61 and 62). An agent can
   wait for the next pause or the end of the session, with a limit of time.
-- **DEBUGRUN-072** (stage 1) — **State**: stopped, running or paused with the reason (step, breakpoint, exception,
-  break); process, threads, frames with document, line and statement; the exception with type and message.
+- **DEBUGRUN-072** (stage 1) — **State**: stopped, starting, running or paused with the reason (step, breakpoint,
+  exception, break, entry); process, threads, frames with document, line and statement; the exception with type and
+  message. DEBUGRUN-076 says how the state `debug.session` tells the first of these.
 - **DEBUGRUN-073** (stage 1) — **Permissions for agents**: starting, attaching, continuing, stepping and evaluating need
   **Run Programs** (BUILDBASE-054). Reading the state needs none. Stopping a session the user started also needs Run
   Programs (decision).
 - **DEBUGRUN-074** (stage 1) — The debugger is reached only as AGENTS.md rule 27 says. What it cannot do is shown as not
   available, never as done (rule 30).
 - **DEBUGRUN-075** (stage 1) — **The commands of a session, by their ids** (decision). A command that is not enabled
-  fails, says in which state the session is, and changes nothing.
+  fails, says in which state the session is, and changes nothing. Its message names the state by the word that
+  `debug.session` has for it (`stopped`, `starting`, `running` or `paused`), and says nothing of a permission, which a
+  person does not need. Each of the commands returns as soon as the debugger was asked; the state `debug.session`
+  tells what came of it (DEBUGRUN-079).
 
   | Id | Label | Shortcut | Enabled | What it does |
   |---|---|---|---|---|
@@ -233,26 +250,38 @@ The stages are shared by the three specs of this folder.
   | `debug.stop-debugging` | Stop Debugging | Shift+F5 | starting, running or paused | ends the program and the session at once (DEBUGRUN-022) |
   | `debug.break-all` | Break All | Ctrl+Alt+Break | running | pauses the program (DEBUGRUN-024) |
   | `debug.step-into` | Step Into | F11 | paused; without a session as `debug.start` | DEBUGRUN-030; without a session DEBUGRUN-021 |
-  | `debug.step-over` | Step Over | F10 | paused | DEBUGRUN-031 |
-  | `debug.step-out` | Step Out | Shift+F11 | paused | DEBUGRUN-032 |
+  | `debug.step-over` | Step Over | F10 | paused | DEBUGRUN-030 |
+  | `debug.step-out` | Step Out | Shift+F11 | paused | DEBUGRUN-030 |
 
 - **DEBUGRUN-076** (stage 1) — **State `debug.session`** (decision; part of DEBUGRUN-072, whose threads, frames and
-  exception come with the windows that show them). `state` is `stopped`, `starting`, `running` or `paused`; a session
-  is `starting` from the moment its program is handed to the debugger until the debugger says that it runs. While
-  there is a session: `startNumber`, the number of its start in `debug.starts`; `project` and `name` of what was
-  started; and, once the debugger told them, `processId` and `processName`. While it is `paused`: `pauseReason`, one
-  of `step`, `breakpoint`, `exception`, `break` (the user or an agent asked) and `entry` (the first statement);
-  `pausedThread`, the debugger's number of the thread that paused; and `pauseText` when the debugger says more.
-  `pauseCount` says how often this session has paused so far. After a session, `lastEnd` tells how the last one ended:
-  its `startNumber`; `how`, one of `exited` (the program ended by itself), `stopped` (Stop Debugging) and
-  `debuggerFailed` (DEBUGRUN-026); the `exitCode` when the program ended by itself; and for `debuggerFailed` the
-  `reason` as a sentence. Without a session and before any, the state is `state: stopped` and nothing else. No state
-  says `running` or `paused` before the debugger said so (AGENTS.md rule 30).
+  exception come with the windows that show them). `state` is `stopped`, `starting`, `running` or `paused`. A session
+  begins when its debugger has been started, which then gets the program (open question 6 for a debugger that
+  cannot be started). It is `starting` until the debugger says that the program runs: it tells the program's process,
+  or it has answered that nothing more is to be set before the program starts, whichever comes first. The state has
+  these fields and no others:
+
+  | When | Fields |
+  |---|---|
+  | no session, and none before | `state` |
+  | no session, after one | `state`, `lastEnd` |
+  | `starting` or `running` | `state`, `startNumber`, `project`, `name`, `pauseCount`, and once the debugger told them `processId` and `processName` |
+  | `paused` | those of `running`, and `pauseReason`, `pausedThread` when the debugger named the thread, `pauseText` when the debugger says more |
+
+  `startNumber` is the number of the session's start in `debug.starts`, `project` the path of the project file that
+  was started, and `name` the project's name. `pauseCount` says how often this session has paused so far: it is there
+  from the start of the session, 0 until the first pause, and it keeps its count while the program runs on.
+  `pauseReason` is one of `step`, `breakpoint`, `exception`, `break` (the user or an agent asked; the debugger calls
+  this `pause`) and `entry` (the first statement). `pausedThread` is the debugger's number of the thread that paused.
+  `lastEnd` tells how the last session ended, and is there only while there is no session: its `startNumber`; `how`,
+  one of `exited` (the program ended by itself), `stopped` (Stop Debugging, in whatever state the session was) and
+  `debuggerFailed` (DEBUGRUN-026); the `exitCode` only for `exited`, when the debugger told it; and the `reason`, as a
+  sentence, only for `debuggerFailed`. No state says `running` or `paused` before the debugger said so (AGENTS.md
+  rule 30): when the debugger refuses what a command asked, the state stays as it was.
 - **DEBUGRUN-077** (stage 1) — **A start under the debugger in `debug.starts`** (STARTBAR-043): `withDebugger` is true.
   It is `starting` until the debugger says that the program runs, `running` while the session runs or is paused, and
   `ended` with the session, with the `exitCode` when the program ended by itself. When the debugger cannot be started
-  or breaks down before the program runs, the start is `notStarted` with the reason. The `processId` is that of the
-  debugged program.
+  or breaks down before the program runs, or the session is stopped before then, the start is `notStarted` with the
+  reason. The `processId` is that of the debugged program.
 - **DEBUGRUN-078** (stage 1) — **What an agent may do, command by command** (decision; says DEBUGRUN-073 for the ids of
   DEBUGRUN-075). `debug.start`, `debug.continue`, `debug.stop-debugging`, `debug.break-all`, `debug.step-into`,
   `debug.step-over` and `debug.step-out` each need Run Programs, and each names it from the moment it is registered.
@@ -307,3 +336,12 @@ THEMEDARK-308 to THEMEDARK-312.
 5. How does an agent wait for the next pause or the end of a session with a limit of time (DEBUGRUN-071)? Nothing in
    Rustide lets an agent wait for a state to change yet; a build is followed by reading its state again, too.
    DEBUGRUN-079 says what an agent does until then.
+6. Was there a session when the debugger could not be started? DEBUGRUN-026 counts that as breaking down, which ends
+   a session and would leave a `lastEnd` (DEBUGRUN-076), while DEBUGRUN-077 says that the start is `notStarted`.
+   Default, which Rustide follows: there was none. A session begins when its debugger has been started. When it
+   cannot be started, `debug.session` stays as it was, without a new `lastEnd`; the start is `notStarted` with the
+   reason; and the user is told as DEBUGRUN-026 says.
+7. Should the Debug menu's first command row read "Start Debugging", as in the product, while the toolbar's button
+   reads "Start"? Default: both read Start, the label of `debug.start` (DEBUGRUN-013).
+8. Should the Debug menu list the rows of what is out of scope here (profiling, dumps, diagnostic tools, memory,
+   disassembly, registers)? Default: yes, in the not-implemented red, as DEBUGRUN-013 and DEBUGRUN-014 list them.
