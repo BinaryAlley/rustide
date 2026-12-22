@@ -407,3 +407,66 @@ fn click_when_a_button_opens_a_menu_should_not_run_its_command_or_show_a_drop_do
     assert!(window.debug_bounds("test.menu-drop-down").is_none(), "there is no drop-down part");
     assert!(window.debug_bounds("test.menu-button").is_some(), "the button is drawn");
 }
+
+/// Covers TESTEXP-002, NOTDONE-005 and NOTDONE-006: a button with an arrow whose command opens a menu lists the rows under it, and is implemented exactly
+/// while one of them is, whatever its own command is.
+#[test]
+fn toolbar_state_when_a_button_with_an_arrow_opens_a_menu_should_list_the_rows_and_mark_it_by_whether_a_row_works() {
+    // Arrange
+    let context = TestAppContext::single();
+    let menu = CommandId::new("test.open-menu");
+    let placeholder_row = CommandId::new("test.placeholder-row");
+    let registered_row = CommandId::new("test.registered-row");
+    context
+        .update(|app| {
+            let handler: CommandHandler = Rc::new(|_, _| Ok(()));
+            CommandDispatcher::register(app, Command::new(menu, "Open Menu"), Some(Rc::clone(&handler)))?;
+            CommandDispatcher::register_placeholder(app, Command::new(placeholder_row, "Later"))?;
+            CommandDispatcher::register(app, Command::new(registered_row, "Works"), Some(handler))
+        })
+        .expect("the ids are new");
+    let button = |rows: Vec<MenuItem>| [ToolbarItem::Button(ToolbarButton::new(menu, "gear", "Options").with_drop_down_arrow_menu(rows).drop_down_open(true))];
+    let only_later = button(vec![MenuItem::Command(placeholder_row)]);
+    let one_works = button(vec![MenuItem::Command(placeholder_row), MenuItem::Separator, MenuItem::Command(registered_row)]);
+
+    // Act
+    let (later_state, working_state) = context.read(|app| (toolbar_state(&only_later, app), toolbar_state(&one_works, app)));
+
+    // Assert
+    assert_eq!(later_state.pointer("/0/command"), Some(&json!("test.open-menu")));
+    assert_eq!(later_state.pointer("/0/isImplemented"), Some(&json!(false)));
+    assert_eq!(later_state.pointer("/0/dropDown/command"), Some(&json!("test.open-menu")));
+    assert_eq!(later_state.pointer("/0/dropDown/isOpen"), Some(&json!(true)));
+    assert_eq!(later_state.pointer("/0/dropDown/rows/0/command"), Some(&json!("test.placeholder-row")));
+    assert_eq!(working_state.pointer("/0/isImplemented"), Some(&json!(true)));
+    assert_eq!(working_state.pointer("/0/dropDown/rows/2/command"), Some(&json!("test.registered-row")));
+}
+
+/// Covers TESTEXP-002: a button with an arrow whose command opens a menu runs that command when it is clicked, and has no drop-down part of its own.
+#[test]
+fn click_when_a_button_with_an_arrow_opens_a_menu_should_run_its_command() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let command = CommandId::new("test.open-menu");
+    let run_count = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&run_count);
+    context.update(|app| {
+        let handler: CommandHandler = Rc::new(move |_, _| {
+            counted.set(counted.get() + 1);
+            Ok(())
+        });
+        CommandDispatcher::register(app, Command::new(command, "Open Menu"), Some(handler)).expect("the id is new");
+    });
+    let button = ToolbarButton::new(command, "gear", "Options").with_drop_down_arrow_menu(vec![MenuItem::Command(CommandId::new("test.row"))]);
+    let owner = ButtonOwner { button, press_count: Rc::new(Cell::new(0)) };
+    let (_view, window) = context.add_window_view(|_, _| owner);
+    let position = window.debug_bounds("test.open-menu-button").expect("the button is drawn").center();
+
+    // Act
+    window.simulate_click(position, Modifiers::none());
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(run_count.get(), 1, "the click runs the command that opens the menu");
+    assert!(window.debug_bounds("test.open-menu-drop-down").is_none(), "there is no drop-down part");
+}

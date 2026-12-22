@@ -276,7 +276,7 @@ pub fn main_toolbar(app: &App) -> Vec<ToolbarItem> {
 
 /// Returns the tooltip of a toolbar button named like its menu row: the label the command `id` has now, and its shortcut in
 /// parentheses when it has one (MAINWIN-042, FILECMD-004).
-pub(crate) fn command_tooltip(id: CommandId, app: &App) -> SharedString {
+pub fn command_tooltip(id: CommandId, app: &App) -> SharedString {
     let label = CommandDispatcher::label(app, id);
     match CommandDispatcher::command(app, id).and_then(|command| command.shortcut) {
         Some(shortcut) => format!("{label} ({shortcut})").into(),

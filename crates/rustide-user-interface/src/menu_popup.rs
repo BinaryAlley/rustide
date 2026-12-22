@@ -254,8 +254,9 @@ impl MenuPopup {
         context.notify();
     }
 
-    /// Closes the menu, giving the focus back to what held it before.
-    fn dismiss(&self, window: &mut Window, context: &mut Context<'_, Self>) {
+    /// Closes the menu, giving the focus back to what held it before, and tells so with [`MenuPopupEvent::Dismissed`]. The menu closes itself when a row is
+    /// taken, on Esc and on a press outside of it; its owner calls this when something else closes it, such as a command.
+    pub fn dismiss(&self, window: &mut Window, context: &mut Context<'_, Self>) {
         self.focus.give_back(window, context);
         context.emit(MenuPopupEvent::Dismissed);
     }

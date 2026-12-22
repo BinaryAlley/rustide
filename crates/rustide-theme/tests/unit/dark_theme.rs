@@ -1029,3 +1029,21 @@ fn dark_theme_when_called_should_color_and_place_what_stands_in_the_rows_of_a_tr
     let name_left = icon_left + metrics.icon_size.get() + metrics.list_leading_icon_gap.get();
     assert!((name_left - 39.0).abs() < f32::EPSILON, "TESTEXP-020: the name begins 39 px from the list's left edge");
 }
+
+/// Covers the measurements of specs/test/test-explorer.md (TESTEXP-001, TESTEXP-002, TESTEXP-004 and TESTEXP-021): the widths of the Test Explorer's columns
+/// and of its search box, its status line and the border before its details.
+#[test]
+fn dark_theme_when_called_should_size_the_parts_of_the_test_explorer() {
+    // Arrange
+    let metrics = dark_theme().metrics;
+
+    // Assert
+    let widths = [metrics.test_explorer_duration_width, metrics.test_explorer_traits_width, metrics.test_explorer_message_width].map(LogicalPixels::get);
+    assert_eq!(widths.map(f32::to_bits), [75.0_f32, 50.0, 117.0].map(f32::to_bits), "TESTEXP-021");
+    assert!((metrics.test_explorer_search_box_width.get() - 246.0).abs() < f32::EPSILON, "TESTEXP-002");
+    assert!(metrics.test_explorer_search_box_width.get() > metrics.toolbar_search_box_minimum_width.get());
+    assert!((metrics.test_explorer_status_height.get() - 24.0).abs() < f32::EPSILON, "TESTEXP-004");
+    assert!(metrics.test_explorer_status_height.get() >= metrics.list_row_height.get(), "the status line holds a line of text");
+    assert!((metrics.test_explorer_details_border.get() - 3.0).abs() < f32::EPSILON, "TESTEXP-001");
+    assert!(metrics.test_explorer_details_inset.get() > metrics.list_cell_inset.get(), "TESTEXP-050: the details stand further in than a list's text");
+}

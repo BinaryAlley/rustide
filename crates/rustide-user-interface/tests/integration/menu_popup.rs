@@ -305,3 +305,23 @@ fn press_key_when_the_list_is_beside_a_text_should_take_only_its_own_keys() {
         assert_eq!((is_done, (*chosen.borrow(), *events.borrow())), (has_done_its_work, expected), "{key} with {marked:?} marked");
     }
 }
+
+/// Covers TESTEXP-113: a menu that a command closes tells its owner so, like one that the user closes.
+#[test]
+fn dismiss_when_called_by_the_owner_should_tell_that_the_menu_was_closed() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    context.update(register_commands).expect("the ids are new");
+    let (popup, window) = context.add_window_view(|window, popup_context| MenuPopup::new(items(), point(px(10.0), px(10.0)), window, popup_context));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::clone(&events);
+    window.update(|_, app| app.subscribe(&popup, move |_, event: &MenuPopupEvent, _| recorded.borrow_mut().push(*event)).detach());
+    window.run_until_parked();
+
+    // Act
+    window.update(|drawn, app| popup.update(app, |menu, menu_context| menu.dismiss(drawn, menu_context)));
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(events.borrow().as_slice(), [MenuPopupEvent::Dismissed]);
+}

@@ -143,6 +143,14 @@ impl ToolbarButton {
         self.with_drop_down_command(command)
     }
 
+    /// Returns the button with a drop-down arrow after its icon, whose command opens a menu of `rows` (TESTEXP-002). The whole button runs the command, and
+    /// the toolbar's state lists the rows.
+    #[must_use]
+    pub fn with_drop_down_arrow_menu(mut self, rows: Vec<MenuItem>) -> Self {
+        self.drop_down_rows = Some(rows);
+        self.with_drop_down()
+    }
+
     /// Returns the button as a single button whose press opens a menu of `rows`, which its owner opens (GITREMOTE-001).
     /// The button itself runs no command and has no drop-down part; its state lists the rows.
     #[must_use]
@@ -214,12 +222,13 @@ impl ToolbarButton {
         CommandDispatcher::is_enabled_in(app, self.command, self.tool_window)
     }
 
-    /// Returns whether the button is drawn as implemented: a button that opens a menu is implemented exactly when at least one command row of its
+    /// Returns whether the button is drawn as implemented: a button that only opens a menu is implemented exactly when at least one command row of its
     /// menu is (GITREMOTE-003, NOTDONE-002, NOTDONE-005); any other follows its own command.
     fn is_implemented(&self, app: &App) -> bool {
-        match self.drop_down {
-            DropDown::Menu => self.drop_down_rows.as_deref().is_some_and(|rows| CommandDispatcher::is_menu_implemented(app, rows)),
-            DropDown::None | DropDown::Arrow | DropDown::Split(_) => CommandDispatcher::is_implemented(app, self.command),
+        match (self.drop_down, self.drop_down_rows.as_deref()) {
+            (DropDown::Menu, rows) => rows.is_some_and(|listed| CommandDispatcher::is_menu_implemented(app, listed)),
+            (DropDown::Arrow, Some(rows)) => CommandDispatcher::is_menu_implemented(app, rows),
+            (DropDown::None | DropDown::Arrow | DropDown::Split(_), _) => CommandDispatcher::is_implemented(app, self.command),
         }
     }
 
@@ -248,9 +257,9 @@ impl ToolbarButton {
             fields.extend(self.is_checked.map(|is_checked| ("isChecked".to_owned(), json!(is_checked))));
         }
         let drop_down_command = match self.drop_down {
-            DropDown::None | DropDown::Arrow => None,
+            DropDown::None => None,
             DropDown::Split(command) => Some(command),
-            DropDown::Menu => Some(self.command),
+            DropDown::Arrow | DropDown::Menu => Some(self.command),
         };
         if let (Some(command), Some(rows), Some(fields)) = (drop_down_command, &self.drop_down_rows, state.as_object_mut()) {
             let drop_down = json!({ "command": command.as_str(), "isOpen": self.is_drop_down_open, "rows": menu_rows_state(rows, app) });

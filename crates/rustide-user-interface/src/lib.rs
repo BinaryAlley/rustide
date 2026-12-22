@@ -428,7 +428,7 @@ pub use scroll_thumb::ScrollThumb;
 pub use setting::Setting;
 pub use settings_registry::{SettingsRegistry, configuration_folder};
 pub use shared_search::SharedSearch;
-pub use shell_commands::{OPEN_PROJECT_SOLUTION, main_menus, main_toolbar, register_shell_commands};
+pub use shell_commands::{OPEN_PROJECT_SOLUTION, command_tooltip, main_menus, main_toolbar, register_shell_commands};
 pub use shell_states::{menu_rows_state, register_shell_states};
 pub use shown_line::ShownLine;
 pub use single_line::single_line;

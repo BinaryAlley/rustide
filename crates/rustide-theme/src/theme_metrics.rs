@@ -446,6 +446,20 @@ pub struct ThemeMetrics {
     pub list_fold_slot_width: LogicalPixels,
     /// The space between the icon before a text and that text (TESTEXP-020).
     pub list_leading_icon_gap: LogicalPixels,
+    /// The Test Explorer's column Duration (TESTEXP-021).
+    pub test_explorer_duration_width: LogicalPixels,
+    /// The Test Explorer's column Traits (TESTEXP-021).
+    pub test_explorer_traits_width: LogicalPixels,
+    /// The Test Explorer's column Error Message (TESTEXP-021).
+    pub test_explorer_message_width: LogicalPixels,
+    /// The search box of the Test Explorer's toolbar (TESTEXP-002).
+    pub test_explorer_search_box_width: LogicalPixels,
+    /// The height of the Test Explorer's status line (TESTEXP-004).
+    pub test_explorer_status_height: LogicalPixels,
+    /// The border between the Test Explorer's list and its details (TESTEXP-001).
+    pub test_explorer_details_border: LogicalPixels,
+    /// The space between the sides of the Test Explorer's details and what stands in them (TESTEXP-050).
+    pub test_explorer_details_inset: LogicalPixels,
     /// The space between the check box and the text of a row in the list of a column's values (FINDFILES-086).
     pub value_filter_gap: LogicalPixels,
     /// The space between the sides of that list and what is in its rows (FINDFILES-086).
