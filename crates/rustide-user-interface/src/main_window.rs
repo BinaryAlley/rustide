@@ -9,9 +9,9 @@ use rustide_theme::Theme;
 
 use crate::{
     ActiveTheme, CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, CLOSE_NEW_PROJECT_LIST, CLOSE_REDO_LIST, CLOSE_UNDO_LIST, CommandDispatcher,
-    DebugService, DockArea,DockingEvent, DockingService, DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, ModalDialog, NAVIGATE_BACKWARD,
-    NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT_LIST, NavigationService, QuestionId, QuestionService, REDO_LIST, SolutionService, StatusMessage,
-    ToolbarItem, UNDO_LIST, UndoDirection, WindowActivation, dot_grip,
+    DebugService, DockArea, DockingEvent, DockingService, DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, ModalDialog,
+    NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT_LIST, NavigationService, QuestionId, QuestionService, REDO_LIST, SolutionService,
+    StatusMessage, ToolbarItem, UNDO_LIST, UndoDirection, WindowActivation, dot_grip,
     focus_holder::FocusHolder,
     icon,
     key_bindings::run_shortcut,

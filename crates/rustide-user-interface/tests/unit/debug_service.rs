@@ -1,11 +1,11 @@
-//! Unit tests for the words and values that [`DebugService`](super::DebugService) makes of a session; the service itself is tested with the shell's
+//! Unit tests for the words and values that [`DebugService`](crate::DebugService) makes of a session; the service itself is tested with the shell's
 //! states in `tests/integration/debug_service.rs`.
 
 use rustide_debug_adapter::PauseReason;
 use rustide_workspace::DebugSessionEnd;
 use serde_json::json;
 
-use super::{as_clause, as_sentence, last_end_state, pause_reason_name};
+use crate::debug_service::{as_clause, as_sentence, last_end_state, pause_reason_name};
 
 #[test]
 fn as_sentence_when_given_words_should_begin_with_a_capital_letter_and_end_with_a_full_stop() {

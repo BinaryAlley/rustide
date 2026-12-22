@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use rustide_debug_adapter::{DebugAdapterError, LaunchRequest};
 
-use super::DebugStart;
+use crate::DebugStart;
 
 /// A start is written with what it starts and for which start, so that a log tells them; how its debugger is started is no text and is left out.
 #[test]

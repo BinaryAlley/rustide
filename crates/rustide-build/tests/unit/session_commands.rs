@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, path::Path};
 
-use super::TOOLBAR_GROUPS;
+use crate::session_commands::TOOLBAR_GROUPS;
 
 /// Covers DEBUGRUN-010 and AGENTS.md rule 16: every control of a session names an icon that was drawn, and no two controls share one.
 #[test]
