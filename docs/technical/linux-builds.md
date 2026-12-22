@@ -15,7 +15,7 @@ With Docker running (Docker Desktop on Windows, or Podman with its Docker-compat
 
 The script builds the image, runs the build in a container with a packed copy of the sources, runs the Rust tests
 and the language host's tests, runs a smoke test (`build/linux/smoke-test.sh`: a short MCP session with
-`rustide-cli mcp` on a tiny solution), and writes the binaries, the language host and the icons to
+`rustide-cli mcp` on a tiny solution), and writes the binaries, the language host, the icons and the debugger to
 `bin/linux-x64/<configuration>/`, also packed as `bin/linux-x64/rustide-linux-x64-<configuration>.tar.gz`. Copy the
 archive to a Linux machine, unpack it with `tar -xzf` and run `rustide/rustide`; the language host there needs a .NET
 runtime, found as `dotnet` on the PATH or named by `RUSTIDE_DOTNET`.
@@ -31,23 +31,24 @@ for 60s" and takes every container on the machine with it. So the script copies 
 ## The image
 
 `build/linux/Containerfile` describes it: AlmaLinux 9, pinned by digest, with the system libraries gpui links
-against (fontconfig, freetype, Wayland, xkbcommon, xcb), and the Rust toolchains, cargo tools and .NET SDK at the
-versions `rust-toolchain.toml` and `build/install-tools.ps1` pin. Those versions are passed in as build arguments read
+against (fontconfig, freetype, Wayland, xkbcommon, xcb), and the Rust toolchains, cargo tools, .NET SDK and netcoredbg
+at the versions `rust-toolchain.toml` and `build/install-tools.ps1` pin. Those versions are passed in as build arguments read
 from the two files, so each version is still written in one place, and the downloads are checked against their
 publishers' hashes as `install-tools.ps1` does. Crate downloads, NuGet packages and Cargo's target folder live in Docker
 volumes named `rustide-linux-*`; remove them with `docker volume rm` to start over.
 
-The layers go from what changes least to what changes most: build packages, Rust, cargo tools, .NET, and last the
+The layers go from what changes least to what changes most: build packages, Rust, cargo tools, .NET, and then the
 packages needed only to run the desktop app without a screen (a virtual X server, Mesa's software Vulkan driver, a
 screen capture tool and the DejaVu fonts). Changing a layer rebuilds it and every layer after it, so changing the
-run-time packages never rebuilds Rust or the cargo tools, which take most of the image's build time.
+run-time packages never rebuilds Rust or the cargo tools, which take most of the image's build time. The debugger,
+netcoredbg, is the last layer, although it changes seldom: it was added later, and there it rebuilt nothing.
 
 ## Limits
 
 - The container engine is installed by the operator outside `tools/`, because it runs a system service and a virtual
   machine; the toolchains stay inside the image.
-- Only the base image, the toolchains, the cargo tools and the .NET SDK are pinned; the packages are whatever
-  AlmaLinux 9 has when the image is built.
+- Only the base image, the toolchains, the cargo tools, the .NET SDK and netcoredbg are pinned; the packages are
+  whatever AlmaLinux 9 has when the image is built.
 - The binaries run on distributions with glibc 2.34 or newer: RHEL, AlmaLinux and Rocky 9, Ubuntu 22.04, Debian 12,
   Fedora 35 and anything newer, including rolling releases such as openSUSE Tumbleweed. The linker binds each glibc function to the newest
   version the build machine's glibc has, and new glibc releases add versions of common functions (the math functions

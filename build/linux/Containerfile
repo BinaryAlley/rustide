@@ -79,3 +79,16 @@ RUN test -n "$DOTNET_SDK_VERSION" \
 RUN dnf install --assumeyes --setopt=install_weak_deps=False \
         mesa-vulkan-drivers xorg-x11-server-Xvfb xkeyboard-config xwd ImageMagick dejavu-sans-fonts \
     && dnf clean all
+
+# The pinned netcoredbg, the debugger that Rustide runs as a process of its own, checked against the SHA-256 hash
+# pinned in install-tools.ps1. build-in-container.sh copies it beside the executables. It comes last, although it
+# changes seldom, so that adding it rebuilt no layer above.
+ARG NETCOREDBG_VERSION
+ARG NETCOREDBG_SHA256
+RUN test -n "$NETCOREDBG_VERSION" && test -n "$NETCOREDBG_SHA256" \
+    && curl --proto '=https' --tlsv1.2 -sSfL \
+        "https://github.com/Samsung/netcoredbg/releases/download/$NETCOREDBG_VERSION/netcoredbg-linux-amd64.tar.gz" -o /tmp/netcoredbg.tar.gz \
+    && echo "$NETCOREDBG_SHA256  /tmp/netcoredbg.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/netcoredbg.tar.gz -C /opt \
+    && rm /tmp/netcoredbg.tar.gz \
+    && test -x /opt/netcoredbg/netcoredbg

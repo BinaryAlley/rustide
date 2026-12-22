@@ -22,10 +22,15 @@ $env:DOTNET_MULTILEVEL_LOOKUP = '0'
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_NOLOGO = '1'
 
+# Rustide's own debugger, netcoredbg, which a Rustide started from the repository runs from tools/. A packaged Rustide
+# has it in the folder netcoredbg beside its executables and needs no variable.
+$rustideDebugAdapterName = if ($env:OS -eq 'Windows_NT') { 'netcoredbg.exe' } else { 'netcoredbg' }
+$env:RUSTIDE_DEBUG_ADAPTER_PATH = Join-Path (Join-Path $rustideToolsFolder 'netcoredbg') $rustideDebugAdapterName
+
 $rustidePathPrepend = @((Join-Path $env:CARGO_HOME 'bin'), $env:DOTNET_ROOT, (Join-Path $rustideToolsFolder 'photocraft'))
 $rustidePathSeparator = [System.IO.Path]::PathSeparator
 # The @() keeps both sides arrays: with a single match, a string plus an array would concatenate as text.
 $rustidePathKeep = @($env:PATH -split [regex]::Escape($rustidePathSeparator) | Where-Object { $_ -and ($rustidePathPrepend -notcontains $_) })
 $env:PATH = (@($rustidePathPrepend) + $rustidePathKeep) -join $rustidePathSeparator
 
-Remove-Variable rustideRepositoryRoot, rustideToolsFolder, rustidePathPrepend, rustidePathSeparator, rustidePathKeep
+Remove-Variable rustideRepositoryRoot, rustideToolsFolder, rustideDebugAdapterName, rustidePathPrepend, rustidePathSeparator, rustidePathKeep

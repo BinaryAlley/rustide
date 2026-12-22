@@ -15,6 +15,11 @@ $cargoToolVersions = [ordered]@{
 }
 $photocraftVersion = '0.24.6'
 $dotnetSdkVersion = '11.0.101'
+$netcoredbgVersion = '3.2.0-1092'
+# The SHA-256 hashes of that release's archives, as its page at github.com/Samsung/netcoredbg/releases gives them.
+# build/build-linux.ps1 reads the version and the Linux hash from here.
+$netcoredbgWindowsX64Hash = '3c410a45fa502415203a94fcb88654af65bf8e3dac158a5527a722e7a6b9274a'
+$netcoredbgLinuxX64Hash = '080eb3b2d2152465f599d3b33d1ee6e747794e11cc0a3773ec689f5e5f2c5afa'
 
 . (Join-Path $PSScriptRoot 'environment.ps1')
 
@@ -134,9 +139,49 @@ function Install-Photocraft {
     Set-Content -Path $versionMarkerPath -Value $photocraftVersion -Encoding ascii
 }
 
+# Installs netcoredbg, the debugger that Rustide runs as a process of its own, into tools/netcoredbg/, replacing any
+# other version there. The archive is checked against the SHA-256 hash pinned above. build/environment.ps1 tells a
+# Rustide that is started from the repository where it is, and build/build-rustide.ps1 copies it beside the executables.
+function Install-Netcoredbg {
+    if ($architecture -ne 'x64') {
+        Write-Warning "netcoredbg $netcoredbgVersion has no build for Windows on $architecture. It is not installed, and Rustide cannot debug on this machine."
+        return
+    }
+    $netcoredbgFolder = Join-Path $toolsFolder 'netcoredbg'
+    $versionMarkerPath = Join-Path $netcoredbgFolder 'rustide-installed-version.txt'
+    if ((Test-Path $versionMarkerPath) -and ((Get-Content $versionMarkerPath -Raw).Trim() -eq $netcoredbgVersion)) {
+        Write-Host "netcoredbg $netcoredbgVersion is already installed."
+        return
+    }
+    $archiveName = 'netcoredbg-win64.zip'
+    $archivePath = Join-Path $temporaryFolder "netcoredbg-$netcoredbgVersion-win64.zip"
+    $extractFolder = Join-Path $temporaryFolder 'netcoredbg'
+    Invoke-WebRequest -Uri "https://github.com/Samsung/netcoredbg/releases/download/$netcoredbgVersion/$archiveName" -OutFile $archivePath
+    $actualHash = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash
+    if ($actualHash -ne $netcoredbgWindowsX64Hash) {
+        Remove-Item -Force $archivePath
+        throw "$archiveName of netcoredbg $netcoredbgVersion does not match the SHA-256 hash pinned in install-tools.ps1."
+    }
+    if (Test-Path $extractFolder) {
+        Remove-Item -Recurse -Force $extractFolder
+    }
+    Expand-Archive -Path $archivePath -DestinationPath $extractFolder
+    # The archive holds a single folder, netcoredbg, with the program and the libraries it loads.
+    $contentFolder = Join-Path $extractFolder 'netcoredbg'
+    if (-not (Test-Path (Join-Path $contentFolder 'netcoredbg.exe'))) {
+        throw "$archiveName of netcoredbg $netcoredbgVersion holds no netcoredbg\netcoredbg.exe."
+    }
+    if (Test-Path $netcoredbgFolder) {
+        Remove-Item -Recurse -Force $netcoredbgFolder
+    }
+    Move-Item -Path $contentFolder -Destination $netcoredbgFolder
+    Set-Content -Path $versionMarkerPath -Value $netcoredbgVersion -Encoding ascii
+}
+
 Install-Rustup
 Install-RustToolchains
 Install-CargoTools
 Install-DotnetSdk
 Install-Photocraft
+Install-Netcoredbg
 Write-Host 'Every tool is installed in tools/.'

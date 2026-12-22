@@ -1,5 +1,6 @@
 # Builds the Rustide desktop app and the command-line app with everything they need at run time into
-# bin/<platform>/<configuration>/: the executables, the language host (host/) and the exported icons (assets/icons/).
+# bin/<platform>/<configuration>/: the executables, the language host (host/), the exported icons (assets/icons/) and
+# the debugger (netcoredbg/, copied from tools/netcoredbg/).
 #     .\build\build-rustide.ps1                          # debug
 #     .\build\build-rustide.ps1 -Configuration Release
 # Export the icons first with .\build\export-icons.ps1 when their sources changed.
@@ -35,6 +36,19 @@ if (-not (Test-Path (Join-Path $exportedIcons 'application/rustide.ico'))) {
     throw 'The icons are not exported yet: run .\build\export-icons.ps1 first.'
 }
 
+# The debugger is checked before building too. Rustide runs it as a process of its own, from the folder netcoredbg
+# beside the executables. build/install-tools.ps1 installs it for Windows on x64 only; elsewhere Rustide is built
+# without it and says so when the user starts debugging.
+$executableSuffix = if ($operatingSystem -eq 'windows') { '.exe' } else { '' }
+$debuggerSource = Join-Path $repositoryRoot 'tools/netcoredbg'
+$hasDebugger = Test-Path (Join-Path $debuggerSource "netcoredbg$executableSuffix")
+if (-not $hasDebugger) {
+    if ("$operatingSystem-$architecture" -eq 'windows-x64') {
+        throw 'netcoredbg is not installed yet: run .\build\install-tools.ps1 first.'
+    }
+    Write-Warning "There is no netcoredbg for $operatingSystem-$architecture in tools/, so this build of Rustide cannot debug."
+}
+
 $cargoArguments = @('build', '--package', 'rustide', '--package', 'rustide-cli')
 if ($Configuration -eq 'Release') {
     $cargoArguments += '--release'
@@ -45,7 +59,6 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 New-Item -ItemType Directory -Force $outputFolder | Out-Null
-$executableSuffix = if ($operatingSystem -eq 'windows') { '.exe' } else { '' }
 foreach ($program in 'rustide', 'rustide-cli') {
     Copy-Item (Join-Path $repositoryRoot "target/$configurationName/$program$executableSuffix") $outputFolder -Force
 }
@@ -56,6 +69,16 @@ if (Test-Path $iconsFolder) {
 }
 New-Item -ItemType Directory -Force (Split-Path -Parent $iconsFolder) | Out-Null
 Copy-Item -Recurse $exportedIcons $iconsFolder
+
+$debuggerFolder = Join-Path $outputFolder 'netcoredbg'
+if (Test-Path $debuggerFolder) {
+    Remove-Item -Recurse -Force $debuggerFolder
+}
+if ($hasDebugger) {
+    New-Item -ItemType Directory -Force $debuggerFolder | Out-Null
+    # Everything but the note that install-tools.ps1 leaves there about the installed version.
+    Get-ChildItem $debuggerSource | Where-Object { $_.Name -ne 'rustide-installed-version.txt' } | Copy-Item -Recurse -Destination $debuggerFolder
+}
 
 & (Join-Path $PSScriptRoot 'build-host.ps1') -Configuration $Configuration
 
