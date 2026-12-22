@@ -137,12 +137,22 @@ impl TestExplorerShell {
     ///
     /// Returns why the shell could not be set up.
     pub(crate) fn new() -> Result<Self, String> {
+        let host = FakeLanguageHost::default();
+        let test_options = TestExplorerOptions::with_connection(host.connector()).with_cancel_limit(CANCEL_LIMIT);
+        let no_language_host = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+        Self::with_options(host, test_options, no_language_host)
+    }
+
+    /// Sets up the shell with no solution open, whose tests are found and run as `test_options` say. `host` plays the hosts when the options start them
+    /// with its connector. A solution that is opened from disk is loaded by the language host that `options` start.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up.
+    pub(crate) fn with_options(host: FakeLanguageHost, test_options: TestExplorerOptions, options: HostLaunchOptions) -> Result<Self, String> {
         let context = TestAppContext::single();
         let opened: Rc<RefCell<Vec<Entity<SampleDocument>>>> = Rc::default();
         let editor_opened = Rc::clone(&opened);
-        let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-        let host = FakeLanguageHost::default();
-        let test_options = TestExplorerOptions::with_connection(host.connector()).with_cancel_limit(CANCEL_LIMIT);
         let (solution, documents, docking) = context.update(|app| {
             app.set_global(ActiveTheme(Theme::dark()));
             app.set_global(StatusMessage::default());
@@ -215,6 +225,22 @@ impl TestExplorerShell {
         self.context.run_until_parked();
     }
 
+    /// Opens the solution file at `path` as a person does, and waits until it has loaded, for `limit` at most.
+    ///
+    /// # Errors
+    ///
+    /// Returns that the solution did not load.
+    pub(crate) fn open_solution_at(&self, path: PathBuf, limit: Duration) -> Result<(), String> {
+        self.context.update(|app| self.solution.update(app, |service, context| service.open(path, context)));
+        let is_open = |shell: &Self| {
+            shell.context.read(|app| {
+                let service = shell.solution.read(app);
+                service.session().is_some() && !service.is_loading()
+            })
+        };
+        if self.wait_within(limit, is_open) { Ok(()) } else { Err("the solution did not load".to_owned()) }
+    }
+
     /// Closes the solution.
     pub(crate) fn close_solution(&mut self) {
         self.solution.update(&mut self.context, SolutionService::close);
@@ -254,7 +280,12 @@ impl TestExplorerShell {
     /// Lets the application work until `is_met` holds, and returns whether that happened in time. What a host says arrives from another thread, and timers
     /// run on as real time passes.
     pub(crate) fn wait_until(&self, is_met: impl Fn(&Self) -> bool) -> bool {
-        let deadline = Instant::now() + WAIT_LIMIT;
+        self.wait_within(WAIT_LIMIT, is_met)
+    }
+
+    /// Does what [`TestExplorerShell::wait_until`] does, and gives up after `limit`.
+    pub(crate) fn wait_within(&self, limit: Duration, is_met: impl Fn(&Self) -> bool) -> bool {
+        let deadline = Instant::now() + limit;
         while Instant::now() < deadline {
             self.context.run_until_parked();
             if is_met(self) {

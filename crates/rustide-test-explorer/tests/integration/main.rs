@@ -8,6 +8,7 @@ mod hostile_input;
 mod listing_tests;
 mod many_tests;
 mod menus;
+mod real_host;
 mod running_tests;
 mod sample_document;
 mod selecting_rows;

@@ -5132,6 +5132,7 @@ dependencies = [
  "rustide-user-interface",
  "rustide-workspace",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 
