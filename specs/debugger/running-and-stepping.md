@@ -206,18 +206,21 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-043** (stage 1) — All marks go when the program runs on or the session ends (observed for the end).
 - **DEBUGRUN-044** (stage 1) — **Where the next statement is** comes from the debugger (decision): it is the place of
   the newest frame of the thread that paused, with the file, and the line and the column at which the statement begins
-  and ends. The mark is set once the debugger has listed the frames, on the text that the open document has then, and
-  moves with edits from there on (DEBUGRUN-035). A statement whose end the debugger does not tell is marked from its
-  beginning to the end of its line. When the document is closed and opened again while the program is paused, it gets
-  the mark again. Nothing is marked, and the status bar says why, when the newest frame has no source file (open
-  question 2; the page of DEBUGRUN-024 comes with the Call Stack), when the debugger refuses to list the frames, when
-  the file cannot be opened as text, or when the file has no such line.
+  and ends. The debugger counts lines and columns from one, and columns in UTF-16 code units, as its protocol says. The
+  mark is set once the debugger has listed the frames, on the text that the open document has then, and moves with
+  edits from there on (DEBUGRUN-035). A statement whose end the debugger does not tell is marked from its beginning to
+  the end of its line, and one whose beginning column it does not tell from the first character of its line that is
+  not white space (decision). When the document is closed and opened again while the program is paused, it gets the
+  mark again. Nothing is marked, and the status bar says why, when the newest frame has no source file (open
+  question 2; the page of DEBUGRUN-024 comes with the Call Stack), when the debugger refuses to list the frames or
+  lists none, when the file cannot be opened as text, or when the file has no such line.
 - **DEBUGRUN-045** (stage 1) — **The next statement for agents** (decision): the state `debug.next-statement`. While
-  the program is paused and the debugger has told the place, it has `path`, `line` and `column`, and `endLine` and
-  `endColumn` when the debugger told the end, all as the debugger counts them, from one; and `isMarked`, which says
-  whether the open document shows the mark. While the program is paused and nothing can be marked, it has `reason`,
-  the sentence of DEBUGRUN-044. In every other case, which includes the time until the debugger has listed the
-  frames, it has no fields.
+  the program is paused and the debugger has told the place, it has `path` and `line`, `column` when the debugger
+  told it, and `endLine` and `endColumn` when it told the end, all as the debugger counts them, from one; and
+  `isMarked`, which says whether an open document shows the mark: it is false after the user has closed the document.
+  While the program is paused and nothing can be marked, it has `reason`, the sentence of DEBUGRUN-044; a place that
+  the debugger told and that cannot be marked has both, the place and the reason. In every other case, which includes
+  the time until the debugger has listed the frames, it has no fields.
 
 ### Call Stack
 
@@ -390,3 +393,10 @@ THEMEDARK-308 to THEMEDARK-312.
    start begins.
 10. Is the Output source "Debug" emptied when a session begins (DEBUGRUN-025)? Default: no, the sessions follow
     each other in it.
+11. What does the option "Highlight current statement and statements with breakpoints" (OPTDEBUG-001) change? The
+    public documentation gives it the sentence of the option for whole lines, and the captures, taken with the option
+    on, show the fill behind the statement only (DEBUGRUN-040). Default: Rustide has no such setting until this is
+    answered, and marks the next statement always. A guess to decide on: without it there is no fill and the text
+    keeps its colors, while the arrow in the margin stays.
+12. Should opening another solution during a session ask as closing does (DEBUGRUN-028)? Default: no; the session
+    ends with the solution that it belongs to.
