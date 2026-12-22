@@ -17,6 +17,7 @@ use rustide_git::{GitService, GitServiceOptions, register_git_changes_window, re
 use rustide_output_window::OutputWindow;
 use rustide_quick_find::{register_quick_find, register_quick_find_options};
 use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
+use rustide_task_list_window::register_task_list_window;
 use rustide_test_explorer::{TestExplorerOptions, register_test_explorer};
 use rustide_theme::Theme;
 use rustide_user_interface::{
@@ -108,6 +109,7 @@ impl Workbench {
         register_symbol_results_window(app, &docking)?;
         register_csharp(app)?;
         register_error_list_window(app, &solution, &docking)?;
+        register_task_list_window(app, &solution, &documents, &docking)?;
         let output_window = OutputWindow::create(app)?;
         OutputWindow::register_tool_window(&output_window, &docking, app)?;
         let configuration_folder = rustide_user_interface::configuration_folder(app);

@@ -4766,6 +4766,7 @@ dependencies = [
  "rustide-quick-find",
  "rustide-solution-explorer",
  "rustide-syntax",
+ "rustide-task-list-window",
  "rustide-test-explorer",
  "rustide-testkit",
  "rustide-theme",
