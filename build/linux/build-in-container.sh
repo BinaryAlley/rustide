@@ -50,8 +50,10 @@ rm -rf "$staging_folder"
 mkdir -p "$staging_folder/assets"
 cp "$CARGO_TARGET_DIR/$configuration_name/rustide" "$CARGO_TARGET_DIR/$configuration_name/rustide-cli" "$staging_folder/"
 cp -r "$source_folder/assets/icons/exported" "$staging_folder/assets/icons"
-# The debugger that the image holds at the pinned version; Rustide looks for it in this folder beside itself.
+# The debugger that the image holds at the pinned version; Rustide looks for it in this folder beside itself. Its
+# archive holds no license texts, and every copy that is handed on must go with them.
 cp -r /opt/netcoredbg "$staging_folder/netcoredbg"
+cp -r "$source_folder/build/third-party-licenses/netcoredbg" "$staging_folder/netcoredbg/licenses"
 
 # dotnet writes obj/ and bin/ next to the projects, so the host is built from a copy, without the Windows build's
 # obj/ and bin/ folders.

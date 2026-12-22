@@ -6,3 +6,5 @@
 *.pcraft binary
 *.ttf binary
 *.otf binary
+# License texts of other projects, kept byte for byte as their projects publish them.
+/build/third-party-licenses/** -text

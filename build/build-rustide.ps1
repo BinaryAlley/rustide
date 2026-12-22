@@ -1,6 +1,6 @@
 # Builds the Rustide desktop app and the command-line app with everything they need at run time into
 # bin/<platform>/<configuration>/: the executables, the language host (host/), the exported icons (assets/icons/) and
-# the debugger (netcoredbg/, copied from tools/netcoredbg/).
+# the debugger (netcoredbg/, copied from tools/netcoredbg/, with the license texts of everything in it).
 #     .\build\build-rustide.ps1                          # debug
 #     .\build\build-rustide.ps1 -Configuration Release
 # Export the icons first with .\build\export-icons.ps1 when their sources changed.
@@ -78,6 +78,8 @@ if ($hasDebugger) {
     New-Item -ItemType Directory -Force $debuggerFolder | Out-Null
     # Everything but the note that install-tools.ps1 leaves there about the installed version.
     Get-ChildItem $debuggerSource | Where-Object { $_.Name -ne 'rustide-installed-version.txt' } | Copy-Item -Recurse -Destination $debuggerFolder
+    # The debugger's archive holds no license texts, and every copy that is handed on must go with them.
+    Copy-Item -Recurse (Join-Path $PSScriptRoot 'third-party-licenses/netcoredbg') (Join-Path $debuggerFolder 'licenses')
 }
 
 & (Join-Path $PSScriptRoot 'build-host.ps1') -Configuration $Configuration
