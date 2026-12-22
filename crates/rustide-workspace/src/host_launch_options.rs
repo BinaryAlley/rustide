@@ -20,21 +20,24 @@ const VARIABLES_NOT_INHERITED: [&str; 6] =
 /// The argument that makes the host build one solution instead of running the language services.
 const BUILD_MODE: &str = "build";
 
-/// How to start the language host: which `dotnet` runs it, where its assembly is, and whether it builds.
+/// The argument that makes the host find or run tests instead of running the language services.
+const TEST_MODE: &str = "test";
+
+/// How to start the language host: which `dotnet` runs it, where its assembly is, and what it is started for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostLaunchOptions {
     /// The `dotnet` program that runs the host.
     dotnet_path: PathBuf,
     /// The host's assembly, `Rustide.Host.dll`.
     host_assembly_path: PathBuf,
-    /// Whether the host builds one solution instead of running the language services.
-    is_for_builds: bool,
+    /// The argument that says what the host does instead of running the language services, or `None` when it runs them.
+    mode: Option<&'static str>,
 }
 
 impl HostLaunchOptions {
     /// Creates options that run `host_assembly_path` with `dotnet_path`.
     pub const fn new(dotnet_path: PathBuf, host_assembly_path: PathBuf) -> Self {
-        Self { dotnet_path, host_assembly_path, is_for_builds: false }
+        Self { dotnet_path, host_assembly_path, mode: None }
     }
 
     /// Returns the options for this process: `dotnet` from `RUSTIDE_DOTNET` or else the `PATH`, and the host assembly
@@ -55,7 +58,14 @@ impl HostLaunchOptions {
     /// [`rustide_host_protocol::BuildSolutionRequest`] and nothing else.
     #[must_use]
     pub fn for_builds(self) -> Self {
-        Self { is_for_builds: true, ..self }
+        Self { mode: Some(BUILD_MODE), ..self }
+    }
+
+    /// Returns the options that start the same program to find or to run tests, in a process of its own (TESTEXP-120). Such a host takes one
+    /// [`rustide_host_protocol::DiscoverTestsRequest`] or one [`rustide_host_protocol::RunTestsRequest`] and nothing else.
+    #[must_use]
+    pub fn for_tests(self) -> Self {
+        Self { mode: Some(TEST_MODE), ..self }
     }
 
     /// Returns the `dotnet` program that runs the host.
@@ -99,8 +109,8 @@ impl HostLaunchOptions {
         for variable in VARIABLES_NOT_INHERITED {
             command.env_remove(variable);
         }
-        if self.is_for_builds {
-            command.arg(BUILD_MODE);
+        if let Some(mode) = self.mode {
+            command.arg(mode);
         }
         command
     }

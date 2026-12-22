@@ -173,7 +173,13 @@ impl BuildRun {
             | MessageFromHost::HighlightSymbolResponse(_)
             | MessageFromHost::DescribeSymbolResponse(_)
             | MessageFromHost::InheritanceMarginResponse(_)
-            | MessageFromHost::SymbolLocationResponse(_)) => tracing::warn!(?other, "ignored a message that is not about the build"),
+            | MessageFromHost::SymbolLocationResponse(_)
+            | MessageFromHost::TestsDiscoveredNotification(_)
+            | MessageFromHost::TestRunStartedNotification(_)
+            | MessageFromHost::TestResultsNotification(_)
+            | MessageFromHost::TestOutputNotification(_)
+            | MessageFromHost::DiscoverTestsResponse(_)
+            | MessageFromHost::RunTestsResponse(_)) => tracing::warn!(?other, "ignored a message that is not about the build"),
         }
         None
     }

@@ -49,7 +49,13 @@ impl Future for PendingEvaluation {
             | MessageFromHost::ProjectBuildStartedNotification(_)
             | MessageFromHost::BuildOutputNotification(_)
             | MessageFromHost::ProjectBuildFinishedNotification(_)
-            | MessageFromHost::BuildSolutionResponse(_)) => {
+            | MessageFromHost::BuildSolutionResponse(_)
+            | MessageFromHost::TestsDiscoveredNotification(_)
+            | MessageFromHost::TestRunStartedNotification(_)
+            | MessageFromHost::TestResultsNotification(_)
+            | MessageFromHost::TestOutputNotification(_)
+            | MessageFromHost::DiscoverTestsResponse(_)
+            | MessageFromHost::RunTestsResponse(_)) => {
                 tracing::warn!(?other, "the language host answered an evaluation with another message");
                 Err(WorkspaceError::HostFailed { reason: "it gave an answer of another kind".to_owned() })
             }

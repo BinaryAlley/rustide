@@ -418,6 +418,8 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
             MessageFromHost::InheritanceMarginResponse(response) => response.request_id,
             MessageFromHost::SymbolLocationResponse(response) => response.request_id,
             MessageFromHost::BuildSolutionResponse(response) => response.request_id,
+            MessageFromHost::DiscoverTestsResponse(response) => response.request_id,
+            MessageFromHost::RunTestsResponse(response) => response.request_id,
             MessageFromHost::ProjectEvaluatedNotification(notification) => notification.request_id,
             MessageFromHost::LanguageKnowledgeChangedNotification(_) => {
                 if events.try_send(LanguageHostEvent::KnowledgeChanged).is_err() {
@@ -429,7 +431,11 @@ fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>
             | MessageFromHost::BuildStartedNotification(_)
             | MessageFromHost::ProjectBuildStartedNotification(_)
             | MessageFromHost::BuildOutputNotification(_)
-            | MessageFromHost::ProjectBuildFinishedNotification(_) => continue,
+            | MessageFromHost::ProjectBuildFinishedNotification(_)
+            | MessageFromHost::TestsDiscoveredNotification(_)
+            | MessageFromHost::TestRunStartedNotification(_)
+            | MessageFromHost::TestResultsNotification(_)
+            | MessageFromHost::TestOutputNotification(_) => continue,
         };
         let sender = {
             let mut current = state.lock();
@@ -482,6 +488,8 @@ fn fail_request(state: &Mutex<ClientState>, message: &MessageToHost, error: impl
         MessageToHost::InheritanceMarginRequest(request) => request.request_id,
         MessageToHost::SymbolLocationRequest(request) => request.request_id,
         MessageToHost::BuildSolutionRequest(request) => request.request_id,
+        MessageToHost::DiscoverTestsRequest(request) => request.request_id,
+        MessageToHost::RunTestsRequest(request) => request.request_id,
         MessageToHost::CancelRequestNotification(_)
         | MessageToHost::DocumentOpenedNotification(_)
         | MessageToHost::DocumentChangedNotification(_)

@@ -32,7 +32,13 @@ pub fn read_host_ready(reader: &mut dyn BufRead) -> Result<(), HostMessageError>
         | MessageFromHost::ProjectBuildStartedNotification(_)
         | MessageFromHost::BuildOutputNotification(_)
         | MessageFromHost::ProjectBuildFinishedNotification(_)
-        | MessageFromHost::BuildSolutionResponse(_) => Err(HostMessageError::NotReady),
+        | MessageFromHost::BuildSolutionResponse(_)
+        | MessageFromHost::TestsDiscoveredNotification(_)
+        | MessageFromHost::TestRunStartedNotification(_)
+        | MessageFromHost::TestResultsNotification(_)
+        | MessageFromHost::TestOutputNotification(_)
+        | MessageFromHost::DiscoverTestsResponse(_)
+        | MessageFromHost::RunTestsResponse(_) => Err(HostMessageError::NotReady),
     }
 }
 

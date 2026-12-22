@@ -2,9 +2,10 @@
 
 use crate::{
     BuildOutputNotification, BuildSolutionResponse, BuildStartedNotification, ClassifyResponse, CompletionCommitResponse, CompletionDescriptionResponse,
-    CompletionResponse, CountReferencesResponse, DescribeSymbolResponse, EvaluateProjectsResponse, HighlightSymbolResponse, HostReadyNotification,
-    InheritanceMarginResponse, LanguageKnowledgeChangedNotification, OpenWorkspaceResponse, ProjectBuildFinishedNotification, ProjectBuildStartedNotification,
-    ProjectEvaluatedNotification, SymbolLocationResponse,
+    CompletionResponse, CountReferencesResponse, DescribeSymbolResponse, DiscoverTestsResponse, EvaluateProjectsResponse, HighlightSymbolResponse,
+    HostReadyNotification, InheritanceMarginResponse, LanguageKnowledgeChangedNotification, OpenWorkspaceResponse, ProjectBuildFinishedNotification,
+    ProjectBuildStartedNotification, ProjectEvaluatedNotification, RunTestsResponse, SymbolLocationResponse, TestOutputNotification, TestResultsNotification,
+    TestRunStartedNotification, TestsDiscoveredNotification,
 };
 
 /// Any message the host sends to the frontend.
@@ -49,6 +50,18 @@ pub enum MessageFromHost {
     ProjectBuildFinishedNotification(ProjectBuildFinishedNotification),
     /// See [`BuildSolutionResponse`].
     BuildSolutionResponse(BuildSolutionResponse),
+    /// See [`TestsDiscoveredNotification`].
+    TestsDiscoveredNotification(TestsDiscoveredNotification),
+    /// See [`TestRunStartedNotification`].
+    TestRunStartedNotification(TestRunStartedNotification),
+    /// See [`TestResultsNotification`].
+    TestResultsNotification(TestResultsNotification),
+    /// See [`TestOutputNotification`].
+    TestOutputNotification(TestOutputNotification),
+    /// See [`DiscoverTestsResponse`].
+    DiscoverTestsResponse(DiscoverTestsResponse),
+    /// See [`RunTestsResponse`].
+    RunTestsResponse(RunTestsResponse),
 }
 
 #[cfg(test)]

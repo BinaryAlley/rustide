@@ -228,7 +228,9 @@ impl FakeHostProcess {
                 | MessageToHost::CompletionDescriptionRequest(_)
                 | MessageToHost::CompletionCommitRequest(_)
                 | MessageToHost::BuildSolutionRequest(_)
-                | MessageToHost::BuildOutputTakenNotification(_) => {}
+                | MessageToHost::BuildOutputTakenNotification(_)
+                | MessageToHost::DiscoverTestsRequest(_)
+                | MessageToHost::RunTestsRequest(_) => {}
             }
         }
         documents.remove(path).flatten()

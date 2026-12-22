@@ -54,3 +54,18 @@ fn command_when_the_options_are_for_builds_should_add_the_mode() {
     assert_eq!(command.get_program(), "custom-dotnet");
     assert_eq!(command.get_args().collect::<Vec<_>>(), ["host/Rustide.Host.dll", "build"]);
 }
+
+/// Covers TESTEXP-120: tests are found and run in a process of its own, started by the same program in a third mode.
+#[test]
+fn command_when_the_options_are_for_tests_should_add_the_mode() {
+    // Arrange
+    let options = HostLaunchOptions::new(PathBuf::from("custom-dotnet"), PathBuf::from("host/Rustide.Host.dll"));
+
+    // Act
+    let (for_tests, for_tests_after_builds) = (options.clone().for_tests().command(), options.for_builds().for_tests().command());
+
+    // Assert
+    assert_eq!(for_tests.get_program(), "custom-dotnet");
+    assert_eq!(for_tests.get_args().collect::<Vec<_>>(), ["host/Rustide.Host.dll", "test"]);
+    assert_eq!(for_tests_after_builds.get_args().collect::<Vec<_>>(), ["host/Rustide.Host.dll", "test"]);
+}
