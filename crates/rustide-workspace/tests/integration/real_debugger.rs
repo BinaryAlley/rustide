@@ -9,7 +9,7 @@ use std::{
 };
 
 use rustide_debug_adapter::{
-    DebugAdapterClient, DebugAdapterLaunchOptions, LaunchRequest, OutputCategory, PauseReason, SourceFile, fixtures::FakeDebugAdapter,
+    DebugAdapterClient, DebugAdapterLaunchOptions, ExceptionBreakMode, LaunchRequest, OutputCategory, PauseReason, SourceFile, fixtures::FakeDebugAdapter,
 };
 use rustide_workspace::{
     BreakpointBinding, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugStepKind, PausedFrames, SessionBreakpoint,
@@ -17,7 +17,7 @@ use rustide_workspace::{
 
 use crate::debug_session::DrivenSession;
 
-/// The program that these tests debug. The breakpoint of the tests is on [`CALL_LINE`].
+/// The program that these tests debug. The breakpoint of the tests is on [`CALL_LINE`]; with an argument the program throws on [`THROW_LINE`].
 const PROGRAM: &str = "namespace Shop.App;
 
 internal static class Program
@@ -30,6 +30,10 @@ internal static class Program
 
     private static int Main(string[] arguments)
     {
+        if (arguments.Length > 0)
+        {
+            throw new System.InvalidOperationException(\"the cart is empty\");
+        }
         int price = 21;
         int total = Twice(price);
         System.Console.WriteLine(\"total \" + total);
@@ -39,7 +43,10 @@ internal static class Program
 ";
 
 /// The line of [`PROGRAM`], counted from one, on which `Main` calls `Twice`.
-const CALL_LINE: u32 = 14;
+const CALL_LINE: u32 = 18;
+
+/// The line of [`PROGRAM`], counted from one, on which `Main` throws an exception when the program has an argument.
+const THROW_LINE: u32 = 15;
 
 /// Returns the .NET SDK's program: the one `RUSTIDE_DOTNET` names, or else `dotnet` on the search path.
 fn dotnet() -> PathBuf {
@@ -72,6 +79,21 @@ fn build_program(folder: &Path) -> Result<(PathBuf, PathBuf), String> {
     }
 }
 
+/// Returns the request that launches the built `assembly` in `folder` with `arguments` and lets it run.
+fn launch_of(folder: &Path, assembly: &Path, arguments: &[&str]) -> LaunchRequest {
+    let mut all_arguments = vec![assembly.to_string_lossy().into_owned()];
+    all_arguments.extend(arguments.iter().map(|argument| (*argument).to_owned()));
+    LaunchRequest {
+        program: dotnet().to_string_lossy().into_owned(),
+        arguments: all_arguments,
+        working_directory: folder.to_string_lossy().into_owned(),
+        environment: BTreeMap::new(),
+        should_stop_at_entry: false,
+        is_limited_to_user_code: true,
+        should_step_over_properties: true,
+    }
+}
+
 /// Returns the name and the line of the newest frame that `session` knows, when the debugger has listed the frames of the pause.
 fn newest_frame(session: &DebugSession) -> Option<(String, u32, Option<String>)> {
     match session.frames() {
@@ -91,15 +113,7 @@ fn debug_session_when_a_real_program_runs_to_a_breakpoint_steps_and_ends_should_
     let folder = tempfile::tempdir().expect("a folder for the program can be made");
     let (source_path, assembly) = build_program(folder.path()).expect("the program is built");
     let path = source_path.to_string_lossy().into_owned();
-    let launch = LaunchRequest {
-        program: dotnet().to_string_lossy().into_owned(),
-        arguments: vec![assembly.to_string_lossy().into_owned()],
-        working_directory: folder.path().to_string_lossy().into_owned(),
-        environment: BTreeMap::new(),
-        should_stop_at_entry: false,
-        is_limited_to_user_code: true,
-        should_step_over_properties: true,
-    };
+    let launch = launch_of(folder.path(), &assembly, &[]);
     let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());
     let mut driven = DrivenSession::start(FakeDebugAdapter::default(), client, launch);
     let has_listed_pause = |session: &DebugSession, pause_count: u64| {
@@ -134,4 +148,33 @@ fn debug_session_when_a_real_program_runs_to_a_breakpoint_steps_and_ends_should_
         .any(|event| matches!(event, DebugSessionEvent::Output { category: OutputCategory::StandardOutput, text } if text.contains("total 42")));
     assert!(has_written, "events: {:?}", driven.events);
     assert!(driven.session.process_id().is_some(), "the debugger tells the program's process");
+}
+
+/// Covers DEBUGRUN-060 and DEBUGRUN-072 with the debugger that Rustide ships: an exception that nothing handles pauses the program at the statement that
+/// threw it, without the debugger having been told anything about exceptions, and the debugger tells its type and its message. Stop Debugging ends it.
+#[test]
+fn debug_session_when_a_real_program_throws_an_exception_that_nothing_handles_should_pause_there_and_know_the_exception() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder for the program can be made");
+    let (_, assembly) = build_program(folder.path()).expect("the program is built");
+    let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());
+    let mut driven = DrivenSession::start(FakeDebugAdapter::default(), client, launch_of(folder.path(), &assembly, &["empty"]));
+
+    // Act
+    let has_paused = driven
+        .drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_)) || (session.exception().is_some() && newest_frame(session).is_some()));
+    let state = driven.session.state().clone();
+    let exception = driven.session.exception().cloned();
+    let frame = newest_frame(&driven.session);
+    let stopped = driven.session.stop();
+    driven.take(stopped);
+
+    // Assert
+    assert!(has_paused, "state: {:?}, events: {:?}", driven.session.state(), driven.events);
+    assert!(matches!(state, DebugSessionState::Paused { reason: PauseReason::Exception, thread_id: Some(_), .. }), "state: {state:?}");
+    let told = exception.map(|thrown| (thrown.details.full_type_name, thrown.details.message, thrown.break_mode));
+    assert_eq!(told, Some(("System.InvalidOperationException".to_owned(), Some("the cart is empty".to_owned()), ExceptionBreakMode::Unhandled)));
+    assert!(matches!(&frame, Some((name, THROW_LINE, Some(file))) if name.contains("Main") && file == "Program.cs"), "frame: {frame:?}");
+    assert_eq!(driven.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Stopped));
+    assert_eq!(driven.session.exception(), None);
 }

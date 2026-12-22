@@ -597,7 +597,7 @@ fn handle_event_when_the_debugger_reports_what_cannot_be_should_stay_in_a_report
     events.extend(session.handle_event(DebugAdapterEvent::Terminated).events);
 
     // Assert
-    assert_eq!(asked, 3, "the opening of the conversation was asked, and the frames after each of the two pauses");
+    assert_eq!(asked, 4, "the opening of the conversation was asked, the frames after each of the two pauses, and the exception of the first");
     assert_eq!(while_hostile, DebugSessionState::Paused { reason: PauseReason::Entry, thread_id: None, text: None });
     assert_eq!(pause_count, 2);
     assert_eq!(session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: Some(i64::MIN) }));

@@ -1320,3 +1320,91 @@ fn handle_answer_when_the_program_ran_on_since_should_drop_the_scopes_and_variab
     let is_listing = |event: &DebugSessionEvent| matches!(event, DebugSessionEvent::ScopesListed { .. } | DebugSessionEvent::VariablesListed { .. });
     assert!(!played.events.iter().any(is_listing), "events: {:?}", played.events);
 }
+
+/// Returns the answer about an exception of the type `System.InvalidOperationException` with `message`, as the protocol writes it.
+fn thrown(message: &str) -> Value {
+    json!({
+        "breakMode": "unhandled",
+        "description": "An unhandled exception",
+        "details": {
+            "evaluateName": "$exception", "formattedDescription": "**System.InvalidOperationException**", "fullTypeName": "System.InvalidOperationException",
+            "message": message, "source": "Shop.App", "stackTrace": "   at Shop.App.Program.Main()", "typeName": "InvalidOperationException"
+        },
+        "exceptionId": "CLR/System.InvalidOperationException"
+    })
+}
+
+/// Returns the type and the message of the exception that the session of `played` knows.
+fn known_exception(played: &PlayedSession) -> Option<(String, Option<String>)> {
+    played.session.exception().map(|exception| (exception.details.full_type_name.clone(), exception.details.message.clone()))
+}
+
+/// Covers DEBUGRUN-060 and DEBUGRUN-072: when the program pauses at an exception, the session asks the debugger for it, in the thread that paused, and
+/// keeps what the debugger tells until the program runs on.
+#[test]
+fn handle_event_when_the_program_pauses_at_an_exception_should_ask_for_it_and_keep_it_until_the_program_runs_on() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+
+    // Act
+    played.report(paused(PauseReason::Exception, Some(MAIN_THREAD)));
+    let before_the_answers = known_exception(&played);
+    let frames_request = played.list_frames(&json!([]));
+    let (sequence, request) = played.receive().expect("the session asks for the exception");
+    let answered = played.answer(sequence, &request, &thrown("the cart is empty"));
+    let while_paused = known_exception(&played);
+    let events_while_paused = played.events.clone();
+    played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+
+    // Assert
+    assert!(matches!(frames_request, Some(AdapterRequest::StackTrace { .. })), "unexpected request: {frames_request:?}");
+    assert_eq!((request, answered), (AdapterRequest::ExceptionInfo { thread_id: MAIN_THREAD }, Some(())));
+    assert_eq!(before_the_answers, None);
+    assert_eq!(while_paused, Some(("System.InvalidOperationException".to_owned(), Some("the cart is empty".to_owned()))));
+    assert_eq!(events_while_paused.last(), Some(&DebugSessionEvent::ExceptionChanged));
+    assert_eq!(known_exception(&played), None);
+    assert_eq!(played.events.iter().filter(|event| **event == DebugSessionEvent::ExceptionChanged).count(), 2);
+}
+
+/// Covers DEBUGRUN-060: a pause for another reason, or one that names no thread, asks for no exception. Every request of a session leaves an answer to
+/// wait for, so none is waited for when nothing was asked.
+#[test]
+fn handle_event_when_the_pause_is_no_exception_of_a_thread_should_ask_for_no_exception() {
+    // Arrange
+    let at_a_breakpoint = PlayedSession::start_paused().expect("the program is paused");
+    let mut without_a_thread = PlayedSession::start().expect("the session starts its debugger");
+    let waiting_before = without_a_thread.pending.len();
+
+    // Act
+    without_a_thread.report(paused(PauseReason::Exception, None));
+
+    // Assert
+    assert_eq!((at_a_breakpoint.pending.len(), known_exception(&at_a_breakpoint)), (0, None));
+    assert_eq!((without_a_thread.pending.len(), known_exception(&without_a_thread)), (waiting_before, None));
+}
+
+/// Covers DEBUGRUN-060 and AGENTS.md rule 30: when the debugger refuses to tell of the exception, or tells of it after the program has run on, the session
+/// knows none, and stays as it is.
+#[test]
+fn handle_answer_when_the_exception_is_refused_or_of_an_earlier_pause_should_know_none() {
+    // Arrange
+    let mut refused = PlayedSession::start_running().expect("the program runs");
+    let mut late = PlayedSession::start_running().expect("the program runs");
+    for played in [&mut refused, &mut late] {
+        played.report(paused(PauseReason::Exception, Some(MAIN_THREAD)));
+        played.list_frames(&json!([])).expect("the session asks for the frames");
+    }
+
+    // Act
+    let refusal = refused.refuse_next("the thread is not paused at an exception");
+    let (sequence, request) = late.receive().expect("the session asks for the exception");
+    late.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+    late.report(paused(PauseReason::Step, Some(MAIN_THREAD)));
+    let answered = late.answer(sequence, &request, &thrown("the cart is empty"));
+
+    // Assert
+    assert_eq!((refusal, answered), (Some(AdapterRequest::ExceptionInfo { thread_id: MAIN_THREAD }), Some(())));
+    assert_eq!((known_exception(&refused), known_exception(&late)), (None, None));
+    assert_eq!(refused.session.state(), &paused_state(PauseReason::Exception, Some(MAIN_THREAD)));
+    assert!(!late.events.contains(&DebugSessionEvent::ExceptionChanged), "events: {:?}", late.events);
+}

@@ -8,7 +8,7 @@ use std::{
 use async_channel::Receiver;
 use rustide_debug_adapter::{
     AdapterBreakpointId, AdapterRequest, AdapterResponse, BreakpointLine, BreakpointStatus, CallFrameId, DebugAdapterClient, DebugAdapterError,
-    DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, SourceFile, VariableSetId,
+    DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason, SourceFile, ThrownException, VariableSetId,
 };
 
 use crate::{
@@ -47,6 +47,8 @@ pub struct DebugSession {
     pause_count: u64,
     /// What is known of the frames of the thread that paused.
     frames: PausedFrames,
+    /// The exception that the program paused at, once the debugger has told of it.
+    exception: Option<Box<ThrownException>>,
     /// The breakpoints of each source file that has any, by the file's path.
     breakpoints: BTreeMap<String, FileBreakpoints>,
     /// How often breakpoints of a source file were set in this session.
@@ -78,6 +80,7 @@ impl DebugSession {
             threads: BTreeSet::new(),
             pause_count: 0,
             frames: PausedFrames::Unknown,
+            exception: None,
             breakpoints: BTreeMap::new(),
             breakpoint_revision: 0,
             awaited_breakpoint_answers: 0,
@@ -120,6 +123,12 @@ impl DebugSession {
     /// the debugger has listed them.
     pub const fn frames(&self) -> &PausedFrames {
         &self.frames
+    }
+
+    /// Returns the exception that the program paused at (DEBUGRUN-060, DEBUGRUN-072): `None` while the program is not paused at one, and until the
+    /// debugger has told of it.
+    pub fn exception(&self) -> Option<&ThrownException> {
+        self.exception.as_deref()
     }
 
     /// Returns the source files that have breakpoints in this session, each with what is known of them, in the order of the files' paths
@@ -200,10 +209,14 @@ impl DebugSession {
                 self.is_resuming = false;
                 self.state = DebugSessionState::Paused { reason, thread_id, text };
                 step.events.push(DebugSessionEvent::StateChanged);
-                self.forget_frames(&mut step);
-                if let Some(thread_id) = thread_id.or_else(|| self.threads.first().copied()) {
-                    let request = AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT };
+                self.forget_pause(&mut step);
+                if let Some(listed_thread) = thread_id.or_else(|| self.threads.first().copied()) {
+                    let request = AdapterRequest::StackTrace { thread_id: listed_thread, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT };
                     self.ask(request, AnswerPurpose::ListingFrames { pause_count: self.pause_count }, &mut step);
+                }
+                if let (PauseReason::Exception, Some(throwing_thread)) = (reason, thread_id) {
+                    let purpose = AnswerPurpose::DescribingException { pause_count: self.pause_count };
+                    self.ask(AdapterRequest::ExceptionInfo { thread_id: throwing_thread }, purpose, &mut step);
                 }
             }
             DebugAdapterEvent::Resumed { .. } => self.run_on(&mut step),
@@ -429,7 +442,7 @@ impl DebugSession {
             self.is_resuming = false;
             self.state = DebugSessionState::Running;
             step.events.push(DebugSessionEvent::StateChanged);
-            self.forget_frames(step);
+            self.forget_pause(step);
         }
     }
 
@@ -456,6 +469,14 @@ impl DebugSession {
                     PausedFrames::Refused { reason: "The debugger did not list the frames.".to_owned() }
                 };
                 self.take_frames(pause_count, frames, step);
+            }
+            AnswerPurpose::DescribingException { pause_count } => {
+                if self.is_of_this_pause(pause_count)
+                    && let AdapterResponse::Exception(thrown) = response
+                {
+                    self.exception = Some(thrown);
+                    step.events.push(DebugSessionEvent::ExceptionChanged);
+                }
             }
             AnswerPurpose::ListingScopes { pause_count, frame_id } => {
                 if self.is_of_this_pause(pause_count) {
@@ -490,11 +511,14 @@ impl DebugSession {
         }
     }
 
-    /// Forgets the frames, which hold only while the program stands still, and says so when there were any.
-    fn forget_frames(&mut self, step: &mut DebugSessionStep) {
+    /// Forgets the frames and the exception, which hold only while the program stands still, and says so for each that was known.
+    fn forget_pause(&mut self, step: &mut DebugSessionStep) {
         if self.frames != PausedFrames::Unknown {
             self.frames = PausedFrames::Unknown;
             step.events.push(DebugSessionEvent::FramesChanged);
+        }
+        if self.exception.take().is_some() {
+            step.events.push(DebugSessionEvent::ExceptionChanged);
         }
     }
 
@@ -541,6 +565,7 @@ impl DebugSession {
                 let frames = PausedFrames::Refused { reason: format!("The debugger could not list the frames: {message}") };
                 self.take_frames(pause_count, frames, step);
             }
+            AnswerPurpose::DescribingException { .. } => {}
             AnswerPurpose::ListingScopes { pause_count, frame_id } => {
                 if self.is_of_this_pause(pause_count) {
                     let scopes = Err(format!("The debugger could not list the scopes: {message}"));
@@ -601,7 +626,7 @@ impl DebugSession {
         self.is_resuming = false;
         self.state = DebugSessionState::Ended(end);
         step.events.push(DebugSessionEvent::StateChanged);
-        self.forget_frames(step);
+        self.forget_pause(step);
         self.early_bindings.clear();
         if !self.breakpoints.is_empty() {
             self.breakpoints.clear();

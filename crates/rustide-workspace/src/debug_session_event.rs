@@ -9,6 +9,8 @@ pub enum DebugSessionEvent {
     StateChanged,
     /// What the session knows of the frames of the thread that paused changed.
     FramesChanged,
+    /// What the session knows of the exception that the program paused at changed.
+    ExceptionChanged,
     /// What the session knows of breakpoints changed: which there are, or what the debugger says about one.
     BreakpointsChanged,
     /// The debugger answered to [`crate::DebugSession::list_scopes`], and the program has not run on since.

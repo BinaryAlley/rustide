@@ -334,18 +334,7 @@ fn debug_session_when_the_program_is_paused_should_list_the_scopes_of_a_frame_an
     let listed: Vec<(String, String)> = driven
         .events
         .iter()
-        .filter_map(|event| match event {
-            DebugSessionEvent::VariablesListed { variables: Ok(variables), .. } => Some(variables.clone()),
-            DebugSessionEvent::VariablesListed { variables: Err(_), .. }
-            | DebugSessionEvent::StateChanged
-            | DebugSessionEvent::FramesChanged
-            | DebugSessionEvent::BreakpointsChanged
-            | DebugSessionEvent::ScopesListed { .. }
-            | DebugSessionEvent::Output { .. }
-            | DebugSessionEvent::ModuleLoaded { .. }
-            | DebugSessionEvent::ThreadEnded { .. }
-            | DebugSessionEvent::CommandRefused { .. } => None,
-        })
+        .filter_map(|event| if let DebugSessionEvent::VariablesListed { variables: Ok(variables), .. } = event { Some(variables.clone()) } else { None })
         .flatten()
         .map(|listed_variable| (listed_variable.name, listed_variable.value))
         .collect();
