@@ -152,7 +152,9 @@ The stages are shared by the three specs of this folder.
   then be in code without a source, which a page in a tab says instead of showing source (inferred).
 - **DEBUGRUN-025** (stage 1) — **Output** has a source "Debug" that gets what the debugger reports: loaded modules,
   ended threads, exceptions, messages of breakpoints (observed, except the messages). It is chosen when a session starts
-  (observed).
+  (observed). The source is there from the first session on: until then Rustide has no output of this name, and nothing
+  of one in the state `output.text` (decision: an output belongs to what writes to it, and a Rustide in which nothing
+  is debugged has nothing that does).
 - **DEBUGRUN-026** (stage 1) — **The debugger breaks down or does not answer**: the session ends, the user is told, and
   the editor goes on working (decision). It broke down when its process ends, when it cannot be started, or when it
   sends something that is not a message of the Debug Adapter Protocol as Rustide knows it. It does not answer when one
