@@ -1,6 +1,7 @@
 //! The session: the open solution, its projects as MSBuild evaluates them, the language host that evaluates them and
 //! answers the language services' requests, and the debugging session of a program that runs under the debugger.
 
+mod breakpoint_binding;
 mod configuration_file;
 mod created_item;
 mod debug_session;
@@ -62,6 +63,7 @@ mod remembered_configurations;
 mod save_finisher;
 mod search_query;
 mod searched_tree;
+mod session_breakpoint;
 mod settings_file;
 mod settings_lock;
 mod severity;
@@ -85,6 +87,7 @@ mod window_layout_file;
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 
+pub use breakpoint_binding::BreakpointBinding;
 pub use created_item::CreatedItem;
 pub use debug_session::{DebugSession, LISTED_FRAME_LIMIT};
 pub use debug_session_end::DebugSessionEnd;
@@ -143,6 +146,7 @@ pub use recovered_save::RecoveredSave;
 pub use remembered_configurations::{RememberedConfiguration, RememberedConfigurationsFile};
 pub use search_query::SearchQuery;
 pub use searched_tree::SearchedTree;
+pub use session_breakpoint::SessionBreakpoint;
 pub use settings_file::SettingsFile;
 pub use severity::Severity;
 pub use shared_error_list::SharedErrorList;

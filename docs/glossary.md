@@ -403,6 +403,10 @@ this list (see `docs/technical/templates/RustConventions.md`).
   and what the debugger says about it (`BreakpointStatus`): its own identifier of it (`AdapterBreakpointId`), the line it
   is at, and whether it is **bound**, which means that code of the program belongs to it so that the program pauses
   there, or why it is not. The breakpoints of a file are always told together, and take the place of the earlier ones.
+- **Session breakpoint**, **binding**: a breakpoint as a debugging session knows it (`SessionBreakpoint`): the line it
+  was set on, and its binding (`BreakpointBinding`), which is what the debugger says about it: nothing yet, bound at a
+  line, or not bound and why. A session knows the breakpoints of each source file from the moment they are set in it
+  until it ends; which breakpoints the user has is kept elsewhere.
 - **Pause reason**: why the debugged program paused (`PauseReason`): a step ended, a breakpoint, an exception, the user
   asked, or the program's first statement.
 - **Answer time limit**: how long a request to the debugger may wait for its answer before the debugger counts as not

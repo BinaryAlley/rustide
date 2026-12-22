@@ -4,14 +4,15 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use rustide_debug_adapter::{
-    AdapterRequest, CallFrame, CallFrameId, DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason, SourceFile,
+    AdapterBreakpointId, AdapterRequest, BreakpointLine, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterEvent, DebuggedThreadId, LaunchRequest,
+    OutputCategory, PauseReason, SourceFile,
     fixtures::{FakeAdapterProcess, FakeDebugAdapter},
 };
 use serde_json::{Value, json};
 
 use crate::{
-    DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, LISTED_FRAME_LIMIT, PausedFrames,
-    PendingDebugAnswer,
+    BreakpointBinding, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind,
+    LISTED_FRAME_LIMIT, PausedFrames, PendingDebugAnswer, SessionBreakpoint,
 };
 
 /// The thread that the program of these tests starts with.
@@ -125,6 +126,14 @@ impl PlayedSession {
         let (sequence, request) = self.receive()?;
         let count = frames.as_array().map_or(0, Vec::len);
         self.answer(sequence, &request, &json!({"stackFrames": frames, "totalFrames": count}))?;
+        Some(request)
+    }
+
+    /// Answers the session's next request, which tells the breakpoints of a source file, with `statuses`, each as the protocol writes what the debugger
+    /// says about a breakpoint, and returns the request.
+    fn answer_breakpoints(&mut self, statuses: &Value) -> Option<AdapterRequest> {
+        let (sequence, request) = self.receive()?;
+        self.answer(sequence, &request, &json!({"breakpoints": statuses}))?;
         Some(request)
     }
 
@@ -966,4 +975,229 @@ fn fmt_when_called_should_show_the_state_and_not_everything() {
 
     // Assert
     assert!(shown.contains("Running") && shown.contains("20976"), "shown: {shown}");
+}
+
+/// Returns the source file `Cart.cs` of the shop.
+fn cart() -> SourceFile {
+    SourceFile { name: "Cart.cs".to_owned(), path: "shop/Cart.cs".to_owned() }
+}
+
+/// Returns the request that tells the debugger the breakpoints on `lines` of [`cart`].
+fn set_cart_breakpoints(lines: &[u32]) -> AdapterRequest {
+    AdapterRequest::SetBreakpoints { source: cart(), breakpoints: lines.iter().map(|line| BreakpointLine { line: *line }).collect() }
+}
+
+/// Returns what the session knows of the breakpoints of [`cart`].
+fn cart_breakpoints(played: &PlayedSession) -> Vec<SessionBreakpoint> {
+    played.session.breakpoints_of("shop/Cart.cs").to_vec()
+}
+
+/// Covers BREAKPOINT-004: breakpoints that are set before the debugger is ready are told to it as soon as it is, and before it is told that nothing
+/// more is to be set, so that the program cannot run past them.
+#[test]
+fn set_breakpoints_when_the_debugger_is_not_ready_yet_should_tell_them_before_the_program_starts() {
+    // Arrange
+    let mut played = PlayedSession::start().expect("the session starts its debugger");
+
+    // Act
+    let step = played.session.set_breakpoints(cart(), vec![22, 9]);
+    let asked_at_once = step.pending.len();
+    played.take(step);
+    let opened = played.answer_next();
+    let launched = played.answer_next();
+    played.report(DebugAdapterEvent::Initialized);
+    let told = played.receive().map(|(_, request)| request);
+    let then = played.receive().map(|(_, request)| request);
+
+    // Assert
+    assert_eq!(asked_at_once, 0);
+    assert!(matches!((opened, launched), (Some(AdapterRequest::Initialize { .. }), Some(AdapterRequest::Launch(_)))), "the program is handed over");
+    assert_eq!((told, then), (Some(set_cart_breakpoints(&[22, 9])), Some(AdapterRequest::ConfigurationDone)));
+    let unknown = |line: u32| SessionBreakpoint { line, binding: BreakpointBinding::Unknown };
+    assert_eq!(cart_breakpoints(&played), [unknown(22), unknown(9)]);
+}
+
+/// Covers BREAKPOINT-004 and BREAKPOINT-013: breakpoints that are set during a session are told to the debugger at once, and what it says about each is
+/// kept: where it is bound, or why it is not.
+#[test]
+fn set_breakpoints_when_the_program_runs_should_tell_them_at_once_and_keep_what_the_debugger_says() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    let events_before = played.events.len();
+
+    // Act
+    let step = played.session.set_breakpoints(cart(), vec![22, 28, 400]);
+    played.take(step);
+    let (sequence, request) = played.receive().expect("the session tells the debugger");
+    let source = json!({"name": "Cart.cs", "path": "shop/Cart.cs"});
+    let said = json!({"breakpoints": [
+        {"id": 1, "line": 22, "endLine": 22, "verified": true, "source": source},
+        {"id": 2, "line": 32, "endLine": 32, "verified": true, "source": source},
+        {"id": 3, "line": 400, "verified": false, "message": "No code is at this line."}
+    ]});
+    let answered = played.answer(sequence, &request, &said);
+
+    // Assert
+    assert_eq!((request, answered), (set_cart_breakpoints(&[22, 28, 400]), Some(())));
+    let expected = [
+        SessionBreakpoint { line: 22, binding: BreakpointBinding::Bound { line: 22 } },
+        SessionBreakpoint { line: 28, binding: BreakpointBinding::Bound { line: 32 } },
+        SessionBreakpoint { line: 400, binding: BreakpointBinding::NotBound { reason: "No code is at this line.".to_owned() } },
+    ];
+    assert_eq!(cart_breakpoints(&played), expected);
+    assert_eq!(played.events.get(events_before..), Some([DebugSessionEvent::BreakpointsChanged, DebugSessionEvent::BreakpointsChanged].as_slice()));
+    let files: Vec<(&SourceFile, &[SessionBreakpoint])> = played.session.breakpoints().collect();
+    assert_eq!(files, [(&cart(), expected.as_slice())]);
+}
+
+/// Covers BREAKPOINT-013: when the debugger says later that the code of a breakpoint was loaded, or that it dropped one, the session follows by the
+/// debugger's identifier of the breakpoint.
+#[test]
+fn handle_event_when_the_debugger_says_that_a_breakpoint_changed_should_follow_it() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    let step = played.session.set_breakpoints(cart(), vec![22, 9]);
+    played.take(step);
+    let (sequence, request) = played.receive().expect("the session tells the debugger");
+    let waiting = "The breakpoint is pending and will be resolved when debugging starts.";
+    let said =
+        json!({"breakpoints": [{"id": 5, "line": 22, "verified": false, "message": waiting}, {"id": 6, "line": 9, "verified": false, "message": waiting}]});
+    played.answer(sequence, &request, &said).expect("the debugger answers");
+    let status =
+        |id: i64, line: u32, is_bound: bool| BreakpointStatus { id: AdapterBreakpointId::new(id), line, is_bound, message: None, end_line: None, source: None };
+    let events_before = played.events.len();
+
+    // Act
+    played.report(DebugAdapterEvent::BreakpointChanged { status: status(6, 10, true) });
+    played.report(DebugAdapterEvent::BreakpointRemoved { status: status(5, 22, false) });
+    played.report(DebugAdapterEvent::BreakpointChanged { status: status(77, 1, true) });
+
+    // Assert
+    let breakpoints = cart_breakpoints(&played);
+    assert_eq!(breakpoints.get(1), Some(&SessionBreakpoint { line: 9, binding: BreakpointBinding::Bound { line: 10 } }));
+    let is_dropped =
+        matches!(breakpoints.first(), Some(SessionBreakpoint { line: 22, binding: BreakpointBinding::NotBound { reason } }) if reason.contains("dropped"));
+    assert!(is_dropped, "breakpoints: {breakpoints:?}");
+    assert_eq!(played.events.get(events_before..), Some([DebugSessionEvent::BreakpointsChanged, DebugSessionEvent::BreakpointsChanged].as_slice()));
+}
+
+/// Covers BREAKPOINT-004: when the breakpoints of a file are set again before the debugger has answered, its answer to the earlier ones is dropped, and
+/// a file without breakpoints is forgotten once the debugger was told.
+#[test]
+fn set_breakpoints_when_they_are_set_again_should_drop_the_answer_to_the_earlier_ones() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    let first = played.session.set_breakpoints(cart(), vec![22]);
+    played.take(first);
+    let (first_sequence, first_request) = played.receive().expect("the session tells the debugger");
+    let second = played.session.set_breakpoints(cart(), vec![9]);
+    played.take(second);
+    let (second_sequence, second_request) = played.receive().expect("the session tells the debugger again");
+    let source = json!({"name": "Cart.cs", "path": "shop/Cart.cs"});
+
+    // Act
+    let early =
+        played.answer(first_sequence, &first_request, &json!({"breakpoints": [{"id": 1, "line": 22, "endLine": 22, "verified": true, "source": source}]}));
+    let after_early = cart_breakpoints(&played);
+    let late =
+        played.answer(second_sequence, &second_request, &json!({"breakpoints": [{"id": 2, "line": 9, "endLine": 9, "verified": true, "source": source}]}));
+    let after_late = cart_breakpoints(&played);
+    let none = played.session.set_breakpoints(cart(), Vec::new());
+    played.take(none);
+    let cleared = played.answer_breakpoints(&json!([]));
+
+    // Assert
+    assert_eq!((early, late), (Some(()), Some(())));
+    assert_eq!(after_early, [SessionBreakpoint { line: 9, binding: BreakpointBinding::Unknown }]);
+    assert_eq!(after_late, [SessionBreakpoint { line: 9, binding: BreakpointBinding::Bound { line: 9 } }]);
+    assert_eq!(cleared, Some(set_cart_breakpoints(&[])));
+    assert_eq!(played.session.breakpoints().count(), 0);
+}
+
+/// Covers BREAKPOINT-013 and AGENTS.md rule 30: when the debugger refuses the breakpoints of a file, or answers for another number of them than it was
+/// told, none of them counts as bound, and each says why.
+#[test]
+fn handle_answer_when_the_debugger_does_not_take_the_breakpoints_should_keep_them_as_not_bound_with_the_reason() {
+    // Arrange
+    let mut refused = PlayedSession::start_running().expect("the program runs");
+    let mut miscounted = PlayedSession::start_running().expect("the program runs");
+    for played in [&mut refused, &mut miscounted] {
+        let step = played.session.set_breakpoints(cart(), vec![22, 9]);
+        played.take(step);
+    }
+
+    // Act
+    let refusal = refused.refuse_next("the source file is not part of the program");
+    let answer = miscounted.answer_breakpoints(&json!([{"id": 1, "line": 22, "verified": true}]));
+
+    // Assert
+    assert_eq!((refusal, answer), (Some(set_cart_breakpoints(&[22, 9])), Some(set_cart_breakpoints(&[22, 9]))));
+    for (played, expected) in [(&refused, "the source file is not part of the program"), (&miscounted, "1")] {
+        let breakpoints = cart_breakpoints(played);
+        let are_not_bound = breakpoints.len() == 2
+            && breakpoints.iter().all(|breakpoint| matches!(&breakpoint.binding, BreakpointBinding::NotBound { reason } if reason.contains(expected)));
+        assert!(are_not_bound, "expected: {expected}, breakpoints: {breakpoints:?}");
+        assert_eq!(played.session.state(), &DebugSessionState::Running);
+    }
+}
+
+/// Covers BREAKPOINT-004: once the session has ended, nothing is told to the debugger any more, and nothing is known of breakpoints.
+#[test]
+fn set_breakpoints_when_the_session_has_ended_should_do_nothing() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    let set = played.session.set_breakpoints(cart(), vec![22]);
+    played.take(set);
+    let stopped = played.session.stop();
+    let has_said_so = stopped.events.contains(&DebugSessionEvent::BreakpointsChanged);
+    played.take(stopped);
+    let waiting_before = played.pending.len();
+
+    // Act
+    let step = played.session.set_breakpoints(cart(), vec![9]);
+    let happened = step.events.len();
+    played.take(step);
+
+    // Assert
+    assert_eq!((played.pending.len(), happened), (waiting_before, 0));
+    assert!(has_said_so, "the end of the session says that nothing is known of breakpoints any more");
+    assert_eq!(played.session.breakpoints().count(), 0);
+}
+
+/// Covers BREAKPOINT-013: an answer and an event may come in either order. When the debugger says that a breakpoint is bound before the session has the
+/// answer that tells the breakpoint's identifier, the later word holds once the answer is there; and what it said of an identifier that no answer
+/// tells is forgotten.
+#[test]
+fn handle_event_when_a_breakpoint_changes_before_the_answer_that_names_it_should_keep_the_later_word() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    let step = played.session.set_breakpoints(cart(), vec![22, 9]);
+    played.take(step);
+    let (sequence, request) = played.receive().expect("the session tells the debugger");
+    let status = |id: i64, line: u32| BreakpointStatus { id: AdapterBreakpointId::new(id), line, is_bound: true, message: None, end_line: None, source: None };
+    let waiting = "The breakpoint is pending and will be resolved when debugging starts.";
+    let said =
+        json!({"breakpoints": [{"id": 5, "line": 22, "verified": false, "message": waiting}, {"id": 6, "line": 9, "verified": false, "message": waiting}]});
+
+    // Act
+    played.report(DebugAdapterEvent::BreakpointChanged { status: status(6, 9) });
+    played.report(DebugAdapterEvent::BreakpointChanged { status: status(6, 10) });
+    played.report(DebugAdapterEvent::BreakpointChanged { status: status(77, 1) });
+    let before_the_answer = cart_breakpoints(&played);
+    let answered = played.answer(sequence, &request, &said);
+    let after_the_answer = cart_breakpoints(&played);
+    let again = played.session.set_breakpoints(cart(), vec![1]);
+    played.take(again);
+    let told_again = played.answer_breakpoints(&json!([{"id": 77, "line": 1, "verified": false, "message": waiting}]));
+
+    // Assert
+    assert_eq!((answered, told_again), (Some(()), Some(set_cart_breakpoints(&[1]))));
+    let unknown = |line: u32| SessionBreakpoint { line, binding: BreakpointBinding::Unknown };
+    assert_eq!(before_the_answer, [unknown(22), unknown(9)]);
+    let expected = [
+        SessionBreakpoint { line: 22, binding: BreakpointBinding::NotBound { reason: waiting.to_owned() } },
+        SessionBreakpoint { line: 9, binding: BreakpointBinding::Bound { line: 10 } },
+    ];
+    assert_eq!(after_the_answer, expected);
+    assert_eq!(cart_breakpoints(&played), [SessionBreakpoint { line: 1, binding: BreakpointBinding::NotBound { reason: waiting.to_owned() } }]);
 }

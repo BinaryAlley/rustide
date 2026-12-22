@@ -9,6 +9,8 @@ pub enum DebugSessionEvent {
     StateChanged,
     /// What the session knows of the frames of the thread that paused changed.
     FramesChanged,
+    /// What the session knows of breakpoints changed: which there are, or what the debugger says about one.
+    BreakpointsChanged,
     /// The program or the debugger wrote `text`, which is one or more whole lines, or what was left of a line when the session ended (DEBUGRUN-006).
     Output {
         /// Who wrote it, and where.

@@ -30,6 +30,11 @@ pub(crate) enum AnswerPurpose {
         /// How often the session had paused when it asked.
         pause_count: u64,
     },
+    /// Telling the breakpoints of a source file.
+    SettingBreakpoints {
+        /// Which telling of breakpoints of the session it is: an answer to an earlier one for the same file says nothing about the present breakpoints.
+        revision: u64,
+    },
 }
 
 /// An answer of the debugger that a [`crate::DebugSession`] waits for. Dropping it tells the debugger that its request is not wanted any more

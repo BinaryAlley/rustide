@@ -8,10 +8,12 @@ use std::{
 
 use async_channel::Receiver;
 use rustide_debug_adapter::{
-    AdapterRequest, DebugAdapterClient, DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason, fixtures::FakeDebugAdapter,
+    AdapterRequest, BreakpointLine, DebugAdapterClient, DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason, SourceFile,
+    fixtures::FakeDebugAdapter,
 };
 use rustide_workspace::{
-    DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PausedFrames, PendingDebugAnswer,
+    BreakpointBinding, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PausedFrames, PendingDebugAnswer,
+    SessionBreakpoint,
 };
 use serde_json::json;
 
@@ -246,4 +248,47 @@ fn debug_session_when_the_program_pauses_should_know_the_frames_until_it_runs_on
     assert_eq!(names, (vec!["Shop.App.Cart.Total()".to_owned(), "System.Environment.CallEntryPoint()".to_owned()], Some(2)));
     assert_eq!(driven.session.frames(), &PausedFrames::Unknown);
     assert!(driven.events.contains(&DebugSessionEvent::FramesChanged), "events: {:?}", driven.events);
+}
+
+/// Covers BREAKPOINT-004 and BREAKPOINT-013: breakpoints that were set before the session started are told to the debugger before the program runs and
+/// are bound once it does; one that is set while the program runs is bound at once; and when the session ends, nothing is known of them any more.
+#[test]
+fn debug_session_when_breakpoints_are_set_before_and_during_the_session_should_know_where_they_are_bound() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    let program = fake_adapter.next_program().expect("the client starts its debugger");
+    let mut driven = DrivenSession::start(fake_adapter, client, launch(false));
+    let cart = SourceFile { name: "Cart.cs".to_owned(), path: "shop/Cart.cs".to_owned() };
+    let till = SourceFile { name: "Till.cs".to_owned(), path: "shop/Till.cs".to_owned() };
+    let bound = |line: u32| SessionBreakpoint { line, binding: BreakpointBinding::Bound { line } };
+    let are_bound = |session: &DebugSession, path: &str, count: usize| {
+        let breakpoints = session.breakpoints_of(path);
+        breakpoints.len() == count && breakpoints.iter().all(|breakpoint| matches!(breakpoint.binding, BreakpointBinding::Bound { .. }))
+    };
+
+    // Act
+    let before = driven.session.set_breakpoints(cart.clone(), vec![22, 9]);
+    driven.take(before);
+    let has_bound_the_first = driven.drive_until(|session| are_bound(session, "shop/Cart.cs", 2));
+    let while_running = driven.session.state().clone();
+    let during = driven.session.set_breakpoints(till.clone(), vec![30]);
+    driven.take(during);
+    let has_bound_the_second = driven.drive_until(|session| are_bound(session, "shop/Till.cs", 1));
+    let first = driven.session.breakpoints_of("shop/Cart.cs").to_vec();
+    let second = driven.session.breakpoints_of("shop/Till.cs").to_vec();
+    program.exit(0);
+    let has_ended = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_)));
+
+    // Assert
+    assert_eq!((has_bound_the_first, has_bound_the_second, has_ended), (true, true, true));
+    assert_eq!(while_running, DebugSessionState::Running);
+    assert_eq!((first, second), (vec![bound(22), bound(9)], vec![bound(30)]));
+    assert_eq!(driven.session.breakpoints().count(), 0);
+    let requests = program.requests();
+    let position = |wanted: &AdapterRequest| requests.iter().position(|request| request == wanted);
+    let told_first = position(&AdapterRequest::SetBreakpoints { source: cart, breakpoints: vec![BreakpointLine { line: 22 }, BreakpointLine { line: 9 }] });
+    let let_go = position(&AdapterRequest::ConfigurationDone);
+    assert!(told_first.is_some() && told_first < let_go, "requests: {requests:?}");
+    assert!(position(&AdapterRequest::SetBreakpoints { source: till, breakpoints: vec![BreakpointLine { line: 30 }] }) > let_go, "requests: {requests:?}");
 }
