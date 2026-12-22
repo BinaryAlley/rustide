@@ -10,9 +10,9 @@ use gpui::{
 };
 use rustide_commands::MenuItem;
 use rustide_editor::EditorModel;
-use rustide_theme::Theme;
+use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{
-    ActiveTheme, MarkTrack, MenuPopup, MenuPopupEvent, TooltipView, character_width, editor_font, icon, text_width, to_color, to_pixels,
+    ActiveTheme, MarkTrack, MenuPopup, MenuPopupEvent, TooltipView, character_width, editor_font, icon, icon_of_size, text_width, to_color, to_pixels,
 };
 
 use crate::{
@@ -56,6 +56,7 @@ impl EditorView {
         let paint = EditorPaint {
             searched_area: self.marks.searched_area(model, &frame, (&geometry, viewport)),
             marks: self.marks.behind_text(model, &frame, (&geometry, viewport), metrics.editor_caret_width.get(), &theme.colors),
+            text_colors: self.marks.text_colors(model, &frame, (&geometry, viewport), &theme.colors),
             scroll_bar_marks: self.marks.in_scroll_bar(&theme.colors),
             scroll_bar_mark_place: (metrics.editor_scroll_mark_left.get(), metrics.editor_scroll_mark_width.get()),
             change_marks,
@@ -83,9 +84,28 @@ impl EditorView {
             focus_handle: self.focus_handle.clone(),
         };
         let mut icons = self.render_inheritance_icons(&paint, theme, window, context);
+        icons.extend(self.render_mark_icons(model, &paint, theme, window));
         icons.extend(self.render_marked_block(&paint.geometry, theme));
         icons.extend(self.render_embedded(&paint.geometry, scroll_bar_width, theme, window, context));
         self.render_text_container(paint, scroll_bar_width, mark_tooltips, icons, context)
+    }
+
+    /// Returns the icons that marks have in the margin left of the line numbers, over the text canvas: each in the middle of that margin and of the row of
+    /// the line in which its mark begins (DEBUGRUN-040).
+    fn render_mark_icons(&self, model: &EditorModel, paint: &EditorPaint, theme: &Theme, window: &Window) -> Vec<AnyElement> {
+        let geometry = &paint.geometry;
+        let side = theme.metrics.icon_size.get() * geometry.scale;
+        let left = (geometry.indicator_right - side) / 2.0;
+        let in_margin = self.marks.margin_icons(model, &paint.frame);
+        in_margin
+            .into_iter()
+            .map(|(line, row_top, name)| {
+                let selector = format!("editor-mark-icon-{line}");
+                let top = row_top + (geometry.line_height - side) / 2.0;
+                let drawn = icon_of_size(name, LogicalPixels::new(side), window);
+                div().debug_selector(move || selector).absolute().left(px(left)).top(px(top)).child(drawn).into_any_element()
+            })
+            .collect()
     }
 
     /// Returns the change marks of the margin and of the scroll bar for the frame, and an invisible element with a tooltip over each margin mark

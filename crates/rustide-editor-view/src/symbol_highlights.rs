@@ -32,6 +32,8 @@ static DEFINITION: TextMarkKind = TextMarkKind {
     fill: |colors| colors.symbol_definition,
     border: Some(|colors| colors.symbol_definition_border),
     scroll_bar: None,
+    text: None,
+    margin_icon: None,
 };
 
 /// The mark of every other place.
@@ -41,6 +43,8 @@ static REFERENCE: TextMarkKind = TextMarkKind {
     fill: |colors| colors.symbol_reference,
     border: Some(|colors| colors.symbol_reference_border),
     scroll_bar: None,
+    text: None,
+    margin_icon: None,
 };
 
 /// The marked symbol of an editor and the request for it.

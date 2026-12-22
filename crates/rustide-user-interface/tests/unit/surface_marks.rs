@@ -1,14 +1,28 @@
-//! Unit tests for [`SurfaceMarks`]: what it knows of marks over others. What it draws is tested where a text is shown.
+//! Unit tests for [`SurfaceMarks`]: what it knows of marks over others, and which text colors and margin icons its kinds ask for. What it draws is
+//! tested where a text is shown.
 
-use std::{ops::Range, sync::Arc};
+use std::{cell::Cell, ops::Range, sync::Arc};
 
 use rustide_editor::{EditorModel, EditorSettings, TextMarks};
-use rustide_text::{ByteOffset, LineEnding};
+use rustide_text::{ByteOffset, LineEnding, LineIndex};
+use rustide_theme::Theme;
 
-use crate::{SurfaceMarks, TextMarkKind};
+use crate::{ShownLine, SurfaceMarks, TextMarkKind};
 
 /// The kind of the marks in these tests.
-static KIND: TextMarkKind = TextMarkKind { id: "test.mark", order: 5, fill: |colors| colors.find_match, border: None, scroll_bar: None };
+static KIND: TextMarkKind =
+    TextMarkKind { id: "test.mark", order: 5, fill: |colors| colors.find_match, border: None, scroll_bar: None, text: None, margin_icon: None };
+
+/// A kind whose marks color their text and have an icon in the margin.
+static STATEMENT: TextMarkKind = TextMarkKind {
+    id: "test.statement",
+    order: 6,
+    fill: |colors| colors.next_statement_fill,
+    border: None,
+    scroll_bar: None,
+    text: Some(|colors| colors.next_statement_text),
+    margin_icon: Some("show-next-statement"),
+};
 
 /// Returns `range` as offsets.
 const fn offsets(range: Range<usize>) -> Range<ByteOffset> {
@@ -36,4 +50,73 @@ fn has_mark_over_when_asked_should_know_only_the_same_range_of_a_higher_kind() {
         // Assert
         assert_eq!(is_over, expected, "case: {case}");
     }
+}
+
+/// Returns a mark at `place` of the text of `model` as it is now.
+///
+/// # Panics
+///
+/// Panics when `place` is no mark, which makes the test fail.
+fn mark_at(model: &EditorModel, place: Range<usize>) -> TextMarks {
+    TextMarks::new(Arc::from([offsets(place)]), model.version()).expect("one range is in order")
+}
+
+/// Covers DEBUGRUN-040: the text over a mark has the color of the mark's kind where the kind has one, and keeps its own otherwise.
+#[test]
+fn text_colors_when_kinds_have_marks_should_tell_the_columns_of_those_that_color_their_text() {
+    // Arrange
+    let model = EditorModel::new("one two\n    three;\n", LineEnding::LineFeed, EditorSettings::default());
+    let mut marks = SurfaceMarks::default();
+    marks.set(&KIND, Some(mark_at(&model, 0..3)));
+    marks.set(&STATEMENT, Some(mark_at(&model, 12..18)));
+    let colors = Theme::dark().colors;
+    let lines = (0..2).filter_map(|line| Some((line, ShownLine::new(&model, LineIndex::new(line), 0..200)?)));
+
+    // Act
+    let colored = marks.text_colors(&model, lines, &colors);
+
+    // Assert
+    assert_eq!(colored, [(1, 4..10, colors.next_statement_text)]);
+}
+
+/// Covers DEBUGRUN-040: the icon of a kind stands beside the line in which a mark of it begins, and beside no line in which the mark only goes on.
+#[test]
+fn margin_icons_when_a_mark_spans_lines_should_tell_the_line_in_which_it_begins() {
+    // Arrange
+    let model = EditorModel::new("one\ntwo(\n  three);\nfour\n", LineEnding::LineFeed, EditorSettings::default());
+    let mut marks = SurfaceMarks::default();
+    marks.set(&KIND, Some(mark_at(&model, 0..3)));
+    marks.set(&STATEMENT, Some(mark_at(&model, 4..18)));
+
+    // Act
+    let icons = marks.margin_icons(&model, (0..4).map(|line| (line, LineIndex::new(line))));
+
+    // Assert
+    assert_eq!(icons, [(1, "show-next-statement")]);
+}
+
+/// Covers the contract of [`TextMarkKind`]: kinds that leave the text its colors and have no icon cost nothing, so the lines are not even looked at.
+#[test]
+fn text_colors_and_margin_icons_when_no_kind_has_them_should_not_look_at_the_lines() {
+    // Arrange
+    let model = EditorModel::new("one two\n", LineEnding::LineFeed, EditorSettings::default());
+    let mut marks = SurfaceMarks::default();
+    marks.set(&KIND, Some(mark_at(&model, 0..3)));
+    let looked_at = Cell::new(0_usize);
+    let counted = |line: usize| {
+        looked_at.set(looked_at.get() + 1);
+        line
+    };
+
+    // Act
+    let colored = marks.text_colors(
+        &model,
+        (0..1).filter_map(|line| Some((counted(line), ShownLine::new(&model, LineIndex::new(line), 0..200)?))),
+        &Theme::dark().colors,
+    );
+    let icons = marks.margin_icons(&model, (0..1).map(|line| (counted(line), LineIndex::new(line))));
+
+    // Assert
+    assert!(colored.is_empty() && icons.is_empty());
+    assert_eq!(looked_at.get(), 0);
 }

@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use rustide_editor::{EditorModel, TextMarks};
 use rustide_text::{ByteOffset, LineIndex};
-use rustide_theme::ThemeColors;
+use rustide_theme::{ThemeColor, ThemeColors};
 use rustide_user_interface::{AreaColumns, ColoredMarks, MarkTrack, ShownLine, SurfaceMarks, TextMarkKind};
 
 use crate::{
@@ -72,6 +72,26 @@ impl EditorMarks {
             .into_iter()
             .map(|ColoredMarks { color, border, places }| ColoredMarks { color, border, places: places.into_iter().map(in_pixels).collect() })
             .collect()
+    }
+
+    /// Returns the columns whose text is drawn in the color of a mark instead of its own, each with the number of its line, in the order in which they are
+    /// drawn (DEBUGRUN-040). `frame` shows `model` in `viewport`.
+    pub(crate) fn text_colors(
+        &self,
+        model: &EditorModel,
+        frame: &EditorFrame,
+        (geometry, viewport): (&EditorGeometry, Viewport),
+        colors: &ThemeColors,
+    ) -> Vec<(usize, Range<usize>, ThemeColor)> {
+        let colored = self.marks.text_colors(model, shown_lines(model, frame, (geometry, viewport)), colors);
+        colored.into_iter().map(|(row, columns, color)| (row.number, columns, color)).collect()
+    }
+
+    /// Returns the icons of the marks in the margin, each with the number and the top of the row beside which it stands, in the order in which they are
+    /// drawn (DEBUGRUN-040). `frame` shows `model`.
+    pub(crate) fn margin_icons(&self, model: &EditorModel, frame: &EditorFrame) -> Vec<(usize, f32, &'static str)> {
+        let rows = frame.rows.iter().map(|row| (row, LineIndex::new(row.number.saturating_sub(1))));
+        self.marks.margin_icons(model, rows).into_iter().map(|(row, icon)| (row.number, row.top, icon)).collect()
     }
 
     /// Brings the places of the marks in the scroll bar up to date, which are in `track`.

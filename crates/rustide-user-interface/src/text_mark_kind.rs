@@ -17,4 +17,10 @@ pub struct TextMarkKind {
     pub border: Option<fn(&ThemeColors) -> ThemeColor>,
     /// The theme token of its marks in the vertical scroll bar, such as [`ThemeColors::find_match_scroll_bar`], or `None` when it has none there.
     pub scroll_bar: Option<fn(&ThemeColors) -> ThemeColor>,
+    /// The theme token of the text over the fill, such as [`ThemeColors::next_statement_text`], for a fill on which the colors of code cannot be read; `None`
+    /// when the text keeps its own colors. Where kinds with such a color cover each other, the text has that of the one drawn last.
+    pub text: Option<fn(&ThemeColors) -> ThemeColor>,
+    /// The name of the icon that stands in the margin beside the line in which a mark begins, such as the arrow of the next statement; `None` when it has
+    /// none. Icons of several kinds in one line lie over each other in the order of the kinds. A view without such a margin shows none.
+    pub margin_icon: Option<&'static str>,
 }

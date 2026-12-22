@@ -58,6 +58,8 @@ pub(crate) struct FrameRow {
     pub(crate) runs: Vec<ClassifiedRun>,
     /// Where the visible text starts.
     pub(crate) text_left: f32,
+    /// The column of the line at which the visible text starts.
+    pub(crate) first_column: usize,
     /// The box that stands for the hidden text, when the row is a collapsed region (EDITOR-016).
     pub(crate) collapsed_box: Option<CollapsedBox>,
 }
@@ -229,6 +231,7 @@ impl EditorFrame {
             text: visible,
             runs,
             text_left: geometry.x_of_column(to_float(visible_start), viewport.scroll_left),
+            first_column: visible_start,
             collapsed_box,
         });
     }

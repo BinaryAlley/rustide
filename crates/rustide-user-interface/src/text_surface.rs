@@ -20,6 +20,8 @@ use crate::{CornerBox, ScrollPlace, TextMarkKind, TextSurfaceFocus, TypingReceiv
 ///
 /// - Marks move with edits at once and by themselves. The feature replaces them when it has newer ones, and need not hurry.
 /// - Marks of a version that the text does not know are not drawn, and a view that begins with a new text takes all marks away.
+/// - What a mark looks like is all in its kind ([`TextMarkKind`]). Every view draws the fill and the border. The color of the text over a mark and the icon in
+///   the margin are drawn by the text editor; a view that colors no text or has no such margin, such as the Output window, leaves them out.
 /// - Only marks in view are looked up for drawing. Those of the scroll bar are worked out again only when the marks, the text, the collapsed regions or the
 ///   height change, in a time that grows with the height of the bar and not with the number of marks. For that, after an edit that deleted or replaced very
 ///   many marks one by one, the bar may leave some of the others out until there are newer ones ([`TextMarks::first_from`]).

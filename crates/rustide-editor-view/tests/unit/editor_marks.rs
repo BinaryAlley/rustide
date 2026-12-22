@@ -14,7 +14,19 @@ use crate::{
 };
 
 /// The kind of the marks in these tests.
-static KIND: TextMarkKind = TextMarkKind { id: "test.mark", order: 1, fill: caret_color, border: None, scroll_bar: Some(caret_color) };
+static KIND: TextMarkKind =
+    TextMarkKind { id: "test.mark", order: 1, fill: caret_color, border: None, scroll_bar: Some(caret_color), text: None, margin_icon: None };
+
+/// A kind whose marks color their text and have an icon in the margin.
+static STATEMENT: TextMarkKind = TextMarkKind {
+    id: "test.statement",
+    order: 2,
+    fill: caret_color,
+    border: None,
+    scroll_bar: None,
+    text: Some(caret_color),
+    margin_icon: Some("show-next-statement"),
+};
 
 /// The width of a character.
 const CHARACTER: f32 = 8.0;
@@ -220,4 +232,64 @@ fn set_when_a_kind_has_marks_already_should_replace_them_and_take_them_away() {
     // Assert
     assert_eq!(replaced, [(0.0, 4.0, 3.0)]);
     assert!(behind_text(&marks, &model, 0.0).is_empty() && in_scroll_bar(&mut marks, &model).is_empty());
+}
+
+/// Returns marks of [`KIND`] at the first place of `places`, and of [`STATEMENT`] at the second.
+///
+/// # Panics
+///
+/// Panics when a place is no mark, which makes the test fail.
+fn statement_marks(model: &EditorModel, places: [Range<usize>; 2]) -> EditorMarks {
+    let [plain, statement] = places;
+    let mut marks = marks(model, [plain]);
+    let ranges: Arc<[Range<ByteOffset>]> = Arc::from([ByteOffset::new(statement.start)..ByteOffset::new(statement.end)]);
+    marks.set(&STATEMENT, Some(TextMarks::new(ranges, model.version()).expect("one range is in order")));
+    marks
+}
+
+/// Returns the geometry and the frame of a view of `model` that is scrolled `scroll_left` columns to the right.
+fn frame_of(model: &EditorModel, scroll_left: f32) -> (EditorGeometry, Viewport, EditorFrame) {
+    let theme = Theme::dark();
+    let geometry =
+        EditorGeometry::new(&theme.metrics, model.settings(), ZoomLevel::NORMAL, CHARACTER, model.snapshot().line_count(), InheritanceMarginPlace::Hidden);
+    let viewport = Viewport { scroll_top: 0.0, scroll_left, width: 800.0, height: 600.0 };
+    (geometry, viewport, EditorFrame::build(model, &geometry, viewport))
+}
+
+/// Covers DEBUGRUN-040: the text over a mark whose kind has a text color is drawn in it, in the columns of the mark that are in view, and the text over
+/// other marks keeps its colors.
+#[test]
+fn text_colors_when_the_view_is_scrolled_should_tell_the_columns_in_view_of_each_line() {
+    // Arrange
+    let model = model("one\n    total = price;\n");
+    let marks = statement_marks(&model, [0..3, 8..22]);
+    let colors = Theme::dark().colors;
+
+    for (scroll_left, expected) in [(0.0, 4..18), (6.0, 6..18)] {
+        // Act
+        let (geometry, viewport, frame) = frame_of(&model, scroll_left);
+        let colored = marks.text_colors(&model, &frame, (&geometry, viewport), &colors);
+
+        // Assert
+        assert_eq!(colored, [(2, expected, colors.caret)], "scrolled by {scroll_left}");
+    }
+}
+
+/// Covers DEBUGRUN-040: the icon of a kind stands beside the line in which its mark begins, also while that text is scrolled out of view sideways, and
+/// beside no line in which the mark only goes on.
+#[test]
+fn margin_icons_when_a_mark_spans_lines_should_stand_beside_the_line_in_which_it_begins() {
+    // Arrange
+    let model = model("one\ntwo(\n  three);\nfour\n");
+    let marks = statement_marks(&model, [0..3, 4..18]);
+
+    for scroll_left in [0.0, 50.0] {
+        // Act
+        let (geometry, _, frame) = frame_of(&model, scroll_left);
+        let icons = marks.margin_icons(&model, &frame);
+
+        // Assert
+        let in_rows: Vec<(usize, f32, &str)> = icons.iter().map(|(line, top, icon)| (*line, (top / geometry.line_height).round(), *icon)).collect();
+        assert_eq!(in_rows, [(2, 1.0, "show-next-statement")], "scrolled by {scroll_left}");
+    }
 }

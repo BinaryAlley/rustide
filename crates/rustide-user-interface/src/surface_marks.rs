@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use rustide_editor::TextMarks;
-use rustide_text::ByteOffset;
+use rustide_text::{ByteOffset, LineIndex};
 use rustide_theme::{ThemeColor, ThemeColors};
 
 use crate::{MarkTrack, MarkedText, ShownLine, TextMarkKind, scroll_bar_marks::ScrollBarMarks};
@@ -101,6 +101,45 @@ impl SurfaceMarks {
         drawn
     }
 
+    /// Returns the columns whose text has the color of a mark instead of its own ([`TextMarkKind::text`]) in each of `lines` of `text`, which are in view,
+    /// with what tells the line, in the order in which the kinds are drawn. While no kind with marks has such a color, `lines` are not looked at.
+    pub fn text_colors<Row: Copy>(
+        &self,
+        text: &impl MarkedText,
+        lines: impl IntoIterator<Item = (Row, ShownLine)>,
+        colors: &ThemeColors,
+    ) -> Vec<(Row, Range<usize>, ThemeColor)> {
+        let coloring: Vec<_> = self.known_kinds(text).filter_map(|(kind, marks)| Some((kind.text?(colors), marks, text.map_from(marks)))).collect();
+        if coloring.is_empty() {
+            return Vec::new();
+        }
+        let mut colored = Vec::new();
+        for (row, line) in lines {
+            for (color, marks, map) in &coloring {
+                let covered = marks.touching(line.range().clone(), map).into_iter().filter_map(|mark| line.columns_of(&mark));
+                colored.extend(covered.filter(|columns| !columns.is_empty()).map(|columns| (row, columns, *color)));
+            }
+        }
+        colored
+    }
+
+    /// Returns the icon of the margin ([`TextMarkKind::margin_icon`]) for each of `lines` of `text` in which a mark of a kind with one begins, with what
+    /// tells the line, in the order in which the kinds are drawn. While no kind with marks has an icon, `lines` are not looked at.
+    pub fn margin_icons<Row: Copy>(&self, text: &impl MarkedText, lines: impl IntoIterator<Item = (Row, LineIndex)>) -> Vec<(Row, &'static str)> {
+        let with_icon: Vec<_> = self.known_kinds(text).filter_map(|(kind, marks)| Some((kind.margin_icon?, marks, text.map_from(marks)))).collect();
+        if with_icon.is_empty() {
+            return Vec::new();
+        }
+        let snapshot = text.snapshot();
+        let mut icons = Vec::new();
+        for (row, line) in lines {
+            let (Some(start), Some(end)) = (snapshot.line_start(line), snapshot.line_end(line)) else { continue };
+            let begun = with_icon.iter().filter(|(_, marks, map)| marks.touching(start..end, map).iter().any(|mark| mark.start >= start));
+            icons.extend(begun.map(|(icon, ..)| (row, *icon)));
+        }
+        icons
+    }
+
     /// Brings the places of the marks in the scroll bar up to date, which are in `track`.
     pub fn follow_scroll_bar(&mut self, text: &impl MarkedText, track: MarkTrack) {
         let is_current = self.scroll_bar.as_mut().is_some_and(|made| made.follow(&self.kinds, text, track));
@@ -113,6 +152,11 @@ impl SurfaceMarks {
     pub fn in_scroll_bar(&self, colors: &ThemeColors) -> Vec<ColoredMarks<Range<f32>>> {
         let kinds = self.scroll_bar.iter().flat_map(ScrollBarMarks::places);
         kinds.filter_map(|(kind, places)| Some(ColoredMarks { color: kind.scroll_bar?(colors), border: None, places })).collect()
+    }
+
+    /// Returns the kinds that have marks which `text` knows, in the order in which they are drawn, each with its marks.
+    fn known_kinds<'marks>(&'marks self, text: &impl MarkedText) -> impl Iterator<Item = (&'static TextMarkKind, &'marks TextMarks)> {
+        self.kinds.iter().filter(|(_, marks)| text.knows(marks)).map(|(kind, marks)| (*kind, marks))
     }
 }
 

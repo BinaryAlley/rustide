@@ -13,7 +13,7 @@ use rustide_user_interface::{ChangeMarkKind, ColoredMarks, TypingReceiver, to_co
 use crate::{
     EditorView,
     change_tracking::{FrameChangeMark, ScrollBarChangeMark},
-    editor_frame::{ClassifiedRun, CollapsedBox, EditorFrame, FrameOutline, FrameRectangle},
+    editor_frame::{CollapsedBox, EditorFrame, FrameOutline, FrameRectangle, FrameRow},
     editor_geometry::{EditorGeometry, mark_top, vertical_thumb},
 };
 
@@ -25,6 +25,8 @@ pub(crate) struct EditorPaint {
     pub(crate) searched_area: Vec<FrameRectangle>,
     /// The marks behind the text, in the order in which they are painted.
     pub(crate) marks: Vec<ColoredMarks<FrameRectangle>>,
+    /// The columns whose text has the color of a mark instead of its own, each with the number of its line, the later over the earlier (DEBUGRUN-040).
+    pub(crate) text_colors: Vec<(usize, Range<usize>, ThemeColor)>,
     /// The marks in the vertical scroll bar, from their top to their bottom, in the order in which they are painted.
     pub(crate) scroll_bar_marks: Vec<ColoredMarks<Range<f32>>>,
     /// The change marks beside added, changed and deleted lines (EDITOR-007, EDITOR-133).
@@ -121,6 +123,17 @@ struct LinesBoxStyle {
     stripe_period: f32,
     /// The thickness of a diagonal stripe, at the zoom.
     stripe_thickness: f32,
+}
+
+/// A part of a row's visible text that is painted in one color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ColoredRun {
+    /// Its length in bytes of the visible text.
+    length: usize,
+    /// Its color.
+    color: ThemeColor,
+    /// Whether it is underlined, as a link is (SYNTAX-001).
+    is_underlined: bool,
 }
 
 /// Returns the text area of the editor drawn in `bounds`: all but the vertical scroll bar.
@@ -252,7 +265,7 @@ fn paint_text(text: &str, origin: gpui::Point<Pixels>, color: Hsla, paint: &Edit
 /// Paints the text of the rows and the boxes of collapsed regions in them.
 fn paint_rows(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window, app: &mut App) {
     for row in &paint.frame.rows {
-        paint_classified_text(&row.text, &row.runs, at(row.text_left, row.top), paint, window, app);
+        paint_classified_text(row, at(row.text_left, row.top), paint, window, app);
         if let Some(collapsed) = &row.collapsed_box {
             paint_collapsed_box(collapsed, at, paint, window, app);
         }
@@ -271,26 +284,54 @@ fn paint_hints(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels
     }
 }
 
-/// Paints a row's `text` at `origin`, each of its `runs` in the color its classification has in the theme, or in the
-/// plain text color (specs/editor/syntax-coloring.md). Only the color changes, and links are underlined (SYNTAX-001).
-fn paint_classified_text(text: &str, runs: &[ClassifiedRun], origin: gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
-    if text.is_empty() {
+/// Paints the text of `row` at `origin`, each of its runs in the color its classification has in the theme, or in the plain text color
+/// (specs/editor/syntax-coloring.md). Only the color changes, and links are underlined (SYNTAX-001). The text over a mark whose kind has a text color is
+/// in that color instead (DEBUGRUN-040).
+fn paint_classified_text(row: &FrameRow, origin: gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
+    if row.text.is_empty() {
         return;
     }
-    let plain = to_color(paint.colors.editor_text);
-    let text_runs: Vec<TextRun> = runs
-        .iter()
+    let plain = paint.colors.editor_text;
+    let classified = row.runs.iter().map(|run| {
+        let style = run.classification.and_then(|classification| paint.classification_styles.style_for(classification.name()));
+        ColoredRun { length: run.length, color: style.map_or(plain, |found| found.color), is_underlined: style.is_some_and(|found| found.is_underlined) }
+    });
+    let of_marks: Vec<(Range<usize>, ThemeColor)> =
+        paint.text_colors.iter().filter(|(line, ..)| *line == row.number).map(|(_, columns, color)| (columns.clone(), *color)).collect();
+    let colored = if of_marks.is_empty() { classified.collect() } else { with_text_colors(&row.text, row.first_column, classified.collect(), &of_marks) };
+    let text_runs: Vec<TextRun> = colored
+        .into_iter()
         .map(|run| {
-            let style = run.classification.and_then(|classification| paint.classification_styles.style_for(classification.name()));
-            let color = style.map_or(plain, |found| to_color(found.color));
-            let underline = style.filter(|found| found.is_underlined).map(|_| UnderlineStyle { thickness: px(1.0), color: Some(color), wavy: false });
+            let color = to_color(run.color);
+            let underline = run.is_underlined.then_some(UnderlineStyle { thickness: px(1.0), color: Some(color), wavy: false });
             TextRun { len: run.length, font: paint.font.clone(), color, background_color: None, underline, strikethrough: None }
         })
         .collect();
-    let line = window.text_system().shape_line(SharedString::from(text.to_owned()), paint.font_size, &text_runs, None);
+    let line = window.text_system().shape_line(SharedString::from(row.text.clone()), paint.font_size, &text_runs, None);
     if let Err(error) = line.paint(origin, px(paint.geometry.line_height), TextAlign::Left, None, window, app) {
         tracing::warn!(%error, "a line of editor text could not be painted");
     }
+}
+
+/// Returns `runs` of the visible `text` of a row, which begins at the column `first_column` of its line, with the text in each of the `colored` columns
+/// in the color given for them, the later over the earlier. What is underlined stays so.
+fn with_text_colors(text: &str, first_column: usize, mut runs: Vec<ColoredRun>, colored: &[(Range<usize>, ThemeColor)]) -> Vec<ColoredRun> {
+    // The visible text has one character for each column, as tabs are drawn as spaces.
+    let offset_of = |column: usize| text.char_indices().nth(column.saturating_sub(first_column)).map_or(text.len(), |(offset, _)| offset);
+    for (columns, mark_color) in colored {
+        let (start, end) = (offset_of(columns.start), offset_of(columns.end));
+        let mut recolored = Vec::with_capacity(runs.len().saturating_add(2));
+        let mut run_start = 0_usize;
+        for run in runs {
+            let run_end = run_start.saturating_add(run.length);
+            let (from, to) = (start.clamp(run_start, run_end), end.clamp(run_start, run_end));
+            let parts = [(from.saturating_sub(run_start), run.color), (to.saturating_sub(from), *mark_color), (run_end.saturating_sub(to), run.color)];
+            recolored.extend(parts.into_iter().filter(|(length, _)| *length > 0).map(|(length, color)| ColoredRun { length, color, ..run }));
+            run_start = run_end;
+        }
+        runs = recolored;
+    }
+    runs
 }
 
 /// Returns the width of `text` in the editor font.
@@ -514,3 +555,7 @@ fn paint_scroll_bar_change_mark(mark: &ScrollBarChangeMark, at: &impl Fn(f32, f3
     };
     paint_lines_box(bounds, style, &paint.colors, window);
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/editor_painter.rs"]
+mod tests;

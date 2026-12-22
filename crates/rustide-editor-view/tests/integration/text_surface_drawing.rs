@@ -8,7 +8,8 @@ use rustide_commands::{Command, CommandId};
 use rustide_user_interface::{CommandDispatcher, TextSurfaceFocus, install_key_bindings};
 
 use crate::text_surface_shell::{
-    BOX, ColorOf, LOWER, SurfaceShell, TEXT_ONLY, UPPER, line_range, lower_fill, lower_scroll_bar, numbered_lines, offsets, upper_fill, upper_scroll_bar,
+    BOX, ColorOf, LOWER, SurfaceShell, TEXT_ONLY, UPPER, WITH_ICON, line_range, lower_fill, lower_scroll_bar, numbered_lines, offsets, upper_fill,
+    upper_scroll_bar,
 };
 
 /// The bounds of each of `quads`.
@@ -318,4 +319,30 @@ fn set_searched_area_when_lines_are_searched_should_paint_one_rectangle_in_each_
     assert!(moved.len() == 3 && moved[0].top() > painted[0].top(), "{painted:?}, {moved:?}");
     shell.update(|surface, app| surface.set_searched_area(None, app));
     assert!(shell.painted(fill).is_empty());
+}
+
+/// Covers DEBUGRUN-040: a kind with an icon has it in the margin left of the line numbers, beside the line in which its mark begins and beside no other,
+/// and the icon goes with the marks.
+#[test]
+fn set_marks_when_the_kind_has_a_margin_icon_should_draw_it_beside_the_line_in_which_the_mark_begins() {
+    // Arrange
+    let text = "one\ntwo(\n  three);\nfour\n";
+    let mut shell = SurfaceShell::new("Statement.txt", text).expect("the document opens");
+    shell.mark(&LOWER, slice::from_ref(&(4..7)));
+    let fill = bounds_of(&shell.painted(lower_fill)).first().copied().expect("the mark is painted");
+    let scale = shell.window.update(|window, _| window.scale_factor());
+
+    // Act
+    shell.mark(&WITH_ICON, slice::from_ref(&(4..18)));
+    let selectors = ["editor-mark-icon-1", "editor-mark-icon-2", "editor-mark-icon-3", "editor-mark-icon-4"];
+    let [first, second, third, fourth] = selectors.map(|selector| shell.window.debug_bounds(selector).map(|bounds| bounds.scale(scale)));
+    shell.update(|surface, app| surface.set_marks(&WITH_ICON, None, app));
+    let is_left_behind = shell.window.debug_bounds("editor-mark-icon-2").is_some();
+
+    // Assert
+    assert!(first.is_none() && third.is_none() && fourth.is_none(), "the icon is beside the second line only: {first:?}, {third:?}, {fourth:?}");
+    let icon = second.expect("the icon is beside the line in which the mark begins");
+    assert!(icon.right() < fill.left(), "the icon is left of the text: {icon:?}, {fill:?}");
+    assert!(icon.top() >= fill.top() && icon.bottom() <= fill.bottom(), "the icon is in the row of its line: {icon:?}, {fill:?}");
+    assert!(!is_left_behind);
 }

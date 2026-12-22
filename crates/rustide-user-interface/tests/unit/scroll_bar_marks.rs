@@ -9,8 +9,15 @@ use super::{Pixels, ScrollBarMarks};
 use crate::{MarkTrack, TextMarkKind};
 
 /// The kind of the marks in these tests.
-static KIND: TextMarkKind =
-    TextMarkKind { id: "test.mark", order: 1, fill: |colors| colors.find_match, border: None, scroll_bar: Some(|colors| colors.find_match_scroll_bar) };
+static KIND: TextMarkKind = TextMarkKind {
+    id: "test.mark",
+    order: 1,
+    fill: |colors| colors.find_match,
+    border: None,
+    scroll_bar: Some(|colors| colors.find_match_scroll_bar),
+    text: None,
+    margin_icon: None,
+};
 
 /// The height of the scroll bar.
 const BAR: f32 = 300.0;
