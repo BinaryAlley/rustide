@@ -19,6 +19,7 @@ use rustide::{Workbench, assets_folder, main_window_bounds, open_main_window, st
 use rustide_automation::{AutomationEndpoint, AutomationRequest, AutomationResponse, RunOutcome, answer_request, listen_for_automation, start_automation};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_csharp::register_csharp;
+use rustide_debug_adapter::fixtures::FakeDebugAdapter;
 use rustide_git::{GitServiceOptions, RepositoryReading, fixtures::FakeRepositoryReader};
 use rustide_host_protocol::MessageToHost;
 use rustide_platform::FolderWatch;
@@ -147,6 +148,26 @@ fn create_when_called_should_register_the_built_in_features_once() {
     let states: Vec<&str> = context.read(StateRegistry::states).into_iter().map(|(id, _)| id).collect();
     assert_eq!(states, STATES);
     assert_eq!(context.read(StatusMessage::text).as_ref(), StatusMessage::READY);
+}
+
+/// The seam of the debugging tests: a workbench whose debugger is the one the test gives has every built-in feature, and making it starts no debugger.
+/// That a debugging session talks to that debugger is tested where the sessions are.
+#[test]
+fn create_with_debugger_when_called_should_register_the_built_in_features_and_start_no_debugger() {
+    // Arrange
+    let context = TestAppContext::single();
+    let fake_adapter = FakeDebugAdapter::answering();
+
+    // Act
+    let created =
+        context.update(|app| Workbench::create_with_debugger(app, host_that_cannot_start(), git_that_reads_nothing(), fake_adapter.connector()).map(|_| ()));
+
+    // Assert
+    assert!(created.is_ok(), "created: {created:?}");
+    let states: Vec<&str> = context.read(StateRegistry::states).into_iter().map(|(id, _)| id).collect();
+    assert_eq!(states, STATES);
+    assert!(context.read(|app| CommandDispatcher::command(app, CommandId::new("debug.start")).is_some()), "the start command is registered");
+    assert_eq!(fake_adapter.start_count(), 0);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! The [`Workbench`] type: the services and built-in features of one running Rustide.
 
 use std::{
-    env,
+    convert, env,
     path::{Path, PathBuf},
 };
 
@@ -9,6 +9,7 @@ use gpui::{App, AppContext as _, Bounds, Context, Entity, Focusable as _, QuitMo
 use rustide_automation::start_automation;
 use rustide_build::{BuildOptions, register_build};
 use rustide_csharp::register_csharp;
+use rustide_debug_adapter::{AdapterConnection, DebugAdapterError};
 use rustide_editor_view::{register_symbol_results_window, register_text_editor};
 use rustide_error_list_window::register_error_list_window;
 use rustide_find_in_files::{FindInFiles, register_find_windows};
@@ -57,6 +58,33 @@ impl Workbench {
     /// Returns an error when a command or state is registered twice, which means this was called twice, or when the C#
     /// grammar and its highlight query do not load together.
     pub fn create_with_git(app: &mut App, host_options: HostLaunchOptions, git_options: GitServiceOptions) -> anyhow::Result<Self> {
+        Self::create_with_build_options(app, host_options, git_options, convert::identity)
+    }
+
+    /// Sets up the services as [`Workbench::create_with_git`] does, with the debugger of each debugging session reached over the connection that `connect`
+    /// returns, instead of the debugger that stands beside Rustide: for tests that start no real debugger. `connect` is called on a background thread, once
+    /// for each session.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`Workbench::create_with_git`].
+    pub fn create_with_debugger(
+        app: &mut App,
+        host_options: HostLaunchOptions,
+        git_options: GitServiceOptions,
+        connect: impl Fn() -> Result<AdapterConnection, DebugAdapterError> + Send + Sync + 'static,
+    ) -> anyhow::Result<Self> {
+        Self::create_with_build_options(app, host_options, git_options, |build_options| build_options.with_debugger_connection(connect))
+    }
+
+    /// Sets up the services as [`Workbench::create_with_git`] says, with builds, starts and debugging sessions run as `configure` makes of the options
+    /// that this workbench would use.
+    fn create_with_build_options(
+        app: &mut App,
+        host_options: HostLaunchOptions,
+        git_options: GitServiceOptions,
+        configure: impl FnOnce(BuildOptions) -> BuildOptions,
+    ) -> anyhow::Result<Self> {
         app.set_global(ActiveTheme(Theme::dark()));
         app.set_global(StatusMessage::default());
         LanguageHost::set(app, LanguageHostClient::start(host_options.clone()));
@@ -82,7 +110,7 @@ impl Workbench {
         let output_window = OutputWindow::create(app)?;
         OutputWindow::register_tool_window(&output_window, &docking, app)?;
         let configuration_folder = rustide_user_interface::configuration_folder(app);
-        let build_options = BuildOptions::new(host_options).with_configuration_folder(configuration_folder).with_console_host(console_host());
+        let build_options = configure(BuildOptions::new(host_options).with_configuration_folder(configuration_folder).with_console_host(console_host()));
         register_build(app, &solution, &documents, &docking, build_options)?;
         let find_in_files = FindInFiles::create(&solution, &documents, app)?;
         register_find_windows(&find_in_files, &docking, app)?;

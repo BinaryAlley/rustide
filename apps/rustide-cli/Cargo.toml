@@ -38,6 +38,7 @@ tracing.workspace = true
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 rustide-commands.workspace = true
+rustide-debug-adapter = { workspace = true, features = ["fixtures"] }
 rustide-editor-view.workspace = true
 rustide-git = { workspace = true, features = ["fixtures"] }
 rustide-host-protocol.workspace = true
