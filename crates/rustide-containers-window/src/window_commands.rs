@@ -32,6 +32,8 @@ pub(crate) const REFRESH: CommandId = CommandId::new("containers.refresh");
 pub(crate) const SELECT_CONTAINER: CommandId = CommandId::new("containers.select-container");
 /// Selects an image (CONTAINERS-120).
 pub(crate) const SELECT_IMAGE: CommandId = CommandId::new("containers.select-image");
+/// Selects a group, as a click on its row does (CONTAINERS-024).
+pub(crate) const SELECT_GROUP: CommandId = CommandId::new("containers.select-group");
 /// Opens or closes a group (CONTAINERS-120).
 pub(crate) const TOGGLE_GROUP: CommandId = CommandId::new("containers.toggle-group");
 /// Collapse All (CONTAINERS-069).
@@ -112,7 +114,7 @@ const REQUIRED_IMAGE: &[CommandParameter] = &[CommandParameter {
     is_required: true,
 }];
 
-/// The group that a command opens or closes.
+/// The group that a command selects, opens or closes.
 const REQUIRED_GROUP: &[CommandParameter] = &[CommandParameter {
     name: GROUP_ARGUMENT,
     description: "The name of a group of the selected list, as its row in the state containers.window says it.",
@@ -126,7 +128,7 @@ pub(crate) const fn show_command() -> Command {
 }
 
 /// Returns every other command of the window, each with what an AI agent needs for it (CONTAINERS-101).
-pub(crate) fn window_commands() -> [Command; 33] {
+pub(crate) fn window_commands() -> [Command; 34] {
     [
         Command::new(SHOW_CONTAINERS, "Containers"),
         Command::new(SHOW_IMAGES, "Images"),
@@ -141,6 +143,7 @@ pub(crate) fn window_commands() -> [Command; 33] {
         Command::new(REFRESH, "Refresh").with_icon("refresh"),
         Command::new(SELECT_CONTAINER, "Select Container").with_parameters(REQUIRED_CONTAINER),
         Command::new(SELECT_IMAGE, "Select Image").with_parameters(REQUIRED_IMAGE),
+        Command::new(SELECT_GROUP, "Select Group").with_parameters(REQUIRED_GROUP),
         Command::new(TOGGLE_GROUP, "Expand or Collapse Group").with_parameters(REQUIRED_GROUP),
         Command::new(COLLAPSE_ALL, "Collapse All").with_icon("collapse-all"),
         Command::new(START, "Start").with_icon("start").with_parameters(OPTIONAL_CONTAINER).with_agent_access(NEEDS_RUN_CONTAINERS),

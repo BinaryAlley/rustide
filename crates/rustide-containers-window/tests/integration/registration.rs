@@ -26,6 +26,7 @@ fn register_containers_window_when_called_should_register_the_command_of_every_c
         "containers.refresh",
         "containers.select-container",
         "containers.select-image",
+        "containers.select-group",
         "containers.toggle-group",
         "containers.collapse-all",
         "containers.start",
