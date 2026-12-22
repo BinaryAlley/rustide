@@ -95,7 +95,8 @@ a service that Rustide does not have yet; each such requirement says what is mis
   tokens, and the list follows without a restart (AGENTS.md rule 57).
 - **TASKLIST-014** (stage 1) — **Limits** (decision). A description is cut after 1,000 characters and ends with "..."
   then. At most 100,000 tasks are kept, the first ones in the order of TASKLIST-030; the state says that some are
-  left out (FINDFILES-041). A file that cannot be read as text has no tasks, and the state counts it.
+  left out (FINDFILES-041). A file that cannot be read as text has no tasks, and the state counts it; so does a file
+  of more than 64 MiB, which is not read.
 
 ### Keeping the list up to date
 
@@ -108,10 +109,12 @@ a service that Rustide does not have yet; each such requirement says what is mis
   the document is looked through again a short while after the last key, from its snapshot; until then its tasks stay
   on their lines, moved with the edits (AGENTS.md rule 25). Each answer carries the version of the snapshot it was
   worked out for, and one for a text that has changed since is dropped, because a newer one is on its way.
-- **TASKLIST-022** (stage 1) — **Files that are not open** are read from the disk: when looking begins; when the
-  solution's tree changes; when a document is saved, closed or discarded; and each time the command View > Task List
-  runs (decision). Then only a file whose size or time of last change is another one than when it was read is read
-  again. A file that another program changes in between shows its new tasks at the next of these moments.
+- **TASKLIST-022** (stage 1) — **Files that are not open** are read from the disk: when looking begins; a short
+  while after the solution's tree has changed; and each time the command View > Task List runs (decision). Then only
+  a file whose size or time of last change is another one than when it was read is read again. A file that another
+  program changes in between shows its new tasks at the next of these moments. The file of a document that is closed
+  is read again at once, and no other file for it; a document that is saved stays open, so its text counts as before
+  (TASKLIST-021; decision, revised 2026-12-22).
 - **TASKLIST-023** (stage 1) — When the solution closes, its tasks go; those of documents that stay open stay
   (decision). Tasks of a file that leaves the solution go, and those of a new one come.
 - **TASKLIST-024** (stage 1) — **Speed.** A file in which no token occurs at all, as plain text, is not parsed (decision);
@@ -145,7 +148,7 @@ a service that Rustide does not have yet; each such requirement says what is mis
   at it. The scope is "Entire Solution" each time Rustide starts (decision).
 - **TASKLIST-036** (stage 1) — **Search** (observed for the box; the rest as ERRORLIST-022 and FINDFILES-072): the box
   shows only the tasks that have its text in one of the columns shown, without regard to capitals, while the user
-  types. The order stays. Esc in the box empties it; Esc in an empty box goes to the active document, as everywhere
+  types. The glyph of the priority is no text, so its column is not searched (decision). The order stays. Esc in the box empties it; Esc in an empty box goes to the active document, as everywhere
   (DOCK-059).
 - **TASKLIST-037** (stage 1) — **Clear All Filters** (observed for the button and its tooltip, "Clear All Filters")
   sets the scope back to "Entire Solution" and empties the search box (ERRORLIST-020). It is enabled while the scope is
@@ -155,7 +158,9 @@ a service that Rustide does not have yet; each such requirement says what is mis
   choosing the checked row again ends the grouping; choosing another row groups by that one instead (decision, as
   ERRORLIST-021; in the product's lists of results each row switches a level on or off, FINDFILES-088, and that is
   stage 2 here). A group has a row with its name in bold and its number of tasks in parentheses, such as "Shop.Core
-  (12)", and can be collapsed and expanded like a tree node (THEMEDARK-336 to THEMEDARK-338). Groups stand in the
+  (12)", and can be collapsed and expanded like a tree node (THEMEDARK-336 to THEMEDARK-338). The name stands in the
+  Description column, or in the first column with text while that one is hidden, and the tasks of a group begin two
+  steps further right there (decision). Groups stand in the
   order of their names, those of Priority as High, Normal, Low, and the tasks inside keep their order or sorting.
   The group of the tasks without a project is named "No project" and comes last. A group of File is one file: two
   files with the same name in two folders are two groups. The grouping is remembered for the IDE (inferred). Groups
@@ -171,14 +176,16 @@ a service that Rustide does not have yet; each such requirement says what is mis
   on its task when rows above it come or go.
 - **TASKLIST-041** (stage 1) — **Going to a task**: a double click (documented) or Enter (inferred) opens the file with
   the caret before the token and moves the focus into the document. For a document that is open with unsaved changes
-  that is the token's place in the text as it is now. A file that is gone or cannot be opened says why in the status
-  bar, as opening an entry of the Error List does. A group row opens nothing; Enter and a double click collapse or
-  expand it (decision).
+  that is the token's place in the text as it is now. A task whose file no longer exists opens its document, which
+  says why the file could not be read, as an entry of the Error List does (ERRORLIST-026, OUTPUT-052; decision,
+  revised 2026-12-22); a path that no editor can open is refused with a message. A group row opens nothing; Enter and
+  a double click collapse or expand it (decision).
 - **TASKLIST-042** (stage 1) — **Next Task and Previous Task**, in the View menu (observed; no shortcut) and the context
   menu (observed), select the task after or before the selected one, in the order shown, and go to it as
   TASKLIST-041 does (documented). Without a selection they take the first or the last one; at an end they begin again
-  at the other (inferred, FINDFILES-035). Tasks in a collapsed group are passed over. When no task is shown, nothing
-  happens and the status bar says so: "The Task List shows no task." (decision, our words).
+  at the other (inferred, FINDFILES-035). Tasks in a collapsed group are passed over, and so is a task whose file no
+  editor can open. When no task is left, nothing happens and the status bar says so: "The Task List shows no task."
+  (decision, our words).
 - **TASKLIST-043** (stage 1) — **Copy**, Ctrl+C in the list (observed in the context menu, with its icon), writes one
   line for each selected task to the clipboard, in the order shown: the cells of the columns shown, with tabs between
   them, the priority as its word (decision). It is disabled while no task is selected.
@@ -302,6 +309,8 @@ main window.
 - **A token alone**, as in `// TODO`, is a task whose description is the token.
 - **Two comments on one line** can be two tasks with the same line and different columns.
 - **A document that is closed without saving** has the tasks of its file on the disk again (TASKLIST-022).
+- **A task that the scope, the search or a collapsed group hides** cannot be selected: the command says so
+  (AGENTS.md rule 30). Going to it by its id works, and selects nothing.
 - **A file changed by another program** while Rustide runs keeps its old tasks until one of the moments of
   TASKLIST-022. Going to such a task opens the file at the old line, as going to an old entry of the Error List does.
 - **The active document is no file of the solution**: "Current Project" shows no task, and "Current Document" shows
