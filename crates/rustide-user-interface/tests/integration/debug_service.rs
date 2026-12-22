@@ -1,0 +1,534 @@
+//! Integration tests for [`DebugService`] with the shell's states (specs/debugger/running-and-stepping.md): the session that a feature begins, what it
+//! does when it is told to, the state `debug.session` and the output "Debug".
+
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
+
+use gpui::{Context, Entity, TestAppContext};
+use rustide_debug_adapter::{
+    AdapterRequest, DebuggedThreadId, LaunchRequest,
+    fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
+};
+use rustide_user_interface::{DebugProgress, DebugService, DebugServiceError, DebugStart, OutputService, StatusMessage};
+use rustide_workspace::DebugStepKind;
+use serde_json::{Value, json};
+
+use crate::file_command_shell::{FileCommandShell, UNTOUCHED};
+
+/// How long a test waits for the fake debugger, which answers on a thread of its own.
+const WAIT_LIMIT: Duration = Duration::from_secs(10);
+
+/// The process of the program that the fake debugger starts.
+const PROCESS_ID: u32 = 4242;
+
+/// Returns the program that the sessions of these tests debug, which pauses at its first statement when `should_stop_at_entry` says so.
+fn launch(should_stop_at_entry: bool) -> LaunchRequest {
+    LaunchRequest {
+        program: "Shop.App.dll".to_owned(),
+        arguments: vec!["--verbose".to_owned()],
+        working_directory: "shop".to_owned(),
+        environment: BTreeMap::new(),
+        should_stop_at_entry,
+        is_limited_to_user_code: true,
+        should_step_over_properties: true,
+    }
+}
+
+/// Returns the project file of the project that the sessions of these tests start.
+fn project() -> PathBuf {
+    PathBuf::from("shop").join("Shop.csproj")
+}
+
+/// Lets the application of `context` work until `is_met` holds, and returns whether that happened in time.
+fn wait_on(context: &TestAppContext, is_met: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + WAIT_LIMIT;
+    while Instant::now() < deadline {
+        context.run_until_parked();
+        if is_met() {
+            return true;
+        }
+        thread::park_timeout(Duration::from_millis(5));
+    }
+    false
+}
+
+/// Returns what begins the session of the start `number` with the debugger `fake_adapter`.
+fn start(fake_adapter: &FakeDebugAdapter, number: u64, should_stop_at_entry: bool) -> DebugStart {
+    DebugStart { number, project: project(), name: "Shop".to_owned(), launch: launch(should_stop_at_entry), connect: Box::new(fake_adapter.connector()) }
+}
+
+/// The shell with the debug service and a fake debugger for its sessions.
+struct DebuggedShell {
+    /// The shell.
+    shell: FileCommandShell,
+    /// The debugger that every session of the test gets.
+    fake_adapter: FakeDebugAdapter,
+    /// The service.
+    service: Entity<DebugService>,
+}
+
+impl DebuggedShell {
+    /// Sets up the shell, whose sessions get `fake_adapter`.
+    fn with_debugger(fake_adapter: FakeDebugAdapter) -> Result<Self, String> {
+        let shell = FileCommandShell::new()?;
+        shell.set_status(UNTOUCHED);
+        let service = shell.context.update(DebugService::global);
+        Ok(Self { shell, fake_adapter, service })
+    }
+
+    /// Sets up the shell with a debugger that answers by itself.
+    fn new() -> Result<Self, String> {
+        Self::with_debugger(FakeDebugAdapter::answering())
+    }
+
+    /// Runs `command` on the service and returns what it returns.
+    fn command<Output>(&self, command: impl FnOnce(&mut DebugService, &mut Context<'_, DebugService>) -> Output) -> Output {
+        self.shell.context.update(|app| self.service.update(app, command))
+    }
+
+    /// Begins the session of the start `number`.
+    fn begin(&self, number: u64, should_stop_at_entry: bool) -> Result<(), DebugServiceError> {
+        let start = start(&self.fake_adapter, number, should_stop_at_entry);
+        self.command(|service, context| service.begin(start, context))
+    }
+
+    /// Begins the session of the start `number` and waits until the debugger has told the program's process; returns the program, or `None` when that
+    /// did not happen.
+    fn begin_running(&self, number: u64) -> Option<FakeDebuggedProgram> {
+        self.begin(number, false).ok()?;
+        let is_running = self.wait_until(|waiting| waiting.session().get("state") == Some(&json!("running")) && waiting.session().get("processId").is_some());
+        is_running.then(|| self.fake_adapter.next_program()).flatten()
+    }
+
+    /// Begins the session of the start `number` and waits until its program is paused at its first statement; returns the program.
+    fn begin_paused(&self, number: u64) -> Option<FakeDebuggedProgram> {
+        self.begin(number, true).ok()?;
+        self.wait_for_state("paused").then(|| self.fake_adapter.next_program()).flatten()
+    }
+
+    /// Lets the application work until `is_met` holds, and returns whether that happened in time.
+    fn wait_until(&self, is_met: impl Fn(&Self) -> bool) -> bool {
+        wait_on(&self.shell.context, || is_met(self))
+    }
+
+    /// Waits until the state `debug.session` says `state`.
+    fn wait_for_state(&self, state: &str) -> bool {
+        self.wait_until(|waiting| waiting.session().get("state") == Some(&json!(state)))
+    }
+
+    /// Returns the state `debug.session`.
+    fn session(&self) -> Value {
+        self.shell.state("debug.session")
+    }
+
+    /// Returns how far the session of the start `number` has come.
+    fn progress(&self, number: u64) -> Option<DebugProgress> {
+        self.shell.context.read(|app| self.service.read(app).progress_of(number))
+    }
+
+    /// Returns what the commands call the state of the session.
+    fn state_name(&self) -> &'static str {
+        self.shell.context.read(DebugService::state_name)
+    }
+
+    /// Returns the name of the chosen output, and the text and the kind of each of its lines.
+    fn output(&self) -> (Value, Vec<(String, String)>) {
+        let state = self.shell.state("output.text");
+        let text_of = |line: &Value, field: &str| line.get(field).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let lines = state.get("lines").and_then(Value::as_array).cloned().unwrap_or_default();
+        (state.get("selected").cloned().unwrap_or_default(), lines.iter().map(|line| (text_of(line, "text"), text_of(line, "kind"))).collect())
+    }
+
+    /// Waits until a line of the chosen output holds `text`, and returns the kind of the first such line.
+    fn wait_for_line(&self, text: &str) -> Option<String> {
+        let find = |waiting: &Self| waiting.output().1.into_iter().find(|(line, _)| line.contains(text)).map(|(_, kind)| kind);
+        self.wait_until(|waiting| find(waiting).is_some()).then(|| find(self)).flatten()
+    }
+}
+
+/// Returns the text of the error that `outcome` is, or nothing when it is none.
+fn refusal(outcome: Result<(), DebugServiceError>) -> String {
+    outcome.err().map_or_default(|error| error.to_string())
+}
+
+/// Covers DEBUGRUN-076: without a session, and none before, the state says that the session is stopped and nothing else.
+#[test]
+fn state_when_no_session_was_begun_should_say_stopped_and_nothing_else() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+
+    // Act
+    let session = debugged.session();
+
+    // Assert
+    assert_eq!(session, json!({"state": "stopped"}));
+    assert_eq!((debugged.state_name(), debugged.progress(1)), ("stopped", None));
+    assert_eq!(debugged.fake_adapter.start_count(), 0);
+}
+
+/// Covers DEBUGRUN-020, DEBUGRUN-025 and DEBUGRUN-076: a session that begins hands the program to the debugger as it was given, chooses the output
+/// "Debug", and tells its start, its project and the program's process once the debugger told it.
+#[test]
+fn begin_when_the_debugger_starts_the_program_should_show_a_running_session_with_its_start() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+
+    // Act
+    let program = debugged.begin_running(7).expect("the program runs");
+
+    // Assert
+    let expected = json!({
+        "state": "running", "startNumber": 7, "project": project().to_string_lossy(), "name": "Shop", "pauseCount": 0,
+        "processId": PROCESS_ID, "processName": "Shop.App.dll",
+    });
+    assert_eq!(debugged.session(), expected);
+    assert_eq!((debugged.state_name(), debugged.progress(7)), ("running", Some(DebugProgress::Running { process_id: Some(PROCESS_ID) })));
+    assert_eq!(debugged.output().0, json!("Debug"));
+    assert!(program.requests().contains(&AdapterRequest::Launch(launch(false))), "requests: {:?}", program.requests());
+}
+
+/// Covers DEBUGRUN-001: there is one session at a time. A second one is refused before any debugger is started for it.
+#[test]
+fn begin_when_a_session_exists_should_refuse_and_start_no_other_debugger() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    debugged.begin_running(1).expect("the program runs");
+    let before = debugged.session();
+
+    // Act
+    let second = debugged.begin(2, false);
+
+    // Assert
+    assert_eq!(second, Err(DebugServiceError::SessionExists { state: "running" }));
+    assert_eq!((debugged.session(), debugged.progress(2), debugged.fake_adapter.start_count()), (before, None, 1));
+}
+
+/// Covers DEBUGRUN-026, DEBUGRUN-076 and DEBUGRUN-077, with open question 6: a debugger that cannot be started gives no session. The state stays as it
+/// was, with the end of the session before; the start is told why; the user is told; and a session can begin again.
+#[test]
+fn begin_when_the_debugger_cannot_be_started_should_show_no_session_and_tell_why() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let first = debugged.begin_running(1).expect("the program runs");
+    first.exit(0);
+    assert!(debugged.wait_for_state("stopped"), "the first session goes on: {}", debugged.session());
+    let before = debugged.session();
+    debugged.shell.set_status(UNTOUCHED);
+    debugged.fake_adapter.fail_next_start();
+
+    // Act
+    let begun = debugged.begin(2, false);
+    let has_given_up = debugged.wait_until(|waiting| matches!(waiting.progress(2), Some(DebugProgress::NotStarted { .. })));
+
+    // Assert
+    assert_eq!((begun, has_given_up), (Ok(()), true), "progress: {:?}", debugged.progress(2));
+    let Some(DebugProgress::NotStarted { cause }) = debugged.progress(2) else { panic!("the start has gone on: {:?}", debugged.progress(2)) };
+    assert!(cause.contains("the fake debugger was told to fail this start") && !cause.ends_with('.'), "cause: {cause}");
+    assert_eq!((debugged.session(), debugged.state_name()), (before, "stopped"));
+    assert!(debugged.shell.status().contains("the fake debugger was told to fail this start"), "status: {}", debugged.shell.status());
+    assert_eq!(debugged.wait_for_line("the fake debugger was told to fail this start").as_deref(), Some("error"));
+    assert!(debugged.begin_running(3).is_some(), "no session can begin after the failure: {}", debugged.session());
+}
+
+/// Covers DEBUGRUN-076 with open question 6, and DEBUGRUN-026: while the debugger has not taken up the conversation there is no session yet, but none
+/// can begin beside it, and it is ended with Rustide.
+#[test]
+fn begin_when_the_debugger_has_not_taken_up_the_conversation_should_show_no_session_yet() {
+    // Arrange
+    let debugged = DebuggedShell::with_debugger(FakeDebugAdapter::default()).expect("the shell can be set up");
+
+    // Act
+    let begun = debugged.begin(1, false);
+    let mut process = debugged.fake_adapter.next_start().expect("the debugger was started");
+    let (session, progress) = (debugged.session(), debugged.progress(1));
+    let (second, stopping) = (debugged.begin(2, false), debugged.command(DebugService::stop));
+    debugged.command(DebugService::end_everything);
+
+    // Assert
+    assert_eq!((begun, session, progress), (Ok(()), json!({"state": "stopped"}), Some(DebugProgress::Starting)));
+    assert_eq!((second, stopping), (Err(DebugServiceError::DebuggerStarting), Err(DebugServiceError::NoSession)));
+    assert!(process.wait_until_closed(), "the debugger runs on");
+    assert!(matches!(debugged.progress(1), Some(DebugProgress::NotStarted { .. })), "progress: {:?}", debugged.progress(1));
+    assert_eq!((debugged.session(), debugged.fake_adapter.start_count()), (json!({"state": "stopped"}), 1));
+}
+
+/// Covers DEBUGRUN-026 and EXITING-014: no debugger and no debugged program stays behind when Rustide ends.
+#[test]
+fn quit_when_a_debugger_was_started_should_end_it() {
+    // Arrange
+    let debugged = DebuggedShell::with_debugger(FakeDebugAdapter::default()).expect("the shell can be set up");
+    debugged.begin(1, false).expect("the session begins");
+    let mut process = debugged.fake_adapter.next_start().expect("the debugger was started");
+
+    // Act
+    debugged.shell.context.quit();
+
+    // Assert
+    assert!(process.wait_until_closed(), "the debugger runs on");
+}
+
+/// Covers DEBUGRUN-024, DEBUGRUN-030, DEBUGRUN-075 and DEBUGRUN-076: pausing, running on and each step ask the debugger for exactly that, and the state
+/// follows what the debugger then says: the reason of the pause, the thread, and how often the program has paused.
+#[test]
+fn pause_resume_and_step_when_the_session_is_in_the_state_for_them_should_ask_the_debugger_and_follow_it() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let program = debugged.begin_running(1).expect("the program runs");
+    let thread_id = DebuggedThreadId::new(1);
+
+    // Act
+    let pausing = debugged.command(DebugService::pause);
+    let has_paused = debugged.wait_for_state("paused");
+    let paused = debugged.session();
+    let resuming = debugged.command(DebugService::resume);
+    let has_run_on = debugged.wait_for_state("running");
+    let running = debugged.session();
+
+    // Assert
+    assert_eq!((pausing, has_paused, resuming, has_run_on), (Ok(()), true, Ok(()), true));
+    let expected_pause = json!({
+        "state": "paused", "startNumber": 1, "project": project().to_string_lossy(), "name": "Shop", "pauseCount": 1,
+        "processId": PROCESS_ID, "processName": "Shop.App.dll", "pauseReason": "break", "pausedThread": 1,
+    });
+    assert_eq!(paused, expected_pause);
+    assert_eq!((running.get("pauseCount"), running.get("pauseReason"), running.get("pausedThread")), (Some(&json!(1)), None, None));
+    assert_eq!(debugged.progress(1), Some(DebugProgress::Running { process_id: Some(PROCESS_ID) }));
+    assert!(program.wait_for_request(|request| *request == AdapterRequest::Pause { thread_id }).is_some(), "requests: {:?}", program.requests());
+    assert!(program.wait_for_request(|request| *request == AdapterRequest::Resume { thread_id }).is_some(), "requests: {:?}", program.requests());
+    let steps = [
+        (DebugStepKind::Into, AdapterRequest::StepInto { thread_id }),
+        (DebugStepKind::Over, AdapterRequest::StepOver { thread_id }),
+        (DebugStepKind::Out, AdapterRequest::StepOut { thread_id }),
+    ];
+    assert_eq!(debugged.command(DebugService::pause), Ok(()));
+    for (count, (kind, request)) in (3_u64..).zip(steps) {
+        assert!(debugged.wait_until(|waiting| waiting.session().get("pauseCount") == Some(&json!(count.saturating_sub(1)))), "{}", debugged.session());
+        assert_eq!(debugged.command(|service, context| service.step(kind, context)), Ok(()), "step: {kind:?}");
+        assert!(debugged.wait_until(|waiting| waiting.session().get("pauseCount") == Some(&json!(count))), "{kind:?}: {}", debugged.session());
+        assert_eq!((debugged.session().get("state"), debugged.session().get("pauseReason")), (Some(&json!("paused")), Some(&json!("step"))));
+        assert!(program.requests().contains(&request), "requests: {:?}", program.requests());
+    }
+}
+
+/// Covers DEBUGRUN-021 and DEBUGRUN-076: a program that was to pause at its first statement is paused there, which the state calls `entry`.
+#[test]
+fn begin_when_the_program_is_to_pause_at_its_first_statement_should_show_it_paused_at_its_entry() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+
+    // Act
+    let program = debugged.begin_paused(1);
+
+    // Assert
+    assert!(program.is_some(), "the program is not paused: {}", debugged.session());
+    let session = debugged.session();
+    assert_eq!((session.get("pauseReason"), session.get("pausedThread"), session.get("pauseCount")), (Some(&json!("entry")), Some(&json!(1)), Some(&json!(1))));
+    assert_eq!(debugged.state_name(), "paused");
+}
+
+/// Covers DEBUGRUN-075: what a session cannot do in its state fails with the word for that state, changes nothing and asks the debugger nothing.
+#[test]
+fn commands_when_the_session_is_not_in_the_state_for_them_should_fail_with_the_state_and_change_nothing() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let step_into = |service: &mut DebugService, context: &mut Context<'_, DebugService>| service.step(DebugStepKind::Into, context);
+
+    // Act
+    let without_session =
+        [debugged.command(DebugService::resume), debugged.command(DebugService::pause), debugged.command(step_into), debugged.command(DebugService::stop)];
+    let program = debugged.begin_running(1).expect("the program runs");
+    let (running_before, asked_before) = (debugged.session(), program.requests().len());
+    let while_running = [debugged.command(DebugService::resume), debugged.command(step_into)];
+    let (running_after, asked_after) = (debugged.session(), program.requests().len());
+    assert_eq!(debugged.command(DebugService::pause), Ok(()));
+    assert!(debugged.wait_for_state("paused"), "the program runs on: {}", debugged.session());
+    let while_paused = refusal(debugged.command(DebugService::pause));
+
+    // Assert
+    assert!(without_session.iter().all(|outcome| *outcome == Err(DebugServiceError::NoSession)), "outcomes: {without_session:?}");
+    assert!(DebugServiceError::NoSession.to_string().contains("stopped"), "the refusal does not name the state");
+    for outcome in while_running {
+        assert!(refusal(outcome.clone()).contains("running"), "the refusal does not name the state: {outcome:?}");
+    }
+    assert_eq!((running_before, asked_before), (running_after, asked_after));
+    assert!(while_paused.contains("paused"), "the refusal does not name the state: {while_paused}");
+}
+
+/// Covers DEBUGRUN-022, DEBUGRUN-076 and DEBUGRUN-077: stopping ends the session at once, in whatever state it is, and says so as the last end. A program
+/// that had not run by then was not started.
+#[test]
+fn stop_when_there_is_a_session_should_end_it_at_once_as_stopped() {
+    // Arrange
+    let starting_adapter = FakeDebugAdapter::answering();
+    starting_adapter.leave_unanswered("configurationDone");
+    let starting = DebuggedShell::with_debugger(starting_adapter).expect("the shell can be set up");
+    starting.begin(1, false).expect("the session begins");
+    assert!(starting.wait_for_state("starting"), "the session does not start: {}", starting.session());
+    let running = DebuggedShell::new().expect("the shell can be set up");
+    running.begin_running(1).expect("the program runs");
+    let paused = DebuggedShell::new().expect("the shell can be set up");
+    paused.begin_paused(1).expect("the program is paused");
+    let ended = Some(DebugProgress::Ended { process_id: Some(PROCESS_ID), exit_code: None });
+
+    for (debugged, expected_progress) in [(&starting, None), (&running, ended.clone()), (&paused, ended)] {
+        // Act
+        let stopping = debugged.command(DebugService::stop);
+
+        // Assert
+        assert_eq!(stopping, Ok(()));
+        assert_eq!(debugged.session(), json!({"state": "stopped", "lastEnd": {"startNumber": 1, "how": "stopped"}}));
+        let progress = debugged.progress(1);
+        match expected_progress {
+            Some(expected) => assert_eq!(progress, Some(expected)),
+            None => assert!(matches!(&progress, Some(DebugProgress::NotStarted { cause }) if cause.contains("stopped")), "progress: {progress:?}"),
+        }
+        assert_eq!(debugged.begin(2, false), Ok(()), "no session can begin after the stop");
+        assert!(debugged.wait_until(|waiting| waiting.session().get("startNumber") == Some(&json!(2))), "session: {}", debugged.session());
+        assert_eq!(debugged.session().get("lastEnd"), None, "the end of the session before is told only while there is no session");
+    }
+}
+
+/// Covers DEBUGRUN-023, DEBUGRUN-076 and DEBUGRUN-077: when the program ends by itself the session ends, and the state, the start and the output tell
+/// with which exit code.
+#[test]
+fn session_when_the_program_ends_by_itself_should_end_as_exited_with_the_exit_code() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let program = debugged.begin_running(4).expect("the program runs");
+
+    // Act
+    program.exit(3);
+    let has_ended = debugged.wait_for_state("stopped");
+
+    // Assert
+    assert!(has_ended, "the session goes on: {}", debugged.session());
+    assert_eq!(debugged.session(), json!({"state": "stopped", "lastEnd": {"startNumber": 4, "how": "exited", "exitCode": 3}}));
+    assert_eq!(debugged.progress(4), Some(DebugProgress::Ended { process_id: Some(PROCESS_ID), exit_code: Some(3) }));
+    assert_eq!(debugged.wait_for_line("exit code 3").as_deref(), Some("buildMessage"));
+    assert!(debugged.shell.status().contains("exit code 3"), "status: {}", debugged.shell.status());
+}
+
+/// Covers DEBUGRUN-026, DEBUGRUN-076 and DEBUGRUN-077: when the debugger breaks down the session ends as failed with the reason as a sentence, and the
+/// user is told. A program that had not run by then was not started.
+#[test]
+fn session_when_the_debugger_breaks_down_should_end_as_failed_and_tell_the_user() {
+    // Arrange
+    let starting_adapter = FakeDebugAdapter::answering();
+    starting_adapter.leave_unanswered("configurationDone");
+    let starting = DebuggedShell::with_debugger(starting_adapter).expect("the shell can be set up");
+    starting.begin(1, false).expect("the session begins");
+    assert!(starting.wait_for_state("starting"), "the session does not start: {}", starting.session());
+    let starting_program = starting.fake_adapter.next_program().expect("the debugger has a program");
+    let running = DebuggedShell::new().expect("the shell can be set up");
+    let running_program = running.begin_running(1).expect("the program runs");
+
+    for (debugged, program, has_run) in [(&starting, starting_program, false), (&running, running_program, true)] {
+        // Act
+        program.crash();
+        let has_ended = debugged.wait_for_state("stopped");
+
+        // Assert
+        assert!(has_ended, "the session goes on: {}", debugged.session());
+        let session = debugged.session();
+        let reason = session.pointer("/lastEnd/reason").and_then(Value::as_str).unwrap_or_default();
+        assert_eq!((session.pointer("/lastEnd/how"), session.pointer("/lastEnd/startNumber")), (Some(&json!("debuggerFailed")), Some(&json!(1))));
+        assert!(reason.starts_with(char::is_uppercase) && reason.ends_with('.'), "the reason is no sentence: {reason}");
+        let progress = debugged.progress(1);
+        if has_run {
+            assert_eq!(progress, Some(DebugProgress::Ended { process_id: Some(PROCESS_ID), exit_code: None }));
+        } else {
+            assert!(matches!(&progress, Some(DebugProgress::NotStarted { cause }) if !cause.is_empty()), "progress: {progress:?}");
+        }
+        assert_eq!(debugged.wait_for_line(reason).as_deref(), Some("error"));
+        assert!(debugged.shell.status().contains(reason), "status: {}", debugged.shell.status());
+    }
+}
+
+/// Covers DEBUGRUN-006 and DEBUGRUN-025: the output "Debug" gets what the program writes, in the order it comes, and what the debugger reports: loaded
+/// modules, ended threads and the exception that the program paused at.
+#[test]
+fn session_when_the_program_and_the_debugger_report_should_write_it_to_the_output_debug() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let program = debugged.begin_running(1).expect("the program runs");
+    let details = json!({
+        "evaluateName": "$exception", "formattedDescription": "**System.InvalidOperationException**", "fullTypeName": "System.InvalidOperationException",
+        "message": "the cart is empty", "source": "Shop.App", "stackTrace": "   at Shop.App.Program.Main()", "typeName": "InvalidOperationException"
+    });
+    let exception =
+        json!({"breakMode": "unhandled", "description": "An unhandled exception", "details": details, "exceptionId": "CLR/System.InvalidOperationException"});
+    debugged.fake_adapter.set_exception(exception);
+    let module = json!({"id": 7, "name": "Shop.App.dll", "path": "shop/Shop.App.dll", "symbolStatus": "Symbols loaded."});
+
+    // Act
+    program.report("module", json!({"reason": "new", "module": module}));
+    program.write("stdout", "3 items\n");
+    program.write("stderr", "no price for item 2\n");
+    program.write("console", "the debugger's own words\n");
+    program.report("thread", json!({"reason": "exited", "threadId": 9}));
+    program.pause("exception");
+    let exception_kind = debugged.wait_for_line("System.InvalidOperationException");
+
+    // Assert
+    assert_eq!(exception_kind.as_deref(), Some("buildMessage"), "output: {:?}", debugged.output());
+    let (chosen, lines) = debugged.output();
+    let position_of = |text: &str| lines.iter().position(|(line, _)| line.contains(text));
+    let kind_of = |text: &str| lines.iter().find(|(line, _)| line.contains(text)).map(|(_, kind)| kind.as_str());
+    let positions = ["shop/Shop.App.dll", "3 items", "no price for item 2", "the debugger's own words", "9", "the cart is empty"].map(position_of);
+    assert_eq!(chosen, json!("Debug"));
+    assert!(positions.iter().all(Option::is_some) && positions.is_sorted(), "the lines are not in the order they came: {lines:?}");
+    assert_eq!(
+        [kind_of("shop/Shop.App.dll"), kind_of("3 items"), kind_of("no price for item 2")],
+        [Some("buildMessage"), Some("buildText"), Some("buildText")]
+    );
+    assert!(lines.iter().any(|(line, _)| line.contains("Symbols loaded.")), "the module's symbols are not told: {lines:?}");
+}
+
+/// Covers DEBUGRUN-075 and DEBUGRUN-076: when the debugger refuses what a command asked, the state stays as it was and the user is told.
+#[test]
+fn pause_when_the_debugger_refuses_should_leave_the_state_as_it_was_and_tell_the_user() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    fake_adapter.refuse("pause", "the program cannot be paused now");
+    let debugged = DebuggedShell::with_debugger(fake_adapter).expect("the shell can be set up");
+    debugged.begin_running(1).expect("the program runs");
+    let before = debugged.session();
+    debugged.shell.set_status(UNTOUCHED);
+
+    // Act
+    let pausing = debugged.command(DebugService::pause);
+    let is_told = debugged.wait_until(|waiting| waiting.shell.status().contains("the program cannot be paused now"));
+
+    // Assert
+    assert_eq!((pausing, is_told), (Ok(()), true), "status: {}", debugged.shell.status());
+    assert_eq!(debugged.session(), before);
+}
+
+/// Covers the contract of the output extension point: when another feature has taken the name of the output, the service runs its sessions all the
+/// same, and writes nothing into the output of that feature.
+#[test]
+fn global_when_the_name_of_the_output_is_taken_should_still_run_sessions() {
+    // Arrange
+    let context = TestAppContext::single();
+    let fake_adapter = FakeDebugAdapter::answering();
+    let taken = context.update(|app| {
+        app.set_global(StatusMessage::default());
+        OutputService::register(app, "Debug")
+    });
+    let service = context.update(DebugService::global);
+
+    // Act
+    let begun = context.update(|app| service.update(app, |this, service_context| this.begin(start(&fake_adapter, 1, false), service_context)));
+    let progress = || context.read(|app| service.read(app).progress_of(1));
+    let is_running = wait_on(&context, || matches!(progress(), Some(DebugProgress::Running { process_id: Some(_) })));
+    fake_adapter.next_program().expect("the debugger has a program").exit(0);
+    let has_ended = wait_on(&context, || matches!(progress(), Some(DebugProgress::Ended { .. })));
+
+    // Assert
+    assert_eq!((begun, is_running, has_ended), (Ok(()), true, true), "progress: {:?}", progress());
+    assert_eq!(taken.map(|output| output.snapshot().line_count()), Ok(0));
+}

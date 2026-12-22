@@ -3,8 +3,30 @@
 use std::time::Duration;
 
 use rustide_commands::CommandError;
+use rustide_workspace::DebugSessionError;
 
 use crate::{DockTarget, QuestionId};
+
+/// Why a debugging session did not begin, or did not do what it was asked. Those that speak of a session name its state by the word that the state
+/// `debug.session` has for it (DEBUGRUN-075).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DebugServiceError {
+    /// There is no debugging session.
+    #[error("there is no debugging session: the debugging session is stopped")]
+    NoSession,
+    /// There is a debugging session already, and there is one at a time.
+    #[error("there is a debugging session already: the debugging session is {state}")]
+    SessionExists {
+        /// The word for the state of the session that there is.
+        state: &'static str,
+    },
+    /// The debugger of a debugging session is being started, and there is one session at a time.
+    #[error("the debugger of a debugging session is being started")]
+    DebuggerStarting,
+    /// The session is not in a state in which it does what was asked.
+    #[error(transparent)]
+    Session(#[from] DebugSessionError),
+}
 
 /// Why a docking layout change cannot be made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

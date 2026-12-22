@@ -1,0 +1,456 @@
+//! The [`DebugService`] type.
+
+use std::{fmt, path::PathBuf, rc::Rc};
+
+use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+use rustide_debug_adapter::{ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, PauseReason};
+use rustide_workspace::{
+    DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, OutputEntry,
+    OutputLimits, OutputLineKind, OutputText,
+};
+use serde_json::{Map, Value, json};
+
+use crate::{DebugProgress, DebugServiceError, DebugStart, OutputService, StateRegistry, StatusMessage, refresh_main_window_overlays};
+
+/// The name of the output that gets what the debugged program writes and what the debugger reports (DEBUGRUN-025).
+const DEBUG_OUTPUT: &str = "Debug";
+
+/// What the state of the session is called while there is none (DEBUGRUN-076).
+const STOPPED: &str = "stopped";
+
+/// The application's debug service.
+struct MainDebug(Entity<DebugService>);
+
+impl Global for MainDebug {}
+
+/// The debugging session, of which there is one at a time, whether or not a window shows anything of it (specs/debugger/running-and-stepping.md).
+///
+/// This is the debugging extension point. Its contract:
+///
+/// - A feature that can start a program begins a session with [`DebugService::begin`]. It gives the program, what starts the debugger, and the number by which
+///   it knows its start. The service starts the debugger off the user interface thread, hands it the program and follows it. It ends the debugger, and the
+///   program with it, when the session ends, however it ends, and when Rustide ends. Nothing here waits for the debugger (AGENTS.md rule 24).
+/// - There is one session at a time. It begins when the debugger has taken up the conversation and was handed the program. Until then there is none, and when
+///   the debugger cannot be started there never was one (DEBUGRUN-076).
+/// - [`DebugService::resume`], [`DebugService::pause`], [`DebugService::step`] and [`DebugService::stop`] ask the debugger and return at once. Each fails with
+///   the state of the session when the session is not in a state for it, and changes nothing then. The state tells what came of a request: it never says that
+///   the program runs or is paused before the debugger said so (rule 30). What the debugger refuses is told in the status bar.
+/// - Whoever shows something of the session observes the service's entity, which notifies on every change, and reads it: [`DebugService::state_name`] for the
+///   word that enables commands, [`DebugService::progress_of`] for the start that began a session. How the last start ended stays known until the next session
+///   is begun.
+/// - The state `debug.session` tells the session to agents (DEBUGRUN-076). The output "Debug" gets what the program writes and what the debugger reports, and
+///   is chosen when a session is begun (DEBUGRUN-006, DEBUGRUN-025).
+///
+/// The service registers no command. The commands of a session belong to the feature that starts programs, which runs them through this service
+/// (DEBUGRUN-075).
+pub struct DebugService {
+    /// The output "Debug".
+    output: OutputText,
+    /// The session, or the debugger that is being started for one.
+    run: Option<DebugRun>,
+    /// What the state tells of how the last session ended.
+    last_end: Option<Value>,
+    /// The start whose session or debugger ended last, with how far it had come.
+    last_outcome: Option<(u64, DebugProgress)>,
+    /// Ends the debugger when Rustide ends.
+    _quit: Subscription,
+}
+
+/// A debugger with the program it was started for.
+#[derive(Debug)]
+struct DebugRun {
+    /// Brings what the debugger reports to the session. It comes before the session, so that it is dropped first.
+    _following: Task<()>,
+    /// The number of the start.
+    number: u64,
+    /// The project file of the project that was started.
+    project: PathBuf,
+    /// The project's name.
+    name: String,
+    /// The session.
+    session: DebugSession,
+    /// Whether the debugger has said that the program runs or is paused.
+    has_run: bool,
+}
+
+impl DebugService {
+    /// Returns the service of `app`, which has none until it is needed.
+    pub fn global(app: &mut App) -> Entity<Self> {
+        if let Some(main) = app.try_global::<MainDebug>() {
+            return main.0.clone();
+        }
+        let output = OutputService::register(app, DEBUG_OUTPUT).unwrap_or_else(|name| {
+            tracing::error!("another feature has taken the output {name}, so what the debugger reports is shown nowhere");
+            OutputText::new(OutputLimits::default())
+        });
+        let service = app.new(|context| {
+            let quit = context.on_app_quit(|this: &mut Self, quit_context| {
+                this.end_everything(quit_context);
+                async {}
+            });
+            Self { output, run: None, last_end: None, last_outcome: None, _quit: quit }
+        });
+        app.set_global(MainDebug(service.clone()));
+        service
+    }
+
+    /// Returns the word for the state of the session, by which commands are enabled and which the state `debug.session` tells: `stopped` without a
+    /// session, otherwise `starting`, `running` or `paused` (DEBUGRUN-075, DEBUGRUN-076).
+    pub fn state_name(app: &App) -> &'static str {
+        let shown = app.try_global::<MainDebug>().and_then(|main| main.0.read(app).session());
+        shown.map_or(STOPPED, |session| session.state().name())
+    }
+
+    /// Returns how far the session of the start `number` has come; `None` when that start has no session and is not the one whose session ended last.
+    pub fn progress_of(&self, number: u64) -> Option<DebugProgress> {
+        if let Some(run) = self.run.as_ref().filter(|run| run.number == number) {
+            return Some(match run.session.state() {
+                DebugSessionState::Starting => DebugProgress::Starting,
+                DebugSessionState::Running | DebugSessionState::Paused { .. } | DebugSessionState::Ended(_) => {
+                    DebugProgress::Running { process_id: run.session.process_id() }
+                }
+            });
+        }
+        self.last_outcome.as_ref().filter(|(ended, _)| *ended == number).map(|(_, progress)| progress.clone())
+    }
+
+    /// Begins the session of `start`: chooses the output "Debug", starts the debugger and hands it the program (DEBUGRUN-020, DEBUGRUN-025). The state
+    /// shows the session once the debugger has taken up the conversation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::SessionExists`] when there is a session, and [`DebugServiceError::DebuggerStarting`] when the debugger of one is
+    /// being started. No debugger is started then.
+    pub fn begin(&mut self, start: DebugStart, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
+        if let Some(run) = &self.run {
+            let state = run.session.state().name();
+            return Err(if run.session.has_begun() { DebugServiceError::SessionExists { state } } else { DebugServiceError::DebuggerStarting });
+        }
+        OutputService::choose(context, DEBUG_OUTPUT);
+        let DebugStart { number, project, name, launch, connect } = start;
+        let (session, step) = DebugSession::start(DebugAdapterClient::with_connection(connect, ANSWER_TIME_LIMIT), launch);
+        let adapter_events = session.adapter_events();
+        let following = context.spawn(async move |service, task_context| {
+            while let Ok(event) = adapter_events.recv().await {
+                if service.update(task_context, |this, update_context| this.take_event(number, event, update_context)).is_err() {
+                    break;
+                }
+            }
+        });
+        self.run = Some(DebugRun { _following: following, number, project, name, session, has_run: false });
+        self.last_outcome = None;
+        self.apply(number, step, context);
+        Self::tell(context);
+        Ok(())
+    }
+
+    /// Asks the debugger to let the paused program run on (DEBUGRUN-075).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::NoSession`] without a session, and what [`DebugSession::resume`] returns when the session cannot do it.
+    pub fn resume(&mut self, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
+        self.command(DebugSession::resume, context)
+    }
+
+    /// Asks the debugger to pause the running program (DEBUGRUN-024).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::NoSession`] without a session, and what [`DebugSession::pause`] returns when the session cannot do it.
+    pub fn pause(&mut self, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
+        self.command(DebugSession::pause, context)
+    }
+
+    /// Asks the debugger to let the paused program take a step of `kind` (DEBUGRUN-030).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::NoSession`] without a session, and what [`DebugSession::step`] returns when the session cannot do it.
+    pub fn step(&mut self, kind: DebugStepKind, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
+        self.command(|session| session.step(kind), context)
+    }
+
+    /// Ends the session, the debugger and the program at once and without a question (DEBUGRUN-022).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugServiceError::NoSession`] without a session.
+    pub fn stop(&mut self, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
+        self.command(|session| Ok(session.stop()), context)
+    }
+
+    /// Ends the session and the debugger at once, also a debugger that is still being started: nothing of them stays behind (DEBUGRUN-026).
+    pub fn end_everything(&mut self, context: &mut Context<'_, Self>) {
+        let Some(run) = self.run.as_mut() else { return };
+        let number = run.number;
+        let step = run.session.stop();
+        self.apply(number, step, context);
+    }
+
+    /// Registers the state `debug.session` (DEBUGRUN-076).
+    ///
+    /// # Errors
+    ///
+    /// Returns the identifier when the state is already registered.
+    pub(crate) fn register_state(app: &mut App) -> Result<(), &'static str> {
+        let service = Self::global(app);
+        StateRegistry::register(
+            app,
+            "debug.session",
+            "The debugging session: its state (stopped, starting, running or paused). While there is a session: the number of its start in debug.starts, the path and the name of the project, how often the program has paused, and the program's process once the debugger told it. While paused: the reason (step, breakpoint, exception, break or entry), the thread, and what the debugger says about the pause. Without a session: how the last one ended (exited with the exit code, stopped, or debuggerFailed with the reason).",
+            Rc::new(move |reader_app| service.read(reader_app).state()),
+        )
+    }
+}
+
+impl DebugService {
+    /// Returns the session; `None` while there is none, which includes the time in which its debugger is being started.
+    fn session(&self) -> Option<&DebugSession> {
+        self.shown_run().map(|run| &run.session)
+    }
+
+    /// Returns the debugger and the program of the session; `None` while there is no session.
+    fn shown_run(&self) -> Option<&DebugRun> {
+        self.run.as_ref().filter(|run| run.session.has_begun())
+    }
+
+    /// Tells the observers and the main window that the session changed.
+    fn tell(context: &mut Context<'_, Self>) {
+        refresh_main_window_overlays(context);
+        context.notify();
+    }
+
+    /// Runs `command` on the session.
+    fn command(
+        &mut self,
+        command: impl FnOnce(&mut DebugSession) -> Result<DebugSessionStep, DebugSessionError>,
+        context: &mut Context<'_, Self>,
+    ) -> Result<(), DebugServiceError> {
+        let run = self.run.as_mut().filter(|run| run.session.has_begun()).ok_or(DebugServiceError::NoSession)?;
+        let number = run.number;
+        let step = command(&mut run.session)?;
+        self.apply(number, step, context);
+        Ok(())
+    }
+
+    /// Takes `event`, which the debugger of the start `number` reported.
+    fn take_event(&mut self, number: u64, event: DebugAdapterEvent, context: &mut Context<'_, Self>) {
+        let Some(run) = self.run.as_mut().filter(|run| run.number == number) else { return };
+        let step = run.session.handle_event(event);
+        self.apply(number, step, context);
+    }
+
+    /// Takes `answer`, which the debugger of the start `number` gave.
+    fn take_answer(&mut self, number: u64, answer: DebugAnswer, context: &mut Context<'_, Self>) {
+        let Some(run) = self.run.as_mut().filter(|run| run.number == number) else { return };
+        let step = run.session.handle_answer(answer);
+        self.apply(number, step, context);
+    }
+
+    /// Does what follows from `step` of the session of the start `number`: waits for the answers, writes to the output, and shows the new state.
+    fn apply(&mut self, number: u64, step: DebugSessionStep, context: &mut Context<'_, Self>) {
+        for pending in step.pending {
+            context
+                .spawn(async move |service, task_context| {
+                    let answer = pending.answer().await;
+                    if service.update(task_context, |this, update_context| this.take_answer(number, answer, update_context)).is_err() {
+                        tracing::debug!("an answer of the debugger came after Rustide had let go of the debugging session");
+                    }
+                })
+                .detach();
+        }
+        let mut has_changed = false;
+        for event in step.events {
+            has_changed |= self.take_session_event(event, context);
+        }
+        if has_changed {
+            self.follow_state(context);
+            Self::tell(context);
+        }
+    }
+
+    /// Takes `event` of the session: writes to the output what it reports, and returns whether what the state shows may have changed.
+    fn take_session_event(&self, event: DebugSessionEvent, context: &mut Context<'_, Self>) -> bool {
+        match event {
+            DebugSessionEvent::StateChanged => return true,
+            DebugSessionEvent::Output { text, .. } => self.write(None, text),
+            DebugSessionEvent::ModuleLoaded { path, symbol_status, .. } => {
+                let status = symbol_status.map_or_else(String::new, |status| format!(" {status}"));
+                self.write(Some(OutputLineKind::BuildMessage), format!("Loaded {path}.{status}"));
+            }
+            DebugSessionEvent::ThreadEnded { thread_id } => self.write(Some(OutputLineKind::BuildMessage), format!("Thread {thread_id} has ended.")),
+            DebugSessionEvent::ExceptionChanged => self.write_exception(),
+            DebugSessionEvent::CommandRefused { reason } => StatusMessage::set(context, reason),
+            DebugSessionEvent::FramesChanged
+            | DebugSessionEvent::BreakpointsChanged
+            | DebugSessionEvent::ScopesListed { .. }
+            | DebugSessionEvent::VariablesListed { .. } => {}
+        }
+        false
+    }
+
+    /// Writes the exception that the program paused at, once the debugger has told of it (DEBUGRUN-025).
+    fn write_exception(&self) {
+        let Some(thrown) = self.run.as_ref().and_then(|run| run.session.exception()) else { return };
+        let details = &thrown.details;
+        let line = match &details.message {
+            Some(message) => format!("Exception {} in {}: {message}", details.full_type_name, details.source),
+            None => format!("Exception {} in {}.", details.full_type_name, details.source),
+        };
+        self.write(Some(OutputLineKind::BuildMessage), line);
+    }
+
+    /// Takes note that the program has run, or that the session has ended: then it says so in the output and in the status bar, keeps how the session
+    /// ended, and lets go of it.
+    fn follow_state(&mut self, context: &mut Context<'_, Self>) {
+        let Some(run) = self.run.as_mut() else { return };
+        let end = match run.session.state() {
+            DebugSessionState::Starting => return,
+            DebugSessionState::Running | DebugSessionState::Paused { .. } => {
+                run.has_run = true;
+                return;
+            }
+            DebugSessionState::Ended(end) => end.clone(),
+        };
+        let Some(ended) = self.run.take() else { return };
+        let (progress, kind, line) = ended.outcome(&end);
+        if let Some(last_end) = ended.session.has_begun().then(|| last_end_state(ended.number, &end)).flatten() {
+            self.last_end = Some(last_end);
+        }
+        self.last_outcome = Some((ended.number, progress));
+        StatusMessage::set(context, line.clone());
+        self.write(Some(kind), line);
+    }
+
+    /// Writes `text` to the output "Debug", its lines of `kind`, or of no kind when it is what a program wrote (OUTCOLOR-003).
+    fn write(&self, kind: Option<OutputLineKind>, text: String) {
+        let entries = [OutputEntry { text, project_number: None, message: None }];
+        match kind {
+            Some(kind) => self.output.append_as(kind, entries),
+            None => self.output.append(entries),
+        }
+    }
+
+    /// Returns the state `debug.session` (DEBUGRUN-076).
+    fn state(&self) -> Value {
+        let mut state = Map::new();
+        let Some(run) = self.shown_run() else {
+            state.insert("state".to_owned(), json!(STOPPED));
+            state.extend(self.last_end.clone().map(|last_end| ("lastEnd".to_owned(), last_end)));
+            return Value::Object(state);
+        };
+        let session = &run.session;
+        state.insert("state".to_owned(), json!(session.state().name()));
+        state.insert("startNumber".to_owned(), json!(run.number));
+        state.insert("project".to_owned(), json!(run.project.to_string_lossy()));
+        state.insert("name".to_owned(), json!(run.name));
+        state.insert("pauseCount".to_owned(), json!(session.pause_count()));
+        state.extend(session.process_id().map(|process_id| ("processId".to_owned(), json!(process_id))));
+        state.extend(session.process_name().map(|process_name| ("processName".to_owned(), json!(process_name))));
+        if let DebugSessionState::Paused { reason, thread_id, text } = session.state() {
+            state.insert("pauseReason".to_owned(), json!(pause_reason_name(*reason)));
+            state.extend(thread_id.map(|paused_thread| ("pausedThread".to_owned(), json!(paused_thread.get()))));
+            state.extend(text.as_ref().map(|pause_text| ("pauseText".to_owned(), json!(pause_text))));
+        }
+        Value::Object(state)
+    }
+}
+
+impl fmt::Debug for DebugService {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DebugService")
+            .field("run", &self.run)
+            .field("last_end", &self.last_end)
+            .field("last_outcome", &self.last_outcome)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DebugRun {
+    /// Returns how far the start has come now that the session has ended as `end` says, and the line that tells the user of the end, with its kind.
+    fn outcome(&self, end: &DebugSessionEnd) -> (DebugProgress, OutputLineKind, String) {
+        let process_id = self.session.process_id();
+        let program = match (self.session.process_name(), process_id) {
+            (Some(process_name), Some(id)) => format!("The program '{process_name}' (process {id})"),
+            (Some(process_name), None) => format!("The program '{process_name}'"),
+            (None, _) => format!("The program of {}", self.name),
+        };
+        let has_ended = |exit_code| DebugProgress::Ended { process_id, exit_code };
+        match end {
+            DebugSessionEnd::Exited { exit_code } => {
+                let line = exit_code.map_or_else(|| format!("{program} has ended."), |code| format!("{program} has ended with exit code {code}."));
+                (has_ended(*exit_code), OutputLineKind::BuildMessage, line)
+            }
+            DebugSessionEnd::Stopped if self.has_run => {
+                (has_ended(None), OutputLineKind::BuildMessage, format!("{program} was ended, because debugging was stopped."))
+            }
+            DebugSessionEnd::Stopped => {
+                let cause = "debugging was stopped before the program ran".to_owned();
+                let line = format!("Debugging of {} was stopped before the program ran.", self.name);
+                (DebugProgress::NotStarted { cause }, OutputLineKind::BuildMessage, line)
+            }
+            DebugSessionEnd::DebuggerFailed { reason } => {
+                let progress = if self.has_run { has_ended(None) } else { DebugProgress::NotStarted { cause: as_clause(reason) } };
+                (progress, OutputLineKind::Error, format!("Debugging of {} has ended. {}", self.name, as_sentence(reason)))
+            }
+            DebugSessionEnd::DebuggerNotStarted { reason } => {
+                let line = format!("{} is not debugged. {}", self.name, as_sentence(reason));
+                (DebugProgress::NotStarted { cause: as_clause(reason) }, OutputLineKind::Error, line)
+            }
+        }
+    }
+}
+
+/// Returns what the state tells as `lastEnd` of the session of the start `number`, which ended as `end` says (DEBUGRUN-076); `None` when the debugger
+/// was not started, so that there was no session.
+fn last_end_state(number: u64, end: &DebugSessionEnd) -> Option<Value> {
+    let mut last_end = Map::new();
+    last_end.insert("startNumber".to_owned(), json!(number));
+    let how = match end {
+        DebugSessionEnd::Exited { exit_code } => {
+            last_end.extend(exit_code.map(|code| ("exitCode".to_owned(), json!(code))));
+            "exited"
+        }
+        DebugSessionEnd::Stopped => "stopped",
+        DebugSessionEnd::DebuggerFailed { reason } => {
+            last_end.insert("reason".to_owned(), json!(as_sentence(reason)));
+            "debuggerFailed"
+        }
+        DebugSessionEnd::DebuggerNotStarted { .. } => return None,
+    };
+    last_end.insert("how".to_owned(), json!(how));
+    Some(Value::Object(last_end))
+}
+
+/// Returns `reason` as a sentence: it begins with a capital letter and ends with a full stop.
+fn as_sentence(reason: &str) -> String {
+    let mut characters = reason.trim().chars();
+    let mut sentence: String = characters.next().into_iter().flat_map(char::to_uppercase).chain(characters).collect();
+    if !sentence.ends_with(['.', '!', '?']) {
+        sentence.push('.');
+    }
+    sentence
+}
+
+/// Returns `reason` as words that can follow "because": they begin with a small letter and end without a full stop.
+fn as_clause(reason: &str) -> String {
+    let mut characters = reason.trim().trim_end_matches('.').chars();
+    characters.next().into_iter().flat_map(char::to_lowercase).chain(characters).collect()
+}
+
+/// Returns what the state `debug.session` calls `reason` (DEBUGRUN-076).
+const fn pause_reason_name(reason: PauseReason) -> &'static str {
+    match reason {
+        PauseReason::Step => "step",
+        PauseReason::Breakpoint => "breakpoint",
+        PauseReason::Exception => "exception",
+        PauseReason::Requested => "break",
+        PauseReason::Entry => "entry",
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/debug_service.rs"]
+mod tests;

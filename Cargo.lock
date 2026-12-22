@@ -5158,6 +5158,7 @@ dependencies = [
  "jiff",
  "parking_lot",
  "rustide-commands",
+ "rustide-debug-adapter",
  "rustide-editor",
  "rustide-host-protocol",
  "rustide-platform",

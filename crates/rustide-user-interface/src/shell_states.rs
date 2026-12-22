@@ -9,7 +9,7 @@ use rustide_workspace::ProjectState;
 use serde_json::{Value, json};
 
 use crate::{
-    CommandDispatcher, ErrorListService, OutputService, RecentSolutions, SolutionService, StateRegistry, TaskbarButton,
+    CommandDispatcher, DebugService, ErrorListService, OutputService, RecentSolutions, SolutionService, StateRegistry, TaskbarButton,
     menu_group::{menus_with_groups, visible_rows},
     status_bar::status_bar_state,
     toolbar_group::toolbar_with_groups,
@@ -58,6 +58,7 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
     RecentSolutions::register_state(app)?;
     OutputService::register_state(app)?;
     ErrorListService::register_state(app)?;
+    DebugService::register_state(app)?;
     let solution = solution.clone();
     StateRegistry::register(
         app,
