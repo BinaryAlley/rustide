@@ -260,8 +260,9 @@ Each list's left border is 1 px right of its button's left edge, and its top bor
 
 ## Open questions
 
-The operator confirmed all defaults of the questions below on 2026-12-18. What asks for a capture or a try in the
-product is still open.
+The operator confirmed the defaults of questions 1 to 3 on 2026-12-18. What asks for a capture or a try in the product
+is still open. Questions 4 to 7 came up with stage R1 and are not answered yet; their defaults are what the
+requirements say until they are.
 
 1. Please capture the Hot Reload button's list, and the toolbar while a program runs (STARTBAR-006, STARTBAR-030).
    *Answered (observed, 2026-12-19, program paused):* the list is in STARTBAR-030, the toolbar in DEBUGRUN-010 to
