@@ -487,3 +487,21 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Left-out file**: a file that is not open to agents, so that automation gives none of its tasks.
 - **Pending edit**: an edit of a document that its tasks have not been found again after (`PendingEdits`). Until then
   the tasks stay on their lines, moved with the edits.
+
+## Containers
+
+- **Container engine**: the program on the user's computer that keeps and runs containers and images. Rustide never
+  talks to it directly.
+- **Client**: the command-line program of a container engine that Rustide runs to list, describe and change what the
+  engine has (`ContainerEngineClient`). Each run is kept to **limits** of time and output (`EngineLimits`).
+- **Container entry**, **image entry**: a container, or one name of an image, as the client lists it
+  (`ContainerEntry`, `ImageEntry`). A **listing** is all of one kind (`Listing`).
+- **Description**: what the client says about one container or image, as the tables of the detail tabs
+  (`ContainerDescription`, `ImageDescription`).
+- **Passable**: an identifier or a name is passable when its form allows Rustide to hand it to the client.
+- **List tab**, **detail tab**: the Containers window's tabs for its two lists, and for what it shows of the selected
+  row (`ListTab`, `DetailTab`).
+- **Read**: one run of the client that changes nothing, in the background (`RunningRead`). Each has a number, and only
+  the answer of the last one started is taken (`ReadState`).
+- **Engine action**: something that changes the container engine, such as starting a container or removing an image
+  (`EngineAction`). The **operation log** holds the last ones with how they ended (`OperationLog`).
