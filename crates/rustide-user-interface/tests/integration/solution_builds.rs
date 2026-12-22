@@ -1,0 +1,119 @@
+//! Integration tests for [`SolutionBuilds`]: what features tell each other about the builds of the open solution.
+
+use std::{cell::Cell, rc::Rc};
+
+use gpui::{AppContext as _, Entity, Subscription, TestAppContext};
+use rustide_user_interface::{SolutionBuildEvent, SolutionBuilds};
+
+/// Keeps what it is told about builds.
+struct Listener {
+    /// What it was told, in that order.
+    heard: Vec<SolutionBuildEvent>,
+    /// Keeps it listening.
+    subscription: Option<Subscription>,
+}
+
+impl Listener {
+    /// Creates a listener that listens from now on.
+    fn new(context: &TestAppContext) -> Entity<Self> {
+        context.update(|app| {
+            let builds = SolutionBuilds::global(app);
+            app.new(|listener_context| {
+                let subscription = listener_context.subscribe(&builds, |listener: &mut Self, _, event: &SolutionBuildEvent, _| listener.heard.push(*event));
+                Self { heard: Vec::new(), subscription: Some(subscription) }
+            })
+        })
+    }
+}
+
+/// A feature that does not build hears when a build starts and how it ended, with the number that the command that started it returned.
+#[test]
+fn report_when_a_build_starts_and_ends_should_tell_those_who_listen_in_that_order() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (first, second) = (Listener::new(&context), Listener::new(&context));
+    let events = [
+        SolutionBuildEvent::Started { number: 1 },
+        SolutionBuildEvent::Ended { number: 1, has_succeeded: false },
+        SolutionBuildEvent::Started { number: 2 },
+        SolutionBuildEvent::Ended { number: 2, has_succeeded: true },
+    ];
+
+    // Act
+    for event in events {
+        context.update(|app| SolutionBuilds::report(app, event));
+    }
+    context.run_until_parked();
+
+    // Assert
+    assert_eq!(first.read_with(&context, |listener, _| listener.heard.clone()), events);
+    assert_eq!(second.read_with(&context, |listener, _| listener.heard.clone()), events);
+}
+
+/// Whoever stops listening is told nothing more, and a report that nobody listens to changes nothing.
+#[test]
+fn report_when_nobody_listens_any_more_should_tell_nobody() {
+    // Arrange
+    let context = TestAppContext::single();
+    let listener = Listener::new(&context);
+    context.update(|app| SolutionBuilds::report(app, SolutionBuildEvent::Started { number: 1 }));
+    context.run_until_parked();
+    let subscription = context.update(|app| listener.update(app, |stopping, _| stopping.subscription.take()));
+
+    // Act
+    drop(subscription);
+    context.update(|app| SolutionBuilds::report(app, SolutionBuildEvent::Ended { number: 1, has_succeeded: true }));
+    context.run_until_parked();
+
+    // Assert
+    assert_eq!(listener.read_with(&context, |stopped, _| stopped.heard.clone()), [SolutionBuildEvent::Started { number: 1 }]);
+}
+
+/// A feature that uses the built files holds builds off, and the feature that builds reads why. Each holder has one hold, and the one that held first is
+/// named.
+#[test]
+fn hold_when_features_hold_builds_off_should_name_a_reason_until_all_have_let_go() {
+    // Arrange
+    let context = TestAppContext::single();
+    let held_for = |reading: &TestAppContext| reading.read(SolutionBuilds::held_for);
+
+    // Act
+    let at_first = held_for(&context);
+    context.update(|app| SolutionBuilds::hold(app, "tests", "Tests are running."));
+    let with_one = held_for(&context);
+    context.update(|app| SolutionBuilds::hold(app, "profiler", "The program is being measured."));
+    context.update(|app| SolutionBuilds::hold(app, "tests", "Tests are being debugged."));
+    let with_two = held_for(&context);
+    context.update(|app| SolutionBuilds::release(app, "tests"));
+    let with_the_other = held_for(&context);
+    context.update(|app| SolutionBuilds::release(app, "tests"));
+    context.update(|app| SolutionBuilds::release(app, "profiler"));
+    let at_last = held_for(&context);
+
+    // Assert
+    assert_eq!((at_first, with_one), (None, Some("Tests are running.")));
+    assert_eq!(with_two, Some("Tests are being debugged."), "a holder has one hold, which keeps its place");
+    assert_eq!((with_the_other, at_last), (Some("The program is being measured."), None));
+}
+
+/// Those who show whether a build can start are told when that changes.
+#[test]
+fn hold_when_the_first_hold_begins_or_the_last_one_ends_should_tell_the_observers() {
+    // Arrange
+    let context = TestAppContext::single();
+    let builds = context.update(SolutionBuilds::global);
+    let changes = Rc::new(Cell::new(0_usize));
+    let counted = Rc::clone(&changes);
+    let _subscription = context.update(|app| app.observe(&builds, move |_, _| counted.set(counted.get() + 1)));
+
+    // Act
+    context.update(|app| SolutionBuilds::hold(app, "tests", "Tests are running."));
+    context.run_until_parked();
+    let after_the_hold = changes.get();
+    context.update(|app| SolutionBuilds::release(app, "tests"));
+    context.run_until_parked();
+
+    // Assert
+    assert_eq!(after_the_hold, 1);
+    assert_eq!(changes.get(), 2);
+}

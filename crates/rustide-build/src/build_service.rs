@@ -9,8 +9,8 @@ use rustide_commands::{Command, CommandError};
 use rustide_host_protocol::{BuildSolutionRequest, RequestId};
 use rustide_user_interface::{
     CommandDispatcher, CommandEnablement, DebugService, DockingService, DocumentWell, ErrorListService, ExitWork, GroupPlace, OutputService, RegistrationError,
-    SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, TaskbarButton, WindowActivation,
-    drop_in_background, register_exit_work, register_status_bar_group, save_changed_documents,
+    SettingsRegistry, SolutionBuildEvent, SolutionBuilds, SolutionService, StatePart, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide,
+    StatusMessage, TaskbarButton, WindowActivation, drop_in_background, register_exit_work, register_status_bar_group, save_changed_documents,
 };
 use rustide_workspace::OutputText;
 use serde_json::{Value, json};
@@ -142,8 +142,11 @@ impl BuildService {
         let (changes, signals) = async_channel::bounded(1);
         let Writers { output, reporter, unpublished } = writers;
         let reporter = Arc::new(Mutex::new(reporter));
+        let builds = SolutionBuilds::global(context);
         let subscriptions = vec![
             context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
+            // A feature that holds builds off, or lets them go on, changes whether a build can start.
+            context.observe(&builds, |_, _, observer_context| observer_context.notify()),
             WindowActivation::observe(context, Self::take_failure_off_taskbar),
             // No build runs on after Rustide (BUILD-043), whatever `finish_builds` has reached by now. gpui waits only a moment here, so the processes are
             // ended by force.
@@ -237,19 +240,23 @@ impl BuildService {
         self.solution.read(app).session().is_some() && self.check_may_build(app).is_ok()
     }
 
-    /// Returns what keeps a build from starting: a build that runs (BUILD-030), or a debugging session, during which nothing is built
-    /// (specs/debugger/running-and-stepping.md, edge cases).
+    /// Returns what keeps a build from starting: a build that runs (BUILD-030), a debugging session, during which nothing is built
+    /// (specs/debugger/running-and-stepping.md, edge cases), or a feature that uses the built files and holds builds off meanwhile, with its reason
+    /// ([`SolutionBuilds::held_for`]).
     fn check_may_build(&self, app: &App) -> Result<(), String> {
         self.check_no_build_runs()?;
         if DebugService::phase(app).is_session() {
             return Err("A program is being debugged, so nothing can be built until the debugging session has ended.".to_owned());
         }
-        Ok(())
+        SolutionBuilds::held_for(app).map_or(Ok(()), |reason| Err(reason.to_owned()))
     }
 
-    /// Returns which build keeps another one from starting, if one runs (BUILD-030). That of a solution that was closed does not.
+    /// Returns what keeps a build from starting: the build that runs (BUILD-030), though not that of a solution that was closed.
     fn check_no_build_runs(&self) -> Result<(), String> {
-        self.shown_running().map_or(Ok(()), |build| Err(format!("Build {} is still running.", build.record.number())))
+        if let Some(build) = self.shown_running() {
+            return Err(format!("Build {} is still running.", build.record.number()));
+        }
+        Ok(())
     }
 
     /// Returns the build that runs, unless its solution was closed.
@@ -301,6 +308,7 @@ impl BuildService {
         let record = Arc::new(BuildRecord::new(self.last_number, solution_path, self.changes.clone()));
         self.retire_current(context);
         self.current = Some(ActiveBuild::new(Arc::clone(&record), Self::show_running_time(Arc::clone(&record), context)));
+        SolutionBuilds::report(context, SolutionBuildEvent::Started { number: self.last_number });
         self.show_status(true, context);
         let saving = save_changed_documents(&self.documents, context);
         // This goes on when the build is cancelled, so that no file is left half saved.
@@ -416,9 +424,12 @@ impl BuildService {
         if !shown.state.is_running() {
             build.is_end_shown = true;
             build.clock = None;
+            let ended = SolutionBuildEvent::Ended { number: build.record.number(), has_succeeded: shown.state == BuildState::Succeeded };
             if shown.state == BuildState::Failed {
                 show_error_list(&self.docking, context);
             }
+            // This is the one place that sees each build of an open solution end, and sees it once.
+            SolutionBuilds::report(context, ended);
         }
     }
 

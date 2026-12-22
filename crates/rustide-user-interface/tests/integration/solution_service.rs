@@ -12,14 +12,15 @@ use std::{
 };
 
 use gpui::{AppContext as _, Entity, Subscription, TestAppContext, TestDispatcher};
+use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_host_protocol::{EvaluationCompletion, MessageFromHost, MessageToHost, OpenWorkspaceResponse, WorkspaceClosedNotification};
-use rustide_user_interface::{LanguageHost, LanguageKnowledge, SolutionService, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, LanguageHost, LanguageKnowledge, SolutionService, StatusMessage};
 use rustide_workspace::{
     HostLaunchOptions, NodeKind, ProjectState, SolutionTree,
     fixtures::{FakeLanguageHost, FakeSolutionLoad},
 };
 
-use crate::document_well::shell;
+use crate::{document_well::shell, file_command_shell::FileCommandShell};
 
 /// Returns a service whose language host cannot start.
 fn service(context: &TestAppContext) -> Entity<SolutionService> {
@@ -43,6 +44,68 @@ fn open_and_wait(context: &mut TestAppContext, service: &Entity<SolutionService>
     let outcome = context.foreground_executor().block_test(done.recv());
     assert!(matches!(outcome, Err(async_channel::RecvError)), "the signal is only ever closed");
     drop(subscription);
+}
+
+/// Covers TESTEXP-114 as far as the solution goes: the service knows whether an agent opened the solution, so that a feature can leave alone what only a
+/// person's opening allows.
+#[test]
+fn is_opened_by_agent_when_a_person_or_an_agent_opened_the_solution_should_say_who_did() {
+    for (origin, expected) in [(CommandOrigin::Agent(Some(AgentConnectionId::new(4))), true), (CommandOrigin::User, false)] {
+        // Arrange
+        let shell = FileCommandShell::new().expect("the shell can be set up");
+        let context = &shell.context;
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        // The solution that the person opened lets the agent use the folder (MCPOPTIONS-059). The other one is opened in a service of its own.
+        shell.open_solution_in(folder.path()).expect("the solution can be written");
+        let path = folder.path().join("Other.slnx");
+        fs::write(&path, "<Solution />").expect("the folder is writable");
+        let opened = service(context);
+        let before = context.read(|app| opened.read(app).is_opened_by_agent());
+        let (signal, ended) = async_channel::bounded::<()>(1);
+        let _subscription = context.update(|app| {
+            app.observe(&opened, move |observed, observer_app| {
+                let observed_service = observed.read(observer_app);
+                if observed_service.session().is_some() && !observed_service.is_loading() {
+                    signal.close();
+                }
+            })
+        });
+
+        // Act
+        context.update(|app| {
+            CommandDispatcher::run_for(app, origin, |origin_app| opened.update(origin_app, |this, service_context| this.open(path, service_context)));
+        });
+        context.executor().allow_parking();
+        let _closed = context.foreground_executor().block_test(ended.recv());
+        let while_open = context.read(|app| opened.read(app).is_opened_by_agent());
+        context.update(|app| opened.update(app, SolutionService::close));
+        let after_closing = context.read(|app| opened.read(app).is_opened_by_agent());
+
+        // Assert
+        assert!(!before, "case: {origin:?}");
+        assert_eq!(while_open, expected, "case: {origin:?}");
+        assert!(!after_closing, "case: {origin:?}");
+    }
+}
+
+/// Covers TESTEXP-121: a feature that asks a host for the built files of the solution learns which configuration and platform are active.
+#[test]
+fn configuration_pair_when_a_pair_was_chosen_should_return_it_until_the_solution_is_closed() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let chosen = service(&context);
+    let before = context.read(|app| chosen.read(app).configuration_pair().map(|(configuration, platform)| (configuration.to_owned(), platform.to_owned())));
+
+    // Act
+    chosen.update(&mut context, |this, service_context| this.set_configuration_pair("Release", "x64", service_context));
+    let after = context.read(|app| chosen.read(app).configuration_pair().map(|(configuration, platform)| (configuration.to_owned(), platform.to_owned())));
+    chosen.update(&mut context, SolutionService::close);
+    let after_closing = context.read(|app| chosen.read(app).configuration_pair().is_some());
+
+    // Assert
+    assert_eq!(before, None);
+    assert_eq!(after, Some(("Release".to_owned(), "x64".to_owned())));
+    assert!(!after_closing);
 }
 
 /// Features that belong to no tool window, such as Quick Find, ask the application for its solution.

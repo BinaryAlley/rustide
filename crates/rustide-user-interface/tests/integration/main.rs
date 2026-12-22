@@ -85,6 +85,7 @@ mod shared_search;
 mod shell_commands;
 mod shell_outline;
 mod shell_states;
+mod solution_builds;
 mod solution_explorer_provider;
 mod solution_service;
 mod solution_service_added_items;

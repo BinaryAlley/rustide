@@ -192,6 +192,7 @@ mod shell_commands;
 mod shell_states;
 mod shown_line;
 mod single_line;
+mod solution_builds;
 mod solution_explorer_provider;
 mod solution_service;
 mod state_part;
@@ -432,6 +433,7 @@ pub use shell_commands::{OPEN_PROJECT_SOLUTION, command_tooltip, main_menus, mai
 pub use shell_states::{menu_rows_state, register_shell_states};
 pub use shown_line::ShownLine;
 pub use single_line::single_line;
+pub use solution_builds::{SolutionBuildEvent, SolutionBuilds};
 pub use solution_explorer_provider::{
     ChangedFilesFn, ContextMenuRowsFn, FileStatusFn, ObserveFn, SolutionExplorerProvider, SolutionExplorerProviders, TreeMenuNode,
     register_solution_explorer_provider,

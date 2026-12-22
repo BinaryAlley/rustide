@@ -24,3 +24,4 @@ mod starting;
 mod startup_item;
 mod status_bar;
 mod taskbar_button;
+mod telling_other_features;

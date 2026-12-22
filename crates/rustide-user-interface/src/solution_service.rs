@@ -68,6 +68,8 @@ pub struct SolutionService {
     configuration: Option<String>,
     /// The active solution platform told to the language services.
     platform: Option<String>,
+    /// Whether an agent opened the open solution, or the one that loads.
+    is_opened_by_agent: bool,
 }
 
 impl SolutionService {
@@ -87,6 +89,7 @@ impl SolutionService {
             readings: HashMap::new(),
             configuration: None,
             platform: None,
+            is_opened_by_agent: false,
         }
     }
 
@@ -119,6 +122,17 @@ impl SolutionService {
     /// Returns whether the language host is still reading projects again, such as for another configuration and platform (BUILDCONFIG-021).
     pub fn is_reading_projects(&self) -> bool {
         !self.readings.is_empty()
+    }
+
+    /// Returns the active solution configuration and platform, once the solution file was read or a pair was chosen.
+    pub fn configuration_pair(&self) -> Option<(&str, &str)> {
+        self.configuration.as_deref().zip(self.platform.as_deref())
+    }
+
+    /// Returns whether an agent opened the open solution, or the one that loads. What a person's opening of a solution allows by itself, such as looking for
+    /// its tests in the files that were built (TESTEXP-114), a feature leaves alone then.
+    pub const fn is_opened_by_agent(&self) -> bool {
+        self.is_opened_by_agent
     }
 
     /// Makes `configuration` and `platform` active for the language services: the projects are evaluated again in the new pair and the code coloring follows
@@ -161,7 +175,7 @@ impl SolutionService {
     pub fn open(&mut self, path: PathBuf, context: &mut Context<'_, Self>) {
         let access = FileAccess::now(context);
         if access.is_unrestricted() {
-            self.start(path, context);
+            self.start(path, false, context);
             return;
         }
         StatusMessage::set(context, opening_message(&path));
@@ -172,7 +186,7 @@ impl SolutionService {
             let opened = service.update(task_context, |this, update_context| {
                 this.access_task = None;
                 match checked {
-                    Ok(()) => this.start(path, update_context),
+                    Ok(()) => this.start(path, true, update_context),
                     Err(refusal) => StatusMessage::set(update_context, refusal),
                 }
                 update_context.notify();
@@ -184,9 +198,10 @@ impl SolutionService {
         context.notify();
     }
 
-    /// Closes the open solution, if any, and starts opening the solution at `path`, which may be used.
-    fn start(&mut self, path: PathBuf, context: &mut Context<'_, Self>) {
+    /// Closes the open solution, if any, and starts opening the solution at `path`, which may be used. `is_by_agent` says whether an agent opens it.
+    fn start(&mut self, path: PathBuf, is_by_agent: bool, context: &mut Context<'_, Self>) {
         self.close(context);
+        self.is_opened_by_agent = is_by_agent;
         StatusMessage::set(context, opening_message(&path));
         self.unread_workspace = Some(path.clone());
         let is_loading = LanguageHost::client(context).is_some();
@@ -240,6 +255,7 @@ impl SolutionService {
         self.unread_workspace = None;
         self.configuration = None;
         self.platform = None;
+        self.is_opened_by_agent = false;
         LanguageKnowledge::set_loading(context, false);
         AgentFolders::set_solution(context, None);
         OpenSolutionSaves::set_solution(context, None);
