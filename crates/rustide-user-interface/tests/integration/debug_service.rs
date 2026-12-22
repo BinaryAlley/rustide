@@ -13,7 +13,7 @@ use rustide_debug_adapter::{
     AdapterRequest, DebuggedThreadId, LaunchRequest,
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
 };
-use rustide_user_interface::{DebugProgress, DebugService, DebugServiceError, DebugStart, OutputService, StatusMessage};
+use rustide_user_interface::{DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, OutputService, StatusMessage};
 use rustide_workspace::DebugStepKind;
 use serde_json::{Value, json};
 
@@ -130,9 +130,9 @@ impl DebuggedShell {
         self.shell.context.read(|app| self.service.read(app).progress_of(number))
     }
 
-    /// Returns what the commands call the state of the session.
-    fn state_name(&self) -> &'static str {
-        self.shell.context.read(DebugService::state_name)
+    /// Returns how far the service says that the session is.
+    fn phase(&self) -> DebugPhase {
+        self.shell.context.read(DebugService::phase)
     }
 
     /// Returns the name of the chosen output, and the text and the kind of each of its lines.
@@ -166,7 +166,7 @@ fn state_when_no_session_was_begun_should_say_stopped_and_nothing_else() {
 
     // Assert
     assert_eq!(session, json!({"state": "stopped"}));
-    assert_eq!((debugged.state_name(), debugged.progress(1)), ("stopped", None));
+    assert_eq!((debugged.phase(), debugged.progress(1)), (DebugPhase::Stopped, None));
     assert_eq!(debugged.fake_adapter.start_count(), 0);
 }
 
@@ -186,7 +186,7 @@ fn begin_when_the_debugger_starts_the_program_should_show_a_running_session_with
         "processId": PROCESS_ID, "processName": "Shop.App.dll",
     });
     assert_eq!(debugged.session(), expected);
-    assert_eq!((debugged.state_name(), debugged.progress(7)), ("running", Some(DebugProgress::Running { process_id: Some(PROCESS_ID) })));
+    assert_eq!((debugged.phase(), debugged.progress(7)), (DebugPhase::Running, Some(DebugProgress::Running { process_id: Some(PROCESS_ID) })));
     assert_eq!(debugged.output().0, json!("Debug"));
     assert!(program.requests().contains(&AdapterRequest::Launch(launch(false))), "requests: {:?}", program.requests());
 }
@@ -228,7 +228,7 @@ fn begin_when_the_debugger_cannot_be_started_should_show_no_session_and_tell_why
     assert_eq!((begun, has_given_up), (Ok(()), true), "progress: {:?}", debugged.progress(2));
     let Some(DebugProgress::NotStarted { cause }) = debugged.progress(2) else { panic!("the start has gone on: {:?}", debugged.progress(2)) };
     assert!(cause.contains("the fake debugger was told to fail this start") && !cause.ends_with('.'), "cause: {cause}");
-    assert_eq!((debugged.session(), debugged.state_name()), (before, "stopped"));
+    assert_eq!((debugged.session(), debugged.phase()), (before, DebugPhase::Stopped));
     assert!(debugged.shell.status().contains("the fake debugger was told to fail this start"), "status: {}", debugged.shell.status());
     assert_eq!(debugged.wait_for_line("the fake debugger was told to fail this start").as_deref(), Some("error"));
     assert!(debugged.begin_running(3).is_some(), "no session can begin after the failure: {}", debugged.session());
@@ -244,12 +244,13 @@ fn begin_when_the_debugger_has_not_taken_up_the_conversation_should_show_no_sess
     // Act
     let begun = debugged.begin(1, false);
     let mut process = debugged.fake_adapter.next_start().expect("the debugger was started");
-    let (session, progress) = (debugged.session(), debugged.progress(1));
+    let (session, progress, phase) = (debugged.session(), debugged.progress(1), debugged.phase());
     let (second, stopping) = (debugged.begin(2, false), debugged.command(DebugService::stop));
     debugged.command(DebugService::end_everything);
 
     // Assert
     assert_eq!((begun, session, progress), (Ok(()), json!({"state": "stopped"}), Some(DebugProgress::Starting)));
+    assert_eq!(phase, DebugPhase::Stopped, "a debugger that is being started is no session yet");
     assert_eq!((second, stopping), (Err(DebugServiceError::DebuggerStarting), Err(DebugServiceError::NoSession)));
     assert!(process.wait_until_closed(), "the debugger runs on");
     assert!(matches!(debugged.progress(1), Some(DebugProgress::NotStarted { .. })), "progress: {:?}", debugged.progress(1));
@@ -327,7 +328,7 @@ fn begin_when_the_program_is_to_pause_at_its_first_statement_should_show_it_paus
     assert!(program.is_some(), "the program is not paused: {}", debugged.session());
     let session = debugged.session();
     assert_eq!((session.get("pauseReason"), session.get("pausedThread"), session.get("pauseCount")), (Some(&json!("entry")), Some(&json!(1)), Some(&json!(1))));
-    assert_eq!(debugged.state_name(), "paused");
+    assert_eq!(debugged.phase(), DebugPhase::Paused);
 }
 
 /// Covers DEBUGRUN-075: what a session cannot do in its state fails with the word for that state, changes nothing and asks the debugger nothing.

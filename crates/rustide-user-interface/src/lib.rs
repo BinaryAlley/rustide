@@ -31,6 +31,7 @@ mod comparison_selection;
 mod comparison_view;
 mod contributed_groups;
 mod corner_box;
+mod debug_phase;
 mod debug_progress;
 mod debug_service;
 mod debug_start;
@@ -294,6 +295,7 @@ pub use command_dispatcher::{
 pub use compared_content::ComparedContent;
 pub use compared_version::ComparedVersion;
 pub use corner_box::CornerBox;
+pub use debug_phase::DebugPhase;
 pub use debug_progress::DebugProgress;
 pub use debug_service::DebugService;
 pub use debug_start::{DebugStart, DebuggerStarter};

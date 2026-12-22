@@ -10,13 +10,10 @@ use rustide_workspace::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::{DebugProgress, DebugServiceError, DebugStart, OutputService, StateRegistry, StatusMessage, refresh_main_window_overlays};
+use crate::{DebugPhase, DebugProgress, DebugServiceError, DebugStart, OutputService, StateRegistry, StatusMessage, refresh_main_window_overlays};
 
 /// The name of the output that gets what the debugged program writes and what the debugger reports (DEBUGRUN-025).
 const DEBUG_OUTPUT: &str = "Debug";
-
-/// What the state of the session is called while there is none (DEBUGRUN-076).
-const STOPPED: &str = "stopped";
 
 /// The application's debug service.
 struct MainDebug(Entity<DebugService>);
@@ -35,9 +32,8 @@ impl Global for MainDebug {}
 /// - [`DebugService::resume`], [`DebugService::pause`], [`DebugService::step`] and [`DebugService::stop`] ask the debugger and return at once. Each fails with
 ///   the state of the session when the session is not in a state for it, and changes nothing then. The state tells what came of a request: it never says that
 ///   the program runs or is paused before the debugger said so (rule 30). What the debugger refuses is told in the status bar.
-/// - Whoever shows something of the session observes the service's entity, which notifies on every change, and reads it: [`DebugService::state_name`] for the
-///   word that enables commands, [`DebugService::progress_of`] for the start that began a session. How the last start ended stays known until the next session
-///   is begun.
+/// - Whoever shows something of the session observes the service's entity, which notifies on every change, and reads it: [`DebugService::phase`] for what
+///   enables commands, [`DebugService::progress_of`] for the start that began a session. How the last start ended stays known until the next session is begun.
 /// - The state `debug.session` tells the session to agents (DEBUGRUN-076). The output "Debug" gets what the program writes and what the debugger reports, and
 ///   is chosen when a session is begun (DEBUGRUN-006, DEBUGRUN-025).
 ///
@@ -94,11 +90,10 @@ impl DebugService {
         service
     }
 
-    /// Returns the word for the state of the session, by which commands are enabled and which the state `debug.session` tells: `stopped` without a
-    /// session, otherwise `starting`, `running` or `paused` (DEBUGRUN-075, DEBUGRUN-076).
-    pub fn state_name(app: &App) -> &'static str {
-        let shown = app.try_global::<MainDebug>().and_then(|main| main.0.read(app).session());
-        shown.map_or(STOPPED, |session| session.state().name())
+    /// Returns how far the session is, by which commands are enabled and which the state `debug.session` tells: stopped without a session
+    /// (DEBUGRUN-075, DEBUGRUN-076).
+    pub fn phase(app: &App) -> DebugPhase {
+        app.try_global::<MainDebug>().and_then(|main| main.0.read(app).session()).map_or(DebugPhase::Stopped, phase_of)
     }
 
     /// Returns how far the session of the start `number` has come; `None` when that start has no session and is not the one whose session ended last.
@@ -336,12 +331,12 @@ impl DebugService {
     fn state(&self) -> Value {
         let mut state = Map::new();
         let Some(run) = self.shown_run() else {
-            state.insert("state".to_owned(), json!(STOPPED));
+            state.insert("state".to_owned(), json!(DebugPhase::Stopped.name()));
             state.extend(self.last_end.clone().map(|last_end| ("lastEnd".to_owned(), last_end)));
             return Value::Object(state);
         };
         let session = &run.session;
-        state.insert("state".to_owned(), json!(session.state().name()));
+        state.insert("state".to_owned(), json!(phase_of(session).name()));
         state.insert("startNumber".to_owned(), json!(run.number));
         state.insert("project".to_owned(), json!(run.project.to_string_lossy()));
         state.insert("name".to_owned(), json!(run.name));
@@ -422,6 +417,16 @@ fn last_end_state(number: u64, end: &DebugSessionEnd) -> Option<Value> {
     };
     last_end.insert("how".to_owned(), json!(how));
     Some(Value::Object(last_end))
+}
+
+/// Returns how far `session` is; one that has ended counts as stopped.
+const fn phase_of(session: &DebugSession) -> DebugPhase {
+    match session.state() {
+        DebugSessionState::Starting => DebugPhase::Starting,
+        DebugSessionState::Running => DebugPhase::Running,
+        DebugSessionState::Paused { .. } => DebugPhase::Paused,
+        DebugSessionState::Ended(_) => DebugPhase::Stopped,
+    }
 }
 
 /// Returns `reason` as a sentence: it begins with a capital letter and ends with a full stop.
