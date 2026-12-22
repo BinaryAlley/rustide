@@ -88,6 +88,30 @@ fn is_opened_by_agent_when_a_person_or_an_agent_opened_the_solution_should_say_w
     }
 }
 
+/// Covers TESTEXP-114 as far as the solution goes: whoever has the service follow a load that is under way has opened the solution, a person or an agent.
+#[test]
+fn open_load_when_a_person_or_an_agent_follows_a_load_should_say_who_opened_the_solution() {
+    for (origin, expected) in [(CommandOrigin::Agent(None), true), (CommandOrigin::User, false)] {
+        // Arrange
+        let context = TestAppContext::single();
+        let load = FakeSolutionLoad::new("Sample", 1);
+        let opened = service(&context);
+        let events = load.load();
+
+        // Act
+        context.update(|app| {
+            CommandDispatcher::run_for(app, origin, |origin_app| opened.update(origin_app, |this, service_context| this.open_load(events, service_context)));
+        });
+        let while_open = context.read(|app| opened.read(app).is_opened_by_agent());
+        context.update(|app| opened.update(app, SolutionService::close));
+        let after_closing = context.read(|app| opened.read(app).is_opened_by_agent());
+
+        // Assert
+        assert_eq!(while_open, expected, "case: {origin:?}");
+        assert!(!after_closing, "case: {origin:?}");
+    }
+}
+
 /// Covers TESTEXP-121: a feature that asks a host for the built files of the solution learns which configuration and platform are active.
 #[test]
 fn configuration_pair_when_a_pair_was_chosen_should_return_it_until_the_solution_is_closed() {

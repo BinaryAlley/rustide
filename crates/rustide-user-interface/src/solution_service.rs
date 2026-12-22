@@ -226,9 +226,10 @@ impl SolutionService {
     }
 
     /// Closes the open solution, if any, and follows `load`, which is under way already. The language host does not open the
-    /// solution for its language services, as it does for [`Self::open`].
+    /// solution for its language services, as it does for [`Self::open`]. Whoever runs this has opened the solution: a person or an agent.
     pub fn open_load(&mut self, load: SolutionLoad, context: &mut Context<'_, Self>) {
         self.close(context);
+        self.is_opened_by_agent = !FileAccess::now(context).is_unrestricted();
         StatusMessage::set(context, "Opening a solution...");
         self.follow(load, context);
     }
