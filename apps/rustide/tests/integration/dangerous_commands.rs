@@ -12,6 +12,7 @@ use rustide_automation::{AgentAccessDescription, AutomationRequest, AutomationRe
 use rustide_commands::{
     AgentAccess, AgentPermission, Command, CommandArguments, CommandAvailability, CommandId, CommandOrigin, CommandOutcome, PermissionNeed,
 };
+use rustide_containers_window::{READ_CONTAINER_CONTENTS, REMOVE_CONTAINERS_AND_IMAGES, RUN_CONTAINERS};
 use rustide_git::COMMIT;
 use rustide_user_interface::{
     CHANGE_CLOSED_FILES, CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, QuestionKind, QuestionService,
@@ -68,6 +69,28 @@ const HARMLESS: &[&str] = &[
     "build.set-configuration",
     "build.set-platform",
     "build.set-project-context",
+    "containers.clear-logs",
+    "containers.collapse-all",
+    "containers.copy-full-tag",
+    "containers.refresh",
+    "containers.refresh-logs",
+    "containers.select-container",
+    "containers.select-group",
+    "containers.select-image",
+    "containers.show-all-containers",
+    "containers.show-containers",
+    "containers.show-details",
+    "containers.show-environment",
+    "containers.show-files",
+    "containers.show-images",
+    "containers.show-labels",
+    "containers.show-layers",
+    "containers.show-logs",
+    "containers.show-only-solution-containers",
+    "containers.show-ports",
+    "containers.show-volumes",
+    "containers.toggle-group",
+    "containers.toggle-log-stream",
     "debug.close-linked-browsers-list",
     "debug.close-start-list",
     "debug.close-startup-item-list",
@@ -548,6 +571,7 @@ const HARMLESS: &[&str] = &[
     "view.class-view",
     "view.close-navigation-history-list",
     "view.code-definition-window",
+    "view.containers",
     "view.database-object-explorer",
     "view.diagnostic-tools",
     "view.disassembly",
@@ -628,6 +652,18 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("build.rebuild-project", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("build.rebuild-solution", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("build.run-code-analysis", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("containers.attach-to-process", &[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&RUN_CONTAINERS)]),
+    ("containers.open-terminal", &[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&RUN_CONTAINERS)]),
+    ("containers.prune", &[PermissionNeed::Always(&REMOVE_CONTAINERS_AND_IMAGES)]),
+    ("containers.prune-images", &[PermissionNeed::Always(&REMOVE_CONTAINERS_AND_IMAGES)]),
+    ("containers.pull-image", &[PermissionNeed::Always(&RUN_CONTAINERS)]),
+    ("containers.remove", &[PermissionNeed::Always(&REMOVE_CONTAINERS_AND_IMAGES)]),
+    ("containers.remove-image", &[PermissionNeed::Always(&REMOVE_CONTAINERS_AND_IMAGES)]),
+    ("containers.run-image", &[PermissionNeed::Always(&RUN_CONTAINERS)]),
+    ("containers.run-image-interactive", &[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&RUN_CONTAINERS)]),
+    ("containers.start", &[PermissionNeed::Always(&RUN_CONTAINERS)]),
+    ("containers.stop", &[PermissionNeed::Always(&RUN_CONTAINERS)]),
+    ("containers.tag-image", &[PermissionNeed::Always(&REMOVE_CONTAINERS_AND_IMAGES)]),
     ("debug.attach-to-process", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.break-all", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("debug.continue", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
@@ -767,6 +803,10 @@ type DecidedAnswers = Option<&'static [(&'static str, &'static [&'static AgentPe
 /// Every kind of question a feature can ask, with what its answers need from agents. A new kind fails until it is decided here.
 const QUESTIONS: &[(&str, DecidedAnswers)] = &[
     ("build.remove-name", Some(&[("remove", &[&DELETE_FILES]), ("cancel", &[])])),
+    ("containers.prune-containers", Some(&[("remove", &[&REMOVE_CONTAINERS_AND_IMAGES]), ("cancel", &[])])),
+    ("containers.prune-images", Some(&[("remove", &[&REMOVE_CONTAINERS_AND_IMAGES]), ("cancel", &[])])),
+    ("containers.remove-container", Some(&[("remove", &[&REMOVE_CONTAINERS_AND_IMAGES]), ("cancel", &[])])),
+    ("containers.remove-image", Some(&[("remove", &[&REMOVE_CONTAINERS_AND_IMAGES]), ("cancel", &[])])),
     ("debug.stop-before-closing", Some(&[("stop", &[&RUN_PROGRAMS]), ("cancel", &[])])),
     ("debug.stop-before-exit", Some(&[("stop", &[&RUN_PROGRAMS, &EXIT_RUSTIDE]), ("cancel", &[])])),
     ("documents.changed-on-disk", Some(&[("load", &[&DISCARD_UNSAVED_WORK]), ("keep", &[])])),
@@ -1130,7 +1170,19 @@ fn create_when_called_should_list_every_permission_a_command_names() {
 #[test]
 fn create_when_called_should_list_the_permissions_in_the_order_of_the_page() {
     // Arrange
-    let shared = [DISCARD_UNSAVED_WORK, DELETE_FILES, PUSH, OPEN_SOLUTIONS, RUN_PROGRAMS, EXIT_RUSTIDE, READ_THE_CLIPBOARD, COMMIT];
+    let shared = [
+        DISCARD_UNSAVED_WORK,
+        DELETE_FILES,
+        PUSH,
+        OPEN_SOLUTIONS,
+        RUN_PROGRAMS,
+        EXIT_RUSTIDE,
+        READ_THE_CLIPBOARD,
+        COMMIT,
+        RUN_CONTAINERS,
+        REMOVE_CONTAINERS_AND_IMAGES,
+        READ_CONTAINER_CONTENTS,
+    ];
     let not_needed_yet = ["Rename and Move Files", "Change Closed Files"];
 
     // Act
