@@ -442,6 +442,10 @@ pub struct ThemeMetrics {
     pub list_guide_left: LogicalPixels,
     /// How wide that guide is (THEMEDARK-337).
     pub list_guide_width: LogicalPixels,
+    /// The room before the icon of a row in a tree, in which the arrow that folds the row stands (TESTEXP-020).
+    pub list_fold_slot_width: LogicalPixels,
+    /// The space between the icon before a text and that text (TESTEXP-020).
+    pub list_leading_icon_gap: LogicalPixels,
     /// The space between the check box and the text of a row in the list of a column's values (FINDFILES-086).
     pub value_filter_gap: LogicalPixels,
     /// The space between the sides of that list and what is in its rows (FINDFILES-086).

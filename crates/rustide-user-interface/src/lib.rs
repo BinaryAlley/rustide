@@ -11,6 +11,7 @@ mod asked_question;
 mod asset_folder_source;
 mod background_drop;
 mod caret_blink;
+mod cell_tone;
 mod change_marks;
 mod changed_files;
 mod changed_on_disk;
@@ -279,6 +280,7 @@ pub use agent_permissions::{
 pub use asset_folder_source::AssetFolderSource;
 pub use background_drop::{BackgroundDrop, drop_in_background};
 pub use caret_blink::CaretBlink;
+pub use cell_tone::CellTone;
 pub use change_marks::{ChangeMarkKind, ChangeMarkProvider, ChangeMarks, ChangeMarksReading, LineChange, MAXIMUM_CHANGE_MARK_BYTES, line_changes};
 pub use changed_files::{ChangedFileLister, ChangedFileSaver, ChangedFilesHook, register_changed_files};
 pub use changed_on_disk::follow_changed_files;

@@ -1010,3 +1010,22 @@ fn dark_theme_when_called_should_size_and_color_the_inheritance_margin_and_its_l
     assert_eq!(colors.menu_fill, ThemeColor::rgb(0x2E, 0x2E, 0x2E), "the hover box and list use the menu fill");
     assert_eq!(colors.menu_border, ThemeColor::rgb(0x42, 0x42, 0x42), "the hover box and list use the menu border");
 }
+
+/// Covers THEMEDARK-420, THEMEDARK-421 and the measurements of specs/test/test-explorer.md: the text of a faded row and of a slow test's duration, and the
+/// places of the arrow, the glyph and the name in a row of a tree.
+#[test]
+fn dark_theme_when_called_should_color_and_place_what_stands_in_the_rows_of_a_tree_list() {
+    // Arrange
+    let theme = dark_theme();
+    let metrics = theme.metrics;
+    let colors = theme.colors;
+
+    // Assert
+    assert_eq!(colors.list_faded_text, ThemeColor::rgb(0x7B, 0x7B, 0x7B), "THEMEDARK-420");
+    assert_eq!(colors.list_warning_text, colors.output_warning, "THEMEDARK-421");
+    assert!(colors.list_faded_text.brightness() < colors.text_dim.brightness());
+    let icon_left = metrics.list_cell_inset.get() + metrics.list_fold_slot_width.get();
+    assert!((icon_left - 18.0).abs() < f32::EPSILON, "TESTEXP-020: the glyph of 14 px, in an icon of 16 px, begins 19 px from the list's left edge");
+    let name_left = icon_left + metrics.icon_size.get() + metrics.list_leading_icon_gap.get();
+    assert!((name_left - 39.0).abs() < f32::EPSILON, "TESTEXP-020: the name begins 39 px from the list's left edge");
+}

@@ -649,4 +649,8 @@ pub struct ThemeColors {
     pub next_statement_fill: ThemeColor,
     /// The text of the statement that a paused program runs next (THEMEDARK-312).
     pub next_statement_text: ThemeColor,
+    /// The text of a faded cell in a list with columns, such as a test that is not run (THEMEDARK-420).
+    pub list_faded_text: ThemeColor,
+    /// The text of a cell that warns, such as the duration of a slow test (THEMEDARK-421).
+    pub list_warning_text: ThemeColor,
 }

@@ -1,0 +1,30 @@
+//! The [`CellTone`] type.
+
+use rustide_theme::{ThemeColor, ThemeColors};
+
+/// The color of the text of a [`crate::ListCell`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum CellTone {
+    /// The color of the row's text.
+    #[default]
+    Usual,
+    /// Faded, for what counts less, such as a test that has not run. In a selected row it is drawn like the row's other text.
+    Faded,
+    /// The color of a warning, such as that of the duration of a slow test.
+    Warning,
+}
+
+impl CellTone {
+    /// Returns the color of a text with this tone in a row that is selected or not, or `None` for the color of the row's text.
+    pub(crate) const fn color(self, is_row_selected: bool, colors: &ThemeColors) -> Option<ThemeColor> {
+        match (self, is_row_selected) {
+            (Self::Usual, _) | (Self::Faded, true) => None,
+            (Self::Faded, false) => Some(colors.list_faded_text),
+            (Self::Warning, _) => Some(colors.list_warning_text),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/cell_tone.rs"]
+mod tests;

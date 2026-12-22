@@ -584,6 +584,12 @@ controls they name. The question dialog and the New Item dialog have no values o
 - **THEMEDARK-306** — Text of tests that are not run, wait or are outdated (observed): #7B7B7B; of all others #D6D6D6.
 - **THEMEDARK-307** — Counter buttons (observed): fill #2E2E2E, border of those shown #7160E8. The progress line is
   #7160E8 too. Selected row #383838.
+- **THEMEDARK-420** — Faded text in a list with columns, which the Test Explorer uses for the rows of THEMEDARK-306:
+  #7B7B7B, its own token. In a selected row it is drawn like the row's other text, #FAFAFA (observed, operator's
+  capture of 2026-12-22, 2026-12-22-15-28-36.png).
+- **THEMEDARK-421** — Text that warns in a list with columns, which the Test Explorer uses for the duration of a slow
+  test (TESTEXP-022): #FFDE91, the color of a warning in the Output window (THEMEDARK-220), its own token (decision;
+  the color was not measured).
 
 ### Debugging
 

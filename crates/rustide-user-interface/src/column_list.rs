@@ -12,8 +12,8 @@ use rustide_theme::{LogicalPixels, Theme};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    ActiveTheme, ColumnArrangement, ColumnSorting, ColumnWidth, ListCell, ListColumn, ListRows, ListSelection, SelectionChange, SortDirection, TooltipView,
-    dotted_line::dotted_outline, drop_in_background, editor_font, icon, list_scroll_bar::ListScrollBar, pointer_capture::pointer_capture,
+    ActiveTheme, ColumnArrangement, ColumnSorting, ColumnWidth, ListCell, ListColumn, ListRows, ListSelection, RowExpansion, SelectionChange, SortDirection,
+    TooltipView, dotted_line::dotted_outline, drop_in_background, editor_font, icon, list_scroll_bar::ListScrollBar, pointer_capture::pointer_capture,
     single_line::CUT_OFF_MARK, text_measure::text_width_in_editor_font, to_color, triangle::triangle,
 };
 
@@ -60,7 +60,7 @@ pub enum ColumnListEvent<K> {
         /// What becomes of the rows selected before.
         change: SelectionChange,
     },
-    /// The user opens the row with this key, with a double-click or Enter.
+    /// The user opens the row with this key, with a double-click or Enter, or clicks the arrow that folds it ([`ListCell::in_tree`]).
     Activated(K),
     /// The user right-clicked at `position` in the window.
     ContextMenuRequested {
@@ -110,6 +110,9 @@ struct LineDrag {
 /// - An owner that sorts its rows gets a click on a heading ([`Self::with_sortable_headings`]), finds out with [`ColumnSorting::after_click`] what it means,
 ///   and says by which column the rows are sorted then ([`Self::set_sorting`]).
 /// - As text ([`ColumnListLook::Text`]) it scrolls to the side as far as its widest line goes ([`ListRows::widest_row`]).
+/// - It can show a tree: the owner gives it the rows that are unfolded, each with its level, and marks the cells of one column as those of a tree
+///   ([`ListCell::in_tree`]). The arrow of a row that can be folded activates the row when it is clicked, and the owner folds it or unfolds it and gives the
+///   list the rows that are there then. Which keys fold is up to the owner, which sees every key first.
 /// - What a person sees can be read: [`Self::columns_state`], [`Self::rows_state`] and [`Self::message`] are for the owner's state.
 pub struct ColumnList<R: ListRows> {
     /// What the list is called in element ids and debug selectors, such as `error-list`.
@@ -726,9 +729,10 @@ impl<R: ListRows> ColumnList<R> {
         let with_keys = range.filter_map(|position| list.rows.key_at(position).map(|key| (position, key)));
         with_keys
             .map(|(position, key)| {
-                let fill = selection.contains(key).then_some(selected_fill);
+                let is_selected = selection.contains(key);
+                let fill = is_selected.then_some(selected_fill);
                 let (cells, row_fill) = match list.look {
-                    ColumnListLook::Table => (list.render_cells(entity, (position, key, fill.is_some()), theme, window), fill),
+                    ColumnListLook::Table => (list.render_cells(entity, (position, key, is_selected), theme, window), fill),
                     ColumnListLook::Text => (list.render_line((position, fill), letter_width, theme, window), None),
                 };
                 let contents = list.scrolled_to_the_side(needed_width, cells);
@@ -756,10 +760,40 @@ impl<R: ListRows> ColumnList<R> {
                 let (left, width) = (px(metrics.list_guide_left.get()), px(metrics.list_guide_width.get()));
                 div().absolute().top_0().left(left).w(width).h_full().bg(to_color(theme.colors.list_guide))
             });
-            let contents = div().debug_selector(move || format!("{name}-row-{position}-{id}")).flex_1().min_w_0().flex().items_center();
-            place.relative().children(guide).child(contents.children(expander).child(shown)).into_any_element()
+            // In a tree the arrow, the icon and the text of a row move in together; elsewhere only the text does.
+            let indent = if cell.is_indented_as_a_whole() { px(metrics.list_level_indent.get()) * cell.level() } else { Pixels::ZERO };
+            let contents = div().debug_selector(move || format!("{name}-row-{position}-{id}")).flex_1().min_w_0().flex().items_center().pl(indent);
+            let fold_slot = cell.tree_expansion().map(|expansion| self.render_fold_slot(entity, (position, key), expansion, theme, window));
+            let leading_icon = cell.leading_icon().map(|icon_name| {
+                let gap = px(metrics.list_leading_icon_gap.get());
+                div().debug_selector(move || format!("{name}-row-{position}-{id}-icon")).flex_none().mr(gap).child(icon(icon_name, window))
+            });
+            let contents = contents.children(expander).children(fold_slot).children(leading_icon).child(shown);
+            place.relative().children(guide).child(contents).into_any_element()
         });
         cells.collect()
+    }
+
+    /// Returns the room of the arrow that folds the row `key` at `position`, with the arrow when the row can be folded. A click on it activates the row,
+    /// and the row around it does not hear of it.
+    fn render_fold_slot(&self, entity: &Entity<Self>, (position, key): (usize, R::Key), expansion: RowExpansion, theme: &Theme, window: &Window) -> Div {
+        let (name, clicked) = (self.name, entity.clone());
+        let slot = div().w(px(theme.metrics.list_fold_slot_width.get())).h_full().flex_none().flex().items_center().justify_center();
+        let mark = match expansion {
+            RowExpansion::None => return slot,
+            RowExpansion::Collapsed => "chevron-collapsed",
+            RowExpansion::Expanded => "chevron-expanded",
+        };
+        slot.child(div().debug_selector(move || format!("{name}-row-{position}-fold")).flex_none().child(icon(mark, window))).on_mouse_down(
+            MouseButton::Left,
+            move |_, _, app| {
+                app.stop_propagation();
+                clicked.update(app, |list, context| {
+                    list.focus_heading(None, context);
+                    context.emit(ColumnListEvent::Activated(key));
+                });
+            },
+        )
     }
 
     /// Returns the text of the row at `position`, with `fill` behind its letters. Of a long one in letters that are all `letter_width` wide, only the part that
@@ -826,7 +860,8 @@ impl<R: ListRows> ColumnList<R> {
 
     /// Returns the text of `cell` of the row `key` at `position` in `column`, with a fill behind the parts that a search found and its code in the colors of
     /// the editor unless the row `is_selected`, cut off where it does not fit, with a tooltip that shows all of it then if the column has one. An open
-    /// context menu is at the pointer, where the tooltip would cover it, so there is none then.
+    /// context menu is at the pointer, where the tooltip would cover it, so there is none then. A text at the right of its column is neither cut off nor
+    /// has it a tooltip.
     fn render_text(
         &self,
         entity: &Entity<Self>,
@@ -838,11 +873,17 @@ impl<R: ListRows> ColumnList<R> {
         let (name, id, text) = (self.name, column.id, cell.shown_text().clone());
         let styled = styled_text(cell, theme, is_selected);
         let layout = styled.layout().clone();
-        let shown = div().id(id).flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_overflow(TextOverflow::Truncate(CUT_OFF_MARK.into()));
-        let shown = shown.debug_selector(move || format!("{name}-row-{position}-{id}-text"));
+        let selector = move || format!("{name}-row-{position}-{id}-text");
+        let shown = div().id(id).flex_1().min_w_0().overflow_hidden().whitespace_nowrap();
         let behind_groups = if cell.is_under_group() { theme.metrics.list_group_indent.get() } else { 0.0 };
-        let indent = px(behind_groups) + px(theme.metrics.list_level_indent.get()) * cell.level();
+        let levels = if cell.is_indented_as_a_whole() { 0 } else { cell.level() };
+        let indent = px(behind_groups) + px(theme.metrics.list_level_indent.get()) * levels;
         let shown = shown.ml(indent).when(cell.is_bold(), |text_box| text_box.font_weight(FontWeight::BOLD));
+        let shown = shown.when_some(cell.tone().color(is_selected, &theme.colors), |text_box, color| text_box.text_color(to_color(color)));
+        if cell.is_aligned_right() {
+            return shown.flex().justify_end().child(div().debug_selector(selector).flex_none().child(styled)).into_any_element();
+        }
+        let shown = shown.debug_selector(selector).text_overflow(TextOverflow::Truncate(CUT_OFF_MARK.into()));
         if text.is_empty() || !column.has_tooltip || self.is_context_menu_open {
             return shown.child(styled).into_any_element();
         }

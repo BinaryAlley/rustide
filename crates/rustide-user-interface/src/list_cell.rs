@@ -7,7 +7,7 @@ use rustide_syntax::Classification;
 use rustide_theme::Theme;
 
 use crate::{
-    RowExpansion, single_line,
+    CellTone, RowExpansion, single_line,
     single_line::{long_line, single_line_of_parts},
     to_color,
 };
@@ -31,6 +31,14 @@ pub struct ListCell {
     level: usize,
     /// Whether the text is bold, as that of a row that stands for the rows under it.
     is_bold: bool,
+    /// How the row is folded, when the cell is that of a row of a tree.
+    tree_expansion: Option<RowExpansion>,
+    /// The icon before the text, if any.
+    leading_icon: Option<&'static str>,
+    /// Whether the text stands at the right of its column.
+    is_aligned_right: bool,
+    /// The color of the text.
+    tone: CellTone,
 }
 
 impl ListCell {
@@ -45,6 +53,10 @@ impl ListCell {
             is_under_group: false,
             level: 0,
             is_bold: false,
+            tree_expansion: None,
+            leading_icon: None,
+            is_aligned_right: false,
+            tone: CellTone::Usual,
         }
     }
 
@@ -113,6 +125,37 @@ impl ListCell {
         self
     }
 
+    /// Returns the cell as that of a row of a tree with any number of levels: all of it is indented by its level, and before its icon and its text it has
+    /// the room of the arrow that folds a row, and the arrow itself unless `expansion` is [`RowExpansion::None`]. A click on the arrow activates the row
+    /// ([`crate::ColumnListEvent::Activated`]) and selects nothing. A list with groups ([`Self::with_expansion`]) has its expanders in a strip of their
+    /// own instead (TESTEXP-020).
+    #[must_use]
+    pub const fn in_tree(mut self, expansion: RowExpansion) -> Self {
+        self.tree_expansion = Some(expansion);
+        self
+    }
+
+    /// Returns the cell with the icon `icon` before its text.
+    #[must_use]
+    pub const fn with_leading_icon(mut self, icon: &'static str) -> Self {
+        self.leading_icon = Some(icon);
+        self
+    }
+
+    /// Returns the cell with its text at the right of its column, as a number has it. What does not fit is hidden at its left, without a mark.
+    #[must_use]
+    pub const fn aligned_right(mut self) -> Self {
+        self.is_aligned_right = true;
+        self
+    }
+
+    /// Returns the cell with its text in the color of `tone`.
+    #[must_use]
+    pub const fn with_tone(mut self, tone: CellTone) -> Self {
+        self.tone = tone;
+        self
+    }
+
     /// Returns the text, or what the icon means.
     pub(crate) const fn shown_text(&self) -> &SharedString {
         &self.text
@@ -171,6 +214,32 @@ impl ListCell {
     /// Returns whether the text is bold.
     pub(crate) const fn is_bold(&self) -> bool {
         self.is_bold
+    }
+
+    /// Returns how the row is folded, when the cell is that of a row of a tree.
+    pub(crate) const fn tree_expansion(&self) -> Option<RowExpansion> {
+        self.tree_expansion
+    }
+
+    /// Returns whether all that the cell shows is indented by its level, and not its text alone: the cell of a row of a tree, or a text with an icon
+    /// before it.
+    pub(crate) const fn is_indented_as_a_whole(&self) -> bool {
+        self.tree_expansion.is_some() || self.leading_icon.is_some()
+    }
+
+    /// Returns the name of the icon before the text.
+    pub(crate) const fn leading_icon(&self) -> Option<&'static str> {
+        self.leading_icon
+    }
+
+    /// Returns whether the text stands at the right of its column.
+    pub(crate) const fn is_aligned_right(&self) -> bool {
+        self.is_aligned_right
+    }
+
+    /// Returns the color of the text.
+    pub(crate) const fn tone(&self) -> CellTone {
+        self.tone
     }
 
     /// Returns the name of the icon shown instead of the text.

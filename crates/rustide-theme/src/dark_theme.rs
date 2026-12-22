@@ -347,6 +347,8 @@ const fn dark_colors() -> ThemeColors {
         status_bar_debugging_fill: ThemeColor::rgb(0x86, 0x1B, 0x2D),           // THEMEDARK-308
         next_statement_fill: ThemeColor::rgb(0xC5, 0xC8, 0x70),                 // THEMEDARK-312
         next_statement_text: ThemeColor::rgb(0x00, 0x00, 0x00),                 // THEMEDARK-312
+        list_faded_text: ThemeColor::rgb(0x7B, 0x7B, 0x7B),                     // THEMEDARK-420
+        list_warning_text: ThemeColor::rgb(0xFF, 0xDE, 0x91),                   // THEMEDARK-421
     }
 }
 
@@ -571,6 +573,8 @@ const fn dark_metrics() -> ThemeMetrics {
         list_expander_left: LogicalPixels::new(6.0),
         list_guide_left: LogicalPixels::new(49.0),
         list_guide_width: LogicalPixels::new(4.0),
+        list_fold_slot_width: LogicalPixels::new(14.0),
+        list_leading_icon_gap: LogicalPixels::new(5.0),
         value_filter_gap: LogicalPixels::new(6.0),
         value_filter_inset: LogicalPixels::new(6.0),
         value_filter_rows: 16,
