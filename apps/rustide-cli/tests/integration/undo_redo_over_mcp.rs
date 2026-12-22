@@ -17,7 +17,7 @@ pub(crate) struct Agent {
     /// The application.
     pub(crate) context: TestAppContext,
     /// The agent's connection.
-    client: ChannelAutomationClient,
+    pub(crate) client: ChannelAutomationClient,
     /// The folder; removed when the value is dropped.
     pub(crate) folder: TempDir,
     /// Keeps the workbench.

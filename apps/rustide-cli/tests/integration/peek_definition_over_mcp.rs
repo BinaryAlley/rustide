@@ -20,7 +20,7 @@ const TARGET: &str = "// first\nclass Target {\n    Deeper deeper;\n}\n";
 const DEEPER: &str = "class Deeper;\n";
 
 /// Registers a language service for C# files, whose answers the test chooses, and returns it.
-fn serve_csharp(context: &TestAppContext) -> Arc<FakeLanguageService> {
+pub(crate) fn serve_csharp(context: &TestAppContext) -> Arc<FakeLanguageService> {
     let service = Arc::new(FakeLanguageService::default());
     let registered: Arc<dyn LanguageService> = Arc::<FakeLanguageService>::clone(&service);
     context.update(|app| {
@@ -43,12 +43,12 @@ fn serve_csharp(context: &TestAppContext) -> Arc<FakeLanguageService> {
 }
 
 /// Returns the place of a name of six letters at `line` and column 7 of the file at `path`.
-fn location(path: &Path, line: u32) -> SymbolLocation {
+pub(crate) fn location(path: &Path, line: u32) -> SymbolLocation {
     SymbolLocation { path: path.to_path_buf(), start_line: line, start_column: 7, end_line: line, end_column: 13, code: Vec::new() }
 }
 
 /// Returns the peek view of the document at `path`, as `agent` reads it, or null.
-fn peek_view(agent: &Agent, path: &str) -> Value {
+pub(crate) fn peek_view(agent: &Agent, path: &str) -> Value {
     let documents = agent.read("state_shell_documents");
     let all = documents.get("documents").and_then(Value::as_array).cloned().unwrap_or_default();
     let document = all.iter().find(|document| document.get("path") == Some(&json!(path)));
