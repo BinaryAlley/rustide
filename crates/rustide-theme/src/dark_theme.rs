@@ -344,6 +344,9 @@ const fn dark_colors() -> ThemeColors {
         peek_dot: ThemeColor::rgb(0x66, 0x66, 0x66),                            // THEMEDARK-403
         peek_current_dot: ThemeColor::rgb(0x00, 0x7A, 0xCC),                    // THEMEDARK-403
         peek_definition_bar: ThemeColor::rgb(0x33, 0x99, 0xFF),                 // THEMEDARK-404
+        status_bar_debugging_fill: ThemeColor::rgb(0x86, 0x1B, 0x2D),           // THEMEDARK-308
+        next_statement_fill: ThemeColor::rgb(0xC5, 0xC8, 0x70),                 // THEMEDARK-312
+        next_statement_text: ThemeColor::rgb(0x00, 0x00, 0x00),                 // THEMEDARK-312
     }
 }
 

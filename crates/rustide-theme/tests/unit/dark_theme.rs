@@ -513,6 +513,26 @@ fn dark_theme_when_called_should_draw_the_peek_view_with_its_measured_values() {
     assert!(metrics.peek_dots_right > metrics.peek_tab_text_inset && metrics.embedded_editor_frame < metrics.peek_strip_height, "THEMEDARK-401, THEMEDARK-402");
 }
 
+/// Covers DEBUGRUN-002 and DEBUGRUN-040.
+#[test]
+fn dark_theme_when_called_should_mark_a_debugging_session_with_its_measured_values() {
+    // Arrange
+    let cases: [(&str, ColorToken, ThemeColor); 3] = [
+        ("THEMEDARK-308 status bar during a debugging session", |colors| colors.status_bar_debugging_fill, ThemeColor::rgb(0x86, 0x1B, 0x2D)),
+        ("THEMEDARK-312 next statement", |colors| colors.next_statement_fill, ThemeColor::rgb(0xC5, 0xC8, 0x70)),
+        ("THEMEDARK-312 text of the next statement", |colors| colors.next_statement_text, ThemeColor::rgb(0x00, 0x00, 0x00)),
+    ];
+
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    for (case, color_token, expected) in cases {
+        assert_eq!(color_token(&theme.colors), expected, "case: {case}");
+    }
+    assert_ne!(theme.colors.status_bar_debugging_fill, theme.colors.status_bar_fill, "DEBUGRUN-002: a session shows in the status bar");
+}
+
 /// Covers SESEARCH-006, SESEARCH-007, SESEARCH-011, SESEARCH-012, SESEARCH-014, SESEARCH-043, SESEARCH-046 and SESEARCH-068.
 #[test]
 fn dark_theme_when_called_should_color_the_solution_explorer_search_with_its_measured_values() {

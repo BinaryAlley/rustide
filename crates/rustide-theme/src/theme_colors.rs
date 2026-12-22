@@ -643,4 +643,10 @@ pub struct ThemeColors {
     pub peek_current_dot: ThemeColor,
     /// The bar beside the lines of the peeked definition (THEMEDARK-404).
     pub peek_definition_bar: ThemeColor,
+    /// The status bar's fill during a debugging session (THEMEDARK-308).
+    pub status_bar_debugging_fill: ThemeColor,
+    /// The fill behind the statement that a paused program runs next (THEMEDARK-312).
+    pub next_statement_fill: ThemeColor,
+    /// The text of the statement that a paused program runs next (THEMEDARK-312).
+    pub next_statement_text: ThemeColor,
 }
