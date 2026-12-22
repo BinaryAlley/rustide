@@ -3,6 +3,7 @@
 mod console_host;
 mod console_host_window;
 mod dangerous_actions_over_mcp;
+mod debugging_over_mcp;
 mod docking_over_mcp;
 mod environment_general_over_mcp;
 mod error_list_over_mcp;

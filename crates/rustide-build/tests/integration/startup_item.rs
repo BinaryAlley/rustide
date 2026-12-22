@@ -18,7 +18,7 @@ const SELECT_STARTUP_ITEM: &str = "debug.select-startup-item";
 const CLOSE_STARTUP_ITEM_LIST: &str = "debug.close-startup-item-list";
 
 /// A solution with a library first, then the programs Zeta and Alpha.
-const SOLUTION: &str =
+pub(crate) const SOLUTION: &str =
     "<Solution>\n  <Project Path=\"Lib/Lib.csproj\" />\n  <Project Path=\"Zeta/Zeta.csproj\" />\n  <Project Path=\"Alpha/Alpha.csproj\" />\n</Solution>\n";
 
 /// A solution with two programs of the same name in different folders, and one whose name is its own.

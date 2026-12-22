@@ -27,6 +27,7 @@ tracing.workspace = true
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 rustide-debug-adapter = { workspace = true, features = ["fixtures"] }
+rustide-user-interface = { workspace = true, features = ["fixtures"] }
 rustide-workspace = { workspace = true, features = ["fixtures"] }
 tempfile.workspace = true
 
