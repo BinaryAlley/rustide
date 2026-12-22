@@ -52,7 +52,7 @@ pub(crate) struct Permission {
 }
 
 /// The permissions in the order of the page.
-pub(crate) const PERMISSIONS: [Permission; 10] = [
+pub(crate) const PERMISSIONS: [Permission; 13] = [
     Permission {
         group: "Your Files",
         name: "Discard Unsaved Work",
@@ -122,6 +122,27 @@ pub(crate) const PERMISSIONS: [Permission; 10] = [
         setting: "mcp.allow-read-the-clipboard",
         risk: "read what you copied, also in other programs, such as a password",
         description: "Agents may read and paste what you copied, also in other programs. That can be private, such as a password.",
+    },
+    Permission {
+        group: "Containers",
+        name: "Run Containers",
+        setting: "mcp.allow-run-containers",
+        risk: "start and stop containers, which run programs on this computer",
+        description: "Agents may start and stop containers, make new ones from images, and download images. A container runs programs on this computer with whatever its image and its settings give it, such as your files and your network.",
+    },
+    Permission {
+        group: "Containers",
+        name: "Remove Containers and Images",
+        setting: "mcp.allow-remove-containers-and-images",
+        risk: "remove containers and images, with everything in them",
+        description: "Agents may remove containers and images, prune both, and give an image a name that another image had. The files and the log of a removed container are gone, and nothing brings them back.",
+    },
+    Permission {
+        group: "Containers",
+        name: "Read Container Contents",
+        setting: "mcp.allow-read-container-contents",
+        risk: "read the environment, logs and files of containers, such as a password",
+        description: "Agents may read the values of a container's environment variables, its description, its log and its files. These can hold passwords and other private text, and they lie outside the solution's folder.",
     },
 ];
 
