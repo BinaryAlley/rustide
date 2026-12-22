@@ -10,9 +10,14 @@ documentation, as of December 2026:
 https://learn.microsoft.com/en-us/visualstudio/containers/view-and-diagnose-containers (page dated 2026-10-20) and
 https://learn.microsoft.com/en-us/visualstudio/containers/container-tools-configure (2026-10-20) for the window;
 https://docs.docker.com/reference/cli/docker/ (the pages of `container ls`, `image ls`, `inspect`, `image history`,
-`container logs`, `container prune`, `image prune` and `version`, which describe version 28.5 of the client) and the
-engine API definition of the same version (https://github.com/moby/moby, `api/swagger.yaml`, Apache-2.0) for what the
-client takes and prints
+`container logs`, `container prune`, `image prune` and `version`, which describe version 28.5 of the client), the page
+on the templates of `--format` (https://docs.docker.com/engine/cli/formatting/), the client's source of that version for
+how a listing prints the labels (https://github.com/docker/cli, `cli/command/formatter/container.go` and
+`templates/templates.go`, Apache-2.0) and the engine API definition of the same version
+(https://github.com/moby/moby, `api/swagger.yaml`, Apache-2.0) for what the client takes and prints;
+https://docs.podman.io/en/latest/markdown/podman-ps.1.html for the listing of the second client;
+https://doc.rust-lang.org/std/process/ (the pages of the module and of `Command`) for how a program is found and
+started
 
 ## Summary
 
@@ -63,12 +68,31 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
 - **CONTAINERS-010** (stage 1) — **The mechanism** (decision). Rustide runs the container engine's command-line client
   as a separate program, without a shell and without a console window, gives it no input, and reads what it prints in
   the client's JSON format. The client is started with its arguments as a list; nothing that the engine printed is ever
-  put into a command line of a shell. Rustide links no library of an engine and opens no connection to one.
+  put into a command line of a shell. Rustide links no library of an engine and opens no connection to one. The one
+  case in which a shell stands between Rustide and the client is that of CONTAINERS-018.
 - **CONTAINERS-011** (stage 1) — **Which client** (decision, open question 1). Rustide looks for a program named
   `docker`, then for one named `podman`, where the operating system looks for programs, each time it reads; the first
   one that can be started is used. One that is installed while Rustide runs is therefore found by the next Refresh.
   There is no setting for it yet (the catalog names a choice of the runtime with "Auto" for newer versions, OPTCONT-001,
   which the round of that page decides). Rustide never installs, starts or configures an engine.
+- **CONTAINERS-017** (stage 1) — **A client that the user names** (decision, open question 1). When the environment
+  variable `RUSTIDE_CONTAINER_CLIENT` is set while Rustide starts, its value is the only program that Rustide tries as
+  the client, as a path or as a name. `docker` and `podman` are then not looked for, also not when the named program
+  cannot be started or the value is empty: the window then says that no client was found, in the same words as always
+  (CONTAINERS-115). When the variable is not set, the lookup is that of CONTAINERS-011. The variable is read once, when
+  Rustide starts, in the desktop program and in `rustide-cli` alike, and no command, setting or state changes what it
+  said. The tests that start Rustide as a program set it to a program that does not exist, so that none of them can
+  run the client that is installed on the computer.
+- **CONTAINERS-018** (stage 1) — **What counts as the program** (documentation of Rust's standard library, which
+  starts it). On Windows a program that is looked for by its name alone is a file with the ending `.exe`: a script
+  `docker.cmd` or `docker.bat` in a folder of the path is not found as `docker`, and so is not the client. A file with
+  another ending is started only when it is named with that ending, which only CONTAINERS-017 does. A `.cmd` or `.bat`
+  file that is named so cannot run by itself: Windows runs it with its command interpreter, and the standard library
+  writes each argument for that interpreter, in quotes where the argument needs them, and starts nothing when it cannot
+  write one safely. So the client still gets the template of CONTAINERS-106 as one argument. Everything else that
+  Rustide hands to a client is a fixed word of CONTAINERS-106, or an identifier or a name that CONTAINERS-105 has
+  checked, which holds no character that means something to the interpreter. The standard library says that it may
+  stop running such files one day; from then on a client has to be a program.
 - **CONTAINERS-012** (stage 1) — **When it reads.** Nothing is read before the window is shown for the first time.
   The selected list is read when the window is first shown, when its list tab is selected for the first time, when
   Refresh is run (CONTAINERS-060), and after each action of CONTAINERS-061 to CONTAINERS-068 has ended, whether it went
@@ -108,11 +132,12 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   shows all containers on the machine).
 - **CONTAINERS-021** (stage 1) — **Groups.** A container that the Compose tool has made carries the label
   `com.docker.compose.project` (documentation of Compose). While the setting "Group containers by the Compose project"
-  is on (CONTAINERS-090), the containers with that label stand in a group named after the label's value, one group for
-  each value, sorted by name. All other containers, and all containers while the setting is off, stand in the group
-  "Other Containers", which comes last (observed for the group; the Compose groups are public documentation, their
-  order a decision). A group without containers is not shown. The group "Solution Containers" of the product is not
-  there, because Rustide starts no containers for projects yet (public documentation; open question 3).
+  is on (CONTAINERS-090), the containers with that label stand in a group named after the label's value
+  (CONTAINERS-026), one group for each value, sorted by name. All other containers, and all containers while the
+  setting is off, stand in the group "Other Containers", which comes last (observed for the group; the Compose groups
+  are public documentation, their order a decision). A group without containers is not shown. The group "Solution
+  Containers" of the product is not there, because Rustide starts no containers for projects yet (public
+  documentation; open question 3).
 - **CONTAINERS-022** (stage 1) — **A container's row** shows a glyph for its state and one text. The text is the image
   the container was made from, a space, and the container's name in round brackets, such as `sample/web-shop:1.0
   (web-shop)` (observed). The setting "Display string format" replaces it (CONTAINERS-090). Rows of a group are sorted
@@ -130,6 +155,18 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
 - **CONTAINERS-025** (stage 1) — **Groups open and close** with their chevron, with a double click, and with Right and
   Left, as in every tree. All groups are open at first (observed). A group keeps being closed over reads, by its name.
   Collapse All closes every group (CONTAINERS-069).
+- **CONTAINERS-026** (stage 1) — **Where the project of a row comes from** (decision). The client prints the labels of
+  a listed container as one text, `name=value` with commas between the labels, in which a comma or an equals sign
+  inside a value looks like one between two labels (the client's source). Whoever can give a container a label could
+  so make it look like a container of any Compose project. Rustide therefore does not read the project from that
+  text, nor from anything else in the object of the line. It asks the client for the value of exactly the label
+  `com.docker.compose.project`, which the client then prints as a JSON text of its own behind the object on each line
+  (CONTAINERS-106). The group of a row comes from this value and from nothing else: no name and no value of another
+  label can put a container into a Compose group, take it out of one or move it to another. A container whose label
+  `app` has the value `x,com.docker.compose.project=evil` stands in "Other Containers", and a container with the two
+  labels `app` with the value `x` and `com.docker.compose.project` with the value `evil` stands in the group "evil",
+  although the client prints the same text of labels for both. What becomes of a line whose second value is missing
+  or broken is in CONTAINERS-112.
 
 ### The list of images
 
@@ -379,6 +416,34 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   only with the commands this spec lists, and never with a folder, a file or an address that came from the engine or
   from an agent. It reads and writes no file itself.
 
+  These are all the command lines that the feature runs, word for word. Each word is one argument of the program, and
+  so is the whole template of the first line, although it holds spaces, braces, round brackets and backquotes: the
+  client gets it as its sixth argument. `<id>` is the identifier of a container and `<name>` the name of an image, or
+  its identifier when it has no name, each from the list and checked as CONTAINERS-105 says. No other word of a
+  command line comes from the engine, from an agent or from a setting (the formats: documentation of the client,
+  version 28.5):
+
+  | For | Arguments of the client |
+  |---|---|
+  | the list of containers | `container` `ls` `--all` `--no-trunc` `--format` ``{{json .}} {{json (.Label `com.docker.compose.project`)}}`` |
+  | the list of images | `image` `ls` `--no-trunc` `--format` `json` |
+  | the description of a container | `container` `inspect` `<id>` |
+  | the description of an image | `image` `inspect` `<name>` |
+  | the layers of an image | `image` `history` `--no-trunc` `--format` `json` `<name>` |
+  | the log of a container | `container` `logs` `--timestamps` `--tail` `1000` `<id>` |
+  | Start | `container` `start` `<id>` |
+  | Stop | `container` `stop` `<id>` |
+  | Remove of a container that does not run | `container` `rm` `<id>` |
+  | Remove of a container that runs | `container` `rm` `--force` `<id>` |
+  | Remove of an image | `image` `rm` `<name>` |
+  | Prune of containers | `container` `prune` `--force` |
+  | Prune of images | `image` `prune` `--force` |
+
+  With the template, the client prints for each container one line: the JSON object that `--format json` prints for
+  it, a space, and the value of the label `com.docker.compose.project` as a JSON text, which is `""` for a container
+  without that label (documentation of the client: `json` and `.Label` in a template; CONTAINERS-026). Whether
+  `podman` prints the same for this template is not known (open question 1).
+
 ### Security: what the client prints
 
 - **CONTAINERS-110** (stage 1) — **Time limits.** A client that has not ended is ended by force, with everything it
@@ -394,6 +459,16 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   line of a list that has lines can be used, the window says that it could not understand the output
   (CONTAINERS-016). A field of the wrong type counts as absent. JSON nested deeper than 64 levels is not read. Nothing
   in the output can make Rustide panic or stop reading later lists (decision).
+
+  An identifier that is empty, or empty once it is cleaned, counts as lacking. A line of the list of containers is an
+  object and, behind it, the value of the Compose label as a JSON text (CONTAINERS-106). The object alone decides
+  whether there is a row. The row has no project, and so stands in "Other Containers", when nothing follows the
+  object, when what follows is not a JSON text (a number, a list, an object, a word, or a text that does not end),
+  and when the text is empty or holds only spaces once it is cleaned. Nothing behind the second value is read: the
+  row keeps the project that the second value gives, whatever follows it. The second value is kept to the same limits
+  as a name: it counts toward the size of CONTAINERS-111, wrong bytes in it are replaced, and it is cleaned and cut
+  as CONTAINERS-113 says for a text of one line. A client that prints all containers as one list of objects, without
+  second values, gives rows without projects.
 - **CONTAINERS-113** (stage 1) — **Characters.** Before any text of the client is shown, given to an agent, put into a
   question, a status message or the log of Rustide, it is cleaned: terminal escape sequences are removed as a whole;
   every other control character is removed, except that a tab becomes a space and, in text of several lines, line
@@ -475,6 +550,8 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
 - A container without a name in the listing: its row shows the first twelve characters of its identifier in the
   brackets.
 - A Compose project label with an empty value: the container stands in "Other Containers".
+- A label whose value holds a comma and then the name of the Compose label with a value: the container stays where
+  its own Compose label, or the lack of one, puts it (CONTAINERS-026).
 - A label named `com.docker.compose.project` on a container that Compose did not make: it is grouped all the same; the
   label is all Rustide knows.
 - The selected container disappears while its details are read: the answer is dropped (CONTAINERS-014).
@@ -513,6 +590,21 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
    checked against the documentation of the first one only; what the second one prints is read by the same tolerant
    reader (CONTAINERS-112) and has to be tried with the operator. Should the choice of the runtime of OPTCONT-001 come
    with this window or with its own page?
+   - **The listing of containers with `podman`** (CONTAINERS-106). The template of the listing was checked against the
+     first client only. The documentation of `podman ps` says that `--format` takes "JSON or a Go template" and lists
+     `.Label` with a label's name among the placeholders, but shows no `json` function in a template, and neither does
+     the documentation of `podman inspect`. So it is not known whether `podman` prints the same line for this
+     template, fails, or prints something else; no client was run to find out, and no second line was guessed. What
+     Rustide does with each outcome is fixed all the same: a line without a second value gives a row without a
+     project, lines that are no objects are left out, and a client that fails is said to have failed
+     (CONTAINERS-112, CONTAINERS-116). It has to be tried with the operator before `podman` can count as supported.
+   - **`RUSTIDE_CONTAINER_CLIENT`** (CONTAINERS-017) was added so that the tests which start Rustide as a program can
+     never run the installed client. It is also a way for a user to name a client, which nothing else offers yet. Is
+     the variable wanted as it is, under this name, beside the setting of OPTCONT-001 when that comes? While it names
+     the client, the sentence for a client that cannot be started still says that Rustide looks for `docker` and
+     `podman`, which it then does not.
+   - **Scripts as clients** (CONTAINERS-018). A `docker.cmd` or `docker.bat` on the path is not found, because only
+     `.exe` files are found by name. Should Rustide look for those endings itself?
 2. **What an agent reads** (CONTAINERS-103). Built: names, images, states, ports, volumes and labels are given;
    environment values, Details, logs and files need Read Container Contents. ADR 0006 says in point 6 that permissions
    do not limit what agents read, and MCPOPTIONS-026 that no feature adds a limit of its own; this is the first state
