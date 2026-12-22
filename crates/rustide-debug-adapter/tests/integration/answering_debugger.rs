@@ -1,0 +1,242 @@
+//! Integration tests for the fake debugger that answers by itself, [`FakeDebugAdapter::answering`], and the program a test steers it with: what other
+//! crates' tests rely on when they run a debugging session without a debugger.
+
+use std::{collections::BTreeMap, time::Duration};
+
+use rustide_debug_adapter::{
+    AdapterRequest, AdapterResponse, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent, DebuggedThread, DebuggedThreadId, LaunchRequest, OutputCategory,
+    PauseReason, fixtures::FakeDebugAdapter,
+};
+
+/// Returns the request that launches `Shop.App.dll`, pausing at its first statement when `should_stop_at_entry` says so.
+fn launch(should_stop_at_entry: bool) -> AdapterRequest {
+    AdapterRequest::Launch(LaunchRequest {
+        program: "Shop.App.dll".to_owned(),
+        arguments: Vec::new(),
+        working_directory: "shop".to_owned(),
+        environment: BTreeMap::new(),
+        should_stop_at_entry,
+        is_limited_to_user_code: true,
+        should_step_over_properties: true,
+    })
+}
+
+/// Sends `request` and returns the debugger's answer; `None` when none came in time.
+fn ask(fake_adapter: &FakeDebugAdapter, client: &DebugAdapterClient, request: AdapterRequest) -> Option<Result<AdapterResponse, DebugAdapterError>> {
+    fake_adapter.wait_for(client.request(request))
+}
+
+/// Starts a program through `client` as a debugging session does, and returns the answers to the three requests.
+fn start(fake_adapter: &FakeDebugAdapter, client: &DebugAdapterClient, should_stop_at_entry: bool) -> [Option<Result<AdapterResponse, DebugAdapterError>>; 3] {
+    [AdapterRequest::initialize(), launch(should_stop_at_entry), AdapterRequest::ConfigurationDone].map(|request| ask(fake_adapter, client, request))
+}
+
+/// The thread of the fake's program.
+const fn main_thread() -> DebuggedThreadId {
+    DebuggedThreadId::new(1)
+}
+
+/// Returns the event of a pause of all threads for `reason`, with `text` as what the debugger says about it.
+fn paused(reason: PauseReason, text: Option<&str>) -> DebugAdapterEvent {
+    DebugAdapterEvent::Paused { reason, thread_id: Some(main_thread()), text: text.map(str::to_owned), are_all_threads_paused: true }
+}
+
+#[test]
+fn answering_when_a_program_is_started_should_answer_each_request_and_report_the_running_program() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    let events = client.events();
+
+    // Act
+    let answers = start(&fake_adapter, &client, false);
+
+    // Assert
+    assert_eq!(answers, [Some(Ok(AdapterResponse::Done)), Some(Ok(AdapterResponse::Done)), Some(Ok(AdapterResponse::Done))]);
+    let reported: Vec<Option<DebugAdapterEvent>> = (0..3).map(|_| fake_adapter.next_event(&events)).collect();
+    let expected = [
+        Some(DebugAdapterEvent::Initialized),
+        Some(DebugAdapterEvent::ProcessStarted { name: "Shop.App.dll".to_owned(), process_id: Some(4242) }),
+        Some(DebugAdapterEvent::ThreadStarted { thread_id: main_thread() }),
+    ];
+    assert_eq!(reported, expected);
+    assert_eq!(fake_adapter.start_count(), 1);
+    let program = fake_adapter.next_program().expect("the debugger that was started has a program");
+    assert_eq!(program.requests(), [AdapterRequest::initialize(), launch(false), AdapterRequest::ConfigurationDone]);
+}
+
+#[test]
+fn answering_when_the_program_is_to_stop_at_its_entry_should_pause_it_there() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    let events = client.events();
+
+    // Act
+    let answers = start(&fake_adapter, &client, true);
+
+    // Assert
+    assert!(answers.iter().all(|answer| matches!(answer, Some(Ok(AdapterResponse::Done)))), "answers: {answers:?}");
+    let reported: Vec<Option<DebugAdapterEvent>> = (0..4).map(|_| fake_adapter.next_event(&events)).collect();
+    assert_eq!(reported.last(), Some(&Some(paused(PauseReason::Entry, None))));
+}
+
+#[test]
+fn answering_when_the_program_is_paused_resumed_and_stepped_should_report_what_a_debugger_reports() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    start(&fake_adapter, &client, false);
+    let events = client.events();
+    let start_event_count = (0..3).filter_map(|_| fake_adapter.next_event(&events)).count();
+    let thread_id = main_thread();
+
+    // Act
+    let answers = [
+        ask(&fake_adapter, &client, AdapterRequest::Threads),
+        ask(&fake_adapter, &client, AdapterRequest::Pause { thread_id }),
+        ask(&fake_adapter, &client, AdapterRequest::Resume { thread_id }),
+        ask(&fake_adapter, &client, AdapterRequest::Pause { thread_id }),
+        ask(&fake_adapter, &client, AdapterRequest::StepOver { thread_id }),
+        ask(&fake_adapter, &client, AdapterRequest::StepInto { thread_id }),
+        ask(&fake_adapter, &client, AdapterRequest::StepOut { thread_id }),
+    ];
+
+    // Assert
+    assert_eq!(start_event_count, 3);
+    let threads = AdapterResponse::Threads(vec![DebuggedThread { id: thread_id, name: "Main Thread".to_owned() }]);
+    assert_eq!(answers.first(), Some(&Some(Ok(threads))));
+    assert!(answers.iter().skip(1).all(|answer| matches!(answer, Some(Ok(AdapterResponse::Done)))), "answers: {answers:?}");
+    let reported: Vec<Option<DebugAdapterEvent>> = (0..9).map(|_| fake_adapter.next_event(&events)).collect();
+    let resumed = || Some(DebugAdapterEvent::Resumed { thread_id: Some(thread_id) });
+    let expected = [
+        Some(paused(PauseReason::Requested, None)),
+        resumed(),
+        Some(paused(PauseReason::Requested, None)),
+        resumed(),
+        Some(paused(PauseReason::Step, None)),
+        resumed(),
+        Some(paused(PauseReason::Step, None)),
+        resumed(),
+        Some(paused(PauseReason::Step, None)),
+    ];
+    assert_eq!(reported, expected);
+}
+
+#[test]
+fn fake_debugged_program_when_the_test_steers_it_should_report_what_happens_to_the_program() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    start(&fake_adapter, &client, false);
+    let events = client.events();
+    let start_event_count = (0..3).filter_map(|_| fake_adapter.next_event(&events)).count();
+    let program = fake_adapter.next_program().expect("the debugger that was started has a program");
+
+    // Act
+    program.write("stdout", "3 items\n");
+    program.pause("breakpoint");
+    program.pause_saying("exception", "System.InvalidOperationException");
+    program.exit(3);
+
+    // Assert
+    assert_eq!(start_event_count, 3);
+    let reported: Vec<Option<DebugAdapterEvent>> = (0..5).map(|_| fake_adapter.next_event(&events)).collect();
+    let expected = [
+        Some(DebugAdapterEvent::Output { category: OutputCategory::StandardOutput, text: "3 items\n".to_owned() }),
+        Some(paused(PauseReason::Breakpoint, None)),
+        Some(paused(PauseReason::Exception, Some("System.InvalidOperationException"))),
+        Some(DebugAdapterEvent::Exited { exit_code: 3 }),
+        Some(DebugAdapterEvent::Terminated),
+    ];
+    assert_eq!(reported, expected);
+}
+
+#[test]
+fn fake_debugged_program_when_it_crashes_should_end_the_debugger_without_a_word() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    start(&fake_adapter, &client, false);
+    let events = client.events();
+    let start_event_count = (0..3).filter_map(|_| fake_adapter.next_event(&events)).count();
+    let program = fake_adapter.next_program().expect("the debugger that was started has a program");
+
+    // Act
+    program.crash();
+    let stopped = fake_adapter.next_event(&events);
+    let late = ask(&fake_adapter, &client, AdapterRequest::Threads);
+
+    // Assert
+    assert_eq!(start_event_count, 3);
+    assert!(matches!(stopped, Some(DebugAdapterEvent::AdapterStopped { .. })), "event: {stopped:?}");
+    assert!(matches!(late, Some(Err(DebugAdapterError::AdapterStopped { .. }))), "answer: {late:?}");
+}
+
+#[test]
+fn refuse_when_the_command_is_asked_for_should_answer_that_it_failed_and_go_on() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    fake_adapter.refuse("pause", "the program cannot pause now");
+    let client = fake_adapter.client();
+    start(&fake_adapter, &client, false);
+
+    // Act
+    let refused = ask(&fake_adapter, &client, AdapterRequest::Pause { thread_id: main_thread() });
+    let later = ask(&fake_adapter, &client, AdapterRequest::Threads);
+
+    // Assert
+    let expected = DebugAdapterError::RequestRefused { command: "pause".to_owned(), message: "the program cannot pause now".to_owned() };
+    assert_eq!(refused, Some(Err(expected)));
+    assert!(matches!(later, Some(Ok(AdapterResponse::Threads(_)))), "answer: {later:?}");
+}
+
+#[test]
+fn leave_unanswered_when_the_command_is_asked_for_should_let_the_time_limit_stop_the_debugger() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    fake_adapter.leave_unanswered("launch");
+    let client = fake_adapter.client_with_time_limit(Duration::from_millis(20));
+
+    // Act
+    let opened = ask(&fake_adapter, &client, AdapterRequest::initialize());
+    let unanswered = ask(&fake_adapter, &client, launch(false));
+
+    // Assert
+    assert_eq!(opened, Some(Ok(AdapterResponse::Done)));
+    assert!(matches!(unanswered, Some(Err(DebugAdapterError::AdapterStopped { .. }))), "answer: {unanswered:?}");
+}
+
+#[test]
+fn wait_for_request_when_the_request_comes_should_return_it() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    let pending = client.request(AdapterRequest::Disconnect { should_end_program: true });
+    let program = fake_adapter.next_program().expect("the debugger that was started has a program");
+
+    // Act
+    let disconnect = program.wait_for_request(|request| matches!(request, AdapterRequest::Disconnect { .. }));
+    let answer = fake_adapter.wait_for(pending);
+
+    // Assert
+    assert_eq!(disconnect, Some(AdapterRequest::Disconnect { should_end_program: true }));
+    assert_eq!(answer, Some(Ok(AdapterResponse::Done)));
+    assert!(format!("{program:?}").contains("Disconnect"), "the program shows its requests: {program:?}");
+}
+
+#[test]
+fn start_count_when_nothing_was_started_should_be_zero_without_waiting() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let connect = fake_adapter.connector();
+
+    // Act
+    let before = fake_adapter.start_count();
+    let started = [connect().is_ok(), connect().is_ok()];
+
+    // Assert
+    assert_eq!(before, 0);
+    assert_eq!(started, [true, true], "a connector starts a debugger each time it is called");
+    assert_eq!(fake_adapter.start_count(), 2);
+}

@@ -2,6 +2,7 @@
 
 use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
 
+use rustide_debug_adapter::{AdapterConnection, DebugAdapterError, DebugAdapterLaunchOptions};
 use rustide_workspace::{HostConnection, HostLaunchOptions, WorkspaceError};
 
 use crate::{
@@ -15,7 +16,10 @@ const DEFAULT_CANCEL_LIMIT: Duration = Duration::from_secs(5);
 /// Starts the process of one build and returns the connection to it. It is called on a thread of the build.
 pub(crate) type BuildConnector = Arc<dyn Fn() -> Result<HostConnection, WorkspaceError> + Send + Sync>;
 
-/// How builds are run, and how the programs that they build are started.
+/// Starts the debugger of one debugging session and returns the connection to it. It is called on a thread of the debugger's client.
+pub(crate) type DebuggerConnector = Arc<dyn Fn() -> Result<AdapterConnection, DebugAdapterError> + Send + Sync>;
+
+/// How builds are run, and how the programs that they build are started and debugged.
 #[derive(Clone)]
 pub struct BuildOptions {
     /// What starts the process of a build.
@@ -28,6 +32,8 @@ pub struct BuildOptions {
     console_host: Option<PathBuf>,
     /// What starts programs instead of the operating system, or `None` to start them really.
     program_starter: Option<ProgramStarter>,
+    /// What starts the debugger of a debugging session.
+    debugger: DebuggerConnector,
 }
 
 impl BuildOptions {
@@ -39,7 +45,14 @@ impl BuildOptions {
 
     /// Creates options that get the connection to the process of each build from `connect`, which is called on a background thread.
     pub fn with_connection(connect: impl Fn() -> Result<HostConnection, WorkspaceError> + Send + Sync + 'static) -> Self {
-        Self { connect: Arc::new(connect), cancel_limit: DEFAULT_CANCEL_LIMIT, configuration_folder: None, console_host: None, program_starter: None }
+        Self {
+            connect: Arc::new(connect),
+            cancel_limit: DEFAULT_CANCEL_LIMIT,
+            configuration_folder: None,
+            console_host: None,
+            program_starter: None,
+            debugger: spawning(DebugAdapterLaunchOptions::from_environment()),
+        }
     }
 
     /// Returns the options with `limit` as the time that a cancelled build gets to end by itself, before it is ended by force. It is five seconds otherwise.
@@ -82,8 +95,44 @@ impl BuildOptions {
     }
 }
 
+impl BuildOptions {
+    /// Returns the options that start the debugger of each debugging session as `debugger_options` say. Otherwise it is the debugger that stands beside
+    /// Rustide, or the one that the environment names ([`DebugAdapterLaunchOptions::from_environment`]).
+    #[must_use]
+    pub fn with_debugger(mut self, debugger_options: DebugAdapterLaunchOptions) -> Self {
+        self.debugger = spawning(debugger_options);
+        self
+    }
+
+    /// Returns the options that get the connection to the debugger of each debugging session from `connect`, which is called on a background thread: for
+    /// tests that start no real debugger.
+    #[must_use]
+    pub fn with_debugger_connection(mut self, connect: impl Fn() -> Result<AdapterConnection, DebugAdapterError> + Send + Sync + 'static) -> Self {
+        self.debugger = Arc::new(connect);
+        self
+    }
+
+    /// Returns what starts the debugger of a debugging session as these options say.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the commands of a debugging session call it; they are added once their tests are there (DEBUGRUN-078, AGENTS.md rule 48)")
+    )]
+    pub(crate) fn debugger_connector(&self) -> DebuggerConnector {
+        Arc::clone(&self.debugger)
+    }
+}
+
+/// Returns what starts the debugger that `debugger_options` name.
+fn spawning(debugger_options: DebugAdapterLaunchOptions) -> DebuggerConnector {
+    Arc::new(move || debugger_options.spawn())
+}
+
 impl fmt::Debug for BuildOptions {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("BuildOptions").field("cancel_limit", &self.cancel_limit).finish_non_exhaustive()
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/build_options.rs"]
+mod tests;

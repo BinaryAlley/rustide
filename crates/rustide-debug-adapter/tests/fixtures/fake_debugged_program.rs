@@ -1,0 +1,228 @@
+//! The [`FakeDebuggedProgram`] type.
+
+use std::{
+    fmt,
+    sync::{Arc, mpsc::Sender},
+    time::{Duration, Instant},
+};
+
+use parking_lot::{Condvar, Mutex};
+use serde_json::json;
+
+use crate::{
+    AdapterRequest, LaunchRequest,
+    fixtures::{FakeAdapterProcess, ReceivedMessage, fake_debug_adapter::FakeBehavior},
+};
+
+/// The identifier of the one thread that the program of a debugger that answers by itself has.
+const MAIN_THREAD: i64 = 1;
+
+/// The identifier of the process of the program of a debugger that answers by itself.
+const PROCESS_ID: u32 = 4242;
+
+/// What a debugger that answers by itself gets to work on.
+pub(crate) enum Served {
+    /// A message of the client.
+    Message(ReceivedMessage),
+    /// What the test says happens to the program.
+    Directive(ProgramDirective),
+    /// The client closed the connection.
+    Closed,
+}
+
+/// What a test says happens to the program of a debugger that answers by itself.
+pub(crate) enum ProgramDirective {
+    /// The program pauses for the reason the protocol names so, with more about it.
+    Pause(String, Option<String>),
+    /// The program or the debugger writes the text, in the category the protocol names so.
+    Write(String, String),
+    /// The program ends with the exit code.
+    Exit(i64),
+    /// The debugger ends without a word.
+    Crash,
+}
+
+/// The requests a debugger that answers by itself has received, and what tells a waiting test of a new one.
+pub(crate) type ReceivedRequests = Arc<(Mutex<Vec<AdapterRequest>>, Condvar)>;
+
+/// The program of a debugger of [`crate::fixtures::FakeDebugAdapter::answering`], as the test steers it: what happens to
+/// it that no request asks for, and which requests its debugger has received.
+pub struct FakeDebuggedProgram {
+    /// Where the test's words to the debugger go.
+    directives: Sender<Served>,
+    /// The requests the debugger has received so far, oldest first.
+    requests: ReceivedRequests,
+    /// How long to wait for a request before reporting that it did not come.
+    wait_limit: Duration,
+}
+
+impl FakeDebuggedProgram {
+    /// Creates the program of the debugger that takes the test's words from `directives` and records its requests in `requests`.
+    pub(crate) const fn new(directives: Sender<Served>, requests: ReceivedRequests, wait_limit: Duration) -> Self {
+        Self { directives, requests, wait_limit }
+    }
+
+    /// Makes the program pause for `reason`, as the protocol names it: `breakpoint` or `exception`, for example.
+    pub fn pause(&self, reason: &str) {
+        self.tell(ProgramDirective::Pause(reason.to_owned(), None));
+    }
+
+    /// Makes the program pause for `reason`, as the protocol names it, with `text` as what the debugger says about it.
+    pub fn pause_saying(&self, reason: &str, text: &str) {
+        self.tell(ProgramDirective::Pause(reason.to_owned(), Some(text.to_owned())));
+    }
+
+    /// Makes the debugger report `text` as written in `category`, as the protocol names it: `stdout`, `stderr` or `console`.
+    pub fn write(&self, category: &str, text: &str) {
+        self.tell(ProgramDirective::Write(category.to_owned(), text.to_owned()));
+    }
+
+    /// Makes the program end by itself with `exit_code`.
+    pub fn exit(&self, exit_code: i64) {
+        self.tell(ProgramDirective::Exit(exit_code));
+    }
+
+    /// Makes the debugger end without a word, as one that breaks down does.
+    pub fn crash(&self) {
+        self.tell(ProgramDirective::Crash);
+    }
+
+    /// Returns every request the debugger has received so far, oldest first.
+    pub fn requests(&self) -> Vec<AdapterRequest> {
+        self.requests.0.lock().clone()
+    }
+
+    /// Returns the first request the debugger has received for which `is_wanted` holds, waiting for it if it has not
+    /// come yet; `None` when none comes in time.
+    pub fn wait_for_request(&self, is_wanted: impl Fn(&AdapterRequest) -> bool) -> Option<AdapterRequest> {
+        let deadline = Instant::now() + self.wait_limit;
+        let mut requests = self.requests.0.lock();
+        loop {
+            if let Some(request) = requests.iter().find(|request| is_wanted(request)) {
+                return Some(request.clone());
+            }
+            if self.requests.1.wait_until(&mut requests, deadline).timed_out() {
+                return None;
+            }
+        }
+    }
+
+    /// Hands `directive` to the debugger.
+    fn tell(&self, directive: ProgramDirective) {
+        if self.directives.send(Served::Directive(directive)).is_err() {
+            tracing::trace!("the fake debugger is gone already");
+        }
+    }
+}
+
+impl fmt::Debug for FakeDebuggedProgram {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("FakeDebuggedProgram").field("requests", &self.requests.0.lock()).finish_non_exhaustive()
+    }
+}
+
+/// Plays the debugger `process` by itself until the client closes the connection, disconnects, or the test makes the
+/// debugger end: answers each request as `behavior` says, with the events that belong to it, and records it in `requests`.
+pub(crate) fn serve(mut process: FakeAdapterProcess, behavior: &Mutex<FakeBehavior>, requests: &(Mutex<Vec<AdapterRequest>>, Condvar)) {
+    let mut launch: Option<LaunchRequest> = None;
+    while let Some(served) = process.next_served() {
+        let is_going_on = match served {
+            Served::Message(ReceivedMessage::Request { sequence, request }) => {
+                requests.0.lock().push(request.clone());
+                requests.1.notify_all();
+                if let AdapterRequest::Launch(launched) = &request {
+                    launch = Some(launched.clone());
+                }
+                answer(&mut process, behavior, sequence, &request, launch.as_ref())
+            }
+            Served::Message(ReceivedMessage::Refusal { .. }) => Some(()),
+            Served::Directive(directive) => follow(&mut process, directive),
+            Served::Closed => None,
+        };
+        if is_going_on.is_none() {
+            return;
+        }
+    }
+}
+
+/// Answers the request `request`, sent as `sequence`, as `behavior` says. Returns `None` when the debugger is done: the
+/// client asked it to disconnect, or no longer reads.
+fn answer(
+    process: &mut FakeAdapterProcess,
+    behavior: &Mutex<FakeBehavior>,
+    sequence: u64,
+    request: &AdapterRequest,
+    launch: Option<&LaunchRequest>,
+) -> Option<()> {
+    let command = request.command();
+    let refusal = {
+        let behavior = behavior.lock();
+        if behavior.unanswered.contains(command) {
+            return Some(());
+        }
+        behavior.refused.get(command).cloned()
+    };
+    if let Some(message) = refusal {
+        return process.refuse(sequence, command, &message).ok();
+    }
+    let thread = json!({"threadId": MAIN_THREAD});
+    let stopped = |reason: &str| json!({"reason": reason, "threadId": MAIN_THREAD, "allThreadsStopped": true});
+    let continued = json!({"threadId": MAIN_THREAD, "allThreadsContinued": true});
+    match request {
+        AdapterRequest::Initialize { .. } => {
+            process.respond(sequence, command, &json!({"supportsConfigurationDoneRequest": true})).ok()?;
+            process.send_event("initialized", &json!({})).ok()
+        }
+        AdapterRequest::ConfigurationDone => {
+            let name = launch.map_or("program", |launch| launch.program.as_str());
+            let started = json!({"name": name, "systemProcessId": PROCESS_ID, "isLocalProcess": true, "startMethod": "launch"});
+            process.send_event("process", &started).ok()?;
+            process.respond(sequence, command, &json!({})).ok()?;
+            process.send_event("thread", &json!({"reason": "started", "threadId": MAIN_THREAD})).ok()?;
+            if launch.is_some_and(|launch| launch.should_stop_at_entry) {
+                process.send_event("stopped", &stopped("entry")).ok()?;
+            }
+            Some(())
+        }
+        AdapterRequest::Threads => process.respond(sequence, command, &json!({"threads": [{"id": MAIN_THREAD, "name": "Main Thread"}]})).ok(),
+        AdapterRequest::Resume { .. } => {
+            process.send_event("continued", &continued).ok()?;
+            process.respond(sequence, command, &continued).ok()
+        }
+        AdapterRequest::Pause { .. } => {
+            process.send_event("stopped", &stopped("pause")).ok()?;
+            process.respond(sequence, command, &thread).ok()
+        }
+        AdapterRequest::StepOver { .. } | AdapterRequest::StepInto { .. } | AdapterRequest::StepOut { .. } => {
+            process.send_event("continued", &continued).ok()?;
+            process.respond(sequence, command, &json!({})).ok()?;
+            process.send_event("stopped", &stopped("step")).ok()
+        }
+        AdapterRequest::Disconnect { .. } => {
+            process.respond(sequence, command, &json!({})).ok()?;
+            None
+        }
+        AdapterRequest::Cancel { .. } => process.refuse(sequence, command, "CancelRequest is not supported for requestId.").ok(),
+        AdapterRequest::Launch(_) => process.respond(sequence, command, &json!({})).ok(),
+    }
+}
+
+/// Makes what `directive` says happen. Returns `None` when the debugger is done: it was made to end, or the client no
+/// longer reads.
+fn follow(process: &mut FakeAdapterProcess, directive: ProgramDirective) -> Option<()> {
+    match directive {
+        ProgramDirective::Pause(reason, text) => {
+            let mut body = json!({"reason": reason, "threadId": MAIN_THREAD, "allThreadsStopped": true});
+            if let (Some(fields), Some(text)) = (body.as_object_mut(), text) {
+                fields.insert("text".to_owned(), json!(text));
+            }
+            process.send_event("stopped", &body).ok()
+        }
+        ProgramDirective::Write(category, text) => process.send_event("output", &json!({"category": category, "output": text})).ok(),
+        ProgramDirective::Exit(exit_code) => {
+            process.send_event("exited", &json!({"exitCode": exit_code})).ok()?;
+            process.send_event("terminated", &json!({})).ok()
+        }
+        ProgramDirective::Crash => None,
+    }
+}

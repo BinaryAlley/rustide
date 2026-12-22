@@ -4801,6 +4801,7 @@ dependencies = [
  "gpui",
  "parking_lot",
  "rustide-commands",
+ "rustide-debug-adapter",
  "rustide-host-protocol",
  "rustide-platform",
  "rustide-text",

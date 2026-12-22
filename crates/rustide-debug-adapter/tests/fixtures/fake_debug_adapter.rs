@@ -1,6 +1,7 @@
 //! The [`FakeDebugAdapter`] and [`FakeAdapterProcess`] types.
 
 use std::{
+    collections::{HashMap, HashSet},
     fmt,
     future::Future,
     io::{self, BufReader, PipeReader, PipeWriter, Write},
@@ -16,11 +17,16 @@ use std::{
 };
 
 use async_channel::Receiver as EventReceiver;
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use serde_json::{Value, json};
 
 use crate::{
-    ANSWER_TIME_LIMIT, AdapterConnection, AdapterRequest, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent, read_adapter_message, write_adapter_message,
+    ANSWER_TIME_LIMIT, AdapterConnection, AdapterRequest, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent,
+    fixtures::{
+        FakeDebuggedProgram,
+        fake_debugged_program::{Served, serve},
+    },
+    read_adapter_message, write_adapter_message,
 };
 
 /// How long the fake waits for something a client should do before it reports that it did not happen. It only guards
@@ -28,22 +34,55 @@ use crate::{
 /// anything takes.
 const DEFAULT_WAIT_LIMIT: Duration = Duration::from_secs(10);
 
-/// A debugger that the test plays. Each [`DebugAdapterClient`] made by [`FakeDebugAdapter::client`] connects to it over
-/// in-memory pipes, and the debugger such a client starts arrives as a [`FakeAdapterProcess`], through which the test
-/// sends the debugger's messages and reads the client's.
+/// A debugger for tests. Each [`DebugAdapterClient`] made by [`FakeDebugAdapter::client`] connects to it over in-memory
+/// pipes.
+///
+/// The fake made by [`FakeDebugAdapter::default`] is played by the test: the debugger a client starts arrives as a
+/// [`FakeAdapterProcess`], through which the test sends the debugger's messages and reads the client's. The fake made
+/// by [`FakeDebugAdapter::answering`] answers by itself, as a debugger whose program runs until the test says
+/// otherwise: the program of each debugger a client starts arrives as a [`FakeDebuggedProgram`].
 #[derive(Debug)]
 pub struct FakeDebugAdapter {
     /// Where the clients' connect functions deliver the debuggers they start.
     started_sender: Sender<FakeAdapterProcess>,
     /// The debuggers the clients started that the test has not taken yet, oldest first.
     started: Receiver<FakeAdapterProcess>,
-    /// Whether the next start fails, as a debugger that cannot be started does.
-    is_next_start_failing: Arc<Mutex<bool>>,
+    /// Where the clients' connect functions deliver the programs of the debuggers that answer by themselves.
+    programs_sender: Sender<FakeDebuggedProgram>,
+    /// The programs of the debuggers that answer by themselves that the test has not taken yet, oldest first.
+    programs: Receiver<FakeDebuggedProgram>,
+    /// How the fake's debuggers behave.
+    behavior: Arc<Mutex<FakeBehavior>>,
     /// How long to wait for something a client should do before reporting that it did not happen.
     wait_limit: Duration,
 }
 
+/// How the debuggers of a [`FakeDebugAdapter`] behave.
+#[derive(Debug, Default)]
+pub(crate) struct FakeBehavior {
+    /// Whether the next start fails, as a debugger that cannot be started does.
+    is_next_start_failing: bool,
+    /// Whether the debuggers answer by themselves.
+    is_answering: bool,
+    /// How many debuggers were started so far.
+    start_count: usize,
+    /// The commands that a debugger which answers by itself refuses, each with what it says.
+    pub(crate) refused: HashMap<String, String>,
+    /// The commands that a debugger which answers by itself leaves without an answer.
+    pub(crate) unanswered: HashSet<String>,
+}
+
 impl FakeDebugAdapter {
+    /// Creates a fake whose debuggers answer every request by themselves, as a debugger that does what it is asked, with
+    /// the events that belong to it: the program starts when the configuration is done, pauses when it is asked to or a
+    /// step ends, and runs on when it is told. What else happens to the program, the test says through its
+    /// [`FakeDebuggedProgram`].
+    pub fn answering() -> Self {
+        let fake = Self::default();
+        fake.behavior.lock().is_answering = true;
+        fake
+    }
+
     /// Returns a client whose debugger is this fake, with the time limit for answers that Rustide uses.
     pub fn client(&self) -> DebugAdapterClient {
         self.client_with_time_limit(ANSWER_TIME_LIMIT)
@@ -54,17 +93,39 @@ impl FakeDebugAdapter {
         DebugAdapterClient::with_connection(self.connector(), answer_time_limit)
     }
 
-    /// Returns a function that starts a debugger of this fake when it is called.
-    pub fn connector(&self) -> impl FnOnce() -> Result<AdapterConnection, DebugAdapterError> + Send + use<> + 'static {
-        let started_sender = self.started_sender.clone();
-        let is_next_start_failing = Arc::clone(&self.is_next_start_failing);
-        let wait_limit = self.wait_limit;
-        move || connect(&started_sender, &is_next_start_failing, wait_limit)
+    /// Returns a function that starts a debugger of this fake each time it is called, for a client or for whatever
+    /// starts the debugger of each debugging session.
+    pub fn connector(&self) -> impl Fn() -> Result<AdapterConnection, DebugAdapterError> + Clone + Send + Sync + use<> + 'static {
+        let starts = self.starts();
+        move || connect(&starts)
     }
 
     /// Makes the next start fail with [`DebugAdapterError::StartFailed`].
     pub fn fail_next_start(&self) {
-        *self.is_next_start_failing.lock() = true;
+        self.behavior.lock().is_next_start_failing = true;
+    }
+
+    /// Makes the debuggers that answer by themselves refuse every request with the command `command`, as the protocol
+    /// names it, saying `message`.
+    pub fn refuse(&self, command: &str, message: &str) {
+        self.behavior.lock().refused.insert(command.to_owned(), message.to_owned());
+    }
+
+    /// Makes the debuggers that answer by themselves leave every request with the command `command` without an answer.
+    pub fn leave_unanswered(&self, command: &str) {
+        self.behavior.lock().unanswered.insert(command.to_owned());
+    }
+
+    /// Returns the program of the next debugger that answers by itself, waiting for the start if it has not happened
+    /// yet; `None` when none starts in time.
+    pub fn next_program(&self) -> Option<FakeDebuggedProgram> {
+        self.programs.recv_timeout(self.wait_limit).ok()
+    }
+
+    /// Returns how many debuggers of this fake were started so far, without waiting for one, so that a test can tell that
+    /// none was.
+    pub fn start_count(&self) -> usize {
+        self.behavior.lock().start_count
     }
 
     /// Returns the next debugger a client started, waiting for the start if it has not happened yet; `None` when none
@@ -99,11 +160,37 @@ impl FakeDebugAdapter {
     }
 }
 
+impl FakeDebugAdapter {
+    /// Returns what a connect function needs to start a debugger of this fake.
+    fn starts(&self) -> Starts {
+        Starts {
+            started_sender: self.started_sender.clone(),
+            programs_sender: self.programs_sender.clone(),
+            behavior: Arc::clone(&self.behavior),
+            wait_limit: self.wait_limit,
+        }
+    }
+}
+
 impl Default for FakeDebugAdapter {
     fn default() -> Self {
         let (started_sender, started) = mpsc::channel();
-        Self { started_sender, started, is_next_start_failing: Arc::default(), wait_limit: DEFAULT_WAIT_LIMIT }
+        let (programs_sender, programs) = mpsc::channel();
+        Self { started_sender, started, programs_sender, programs, behavior: Arc::default(), wait_limit: DEFAULT_WAIT_LIMIT }
     }
+}
+
+/// What a connect function needs to start a debugger of a [`FakeDebugAdapter`].
+#[derive(Clone)]
+struct Starts {
+    /// Where a debugger that the test plays goes.
+    started_sender: Sender<FakeAdapterProcess>,
+    /// Where the program of a debugger that answers by itself goes.
+    programs_sender: Sender<FakeDebuggedProgram>,
+    /// How the fake's debuggers behave.
+    behavior: Arc<Mutex<FakeBehavior>>,
+    /// How long to wait for something a client should do.
+    wait_limit: Duration,
 }
 
 /// A message that a client wrote to a [`FakeAdapterProcess`].
@@ -130,9 +217,10 @@ pub enum ReceivedMessage {
 pub struct FakeAdapterProcess {
     /// Where the debugger's messages to the client go.
     writer: PipeWriter,
-    /// The client's messages, decoded on a thread of their own. The channel closes when the client closes its end of
-    /// the pipe, or writes something that is not a message to a debugger.
-    messages: Receiver<ReceivedMessage>,
+    /// The client's messages, decoded on a thread of their own, and what the test tells a debugger that answers by
+    /// itself. The client's messages end when the client closes its end of the pipe, or writes something that is not a
+    /// message to a debugger.
+    messages: Receiver<Served>,
     /// Every message the test has received from the client so far, oldest first.
     received: Vec<ReceivedMessage>,
     /// The sequence number of the debugger's next message.
@@ -197,9 +285,26 @@ impl FakeAdapterProcess {
     /// Returns the client's next message, waiting for it if it has not been written yet; `None` when the client closed
     /// the connection or wrote nothing in time.
     pub fn receive(&mut self) -> Option<ReceivedMessage> {
-        let message = self.messages.recv_timeout(self.wait_limit).ok()?;
-        self.received.push(message.clone());
-        Some(message)
+        loop {
+            match self.messages.recv_timeout(self.wait_limit).ok()? {
+                Served::Message(message) => {
+                    self.received.push(message.clone());
+                    return Some(message);
+                }
+                Served::Directive(_) => {}
+                Served::Closed => return None,
+            }
+        }
+    }
+
+    /// Returns what comes next for a debugger that answers by itself: a message of the client or a word of the test,
+    /// waiting for it without a limit; `None` when neither can come any more.
+    pub(crate) fn next_served(&mut self) -> Option<Served> {
+        let served = self.messages.recv().ok()?;
+        if let Served::Message(message) = &served {
+            self.received.push(message.clone());
+        }
+        Some(served)
     }
 
     /// Returns the client's next message if it is a request, with its sequence number, waiting as [`Self::receive`] does.
@@ -219,8 +324,9 @@ impl FakeAdapterProcess {
     pub fn wait_until_closed(&mut self) -> bool {
         loop {
             match self.messages.recv_timeout(self.wait_limit) {
-                Ok(message) => self.received.push(message),
-                Err(RecvTimeoutError::Disconnected) => return true,
+                Ok(Served::Message(message)) => self.received.push(message),
+                Ok(Served::Directive(_)) => {}
+                Ok(Served::Closed) | Err(RecvTimeoutError::Disconnected) => return true,
                 Err(RecvTimeoutError::Timeout) => return false,
             }
         }
@@ -247,34 +353,49 @@ impl Wake for ThreadWaker {
     }
 }
 
-/// Starts a debugger of the fake: delivers its test side to `started_sender` and returns the client's side.
-fn connect(
-    started_sender: &Sender<FakeAdapterProcess>,
-    is_next_start_failing: &Mutex<bool>,
-    wait_limit: Duration,
-) -> Result<AdapterConnection, DebugAdapterError> {
-    if mem::take(&mut *is_next_start_failing.lock()) {
-        return Err(DebugAdapterError::StartFailed { reason: "the fake debugger was told to fail this start".to_owned() });
-    }
+/// Starts a debugger of the fake as `starts` say: delivers its test side, or its program when it answers by itself, and
+/// returns the client's side.
+fn connect(starts: &Starts) -> Result<AdapterConnection, DebugAdapterError> {
+    let is_answering = {
+        let mut behavior = starts.behavior.lock();
+        if mem::take(&mut behavior.is_next_start_failing) {
+            return Err(DebugAdapterError::StartFailed { reason: "the fake debugger was told to fail this start".to_owned() });
+        }
+        behavior.start_count = behavior.start_count.saturating_add(1);
+        behavior.is_answering
+    };
     let start_failed = |error: io::Error| DebugAdapterError::StartFailed { reason: error.to_string() };
     let (client_reader, adapter_writer) = io::pipe().map_err(start_failed)?;
     let (adapter_reader, client_writer) = io::pipe().map_err(start_failed)?;
     let (message_sender, messages) = mpsc::channel();
+    let directives = message_sender.clone();
     thread::spawn(move || read_client_messages(adapter_reader, &message_sender));
-    let process = FakeAdapterProcess { writer: adapter_writer, messages, received: Vec::new(), next_sequence: 1, wait_limit };
-    started_sender.send(process).map_err(|_| DebugAdapterError::StartFailed { reason: "the test no longer takes started debuggers".to_owned() })?;
+    let process = FakeAdapterProcess { writer: adapter_writer, messages, received: Vec::new(), next_sequence: 1, wait_limit: starts.wait_limit };
+    let not_taken = || DebugAdapterError::StartFailed { reason: "the test no longer takes started debuggers".to_owned() };
+    if is_answering {
+        let requests = Arc::new((Mutex::new(Vec::new()), Condvar::new()));
+        let program = FakeDebuggedProgram::new(directives, Arc::clone(&requests), starts.wait_limit);
+        let behavior = Arc::clone(&starts.behavior);
+        thread::spawn(move || serve(process, &behavior, &requests));
+        starts.programs_sender.send(program).map_err(|_| not_taken())?;
+    } else {
+        starts.started_sender.send(process).map_err(|_| not_taken())?;
+    }
     Ok(AdapterConnection { reader: Box::new(BufReader::new(client_reader)), writer: Box::new(client_writer), process: None })
 }
 
 /// Decodes what the client writes to `reader` and sends each message on, until the client closes its end or writes
-/// something that is not a message to a debugger.
-fn read_client_messages(reader: PipeReader, messages: &Sender<ReceivedMessage>) {
+/// something that is not a message to a debugger; then says that the client's messages ended.
+fn read_client_messages(reader: PipeReader, messages: &Sender<Served>) {
     let mut reader = BufReader::new(reader);
     while let Ok(Some(body)) = read_adapter_message(&mut reader) {
         let Some(message) = serde_json::from_slice::<Value>(&body).ok().and_then(received_message) else { break };
-        if messages.send(message).is_err() {
-            break;
+        if messages.send(Served::Message(message)).is_err() {
+            return;
         }
+    }
+    if messages.send(Served::Closed).is_err() {
+        tracing::trace!("nobody plays the fake debugger any more");
     }
 }
 
