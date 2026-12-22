@@ -784,13 +784,8 @@ impl RowRenderer<'_> {
 
     /// Returns the slot of the row's chevron, with the chevron, its not-implemented wash and its click handler when the row has one.
     fn chevron_slot(&self, index: usize, row: &TreeRow) -> Div {
-        let chevron = match row.expansion {
-            RowExpansion::None => None,
-            RowExpansion::Collapsed => Some("chevron-collapsed"),
-            RowExpansion::Expanded => Some("chevron-expanded"),
-        };
         let mut slot = div().w(px(CHEVRON_SLOT)).h_full().flex().items_center().justify_center().flex_none();
-        let Some(name) = chevron else { return slot };
+        let Some(name) = row.expansion.icon_name() else { return slot };
         let wash = to_color(self.theme.colors.not_implemented_icon_wash);
         let selector_name = self.name.clone();
         let mut glyph = div().relative().debug_selector(move || format!("{selector_name}-row-{index}-chevron")).child(icon(name, self.window));

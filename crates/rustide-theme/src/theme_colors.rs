@@ -390,6 +390,8 @@ pub struct ThemeColors {
     pub column_heading_text: ThemeColor,
     /// The 1 px lines between and below those headings (THEMEDARK-215).
     pub column_heading_line: ThemeColor,
+    /// The guide at the left of the rows that stand under a group in such a list (THEMEDARK-337).
+    pub list_guide: ThemeColor,
     /// The line above the results of Find in Files while a search runs, but for the part that moves (FINDFILES-031).
     pub find_results_progress_rest: ThemeColor,
     /// The fill of a drop-down box in a toolbar (THEMEDARK-042).

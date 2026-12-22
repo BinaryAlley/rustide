@@ -60,6 +60,13 @@ impl ToolWindowEntry {
         is_new
     }
 
+    /// Makes `title` the short title that the tab and the name on the edge of the main window show, and returns whether it was something else before.
+    pub(crate) fn set_tab_title(&mut self, title: SharedString) -> bool {
+        let is_new = self.tab_title != title;
+        self.tab_title = title;
+        is_new
+    }
+
     /// Returns the content view.
     pub const fn view(&self) -> &AnyView {
         &self.view

@@ -231,7 +231,11 @@ questions.
   is working with it.
 - **DOCK-047** — **A title can change** while the window is open, for example with the text that was searched. The title
   bar shows the whole title; the tab and the name on the window's edge keep the short one, so that they do not change
-  their width (decision, 2026-12-19).
+  their width (decision, 2026-12-19). A window that is named after what it shows changes its short title too
+  (`DockingService::set_tab_title`): its tab in a tab strip and its name on the window's edge then show the new short
+  title and take the width that it needs, and the state `shell.docking` lists it as `tabTitle`. The title bar's title is
+  set on its own, so a window that wants both to change sets both (decision, 2026-12-22, for the window with the
+  results of Go To Implementation, GODEF-004, whose tab reads `'<symbol>' implementations` in the operator's capture).
 
 ### Layout persistence and reset
 

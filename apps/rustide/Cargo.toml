@@ -45,6 +45,7 @@ rustide-git = { workspace = true, features = ["fixtures", "perf"] }
 rustide-host-protocol.workspace = true
 rustide-language = { workspace = true, features = ["fixtures"] }
 rustide-platform = { workspace = true, features = ["fixtures"] }
+rustide-syntax.workspace = true
 rustide-testkit.workspace = true
 rustide-user-interface = { workspace = true, features = ["fixtures"] }
 rustide-workspace = { workspace = true, features = ["fixtures"] }

@@ -77,3 +77,17 @@ fn title_when_the_results_are_for_a_symbol_should_name_it_and_the_entire_solutio
     // Assert
     assert_eq!(title, "'ValueObject' implementations - Entire solution");
 }
+
+/// Covers GODEF-004: the tab names the symbol in single quotes and what was looked for, without the scope, and the title bar begins with the same words.
+#[test]
+fn tab_title_when_the_results_are_for_a_symbol_should_name_it_without_the_scope() {
+    // Arrange
+    let results = SymbolResults { symbol: "ValueObject".to_owned(), ..SymbolResults::default() };
+
+    // Act
+    let tab_title = results.tab_title();
+
+    // Assert
+    assert_eq!(tab_title, "'ValueObject' implementations");
+    assert!(results.title().starts_with(&tab_title));
+}

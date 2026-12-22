@@ -15,7 +15,7 @@ use rustide_workspace::{SolutionTree, SourcePosition};
 
 use crate::{
     symbol_results_rows::{MISCELLANEOUS_PROJECT, SymbolResultEntry, SymbolResultGroup, SymbolResultKey, SymbolResultsRows},
-    symbol_results_window::show_with_title,
+    symbol_results_window::show_with_titles,
 };
 
 /// Opens the place of a row of the results window (GODEF-014).
@@ -24,15 +24,23 @@ pub(crate) const OPEN_RESULT: CommandId = CommandId::new("symbol-results.open");
 pub(crate) const TOGGLE_GROUP: CommandId = CommandId::new("symbol-results.toggle-group");
 /// Selects a row of the results window (GODEF-014).
 pub(crate) const SELECT_RESULT: CommandId = CommandId::new("symbol-results.select");
-/// The placeholder of the results window's scope box (GODEF-004).
+/// The placeholder of the results window's scope box (GODEF-016).
 pub(crate) const SCOPE: CommandId = CommandId::new("symbol-results.scope");
-/// The placeholder of the results window's Keep Results button (GODEF-004).
+/// The placeholder of the results window's Copy button (GODEF-016).
+pub(crate) const COPY: CommandId = CommandId::new("symbol-results.copy");
+/// The placeholder of the results window's Previous Location button (GODEF-016).
+pub(crate) const PREVIOUS_LOCATION: CommandId = CommandId::new("symbol-results.previous-location");
+/// The placeholder of the results window's Next Location button (GODEF-016).
+pub(crate) const NEXT_LOCATION: CommandId = CommandId::new("symbol-results.next-location");
+/// The placeholder of the results window's Clear All Filters button (GODEF-016).
+pub(crate) const CLEAR_ALL_FILTERS: CommandId = CommandId::new("symbol-results.clear-all-filters");
+/// The placeholder of the results window's Keep Results button (GODEF-016).
 pub(crate) const KEEP_RESULTS: CommandId = CommandId::new("symbol-results.keep-results");
-/// The placeholder of the results window's List View button (GODEF-004).
+/// The placeholder of the results window's List View button (GODEF-016).
 pub(crate) const LIST_VIEW: CommandId = CommandId::new("symbol-results.list-view");
-/// The placeholder of the results window's Group by box (GODEF-004).
+/// The placeholder of the results window's Group by box (GODEF-016).
 pub(crate) const GROUP_BY: CommandId = CommandId::new("symbol-results.group-by");
-/// The placeholder of the results window's search box (GODEF-004).
+/// The placeholder of the results window's search box (GODEF-016).
 pub(crate) const SEARCH: CommandId = CommandId::new("symbol-results.search");
 
 /// The application's Find Symbol Results state.
@@ -154,9 +162,14 @@ impl SymbolResults {
         &self.symbol
     }
 
-    /// Returns the title bar's text for the results.
+    /// Returns the text of the window's tab for the results: the symbol and what was looked for (GODEF-004).
+    pub(crate) fn tab_title(&self) -> String {
+        format!("'{}' implementations", self.symbol)
+    }
+
+    /// Returns the title bar's text for the results: what the tab says, and the scope (GODEF-004).
     pub(crate) fn title(&self) -> String {
-        format!("'{}' implementations - Entire solution", self.symbol)
+        format!("{} - Entire solution", self.tab_title())
     }
 
     /// Returns all places, in group order.
@@ -240,8 +253,8 @@ pub(crate) fn show_results(app: &mut App, symbol: String, locations: &[SymbolLoc
         return;
     };
     results.update(app, |this, context| this.set_results(symbol, locations, context));
-    let title = results.read(app).title();
-    if let Err(message) = show_with_title(app, title) {
+    let (tab_title, title) = (results.read(app).tab_title(), results.read(app).title());
+    if let Err(message) = show_with_titles(app, tab_title, title) {
         StatusMessage::set(app, message);
     }
 }

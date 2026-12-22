@@ -3,10 +3,10 @@
 use std::{cell::RefCell, collections::BTreeMap, fmt, mem, ops::Range, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Font, FontWeight, HighlightStyle, Hsla, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle,
-    ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled, StyledText, TextOverflow, UniformListScrollHandle, Window, canvas, div,
-    point, prelude::FluentBuilder as _, px, uniform_list,
+    AnyElement, App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Font, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, ScrollStrategy,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled, StyledText, TextOverflow, UniformListScrollHandle, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px, relative, uniform_list,
 };
 use rustide_theme::{LogicalPixels, Theme};
 use serde_json::{Map, Value, json};
@@ -150,6 +150,8 @@ pub struct ColumnList<R: ListRows> {
     message: Option<SharedString>,
     /// The height of its rows, when it is not the one of every list.
     own_row_height: Option<LogicalPixels>,
+    /// Whether its rows stand in groups, so that the first heading begins behind the strip of the groups.
+    has_groups: bool,
     /// Whether a context menu of the list is open, which has the focus then.
     is_context_menu_open: bool,
     /// The scroll position.
@@ -211,6 +213,7 @@ impl<R: ListRows> ColumnList<R> {
             focus_handle,
             message: None,
             own_row_height: None,
+            has_groups: false,
             is_context_menu_open: false,
             scroll: UniformListScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
@@ -223,6 +226,15 @@ impl<R: ListRows> ColumnList<R> {
     #[must_use]
     pub const fn with_row_height(mut self, height: LogicalPixels) -> Self {
         self.own_row_height = Some(height);
+        self
+    }
+
+    /// Returns the list as one whose rows stand in groups (GODEF-017): at its left is a strip for the marks of the groups, the expander of a group's row
+    /// ([`ListCell::with_expansion`]) and the guide of the rows under it ([`ListCell::under_group`]), and the name of the first column begins behind
+    /// that strip, where the texts of the rows under a group begin. The strip is part of the first column, and a line stands directly behind it.
+    #[must_use]
+    pub const fn with_groups(mut self) -> Self {
+        self.has_groups = true;
         self
     }
 
@@ -608,7 +620,7 @@ impl<R: ListRows> ColumnList<R> {
                 }
                 hover_context.notify();
             }))
-            .child(div().min_w_0().truncate().child(column.heading))
+            .child(div().debug_selector(move || format!("{name}-heading-{id}-text")).min_w_0().truncate().child(column.heading))
             .children(self.sorting.filter(|sorting| sorting.column == id).map(|sorting| self.render_sort_mark(sorting, theme)))
             .child(div().flex_1())
             .when(self.has_sortable_headings, |heading| {
@@ -662,6 +674,10 @@ impl<R: ListRows> ColumnList<R> {
         let headings = columns.iter().enumerate().map(|(index, column)| {
             let before = index.checked_sub(1).and_then(|position| columns.get(position)).copied();
             let heading = self.render_heading(column, before, focused == Some(column.id), theme, context);
+            let heading = heading.when(self.has_groups && index == 0, |first| {
+                let strip = px(metrics.list_group_indent.get());
+                first.pl(strip + px(metrics.list_cell_inset.get())).child(Self::render_group_strip(self.name, theme).w(strip))
+            });
             heading.children(self.render_filter_icon(column.id, window, context)).into_any_element()
         });
         div()
@@ -682,6 +698,19 @@ impl<R: ListRows> ColumnList<R> {
             .child(div().size_full().overflow_hidden().flex().child(self.scrolled_to_the_side(needed_width, headings)))
     }
 
+    /// Returns the strip for the marks of the groups in the heading of the first column of the list `name`, with a line directly behind it. Its width is up
+    /// to the caller.
+    fn render_group_strip(name: &'static str, theme: &Theme) -> Div {
+        let line = div().debug_selector(move || format!("{name}-heading-strip-line")).absolute().top_0().left(relative(1.0)).h_full().border_l_1();
+        div()
+            .debug_selector(move || format!("{name}-heading-strip"))
+            .absolute()
+            .top_0()
+            .left_0()
+            .h_full()
+            .child(line.border_color(to_color(theme.colors.column_heading_line)))
+    }
+
     /// Returns the rows at `range`, drawn. The widest of all needs the room `needed_width`.
     fn render_rows(entity: &Entity<Self>, (range, needed_width): (Range<usize>, Pixels), theme: &Theme, window: &Window, app: &mut App) -> Vec<AnyElement> {
         let letter_width = match entity.read(app).look {
@@ -699,7 +728,7 @@ impl<R: ListRows> ColumnList<R> {
             .map(|(position, key)| {
                 let fill = selection.contains(key).then_some(selected_fill);
                 let (cells, row_fill) = match list.look {
-                    ColumnListLook::Table => (list.render_cells(entity, (position, key), theme, window), fill),
+                    ColumnListLook::Table => (list.render_cells(entity, (position, key, fill.is_some()), theme, window), fill),
                     ColumnListLook::Text => (list.render_line((position, fill), letter_width, theme, window), None),
                 };
                 let contents = list.scrolled_to_the_side(needed_width, cells);
@@ -708,18 +737,27 @@ impl<R: ListRows> ColumnList<R> {
             .collect()
     }
 
-    /// Returns the cells of the row `key` at `position`, drawn.
-    fn render_cells(&self, entity: &Entity<Self>, (position, key): (usize, R::Key), theme: &Theme, window: &Window) -> Vec<AnyElement> {
-        let name = self.name;
+    /// Returns the cells of the row `key` at `position`, drawn. `is_selected` says whether the row is selected.
+    fn render_cells(&self, entity: &Entity<Self>, (position, key, is_selected): (usize, R::Key, bool), theme: &Theme, window: &Window) -> Vec<AnyElement> {
+        let (name, metrics) = (self.name, &theme.metrics);
         let cells = self.with_cells((self.content.cells)(&self.rows, position)).map(|(column, cell)| {
             let id = column.id;
-            let place = self.column_box(column, theme).overflow_hidden().px(px(theme.metrics.list_cell_inset.get()));
+            let place = self.column_box(column, theme).overflow_hidden().px(px(metrics.list_cell_inset.get()));
             let shown = match cell.shown_icon() {
                 Some(icon_name) => div().flex_1().flex().justify_center().child(icon(icon_name, window)).into_any_element(),
-                None => self.render_text(entity, key, column, &cell, theme),
+                None => self.render_text(entity, (position, key, is_selected), column, &cell, theme),
             };
-            let contents = div().debug_selector(move || format!("{name}-row-{position}-{id}")).flex_1().min_w_0().flex().items_center().child(shown);
-            place.child(contents).into_any_element()
+            // The expander of a group stands where the cell begins, and the guide of the rows under it over the whole height of the row.
+            let expander = cell
+                .expansion()
+                .icon_name()
+                .map(|icon_name| div().flex_none().ml(px(metrics.list_expander_left.get() - metrics.list_cell_inset.get())).child(icon(icon_name, window)));
+            let guide = cell.is_under_group().then(|| {
+                let (left, width) = (px(metrics.list_guide_left.get()), px(metrics.list_guide_width.get()));
+                div().absolute().top_0().left(left).w(width).h_full().bg(to_color(theme.colors.list_guide))
+            });
+            let contents = div().debug_selector(move || format!("{name}-row-{position}-{id}")).flex_1().min_w_0().flex().items_center();
+            place.relative().children(guide).child(contents.children(expander).child(shown)).into_any_element()
         });
         cells.collect()
     }
@@ -735,9 +773,9 @@ impl<R: ListRows> ColumnList<R> {
             let contents = match letter_width.filter(|_| length >= LONG_LINE && has_equal_letters(cell.shown_text())) {
                 Some(width) => {
                     let part = self.letters_in_view(width, length, window);
-                    text.w(width * length).child(div().ml(width * part.start).child(with_matches(&cell.part(part), theme)))
+                    text.w(width * length).child(div().ml(width * part.start).child(styled_text(&cell.part(part), theme, fill.is_some())))
                 }
-                None => text.child(with_matches(&cell, theme)),
+                None => text.child(styled_text(&cell, theme, fill.is_some())),
             };
             place.child(contents).into_any_element()
         };
@@ -786,14 +824,24 @@ impl<R: ListRows> ColumnList<R> {
             })
     }
 
-    /// Returns the text of `cell` of the row `key` in `column`, with a fill behind the parts that a search found, cut off where it does not fit, with a tooltip
-    /// that shows all of it then if the column has one. An open context menu is at the pointer, where the tooltip would cover it, so there is none then.
-    fn render_text(&self, entity: &Entity<Self>, key: R::Key, column: &ListColumn, cell: &ListCell, theme: &Theme) -> AnyElement {
-        let (id, text) = (column.id, cell.shown_text().clone());
-        let styled = with_matches(cell, theme);
+    /// Returns the text of `cell` of the row `key` at `position` in `column`, with a fill behind the parts that a search found and its code in the colors of
+    /// the editor unless the row `is_selected`, cut off where it does not fit, with a tooltip that shows all of it then if the column has one. An open
+    /// context menu is at the pointer, where the tooltip would cover it, so there is none then.
+    fn render_text(
+        &self,
+        entity: &Entity<Self>,
+        (position, key, is_selected): (usize, R::Key, bool),
+        column: &ListColumn,
+        cell: &ListCell,
+        theme: &Theme,
+    ) -> AnyElement {
+        let (name, id, text) = (self.name, column.id, cell.shown_text().clone());
+        let styled = styled_text(cell, theme, is_selected);
         let layout = styled.layout().clone();
         let shown = div().id(id).flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_overflow(TextOverflow::Truncate(CUT_OFF_MARK.into()));
-        let indent = px(theme.metrics.list_level_indent.get()) * cell.level();
+        let shown = shown.debug_selector(move || format!("{name}-row-{position}-{id}-text"));
+        let behind_groups = if cell.is_under_group() { theme.metrics.list_group_indent.get() } else { 0.0 };
+        let indent = px(behind_groups) + px(theme.metrics.list_level_indent.get()) * cell.level();
         let shown = shown.ml(indent).when(cell.is_bold(), |text_box| text_box.font_weight(FontWeight::BOLD));
         if text.is_empty() || !column.has_tooltip || self.is_context_menu_open {
             return shown.child(styled).into_any_element();
@@ -914,8 +962,8 @@ fn has_equal_letters(text: &str) -> bool {
     text.bytes().all(|byte| matches!(byte, b' '..=b'~'))
 }
 
-/// Returns the text of `cell` with a fill behind the parts that a search found.
-fn with_matches(cell: &ListCell, theme: &Theme) -> StyledText {
-    let fill = HighlightStyle { background_color: Some(to_color(theme.colors.search_match_fill)), ..HighlightStyle::default() };
-    StyledText::new(cell.shown_text().clone()).with_highlights(cell.matches().iter().map(|range| (range.clone(), fill)))
+/// Returns the text of `cell` with a fill behind the parts that a search found and with its code in the colors of the editor, which the cell of a selected
+/// row leaves out.
+fn styled_text(cell: &ListCell, theme: &Theme, is_selected: bool) -> StyledText {
+    StyledText::new(cell.shown_text().clone()).with_highlights(cell.highlights(theme, is_selected))
 }

@@ -18,6 +18,17 @@ pub enum RowExpansion {
     Expanded,
 }
 
+impl RowExpansion {
+    /// Returns the name of the icon that a row shows for it, in a tree and in a list with groups alike, or `None` for a row without one.
+    pub(crate) const fn icon_name(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::Collapsed => Some("chevron-collapsed"),
+            Self::Expanded => Some("chevron-expanded"),
+        }
+    }
+}
+
 /// Whether a tree row shows its buttons only while the pointer is over it or it is selected with the keyboard focus, or always (GITHISTORY-015).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RowButtonReveal {
@@ -168,3 +179,7 @@ impl TreeRow {
         self
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/tree_row.rs"]
+mod tests;

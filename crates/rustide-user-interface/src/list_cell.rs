@@ -2,9 +2,15 @@
 
 use std::ops::Range;
 
-use gpui::SharedString;
+use gpui::{HighlightStyle, SharedString, combine_highlights};
+use rustide_syntax::Classification;
+use rustide_theme::Theme;
 
-use crate::{single_line, single_line::long_line};
+use crate::{
+    RowExpansion, single_line,
+    single_line::{long_line, single_line_of_parts},
+    to_color,
+};
 
 /// What a row of a [`crate::ColumnList`] shows in one column.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +21,12 @@ pub struct ListCell {
     icon: Option<&'static str>,
     /// The parts of the text that a search found, in bytes.
     matches: Vec<Range<usize>>,
+    /// The parts of the text that are code of a kind, in bytes and in their order, each with its classification.
+    classifications: Vec<(Range<usize>, Classification)>,
+    /// Whether the row stands for a group of the rows under it, and whether these are shown: the cell has an expander then.
+    expansion: RowExpansion,
+    /// Whether the row stands under the row of a group, behind the strip of the groups and with a guide at its left.
+    is_under_group: bool,
     /// How far the text is indented, as in a tree.
     level: usize,
     /// Whether the text is bold, as that of a row that stands for the rows under it.
@@ -24,7 +36,33 @@ pub struct ListCell {
 impl ListCell {
     /// Creates a cell that shows `text` in one line, cut off at its end when it does not fit.
     pub fn text(text: &str) -> Self {
-        Self { text: single_line(text), icon: None, matches: Vec::new(), level: 0, is_bold: false }
+        Self {
+            text: single_line(text),
+            icon: None,
+            matches: Vec::new(),
+            classifications: Vec::new(),
+            expansion: RowExpansion::None,
+            is_under_group: false,
+            level: 0,
+            is_bold: false,
+        }
+    }
+
+    /// Creates a cell that shows the texts of `parts` one after the other in one line, as [`Self::text`] shows a text. A part with a classification is
+    /// drawn in the color that the theme gives that classification in the editor, and a part without one in the color of the list's text (GODEF-018).
+    pub fn classified_text<'part>(parts: impl IntoIterator<Item = (&'part str, Option<Classification>), IntoIter: Clone>) -> Self {
+        let parts = parts.into_iter();
+        let mut kinds = parts.clone().map(|(_, classification)| classification);
+        let (mut classifications, mut start) = (Vec::new(), 0);
+        let text = single_line_of_parts(parts.map(|(text, _)| text), |end| {
+            if let Some(Some(classification)) = kinds.next()
+                && start < end
+            {
+                classifications.push((start..end, classification));
+            }
+            start = end;
+        });
+        Self { text, classifications, ..Self::text("") }
     }
 
     /// Creates a cell that shows `text` in one line to its end, for a list of plain text that scrolls to the side ([`crate::ColumnListLook::Text`]).
@@ -59,6 +97,22 @@ impl ListCell {
         self
     }
 
+    /// Returns the cell as that of a row that stands for a group of the rows under it: before its text it has the expander that says whether these are
+    /// shown (GODEF-017). With [`RowExpansion::None`] it has none.
+    #[must_use]
+    pub const fn with_expansion(mut self, expansion: RowExpansion) -> Self {
+        self.expansion = expansion;
+        self
+    }
+
+    /// Returns the cell as that of a row that stands under the row of a group: its text begins behind the strip of the groups, where the first heading
+    /// of a list with groups begins ([`crate::ColumnList::with_groups`]), and a guide stands at its left (GODEF-017).
+    #[must_use]
+    pub const fn under_group(mut self) -> Self {
+        self.is_under_group = true;
+        self
+    }
+
     /// Returns the text, or what the icon means.
     pub(crate) const fn shown_text(&self) -> &SharedString {
         &self.text
@@ -69,11 +123,44 @@ impl ListCell {
         &self.matches
     }
 
-    /// Returns the cell with only the bytes `part` of its text, and with what of the matches is in them.
+    /// Returns the parts of the text that are code of a kind, each with its classification.
+    pub(crate) fn classifications(&self) -> &[(Range<usize>, Classification)] {
+        &self.classifications
+    }
+
+    /// Returns how the parts of the text are drawn that do not look like the rest of it, in their order and without two of them for one piece: the fill of
+    /// `theme` behind what a search found, and each classified part in the color of its classification in the editor. The cell of a selected row leaves
+    /// the colors out, so that its text can be read on the fill of the selection (GODEF-018).
+    pub(crate) fn highlights(&self, theme: &Theme, is_selected: bool) -> Vec<(Range<usize>, HighlightStyle)> {
+        let fill = HighlightStyle { background_color: Some(to_color(theme.colors.search_match_fill)), ..HighlightStyle::default() };
+        let filled = self.matches().iter().map(|found| (found.clone(), fill));
+        if is_selected || self.classifications().is_empty() {
+            return filled.collect();
+        }
+        let colored = self.classifications().iter().filter_map(|(range, classification)| {
+            let style = theme.classification_styles.style_for(classification.name())?;
+            Some((range.clone(), HighlightStyle { color: Some(to_color(style.color)), ..HighlightStyle::default() }))
+        });
+        if self.matches.is_empty() { colored.collect() } else { combine_highlights(colored, filled).collect() }
+    }
+
+    /// Returns the cell with only the bytes `part` of its text, and with what of the matches and of the classified parts is in them.
     pub(crate) fn part(&self, part: Range<usize>) -> Self {
         let in_part = |offset: usize| offset.clamp(part.start, part.end).saturating_sub(part.start);
         let matches = self.matches.iter().map(|found| in_part(found.start)..in_part(found.end));
-        Self { text: SharedString::from(self.text.get(part.clone()).unwrap_or_default().to_owned()), ..self.clone() }.with_matches(matches)
+        let classified = self.classifications.iter().map(|(range, classification)| (in_part(range.start)..in_part(range.end), *classification));
+        let classifications = classified.filter(|(range, _)| !range.is_empty()).collect();
+        Self { text: SharedString::from(self.text.get(part.clone()).unwrap_or_default().to_owned()), classifications, ..self.clone() }.with_matches(matches)
+    }
+
+    /// Returns whether the row stands for a group, and whether the rows under it are shown.
+    pub(crate) const fn expansion(&self) -> RowExpansion {
+        self.expansion
+    }
+
+    /// Returns whether the row stands under the row of a group.
+    pub(crate) const fn is_under_group(&self) -> bool {
+        self.is_under_group
     }
 
     /// Returns how far the text is indented.

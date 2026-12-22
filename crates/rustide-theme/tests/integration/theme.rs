@@ -184,3 +184,35 @@ fn dark_when_called_should_color_the_debug_toolbar_and_configuration_dialogs() {
     assert_eq!(metrics.configuration_dialog_arrow_inset, LogicalPixels::new(4.0));
     assert_eq!(metrics.configuration_grid_check_cell_padding, LogicalPixels::new(3.0));
 }
+
+/// Covers THEMEDARK-336 and THEMEDARK-337: the strip of the groups in a list, the expander and the guide stand inside each other as measured.
+#[test]
+fn dark_when_called_should_place_the_groups_and_the_guide_of_a_list_as_measured() {
+    // Act
+    let theme = Theme::dark();
+
+    // Assert
+    let metrics = &theme.metrics;
+    assert_eq!(theme.colors.list_guide, ThemeColor::rgb(0x66, 0x66, 0x66), "THEMEDARK-337");
+    assert_eq!(metrics.list_group_indent, LogicalPixels::new(62.0), "THEMEDARK-336");
+    assert_eq!(metrics.list_expander_left, LogicalPixels::new(6.0), "THEMEDARK-336");
+    assert_eq!(metrics.list_guide_left, LogicalPixels::new(49.0), "THEMEDARK-337");
+    assert_eq!(metrics.list_guide_width, LogicalPixels::new(4.0), "THEMEDARK-337");
+    assert!(metrics.list_expander_left.get() + metrics.icon_size.get() < metrics.list_guide_left.get(), "the guide stands behind the expander");
+    assert!(metrics.list_guide_left.get() + metrics.list_guide_width.get() < metrics.list_group_indent.get(), "the guide stands inside the strip");
+    assert!(theme.colors.list_guide.brightness() < theme.colors.text_primary.brightness(), "the guide is dimmer than the text beside it");
+}
+
+/// Covers THEMEDARK-339: the search box and the Project column of the results of Go To Implementation are as wide as measured, and its number columns as
+/// wide as those of the results of Find in Files.
+#[test]
+fn dark_when_called_should_size_the_results_of_go_to_implementation_as_measured() {
+    // Act
+    let metrics = Theme::dark().metrics;
+
+    // Assert
+    assert_eq!(metrics.symbol_results_search_box_width, LogicalPixels::new(196.0));
+    assert_eq!(metrics.symbol_results_project_width, LogicalPixels::new(150.0));
+    assert!(metrics.symbol_results_search_box_width > metrics.toolbar_search_box_minimum_width, "the box can still shrink");
+    assert!(metrics.symbol_results_project_width > metrics.find_results_number_width);
+}

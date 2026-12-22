@@ -38,6 +38,7 @@ mod quick_find_order;
 mod quick_find_output;
 mod quick_find_places;
 mod start_or_exit;
+mod symbol_results_over_mcp;
 mod undecided_versions;
 mod undo_redo;
 mod unfinished_saves;

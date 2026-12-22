@@ -433,6 +433,15 @@ pub struct ThemeMetrics {
     pub column_sort_mark_height: LogicalPixels,
     /// How much further in the text of a row is for each level that it is below another one (FINDFILES-033).
     pub list_level_indent: LogicalPixels,
+    /// The strip at the left of a list whose rows stand in groups, for the marks of the groups: the first heading and the text of the rows under a group begin
+    /// behind it (THEMEDARK-336).
+    pub list_group_indent: LogicalPixels,
+    /// The space between the left edge of such a list and the box of a group's expander, which is as large as an icon (THEMEDARK-336).
+    pub list_expander_left: LogicalPixels,
+    /// The space between the left edge of such a list and the guide of the rows under a group (THEMEDARK-337).
+    pub list_guide_left: LogicalPixels,
+    /// How wide that guide is (THEMEDARK-337).
+    pub list_guide_width: LogicalPixels,
     /// The space between the check box and the text of a row in the list of a column's values (FINDFILES-086).
     pub value_filter_gap: LogicalPixels,
     /// The space between the sides of that list and what is in its rows (FINDFILES-086).
@@ -653,6 +662,10 @@ pub struct ThemeMetrics {
     pub find_results_path_width: LogicalPixels,
     /// The column Extension of the results.
     pub find_results_extension_width: LogicalPixels,
+    /// The search box in the toolbar of the results of Go To Implementation, where there is room (THEMEDARK-339).
+    pub symbol_results_search_box_width: LogicalPixels,
+    /// The column Project of those results (THEMEDARK-339).
+    pub symbol_results_project_width: LogicalPixels,
     /// The box over the editor that finds text, with its borders: as narrow as it can be, which it is at first (specs/search/quick-find.md, as the ones
     /// below).
     pub find_box_width: LogicalPixels,

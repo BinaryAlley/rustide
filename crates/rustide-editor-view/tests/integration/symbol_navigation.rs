@@ -146,8 +146,8 @@ fn symbol_navigation_commands_when_given_a_destination_should_ask_for_their_rela
     }
 }
 
-/// Covers GODEF-004 and GODEF-014: Go To Implementation shows every place in the Find Symbol Results window, grouped, with its title, columns and
-/// toolbar placeholders, and moves neither the caret nor the active document.
+/// Covers GODEF-004 and GODEF-014: Go To Implementation shows every place in the Find Symbol Results window, grouped, with its titles and columns, and
+/// moves neither the caret nor the active document. The toolbar has its own test below.
 #[test]
 fn go_to_implementation_when_the_service_finds_places_should_show_them_in_the_results_window() {
     // Arrange
@@ -173,6 +173,7 @@ fn go_to_implementation_when_the_service_finds_places_should_show_them_in_the_re
     let state = results_state(&fixture);
     assert_eq!(state.get("symbol"), Some(&json!("Target")));
     assert_eq!(state.get("title"), Some(&json!("'Target' implementations - Entire solution")));
+    assert_eq!(state.get("tabTitle"), Some(&json!("'Target' implementations")));
     assert_eq!(state.get("isShown"), Some(&json!(true)));
     assert_eq!(state.pointer("/groups/0/project"), Some(&json!("Miscellaneous Files")));
     assert_eq!(state.pointer("/groups/0/count"), Some(&json!(2)));
@@ -192,24 +193,43 @@ fn go_to_implementation_when_the_service_finds_places_should_show_them_in_the_re
         .and_then(Value::as_array)
         .map_or_default(|columns| columns.iter().filter_map(|column| column.get("heading").and_then(Value::as_str)).collect());
     assert_eq!(columns, ["Code", "File", "Line", "Col", "Project", "Path"]);
-    let toolbar: Vec<&str> = state
-        .get("toolbar")
-        .and_then(Value::as_array)
-        .map_or_default(|items| items.iter().filter_map(|item| item.get("command").and_then(Value::as_str)).collect());
-    assert_eq!(
-        toolbar,
-        ["symbol-results.scope", "symbol-results.keep-results", "symbol-results.list-view", "symbol-results.group-by", "symbol-results.search"]
-    );
-    assert!(
-        state
-            .get("toolbar")
-            .and_then(Value::as_array)
-            .is_some_and(|items| items.iter().filter(|item| item.get("command").is_some()).all(|item| item.get("isImplemented") == Some(&json!(false)))),
-        "the toolbar controls are placeholders: {state}"
-    );
     assert_eq!(state.get("selectedRow"), Some(&Value::Null));
     assert_eq!(fixture.active_path(), Some(source.to_string_lossy().into_owned()), "the command does not move to a file");
     assert_eq!(fixture.selection(), (0, 0), "the caret stays where it was");
+}
+
+/// Covers GODEF-016 and GODEF-014: the toolbar of the results has the controls of the capture in its order, with the separators where the capture has
+/// them. Only Clear All Filters is shown as pressed, and every control is a placeholder.
+#[test]
+fn go_to_implementation_when_the_results_show_should_list_the_toolbar_in_the_order_of_the_capture() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let service = Arc::new(FakeLanguageService::default());
+    fixture.classify_csharp_semantically_with(&service);
+    let first = fixture.file("First.cs", "class First;\n").expect("the first file can be written");
+    fixture.open("Use.cs", "class Use;\n").expect("the file opens");
+    service.set_symbol_name("Target");
+    service.set_symbol_locations(SymbolRelation::Implementation, vec![location_with_code(&first, 1, 7, 1, 12, "class First")]);
+
+    // Act
+    let outcome = fixture.run("edit.go-to-implementation", &[]);
+    fixture.settle();
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    let state = results_state(&fixture);
+    let items = state.get("toolbar").and_then(Value::as_array).cloned().unwrap_or_default();
+    let text_of = |item: &Value, key: &str| item.get(key).and_then(Value::as_str).map(str::to_owned);
+    let commands: Vec<String> = items.iter().filter_map(|item| text_of(item, "command")).collect();
+    let expected_commands = ["scope", "copy", "previous-location", "next-location", "clear-all-filters", "group-by", "keep-results", "list-view", "search"];
+    assert_eq!(commands, expected_commands.map(|name| format!("symbol-results.{name}")), "GODEF-016");
+    let kinds: Vec<String> = items.iter().filter_map(|item| text_of(item, "kind")).collect();
+    let boxes_and_buttons = "dropDownBox separator button separator button button separator button separator dropDownBox separator button button";
+    assert_eq!(kinds.join(" "), format!("{boxes_and_buttons} searchBox"), "GODEF-016: the separators stand where the capture has them");
+    let pressed: Vec<String> = items.iter().filter(|item| item.get("isChecked") == Some(&json!(true))).filter_map(|item| text_of(item, "command")).collect();
+    assert_eq!(pressed, ["symbol-results.clear-all-filters"], "GODEF-016");
+    let mut controls = items.iter().filter(|item| item.get("command").is_some());
+    assert!(controls.all(|item| item.get("isImplemented") == Some(&json!(false))), "the toolbar controls are placeholders: {state}");
 }
 
 /// Covers GODEF-004 and GODEF-014: opening a row goes to that place, and opening without a row opens the selected place.

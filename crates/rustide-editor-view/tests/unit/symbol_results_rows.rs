@@ -85,6 +85,22 @@ fn new_when_a_group_is_collapsed_should_hide_its_places_and_keep_the_heading() {
     assert_eq!(rows.entry_at(1).map(|entry| entry.code.as_str()), None);
 }
 
+/// Covers GODEF-017: a heading whose places are hidden is collapsed, one that is followed by its places is not, and a place is never.
+#[test]
+fn is_collapsed_at_when_a_group_hides_its_places_should_be_true_for_its_heading_only() {
+    // Arrange
+    let (expanded, collapsed, both) = (rows(&[]), rows(&["Alpha"]), rows(&["Alpha", "Miscellaneous Files"]));
+    let of = |rows: &SymbolResultsRows| (0..=rows.row_count()).map(|position| rows.is_collapsed_at(position)).collect::<Vec<bool>>();
+
+    // Act
+    let states = [of(&expanded), of(&collapsed), of(&both)];
+
+    // Assert
+    assert_eq!(states[0], [false, false, false, false, false, false], "no group is collapsed, and past the last row nothing is");
+    assert_eq!(states[1], [true, false, false, false]);
+    assert_eq!(states[2], [true, true, false]);
+}
+
 /// Covers GODEF-015: the label a person reads is the texts of the parts joined, and the parts keep what colors them.
 #[test]
 fn new_when_the_code_has_parts_should_join_their_texts_and_keep_the_parts() {

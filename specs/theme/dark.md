@@ -662,6 +662,20 @@ are there.
   (THEMEDARK-048) with a 1 px #808080 border and #FAFAFA text (THEMEDARK-005); an open box is filled #3D3D3D with a
   1 px #707070 border (THEMEDARK-048). Scroll bar track THEMEDARK-020, thumb and arrow glyphs THEMEDARK-017 (#4D4D4D
   and #999999).
+- **THEMEDARK-336** — Groups in a list with columns (GODEF-017, observed in the operator's capture
+  2026-12-22-08-54-00.png): the strip for the marks of the groups, at the left of the list, is 62 px wide, and the first
+  heading and the text of the rows under a group begin behind it. The expander of a group's row is the tree's triangle
+  (#D6D6D6), in a box of the icon's size that begins 6 px from the list's left edge, and the group's text follows the box
+  directly, bold, in the list's text color (THEMEDARK-005).
+- **THEMEDARK-337** — Guide of the rows under a group (GODEF-017, same capture): #666666, 4 px wide, 49 px from the
+  list's left edge, over the whole height of each row.
+- **THEMEDARK-338** — Code in a list with columns (GODEF-018, same capture): each part of a cell that has a
+  classification is drawn in the color of that classification in the editor (THEMEDARK-066 to THEMEDARK-091), as the
+  keyword #569CD6; the other parts, and every part of a selected row, in the list's text color (decision for the
+  selected row).
+- **THEMEDARK-339** — Sizes of the window with the results of Go To Implementation (GODEF-016, GODEF-017, same
+  capture): the search box of its toolbar is 196 px wide where there is room, and its Project column 150 px. The columns
+  Line and Col are as wide as in the results of Find in Files, 35 px.
 - **THEMEDARK-340** — Dark tooltip (OPTENV-023): fill #424242, 1 px border #3D3D3D, text #F1F1F1, the values of the
   description box (THEMEDARK-099 to THEMEDARK-101), which is the theme's own dark box with a few lines of text
   (decision; not measured).
@@ -704,6 +718,8 @@ are there.
 | Area that a search is limited to, THEMEDARK-328 | as listed | pixel runs, operator's capture; the opacity is calculated from a second capture, where the fill lies over the frame of the current line. The border lies between pixels in most places; the value is that of a fully covered pixel |
 | Marks of a symbol and of a selected text, THEMEDARK-329 to THEMEDARK-332 | as listed | pixel runs, operator's captures; the borders are approximate; the opacity of THEMEDARK-331 calculated from its look on two backgrounds |
 | Box about a symbol, THEMEDARK-333 | as listed | pixel runs, operator's captures; the space above and below the lines calculated from the height of a box |
+| Search box and Project column of the results of Go To Implementation, THEMEDARK-339 | as listed | pixel runs along rows, operator's capture |
+| Groups, guide and code in a list, THEMEDARK-336 to THEMEDARK-338 | as listed | pixel runs along rows and columns, operator's capture; the expander's box is placed so that the triangle of our own icon stands where the captured one does |
 | Code coverage, THEMEDARK-260 to THEMEDARK-262 | as listed | #108718 and #FFA500: pixels of the margin bars in a published picture; the others not measured |
 | Dark tooltip and the boxes of the options pages, THEMEDARK-340 and THEMEDARK-341 | as listed | not measured; taken from the controls they name |
 

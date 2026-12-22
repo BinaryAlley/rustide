@@ -1,4 +1,4 @@
-//! The [`SymbolResultsWindow`] view: the Find Symbol Results tool window (GODEF-004, GODEF-014).
+//! The [`SymbolResultsWindow`] view: the Find Symbol Results tool window (GODEF-004, GODEF-014, GODEF-016 to GODEF-018).
 
 use std::rc::Rc;
 
@@ -7,6 +7,7 @@ use gpui::{
     Subscription, Window, div,
 };
 use rustide_commands::{CommandArguments, CommandId};
+use rustide_syntax::Classification;
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, GroupPlace, RegistrationError, StateRegistry, ToolWindowEntry,
@@ -16,7 +17,10 @@ use rustide_user_interface::{
 use serde_json::{Value, json};
 
 use crate::{
-    symbol_results::{GROUP_BY, KEEP_RESULTS, LIST_VIEW, OPEN_RESULT, SCOPE, SEARCH, SELECT_RESULT, SymbolResults, TOGGLE_GROUP},
+    symbol_results::{
+        CLEAR_ALL_FILTERS, COPY, GROUP_BY, KEEP_RESULTS, LIST_VIEW, NEXT_LOCATION, OPEN_RESULT, PREVIOUS_LOCATION, SCOPE, SEARCH, SELECT_RESULT, SymbolResults,
+        TOGGLE_GROUP,
+    },
     symbol_results_columns::symbol_results_content,
     symbol_results_rows::{SymbolResultKey, SymbolResultsRows},
 };
@@ -51,7 +55,7 @@ pub fn register_symbol_results_window(app: &mut App, docking: &Entity<DockingSer
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Find Symbol Results window: its title, the symbol the results are for, whether it is shown, its groups with their counts and whether each is collapsed, all places in order, the columns, the rows on the screen, its toolbar and the selected place. The state shell.docking says where the window is.",
+        "The Find Symbol Results window: the text of its title bar and the text of its tab, the symbol the results are for, whether it is shown, its groups with their counts and whether each is collapsed, all places in order with their code as text and in its colored parts, the columns, the rows on the screen, its toolbar and the selected place. The state shell.docking says where the window is.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -62,19 +66,20 @@ pub fn register_symbol_results_window(app: &mut App, docking: &Entity<DockingSer
     Ok(())
 }
 
-/// Sets the title bar of the results window to `title` and shows it, or says why it cannot (GODEF-004).
+/// Names the tab of the results window `tab_title` and its title bar `title`, and shows it, or says why it cannot (GODEF-004, DOCK-047).
 ///
 /// # Errors
 ///
 /// Returns why the window could not be shown.
-pub(crate) fn show_with_title(app: &mut App, title: String) -> Result<(), String> {
+pub(crate) fn show_with_titles(app: &mut App, tab_title: String, title: String) -> Result<(), String> {
     let Some(place) = app.try_global::<MainSymbolResultsPlace>() else {
         return Err("The Find Symbol Results window is not available.".to_owned());
     };
     let docking = place.docking.clone();
     docking.update(app, |service, context| {
-        if let Err(error) = service.set_title(SYMBOL_RESULTS_WINDOW, title, context) {
-            tracing::warn!(?error, "the results window has no title to set");
+        let named = service.set_tab_title(SYMBOL_RESULTS_WINDOW, tab_title, context).and_then(|()| service.set_title(SYMBOL_RESULTS_WINDOW, title, context));
+        if let Err(error) = named {
+            tracing::warn!(?error, "the results window has no titles to set");
         }
     });
     show_tool_window(&docking, SYMBOL_RESULTS_WINDOW, app)
@@ -101,10 +106,14 @@ impl SymbolResultsWindow {
     fn new(results: &Entity<SymbolResults>, docking: &Entity<DockingService>, context: &mut Context<'_, Self>) -> Self {
         let focus_handle = context.focus_handle();
         let rows = results.read(context).rows();
-        let columns = symbol_results_content(&ActiveTheme::of(context).metrics);
+        let metrics = &ActiveTheme::of(context).metrics;
+        let (columns, row_height) = (symbol_results_content(metrics), metrics.find_results_row_height);
         let reading = results.clone();
         let list_focus = focus_handle.clone();
-        let list = context.new(|_| ColumnList::new("symbol-results", columns, rows, move |app| reading.read(app).selection(), list_focus));
+        let list = context.new(|_| {
+            let list = ColumnList::new("symbol-results", columns, rows, move |app| reading.read(app).selection(), list_focus);
+            list.with_row_height(row_height).with_groups()
+        });
         let subscriptions = vec![
             context.observe(results, |this, _, context| this.refresh(context)),
             context.subscribe(&list, |this, _, event: &ColumnListEvent<SymbolResultKey>, context| this.handle_list_event(*event, context)),
@@ -180,10 +189,14 @@ impl SymbolResultsWindow {
     fn state(&self, app: &App) -> Value {
         let results = self.results.read(app);
         let list = self.list.read(app);
-        let is_shown = self.docking.read(app).is_shown(SYMBOL_RESULTS_WINDOW);
+        let docking = self.docking.read(app);
+        let is_shown = docking.is_shown(SYMBOL_RESULTS_WINDOW);
         let rows = if is_shown { list.rows_state(app) } else { json!([]) };
+        // The titles are read where they are drawn from, so that the state says what the title bar and the tab show.
+        let titled = docking.tool_window(SYMBOL_RESULTS_WINDOW).map(|registered| &registered.entry);
         json!({
-            "title": results.title(),
+            "title": titled.map(|shown| shown.title().as_ref()),
+            "tabTitle": titled.map(|shown| shown.tab_title().as_ref()),
             "symbol": results.symbol(),
             "isShown": is_shown,
             "groups": results
@@ -195,8 +208,12 @@ impl SymbolResultsWindow {
                 .entries()
                 .iter()
                 .map(|entry| {
+                    let code_parts = entry.code_parts.iter().map(|part| {
+                        json!({ "text": part.text, "classification": part.classification.map(Classification::name) })
+                    });
                     json!({
                         "code": entry.code,
+                        "codeParts": code_parts.collect::<Vec<Value>>(),
                         "file": entry.file_name,
                         "line": entry.start_line,
                         "column": entry.start_column,
@@ -234,19 +251,27 @@ impl Render for SymbolResultsWindow {
     }
 }
 
-/// Returns the toolbar's controls, left to right. The controls from the capture are placeholders until their own stage (GODEF-004).
+/// Returns the toolbar's controls, left to right, in the order and the places of the capture. All of them are placeholders until their own stage, and
+/// Clear All Filters is drawn pressed as the capture has it (GODEF-016).
 fn toolbar_items(metrics: &ThemeMetrics) -> Vec<ToolbarItem> {
     let items = [
         ToolbarItem::DropDownBox(ToolbarDropDownBox::new(SCOPE, "Entire solution", "Scope of the results", metrics.find_results_filter_box_width)),
         ToolbarItem::Separator,
-        ToolbarItem::Button(ToolbarButton::new(KEEP_RESULTS, "status-padlock", "Keep Results").with_text("Keep Results")),
-        ToolbarItem::Button(ToolbarButton::new(LIST_VIEW, "list-view", "List View").with_text("List View")),
+        ToolbarItem::Button(ToolbarButton::new(COPY, "copy", "Copy")),
+        ToolbarItem::Separator,
+        ToolbarItem::Button(ToolbarButton::new(PREVIOUS_LOCATION, "previous-message", "Previous Location")),
+        ToolbarItem::Button(ToolbarButton::new(NEXT_LOCATION, "next-message", "Next Location")),
+        ToolbarItem::Separator,
+        ToolbarItem::Button(ToolbarButton::new(CLEAR_ALL_FILTERS, "clear-all-filters", "Clear All Filters").checked(true)),
         ToolbarItem::Separator,
         ToolbarItem::DropDownBox(
             ToolbarDropDownBox::new(GROUP_BY, "Project only", "Group by", metrics.find_results_group_box_width)
                 .with_label("Group by:", "symbol-results-group-by"),
         ),
-        ToolbarItem::SearchBox(ToolbarSearchBox::new(SEARCH, "Search Find All References", metrics.find_results_search_box_width)),
+        ToolbarItem::Separator,
+        ToolbarItem::Button(ToolbarButton::new(KEEP_RESULTS, "status-padlock", "Keep Results").with_text("Keep Results")),
+        ToolbarItem::Button(ToolbarButton::new(LIST_VIEW, "list-view", "List View").with_text("List View")),
+        ToolbarItem::SearchBox(ToolbarSearchBox::new(SEARCH, "Search Find All References", metrics.symbol_results_search_box_width)),
     ];
     items.into_iter().map(|item| item.of_tool_window(SYMBOL_RESULTS_WINDOW)).collect()
 }

@@ -1,8 +1,8 @@
-//! The columns of the Find Symbol Results window and what stands in them (GODEF-004).
+//! The columns of the Find Symbol Results window and what stands in them (GODEF-004, GODEF-017, GODEF-018).
 
 use gpui::SharedString;
 use rustide_theme::ThemeMetrics;
-use rustide_user_interface::{ColumnListContent, ColumnWidth, ListCell, ListColumn};
+use rustide_user_interface::{ColumnListContent, ColumnWidth, ListCell, ListColumn, RowExpansion};
 
 use crate::symbol_results_rows::{SymbolResultRowRef, SymbolResultsRows};
 
@@ -26,9 +26,9 @@ pub(crate) fn symbol_results_content(metrics: &ThemeMetrics) -> ColumnListConten
         columns: vec![
             column(CODE, "Code", ColumnWidth::Rest, true),
             column(FILE, "File", ColumnWidth::Fixed(metrics.find_results_file_width), true),
-            column(LINE, "Line", ColumnWidth::Fixed(metrics.error_list_line_width), false),
+            column(LINE, "Line", ColumnWidth::Fixed(metrics.find_results_number_width), false),
             column(COLUMN, "Col", ColumnWidth::Fixed(metrics.find_results_number_width), false),
-            column(PROJECT, "Project", ColumnWidth::Fixed(metrics.error_list_project_width), false),
+            column(PROJECT, "Project", ColumnWidth::Fixed(metrics.symbol_results_project_width), false),
             column(PATH, "Path", ColumnWidth::Fixed(metrics.find_results_path_width), true),
         ],
         cells,
@@ -36,15 +36,18 @@ pub(crate) fn symbol_results_content(metrics: &ThemeMetrics) -> ColumnListConten
     }
 }
 
-/// Returns the cells of the row at `position`, in the order of the columns. A group's heading shows its name and count in the first column.
+/// Returns the cells of the row at `position`, in the order of the columns. A group's heading shows its expander and its name and count in the first
+/// column (GODEF-017). A place shows its code under its group, each part in the color of its classification (GODEF-018).
 fn cells(rows: &SymbolResultsRows, position: usize) -> Vec<ListCell> {
     let empty = || ListCell::text("");
     match rows.row_at(position) {
         Some(SymbolResultRowRef::Group(group)) => {
-            vec![ListCell::text(&format!("{} ({})", group.project, group.count)).bold(), empty(), empty(), empty(), empty(), empty()]
+            let expansion = if rows.is_collapsed_at(position) { RowExpansion::Collapsed } else { RowExpansion::Expanded };
+            let name = ListCell::text(&format!("{} ({})", group.project, group.count)).bold().with_expansion(expansion);
+            vec![name, empty(), empty(), empty(), empty(), empty()]
         }
         Some(SymbolResultRowRef::Location(entry)) => vec![
-            ListCell::text(&entry.code),
+            ListCell::classified_text(entry.code_parts.iter().map(|part| (part.text.as_str(), part.classification))).under_group(),
             ListCell::text(&entry.file_name),
             ListCell::text(&entry.start_line.to_string()),
             ListCell::text(&entry.start_column.to_string()),

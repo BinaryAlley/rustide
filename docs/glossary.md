@@ -128,6 +128,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **List with columns**: the control for tool windows that list things with several properties (`ColumnList`): **headings**
   over the **columns** (`ListColumn`), and under them rows of one **cell** for each (`ListCell`). Its rows are known by
   their **keys** (`ListRows`), so that the selection and the place on the screen stay while rows come and go.
+  A list **with groups** has a **group strip** at its left: the row that stands for a group shows its **expander** there, the
+  triangle that says whether the rows under it are shown (`RowExpansion`), and each row under a group a part of the **guide**,
+  the bar that joins the rows of one group. A cell of **classified text** draws each part in the color of its classification.
 - **List selection**: which rows of a list are selected (`ListSelection`). The **anchor** is the row a range starts from, the
   **current row** the one the keys go on from.
 - **Text field**: a box the user types into (`TextField`), with one line, such as the editor's zoom box, or with several.

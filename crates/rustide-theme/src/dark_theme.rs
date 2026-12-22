@@ -218,6 +218,7 @@ const fn dark_colors() -> ThemeColors {
         tooltip_dark_text: ThemeColor::rgb(0xF1, 0xF1, 0xF1),                   // THEMEDARK-340
         column_heading_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                 // THEMEDARK-215
         column_heading_line: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                 // THEMEDARK-215
+        list_guide: ThemeColor::rgb(0x66, 0x66, 0x66),                          // THEMEDARK-337
         find_results_progress_rest: ThemeColor::rgb(0x70, 0x70, 0x70),          // FINDFILES-031
         toolbar_box_fill: ThemeColor::rgb(0x38, 0x38, 0x38),                    // THEMEDARK-042
         toolbar_box_hover_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),              // THEMEDARK-200
@@ -556,6 +557,10 @@ const fn dark_metrics() -> ThemeMetrics {
         column_sort_mark_width: LogicalPixels::new(7.0),
         column_sort_mark_height: LogicalPixels::new(4.0),
         list_level_indent: LogicalPixels::new(10.0),
+        list_group_indent: LogicalPixels::new(62.0),
+        list_expander_left: LogicalPixels::new(6.0),
+        list_guide_left: LogicalPixels::new(49.0),
+        list_guide_width: LogicalPixels::new(4.0),
         value_filter_gap: LogicalPixels::new(6.0),
         value_filter_inset: LogicalPixels::new(6.0),
         value_filter_rows: 16,
@@ -666,6 +671,8 @@ const fn dark_metrics() -> ThemeMetrics {
         find_results_number_width: LogicalPixels::new(35.0),
         find_results_path_width: LogicalPixels::new(200.0),
         find_results_extension_width: LogicalPixels::new(60.0),
+        symbol_results_search_box_width: LogicalPixels::new(196.0),
+        symbol_results_project_width: LogicalPixels::new(150.0),
         find_box_width: LogicalPixels::new(280.0),
         find_box_gap: LogicalPixels::new(4.0),
         find_box_line_height: LogicalPixels::new(4.0),

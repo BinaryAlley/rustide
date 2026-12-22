@@ -113,6 +113,70 @@ fn set_title_when_called_should_change_the_title_and_not_the_tab() {
     assert_eq!((notified_once, *notified.borrow()), (1, 1), "what is drawn already is not drawn again");
 }
 
+/// Covers DOCK-047: a window that is named after what it shows changes the name on its tab, and its title bar keeps its own title until that is set too.
+#[test]
+fn set_tab_title_when_called_should_change_the_tab_and_not_the_title_bar() {
+    // Arrange
+    let context = TestAppContext::single();
+    let docking = docking_with(&context, &[EXPLORER, CHANGES]).expect("the commands are new");
+    let notified = Rc::new(RefCell::new(0));
+    let count = Rc::clone(&notified);
+    let _subscription = context.update(|app| app.observe(&docking, move |_, _| *count.borrow_mut() += 1));
+
+    // Act
+    let outcome = context.update(|app| docking.update(app, |service, docking_context| service.set_tab_title(CHANGES, "'Shop' changes", docking_context)));
+    let changed = titles(&context, CHANGES);
+    let notified_once = *notified.borrow();
+    let again = context.update(|app| docking.update(app, |service, docking_context| service.set_tab_title(CHANGES, "'Shop' changes", docking_context)));
+    let with_title = context.update(|app| docking.update(app, |service, docking_context| service.set_title(CHANGES, "'Shop' changes - All", docking_context)));
+
+    // Assert
+    assert_eq!((outcome, again, with_title), (Ok(()), Ok(()), Ok(())));
+    assert_eq!(changed, json!(["Changes", "'Shop' changes"]));
+    assert_eq!(titles(&context, CHANGES), json!(["'Shop' changes - All", "'Shop' changes"]));
+    assert_eq!(titles(&context, EXPLORER), json!(["Explorer", "Explorer"]));
+    assert_eq!(notified_once, 1, "what is drawn already is not drawn again");
+}
+
+/// Covers DOCK-047: a tab's name for a window that is not there is an error, as everywhere in the docking service.
+#[test]
+fn set_tab_title_when_the_window_is_unknown_should_fail() {
+    // Arrange
+    let context = TestAppContext::single();
+    let docking = docking_with(&context, &[EXPLORER]).expect("the commands are new");
+
+    // Act
+    let outcome = context.update(|app| docking.update(app, |service, docking_context| service.set_tab_title(CHANGES, "'Shop' changes", docking_context)));
+
+    // Assert
+    assert_eq!(outcome, Err(DockingError::UnknownToolWindow { id: "changes".to_owned() }));
+    assert_eq!(titles(&context, EXPLORER), json!(["Explorer", "Explorer"]));
+}
+
+/// Covers DOCK-047 and GODEF-004: the tab in a tab strip and the name on the edge of the main window are as wide as the new name needs.
+#[test]
+fn set_tab_title_when_the_window_is_a_tab_or_hidden_to_an_edge_should_draw_the_new_name_as_wide_as_it_needs() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let docking = docking_with(&context, &[EXPLORER, CHANGES]).expect("the commands are new");
+    let mut window = draw(&mut context, &docking);
+    let tab_before = window.debug_bounds("tool-window-tab-changes").expect("the tab is drawn").size.width;
+
+    // Act
+    let outcome = window
+        .update(|_, app| docking.update(app, |service, docking_context| service.set_tab_title(CHANGES, "'ValueObject' implementations", docking_context)));
+    window.run_until_parked();
+    let tab_after = window.debug_bounds("tool-window-tab-changes").expect("the tab is drawn").size.width;
+    let hidden = run_for(&window, AUTO_HIDE, CHANGES);
+    window.run_until_parked();
+    let edge_name = window.debug_bounds("auto-hide-tab-changes").expect("the name on the edge is drawn").size;
+
+    // Assert
+    assert_eq!((outcome, hidden), (Ok(()), CommandOutcome::Completed));
+    assert!(tab_after > tab_before, "the tab grew with its name: {tab_before:?} to {tab_after:?}");
+    assert!(edge_name.width.max(edge_name.height) > tab_before, "the name on the edge is the new one: {edge_name:?}");
+}
+
 /// Covers GITCHANGES-001: a title for a window that is not there is an error, as everywhere in the docking service.
 #[test]
 fn set_title_when_the_window_is_unknown_should_fail() {

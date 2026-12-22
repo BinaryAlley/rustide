@@ -144,6 +144,13 @@ impl SymbolResultsRows {
         }
     }
 
+    /// Returns whether the row at `position` is the heading of a group whose places are hidden: no place follows it then (GODEF-017).
+    pub(crate) fn is_collapsed_at(&self, position: usize) -> bool {
+        let is_heading = matches!(self.rows.get(position), Some(ResultRow::Group(_)));
+        let next = position.checked_add(1).and_then(|following| self.rows.get(following));
+        is_heading && !matches!(next, Some(ResultRow::Location(_)))
+    }
+
     /// Returns the place shown at `position`, or `None` when the row is a heading or past the last row.
     pub(crate) fn entry_at(&self, position: usize) -> Option<&SymbolResultEntry> {
         match self.row_at(position)? {

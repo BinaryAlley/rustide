@@ -17,7 +17,8 @@ use crate::{
     editor_commands::{KEY_CONTEXT, target_editor},
     editor_view::report,
     symbol_results::{
-        GROUP_BY, KEEP_RESULTS, LIST_VIEW, OPEN_RESULT, SCOPE, SEARCH, SELECT_RESULT, TOGGLE_GROUP, open_result, select_result, show_results, toggle_group,
+        CLEAR_ALL_FILTERS, COPY, GROUP_BY, KEEP_RESULTS, LIST_VIEW, NEXT_LOCATION, OPEN_RESULT, PREVIOUS_LOCATION, SCOPE, SEARCH, SELECT_RESULT, TOGGLE_GROUP,
+        open_result, select_result, show_results, toggle_group,
     },
 };
 
@@ -139,6 +140,10 @@ pub(crate) fn register_symbol_navigation(app: &mut App) -> Result<(), CommandErr
     CommandDispatcher::register(app, Command::new(SELECT_RESULT, "Select Symbol Result").with_parameters(SELECT_RESULT_PARAMETERS), Some(select))?;
     let placeholders = [
         (SCOPE, "Scope of the Results"),
+        (COPY, "Copy"),
+        (PREVIOUS_LOCATION, "Previous Location"),
+        (NEXT_LOCATION, "Next Location"),
+        (CLEAR_ALL_FILTERS, "Clear All Filters"),
         (KEEP_RESULTS, "Keep Results"),
         (LIST_VIEW, "List View"),
         (GROUP_BY, "Group by"),
