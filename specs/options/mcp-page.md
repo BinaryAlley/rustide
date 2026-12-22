@@ -124,7 +124,10 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   yet." Enable All leaves it out. When the first command that needs it arrives, it turns into an ordinary one, off and
   marked as in MCPOPTIONS-033 (decision, open question 3; AGENTS.md rule 30). A permission is needed too when something
   that agents read is kept from them while it is off, although no command names it, as with Read Container Contents
-  (CONTAINERS-103; decision).
+  (CONTAINERS-103; decision). The feature says so for its permission when it registers it. Saying it switches nothing
+  on, and saying it twice is the same as saying it once. Said for a permission that is not registered, it shows
+  nowhere, because the page and the state list registered permissions only; when that permission is registered later,
+  it counts as needed from then on (decision).
 
 ### Enable All and Disable All
 

@@ -257,7 +257,12 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   `running`, `restarting` or `paused`. Remove: a container is selected. Copy Full Tag and Remove of images: an image is
   selected. Prune, Refresh and Collapse All: always, once a list was read. While an action runs (CONTAINERS-070), the
   commands that change the engine are disabled. A disabled command that is run says why in its outcome and does nothing
-  (AGENTS.md rule 30).
+  (AGENTS.md rule 30). "Once a list was read" means, for Prune and Collapse All, that their list is there, so not
+  after a read that failed; for Refresh, that a read of the selected list was started at least once, so Refresh can
+  read again after a read that failed. This comes before CONTAINERS-115: while no list could be read, also because
+  there is no client, a command that names a container or an image fails in the words of CONTAINERS-104 and Prune
+  with "The containers were not read from the container engine yet." or "The images were not read from the container
+  engine yet." (decision).
 - **CONTAINERS-053** (stage 2) — **Context menu of a container** (observed): Start, Stop, Open Terminal Window, Attach
   to Process, Remove, each with its glyph and enabled as in the toolbar. A right click selects the row first.
   **Context menu of an image** (public documentation names Remove; the rest is a decision): Copy Full Tag, Remove.
@@ -347,10 +352,12 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   | Display string format to use in the Containers window | `containers.display-string-format` | empty | how a container's row is named (CONTAINERS-091) |
   | Group containers by the Compose project | `containers.group-by-compose-project` | on | CONTAINERS-021 |
 
-  The defaults are those of the public documentation. The four questions protect the user, so their settings are for
-  the user only (OPTIONS-081); the other two are harmless for agents (decision). The product's dialogs have a check box
-  that switches their question off (public documentation); Rustide's question dialog has none, so the options page is
-  the one place (decision).
+  The defaults are those of the public documentation. OPTCONT-003 lists five settings that confirm something; this
+  feature builds four of them, because the fifth asks before Run, which is out of scope and asks nothing yet. It gets
+  its setting, for the user only like the others, in the round that builds Run. The four questions protect the user,
+  so their settings are for the user only (OPTIONS-081); the other two are harmless for agents (decision). The
+  product's dialogs have a check box that switches their question off (public documentation); Rustide's question
+  dialog has none, so the options page is the one place (decision).
 - **CONTAINERS-091** (stage 2) — **Display string format.** While the setting is empty, or holds only spaces, a row
   is named as CONTAINERS-022 says. Otherwise the row shows the setting's text with `{ContainerName}` replaced by the
   container's name, `{ImageName}` by its image, `{ContainerID}` by the first twelve characters of its identifier and
@@ -387,6 +394,12 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
 
   Every other command of the feature is harmless: it shows the window, selects, reads from the engine or changes what
   the window shows. `containers.copy-full-tag` only writes to the clipboard.
+
+  The permission is checked before the feature looks at an argument (MCPOPTIONS-040). An agent that lacks it gets the
+  refusal of MCPOPTIONS-043 whatever it gave: a row of the list, something that is not in the list, or no argument at
+  all. So a refusal tells it nothing about the list. Only an agent that has the permission gets the failures of
+  CONTAINERS-104. What the MCP tools refuse before any command starts, such as an argument that the tool does not
+  have, is theirs to say and is an error as well (decision).
 - **CONTAINERS-102** (stage 2) — **Questions.** The questions of CONTAINERS-063 to CONTAINERS-066 are kinds of their
   own (`containers.remove-container`, `containers.remove-image`, `containers.prune-containers`,
   `containers.prune-images`), each with the answers `remove`, which needs Remove Containers and Images, and `cancel`,
@@ -404,14 +417,55 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   with the sentence "Withheld from AI agents. The user can allow it with Read Container Contents in Tools > Options >
   MCP > Dangerous Actions." (decision, open question 2). No command of the feature puts withheld text anywhere else an
   agent could read, such as the clipboard or a document.
+
+  The permission counts at each read of the state, by what is in force at that moment, and no read of a state runs
+  the client. `withheld` holds the sentence whenever a container or an image is selected and the selected tab is
+  Environment, Details, Logs or Files, whether its content was read, is being read or could not be read; in every
+  other case it is null. On such a tab the field `clientError` is withheld too, because the client gives what a
+  container wrote to its error output as error output of its own, so the error of a log that could not be read holds
+  lines of the log; the sentence of CONTAINERS-016 that says how the read failed is still given (decision).
+
+  A state is the same whoever reads it. Every read of a state comes through automation, which is how agents reach
+  Rustide (ADR 0006, point 5), so only the permission decides and not who asks: a read that comes without the
+  name of an agent gets no more than any other. The user reads the values in the window on the screen, which is drawn
+  from what the client printed and not from the state, and which shows everything whatever the permission says
+  (decision; part of open question 2).
 - **CONTAINERS-104** (stage 2) — **A command acts on what the list shows.** A command that takes a container or an
   image as an argument accepts an identifier or a name, looks it up in the list that was read last, and fails when it
   is not there or when two rows fit. The text of the argument itself is never handed to the client (decision).
+
+  An argument fits a row only when it is, character for character, the whole identifier of the row as the state gives
+  it, or its whole name; for an image the name is the whole name with its tag, as the state gives it in `reference`.
+  The beginning of an identifier, its first twelve characters, another letter case, and a name with a space before
+  or after it fit no row. An empty argument fits no row either: a container or an image without a name is named by
+  its identifier. A group is named by its whole name in the same way. The command fails with one of these sentences,
+  in which the argument stands cleaned and cut as CONTAINERS-113 says for a text of one line (decision):
+
+  | When | The command fails with |
+  |---|---|
+  | no container of the list fits the argument | "No container in the list has the identifier or the name web-sho." |
+  | more than one container fits it | "More than one container in the list fits web-shop. Name it by its identifier." |
+  | no image of the list fits the argument | "No image in the list has the identifier or the name sample/web-sho." |
+  | more than one row of images fits it, as an identifier with two names does | "More than one image in the list fits sha256:0a1b... Name it by its whole name." (with the whole identifier) |
+  | there is no argument and no container is selected | "No container is selected." |
+  | there is no argument and no image is selected | "No image is selected." |
+  | the selected list has no group of that name | "The list of containers has no group called shop." or "The list of images has no group called shop." |
+  | a command that only selects a row, or opens and closes a group, got no argument | "The argument container is missing.", with the name of the argument |
 - **CONTAINERS-105** (stage 1) — **What Rustide hands to the client** is checked first, whoever asked: a container is
   named by its identifier, which must be 12 to 64 characters of `0`-`9` and `a`-`f`; an image by its name, which must
   be at most 512 characters of letters, digits and `. _ - / : @`, beginning with a letter or digit. Anything else is
   refused with "The container engine named something in a way that Rustide does not pass on." and no program is
   started. So nothing that the engine printed can become an option of the client (decision).
+
+  The check is on the identifier or the name exactly as the client printed it, before any cleaning. Letters and
+  digits are those of ASCII: `a`-`z`, `A`-`Z` and `0`-`9`; a letter or a digit of another script is refused, and so
+  are the capital letters `A`-`F` in an identifier, an identifier with `sha256:` in front, and a space anywhere. An
+  image without a name is handed over by its identifier, which is checked as a name is. A row whose identifier or
+  name fails the check is still listed, with its cleaned texts, so that the user sees that it is there; it can be
+  selected, and nothing else can be done with it. The sentence then shows where the answer of the program would have
+  shown: in place of the details of the selected row (CONTAINERS-016), with the status `failed`, and as the failure of
+  Start, Stop or Remove in the command's outcome or in the status bar and the list of actions (CONTAINERS-071). An
+  agent cannot get around the check with an argument, because an argument only chooses a row (CONTAINERS-104).
 - **CONTAINERS-106** (stage 1) — **No other way in.** The feature starts only the client that CONTAINERS-011 names,
   only with the commands this spec lists, and never with a folder, a file or an address that came from the engine or
   from an agent. It reads and writes no file itself.
@@ -469,22 +523,51 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   as a name: it counts toward the size of CONTAINERS-111, wrong bytes in it are replaced, and it is cleaned and cut
   as CONTAINERS-113 says for a text of one line. A client that prints all containers as one list of objects, without
   second values, gives rows without projects.
+
+  A description is one object, or a list whose first entry is an object. An empty object is a description in which
+  every field is absent: each table says that it has nothing to show, and Details shows the object as it was
+  printed. Output that is empty, an empty list, a list whose first entry is no object, and everything else count as
+  not understood (CONTAINERS-016).
 - **CONTAINERS-113** (stage 1) — **Characters.** Before any text of the client is shown, given to an agent, put into a
   question, a status message or the log of Rustide, it is cleaned: terminal escape sequences are removed as a whole;
   every other control character is removed, except that a tab becomes a space and, in text of several lines, line
   breaks stay; the characters that turn the direction of text around (U+202A to U+202E and U+2066 to U+2069) are
   removed; and a text of one line is cut after 1,024 characters with "..." (a line of a log or of Details after 4,096).
   An error of the client is cut after 20 lines (decision).
+
+  An escape sequence begins with the escape character U+001B and is, by what follows it (decision, after the control
+  functions of ECMA-48):
+
+  | After U+001B | Removed with it |
+  |---|---|
+  | `[` | a control sequence: every following character from `0` to `?`, then every following character from space to `/`, then one character from `@` to `~` when one is there |
+  | `]`, `P`, `X`, `^` or `_` | a string: everything up to and with the bell U+0007, the string end U+009C, or another U+001B with the `\` behind it when there is one; or up to the end of the line when none of them comes |
+  | a character from space to `/` | every following character from space to `/`, then one character from `0` to `~` when one is there |
+  | any other character | that one character |
+  | nothing | nothing more |
+
+  U+009B stands for U+001B with `[` and is removed with the same control sequence. A control character is one of
+  U+0000 to U+001F and U+007F to U+009F. Removed characters are not replaced by anything, also in a question: so the
+  dialog of QUESTION-068, which shows such characters as U+FFFD, finds none of them in a text of the client. Other
+  characters that cannot be seen stay, such as the soft hyphen U+00AD, the zero-width characters U+200B to U+200D and
+  U+FEFF, and the marks U+200E, U+200F and U+061C: names in some scripts need them, and none of them turns the order
+  of the letters around. Two names that differ only in such a character are different names and look alike; that is
+  why a row has its identifier in the state and why an action is done to an identifier (CONTAINERS-104).
 - **CONTAINERS-114** (stage 1) — **Many rows.** A list shows at most 10,000 containers or images and says below them
   when there were more; a table of a detail tab at most 10,000 rows (decision). Lists are drawn row by row as they
   scroll, so their size does not slow the window (AGENTS.md rule 24). The states give rows in parts (CONTAINERS-121).
+  When a list had more, the sentence "The container engine listed more than Rustide shows." stands below its rows, and
+  the state `containers.window` holds it in the field `notice`, which is null otherwise; `rowCount` counts the rows
+  that are shown, groups included, not those that were left out.
 - **CONTAINERS-115** (stage 1) — **No client.** When neither program can be started, the window says so
-  (CONTAINERS-016) and every action fails with the same sentence. Nothing is retried by itself.
+  (CONTAINERS-016) and every action that gets as far as starting the client fails with the same sentence. A command
+  that cannot run for another reason says that reason first (CONTAINERS-052). Nothing is retried by itself.
 - **CONTAINERS-116** (stage 1) — **No engine, or a client that fails.** A client that ends with an error code makes
   the read or the action fail, with its cleaned error text (CONTAINERS-016, CONTAINERS-071). Rustide does not try to
   find out why, and offers nothing that would start an engine.
 - **CONTAINERS-117** (stage 1) — **A client that dies or is ended from outside** counts as one that failed. A client
-  that prints nothing and never ends is covered by CONTAINERS-110.
+  that prints nothing and never ends is covered by CONTAINERS-110. On Windows a program that was ended from outside
+  ends with an exit code like one that failed by itself, so there the two cannot be told apart, and need not be.
 - **CONTAINERS-118** (stage 1) — **Leaving.** When Rustide exits, and when a newer read replaces an older one, the
   clients that still run for reads are ended by force. An action that runs when Rustide exits is not ended: the client
   finishes it or the engine does (decision).
@@ -499,15 +582,26 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   `containers.show-ports`, `containers.show-volumes`, `containers.show-files`, `containers.show-logs`,
   `containers.show-details` and `containers.show-layers` select a detail tab and fail for a list that does not have it;
   `containers.select-container` and `containers.select-image` select a row by the argument `container` or `image`
-  (CONTAINERS-104); `containers.toggle-group` opens or closes the group named by the argument `group`. The commands of
-  CONTAINERS-061 to CONTAINERS-064 and CONTAINERS-068 take the same optional argument and act on the selected row
-  without it. All of them work without a window (AGENTS.md rule 22).
+  (CONTAINERS-104); `containers.select-group` selects the group named by the argument `group` (CONTAINERS-024), and
+  `containers.toggle-group` opens or closes it; both fail for a name that the selected list has no group of. The
+  commands of CONTAINERS-061 to CONTAINERS-064 and CONTAINERS-068 take the argument `container` or `image` too, but
+  can do without it: then they act on the selected row. All of them work without a window (AGENTS.md rule 22).
 - **CONTAINERS-121** (stage 1) — **State.** `containers.window` and `containers.details` hold what CONTAINERS-103
   lists, and each says whether its content was read, is being read, or why it could not be read, in the words of
   CONTAINERS-016. Both are long states (LONGSTATE-001): the list of the first is the rows of the selected list, as the
   tree shows them from top to bottom; that of the second is the rows of the selected detail tab. An agent reads them
   after a command that started a read or an action to see how it went; nothing blocks while it reads (AGENTS.md rule
   63).
+
+  The field `status` of each is `not-read`, `reading`, `read` or `failed`, and `message` holds the sentence that stands
+  in place of the rows, or null. While a list that shows is read again, its status is `reading` and its rows are still
+  those of the read before; `message` is null then, because the rows are there. So `reading` says only that an answer
+  is on its way, and an agent that waits for the outcome of a read waits until the status is `read` or `failed`.
+  `clientError` holds what the client wrote as its error (CONTAINERS-016), or null. The field `operations` of
+  `containers.window` lists the last twenty actions, the newest first, each with its `number`, its command as
+  `action`, the name of what it acts on as `target`, its `state` (`running`, `done` or `failed`) and, when it failed,
+  why as `message`. A command that started an action returns that number as its operation, so whoever ran it finds its
+  action by the number. Who reads a state makes no difference to what it gives (CONTAINERS-103).
 - **CONTAINERS-122** (stage 1) — Controls of what is out of scope are drawn in the not-implemented red and their
   commands return that they are not implemented (NOTDONE-005, AGENTS.md rule 30).
 
@@ -611,7 +705,12 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
    that withholds something, as MCPOPTIONS-060 does for the clipboard by having no state at all. Is a permission for
    reading wanted, or should these be withheld from agents always, or given always? Because no command names the
    permission, the page of the dangerous actions counts it as needed for what agents read (MCPOPTIONS-025), which is a
-   rule this spec added. Labels and volume paths can hold private text as well and are given.
+   rule this spec added. Labels and volume paths can hold private text as well and are given. A state is the same
+   whoever reads it, so the user's own tools that read states get no more than an agent while the permission is off
+   (CONTAINERS-103); the other way would be to tell readers apart, which automation does not do for states today.
+   When another Rustide switches the permission off, this one learns it when an agent next runs a command, because
+   the settings file is consulted before commands only (MCPOPTIONS-044); until then a read here still gives the
+   values. Should a read of a state that withholds consult the file as well?
 3. **Solution containers** (CONTAINERS-021, CONTAINERS-050). Built: every container is in a Compose group or in "Other
    Containers", the filter is always "Show All Containers", and "Show Only Solution Containers" is red. What should
    count as a container of the solution before Rustide starts containers itself: those of a Compose project whose file
