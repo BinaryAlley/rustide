@@ -184,6 +184,11 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-054** (stage 3) — The toolbar also has a search box with "previous" and "next", and "View all Threads"
   (observed).
 - **DEBUGRUN-055** (stage 1) — While the program runs the window is empty (inferred).
+- **DEBUGRUN-056** (stage 1) — **A very deep call stack**: Rustide asks the debugger for the newest 1,000 frames of the
+  thread that paused and for no more, and the Call Stack says below them how many it does not list (decision: a
+  message of the debugger is at most 16 MiB long, DEBUGRUN-026, and a program that calls itself without end pauses
+  with far more frames than fit into one). When the debugger refuses to list the frames, the Call Stack says so with
+  the debugger's words instead of staying empty (decision; AGENTS.md rule 30).
 
 ### Exceptions
 
