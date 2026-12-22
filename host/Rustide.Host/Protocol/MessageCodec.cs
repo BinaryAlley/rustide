@@ -44,6 +44,12 @@ internal static class MessageCodec
             BuildOutputNotification => ("buildOutputNotification", ProtocolJsonContext.Default.BuildOutputNotification),
             ProjectBuildFinishedNotification => ("projectBuildFinishedNotification", ProtocolJsonContext.Default.ProjectBuildFinishedNotification),
             BuildSolutionResponse => ("buildSolutionResponse", ProtocolJsonContext.Default.BuildSolutionResponse),
+            TestsDiscoveredNotification => ("testsDiscoveredNotification", ProtocolJsonContext.Default.TestsDiscoveredNotification),
+            TestRunStartedNotification => ("testRunStartedNotification", ProtocolJsonContext.Default.TestRunStartedNotification),
+            TestResultsNotification => ("testResultsNotification", ProtocolJsonContext.Default.TestResultsNotification),
+            TestOutputNotification => ("testOutputNotification", ProtocolJsonContext.Default.TestOutputNotification),
+            DiscoverTestsResponse => ("discoverTestsResponse", ProtocolJsonContext.Default.DiscoverTestsResponse),
+            RunTestsResponse => ("runTestsResponse", ProtocolJsonContext.Default.RunTestsResponse),
             _ => throw new ArgumentException($"{message.GetType()} is not a message of the protocol.", nameof(message)),
         };
         ArrayBufferWriter<byte> buffer = new();
@@ -90,6 +96,8 @@ internal static class MessageCodec
                 "symbolLocationRequest" => body.Deserialize(ProtocolJsonContext.Default.SymbolLocationRequest),
                 "buildSolutionRequest" => body.Deserialize(ProtocolJsonContext.Default.BuildSolutionRequest),
                 "buildOutputTakenNotification" => body.Deserialize(ProtocolJsonContext.Default.BuildOutputTakenNotification),
+                "discoverTestsRequest" => body.Deserialize(ProtocolJsonContext.Default.DiscoverTestsRequest),
+                "runTestsRequest" => body.Deserialize(ProtocolJsonContext.Default.RunTestsRequest),
                 _ => throw new InvalidMessageException($"unknown message type `{messageType}`"),
             };
             // The JSON reader checks that fields are not null, but not the elements of lists.
@@ -120,6 +128,21 @@ internal static class MessageCodec
             if (message is BuildSolutionRequest { MaximumParallelProjectCount: 0 } or BuildSolutionRequest { MaximumPendingBatchCount: 0 } or BuildOutputTakenNotification { BatchCount: 0 })
             {
                 throw new InvalidMessageException("a number that must be at least 1 is 0");
+            }
+            if (message is DiscoverTestsRequest { ProjectPaths: { } lookedIn } && lookedIn.Any(projectPath => projectPath is null))
+            {
+                throw new InvalidMessageException("the field `projectPaths` holds a null");
+            }
+            if (message is RunTestsRequest { Projects: { } chosen })
+            {
+                if (chosen.Any(project => project is null))
+                {
+                    throw new InvalidMessageException("the field `projects` holds a null");
+                }
+                if (chosen.Any(project => project.TestIdentifiers is { } identifiers && identifiers.Any(identifier => identifier is null)))
+                {
+                    throw new InvalidMessageException("the field `testIdentifiers` holds a null");
+                }
             }
             return message ?? throw new InvalidMessageException("the field `body` is null");
         }
