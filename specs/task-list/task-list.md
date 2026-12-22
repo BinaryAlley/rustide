@@ -202,12 +202,13 @@ a service that Rustide does not have yet; each such requirement says what is mis
 ### Automation
 
 - **TASKLIST-060** (stage 1) — **State `task-list.entries`**, a long state (LONGSTATE-001) whose list is every task
-  that was found, in the order of TASKLIST-030, whatever the window shows: each with its id, priority (`high`,
-  `normal`, `low`), token, description, project, the full path of its file, line and column. Other fields: the number
-  of tasks, the position of the first one returned, whether looking has begun and whether it still goes on
-  (`isLooking`), the tokens, the number of files that could not be read (`unreadFiles`), the number of files left
-  out for agents (`filesLeftOut`, TASKLIST-064), and whether tasks were left out for their number (`isCutOff`,
-  TASKLIST-014). Nothing here says "complete" while looking goes on (AGENTS.md rule 30).
+  that was found in a file open to agents (TASKLIST-064), in the order of TASKLIST-030, whatever the window shows:
+  each with its id, priority (`high`, `normal`, `low`), token, description, project, the full path of its file, line
+  and column. Other fields: the number of these tasks, the position of the first one returned, whether looking has
+  begun and whether it still goes on (`isLooking`), the tokens, the number of these files that could not be read
+  (`unreadFiles`), the number of files that are not open to agents (`filesLeftOut`, TASKLIST-064), and whether tasks
+  were left out for their number (`isCutOff`, TASKLIST-014). Nothing here says "complete" while looking goes on
+  (AGENTS.md rule 30).
 - **TASKLIST-061** (stage 1) — **Commands** (AGENTS.md rules 22 and 62), all working without a window:
 
   | Command | Arguments | What it does |
@@ -229,29 +230,51 @@ a service that Rustide does not have yet; each such requirement says what is mis
 
   The id of a task is given by the state. It stays the same while the task stays in its file, also when its line
   moves, and is not used again while Rustide runs. An id or a name that is not known is refused with a message, and so
-  is an argument that is missing or has no such value (AGENTS.md rule 30).
-- **TASKLIST-062** (stage 1) — **State `task-list.window`**: what a person sees of the window: the toolbar with each
-  control's command, tooltip, whether it is enabled and `isImplemented` (NOTDONE-006), the scope and the text of the
-  search box, the columns, the sorting, the grouping, the rows on the screen with the text of each cell, the text of
-  an empty list, and the context menu while it is open, with its check marks. The rows are given only while the
-  window is shown, as for the Error List (ERRORLIST-064).
+  is an argument that is missing or has no such value (AGENTS.md rule 30). The tasks of files open to agents and the
+  others are numbered apart, so that the ids which automation gives tell nothing about the other tasks
+  (TASKLIST-064); a task gets a new id when its file changes sides.
+- **TASKLIST-062** (stage 1) — **State `task-list.window`**: what a person sees of the window, without the tasks of
+  files that are not open to agents (TASKLIST-064): the toolbar with each control's command, tooltip, whether it is
+  enabled and `isImplemented` (NOTDONE-006), the scope and the text of the search box, the columns, the sorting, the
+  grouping, the rows on the screen with the text of each cell, the text of an empty list, and the context menu while
+  it is open, with its check marks. The rows are given only while the window is shown, as for the Error List
+  (ERRORLIST-064).
 - **TASKLIST-063** (stage 1) — **Permissions for agents** (ADR 0006). Reading both states and every command of
   TASKLIST-061 is harmless: they change what is shown, go to a place within the limits of TASKLIST-065, or write
   the clipboard (MCPOPTIONS-060). No command of the Task List changes or deletes a file, runs a program or asks a
   question.
-- **TASKLIST-064** (stage 1) — **What is read for an agent stays in its folders** (AGENTS.md rule 63; FINDFILES-064;
-  decision). The list belongs to whoever asked for it. While only agents have asked, by running a command of
-  TASKLIST-061, only files that the agent may use are read: those in the folders of its connection (MCPOPTIONS-059),
-  and none that is closed to agents (GITBASE-098, MCPOPTIONS-054), also while the user has them open as documents;
-  links are followed before the check. The other files are left out: nothing of them is read, no task of them is
-  listed, and `filesLeftOut` counts them without their names. Once a person has asked, by seeing the window drawn or
-  by running a command, every file is read, the ones left out too, and the list is the user's: what a person sees an
-  agent can read (AGENTS.md rule 61), as with a document that the user has open or the results of a person's search.
-  A later command of an agent does not make the list smaller again.
-- **TASKLIST-065** (stage 1) — **Going to a task as an agent** (MCPOPTIONS-059; BUILDBASE-053). `task-list.open-entry`
-  for a task whose file the agent may not use is refused with the sentence that opening such a file always gives, and
-  nothing is opened or selected. `view.next-task` and `view.previous-task` pass over such tasks for an agent, and
-  when none is left they say that no task is shown. The task itself, with its text and path, can still be read.
+- **TASKLIST-064** (stage 1) — **Automation gives only the tasks of files that every agent may use** (AGENTS.md
+  rules 61 and 63; decision, revised 2026-12-22). A file is *open to agents* when an agent that was given no folders
+  of its own may use it: it lies in the folder of the open solution (MCPOPTIONS-059) and in no folder that is closed
+  to agents (GITBASE-098, MCPOPTIONS-054). Links are followed before the check, and what is read of such a file is
+  the place they lead to. A file that is open as a document is checked like any other. This is stricter than for a
+  search (FINDFILES-064) on purpose: a search is asked for by somebody, and this list is simply there.
+  - **A person's window shows every task**, as if there were no agents.
+  - **Automation gives no task of a file that is not open to agents**, whoever asked for the list and whoever looks at
+    the window: not in `task-list.entries`, not in the rows of `task-list.window`, not in the result or the status
+    text of a command that an agent runs, and not in the text that `task-list.copy` puts on the clipboard for an
+    agent. Every number goes by what is given: `entryCount`, `unreadFiles`, `isCutOff`, the number of tasks in the
+    row of a group, and the text of an empty list. A group without a task that is given is not given.
+    `filesLeftOut` counts the files of TASKLIST-010 that are not open to agents, without their names. `isLooking`
+    says whether Rustide looks at any file.
+  - **The states do not know who reads them**, so they give the same to everybody: to an agent that was given
+    folders of its own, which does not get the tasks of the files in those unless they lie in the solution's folder,
+    and to a person's own tools.
+  - **While only agents have asked** for the list and no window has shown it, the files that are not open to agents
+    are not read at all. Once a window shows the list or a person runs one of its commands, they are read, for the
+    person. An agent that makes the window show gains nothing by it.
+  - **When the folders change**, because another solution is opened or a folder is closed to agents or opened to
+    them, automation gives no task until every file was checked again.
+- **TASKLIST-065** (stage 1) — **The commands of an agent act on the tasks that automation gives** (TASKLIST-064;
+  MCPOPTIONS-059; BUILDBASE-053). For an agent the other tasks are not there: `task-list.open-entry` and
+  `task-list.select-entry` with the id of one are refused in the words for an id that is not known, and so are
+  `task-list.toggle-group` and `task-list.select-entry` with the name of a group that has no task given. A range that
+  an agent selects holds only tasks that are given, and selecting does not need the other selected tasks to be
+  given. `task-list.copy` writes the selected tasks that are given, and says that no task is selected when there is
+  none of them. `view.next-task` and `view.previous-task` go through the tasks that are given, and when there is none
+  they say that no task is shown. Going to a task that is given opens its file as opening a file always does; when
+  that is refused, `task-list.open-entry` fails with the sentence that opening gives and selects nothing, and
+  `view.next-task` and `view.previous-task` pass over the task. A person's commands act on every task.
 - **TASKLIST-066** (stage 1) — **The tokens are the user's** (OPTIONS-081; decision). No agent can change
   `task-list.tokens`, by `options.change-setting` or in any other way, because a token decides which lines of which
   files the list shows. The columns, the grouping and whatever else the commands of TASKLIST-061 change are for
@@ -323,6 +346,12 @@ main window.
   those of that document.
 - **The window is hidden**: looking goes on, and the commands and the state `task-list.entries` work; the rows of
   `task-list.window` are not given.
+- **An agent shows the window**, with View > Task List or by showing the tool window: the window lists every task
+  for the person, and the agent still reads only the tasks of TASKLIST-064.
+- **A person has selected tasks that automation does not give**: the states do not show them, and a command of an
+  agent that selects another task unselects them like any other.
+- **No solution is open**: no file is open to agents, so automation gives no task of the open documents, and the
+  window shows them all.
 
 ## Out of scope
 
@@ -349,3 +378,6 @@ main window.
 5. Does the title say the scope, as the Error List's does ("Task List - Current Project (Shop.Core)")? Default: no;
    no capture shows the window with another scope.
 6. Should an open document that belongs to no project have its tasks listed (TASKLIST-010)? Default: yes.
+7. Automation gives the tasks of the files in the solution's folder only (TASKLIST-064), also to an agent that was
+   given folders of its own, because a state does not know who reads it. Default: as written. Should a state be told
+   its reader, so that each agent gets the tasks of its own folders too?
