@@ -1,6 +1,6 @@
 //! The [`EvaluatedProject`] type.
 
-use crate::{ItemPattern, PackageReference, ProjectItem};
+use crate::{ItemPattern, PackageReference, ProjectItem, StartTarget};
 
 /// What MSBuild evaluation found in one project: its kind, its files and folders, and what it depends on.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -33,6 +33,8 @@ pub struct EvaluatedProject {
     pub framework_references: Vec<String>,
     /// The absolute paths of the analyzer assemblies the project references.
     pub analyzers: Vec<String>,
+    /// How the program that the project builds is started; `None` for a project that builds no program, such as a library.
+    pub start_target: Option<StartTarget>,
 }
 
 #[cfg(test)]

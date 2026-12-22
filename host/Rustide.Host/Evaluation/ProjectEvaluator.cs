@@ -174,7 +174,45 @@ internal static class ProjectEvaluator
                     ValueOrNull(item.GetMetadataValue("Version")) ?? ValueOrNull(item.GetMetadataValue("VersionOverride"))))],
             ProjectReferences: [.. project.GetItems("ProjectReference").Select(item => item.GetMetadataValue("FullPath"))],
             FrameworkReferences: [.. project.GetItems("FrameworkReference").Select(item => item.EvaluatedInclude)],
-            Analyzers: [.. project.GetItems("Analyzer").Select(item => item.GetMetadataValue("FullPath"))]);
+            Analyzers: [.. project.GetItems("Analyzer").Select(item => item.GetMetadataValue("FullPath"))],
+            StartTarget: ReadStartTarget(project));
+    }
+
+    // A program is what the output types Exe and WinExe build. How it is started is what `dotnet run` would do, which the .NET SDK
+    // gives as properties; a project without them starts the file it builds, through the .NET host when that is a library file.
+    private static StartTarget? ReadStartTarget(Project project)
+    {
+        string outputType = project.GetPropertyValue("OutputType").Trim();
+        bool isConsoleProgram = string.Equals(outputType, "Exe", StringComparison.OrdinalIgnoreCase);
+        if (!isConsoleProgram && !string.Equals(outputType, "WinExe", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        string? targetPath = ValueOrNull(project.GetPropertyValue("TargetPath"));
+        string? command = ValueOrNull(project.GetPropertyValue("RunCommand"));
+        IReadOnlyList<string> arguments = CommandLineArguments.Split(project.GetPropertyValue("RunArguments"));
+        if (command is null)
+        {
+            if (targetPath is null)
+            {
+                return null;
+            }
+            bool needsHost = targetPath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase);
+            command = needsHost ? "dotnet" : targetPath;
+            arguments = needsHost ? [targetPath, .. arguments] : arguments;
+        }
+        return new StartTarget(command, arguments, ReadStartFolder(project, targetPath), isConsoleProgram);
+    }
+
+    // A web project finds its files, such as its static ones, from its own folder; any other program starts beside what was built.
+    private static string ReadStartFolder(Project project, string? targetPath)
+    {
+        if (ValueOrNull(project.GetPropertyValue("RunWorkingDirectory")) is { } chosen)
+        {
+            return Path.GetFullPath(chosen, project.DirectoryPath);
+        }
+        string? builtFolder = targetPath is null ? null : Path.GetDirectoryName(targetPath);
+        return IsTrue(project.GetPropertyValue("UsingMicrosoftNETSdkWeb")) || string.IsNullOrEmpty(builtFolder) ? project.DirectoryPath : builtFolder;
     }
 
     // The files and folders, in evaluation order, without hidden items, and each path only once: the first item wins.

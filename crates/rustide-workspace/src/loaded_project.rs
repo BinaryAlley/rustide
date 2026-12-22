@@ -36,6 +36,11 @@ impl LoadedProject {
         Self { path, project, files: OnceLock::new() }
     }
 
+    /// Returns whether Start can start the project: it builds a program, or it is a web project or a test project (STARTBAR-014).
+    pub fn can_be_started(&self) -> bool {
+        self.project.start_target.is_some() || self.project.is_web_project || self.project.is_test_project
+    }
+
     /// Returns the normalized paths of the files the project shows, collecting them the first time.
     pub(crate) fn files(&self) -> &SharedFiles {
         self.files.get_or_init(|| project_files(&self.path, &self.project).into())

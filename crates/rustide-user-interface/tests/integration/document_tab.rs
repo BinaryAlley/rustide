@@ -493,6 +493,7 @@ impl ManyProjects {
             project_references: Vec::new(),
             framework_references: Vec::new(),
             analyzers: Vec::new(),
+            start_target: None,
         };
         let project_path = self.project_folder(index).join(format!("Project{index:02}.csproj"));
         self.send(SolutionLoadEvent::ProjectEvaluated { project_path, outcome: ProjectEvaluationOutcome::Evaluated { project: Box::new(project) } });

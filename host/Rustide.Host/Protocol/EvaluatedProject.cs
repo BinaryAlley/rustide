@@ -14,6 +14,7 @@ namespace Rustide.Host.Protocol;
 /// <param name="ProjectReferences">The absolute paths of the projects the project references.</param>
 /// <param name="FrameworkReferences">The shared frameworks the project references, such as <c>Microsoft.AspNetCore.App</c>.</param>
 /// <param name="Analyzers">The absolute paths of the analyzer assemblies the project references.</param>
+/// <param name="StartTarget">How the program that the project builds is started; <see langword="null"/> for a project that builds no program.</param>
 internal sealed record EvaluatedProject(
     bool IsWebProject,
     bool IsTestProject,
@@ -27,4 +28,5 @@ internal sealed record EvaluatedProject(
     IReadOnlyList<PackageReference> PackageReferences,
     IReadOnlyList<string> ProjectReferences,
     IReadOnlyList<string> FrameworkReferences,
-    IReadOnlyList<string> Analyzers);
+    IReadOnlyList<string> Analyzers,
+    StartTarget? StartTarget);

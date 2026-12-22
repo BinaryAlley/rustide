@@ -180,6 +180,7 @@ impl SampleSolutionLoad {
             project_references: if name == "Sample.Library" { Vec::new() } else { vec![library] },
             framework_references: vec!["Microsoft.NETCore.App".to_owned()],
             analyzers: if is_app { vec!["/analyzers/Sample.Analyzer.dll".to_owned()] } else { Vec::new() },
+            start_target: None,
             ..project_of(&path_references)
         }
     }

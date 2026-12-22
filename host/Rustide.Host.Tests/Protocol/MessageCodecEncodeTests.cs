@@ -24,10 +24,14 @@ public sealed class MessageCodecEncodeTests
         PackageReferences: [new PackageReference("Sample.Package", null)],
         ProjectReferences: ["C:/Sample.Library/Sample.Library.csproj"],
         FrameworkReferences: ["Microsoft.AspNetCore.App"],
-        Analyzers: ["C:/analyzers/Sample.Analyzer.dll"]);
+        Analyzers: ["C:/analyzers/Sample.Analyzer.dll"],
+        StartTarget: new StartTarget("C:/Sample/bin/Debug/net10.0/Sample.App.exe", ["--urls", "http://localhost:5000"], "C:/Sample", true));
 
-    // The Rust test writes this on four lines with concat!; here it is one line.
-    private const string RustExampleProjectJson = """{"isWebProject":true,"isTestProject":false,"isSdkStyle":true,"propertiesFolder":"Properties","targetFrameworks":["net10.0"],"rootNamespace":"Sample.App","languageVersion":"14.0","items":[{"itemType":"None","path":"C:/Sample/appsettings.json","link":null,"dependentUpon":null}],"itemPatterns":[{"itemType":"Compile","includes":["**/*.cs"],"excludes":["obj/**"]}],"packageReferences":[{"name":"Sample.Package","version":null}],"projectReferences":["C:/Sample.Library/Sample.Library.csproj"],"frameworkReferences":["Microsoft.AspNetCore.App"],"analyzers":["C:/analyzers/Sample.Analyzer.dll"]}""";
+    // The Rust test writes this on several lines with concat!; here it is one line.
+    private const string RustExampleProjectJson = """{"isWebProject":true,"isTestProject":false,"isSdkStyle":true,"propertiesFolder":"Properties","targetFrameworks":["net10.0"],"rootNamespace":"Sample.App","languageVersion":"14.0","items":[{"itemType":"None","path":"C:/Sample/appsettings.json","link":null,"dependentUpon":null}],"itemPatterns":[{"itemType":"Compile","includes":["**/*.cs"],"excludes":["obj/**"]}],"packageReferences":[{"name":"Sample.Package","version":null}],"projectReferences":["C:/Sample.Library/Sample.Library.csproj"],"frameworkReferences":["Microsoft.AspNetCore.App"],"analyzers":["C:/analyzers/Sample.Analyzer.dll"],"startTarget":{"command":"C:/Sample/bin/Debug/net10.0/Sample.App.exe","arguments":["--urls","http://localhost:5000"],"workingDirectory":"C:/Sample","isConsoleProgram":true}}""";
+
+    // The project of the Rust test for one that builds no program, on one line as well.
+    private const string RustExampleLibraryProjectJson = """{"isWebProject":false,"isTestProject":false,"isSdkStyle":true,"propertiesFolder":null,"targetFrameworks":[],"rootNamespace":null,"languageVersion":null,"items":[],"itemPatterns":[],"packageReferences":[],"projectReferences":[],"frameworkReferences":[],"analyzers":[],"startTarget":null}""";
 
     [Fact]
     public void EncodeLine_WhenMessageIsHostReadyNotification_ShouldProduceTheWireFormat()
@@ -78,6 +82,37 @@ public sealed class MessageCodecEncodeTests
         Assert.Equal(
             """{"type":"projectEvaluatedNotification","body":{"requestId":4,"projectPath":"C:/Sample/Sample.App.csproj","outcome":{"kind":"evaluated","project":"""
             + RustExampleProjectJson + "}}}\n",
+            line);
+    }
+
+    [Fact]
+    public void EncodeLine_WhenProjectBuildsNoProgram_ShouldProduceANullStartTarget()
+    {
+        // Arrange
+        EvaluatedProject project = new(
+            IsWebProject: false,
+            IsTestProject: false,
+            IsSdkStyle: true,
+            PropertiesFolder: null,
+            TargetFrameworks: [],
+            RootNamespace: null,
+            LanguageVersion: null,
+            Items: [],
+            ItemPatterns: [],
+            PackageReferences: [],
+            ProjectReferences: [],
+            FrameworkReferences: [],
+            Analyzers: [],
+            StartTarget: null);
+        ProjectEvaluatedNotification notification = new(4, "C:/Sample/Sample.Library.csproj", new ProjectEvaluationOutcome.Evaluated(project));
+
+        // Act
+        string line = Encode(notification);
+
+        // Assert
+        Assert.Equal(
+            """{"type":"projectEvaluatedNotification","body":{"requestId":4,"projectPath":"C:/Sample/Sample.Library.csproj","outcome":{"kind":"evaluated","project":"""
+            + RustExampleLibraryProjectJson + "}}}\n",
             line);
     }
 
@@ -482,12 +517,14 @@ public sealed class MessageCodecEncodeTests
             TargetFrameworks = ["net8.0", "net10.0"],
             Items = [new ProjectItem("Compile", "é/𝄞.cs", "a", "b")],
             PackageReferences = [new PackageReference("a", "[1.0,2.0)")],
+            StartTarget = new StartTarget("é/𝄞.exe", ["", "a b", "\"é\""], "é/𝄞", false),
         };
         IMessageFromHost[] messages =
         [
             new HostReadyNotification(uint.MaxValue),
             new ProjectEvaluatedNotification(ulong.MaxValue, "C:/Sample/Sample.App.csproj", new ProjectEvaluationOutcome.Failed("line one\nline two")),
             new ProjectEvaluatedNotification(1, "é𝄞", new ProjectEvaluationOutcome.Evaluated(project)),
+            new ProjectEvaluatedNotification(2, "é𝄞", new ProjectEvaluationOutcome.Evaluated(project with { StartTarget = null })),
             new EvaluateProjectsResponse(8, new EvaluationCompletion.Cancelled()),
             new EvaluateProjectsResponse(1, new EvaluationCompletion.Failed("é𝄞")),
             new OpenWorkspaceResponse(ulong.MaxValue, new EvaluationCompletion.Completed()),

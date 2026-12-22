@@ -615,6 +615,7 @@ fn navigation_bar_when_the_project_list_is_open_should_list_the_projects_the_fil
             project_references: Vec::new(),
             framework_references: Vec::new(),
             analyzers: Vec::new(),
+            start_target: None,
         };
         let event = SolutionLoadEvent::ProjectEvaluated {
             project_path: project.clone(),

@@ -66,6 +66,7 @@ fn apply_project_outcome_when_project_is_known_should_update_the_tree_and_versio
         project_references: Vec::new(),
         framework_references: Vec::new(),
         analyzers: Vec::new(),
+        start_target: None,
     };
 
     // Act
@@ -150,6 +151,7 @@ fn project_with_a_linked_file(project_path: &Path) -> ProjectEvaluationOutcome {
         project_references: Vec::new(),
         framework_references: Vec::new(),
         analyzers: Vec::new(),
+        start_target: None,
     };
     ProjectEvaluationOutcome::Evaluated { project: Box::new(project) }
 }
@@ -243,6 +245,7 @@ fn project_with_files(paths: &[&str]) -> EvaluatedProject {
         project_references: Vec::new(),
         framework_references: Vec::new(),
         analyzers: Vec::new(),
+        start_target: None,
     }
 }
 

@@ -1,7 +1,8 @@
 //! Unit tests for [`EvaluatedProject`].
 
-use crate::{EvaluatedProject, ItemPattern, PackageReference, ProjectItem};
+use crate::{EvaluatedProject, ItemPattern, PackageReference, ProjectItem, StartTarget};
 
+/// Covers STARTBAR-015.
 #[test]
 fn serialize_when_called_should_produce_the_wire_format() {
     // Arrange
@@ -19,6 +20,12 @@ fn serialize_when_called_should_produce_the_wire_format() {
         project_references: vec!["C:/Sample.Library/Sample.Library.csproj".to_owned()],
         framework_references: vec!["Microsoft.AspNetCore.App".to_owned()],
         analyzers: vec!["C:/analyzers/Sample.Analyzer.dll".to_owned()],
+        start_target: Some(StartTarget {
+            command: "C:/Sample/bin/Debug/net10.0/Sample.App.exe".to_owned(),
+            arguments: vec!["--urls".to_owned(), "http://localhost:5000".to_owned()],
+            working_directory: "C:/Sample".to_owned(),
+            is_console_program: true,
+        }),
     };
 
     // Act
@@ -33,7 +40,45 @@ fn serialize_when_called_should_produce_the_wire_format() {
             r#""items":[{"itemType":"None","path":"C:/Sample/appsettings.json","link":null,"dependentUpon":null}],"#,
             r#""itemPatterns":[{"itemType":"Compile","includes":["**/*.cs"],"excludes":["obj/**"]}],"#,
             r#""packageReferences":[{"name":"Sample.Package","version":null}],"projectReferences":["C:/Sample.Library/Sample.Library.csproj"],"#,
-            r#""frameworkReferences":["Microsoft.AspNetCore.App"],"analyzers":["C:/analyzers/Sample.Analyzer.dll"]}"#,
+            r#""frameworkReferences":["Microsoft.AspNetCore.App"],"analyzers":["C:/analyzers/Sample.Analyzer.dll"],"#,
+            r#""startTarget":{"command":"C:/Sample/bin/Debug/net10.0/Sample.App.exe","arguments":["--urls","http://localhost:5000"],"#,
+            r#""workingDirectory":"C:/Sample","isConsoleProgram":true}}"#,
+        )
+    );
+}
+
+/// Covers STARTBAR-015.
+#[test]
+fn serialize_when_project_builds_no_program_should_produce_a_null_start_target() {
+    // Arrange
+    let project = EvaluatedProject {
+        is_web_project: false,
+        is_test_project: false,
+        is_sdk_style: true,
+        properties_folder: None,
+        target_frameworks: Vec::new(),
+        root_namespace: None,
+        language_version: None,
+        items: Vec::new(),
+        item_patterns: Vec::new(),
+        package_references: Vec::new(),
+        project_references: Vec::new(),
+        framework_references: Vec::new(),
+        analyzers: Vec::new(),
+        start_target: None,
+    };
+
+    // Act
+    let json = serde_json::to_string(&project).expect("a project always serializes");
+
+    // Assert
+    assert_eq!(
+        json,
+        concat!(
+            r#"{"isWebProject":false,"isTestProject":false,"isSdkStyle":true,"propertiesFolder":null,"targetFrameworks":[],"#,
+            r#""rootNamespace":null,"languageVersion":null,"#,
+            r#""items":[],"itemPatterns":[],"#,
+            r#""packageReferences":[],"projectReferences":[],"frameworkReferences":[],"analyzers":[],"startTarget":null}"#,
         )
     );
 }
@@ -44,7 +89,7 @@ fn deserialize_when_json_has_an_unknown_field_should_fail() {
     let result = serde_json::from_str::<EvaluatedProject>(concat!(
         r#"{"isWebProject":false,"isTestProject":false,"isSdkStyle":true,"propertiesFolder":null,"targetFrameworks":[],"rootNamespace":null,"languageVersion":null,"#,
         r#""items":[],"itemPatterns":[],"#,
-        r#""packageReferences":[],"projectReferences":[],"frameworkReferences":[],"analyzers":[],"extra":1}"#,
+        r#""packageReferences":[],"projectReferences":[],"frameworkReferences":[],"analyzers":[],"startTarget":null,"extra":1}"#,
     ));
 
     // Assert
@@ -52,10 +97,11 @@ fn deserialize_when_json_has_an_unknown_field_should_fail() {
     assert!(error.to_string().contains("extra"), "unexpected error: {error}");
 }
 
+/// Covers STARTBAR-015.
 #[test]
 fn deserialize_when_given_serialized_project_should_return_the_same_project() {
     // Arrange
-    let project = EvaluatedProject {
+    let project_without_start_target = EvaluatedProject {
         is_web_project: false,
         is_test_project: true,
         is_sdk_style: false,
@@ -74,12 +120,26 @@ fn deserialize_when_given_serialized_project_should_return_the_same_project() {
         project_references: Vec::new(),
         framework_references: Vec::new(),
         analyzers: Vec::new(),
+        start_target: None,
     };
-    let json = serde_json::to_string(&project).expect("a project always serializes");
+    let project_with_start_target = EvaluatedProject {
+        start_target: Some(StartTarget {
+            command: "é/𝄞.exe".to_owned(),
+            arguments: vec![String::new(), "a b".to_owned(), "\"é\"".to_owned()],
+            working_directory: "é/𝄞".to_owned(),
+            is_console_program: false,
+        }),
+        ..project_without_start_target.clone()
+    };
+    let cases = [("a project that builds no program", project_without_start_target), ("a project that builds a program", project_with_start_target)];
 
-    // Act
-    let round_tripped: EvaluatedProject = serde_json::from_str(&json).expect("serialized output always deserializes");
+    for (case, project) in cases {
+        let json = serde_json::to_string(&project).expect("a project always serializes");
 
-    // Assert
-    assert_eq!(round_tripped, project);
+        // Act
+        let round_tripped: EvaluatedProject = serde_json::from_str(&json).expect("serialized output always deserializes");
+
+        // Assert
+        assert_eq!(round_tripped, project, "case: {case}");
+    }
 }

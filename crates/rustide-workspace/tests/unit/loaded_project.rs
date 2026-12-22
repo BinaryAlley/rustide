@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use rustide_host_protocol::{EvaluatedProject, ItemPattern, ProjectItem};
+use rustide_host_protocol::{EvaluatedProject, ItemPattern, ProjectItem, StartTarget};
 use rustide_platform::is_same_path;
 
 use crate::LoadedProject;
@@ -33,6 +33,7 @@ fn evaluation_of(files: &[&Path]) -> EvaluatedProject {
         project_references: Vec::new(),
         framework_references: Vec::new(),
         analyzers: Vec::new(),
+        start_target: None,
     }
 }
 
@@ -91,4 +92,27 @@ fn with_items_when_the_project_has_the_file_in_another_spelling_should_follow_th
     let count = with_both.map(|both| both.items.len());
     assert_eq!(count, Some(if is_same_path(&listed, &added) { 2 } else { 3 }));
     assert_eq!(with_the_same, None);
+}
+
+/// Covers STARTBAR-014: a project that builds a program, a web project and a test project can be started, a library cannot.
+#[test]
+fn can_be_started_when_projects_are_of_each_kind_should_tell_programs_web_and_test_projects_from_libraries() {
+    // Arrange
+    let target = StartTarget { command: "dotnet".to_owned(), arguments: vec!["App.dll".to_owned()], working_directory: "/solutions/App".to_owned(), is_console_program: true };
+    let cases = [
+        ("a library", EvaluatedProject { ..evaluation_of(&[]) }, false),
+        ("a program", EvaluatedProject { start_target: Some(target), ..evaluation_of(&[]) }, true),
+        ("a web project", EvaluatedProject { is_web_project: true, ..evaluation_of(&[]) }, true),
+        ("a test project", EvaluatedProject { is_test_project: true, ..evaluation_of(&[]) }, true),
+    ];
+
+    for (case, evaluation, expected) in cases {
+        let project = LoadedProject::new(project_path(), evaluation);
+
+        // Act
+        let can_be_started = project.can_be_started();
+
+        // Assert
+        assert_eq!(can_be_started, expected, "case: {case}");
+    }
 }

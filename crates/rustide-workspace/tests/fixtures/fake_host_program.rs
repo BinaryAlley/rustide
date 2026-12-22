@@ -7,7 +7,7 @@ use std::{
 
 use rustide_host_protocol::{
     EvaluateProjectsResponse, EvaluatedProject, EvaluationCompletion, HostReadyNotification, ItemPattern, MessageFromHost, PROTOCOL_VERSION,
-    ProjectEvaluatedNotification, ProjectEvaluationOutcome, ProjectItem, RequestId, encode_message_line,
+    ProjectEvaluatedNotification, ProjectEvaluationOutcome, ProjectItem, RequestId, StartTarget, encode_message_line,
 };
 use tempfile::TempDir;
 
@@ -43,8 +43,8 @@ impl FakeHostProgram {
     ///
     /// Returns the error of the write when the program cannot be written.
     pub fn reporting(projects: &[(&Path, Vec<&Path>)]) -> io::Result<Self> {
-        let described: Vec<(&Path, Vec<&Path>, bool)> = projects.iter().map(|(path, files)| (*path, files.clone(), false)).collect();
-        Self::reporting_with(&described)
+        let described: Vec<(&Path, EvaluatedProject)> = projects.iter().map(|(path, files)| (*path, project_of(files))).collect();
+        Self::reporting_evaluated(&described)
     }
 
     /// Writes a program that reports each project at `projects` as evaluated and a web project, with no files.
@@ -53,20 +53,32 @@ impl FakeHostProgram {
     ///
     /// Returns the error of the write when the program cannot be written.
     pub fn reporting_web(projects: &[&Path]) -> io::Result<Self> {
-        let described: Vec<(&Path, Vec<&Path>, bool)> = projects.iter().map(|path| (*path, Vec::new(), true)).collect();
-        Self::reporting_with(&described)
+        let described: Vec<(&Path, EvaluatedProject)> =
+            projects.iter().map(|path| (*path, EvaluatedProject { is_web_project: true, ..project_of(&[]) })).collect();
+        Self::reporting_evaluated(&described)
     }
 
-    /// Writes the program for the projects `projects`, each with its files and whether it is a web project.
-    fn reporting_with(projects: &[(&Path, Vec<&Path>, bool)]) -> io::Result<Self> {
+    /// Writes a program that reports each project at `projects` as evaluated, with no files and with the start target given for it: a program that Start can
+    /// start, or with `None` a library.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the write when the program cannot be written.
+    pub fn reporting_programs(projects: &[(&Path, Option<StartTarget>)]) -> io::Result<Self> {
+        let described: Vec<(&Path, EvaluatedProject)> =
+            projects.iter().map(|(path, start_target)| (*path, EvaluatedProject { start_target: start_target.clone(), ..project_of(&[]) })).collect();
+        Self::reporting_evaluated(&described)
+    }
+
+    /// Writes the program that reports each of `projects` as evaluated to what stands beside it.
+    fn reporting_evaluated(projects: &[(&Path, EvaluatedProject)]) -> io::Result<Self> {
         let request_id = RequestId::new(1);
         let mut answer = String::new();
-        for (project_path, files, is_web_project) in projects {
-            let evaluated = EvaluatedProject { is_web_project: *is_web_project, ..project_of(files) };
+        for (project_path, evaluated) in projects {
             let notification = ProjectEvaluatedNotification {
                 request_id,
                 project_path: project_path.to_string_lossy().into_owned(),
-                outcome: ProjectEvaluationOutcome::Evaluated { project: Box::new(evaluated) },
+                outcome: ProjectEvaluationOutcome::Evaluated { project: Box::new(evaluated.clone()) },
             };
             answer.push_str(&message_line(&MessageFromHost::ProjectEvaluatedNotification(notification))?);
         }
@@ -109,6 +121,7 @@ pub(crate) fn project_of(files: &[&Path]) -> EvaluatedProject {
         project_references: Vec::new(),
         framework_references: Vec::new(),
         analyzers: Vec::new(),
+        start_target: None,
     }
 }
 
