@@ -1,7 +1,12 @@
 //! Integration tests for the public API of `rustide-task-list-window`.
 
+mod agent_commands;
+mod agent_limits;
+mod agent_probes;
+mod changing_sides;
 mod finding_tasks;
 mod grouping;
+mod harbor;
 mod hostile_input;
 mod open_documents;
 mod scope_and_search;
