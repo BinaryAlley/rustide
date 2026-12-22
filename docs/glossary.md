@@ -468,3 +468,16 @@ this list (see `docs/technical/templates/RustConventions.md`).
   found in and run from.
 - **Hold on builds**: what a feature puts on building the solution while it uses the built files (`SolutionBuilds`).
   Commands that build are disabled meanwhile and say why.
+
+## Task List
+
+- **Task**: a comment of a file that begins with a token, as the Task List shows it (`Task`). Its **description** is the
+  line of the comment from the token on. A task keeps its **id** while its file says the same.
+- **Token**: a word that makes a comment a task, such as TODO (`TaskToken`), with a **priority**: high, normal or low
+  (`TaskPriority`). Which words are tokens is a setting (`TaskTokens`).
+- **Scope**: which tasks the Task List shows: those of the entire solution, the current project, the open documents,
+  the changed documents or the current document (`TaskScope`).
+- **Unread file**: a file of the solution that could not be read, so that the Task List does not know its tasks.
+- **Left-out file**: a file that is not read because the agent that asked for the tasks may not use it.
+- **Pending edit**: an edit of a document that its tasks have not been found again after (`PendingEdits`). Until then
+  the tasks stay on their lines, moved with the edits.
