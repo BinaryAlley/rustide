@@ -541,9 +541,12 @@ pub fn register_build(
     register_build_menu(app, &BuildService::build_enablement(&service))?;
     BuildService::register_status_bar(&service, app)?;
     BuildService::register_states(&service, app).map_err(|id| RegistrationError::DuplicateState { id })?;
-    let starter = service.read(app).options.program_starter();
+    let (starter, debugger) = {
+        let chosen = &service.read(app).options;
+        (chosen.program_starter(), chosen.debugger_connector())
+    };
     let configuration = configuration_service::register_configuration(app, solution, &service, folder)?;
-    register_starts(app, solution, &service, &configuration, starter)?;
+    register_starts(app, solution, &service, &configuration, starter, debugger)?;
     let finish = Rc::new(move |finish_app: &mut App| service.update(finish_app, BuildService::finish_builds));
     register_exit_work(app, ExitWork { name: SOURCE_NAME, limit: EXIT_PATIENCE, finish })
 }

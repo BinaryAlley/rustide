@@ -1,7 +1,8 @@
-//! The [`StartService`] type: starting the startup project without the debugger (STARTBAR-020, STARTBAR-022, STARTBAR-023, STARTBAR-043).
+//! The [`StartService`] type: starting the startup project, without the debugger or under it (STARTBAR-020, STARTBAR-022, STARTBAR-023, STARTBAR-043,
+//! DEBUGRUN-020, DEBUGRUN-077).
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -10,24 +11,42 @@ use std::{
 
 use async_channel::Sender;
 use gpui::{App, AppContext as _, Context, Entity, Subscription};
+use rustide_debug_adapter::LaunchRequest;
 use rustide_host_protocol::StartTarget;
-use rustide_user_interface::{CommandDispatcher, RegistrationError, SolutionService, StateRegistry, StatusMessage, refresh_main_window_overlays};
+use rustide_user_interface::{
+    CommandDispatcher, DebugProgress, DebugService, DebugStart, DebuggerStarter, RegistrationError, SolutionService, StateRegistry, StatusMessage,
+    refresh_main_window_overlays,
+};
 use rustide_workspace::ProjectState;
 use serde_json::{Value, json};
 
 use crate::{
     BuildService,
+    build_options::DebuggerConnector,
     build_state::BuildState,
     configuration_service::ConfigurationService,
     debug_commands::{START_WITHOUT_DEBUGGING, start_without_debugging_command},
     program_start::{ProgramStart, ProgramStarter},
+    session_commands::register_session_commands,
 };
 
 /// How many of the last starts the state lists (STARTBAR-043).
 const RECENT_START_COUNT: usize = 20;
 
-/// The starts of the startup project: each builds the solution first and then starts the project's program as a process of its own, which Rustide does
-/// not follow as a debugging session (STARTBAR-006, STARTBAR-022).
+/// How a start runs its program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StartKind {
+    /// As a process of its own, which Rustide does not follow as a debugging session (STARTBAR-022).
+    WithoutDebugger,
+    /// Under the debugger, as a debugging session (DEBUGRUN-020).
+    WithDebugger {
+        /// Whether the program pauses at its first statement (DEBUGRUN-021).
+        should_stop_at_entry: bool,
+    },
+}
+
+/// The starts of the startup project: each builds the solution first and then starts the project's program, either as a process of its own, which
+/// Rustide does not follow as a debugging session, or under the debugger (STARTBAR-006, STARTBAR-022, DEBUGRUN-020).
 pub(crate) struct StartService {
     /// The open solution.
     solution: Entity<SolutionService>,
@@ -35,42 +54,53 @@ pub(crate) struct StartService {
     build: Entity<BuildService>,
     /// What knows the startup project.
     configuration: Entity<ConfigurationService>,
-    /// What starts programs.
+    /// What starts the programs that run without the debugger.
     starter: ProgramStarter,
+    /// What starts the debugger of a start that runs under it.
+    debugger: DebuggerConnector,
+    /// The debugging session, which a start under the debugger begins.
+    debug: Entity<DebugService>,
     /// The number of the last start.
     last_number: u64,
     /// The last starts, the newest first.
     starts: VecDeque<StartRecord>,
-    /// The subscriptions to the builds and to the solution.
+    /// The subscriptions to the builds, to the solution and to the debugging session.
     _subscriptions: Vec<Subscription>,
 }
 
 impl StartService {
-    /// Creates the service that starts the startup project of `configuration` with `starter`, after a build of `build`.
+    /// Creates the service that starts the startup project of `configuration`, after a build of `build`: with `starter`, or under the debugger that
+    /// `debugger` starts.
     fn new(
         solution: &Entity<SolutionService>,
         build: &Entity<BuildService>,
         configuration: &Entity<ConfigurationService>,
         starter: ProgramStarter,
+        debugger: DebuggerConnector,
         context: &mut Context<'_, Self>,
     ) -> Self {
+        let debug = DebugService::global(context);
         let subscriptions = vec![
             context.observe(build, |this, _, observer_context| this.follow_build(observer_context)),
             context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
+            context.observe(&debug, |this, _, observer_context| this.follow_debugger(observer_context)),
         ];
         Self {
             solution: solution.clone(),
             build: build.clone(),
             configuration: configuration.clone(),
             starter,
+            debugger,
+            debug,
             last_number: 0,
             starts: VecDeque::new(),
             _subscriptions: subscriptions,
         }
     }
 
-    /// Returns whether Start Without Debugging can run: the start controls can be used, there is a startup item, and no start waits (STARTBAR-006).
-    fn can_start(&self, app: &App) -> bool {
+    /// Returns whether the startup item can be started, with the debugger or without: the start controls can be used, which they cannot during a
+    /// debugging session, there is a startup item, and no start waits (STARTBAR-006, DEBUGRUN-075).
+    pub(crate) fn can_start(&self, app: &App) -> bool {
         let configuration = self.configuration.read(app);
         configuration.can_use_debug_toolbar(app) && configuration.startup_project().is_some() && !self.is_starting()
     }
@@ -97,13 +127,13 @@ impl StartService {
         }
     }
 
-    /// Builds the solution and starts the startup project without the debugger when the build has succeeded, and returns the number of the start
-    /// (STARTBAR-022).
+    /// Builds the solution and starts the startup project as `kind` says when the build has succeeded, and returns the number of the start
+    /// (STARTBAR-022, DEBUGRUN-020).
     ///
     /// # Errors
     ///
     /// Returns why nothing is built and nothing starts: there is no startup item, it cannot be started, a start still waits, or the build cannot start.
-    fn start_without_debugging(&mut self, context: &mut Context<'_, Self>) -> Result<u64, String> {
+    pub(crate) fn start(&mut self, kind: StartKind, context: &mut Context<'_, Self>) -> Result<u64, String> {
         if let Some(waiting) = self.starts.iter().find(|start| start.state.is_waiting()) {
             return Err(format!("Start {} has not started its program yet.", waiting.number));
         }
@@ -118,7 +148,7 @@ impl StartService {
         self.start_target_of(&project, &name, context)?;
         let build_number = self.build.update(context, BuildService::build_solution)?;
         self.last_number = self.last_number.saturating_add(1);
-        self.starts.push_front(StartRecord { number: self.last_number, project, name, solution_path, build_number, state: StartState::Building });
+        self.starts.push_front(StartRecord { number: self.last_number, kind, project, name, solution_path, build_number, state: StartState::Building });
         self.starts.truncate(RECENT_START_COUNT);
         Self::tell(context);
         Ok(self.last_number)
@@ -172,15 +202,73 @@ impl StartService {
         Self::tell(context);
     }
 
-    /// Starts the program of the start `number` on a thread of its own, with the start target that is known now (STARTBAR-022, STARTBAR-023).
+    /// Starts the program of the start `number` as its kind says, with the start target that is known now (STARTBAR-022).
     fn start_program(&mut self, number: u64, context: &mut Context<'_, Self>) {
-        let Some((project, name)) = self.starts.iter().find(|start| start.number == number).map(|start| (start.project.clone(), start.name.clone())) else {
-            return;
-        };
+        let Some(start) = self.starts.iter().find(|start| start.number == number) else { return };
+        let (kind, project, name) = (start.kind, start.project.clone(), start.name.clone());
         let target = match self.start_target_of(&project, &name, context) {
             Ok(target) => target,
             Err(reason) => return self.give_up(number, reason, context),
         };
+        match kind {
+            StartKind::WithoutDebugger => self.start_process(number, &name, target, context),
+            StartKind::WithDebugger { should_stop_at_entry } => {
+                let launch = LaunchRequest {
+                    program: target.command,
+                    arguments: target.arguments,
+                    working_directory: target.working_directory,
+                    environment: BTreeMap::new(),
+                    should_stop_at_entry,
+                    is_limited_to_user_code: true,
+                    should_step_over_properties: true,
+                };
+                self.start_debugging(DebugStart { number, project, name, launch, connect: self.debugger_starter() }, context);
+            }
+        }
+    }
+
+    /// Returns what starts the debugger of one start.
+    fn debugger_starter(&self) -> DebuggerStarter {
+        let connect = Arc::clone(&self.debugger);
+        Box::new(move || connect())
+    }
+
+    /// Begins the debugging session of `start`, which starts the debugger and hands it the program (DEBUGRUN-020). What comes of it, the service of
+    /// the session tells ([`Self::follow_debugger`]).
+    fn start_debugging(&mut self, start: DebugStart, context: &mut Context<'_, Self>) {
+        let number = start.number;
+        let debug = self.debug.clone();
+        match debug.update(context, |service, service_context| service.begin(start, service_context)) {
+            Ok(()) => {
+                if let Some(waiting) = self.starts.iter_mut().find(|waiting| waiting.number == number) {
+                    waiting.state = StartState::Starting;
+                }
+                Self::tell(context);
+            }
+            Err(error) => self.refuse(number, &error.to_string(), context),
+        }
+    }
+
+    /// Takes what the service of the debugging session tells about the start that runs under the debugger (DEBUGRUN-077).
+    fn follow_debugger(&mut self, context: &mut Context<'_, Self>) {
+        let Some(start) = self.starts.iter().find(|start| start.is_followed_by_debugger()) else { return };
+        let number = start.number;
+        let state = match self.debug.read(context).progress_of(number) {
+            Some(DebugProgress::Starting) => StartState::Starting,
+            Some(DebugProgress::Running { process_id }) => StartState::Running { process_id },
+            Some(DebugProgress::Ended { process_id, exit_code }) => StartState::Ended { process_id, exit_code },
+            Some(DebugProgress::NotStarted { cause }) => return self.refuse(number, &cause, context),
+            None => return,
+        };
+        if let Some(followed) = self.starts.iter_mut().find(|followed| followed.number == number && followed.state != state) {
+            followed.state = state;
+            Self::tell(context);
+        }
+    }
+
+    /// Starts the program of the start `number`, of the project called `name`, as a process of its own on a thread of its own (STARTBAR-022,
+    /// STARTBAR-023).
+    fn start_process(&mut self, number: u64, name: &str, target: StartTarget, context: &mut Context<'_, Self>) {
         let program = ProgramStart {
             command: target.command,
             arguments: target.arguments,
@@ -213,7 +301,7 @@ impl StartService {
         let Some(start) = self.starts.iter_mut().find(|start| start.number == number) else { return };
         match event {
             ProgramEvent::Started(Ok(process_id)) => {
-                start.state = StartState::Running { process_id };
+                start.state = StartState::Running { process_id: Some(process_id) };
                 StatusMessage::set(context, format!("{} was started.", start.name));
             }
             ProgramEvent::Started(Err(reason)) => {
@@ -222,7 +310,7 @@ impl StartService {
             }
             ProgramEvent::Ended(exit_code) => {
                 if let StartState::Running { process_id } = start.state {
-                    start.state = StartState::Ended { process_id, exit_code };
+                    start.state = StartState::Ended { process_id, exit_code: exit_code.map(i64::from) };
                 }
             }
         }
@@ -247,15 +335,15 @@ enum StartState {
     Starting,
     /// The program was started and has not ended, as far as it is known.
     Running {
-        /// The process that was started.
-        process_id: u32,
+        /// The process that was started; `None` until the debugger has told it.
+        process_id: Option<u32>,
     },
     /// The program has ended.
     Ended {
-        /// The process that was started.
-        process_id: u32,
-        /// Its exit code, when the system told one.
-        exit_code: Option<i32>,
+        /// The process that was started, when it is known.
+        process_id: Option<u32>,
+        /// Its exit code, when the system or the debugger told one.
+        exit_code: Option<i64>,
     },
     /// The program was not started.
     NotStarted {
@@ -287,6 +375,8 @@ impl StartState {
 struct StartRecord {
     /// Its number, which grows with each start.
     number: u64,
+    /// How it runs its program.
+    kind: StartKind,
     /// The project file of the project that is started.
     project: PathBuf,
     /// The project's name.
@@ -300,19 +390,29 @@ struct StartRecord {
 }
 
 impl StartRecord {
+    /// Returns whether the service of the debugging session tells what becomes of the start: it runs under the debugger, and the debugger was or is
+    /// being started for it and has not ended.
+    fn is_followed_by_debugger(&self) -> bool {
+        let is_with_debugger = match self.kind {
+            StartKind::WithoutDebugger => false,
+            StartKind::WithDebugger { .. } => true,
+        };
+        is_with_debugger && matches!(self.state, StartState::Starting | StartState::Running { .. })
+    }
+
     /// Returns the start as the state `debug.starts` lists it.
     fn to_json(&self) -> Value {
         let (reason, process_id, exit_code) = match &self.state {
             StartState::Building | StartState::Starting => (None, None, None),
-            StartState::Running { process_id } => (None, Some(*process_id), None),
-            StartState::Ended { process_id, exit_code } => (None, Some(*process_id), *exit_code),
+            StartState::Running { process_id } => (None, *process_id, None),
+            StartState::Ended { process_id, exit_code } => (None, *process_id, *exit_code),
             StartState::NotStarted { reason } => (Some(reason.as_str()), None, None),
         };
         let mut start = json!({
             "number": self.number,
             "project": self.project.to_string_lossy(),
             "name": self.name,
-            "withDebugger": false,
+            "withDebugger": self.kind != StartKind::WithoutDebugger,
             "buildNumber": self.build_number,
             "state": self.state.name(),
         });
@@ -350,26 +450,29 @@ fn run_program(starter: &ProgramStarter, program: &ProgramStart, events: &Sender
     }
 }
 
-/// Adds Start Without Debugging to `app`: the command, which builds with `build` and starts the startup project of `configuration` with `starter`, and the
-/// state `debug.starts` (STARTBAR-022, STARTBAR-043).
+/// Adds the starts to `app`: Start Without Debugging, which builds with `build` and starts the startup project of `configuration` with `starter`; the
+/// commands of a debugging session, which start it under the debugger that `debugger` starts; and the state `debug.starts` (STARTBAR-022,
+/// STARTBAR-043, DEBUGRUN-075).
 ///
 /// # Errors
 ///
-/// Returns a [`RegistrationError`] when the command or the state is registered already.
+/// Returns a [`RegistrationError`] when a command or the state is registered already.
 pub(crate) fn register_starts(
     app: &mut App,
     solution: &Entity<SolutionService>,
     build: &Entity<BuildService>,
     configuration: &Entity<ConfigurationService>,
     starter: ProgramStarter,
+    debugger: DebuggerConnector,
 ) -> Result<(), RegistrationError> {
-    let service = app.new(|context| StartService::new(solution, build, configuration, starter, context));
+    let service = app.new(|context| StartService::new(solution, build, configuration, starter, debugger, context));
     let of_command = service.clone();
     CommandDispatcher::register_starting(
         app,
         start_without_debugging_command(),
-        Rc::new(move |_, handler_app| of_command.update(handler_app, StartService::start_without_debugging)),
+        Rc::new(move |_, handler_app| of_command.update(handler_app, |starts, context| starts.start(StartKind::WithoutDebugger, context))),
     )?;
+    register_session_commands(app, &service)?;
     let of_enablement = service.clone();
     CommandDispatcher::set_enablement(app, START_WITHOUT_DEBUGGING, Rc::new(move |enabled_app| of_enablement.read(enabled_app).can_start(enabled_app)));
     StateRegistry::register(

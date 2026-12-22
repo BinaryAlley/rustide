@@ -113,10 +113,6 @@ impl BuildOptions {
     }
 
     /// Returns what starts the debugger of a debugging session as these options say.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the commands of a debugging session call it; they are added once their tests are there (DEBUGRUN-078, AGENTS.md rule 48)")
-    )]
     pub(crate) fn debugger_connector(&self) -> DebuggerConnector {
         Arc::clone(&self.debugger)
     }

@@ -32,6 +32,7 @@ mod ended_build;
 mod maximum_parallel_projects;
 mod program_start;
 mod project_record;
+mod session_commands;
 mod shown_build;
 mod start_service;
 mod started_program;

@@ -43,7 +43,7 @@ use crate::{
         REMOVE_CONFIGURATION, REMOVE_PARAMETERS, REMOVE_PLATFORM, RENAME_CONFIGURATION, RENAME_PARAMETERS, RENAME_PLATFORM, SELECT_STARTUP_ITEM,
         SELECT_WEB_BROWSER, SET_COLUMN_WIDTH_PARAMETERS, SET_CONFIGURATION, SET_PAIR_PARAMETERS, SET_PLATFORM, SET_PROJECT_CONTEXT,
         SET_PROJECT_CONTEXT_PARAMETERS, SORT_COLUMN_PARAMETERS, START, START_LIST, START_WITHOUT_DEBUGGING, TOGGLE_CSS_HOT_RELOAD, TOGGLE_LINKED_BROWSERS,
-        TOGGLE_SCRIPT_DEBUGGING, VALUE_PARAMETERS, hot_reload_command, linked_browsers_command, start_command, startup_item_command,
+        TOGGLE_SCRIPT_DEBUGGING, VALUE_PARAMETERS, hot_reload_command, linked_browsers_command, startup_item_command,
     },
     debug_toolbar_overlay,
     startup_candidate::{StartupCandidate, startup_items, startup_project},
@@ -2188,7 +2188,6 @@ fn register_start_commands(app: &mut App, service: &Entity<ConfigurationService>
         })),
     )?;
     for command in [
-        start_command(),
         hot_reload_command(),
         linked_browsers_command(),
         Command::new(SELECT_WEB_BROWSER, "Web Browser"),
@@ -2275,7 +2274,7 @@ fn set_enablements(app: &mut App, service: &Entity<ConfigurationService>) {
     ] {
         CommandDispatcher::set_enablement(app, command, Rc::clone(&can_use));
     }
-    for command in [SELECT_STARTUP_ITEM, START, REFRESH_LINKED_BROWSERS, START_LIST, LINKED_BROWSERS_LIST] {
+    for command in [SELECT_STARTUP_ITEM, REFRESH_LINKED_BROWSERS, START_LIST, LINKED_BROWSERS_LIST] {
         CommandDispatcher::set_enablement(app, command, Rc::clone(&can_use));
     }
     CommandDispatcher::set_enablement(app, HOT_RELOAD, Rc::new(|_| false));

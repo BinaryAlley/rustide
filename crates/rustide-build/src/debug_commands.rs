@@ -130,6 +130,18 @@ pub(crate) const SELECT_STARTUP_ITEM: CommandId = CommandId::new("debug.select-s
 pub(crate) const CLOSE_STARTUP_ITEM_LIST: CommandId = CommandId::new("debug.close-startup-item-list");
 /// The Start button (STARTBAR-001).
 pub(crate) const START: CommandId = CommandId::new("debug.start");
+/// Lets the paused program run on (DEBUGRUN-075).
+pub(crate) const CONTINUE: CommandId = CommandId::new("debug.continue");
+/// Ends the program and the debugging session (DEBUGRUN-075).
+pub(crate) const STOP_DEBUGGING: CommandId = CommandId::new("debug.stop-debugging");
+/// Pauses the running program (DEBUGRUN-075).
+pub(crate) const BREAK_ALL: CommandId = CommandId::new("debug.break-all");
+/// Steps into a call, and without a session starts one that pauses at the program's first statement (DEBUGRUN-075).
+pub(crate) const STEP_INTO: CommandId = CommandId::new("debug.step-into");
+/// Steps over a call (DEBUGRUN-075).
+pub(crate) const STEP_OVER: CommandId = CommandId::new("debug.step-over");
+/// Steps out of the method (DEBUGRUN-075).
+pub(crate) const STEP_OUT: CommandId = CommandId::new("debug.step-out");
 /// The Start Without Debugging button (STARTBAR-001).
 pub(crate) const START_WITHOUT_DEBUGGING: CommandId = CommandId::new("debug.start-without-debugging");
 /// The Hot Reload button (STARTBAR-001).
@@ -236,9 +248,39 @@ pub(crate) fn startup_item_command() -> Command {
     Command::new(SELECT_STARTUP_ITEM, "Startup Item").with_parameters(STARTUP_ITEM_PARAMETERS)
 }
 
-/// Returns the command for Start, which is not implemented yet (STARTBAR-001, STARTBAR-002).
+/// Returns the command for Start (STARTBAR-001, DEBUGRUN-075).
 pub(crate) fn start_command() -> Command {
     Command::new(START, "Start").with_shortcut("F5").with_icon("start").with_agent_access(RUNS_PROGRAMS)
+}
+
+/// Returns the command for Continue (DEBUGRUN-075).
+pub(crate) fn continue_command() -> Command {
+    Command::new(CONTINUE, "Continue").with_icon("start").with_agent_access(RUNS_PROGRAMS)
+}
+
+/// Returns the command for Stop Debugging (DEBUGRUN-075).
+pub(crate) fn stop_debugging_command() -> Command {
+    Command::new(STOP_DEBUGGING, "Stop Debugging").with_shortcut("Shift+F5").with_icon("stop-debugging").with_agent_access(RUNS_PROGRAMS)
+}
+
+/// Returns the command for Break All (DEBUGRUN-075).
+pub(crate) fn break_all_command() -> Command {
+    Command::new(BREAK_ALL, "Break All").with_shortcut("Ctrl+Alt+Break").with_icon("break-all").with_agent_access(RUNS_PROGRAMS)
+}
+
+/// Returns the command for Step Into (DEBUGRUN-075).
+pub(crate) fn step_into_command() -> Command {
+    Command::new(STEP_INTO, "Step Into").with_shortcut("F11").with_icon("step-into").with_agent_access(RUNS_PROGRAMS)
+}
+
+/// Returns the command for Step Over (DEBUGRUN-075).
+pub(crate) fn step_over_command() -> Command {
+    Command::new(STEP_OVER, "Step Over").with_shortcut("F10").with_icon("step-over").with_agent_access(RUNS_PROGRAMS)
+}
+
+/// Returns the command for Step Out (DEBUGRUN-075).
+pub(crate) fn step_out_command() -> Command {
+    Command::new(STEP_OUT, "Step Out").with_shortcut("Shift+F11").with_icon("step-out").with_agent_access(RUNS_PROGRAMS)
 }
 
 /// Returns the command for Start Without Debugging (STARTBAR-001, STARTBAR-022).
