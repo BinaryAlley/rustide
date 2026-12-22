@@ -49,6 +49,11 @@ The stages are shared by the three specs of this folder.
   (OPTDEBUG-001; observed as on).
 - **DEBUGRUN-005** (stage 1) — **A console program** runs in a console window of its own. After the session ends it
   stays open until the user closes it, unless the option closes it (OPTDEBUG-001; observed with the option off).
+- **DEBUGRUN-006** (stage 1) — **Until Rustide can give a debugged console program a window** (open question 4): what
+  the program writes to its standard output and standard error goes to the Output window's source "Debug"
+  (DEBUGRUN-025), in the order it comes, and the program gets no input: reading from its standard input finds it at its
+  end. No console window opens. Start Without Debugging keeps its console window (STARTBAR-023). (decision: the debugger
+  starts the program itself and hands on what it writes, and has no way to start it in a window of ours.)
 
 ### Toolbar and menu
 
@@ -128,7 +133,13 @@ The stages are shared by the three specs of this folder.
   ended threads, exceptions, messages of breakpoints (observed, except the messages). It is chosen when a session starts
   (observed).
 - **DEBUGRUN-026** (stage 1) — **The debugger breaks down or does not answer**: the session ends, the user is told, and
-  the editor goes on working (decision).
+  the editor goes on working (decision). It broke down when its process ends, when it cannot be started, or when it
+  sends something that is not a message of the Debug Adapter Protocol as Rustide knows it. It does not answer when one
+  request stays without an answer for 20 seconds (decision: the pinned debugger gives up a request of its own accord
+  after 15 seconds and says so). The debugger's process, and the program if the debugger started it, are ended then. A
+  message is at most 16 MiB long; a longer one counts as breaking down, and is not read.
+- **DEBUGRUN-027** (stage 1) — **A request that is no longer wanted** is cancelled at the debugger, and an answer that
+  comes all the same is dropped (decision; AGENTS.md rule 26 asks the same of the language host).
 
 ### Stepping
 
@@ -242,3 +253,8 @@ THEMEDARK-308 to THEMEDARK-312.
    front then, so it was not captured.
 2. What does the product show for a frame without a source?
 3. Is the exception window also shown for an exception the program handles later, and with which heading?
+4. Where does a console program get its console under the debugger (DEBUGRUN-005)? The pinned debugger starts the
+   program itself, with its standard streams led to the debugger, so the program has no window and no keyboard.
+   DEBUGRUN-006 says what Rustide does until this is answered. Ways that were looked at: starting the program in the
+   console host and attaching the debugger to it afterwards, which misses breakpoints in what runs first; a debugger
+   that can start the program in a console that the IDE gives it, which the pinned one cannot.
