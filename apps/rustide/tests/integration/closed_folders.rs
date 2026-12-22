@@ -9,13 +9,14 @@ use rustide_git::{
     GitServiceOptions, RepositoryReading,
     fixtures::{FakeRepositoryReader, RepositorySnapshotFixture, RepositorySnapshotOverrides},
 };
+use rustide_language::{SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
 use rustide_platform::FolderWatch;
 use rustide_testkit::{Override, link_folder};
 use rustide_user_interface::{CommandDispatcher, ErrorListService, OutputService, SettingsRegistry};
 use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, OutputEntry, OutputMessage, Severity, SourcePosition};
 use serde_json::{Value, json};
 
-use crate::edit_shell::EditShell;
+use crate::{edit_shell::EditShell, editor_context_menu::use_language_service};
 
 /// What an agent is told about Git's folder.
 const GIT_REFUSAL: &str = "This did not run. AI agents cannot use Git's own data folder.";
@@ -836,5 +837,71 @@ fn answer_request_when_an_agent_works_with_ordinary_files_should_let_it() {
         // Assert
         assert!(outcomes.iter().all(|outcome| matches!(outcome, RunOutcome::Completed { .. })), "case: {name}, outcomes: {outcomes:?}");
         assert_eq!(shell.content(name).on_disk, Some(format!("changed {TEXT}")), "case: {name}");
+    }
+}
+
+/// The text of the document that the tests of Peek Definition peek from: a use of a name at byte 12. It shares no word with [`TEXT`].
+const PEEKING: &str = "class Use { Target target; }\n";
+
+/// A file in the folder `.rt` of the solution, which is closed to agents for reading too (MCPOPTIONS-054).
+const SAVED: &str = ".rt/saves/Notes.txt";
+
+/// Returns the workbench of [`ClosedFolderShell::new`] with the file [`SAVED`], and with `Peeking.cs` of the solution's folder open as a person opens it, the
+/// caret in a name whose definition a language service finds at the first line of the file `name`.
+///
+/// # Errors
+///
+/// Returns why the workbench could not be set up or a file could not be written.
+fn peeking_shell(name: &str) -> Result<ClosedFolderShell, Box<dyn Error>> {
+    let shell = ClosedFolderShell::with_data_folder("store", |prepared| prepared.write(SAVED))?;
+    let service = Arc::new(FakeLanguageService::default());
+    use_language_service(&shell.shell, &service);
+    shell.shell.open("Peeking.cs", PEEKING)?;
+    shell.shell.run("editor.set-selection", &[("anchor", "12"), ("head", "12")]);
+    let place = SymbolLocation { path: shell.path(name), start_line: 1, start_column: 1, end_line: 1, end_column: 6, code: Vec::new() };
+    service.set_symbol_locations(SymbolRelation::Definition, vec![place]);
+    Ok(shell)
+}
+
+/// Covers GITBASE-098, "for files, not only for paths in a command", and MCPOPTIONS-054 for the folder `.rt`, which is closed for reading too: a definition
+/// that the language service finds in such a file is one more way to name it. Peek Definition shows an agent no text of the file; a person sees it.
+#[test]
+fn answer_request_when_an_agent_peeks_at_a_definition_in_a_closed_file_should_show_no_text_of_it() {
+    for name in [HOOK, STORED_HOOK, SAVED] {
+        // Arrange
+        let shell = peeking_shell(name).expect("the workbench opens");
+
+        // Act
+        let outcome = run_as_an_agent(&shell, "edit.peek-definition", &[]);
+
+        // Assert
+        let shown = shell.shell.state("shell.documents").to_string();
+        assert!(shown.contains("class Use"), "case: {name}: the state shows the document that was peeked from");
+        assert!(!shown.contains("gamma") && !shown.contains("alpha beta"), "case: {name}, outcome: {outcome:?}, shown: {shown}");
+        shell.shell.run("edit.peek-definition", &[("path", &shell.argument("Peeking.cs"))]);
+        shell.settle();
+        assert!(shell.shell.state("shell.documents").to_string().contains("gamma"), "a person sees it: {name}");
+    }
+}
+
+/// Covers PEEK-011, GITBASE-098 and MCPOPTIONS-054: the file of a promoted peek view opens on behalf of whoever runs the command, so an agent that promotes
+/// the peek view of a person on a closed file is refused; no document opens and the peek view stays as it is.
+#[test]
+fn answer_request_when_an_agent_promotes_a_peek_view_on_a_closed_file_should_refuse_to_open_it() {
+    for (name, refusal) in CLOSED_FILES.into_iter().chain([(SAVED, "This did not run. AI agents can")]) {
+        // Arrange
+        let shell = peeking_shell(name).expect("the workbench opens");
+        shell.shell.run("edit.peek-definition", &[]);
+        shell.settle();
+        let view = shell.shell.editor().get("peekDefinition").cloned();
+
+        // Act
+        let outcome = run_as_an_agent(&shell, "editor.peek-promote", &[]);
+
+        // Assert
+        assert!(view.as_ref().is_some_and(Value::is_object), "case: {name}: the person has a peek view");
+        assert!(is_refused(&outcome, refusal), "case: {name}, outcome: {outcome:?}");
+        assert_eq!(shell.document(name), None, "case: {name}: no document opened");
+        assert_eq!(shell.shell.editor().get("peekDefinition").cloned(), view, "case: {name}: PEEK-011: the peek view stays as it is");
     }
 }
