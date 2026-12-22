@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Rustide.Host.Protocol;
+using Rustide.Host.Tests.Fixtures;
 
 namespace Rustide.Host.Tests.Protocol;
 
@@ -465,6 +467,7 @@ public sealed class MessageCodecDecodeTests
     [InlineData("commit with a commit character as a number", """{"type":"completionCommitRequest","body":{"requestId":11,"path":"p","version":4,"entryId":1,"commitCharacter":40}}""")]
     [InlineData("commit with an entry too large", """{"type":"completionCommitRequest","body":{"requestId":11,"path":"p","version":4,"entryId":4294967296,"commitCharacter":null}}""")]
     [InlineData("commit response, a message from the host", """{"type":"completionCommitResponse","body":{"requestId":11,"outcome":{"kind":"cancelled"}}}""")]
+    [InlineData("symbol location response, a message from the host", """{"type":"symbolLocationResponse","body":{"requestId":9,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"C:/Sample/Shelf.cs","startLine":3,"startColumn":14,"endLine":3,"endColumn":19,"code":[{"text":"class","classification":"keyword"},{"text":" ","classification":null},{"text":"Shelf","classification":"type.class"}]}]}}}""")]
     [InlineData("two messages on one line", """{"type":"cancelRequestNotification","body":{"requestId":1}}{"type":"cancelRequestNotification","body":{"requestId":1}}""")]
     public void DecodeMessageToHost_WhenLineIsNotAMessageToTheHost_ShouldThrowInvalidMessage(string kind, string line)
     {
@@ -547,5 +550,90 @@ public sealed class MessageCodecDecodeTests
         InvalidMessageException exception = Assert.Throws<InvalidMessageException>(Act);
         Assert.False(string.IsNullOrWhiteSpace(exception.Message), kind);
     }
+
+    /// <summary>
+    /// Covers GODEF-015. The host writes a symbol location response and never reads one; it is the protocol's JSON context,
+    /// with which the host's tests read what the host wrote, that has to read a code without parts as an empty list.
+    /// </summary>
+    [Fact]
+    public void Deserialize_WhenTheCodeOfASymbolLocationHasNoParts_ShouldReturnAnEmptyCode()
+    {
+        // Arrange
+        string body = SymbolLocationResponseBody("[]");
+
+        // Act
+        SymbolLocationResponse? response = JsonSerializer.Deserialize(body, HostOutput.TypeInfoOf<SymbolLocationResponse>());
+
+        // Assert
+        Assert.NotNull(response);
+        SymbolLocationOutcome.Completed completed = Assert.IsType<SymbolLocationOutcome.Completed>(response.Outcome);
+        Assert.Empty(Assert.Single(completed.Locations).Code);
+    }
+
+    /// <summary>Covers GODEF-015: the body is the example of the requirement, which the Rust crate writes in its wire-format tests.</summary>
+    [Fact]
+    public void Deserialize_WhenBodyIsASymbolLocationResponse_ShouldReturnThePartsOfTheCodeInOrder()
+    {
+        // Arrange
+        const string Body = """{"requestId":9,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"C:/Sample/Shelf.cs","startLine":3,"startColumn":14,"endLine":3,"endColumn":19,"code":[{"text":"class","classification":"keyword"},{"text":" ","classification":null},{"text":"Shelf","classification":"type.class"}]}]}}""";
+
+        // Act
+        SymbolLocationResponse? response = JsonSerializer.Deserialize(Body, HostOutput.TypeInfoOf<SymbolLocationResponse>());
+
+        // Assert
+        Assert.NotNull(response);
+        SymbolLocationOutcome.Completed completed = Assert.IsType<SymbolLocationOutcome.Completed>(response.Outcome);
+        (string Text, string? Classification)[] expected = [("class", "keyword"), (" ", null), ("Shelf", "type.class")];
+        Assert.Equal(expected, Assert.Single(completed.Locations).Code.Select(part => (part.Text, part.Classification)));
+    }
+
+    /// <summary>Covers GODEF-015: a part has exactly the fields <c>text</c> and <c>classification</c>.</summary>
+    [Theory]
+    [InlineData("a field the protocol does not define", """[{"text":"class","classification":"keyword","extra":1}]""", "extra")]
+    [InlineData("no text", """[{"classification":"keyword"}]""", "text")]
+    [InlineData("no classification", """[{"text":"class"}]""", "classification")]
+    public void Deserialize_WhenAPartOfASymbolLocationCodeHasAnUnknownOrMissingField_ShouldThrowNamingTheField(string kind, string code, string field)
+    {
+        // Arrange
+        string body = SymbolLocationResponseBody(code);
+
+        // Act
+        void Act() => JsonSerializer.Deserialize(body, HostOutput.TypeInfoOf<SymbolLocationResponse>());
+
+        // Assert
+        JsonException exception = Assert.Throws<JsonException>(Act);
+        Assert.True(exception.Message.Contains(field, StringComparison.Ordinal), $"{kind}: {exception.Message}");
+    }
+
+    /// <summary>Covers GODEF-015: a code is a list of parts, each with a text and a classification name or <c>null</c>.</summary>
+    [Theory]
+    [InlineData("code that is a string, as in version 13", "\"class Shelf\"")]
+    [InlineData("code that is a number", "1")]
+    [InlineData("code that is null", "null")]
+    [InlineData("code that is one part outside a list", """{"text":"class","classification":"keyword"}""")]
+    [InlineData("part that is a string", """["class"]""")]
+    [InlineData("part that is a number", "[7]")]
+    [InlineData("text that is a number", """[{"text":1,"classification":"keyword"}]""")]
+    [InlineData("text that is a boolean", """[{"text":true,"classification":"keyword"}]""")]
+    [InlineData("text that is null", """[{"text":null,"classification":"keyword"}]""")]
+    [InlineData("classification that is a number", """[{"text":"class","classification":7}]""")]
+    [InlineData("classification that is a boolean", """[{"text":"class","classification":false}]""")]
+    [InlineData("classification that is an object", """[{"text":"class","classification":{"name":"keyword"}}]""")]
+    [InlineData("wrong part after a well-formed one", """[{"text":"class","classification":"keyword"},{"text":2,"classification":null}]""")]
+    public void Deserialize_WhenTheCodeOfASymbolLocationIsNotAListOfParts_ShouldThrowJsonException(string kind, string code)
+    {
+        // Arrange
+        string body = SymbolLocationResponseBody(code);
+
+        // Act
+        void Act() => JsonSerializer.Deserialize(body, HostOutput.TypeInfoOf<SymbolLocationResponse>());
+
+        // Assert
+        JsonException exception = Assert.Throws<JsonException>(Act);
+        Assert.False(string.IsNullOrWhiteSpace(exception.Message), kind);
+    }
+
+    private static string SymbolLocationResponseBody(string code) =>
+        """{"requestId":9,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"C:/Sample/Shelf.cs","startLine":3,"startColumn":14,"endLine":3,"endColumn":19,"code":""" + code + "}]}}";
 
 }

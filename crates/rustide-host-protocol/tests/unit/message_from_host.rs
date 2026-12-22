@@ -86,7 +86,7 @@ fn serialize_when_message_is_a_highlight_symbol_response_should_name_its_type_an
     assert_eq!(round_tripped, message);
 }
 
-/// Covers GODEF-010.
+/// Covers GODEF-010 and GODEF-015.
 #[test]
 fn serialize_when_message_is_a_symbol_location_response_should_name_its_type_and_return_when_read_again() {
     // Arrange
@@ -100,7 +100,11 @@ fn serialize_when_message_is_a_symbol_location_response_should_name_its_type_and
                 start_column: 2,
                 end_line: 1,
                 end_column: 7,
-                code: "class Shelf".to_owned(),
+                code: vec![
+                    DescriptionPart { text: "class".to_owned(), classification: Some("keyword".to_owned()) },
+                    DescriptionPart { text: " ".to_owned(), classification: None },
+                    DescriptionPart { text: "Shelf".to_owned(), classification: Some("type.class".to_owned()) },
+                ],
             }],
         },
     });
@@ -111,7 +115,10 @@ fn serialize_when_message_is_a_symbol_location_response_should_name_its_type_and
     // Assert
     assert_eq!(
         json,
-        r#"{"type":"symbolLocationResponse","body":{"requestId":2,"outcome":{"kind":"completed","symbol":"Shelf","locations":[{"path":"C:/a.cs","startLine":1,"startColumn":2,"endLine":1,"endColumn":7,"code":"class Shelf"}]}}}"#
+        concat!(
+            r#"{"type":"symbolLocationResponse","body":{"requestId":2,"outcome":{"kind":"completed","symbol":"Shelf","locations":[{"path":"C:/a.cs","startLine":1,"startColumn":2,"endLine":1,"endColumn":7,"#,
+            r#""code":[{"text":"class","classification":"keyword"},{"text":" ","classification":null},{"text":"Shelf","classification":"type.class"}]}]}}}"#,
+        )
     );
     let round_tripped: MessageFromHost = serde_json::from_str(&json).expect("serialized output always deserializes");
     assert_eq!(round_tripped, message);

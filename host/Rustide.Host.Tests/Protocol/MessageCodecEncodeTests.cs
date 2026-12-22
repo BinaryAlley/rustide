@@ -43,6 +43,17 @@ public sealed class MessageCodecEncodeTests
         Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":1}}""" + "\n", line);
     }
 
+    /// <summary>Covers GODEF-015: the host announces protocol version 14, which writes a location's code as parts.</summary>
+    [Fact]
+    public void EncodeLine_WhenTheHostAnnouncesItsProtocolVersion_ShouldWriteVersion14()
+    {
+        // Act
+        string line = Encode(new HostReadyNotification(ProtocolVersion.Current));
+
+        // Assert
+        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":14}}""" + "\n", line);
+    }
+
     [Fact]
     public void EncodeLine_WhenMessageIsLanguageKnowledgeChangedNotification_ShouldProduceTheWireFormat()
     {
@@ -240,9 +251,10 @@ public sealed class MessageCodecEncodeTests
         Assert.Equal("""{"type":"highlightSymbolResponse","body":""" + expectedBody + "}\n", line);
     }
 
-    /// <summary>Covers GODEF-010.</summary>
+    /// <summary>Covers GODEF-010 and GODEF-015: the completed body is the example of GODEF-015.</summary>
     [Theory]
-    [InlineData("completed", """{"requestId":9,"outcome":{"kind":"completed","symbol":"Shelf","locations":[{"path":"C:/Sample/Shelf.cs","startLine":3,"startColumn":14,"endLine":3,"endColumn":19,"code":"class Shelf"}]}}""")]
+    [InlineData("completed", """{"requestId":9,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"C:/Sample/Shelf.cs","startLine":3,"startColumn":14,"endLine":3,"endColumn":19,"code":[{"text":"class","classification":"keyword"},{"text":" ","classification":null},{"text":"Shelf","classification":"type.class"}]}]}}""")]
+    [InlineData("a code without parts", """{"requestId":9,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"C:/Sample/Shelf.cs","startLine":3,"startColumn":14,"endLine":3,"endColumn":19,"code":[]}]}}""")]
     [InlineData("no destination", """{"requestId":9,"outcome":{"kind":"completed","symbol":"","locations":[]}}""")]
     [InlineData("cancelled", """{"requestId":9,"outcome":{"kind":"cancelled"}}""")]
     [InlineData("failed", """{"requestId":9,"outcome":{"kind":"failed","message":"the position is after the text"}}""")]
@@ -251,7 +263,10 @@ public sealed class MessageCodecEncodeTests
         // Arrange
         SymbolLocationOutcome outcome = kind switch
         {
-            "completed" => new SymbolLocationOutcome.Completed("Shelf", [new SymbolLocation("C:/Sample/Shelf.cs", 3, 14, 3, 19, "class Shelf")]),
+            "completed" => new SymbolLocationOutcome.Completed(
+                "ValueObject",
+                [new SymbolLocation("C:/Sample/Shelf.cs", 3, 14, 3, 19, [new DescriptionPart("class", "keyword"), new DescriptionPart(" ", null), new DescriptionPart("Shelf", "type.class")])]),
+            "a code without parts" => new SymbolLocationOutcome.Completed("ValueObject", [new SymbolLocation("C:/Sample/Shelf.cs", 3, 14, 3, 19, [])]),
             "no destination" => new SymbolLocationOutcome.Completed("", []),
             "cancelled" => new SymbolLocationOutcome.Cancelled(),
             _ => new SymbolLocationOutcome.Failed("the position is after the text"),
@@ -262,6 +277,32 @@ public sealed class MessageCodecEncodeTests
 
         // Assert
         Assert.Equal("""{"type":"symbolLocationResponse","body":""" + expectedBody + "}\n", line);
+    }
+
+    /// <summary>Covers GODEF-015: what the host writes for a code, the protocol's JSON context reads back as the same parts.</summary>
+    [Fact]
+    public void EncodeLine_WhenASymbolLocationResponseIsReadBack_ShouldReturnTheSamePartsOfEachCode()
+    {
+        // Arrange
+        SymbolLocationResponse response = new(
+            9,
+            new SymbolLocationOutcome.Completed(
+                "ValueObject",
+                [
+                    new SymbolLocation("C:/Sample/Shelf.cs", 3, 14, 3, 19, [new DescriptionPart("class", "keyword"), new DescriptionPart(" ", null), new DescriptionPart("é𝄞\n", "type.class")]),
+                    new SymbolLocation("C:/Sample/Empty.cs", 1, 1, 1, 1, []),
+                ]));
+
+        // Act
+        string line = Encode(response);
+
+        // Assert
+        SymbolLocationResponse readBack = Assert.IsType<SymbolLocationResponse>(ReadBack(line));
+        SymbolLocationOutcome.Completed completed = Assert.IsType<SymbolLocationOutcome.Completed>(readBack.Outcome);
+        (string Text, string? Classification)[] expected = [("class", "keyword"), (" ", null), ("é𝄞\n", "type.class")];
+        Assert.Equal(2, completed.Locations.Count);
+        Assert.Equal(expected, completed.Locations[0].Code.Select(part => (part.Text, part.Classification)));
+        Assert.Empty(completed.Locations[1].Code);
     }
 
     /// <summary>Covers SYMINFO-040 and SYMINFO-041.</summary>
@@ -560,6 +601,15 @@ public sealed class MessageCodecEncodeTests
             ])),
             new InheritanceMarginResponse(27, new InheritanceMarginOutcome.Cancelled()),
             new InheritanceMarginResponse(28, new InheritanceMarginOutcome.Failed("é𝄞")),
+            new SymbolLocationResponse(29, new SymbolLocationOutcome.Completed(
+                "é𝄞",
+                [
+                    new SymbolLocation("C:/Sample/é𝄞.cs", 1, 2, 3, uint.MaxValue, [new DescriptionPart("class", "keyword"), new DescriptionPart(" é𝄞 \" <&>\n", null)]),
+                    new SymbolLocation("p", uint.MaxValue, 1, uint.MaxValue, 1, []),
+                ])),
+            new SymbolLocationResponse(30, new SymbolLocationOutcome.Completed("", [])),
+            new SymbolLocationResponse(31, new SymbolLocationOutcome.Cancelled()),
+            new SymbolLocationResponse(32, new SymbolLocationOutcome.Failed("é𝄞")),
         ];
 
         foreach (IMessageFromHost message in messages)
@@ -615,6 +665,7 @@ public sealed class MessageCodecEncodeTests
             "countReferencesResponse" => body.Deserialize(HostOutput.TypeInfoOf<CountReferencesResponse>()),
             "completionCommitResponse" => body.Deserialize(HostOutput.TypeInfoOf<CompletionCommitResponse>()),
             "inheritanceMarginResponse" => body.Deserialize(HostOutput.TypeInfoOf<InheritanceMarginResponse>()),
+            "symbolLocationResponse" => body.Deserialize(HostOutput.TypeInfoOf<SymbolLocationResponse>()),
             _ => null,
         };
         Assert.NotNull(message);

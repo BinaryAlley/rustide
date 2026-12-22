@@ -34,7 +34,7 @@ internal static class LocatedText
                     break;
                 case '»':
                     Assert.NotNull(start);
-                    expected.Add(new SymbolLocation(path, start!.Value.Line, start.Value.Column, line, column, ""));
+                    expected.Add(new SymbolLocation(path, start!.Value.Line, start.Value.Column, line, column, []));
                     start = null;
                     break;
                 default:

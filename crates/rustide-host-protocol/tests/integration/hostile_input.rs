@@ -65,22 +65,70 @@ fn decode_message_from_host_when_completion_answer_is_malformed_should_return_in
     }
 }
 
-/// Covers GODEF-010 and GODEF-012.
+/// Covers GODEF-010, GODEF-012 and GODEF-015.
 #[test]
 fn decode_message_from_host_when_a_symbol_location_answer_is_malformed_should_return_invalid_message() {
     // Arrange
     let cases = [
         (
             "a negative line",
-            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":-1,"startColumn":1,"endLine":1,"endColumn":1,"code":"class Shelf"}]}}}"#,
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":-1,"startColumn":1,"endLine":1,"endColumn":1,"code":[]}]}}}"#,
         ),
         (
             "a line past 32 bits",
-            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":4294967296,"code":"class Shelf"}]}}}"#,
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":4294967296,"code":[]}]}}}"#,
         ),
         (
             "a location without a path",
-            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":"class Shelf"}]}}}"#,
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":[]}]}}}"#,
+        ),
+        (
+            "a code that is a string, as in version 13",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":"class Shelf"}]}}}"#,
+        ),
+        (
+            "a code that is null",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":null}]}}}"#,
+        ),
+        (
+            "a part that is a string",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":["class Shelf"]}]}}}"#,
+        ),
+        (
+            "a part without any field",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":[{}]}]}}}"#,
+        ),
+        (
+            "a part without its text",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":[{"classification":"keyword"}]}]}}}"#,
+        ),
+        (
+            "a part without its classification",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":[{"text":"class"}]}]}}}"#,
+        ),
+        (
+            "a part with a field the protocol does not define",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":[{"text":"class","classification":"keyword","start":0}]}]}}}"#,
+        ),
+        (
+            "a part with its text twice",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":[{"text":"class","text":"struct","classification":"keyword"}]}]}}}"#,
+        ),
+        (
+            "a text that is a number",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":[{"text":1,"classification":"keyword"}]}]}}}"#,
+        ),
+        (
+            "a text that is half a character",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":[{"text":"\uD834","classification":null}]}]}}}"#,
+        ),
+        (
+            "a classification that is a number",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":[{"text":"class","classification":1}]}]}}}"#,
+        ),
+        (
+            "a code cut off inside a part",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":[{"text":"class","classi"#,
         ),
         (
             "a location without a code",
@@ -122,6 +170,53 @@ fn decode_message_from_host_when_a_symbol_location_answer_is_empty_should_decode
         panic!("a well-formed answer decodes: {:?}", result.as_ref().map(|_| ()));
     };
     assert!(matches!(&response.outcome, SymbolLocationOutcome::Completed { symbol, locations } if symbol.is_empty() && locations.is_empty()));
+}
+
+/// Covers GODEF-015.
+#[test]
+fn decode_message_from_host_when_a_symbol_location_answer_has_a_code_should_decode_its_parts_in_order() {
+    // Act
+    let result = decode_message_from_host(concat!(
+        r#"{"type":"symbolLocationResponse","body":{"requestId":9,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"C:/Sample/Shelf.cs","startLine":3,"startColumn":14,"endLine":3,"endColumn":19,"#,
+        r#""code":[{"text":"class","classification":"keyword"},{"text":" ","classification":null},{"text":"Shelf","classification":"type.class"}]}]}}}"#,
+    ));
+
+    // Assert
+    let Ok(MessageFromHost::SymbolLocationResponse(response)) = result else {
+        panic!("a well-formed answer decodes: {:?}", result.as_ref().map(|_| ()));
+    };
+    let SymbolLocationOutcome::Completed { locations, .. } = &response.outcome else {
+        panic!("the outcome is the completed one sent: {:?}", response.outcome);
+    };
+    let parts: Vec<(&str, Option<&str>)> =
+        locations.iter().flat_map(|location| &location.code).map(|part| (part.text.as_str(), part.classification.as_deref())).collect();
+    assert_eq!(parts, [("class", Some("keyword")), (" ", None), ("Shelf", Some("type.class"))]);
+}
+
+/// Covers GODEF-015.
+#[test]
+fn decode_message_from_host_when_a_symbol_location_code_is_huge_should_decode_every_part() {
+    // Arrange
+    let part_count = 20_000_usize;
+    let part_texts: Vec<String> = (0..part_count).map(|number| format!(r#"{{"text":"é𝄞\u0000{number}","classification":null}}"#)).collect();
+    let line = format!(
+        r#"{{"type":"symbolLocationResponse","body":{{"requestId":1,"outcome":{{"kind":"completed","symbol":"ValueObject","locations":[{{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":[{}]}}]}}}}}}"#,
+        part_texts.join(",")
+    );
+
+    // Act
+    let result = decode_message_from_host(&line);
+
+    // Assert
+    let Ok(MessageFromHost::SymbolLocationResponse(response)) = result else {
+        panic!("a huge but well-formed code decodes: {:?}", result.as_ref().map(|_| ()));
+    };
+    let SymbolLocationOutcome::Completed { locations, .. } = &response.outcome else {
+        panic!("the outcome is the completed one sent: {:?}", response.outcome);
+    };
+    let parts: Vec<&str> = locations.iter().flat_map(|location| &location.code).map(|part| part.text.as_str()).collect();
+    assert_eq!(parts.len(), part_count);
+    assert!(parts.iter().all(|text| text.starts_with("é𝄞\0")), "every part keeps its multi-byte and NUL characters");
 }
 
 #[test]
