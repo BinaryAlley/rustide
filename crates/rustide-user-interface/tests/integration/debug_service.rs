@@ -559,3 +559,53 @@ fn global_when_the_name_of_the_output_is_taken_should_still_run_sessions() {
     assert_eq!((begun, is_running, has_ended), (Ok(()), true, true), "progress: {:?}", progress());
     assert_eq!(taken.map(|output| output.snapshot().line_count()), Ok(0));
 }
+
+/// Returns the names of the outputs that the state `output.text` lists.
+fn listed_outputs(debugged: &DebuggedShell) -> Value {
+    debugged.shell.state("output.text").get("outputs").cloned().unwrap_or_default()
+}
+
+/// Covers DEBUGRUN-025: a Rustide in which nothing was debugged has no output named "Debug". The state `output.text` has nothing of one, and the name is
+/// still free for whoever registers it.
+#[test]
+fn global_when_nothing_was_debugged_should_have_no_output_debug() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let (listed, chosen) = (listed_outputs(&debugged), debugged.output().0);
+
+    // Act
+    let registered = debugged.shell.context.update(|app| OutputService::register(app, "Debug").map(|_| ()));
+
+    // Assert
+    assert_eq!((listed, chosen), (json!([]), Value::Null));
+    assert_eq!(registered, Ok(()), "the name was taken before anything was debugged");
+    assert_eq!(debugged.session(), json!({"state": "stopped"}));
+}
+
+/// Covers DEBUGRUN-025: the output "Debug" comes with the first session, which chooses it, and the sessions that follow write to the same one.
+#[test]
+fn begin_when_it_is_the_first_session_should_bring_the_output_debug_for_all_sessions() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let listed_before = listed_outputs(&debugged);
+
+    // Act
+    let first = debugged.begin_running(1).expect("the program of the first session runs");
+    let (listed, chosen) = (listed_outputs(&debugged), debugged.output().0);
+    let registered = debugged.shell.context.update(|app| OutputService::register(app, "Debug").map(|_| ()));
+    first.write("stdout", "the first session\n");
+    first.exit(0);
+    let has_ended = debugged.wait_for_state("stopped");
+    let second = debugged.begin_running(2).expect("the program of the second session runs");
+    second.write("stdout", "the second session\n");
+    let has_written = debugged.wait_for_line("the second session").is_some();
+
+    // Assert
+    assert_eq!(listed_before, json!([]));
+    assert_eq!((listed, chosen), (json!(["Debug"]), json!("Debug")));
+    assert_eq!(registered, Err("Debug"), "the session has the output of this name");
+    assert!(has_ended && has_written, "output: {:?}", debugged.output());
+    let lines = debugged.output().1;
+    let position_of = |text: &str| lines.iter().position(|(line, _)| line.contains(text));
+    assert!(position_of("the first session") < position_of("the second session") && position_of("the first session").is_some(), "{lines:?}");
+}

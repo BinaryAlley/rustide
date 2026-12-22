@@ -35,13 +35,14 @@ impl Global for MainDebug {}
 /// - Whoever shows something of the session observes the service's entity, which notifies on every change, and reads it: [`DebugService::phase`] for what
 ///   enables commands, [`DebugService::progress_of`] for the start that began a session. How the last start ended stays known until the next session is begun.
 /// - The state `debug.session` tells the session to agents (DEBUGRUN-076). The output "Debug" gets what the program writes and what the debugger reports, and
-///   is chosen when a session is begun (DEBUGRUN-006, DEBUGRUN-025).
+///   is chosen when a session is begun (DEBUGRUN-006, DEBUGRUN-025). The service registers it when the first session is begun, so a Rustide in which nothing is
+///   debugged has no output of this name.
 ///
 /// The service registers no command. The commands of a session belong to the feature that starts programs, which runs them through this service
 /// (DEBUGRUN-075).
 pub struct DebugService {
-    /// The output "Debug".
-    output: OutputText,
+    /// The output "Debug", from the first session on.
+    output: Option<OutputText>,
     /// The session, or the debugger that is being started for one.
     run: Option<DebugRun>,
     /// What the state tells of how the last session ended.
@@ -75,16 +76,12 @@ impl DebugService {
         if let Some(main) = app.try_global::<MainDebug>() {
             return main.0.clone();
         }
-        let output = OutputService::register(app, DEBUG_OUTPUT).unwrap_or_else(|name| {
-            tracing::error!("another feature has taken the output {name}, so what the debugger reports is shown nowhere");
-            OutputText::new(OutputLimits::default())
-        });
         let service = app.new(|context| {
             let quit = context.on_app_quit(|this: &mut Self, quit_context| {
                 this.end_everything(quit_context);
                 async {}
             });
-            Self { output, run: None, last_end: None, last_outcome: None, _quit: quit }
+            Self { output: None, run: None, last_end: None, last_outcome: None, _quit: quit }
         });
         app.set_global(MainDebug(service.clone()));
         service
@@ -114,8 +111,8 @@ impl DebugService {
         self.last_outcome.as_ref().filter(|(ended, _)| *ended == number).map(|(_, progress)| progress.clone())
     }
 
-    /// Begins the session of `start`: chooses the output "Debug", starts the debugger and hands it the program (DEBUGRUN-020, DEBUGRUN-025). The state
-    /// shows the session once the debugger has taken up the conversation.
+    /// Begins the session of `start`: chooses the output "Debug", which the first session brings, starts the debugger and hands it the program
+    /// (DEBUGRUN-020, DEBUGRUN-025). The state shows the session once the debugger has taken up the conversation.
     ///
     /// # Errors
     ///
@@ -125,6 +122,12 @@ impl DebugService {
         if let Some(run) = &self.run {
             let state = run.session.state().name();
             return Err(if run.session.has_begun() { DebugServiceError::SessionExists { state } } else { DebugServiceError::DebuggerStarting });
+        }
+        if self.output.is_none() {
+            self.output = Some(OutputService::register(context, DEBUG_OUTPUT).unwrap_or_else(|name| {
+                tracing::error!("another feature has taken the output {name}, so what the debugger reports is shown nowhere");
+                OutputText::new(OutputLimits::default())
+            }));
         }
         OutputService::choose(context, DEBUG_OUTPUT);
         let DebugStart { number, project, name, launch, connect } = start;
@@ -325,10 +328,11 @@ impl DebugService {
 
     /// Writes `text` to the output "Debug", its lines of `kind`, or of no kind when it is what a program wrote (OUTCOLOR-003).
     fn write(&self, kind: Option<OutputLineKind>, text: String) {
+        let Some(output) = &self.output else { return };
         let entries = [OutputEntry { text, project_number: None, message: None }];
         match kind {
-            Some(kind) => self.output.append_as(kind, entries),
-            None => self.output.append(entries),
+            Some(kind) => output.append_as(kind, entries),
+            None => output.append(entries),
         }
     }
 
