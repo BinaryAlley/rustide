@@ -18,7 +18,7 @@ Right-clicking in the text editor opens a menu of commands for the code at the p
   | 2 | Rename... | F2 | rename | `edit.rename` | no |
   | 3 | Remove and Sort Usings | Ctrl+R, Ctrl+G | none | `edit.remove-and-sort-usings` | no |
   | — | | | | | |
-  | 4 | Peek Definition | Alt+F12 | peek-definition | `edit.peek-definition` | no |
+  | 4 | Peek Definition | Alt+F12 | peek-definition | `edit.peek-definition` | yes (PEEK-001) |
   | 5 | Go To Definition | F12 | go-to-definition | `edit.go-to-definition` | yes |
   | 6 | Go To Base | Alt+Home | none | `edit.go-to-base` | yes |
   | 7 | Go To Implementation | Ctrl+F12 | none | `edit.go-to-implementation` | yes |

@@ -692,6 +692,23 @@ are there.
   background (THEMEDARK-062) and then the scroll bar track, #2E2E2E (THEMEDARK-017). A pane is at least 48 px high
   while the divider is dragged (decision, not observed).
 
+### Peek view
+
+Observed in the operator's captures of 2026-12-22 (PEEK-004 to PEEK-010). THEMEDARK-406 to THEMEDARK-419 are kept for
+this feature and not used yet.
+
+- **THEMEDARK-400** — Background of an editor embedded between the lines of another (PEEK-005): #001F33. Its text,
+  line numbers, margins, the frame of the caret's line and its bottom bar keep the colors of a document's editor.
+- **THEMEDARK-401** — Lines that close an embedded editor at the top and at the bottom (PEEK-009): #007ACC, 1 px.
+- **THEMEDARK-402** — File tab of the peek view (PEEK-009): fill #3D3D3D, text #FAFAFA, border of 1 px in
+  THEMEDARK-401 at the left, the top and the right; 21 px high with the border, 4 px before the text. Its buttons
+  under the pointer are not captured and look as at rest.
+- **THEMEDARK-403** — Dots of the peek view (PEEK-010): circles of 8 px, 6 px apart. The dot of the definition shown is
+  filled #007ACC; the others are rings of 1.5 px in #666666 on the background.
+- **THEMEDARK-404** — Bar beside the lines of the peeked definition (PEEK-008): #3399FF, 4 px wide at 100% zoom.
+- **THEMEDARK-405** — Height of the peek view (PEEK-004): 366 px, from the top of the strip to the line at the bottom,
+  rounded up to whole rows of the document.
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -722,6 +739,7 @@ are there.
 | Groups, guide and code in a list, THEMEDARK-336 to THEMEDARK-338 | as listed | pixel runs along rows and columns, operator's capture; the expander's box is placed so that the triangle of our own icon stands where the captured one does |
 | Code coverage, THEMEDARK-260 to THEMEDARK-262 | as listed | #108718 and #FFA500: pixels of the margin bars in a published picture; the others not measured |
 | Dark tooltip and the boxes of the options pages, THEMEDARK-340 and THEMEDARK-341 | as listed | not measured; taken from the controls they name |
+| Peek view, THEMEDARK-400 to THEMEDARK-405 | as listed | pixel runs and pixel rows of the operator's three captures of 2026-12-22, which agree; the ring of a dot is between 1 and 2 px wide |
 
 ## Edge cases
 
