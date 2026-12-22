@@ -1121,6 +1121,26 @@ pub struct ThemeMetrics {
     pub peek_dots_right: LogicalPixels,
     /// How wide the bar beside the lines of the peeked definition is at 100% zoom (THEMEDARK-404).
     pub peek_definition_bar_width: LogicalPixels,
+    /// How wide the left pane of the Containers window is, with its lists (THEMEDARK-500).
+    pub containers_list_pane_width: LogicalPixels,
+    /// How high a tab of a tab strip inside a tool window is, with its frame (THEMEDARK-502).
+    pub tool_window_tab_height: LogicalPixels,
+    /// The space between the frame of such a tab and its text, at each side (THEMEDARK-502).
+    pub tool_window_tab_text_inset: LogicalPixels,
+    /// How wide the column Name of the Containers window's Environment and Labels is (THEMEDARK-504).
+    pub containers_name_column_width: LogicalPixels,
+    /// How wide each column of the Containers window's Ports is but the last (THEMEDARK-505).
+    pub containers_port_column_width: LogicalPixels,
+    /// How wide the column Type of the Containers window's Volumes is (THEMEDARK-506).
+    pub containers_volume_type_column_width: LogicalPixels,
+    /// How wide the columns Source and Destination of the Containers window's Volumes are (THEMEDARK-506).
+    pub containers_volume_path_column_width: LogicalPixels,
+    /// How wide the column Permissions of the Containers window's Volumes is (THEMEDARK-506).
+    pub containers_volume_permissions_column_width: LogicalPixels,
+    /// How wide the column # of the Containers window's Layers is (THEMEDARK-507).
+    pub containers_layer_number_column_width: LogicalPixels,
+    /// How wide the column Size of the Containers window's Layers is (THEMEDARK-507).
+    pub containers_layer_size_column_width: LogicalPixels,
     /// How many times as large as usual all this is, which is 1 but over a text that is zoomed ([`crate::Theme::over_text_at`]). For the few distances that
     /// are part of a drawing and no size of the theme.
     pub zoom_factor: f32,

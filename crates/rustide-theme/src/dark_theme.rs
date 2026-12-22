@@ -349,6 +349,7 @@ const fn dark_colors() -> ThemeColors {
         next_statement_text: ThemeColor::rgb(0x00, 0x00, 0x00),                 // THEMEDARK-312
         list_faded_text: ThemeColor::rgb(0x7B, 0x7B, 0x7B),                     // THEMEDARK-420
         list_warning_text: ThemeColor::rgb(0xFF, 0xDE, 0x91),                   // THEMEDARK-421
+        tool_window_tab_frame: ThemeColor::rgb(0x99, 0x99, 0x99),               // THEMEDARK-501
     }
 }
 
@@ -912,6 +913,16 @@ const fn dark_metrics() -> ThemeMetrics {
         peek_dot_ring: LogicalPixels::new(1.5),
         peek_dots_right: LogicalPixels::new(376.0),
         peek_definition_bar_width: LogicalPixels::new(4.0),
+        containers_list_pane_width: LogicalPixels::new(238.0),
+        tool_window_tab_height: LogicalPixels::new(23.0),
+        tool_window_tab_text_inset: LogicalPixels::new(6.0),
+        containers_name_column_width: LogicalPixels::new(240.0),
+        containers_port_column_width: LogicalPixels::new(120.0),
+        containers_volume_type_column_width: LogicalPixels::new(80.0),
+        containers_volume_path_column_width: LogicalPixels::new(280.0),
+        containers_volume_permissions_column_width: LogicalPixels::new(100.0),
+        containers_layer_number_column_width: LogicalPixels::new(40.0),
+        containers_layer_size_column_width: LogicalPixels::new(80.0),
         zoom_factor: 1.0,
     }
 }

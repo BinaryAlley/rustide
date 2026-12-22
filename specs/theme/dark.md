@@ -727,6 +727,25 @@ controls named. THEMEDARK-482 to THEMEDARK-499 are kept for this feature and not
   of the error disc, #F14B5C, the arrow of Low in the blue of the message disc, #51B4FF (inferred from THEMEDARK-216;
   the captured mark stands on a light page).
 
+### Containers window
+
+Observed in the operator's captures of 2026-12-22 (CONTAINERS-003, CONTAINERS-004). THEMEDARK-508 to THEMEDARK-539 are
+kept for this feature and not used yet.
+
+- **THEMEDARK-500** — Left pane of the Containers window (CONTAINERS-003): 238 px wide, then a line of 1 px in the
+  color of a tool window's border, #3D3D3D (THEMEDARK-002).
+- **THEMEDARK-501** — Frame around the selected tab of a tab strip inside a tool window (CONTAINERS-004): #999999,
+  1 px. The other tabs have no frame and no fill.
+- **THEMEDARK-502** — Tab of a tab strip inside a tool window: 23 px high with its frame; its text stands 6 px from
+  the frame at each side.
+- **THEMEDARK-503** — Text of such a tab: #FAFAFA while it is selected, #B2B2B2 otherwise, the colors of
+  THEMEDARK-019.
+- **THEMEDARK-504** — Columns of Environment and Labels (CONTAINERS-046): Name 240 px (decision, not observed).
+- **THEMEDARK-505** — Columns of Ports: 120 px each (decision, not observed).
+- **THEMEDARK-506** — Columns of Volumes: Type 80 px, Source and Destination 280 px each, Permissions 100 px
+  (decision, not observed).
+- **THEMEDARK-507** — Columns of Layers: # 40 px, Size 80 px (decision, not observed).
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -759,6 +778,8 @@ controls named. THEMEDARK-482 to THEMEDARK-499 are kept for this feature and not
 | Dark tooltip and the boxes of the options pages, THEMEDARK-340 and THEMEDARK-341 | as listed | not measured; taken from the controls they name |
 | Peek view, THEMEDARK-400 to THEMEDARK-405 | as listed | pixel runs and pixel rows of the operator's three captures of 2026-12-22, which agree; the ring of a dot is between 1 and 2 px wide |
 | Task List, THEMEDARK-480 and THEMEDARK-481 | as listed | sizes: pixel rows of the operator's capture of 2026-12-22; colors not measured, taken from the controls they name |
+| Containers window, THEMEDARK-500 to THEMEDARK-503 | as listed | pixel runs along rows and columns and the brightest pixel of the glyphs, operator's capture of 2026-12-22 |
+| Containers window, THEMEDARK-504 to THEMEDARK-507 | as listed | not measured; decisions |
 
 ## Edge cases
 

@@ -533,6 +533,38 @@ fn dark_theme_when_called_should_mark_a_debugging_session_with_its_measured_valu
     assert_ne!(theme.colors.status_bar_debugging_fill, theme.colors.status_bar_fill, "DEBUGRUN-002: a session shows in the status bar");
 }
 
+/// Covers CONTAINERS-003, CONTAINERS-004 and CONTAINERS-046.
+#[test]
+fn dark_theme_when_called_should_draw_the_containers_window_with_its_measured_values() {
+    // Arrange
+    let widths: [(&str, SizeToken); 7] = [
+        ("THEMEDARK-504 name", |metrics| metrics.containers_name_column_width),
+        ("THEMEDARK-505 port", |metrics| metrics.containers_port_column_width),
+        ("THEMEDARK-506 volume type", |metrics| metrics.containers_volume_type_column_width),
+        ("THEMEDARK-506 volume path", |metrics| metrics.containers_volume_path_column_width),
+        ("THEMEDARK-506 volume permissions", |metrics| metrics.containers_volume_permissions_column_width),
+        ("THEMEDARK-507 layer number", |metrics| metrics.containers_layer_number_column_width),
+        ("THEMEDARK-507 layer size", |metrics| metrics.containers_layer_size_column_width),
+    ];
+
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    let (colors, metrics) = (&theme.colors, &theme.metrics);
+    assert_eq!(colors.tool_window_tab_frame, ThemeColor::rgb(0x99, 0x99, 0x99), "THEMEDARK-501");
+    assert!(colors.tool_window_tab_frame.brightness() > colors.pane_border.brightness(), "THEMEDARK-501: the frame stands out from the pane's lines");
+    assert!(colors.text_primary.brightness() > colors.text_dim.brightness(), "THEMEDARK-503: the selected tab's text is the brighter one");
+    assert!(metrics.containers_list_pane_width.get() > 10.0 * metrics.tree_row_height.get(), "THEMEDARK-500: the pane has room for names");
+    assert!(metrics.tool_window_tab_height > metrics.tree_row_height, "THEMEDARK-502: a tab is higher than a row");
+    assert!(metrics.tool_window_tab_text_inset.get() > 0.0 && metrics.tool_window_tab_text_inset < metrics.tool_window_tab_height, "THEMEDARK-502");
+    for (case, width) in widths {
+        assert!(width(metrics) > metrics.list_cell_inset, "case: {case}");
+    }
+    assert!(metrics.containers_volume_path_column_width > metrics.containers_volume_type_column_width, "THEMEDARK-506: paths are longer than types");
+    assert!(metrics.containers_layer_number_column_width < metrics.containers_layer_size_column_width, "THEMEDARK-507");
+}
+
 /// Covers SESEARCH-006, SESEARCH-007, SESEARCH-011, SESEARCH-012, SESEARCH-014, SESEARCH-043, SESEARCH-046 and SESEARCH-068.
 #[test]
 fn dark_theme_when_called_should_color_the_solution_explorer_search_with_its_measured_values() {

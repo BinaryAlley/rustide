@@ -653,4 +653,6 @@ pub struct ThemeColors {
     pub list_faded_text: ThemeColor,
     /// The text of a cell that warns, such as the duration of a slow test (THEMEDARK-421).
     pub list_warning_text: ThemeColor,
+    /// The frame around the selected tab of a tab strip inside a tool window (THEMEDARK-501).
+    pub tool_window_tab_frame: ThemeColor,
 }
