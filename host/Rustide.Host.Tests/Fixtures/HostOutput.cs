@@ -100,7 +100,8 @@ internal sealed class HostOutput
         return (Required(envelope["type"]).GetValue<string>(), Required(envelope["body"]));
     }
 
-    private IReadOnlyList<T> BodiesOf<T>(string messageType)
+    /// <summary>Returns the messages of the type <paramref name="messageType"/> written so far, in order.</summary>
+    public IReadOnlyList<T> BodiesOf<T>(string messageType)
         where T : class =>
     [
         .. Lines.Select(ParseEnvelope)

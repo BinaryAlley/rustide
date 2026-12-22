@@ -183,7 +183,12 @@ internal sealed class BuildPlan
                 for (int position = start; position < end; position++)
                 {
                     Evaluation evaluation = evaluations[position - start];
-                    _projects[position] = _projects[position] with { IsReadable = evaluation.IsReadable, TargetFramework = evaluation.TargetFramework };
+                    _projects[position] = _projects[position] with
+                    {
+                        IsReadable = evaluation.IsReadable,
+                        TargetFramework = evaluation.TargetFramework,
+                        IsTestProject = evaluation.IsTestProject,
+                    };
                     foreach (string path in evaluation.References)
                     {
                         _needs[position].Add(PositionOf(path, _projects[position]));
@@ -232,21 +237,22 @@ internal sealed class BuildPlan
                 Dictionary<string, string> properties = WithPair(solutionProperties, project.Configuration, project.Platform);
                 ProjectInstance instance = Load(properties);
                 string targetFramework = instance.GetPropertyValue("TargetFramework");
-                IEnumerable<ProjectInstance> instances = [instance];
+                List<ProjectInstance> instances = [instance];
                 if (targetFramework.Length == 0)
                 {
-                    // A reference may be there for one target framework only.
-                    instances = instances.Concat(instance.GetPropertyValue("TargetFrameworks")
+                    // A reference may be there for one target framework only, and so may what a package says about the project.
+                    instances.AddRange(instance.GetPropertyValue("TargetFrameworks")
                         .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                         .Select(framework => Load(new Dictionary<string, string>(properties, StringComparer.OrdinalIgnoreCase) { ["TargetFramework"] = framework })));
                 }
                 string[] references = [.. instances.SelectMany(each => each.GetItems("ProjectReference")).Select(item => Path.GetFullPath(item.GetMetadataValue("FullPath")))];
-                return new Evaluation(true, targetFramework.Length == 0 ? null : targetFramework, references);
+                bool isTestProject = instances.Any(each => string.Equals(each.GetPropertyValue("IsTestProject").Trim(), "true", StringComparison.OrdinalIgnoreCase));
+                return new Evaluation(true, targetFramework.Length == 0 ? null : targetFramework, references, isTestProject);
             }
             catch (Exception)
             {
                 // The project is built all the same, and fails with MSBuild's own message.
-                return new Evaluation(false, null, []);
+                return new Evaluation(false, null, [], false);
             }
 
             ProjectInstance Load(Dictionary<string, string> properties) => ProjectInstance.FromFile(
@@ -304,6 +310,6 @@ internal sealed class BuildPlan
             string.Equals(first.Configuration, second.Configuration, StringComparison.OrdinalIgnoreCase)
             && string.Equals(first.Platform, second.Platform, StringComparison.OrdinalIgnoreCase);
 
-        private readonly record struct Evaluation(bool IsReadable, string? TargetFramework, string[] References);
+        private readonly record struct Evaluation(bool IsReadable, string? TargetFramework, string[] References, bool IsTestProject);
     }
 }

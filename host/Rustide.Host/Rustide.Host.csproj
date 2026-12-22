@@ -18,6 +18,8 @@
     <!-- The classifiers of string escapes and of regular expressions and JSON inside strings live in the features layer. -->
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Features" Version="5.12.0" />
     <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.12.0" />
+    <!-- The client of the test platform's protocol. It starts the test platform of the located .NET SDK as a program of its own. -->
+    <PackageReference Include="Microsoft.TestPlatform.TranslationLayer" Version="18.13.0" />
   </ItemGroup>
 
   <ItemGroup>

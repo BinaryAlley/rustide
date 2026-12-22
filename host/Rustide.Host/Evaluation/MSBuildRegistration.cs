@@ -13,6 +13,12 @@ internal static class MSBuildRegistration
     private static readonly Lock RegistrationLock = new();
 
     /// <summary>
+    /// The folder of the registered .NET SDK, which holds its MSBuild and its other tools; <see langword="null"/> until
+    /// <see cref="TryRegister"/> has succeeded.
+    /// </summary>
+    public static string? SdkFolder { get; private set; }
+
+    /// <summary>
     /// Registers the MSBuild of the .NET SDK that the <c>dotnet</c> command would use in <paramref name="solutionFolder"/>,
     /// so that a <c>global.json</c> there or above applies. Once registered, later calls keep that registration.
     /// </summary>
@@ -45,6 +51,7 @@ internal static class MSBuildRegistration
                 return false;
             }
             MSBuildLocator.RegisterInstance(sdk);
+            SdkFolder = sdk.MSBuildPath;
             return true;
         }
     }

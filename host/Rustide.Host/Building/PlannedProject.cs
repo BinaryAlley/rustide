@@ -11,4 +11,7 @@ internal sealed record PlannedProject(string Path, string? Configuration, string
 
     /// <summary>The target framework of a project that has just one, which MSBuild's events do not name.</summary>
     public string? TargetFramework { get; init; }
+
+    /// <summary>Whether the project says that it holds tests, for one of its target frameworks at least.</summary>
+    public bool IsTestProject { get; init; }
 }

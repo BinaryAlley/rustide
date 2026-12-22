@@ -2,6 +2,7 @@ using System.Text;
 using Rustide.Host;
 using Rustide.Host.Building;
 using Rustide.Host.Protocol;
+using Rustide.Host.Testing;
 
 // Standard output carries protocol lines and nothing else. Everything else that writes to the console, such as MSBuild
 // or a library, goes to standard error instead.
@@ -15,6 +16,13 @@ if (args is ["build"])
     // The text of MSBuild and of compilers goes to standard error, not to the protocol, so the diagnostics do too.
     await new BuildSession(input, output, TextWriter.Synchronized(Console.Error)).RunAsync();
     // A build that did not react to being ended may still have threads; they must not keep the process.
+    Environment.Exit(0);
+}
+if (args is ["test"])
+{
+    // The test platform and the test frameworks write to standard error too, from their own threads.
+    await new TestSession(input, output, TextWriter.Synchronized(Console.Error)).RunAsync();
+    // A test platform that did not react to being ended may still have threads; they must not keep the process.
     Environment.Exit(0);
 }
 await new HostSession(input, output, Console.Error).RunAsync();

@@ -128,6 +128,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             case BuildSolutionRequest or BuildOutputTakenNotification:
                 _diagnostics.WriteLine($"Ignored a {message.GetType().Name}: only a host started with the argument `build` builds.");
                 break;
+            case DiscoverTestsRequest or RunTestsRequest:
+                _diagnostics.WriteLine($"Ignored a {message.GetType().Name}: only a host started with the argument `test` finds and runs tests.");
+                break;
         }
     }
 

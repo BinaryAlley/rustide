@@ -28,11 +28,25 @@ Output goes to the frontend in batches (`BuildMessageSender`), of which only as 
 
 A project is up to date when only tasks ran that write nothing, or nothing new (`QuietTasks`). Besides MSBuild's documented interface, the build relies on three things that its and the .NET SDK's targets define: the property `CurrentSolutionConfigurationContents`, which names the configuration of referenced projects; the items `RestoreGraphProjectInputItems` of `NuGet.targets`; and the property `SharedCompilationId` of the compiler's targets.
 
+## Finding and running tests
+
+Started with the argument `test`, the same program finds or runs the tests of one solution and does nothing else, so that a test program that hangs or crashes never touches the language services or a build. The frontend starts a new process each time:
+
+1. The host announces itself and waits for one `discoverTestsRequest` or one `runTestsRequest`. It ignores a second one and any other request, with a line on standard error.
+2. It reads the solution as a build does (`BuildPlan`) and takes the projects that say in their evaluation that they hold tests, with the property `IsTestProject`. For each of their target frameworks it asks MSBuild for the file the project builds (`TestTargets`). It never builds or restores: a project without that file is named in the response, and a project whose packages were never restored does not say yet that it holds tests.
+3. It starts the test platform of the located .NET SDK, `vstest.console.dll`, as a program of its own and talks to it through the platform's client library (`TestPlatform`). The platform starts the test programs in turn.
+4. It finds the tests of each built file and names them to the frontend. For a run it then runs the chosen tests, one built file after the other, and passes on each start and each result as the platform reports it. A test that has no result when its file is done counts as ended with its process.
+5. It sends the response, which is the last message, and exits with code 0 when its input is closed.
+
+The operating system keeps everything the host starts together (`StartedPrograms`), and whatever is left when the request is answered is ended by force, so no test program keeps a built file open. After a cancellation the test platform has one second to stop by itself, because the frontend waits two for the response.
+
+The built files are looked through and run one after the other. A project that runs its tests with Microsoft.Testing.Platform only is named in the output as not supported. A test whose cases are only known when it runs gets the result of its first case, and a later case that fails is an error in the output.
+
 ## Layout
 
-- `Rustide.Host/` is the program. `Protocol/` holds the messages and their JSON framing, `Evaluation/` holds the evaluation of projects with MSBuild and finds their empty folders, `Building/` holds the build mode, and `Languages/` holds the language services: the Roslyn workspace with the mirrored documents, the mapping of Roslyn's classification names to Rustide's, and the coloring of regular expressions and JSON in strings, which Roslyn's public classifier does not do.
+- `Rustide.Host/` is the program. `Protocol/` holds the messages and their JSON framing, `Evaluation/` holds the evaluation of projects with MSBuild and finds their empty folders, `Building/` holds the build mode, `Testing/` holds the test mode, and `Languages/` holds the language services: the Roslyn workspace with the mirrored documents, the mapping of Roslyn's classification names to Rustide's, and the coloring of regular expressions and JSON in strings, which Roslyn's public classifier does not do.
 - `Rustide.Host.WorkerLogging/` is the only code of ours that MSBuild loads into its worker processes, so it targets the oldest .NET version and the oldest MSBuild whose SDKs we support. It includes `QuietTasks`, the list of tasks that do not count as work. A new task of the .NET SDK that runs in a build with nothing to do has to be added there, or every project counts as built.
-- `Rustide.Host.Tests/` holds the xUnit tests: the exact wire format, hostile input, end-to-end evaluation of projects written into a temporary folder, and builds of such projects with the real program.
+- `Rustide.Host.Tests/` holds the xUnit tests: the exact wire format, hostile input, end-to-end evaluation of projects written into a temporary folder, builds of such projects with the real program, and finding and running the tests of a built sample solution with it.
 
 ## Building and testing
 
@@ -61,4 +75,11 @@ A build needs its input open until it has ended:
 ```powershell
 & { '{"type":"buildSolutionRequest","body":{"requestId":1,"solutionPath":"C:/MySolution/MySolution.slnx","configuration":null,"platform":null,"maximumParallelProjectCount":8,"maximumPendingBatchCount":1000}}'; Start-Sleep 60 } |
     dotnet bin/windows-x64/release/host/Rustide.Host.dll build
+```
+
+Finding tests works the same way, with the argument `test`:
+
+```powershell
+& { '{"type":"discoverTestsRequest","body":{"requestId":1,"solutionPath":"C:/MySolution/MySolution.slnx","configuration":null,"platform":null,"projectPaths":null}}'; Start-Sleep 60 } |
+    dotnet bin/windows-x64/release/host/Rustide.Host.dll test
 ```
