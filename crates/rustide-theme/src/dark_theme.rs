@@ -218,6 +218,16 @@ const fn dark_colors() -> ThemeColors {
         toolbar_box_fill: ThemeColor::rgb(0x38, 0x38, 0x38),                    // THEMEDARK-042
         toolbar_box_hover_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),              // THEMEDARK-200
         toolbar_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),                  // THEMEDARK-042
+        toolbar_box_empty_fill: ThemeColor::rgb(0x33, 0x33, 0x33),              // THEMEDARK-042
+        toolbar_box_empty_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),            // THEMEDARK-042
+        toolbar_box_open_border: ThemeColor::rgb(0x70, 0x70, 0x70),             // THEMEDARK-201
+        grid_fill: ThemeColor::rgb(0x24, 0x24, 0x24),                           // THEMEDARK-204
+        grid_border: ThemeColor::rgb(0x6A, 0x6A, 0x75),                         // THEMEDARK-204
+        grid_line: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                           // THEMEDARK-204
+        grid_heading_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),                   // THEMEDARK-204
+        grid_heading_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                   // THEMEDARK-204
+        grid_cell_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                      // THEMEDARK-204
+        dialog_check_box_disabled: ThemeColor::rgb(0x5C, 0x5C, 0x5C),           // THEMEDARK-206
         output_fill: ThemeColor::rgb(0x25, 0x25, 0x26),                         // THEMEDARK-210
         output_text: ThemeColor::rgb(0xF1, 0xF1, 0xF1),                         // THEMEDARK-210
         output_opened_line_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),             // THEMEDARK-212
@@ -531,6 +541,7 @@ const fn dark_metrics() -> ThemeMetrics {
         toolbar_group_gap: LogicalPixels::new(4.0),
         tooltip_gap: LogicalPixels::new(4.0),
         tooltip_height: LogicalPixels::new(25.0),
+        tooltip_line_height: LogicalPixels::new(20.0),
         tooltip_text_inset: LogicalPixels::new(7.0),
         tooltip_wrap_width: LogicalPixels::new(600.0),
         list_row_height: LogicalPixels::new(20.0),
@@ -550,6 +561,46 @@ const fn dark_metrics() -> ThemeMetrics {
         toolbar_text_button_end: LogicalPixels::new(6.0),
         toolbar_box_height: LogicalPixels::new(22.0),
         toolbar_box_text_inset: LogicalPixels::new(5.0),
+        configuration_box_width: LogicalPixels::new(65.0),
+        platform_box_width: LogicalPixels::new(110.0),
+        debug_toolbar_box_gap: LogicalPixels::new(6.0),
+        toolbar_list_row_height: LogicalPixels::new(19.0),
+        toolbar_list_text_inset: LogicalPixels::new(8.0),
+        toolbar_list_trailing_space: LogicalPixels::new(8.0),
+        startup_item_label_maximum_width: LogicalPixels::new(200.0),
+        configuration_manager_width: LogicalPixels::new(700.0),
+        configuration_manager_height: LogicalPixels::new(441.0),
+        configuration_dialog_inset: LogicalPixels::new(12.0),
+        configuration_dialog_gap: LogicalPixels::new(6.0),
+        configuration_manager_box_width: LogicalPixels::new(334.0),
+        configuration_grid_heading_height: LogicalPixels::new(24.0),
+        configuration_grid_row_height: LogicalPixels::new(25.0),
+        configuration_grid_project_width: LogicalPixels::new(197.0),
+        configuration_grid_configuration_width: LogicalPixels::new(132.0),
+        configuration_grid_platform_width: LogicalPixels::new(131.0),
+        configuration_grid_build_width: LogicalPixels::new(98.0),
+        configuration_grid_deploy_width: LogicalPixels::new(99.0),
+        configuration_grid_check_box_size: LogicalPixels::new(13.0),
+        configuration_grid_box_height: LogicalPixels::new(23.0),
+        configuration_dialog_label_gap: LogicalPixels::new(3.0),
+        configuration_dialog_inner_gap: LogicalPixels::new(2.0),
+        configuration_dialog_arrow_inset: LogicalPixels::new(4.0),
+        configuration_grid_check_cell_padding: LogicalPixels::new(3.0),
+        new_configuration_dialog_width: LogicalPixels::new(422.0),
+        new_configuration_dialog_height: LogicalPixels::new(225.0),
+        new_platform_dialog_width: LogicalPixels::new(335.0),
+        new_platform_dialog_height: LogicalPixels::new(221.0),
+        new_configuration_box_width: LogicalPixels::new(396.0),
+        new_platform_box_width: LogicalPixels::new(308.0),
+        edit_configurations_dialog_width: LogicalPixels::new(415.0),
+        edit_configurations_dialog_height: LogicalPixels::new(345.0),
+        edit_configurations_list_width: LogicalPixels::new(278.0),
+        edit_configurations_list_height: LogicalPixels::new(203.0),
+        edit_configurations_row_height: LogicalPixels::new(19.0),
+        edit_configurations_button_width: LogicalPixels::new(103.0),
+        edit_configurations_button_gap: LogicalPixels::new(12.0),
+        configuration_dialog_button_width: LogicalPixels::new(86.0),
+        configuration_dialog_button_gap: LogicalPixels::new(9.0),
         toolbar_search_box_minimum_width: LogicalPixels::new(80.0),
         error_list_box_width: LogicalPixels::new(150.0),
         error_list_search_box_width: LogicalPixels::new(200.0),

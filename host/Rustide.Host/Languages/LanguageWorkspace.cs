@@ -55,8 +55,14 @@ internal sealed class LanguageWorkspace : IDisposable
     /// </summary>
     /// <param name="solutionPath">The absolute path of the solution file.</param>
     /// <param name="cancellationToken">Cancels the load.</param>
+    /// <param name="configuration">The solution configuration whose symbols the language services use, or <see langword="null"/> for the default.</param>
+    /// <param name="platform">The solution platform whose symbols the language services use, or <see langword="null"/> for the default.</param>
     /// <returns>How the load ended.</returns>
-    public async Task<EvaluationCompletion> OpenSolutionAsync(string solutionPath, CancellationToken cancellationToken)
+    public async Task<EvaluationCompletion> OpenSolutionAsync(
+        string solutionPath,
+        CancellationToken cancellationToken,
+        string? configuration = null,
+        string? platform = null)
     {
         if (cancellationToken.IsCancellationRequested)
         {
@@ -67,7 +73,16 @@ internal sealed class LanguageWorkspace : IDisposable
         {
             return new EvaluationCompletion.Failed(failure);
         }
-        MSBuildWorkspace workspace = MSBuildWorkspace.Create();
+        Dictionary<string, string> globalProperties = new(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(configuration))
+        {
+            globalProperties["Configuration"] = configuration.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(platform))
+        {
+            globalProperties["Platform"] = platform.Trim();
+        }
+        MSBuildWorkspace workspace = MSBuildWorkspace.Create(globalProperties);
         lock (_lock)
         {
             _loadingSolutionCount++;

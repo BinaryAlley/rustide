@@ -7,7 +7,7 @@ use std::{
 
 use rustide_platform::PathDestination;
 
-use crate::{SolutionEntry, WorkspaceError, sln_reader, slnx_reader};
+use crate::{SolutionConfigurations, SolutionEntry, WorkspaceError, sln_reader, slnx_reader};
 
 /// A solution file as read from disk: its folders, projects and solution items.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +20,8 @@ pub struct SolutionFile {
     name: String,
     /// The top-level entries.
     entries: Vec<SolutionEntry>,
+    /// The configurations and platforms of the solution, and how its projects map to their own.
+    configurations: SolutionConfigurations,
 }
 
 impl SolutionFile {
@@ -47,14 +49,14 @@ impl SolutionFile {
         let text = text.trim_start_matches('\u{FEFF}');
         let folder = path.parent().unwrap_or_else(|| Path::new(""));
         let extension = path.extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase);
-        let entries = match extension.as_deref() {
-            Some("slnx") => slnx_reader::read_slnx(folder, text),
-            Some("sln") => sln_reader::read_sln(folder, text),
+        let (entries, configurations) = match extension.as_deref() {
+            Some("slnx") => slnx_reader::read_slnx_with_configurations(folder, text),
+            Some("sln") => sln_reader::read_sln_with_configurations(folder, text),
             Some(_) | None => return Err(WorkspaceError::UnsupportedSolutionFormat { path: path.to_path_buf() }),
         }
         .map_err(|reason| WorkspaceError::SolutionFileInvalid { path: path.to_path_buf(), reason })?;
         let name = path.file_stem().map_or_default(|stem| stem.to_string_lossy().into_owned());
-        Ok(Self { path: path.to_path_buf(), followed_folder: None, name, entries })
+        Ok(Self { path: path.to_path_buf(), followed_folder: None, name, entries, configurations })
     }
 
     /// Returns the absolute path of the solution file.
@@ -81,6 +83,11 @@ impl SolutionFile {
     /// Returns the top-level entries.
     pub fn entries(&self) -> &[SolutionEntry] {
         &self.entries
+    }
+
+    /// Returns the configurations and platforms of the solution, and how its projects map to their own.
+    pub const fn configurations(&self) -> &SolutionConfigurations {
+        &self.configurations
     }
 
     /// Returns the absolute paths of every project in the solution, in the order the file lists them.

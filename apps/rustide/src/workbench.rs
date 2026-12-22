@@ -79,7 +79,8 @@ impl Workbench {
         register_error_list_window(app, &solution, &docking)?;
         let output_window = OutputWindow::create(app)?;
         OutputWindow::register_tool_window(&output_window, &docking, app)?;
-        register_build(app, &solution, &documents, &docking, BuildOptions::new(host_options))?;
+        let configuration_folder = rustide_user_interface::configuration_folder(app);
+        register_build(app, &solution, &documents, &docking, BuildOptions::new(host_options).with_configuration_folder(configuration_folder))?;
         let find_in_files = FindInFiles::create(&solution, &documents, app)?;
         register_find_windows(&find_in_files, &docking, app)?;
         register_quick_find(app, &documents)?;

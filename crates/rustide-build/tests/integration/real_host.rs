@@ -81,7 +81,8 @@ fn language_services_when_a_build_hangs_and_is_stopped_should_go_on_answering() 
     shell.open_solution().expect("the solution can be opened");
     let ask = || {
         let solution_path = shell.path_of("Shop.slnx").to_string_lossy().into_owned();
-        let pending = client.request(|request_id| MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest { request_id, solution_path }));
+        let pending = client
+            .request(|request_id| MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest { request_id, solution_path, configuration: None, platform: None }));
         shell.wait_for(pending)
     };
     let before = ask();

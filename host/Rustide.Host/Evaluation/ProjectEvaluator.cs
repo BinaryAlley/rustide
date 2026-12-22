@@ -33,37 +33,73 @@ internal static class ProjectEvaluator
     /// </summary>
     /// <param name="projectPaths">The project files to evaluate.</param>
     /// <param name="report">Called once per evaluated project, from any thread, with the path as given and the outcome.</param>
+    /// <param name="configuration">The solution configuration to evaluate in, or <see langword="null"/> for the default.</param>
+    /// <param name="platform">The solution platform to evaluate in, or <see langword="null"/> for the default.</param>
     /// <param name="cancellationToken">Stops starting new evaluations.</param>
     /// <returns>A task that ends when every started evaluation has been reported.</returns>
     /// <exception cref="OperationCanceledException">Thrown when <paramref name="cancellationToken"/> was cancelled.</exception>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static Task EvaluateAsync(IReadOnlyList<string> projectPaths, Action<string, ProjectEvaluationOutcome> report, CancellationToken cancellationToken)
+    public static Task EvaluateAsync(
+        IReadOnlyList<string> projectPaths,
+        Action<string, ProjectEvaluationOutcome> report,
+        string? configuration,
+        string? platform,
+        CancellationToken cancellationToken)
     {
         EvaluationContext context = EvaluationContext.Create(EvaluationContext.SharingPolicy.Shared);
+        Dictionary<string, string> pair = PairProperties(configuration, platform);
         ParallelOptions parallelOptions = new() { MaxDegreeOfParallelism = Environment.ProcessorCount, CancellationToken = cancellationToken };
         return Parallel.ForEachAsync(projectPaths, parallelOptions, (projectPath, _) =>
         {
-            report(projectPath, Evaluate(projectPath, context));
+            report(projectPath, Evaluate(projectPath, context, pair));
             return ValueTask.CompletedTask;
         });
     }
 
-    private static ProjectEvaluationOutcome Evaluate(string projectPath, EvaluationContext context)
+    private static Dictionary<string, string> PairProperties(string? configuration, string? platform)
+    {
+        Dictionary<string, string> properties = new(StringComparer.OrdinalIgnoreCase);
+        if (ValueOrNull(configuration ?? "") is { } chosenConfiguration)
+        {
+            properties["Configuration"] = chosenConfiguration;
+        }
+        if (ValueOrNull(platform ?? "") is { } chosenPlatform)
+        {
+            properties["Platform"] = chosenPlatform;
+        }
+        return properties;
+    }
+
+    private static Dictionary<string, string> With(Dictionary<string, string> properties, params (string Name, string Value)[] extra)
+    {
+        Dictionary<string, string> merged = new(properties, StringComparer.OrdinalIgnoreCase);
+        foreach ((string name, string value) in extra)
+        {
+            merged[name] = value;
+        }
+        return merged;
+    }
+
+    private static ProjectEvaluationOutcome Evaluate(string projectPath, EvaluationContext context, Dictionary<string, string> pair)
     {
         using ProjectCollection collection = new();
         try
         {
             ProjectOptions options = new() { ProjectCollection = collection, EvaluationContext = context, LoadSettings = LoadSettings };
+            if (pair.Count > 0)
+            {
+                options.GlobalProperties = new Dictionary<string, string>(pair, StringComparer.OrdinalIgnoreCase);
+            }
             Project project = Project.FromFile(projectPath, options);
             IReadOnlyList<string> targetFrameworks = ReadTargetFrameworks(project);
             // A project with several target frameworks shows its files only when evaluated for one of them, as a build
             // for that framework would see it. The first one stands for all.
             if (ValueOrNull(project.GetPropertyValue("TargetFramework")) is null && targetFrameworks.Count > 0)
             {
-                options.GlobalProperties = new Dictionary<string, string> { ["TargetFramework"] = targetFrameworks[0] };
+                options.GlobalProperties = With(pair, ("TargetFramework", targetFrameworks[0]));
                 project = Project.FromFile(projectPath, options);
             }
-            string? languageVersion = ReadLowestLanguageVersion(project, targetFrameworks.Skip(1), options);
+            string? languageVersion = ReadLowestLanguageVersion(project, targetFrameworks.Skip(1), options, pair);
             return new ProjectEvaluationOutcome.Evaluated(Read(project, targetFrameworks, languageVersion));
         }
         catch (Exception exception)
@@ -84,12 +120,16 @@ internal static class ProjectEvaluator
 
     // A new file has to compile for every target framework, so the lowest version counts. The project is evaluated for the
     // others without the files it includes by default: only the version is of interest, and looking for files takes longest.
-    private static string? ReadLowestLanguageVersion(Project project, IEnumerable<string> otherTargetFrameworks, ProjectOptions options)
+    private static string? ReadLowestLanguageVersion(
+        Project project,
+        IEnumerable<string> otherTargetFrameworks,
+        ProjectOptions options,
+        Dictionary<string, string> pair)
     {
         string? lowest = ValueOrNull(project.GetPropertyValue("LangVersion"));
         foreach (string targetFramework in otherTargetFrameworks)
         {
-            options.GlobalProperties = new Dictionary<string, string> { ["TargetFramework"] = targetFramework, ["EnableDefaultItems"] = "false" };
+            options.GlobalProperties = With(pair, ("TargetFramework", targetFramework), ("EnableDefaultItems", "false"));
             string? version = ValueOrNull(Project.FromFile(project.FullPath, options).GetPropertyValue("LangVersion"));
             if (version is not null && (lowest is null || LanguageVersionRank(version) < LanguageVersionRank(lowest)))
             {

@@ -34,7 +34,7 @@ fn build_solution_when_a_solution_is_open_should_ask_a_new_process_to_build_it()
     // Assert
     let request = &build.request;
     assert_eq!(request.solution_path, shell.path_of("Shop.slnx").to_string_lossy());
-    assert_eq!((&request.configuration, &request.platform), (&None, &None), "the host chooses the default");
+    assert_eq!((request.configuration.as_deref(), request.platform.as_deref()), (Some("Debug"), Some("Any CPU")), "the build uses the active solution pair");
     let current = shell.current();
     assert_eq!((&current["number"], &current["kind"]), (&json!(1), &json!("build")));
     assert_eq!((&current["scope"], &current["state"]), (&json!("solution"), &json!("running")));

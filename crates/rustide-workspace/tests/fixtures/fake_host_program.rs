@@ -43,13 +43,30 @@ impl FakeHostProgram {
     ///
     /// Returns the error of the write when the program cannot be written.
     pub fn reporting(projects: &[(&Path, Vec<&Path>)]) -> io::Result<Self> {
+        let described: Vec<(&Path, Vec<&Path>, bool)> = projects.iter().map(|(path, files)| (*path, files.clone(), false)).collect();
+        Self::reporting_with(&described)
+    }
+
+    /// Writes a program that reports each project at `projects` as evaluated and a web project, with no files.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the write when the program cannot be written.
+    pub fn reporting_web(projects: &[&Path]) -> io::Result<Self> {
+        let described: Vec<(&Path, Vec<&Path>, bool)> = projects.iter().map(|path| (*path, Vec::new(), true)).collect();
+        Self::reporting_with(&described)
+    }
+
+    /// Writes the program for the projects `projects`, each with its files and whether it is a web project.
+    fn reporting_with(projects: &[(&Path, Vec<&Path>, bool)]) -> io::Result<Self> {
         let request_id = RequestId::new(1);
         let mut answer = String::new();
-        for (project_path, files) in projects {
+        for (project_path, files, is_web_project) in projects {
+            let evaluated = EvaluatedProject { is_web_project: *is_web_project, ..project_of(files) };
             let notification = ProjectEvaluatedNotification {
                 request_id,
                 project_path: project_path.to_string_lossy().into_owned(),
-                outcome: ProjectEvaluationOutcome::Evaluated { project: Box::new(project_of(files)) },
+                outcome: ProjectEvaluationOutcome::Evaluated { project: Box::new(evaluated) },
             };
             answer.push_str(&message_line(&MessageFromHost::ProjectEvaluatedNotification(notification))?);
         }

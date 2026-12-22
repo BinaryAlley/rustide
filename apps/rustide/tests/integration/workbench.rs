@@ -95,6 +95,8 @@ fn create_when_called_should_register_the_built_in_features_once() {
     assert_eq!(
         states,
         [
+            "build.configuration-manager",
+            "build.configurations",
             "build.projects",
             "build.status",
             "error-list.entries",

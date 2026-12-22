@@ -27,6 +27,7 @@ use crate::{
     build_status_bar::{status_command, status_items, status_text},
     build_taskbar::taskbar_progress,
     build_windows::{SHOW_ERROR_LIST_ON_FAILURE, SHOW_OUTPUT_WINDOW_ON_START, show_error_list, show_output_window},
+    configuration_service::{self, ConfigurationService},
     maximum_parallel_projects::MAXIMUM_PARALLEL_PROJECTS,
 };
 
@@ -64,7 +65,7 @@ const EXIT_PATIENCE: Duration = Duration::from_secs(8);
 /// It starts, cancels and forgets builds, and tells its observers when one changes, at most once a frame. Everything that grows with a build, its output, its
 /// entries and its projects, is taken over on the threads of [`BuildRun`].
 #[derive(Debug)]
-struct BuildService {
+pub(crate) struct BuildService {
     /// The open solution.
     solution: Entity<SolutionService>,
     /// The open documents.
@@ -249,6 +250,11 @@ impl BuildService {
         self.shown_running().map_or_default(|build| status_items(&build.record.shown_build()))
     }
 
+    /// Returns whether a build of the open solution runs, which disables the configuration boxes and start controls (BUILD-031).
+    pub(crate) fn is_running(&self) -> bool {
+        self.shown_running().is_some()
+    }
+
     /// Returns whether a build runs that is not being cancelled yet.
     fn can_cancel(&self) -> bool {
         self.current.as_ref().is_some_and(|build| build.record.state() == BuildState::Running)
@@ -261,11 +267,16 @@ impl BuildService {
             return Err("There is no solution to build.".to_owned());
         };
         self.last_number = self.last_number.saturating_add(1);
+        let (configuration, platform) = ConfigurationService::main(context)
+            .and_then(|service| {
+                service.read(context).model.as_ref().map(|model| (Some(model.active_configuration.clone()), Some(model.active_platform.clone())))
+            })
+            .unwrap_or((None, None));
         let request = BuildSolutionRequest {
             request_id: REQUEST_ID,
             solution_path: solution_path.to_string_lossy().into_owned(),
-            configuration: None,
-            platform: None,
+            configuration,
+            platform,
             maximum_parallel_project_count: SettingsRegistry::get(context, &MAXIMUM_PARALLEL_PROJECTS).get(),
             maximum_pending_batch_count: MAXIMUM_PENDING_BATCH_COUNT,
         };
@@ -514,11 +525,13 @@ pub fn register_build(
     let source = ErrorListService::source(app, SOURCE_NAME).map_err(|name| RegistrationError::DuplicateErrorListSource { name })?;
     let (reporter, unpublished) = BuildReporter::new(output.clone(), source);
     let writers = Writers { output, reporter, unpublished };
+    let folder = options.configuration_folder.clone();
     let service = app.new(|context| BuildService::new(solution, documents, docking, options, writers, context));
     BuildService::register_commands(&service, app)?;
     register_build_menu(app, &BuildService::build_enablement(&service))?;
     BuildService::register_status_bar(&service, app)?;
     BuildService::register_states(&service, app).map_err(|id| RegistrationError::DuplicateState { id })?;
+    configuration_service::register_configuration(app, solution, &service, folder)?;
     let finish = Rc::new(move |finish_app: &mut App| service.update(finish_app, BuildService::finish_builds));
     register_exit_work(app, ExitWork { name: SOURCE_NAME, limit: EXIT_PATIENCE, finish })
 }

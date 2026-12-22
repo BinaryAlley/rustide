@@ -94,10 +94,10 @@ fn toolbar_state_when_called_should_list_the_entries_in_order_with_whether_each_
     assert_eq!(
         state,
         json!([
-            { "kind": "button", "command": "test.implemented", "tooltip": "Collapse All", "isImplemented": true, "isEnabled": true },
+            { "kind": "button", "command": "test.implemented", "label": "Implemented", "tooltip": "Collapse All", "isImplemented": true, "isEnabled": true },
             { "kind": "separator" },
-            { "kind": "button", "command": "test.not-implemented", "tooltip": "Properties", "isImplemented": false, "isEnabled": true },
-            { "kind": "button", "command": "test.disabled", "tooltip": "Forward", "isImplemented": true, "isEnabled": false },
+            { "kind": "button", "command": "test.not-implemented", "label": "Not Implemented", "tooltip": "Properties", "isImplemented": false, "isEnabled": true },
+            { "kind": "button", "command": "test.disabled", "label": "Disabled", "tooltip": "Forward", "isImplemented": true, "isEnabled": false },
         ])
     );
 }
@@ -193,10 +193,13 @@ fn toolbar_state_when_there_are_boxes_and_buttons_with_text_should_have_what_the
     assert_eq!(
         state,
         json!([
-            { "kind": "dropDownBox", "command": "test.later", "text": "Everything", "tooltip": "What to show", "isImplemented": false, "isEnabled": true },
             {
-                "kind": "button", "command": "test.implemented", "tooltip": "Show errors", "text": "3 Errors", "isChecked": false, "isImplemented": true,
-                "isEnabled": true
+                "kind": "dropDownBox", "command": "test.later", "label": "Later", "text": "Everything", "tooltip": "What to show", "isOpen": false,
+                "isImplemented": false, "isEnabled": true
+            },
+            {
+                "kind": "button", "command": "test.implemented", "label": "Implemented", "tooltip": "Show errors", "text": "3 Errors", "isChecked": false,
+                "isImplemented": true, "isEnabled": true
             },
             { "kind": "searchBox", "command": "test.later", "text": "Search", "isImplemented": false, "isEnabled": true },
         ])

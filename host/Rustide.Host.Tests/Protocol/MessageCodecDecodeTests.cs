@@ -22,6 +22,23 @@ public sealed class MessageCodecDecodeTests
         Assert.Equal(3UL, request.RequestId);
         Assert.Equal("C:/Solutions/Sample", request.SolutionFolder);
         Assert.Equal(["C:/Solutions/Sample/Sample.App/Sample.App.csproj"], request.ProjectPaths);
+        Assert.Null(request.Configuration);
+        Assert.Null(request.Platform);
+    }
+
+    [Fact]
+    public void DecodeMessageToHost_WhenEvaluateProjectsRequestNamesAConfigurationAndPlatform_ShouldReturnThem()
+    {
+        // Arrange
+        const string Line = """{"type":"evaluateProjectsRequest","body":{"requestId":3,"solutionFolder":"C:/Solutions/Sample","projectPaths":["C:/Solutions/Sample/Sample.App/Sample.App.csproj"],"configuration":"Release","platform":"x64"}}""";
+
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost(Line);
+
+        // Assert
+        EvaluateProjectsRequest request = Assert.IsType<EvaluateProjectsRequest>(message);
+        Assert.Equal("Release", request.Configuration);
+        Assert.Equal("x64", request.Platform);
     }
 
     [Fact]
@@ -69,6 +86,21 @@ public sealed class MessageCodecDecodeTests
 
         // Assert
         Assert.Equal(new OpenWorkspaceRequest(4, "C:/Solutions/Sample/Sample.sln"), message);
+    }
+
+    [Fact]
+    public void DecodeMessageToHost_WhenOpenWorkspaceRequestNamesAConfigurationAndPlatform_ShouldReturnThem()
+    {
+        // Arrange
+        const string Line = """{"type":"openWorkspaceRequest","body":{"requestId":4,"solutionPath":"C:/Solutions/Sample/Sample.sln","configuration":"Debug","platform":"Any CPU"}}""";
+
+        // Act
+        IMessageToHost message = MessageCodec.DecodeMessageToHost(Line);
+
+        // Assert
+        OpenWorkspaceRequest request = Assert.IsType<OpenWorkspaceRequest>(message);
+        Assert.Equal("Debug", request.Configuration);
+        Assert.Equal("Any CPU", request.Platform);
     }
 
     [Fact]

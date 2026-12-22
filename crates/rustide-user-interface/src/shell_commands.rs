@@ -20,7 +20,7 @@ use crate::{
     options_window::OptionsWindow,
     question_commands::register_question_commands,
     recent_solutions::{RECENT_SOLUTIONS_MENU, register_recent_solutions},
-    saving_before_closing::exit_or_ask,
+    saving_before_closing::{close_solution_or_ask, exit_or_ask},
     tools_menu::{register_tools_menu_commands, tools_menu},
     undo_commands::{register_undo_commands, undo_toolbar_group},
 };
@@ -123,10 +123,7 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
         prompt_and_open(&open_solution, handler_app)
     });
     let close_solution = solution.clone();
-    let close: CommandHandler = Rc::new(move |_, handler_app| {
-        close_solution.update(handler_app, SolutionService::close);
-        Ok(())
-    });
+    let close: CommandHandler = Rc::new(move |_, handler_app| close_solution_or_ask(&close_solution, handler_app));
     let exit_documents = documents.clone();
     let exit: CommandHandler = Rc::new(move |_, handler_app| exit_or_ask(&exit_documents, handler_app));
     CommandDispatcher::register(

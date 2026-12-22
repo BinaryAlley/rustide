@@ -390,6 +390,26 @@ pub struct ThemeColors {
     pub toolbar_box_hover_fill: ThemeColor,
     /// Its 1 px border (THEMEDARK-042).
     pub toolbar_box_border: ThemeColor,
+    /// The fill of an empty, disabled drop-down box in a toolbar (THEMEDARK-042).
+    pub toolbar_box_empty_fill: ThemeColor,
+    /// Its 1 px border (THEMEDARK-042).
+    pub toolbar_box_empty_border: ThemeColor,
+    /// The 1 px border all around a toolbar drop-down box whose list is open (THEMEDARK-201).
+    pub toolbar_box_open_border: ThemeColor,
+    /// The fill of a grid in a dialog (THEMEDARK-204).
+    pub grid_fill: ThemeColor,
+    /// The border of a grid in a dialog (THEMEDARK-204).
+    pub grid_border: ThemeColor,
+    /// The lines between the rows and columns of a grid in a dialog (THEMEDARK-204).
+    pub grid_line: ThemeColor,
+    /// The fill of a grid's heading row (THEMEDARK-204).
+    pub grid_heading_fill: ThemeColor,
+    /// The text of a grid's heading row (THEMEDARK-204).
+    pub grid_heading_text: ThemeColor,
+    /// The text of a grid's cells (THEMEDARK-204).
+    pub grid_cell_text: ThemeColor,
+    /// The outline and mark of a disabled check box in a dialog (THEMEDARK-206).
+    pub dialog_check_box_disabled: ThemeColor,
     /// The fill of the Output window's text area (THEMEDARK-210).
     pub output_fill: ThemeColor,
     /// Its text while lines are not colored by their kind (THEMEDARK-210).

@@ -136,6 +136,72 @@ fn open_when_a_language_host_is_set_should_open_the_solution_as_the_hosts_worksp
     assert!(matches!(&message, Some(MessageToHost::OpenWorkspaceRequest(request)) if request.solution_path == path.to_string_lossy()), "received: {message:?}");
 }
 
+/// Covers BUILDCONFIG-021 and BUILDCONFIG-022: opening a solution gives the host its default configuration and platform, setting the same pair again does
+/// not read the projects again, and setting another pair opens the workspace in it.
+#[test]
+fn set_configuration_pair_when_the_pair_changes_should_read_again_and_the_opened_pair_should_not() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let fake_host = FakeLanguageHost::default();
+    context.update(|app| LanguageHost::set(app, fake_host.client()));
+    let service = service(&context);
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Demo.slnx");
+    let text = "<Solution>\n  <Configurations>\n    <BuildType Name=\"Debug\" />\n    <BuildType Name=\"Release\" />\n    <Platform Name=\"Any CPU\" />\n    <Platform Name=\"x64\" />\n  </Configurations>\n  <Project Path=\"App/App.csproj\" />\n</Solution>\n";
+    fs::write(&path, text).expect("the solution file can be written");
+    open_and_wait(&mut context, &service, path, |service| service.session().is_some() && !service.is_loading());
+    let mut host = fake_host.next_start().expect("opening the solution sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let message = host.receive_until(|message| matches!(message, MessageToHost::OpenWorkspaceRequest(_)));
+    let opened_pair = match message {
+        Some(MessageToHost::OpenWorkspaceRequest(request)) => (request.configuration, request.platform),
+        other => panic!("the host opens the workspace first: {other:?}"),
+    };
+
+    // Act
+    let same_pair_reads = service.update(&mut context, |service, service_context| {
+        service.set_configuration_pair("Debug", "Any CPU", service_context);
+        service.is_reading_projects()
+    });
+    let other_pair_reads = service.update(&mut context, |service, service_context| {
+        service.set_configuration_pair("Release", "x64", service_context);
+        service.is_reading_projects()
+    });
+    let reopened = host.receive_until(|received_message| matches!(received_message, MessageToHost::OpenWorkspaceRequest(_)));
+    let (reopened_pair, reopened_request) = match reopened {
+        Some(MessageToHost::OpenWorkspaceRequest(request)) => ((request.configuration, request.platform), request.request_id),
+        other => panic!("the host opens the workspace in the new pair: {other:?}"),
+    };
+    host.send(&MessageFromHost::OpenWorkspaceResponse(OpenWorkspaceResponse { request_id: reopened_request, completion: EvaluationCompletion::Completed }))
+        .expect("the client reads the host's messages");
+    context.run_until_parked();
+
+    // Assert
+    assert_eq!(opened_pair, (Some("Debug".to_owned()), Some("Any CPU".to_owned())), "the initial open names the default pair");
+    assert!(!same_pair_reads, "the opened pair does not read the projects again");
+    assert!(other_pair_reads, "another pair reads the projects again");
+    assert_eq!(reopened_pair, (Some("Release".to_owned()), Some("x64".to_owned())));
+}
+
+/// Covers BUILDCONFIG-021: choosing a pair before a solution is open or without a language host keeps the pair for the next open and starts nothing.
+#[test]
+fn set_configuration_pair_without_a_host_or_solution_should_start_nothing() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let service = service(&context);
+
+    // Act — no host
+    service.update(&mut context, |service, service_context| service.set_configuration_pair("Release", "x64", service_context));
+    let reads_without_host = context.read(|app| service.read(app).is_reading_projects());
+    let fake_host = FakeLanguageHost::default();
+    context.update(|app| LanguageHost::set(app, fake_host.client()));
+    service.update(&mut context, |service, service_context| service.set_configuration_pair("Debug", "Any CPU", service_context));
+
+    // Assert
+    assert!(!reads_without_host);
+    assert!(fake_host.try_next_start().is_none(), "no host starts until a solution opens");
+}
+
 #[test]
 fn close_when_a_language_host_is_set_should_close_the_hosts_workspace() {
     // Arrange

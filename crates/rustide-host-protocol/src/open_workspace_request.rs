@@ -12,6 +12,12 @@ pub struct OpenWorkspaceRequest {
     pub request_id: RequestId,
     /// The absolute path of the solution file.
     pub solution_path: String,
+    /// The solution configuration whose symbols the language services use, or `None` for the solution's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configuration: Option<String>,
+    /// The solution platform whose symbols the language services use, or `None` for the solution's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
 }
 
 #[cfg(test)]

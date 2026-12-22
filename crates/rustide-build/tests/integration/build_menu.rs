@@ -34,7 +34,7 @@ const ROWS: [Row; 13] = [
     Row::Red("build.publish", "Publish Selection", None, Some("publish")),
     Row::Line,
     Row::Red("build.batch-build", "Batch Build...", None, None),
-    Row::Red("build.configuration-manager", "Configuration Manager...", None, None),
+    Row::Runs("build.configuration-manager", "Configuration Manager...", None, None),
 ];
 
 /// The rows that a running build adds at the end.

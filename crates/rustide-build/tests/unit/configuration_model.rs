@@ -1,0 +1,689 @@
+//! Unit tests for the configuration model (BUILDCONFIG-020 to BUILDCONFIG-047).
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
+use rustide_workspace::{ProjectConfigurations, ProjectSelection, SolutionFile};
+
+use crate::configuration_model::{ConfigurationModel, CopiedName, NameProblem};
+
+/// Returns a solution file with the projects `projects` and the `<Configurations>` children `configuration_lines`.
+fn solution_in(path: &Path, projects: &[(&str, &str)], configuration_lines: &str) -> SolutionFile {
+    let mut text = String::from("<Solution>\n");
+    if !configuration_lines.is_empty() {
+        text.push_str("  <Configurations>\n");
+        text.push_str(configuration_lines);
+        text.push_str("  </Configurations>\n");
+    }
+    for (_, relative_path) in projects {
+        text.push_str("  <Project Path=\"");
+        text.push_str(relative_path);
+        text.push_str("\" />\n");
+    }
+    text.push_str("</Solution>\n");
+    SolutionFile::parse(path, &text).expect("the solution text is valid")
+}
+
+/// Returns a standard solution with Debug and Release configurations and Any CPU and x64 platforms.
+fn standard_solution(folder: &Path) -> (SolutionFile, PathBuf) {
+    let path = folder.join("Demo.slnx");
+    let solution = solution_in(
+        &path,
+        &[("App", "App/App.csproj"), ("Lib", "Lib/Lib.csproj")],
+        "    <BuildType Name=\"Debug\" />\n    <BuildType Name=\"Release\" />\n    <Platform Name=\"Any CPU\" />\n    <Platform Name=\"x64\" />\n",
+    );
+    (solution, path)
+}
+
+/// Returns the model of `solution`, with both projects having `Debug` and `Release`, and `AnyCPU` and `x64`.
+fn standard_model(folder: &Path) -> (ConfigurationModel, PathBuf, PathBuf) {
+    let (solution, _) = standard_solution(folder);
+    let app = folder.join("App").join("App.csproj");
+    let lib = folder.join("Lib").join("Lib.csproj");
+    let own_project = ProjectConfigurations::new(vec!["Debug".to_owned(), "Release".to_owned()], vec!["AnyCPU".to_owned(), "x64".to_owned()]);
+    let own = HashMap::from([(app.clone(), own_project.clone()), (lib.clone(), own_project)]);
+    let names = HashMap::from([(app.clone(), "App".to_owned()), (lib.clone(), "Lib".to_owned())]);
+    let usable = HashMap::from([(app.clone(), true), (lib.clone(), true)]);
+    (ConfigurationModel::from_solution(&solution, &names, &own, &usable, None), app, lib)
+}
+
+/// Covers BUILDCONFIG-020: Debug and Any CPU are chosen when present, otherwise the first names.
+#[test]
+fn from_solution_when_solution_has_several_pairs_should_pick_debug_and_any_cpu_or_first() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let solution = solution_in(
+        &folder.path().join("Demo.slnx"),
+        &[],
+        "    <BuildType Name=\"Release\" />\n    <BuildType Name=\"Debug\" />\n    <Platform Name=\"x86\" />\n    <Platform Name=\"Any CPU\" />\n",
+    );
+    let names = HashMap::new();
+
+    // Act
+    let model = ConfigurationModel::from_solution(&solution, &names, &HashMap::new(), &HashMap::new(), None);
+
+    // Assert
+    assert_eq!(model.configurations, ["Release", "Debug"]);
+    assert_eq!(model.platforms, ["x86", "Any CPU"]);
+    assert_eq!((model.active_configuration.as_str(), model.active_platform.as_str()), ("Debug", "Any CPU"));
+}
+
+/// Covers BUILDCONFIG-020: a solution without the usual names uses its first ones.
+#[test]
+fn from_solution_when_debug_and_any_cpu_are_missing_should_pick_the_first_names() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let solution = solution_in(
+        &folder.path().join("Demo.slnx"),
+        &[],
+        "    <BuildType Name=\"Staging\" />\n    <BuildType Name=\"Release\" />\n    <Platform Name=\"ARM64\" />\n",
+    );
+
+    // Act
+    let model = ConfigurationModel::from_solution(&solution, &HashMap::new(), &HashMap::new(), &HashMap::new(), None);
+
+    // Assert
+    assert_eq!((model.active_configuration.as_str(), model.active_platform.as_str()), ("Staging", "ARM64"));
+}
+
+/// Covers BUILDCONFIG-022: a remembered pair whose names still exist becomes active, ignoring case; a stale name falls back to the default.
+#[test]
+fn from_solution_when_remembered_pair_is_stale_should_fall_back_to_the_default() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (solution, _) = standard_solution(folder.path());
+
+    // Act
+    let kept = ConfigurationModel::from_solution(&solution, &HashMap::new(), &HashMap::new(), &HashMap::new(), Some(("release", "X64")));
+    let stale = ConfigurationModel::from_solution(&solution, &HashMap::new(), &HashMap::new(), &HashMap::new(), Some(("Shipping", "Any CPU")));
+
+    // Assert
+    assert_eq!((kept.active_configuration.as_str(), kept.active_platform.as_str()), ("Release", "x64"));
+    assert_eq!((stale.active_configuration.as_str(), stale.active_platform.as_str()), ("Debug", "Any CPU"));
+}
+
+/// Covers BUILDCONFIG-031 edge case: two projects with the same name show their folders in parentheses.
+#[test]
+fn from_solution_when_two_projects_share_a_name_should_show_their_folders() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Demo.slnx");
+    let text = "<Solution>\n  <Project Path=\"One/Shared.csproj\" />\n  <Project Path=\"Two/Shared.csproj\" />\n</Solution>\n";
+    let solution = SolutionFile::parse(&path, text).expect("the solution text is valid");
+    let one = folder.path().join("One").join("Shared.csproj");
+    let two = folder.path().join("Two").join("Shared.csproj");
+    let names = HashMap::from([(one, "Shared".to_owned()), (two, "Shared".to_owned())]);
+
+    // Act
+    let model = ConfigurationModel::from_solution(&solution, &names, &HashMap::new(), &HashMap::new(), None);
+    let shown: Vec<&str> = model.projects.iter().map(|project| project.name.as_str()).collect();
+
+    // Assert
+    assert!(shown.contains(&"Shared (One)"), "{shown:?}");
+    assert!(shown.contains(&"Shared (Two)"), "{shown:?}");
+}
+
+/// Covers BUILDCONFIG-023: a project's configuration, platform and Build check resolve from its own names, ignoring case.
+#[test]
+fn from_solution_when_project_lacks_names_should_resolve_to_its_first_configuration_and_platform() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Demo.slnx");
+    let solution = solution_in(&path, &[("App", "App/App.csproj")], "    <BuildType Name=\"Debug\" />\n    <Platform Name=\"x64\" />\n");
+    let app = folder.path().join("App").join("App.csproj");
+    let own = ProjectConfigurations::new(vec!["Custom".to_owned()], vec!["AnyCPU".to_owned()]);
+    let own_map = HashMap::from([(app.clone(), own)]);
+    let names = HashMap::from([(app.clone(), "App".to_owned())]);
+
+    // Act
+    let mut model = ConfigurationModel::from_solution(&solution, &names, &own_map, &HashMap::new(), None);
+    let resolved = model.selection_for(&app);
+    model.set_project_context(&app, "custom", "anycpu", false).expect("the project's names match ignoring case");
+    let changed = model.selection_for(&app);
+
+    // Assert
+    assert_eq!(resolved, ProjectSelection { configuration: "Custom".to_owned(), platform: "AnyCPU".to_owned(), is_built: true });
+    assert_eq!(changed, ProjectSelection { configuration: "Custom".to_owned(), platform: "AnyCPU".to_owned(), is_built: false });
+}
+
+/// Covers BUILDCONFIG-023: when the mapping names a platform the project lacks, its matching configuration and first platform are used.
+#[test]
+fn selection_for_pair_when_only_configuration_matches_should_keep_configuration_and_take_first_platform() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Demo.slnx");
+    let text = "<Solution>\n  <Configurations>\n    <BuildType Name=\"Debug\" />\n    <Platform Name=\"ARM64\" />\n  </Configurations>\n  <Project Path=\"App/App.csproj\">\n    <Platform Solution=\"Debug|ARM64\" Project=\"ARM64\" />\n  </Project>\n</Solution>\n";
+    let solution = SolutionFile::parse(&path, text).expect("the solution text is valid");
+    let app = folder.path().join("App").join("App.csproj");
+    let own = HashMap::from([(app.clone(), ProjectConfigurations::new(vec!["Debug".to_owned()], vec!["AnyCPU".to_owned()]))]);
+    let model = ConfigurationModel::from_solution(&solution, &HashMap::new(), &own, &HashMap::new(), None);
+
+    // Act
+    let selection = model.selection_for_pair(&app, "Debug", "ARM64");
+
+    // Assert
+    assert_eq!(selection, ProjectSelection { configuration: "Debug".to_owned(), platform: "AnyCPU".to_owned(), is_built: true });
+}
+
+/// Covers BUILDCONFIG-023 and BUILDCONFIG-060: an unknown project path answers with the pair of the same names.
+#[test]
+fn selection_for_when_project_is_unknown_should_answer_with_the_solution_names() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (model, _, _) = standard_model(folder.path());
+
+    // Act
+    let selection = model.selection_for(Path::new("/not/in/the/solution/Other.csproj"));
+
+    // Assert
+    assert_eq!(selection, ProjectSelection { configuration: "Debug".to_owned(), platform: "Any CPU".to_owned(), is_built: true });
+}
+
+/// Covers BUILDCONFIG-047: names cannot be empty, exist already ignoring case, or hold forbidden characters or line breaks.
+#[test]
+fn check_new_name_when_given_bad_names_should_say_what_is_wrong() {
+    // Arrange
+    let existing = vec!["Debug".to_owned(), "Release".to_owned()];
+
+    // Act
+    let result = |name: &str| ConfigurationModel::check_new_name(name, &existing);
+
+    // Assert
+    assert_eq!(result(""), Err(NameProblem::Empty));
+    assert_eq!(result("   "), Err(NameProblem::Empty));
+    assert_eq!(result("debug"), Err(NameProblem::AlreadyExists));
+    for character in ['\\', '/', ':', '*', '?', '"', '<', '>', '|', ';', '\n', '\r'] {
+        let name = format!("Bad{character}Name");
+        assert_eq!(result(&name), Err(NameProblem::ForbiddenCharacter), "character: {character:?}");
+    }
+    assert_eq!(result("Staging"), Ok(()));
+    assert!(NameProblem::Empty.message().is_none());
+    assert!(NameProblem::AlreadyExists.message().is_some());
+    assert!(NameProblem::ForbiddenCharacter.message().is_some());
+}
+
+/// Covers BUILDCONFIG-060: choosing an unknown active name is refused and lists the known ones.
+#[test]
+fn set_active_when_name_is_unknown_should_list_the_known_names() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, _, _) = standard_model(folder.path());
+
+    // Act
+    let unknown_configuration = model.set_active("Staging", "Any CPU");
+    let unknown_platform = model.set_active("Debug", "ARM64");
+
+    // Assert
+    let message = unknown_configuration.expect_err("Staging does not exist");
+    assert!(message.contains("Staging") && message.contains("Debug") && message.contains("Release"), "{message}");
+    let platform_message = unknown_platform.expect_err("ARM64 does not exist");
+    assert!(platform_message.contains("ARM64") && platform_message.contains("Any CPU") && platform_message.contains("x64"), "{platform_message}");
+}
+
+/// Covers BUILDCONFIG-041: a new configuration copies each project's mapping from the chosen one, makes itself active, and gives projects a configuration
+/// of the new name when asked.
+#[test]
+fn create_configuration_when_copying_from_release_should_copy_mappings_and_add_project_configurations() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, _) = standard_model(folder.path());
+    model.set_active("Release", "Any CPU").expect("Release exists");
+    model.set_project_context(&app, "Release", "AnyCPU", false).expect("the project has those names");
+
+    // Act
+    model.create_configuration("Staging", Some("Release"), true).expect("the name is allowed");
+
+    // Assert
+    assert_eq!(model.active_configuration, "Staging");
+    assert_eq!(model.configurations, ["Debug", "Release", "Staging"]);
+    let copied = model.selection_for_pair(&app, "Staging", "Any CPU");
+    assert_eq!(copied, ProjectSelection { configuration: "Staging".to_owned(), platform: "AnyCPU".to_owned(), is_built: false });
+    let project = model.project(&app).expect("the project exists");
+    assert_eq!(project.own.configurations(), ["Debug", "Release", "Staging"]);
+    assert!(project.copied_configurations.iter().any(|entry| entry.name == "Staging" && entry.copied_from.as_deref() == Some("Release")));
+    assert!(model.has_unsaved_changes());
+}
+
+/// Covers BUILDCONFIG-041: copying from <Empty> uses each project's same-named configuration when it has one, otherwise the nearest match.
+#[test]
+fn create_configuration_when_copying_from_empty_should_use_same_names_and_nearest_matches() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, _) = standard_model(folder.path());
+
+    // Act
+    model.create_configuration("Staging", None, false).expect("the name is allowed");
+
+    // Assert
+    let selection = model.selection_for_pair(&app, "Staging", "Any CPU");
+    assert_eq!(selection.configuration, "Debug", "the first configuration of the project");
+    assert_eq!(selection.platform, "AnyCPU");
+    assert!(model.project(&app).is_some_and(|project| project.own.configurations() == ["Debug", "Release"]));
+}
+
+/// Covers BUILDCONFIG-041: a new platform copies mappings, adds a platform to projects when asked, and makes itself active.
+#[test]
+fn create_platform_when_copying_from_x64_should_copy_mappings_and_add_project_platforms() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, _) = standard_model(folder.path());
+    model.set_active("Debug", "x64").expect("x64 exists");
+    model.set_project_context(&app, "Debug", "x64", false).expect("the project has that platform");
+
+    // Act
+    model.create_platform("ARM64", Some("x64"), true).expect("the name is allowed");
+
+    // Assert
+    assert_eq!(model.active_platform, "ARM64");
+    let selection = model.selection_for_pair(&app, "Debug", "ARM64");
+    assert_eq!(selection, ProjectSelection { configuration: "Debug".to_owned(), platform: "ARM64".to_owned(), is_built: false });
+    assert!(model.project(&app).is_some_and(|project| project.own.platforms().contains(&"ARM64".to_owned())));
+}
+
+/// Covers BUILDCONFIG-043: a project configuration made in the solution gives the solution the name and makes it active, other projects keeping their
+/// platform.
+#[test]
+fn create_project_configuration_with_solution_should_add_it_to_the_solution_and_activate_it() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, lib) = standard_model(folder.path());
+
+    // Act
+    model.create_project_configuration(&app, "Profile", Some("Release"), true).expect("the name is allowed");
+
+    // Assert
+    assert!(model.configurations.contains(&"Profile".to_owned()));
+    assert_eq!(model.active_configuration, "Profile");
+    assert!(model.project(&app).is_some_and(|project| project.own.configurations().contains(&"Profile".to_owned())));
+    assert!(!model.project(&lib).is_some_and(|project| project.own.configurations().contains(&"Profile".to_owned())));
+    let selection = model.selection_for_pair(&app, "Profile", "Any CPU");
+    assert_eq!(selection.configuration, "Profile");
+}
+
+/// Covers BUILDCONFIG-043: a project platform made in the solution activates it while other projects map it to a platform they have.
+#[test]
+fn create_project_platform_with_solution_should_add_it_to_the_solution_and_activate_it() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, lib) = standard_model(folder.path());
+
+    // Act
+    model.create_project_platform(&app, "ARM32", Some("x64"), true).expect("the name is allowed");
+
+    // Assert
+    assert!(model.platforms.contains(&"ARM32".to_owned()));
+    assert_eq!(model.active_platform, "ARM32");
+    assert!(model.project(&app).is_some_and(|project| project.own.platforms().contains(&"ARM32".to_owned())));
+    let selection = model.selection_for_pair(&lib, "Debug", "ARM32");
+    assert!(model.project(&lib).is_some_and(|project| project.own.platforms().contains(&selection.platform)));
+}
+
+/// Covers BUILDCONFIG-045: renaming a solution configuration updates the active name and the mapping keys.
+#[test]
+fn rename_configuration_when_active_should_update_active_and_mappings() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, _) = standard_model(folder.path());
+
+    // Act
+    model.rename_configuration(None, "debug", "Dev").expect("the name is allowed");
+
+    // Assert
+    assert_eq!(model.active_configuration, "Dev");
+    assert!(model.configurations.contains(&"Dev".to_owned()));
+    assert!(!model.configurations.iter().any(|name| name == "Debug"));
+    let selection = model.selection_for_pair(&app, "Dev", "Any CPU");
+    assert_eq!(selection.configuration, "Debug", "the project's own configuration keeps its name");
+}
+
+/// Covers BUILDCONFIG-045: renaming a project configuration updates the project's names and what uses it.
+#[test]
+fn rename_configuration_of_project_should_change_only_that_project() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, lib) = standard_model(folder.path());
+
+    // Act
+    model.rename_configuration(Some(&app), "Debug", "Dev").expect("the name is allowed");
+
+    // Assert
+    assert!(model.project(&app).is_some_and(|project| project.own.configurations().contains(&"Dev".to_owned())));
+    assert!(model.project(&lib).is_some_and(|project| project.own.configurations().contains(&"Debug".to_owned())));
+    assert_eq!(model.selection_for_pair(&app, "Debug", "Any CPU").configuration, "Dev");
+}
+
+/// Covers BUILDCONFIG-046: the last configuration or platform cannot be removed.
+#[test]
+fn remove_configuration_when_it_is_the_last_should_be_refused() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Demo.slnx");
+    let solution = solution_in(&path, &[], "    <BuildType Name=\"Debug\" />\n    <Platform Name=\"Any CPU\" />\n");
+    let mut model = ConfigurationModel::from_solution(&solution, &HashMap::new(), &HashMap::new(), &HashMap::new(), None);
+
+    // Act
+    let configuration = model.remove_configuration(None, "Debug", false);
+    let platform = model.remove_platform(None, "Any CPU", false);
+
+    // Assert
+    assert!(configuration.is_err());
+    assert!(platform.is_err());
+}
+
+/// Covers BUILDCONFIG-046: removing an active name makes the first remaining name active, and removes its pairs.
+#[test]
+fn remove_configuration_when_active_should_activate_the_first_remaining_and_drop_its_pairs() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, _) = standard_model(folder.path());
+
+    // Act
+    model.remove_configuration(None, "Release", false).expect("there is another configuration");
+
+    // Assert
+    assert_eq!(model.configurations, ["Debug"]);
+    assert_eq!(
+        model.selection_for_pair(&app, "Release", "Any CPU"),
+        ProjectSelection { configuration: "Release".to_owned(), platform: "Any CPU".to_owned(), is_built: true }
+    );
+    assert!(model.remove_configuration(None, "Debug", false).is_err(), "the last configuration stays");
+}
+
+/// Covers BUILDCONFIG-046: removing an unused solution name with the check box takes it out of projects that have another name left.
+#[test]
+fn remove_configuration_when_remove_from_projects_is_set_should_clean_unused_project_names() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, _) = standard_model(folder.path());
+
+    // Act
+    model.remove_configuration(None, "Debug", true).expect("Release remains");
+
+    // Assert
+    assert!(model.project(&app).is_some_and(|project| project.own.configurations() == ["Release"]));
+}
+
+/// Covers BUILDCONFIG-035 and edge cases: an unusable project cannot be changed, and unknown project names are refused with a list.
+#[test]
+fn set_project_context_when_project_failed_to_load_should_be_refused() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (solution, _) = standard_solution(folder.path());
+    let app = folder.path().join("App").join("App.csproj");
+    let names = HashMap::from([(app.clone(), "App".to_owned())]);
+    let usable = HashMap::from([(app.clone(), false)]);
+    let mut model = ConfigurationModel::from_solution(&solution, &names, &HashMap::new(), &usable, None);
+
+    // Act
+    let refused = model.set_project_context(&app, "Debug", "AnyCPU", false);
+    let unknown = model.set_project_context(Path::new("/missing/Other.csproj"), "Debug", "AnyCPU", true);
+
+    // Assert
+    assert!(refused.is_err(), "an unusable project is not changed");
+    assert!(unknown.is_err(), "an unknown project is refused");
+}
+
+/// Covers BUILDCONFIG-021: the projects' configurations read after opening update the model only before the first change.
+#[test]
+fn apply_project_configurations_when_model_is_unchanged_should_update_projects_and_mapping() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, _) = standard_model(folder.path());
+    let read = ProjectConfigurations::new(vec!["Alpha".to_owned()], vec!["Plain".to_owned()]);
+
+    // Act
+    model.apply_project_configurations(&HashMap::from([(app.clone(), read)]));
+    let after_read = model.selection_for(&app);
+    model.create_configuration("Extra", None, false).expect("the name is allowed");
+    let revision = model.revision;
+    model.apply_project_configurations(&HashMap::from([(app, ProjectConfigurations::default())]));
+
+    // Assert
+    assert_eq!(after_read.configuration, "Alpha");
+    assert_eq!(after_read.platform, "Plain");
+    assert_eq!(model.revision, revision, "a change stops later reads from overwriting it");
+}
+
+/// Covers BUILDCONFIG-041: a new platform copied from <Empty> gives projects their first platform as the copy and adds the platform when asked.
+#[test]
+fn create_platform_when_copying_from_empty_should_use_the_first_project_platforms() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, _) = standard_model(folder.path());
+
+    // Act
+    model.create_platform("ARM64", None, true).expect("the name is allowed");
+
+    // Assert
+    assert_eq!(model.active_platform, "ARM64");
+    let project = model.project(&app).expect("the project exists");
+    assert_eq!(project.own.platforms(), ["AnyCPU", "x64", "ARM64"]);
+    assert!(project.copied_platforms.iter().any(|copied| copied.name == "ARM64" && copied.copied_from.as_deref() == Some("AnyCPU")));
+    assert_eq!(model.selection_for_pair(&app, "Debug", "ARM64").platform, "ARM64");
+}
+
+/// Covers BUILDCONFIG-041: a new platform that projects do not get maps to the platform it was copied from.
+#[test]
+fn create_platform_without_project_platforms_should_map_to_the_copied_platform() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, _) = standard_model(folder.path());
+
+    // Act
+    model.create_platform("ARM64", Some("x64"), false).expect("the name is allowed");
+
+    // Assert
+    let project = model.project(&app).expect("the project exists");
+    assert_eq!(project.own.platforms(), ["AnyCPU", "x64"], "the project keeps its own platforms");
+    assert_eq!(project.copied_platforms, Vec::<CopiedName>::new(), "the project has no copied platforms");
+    assert_eq!(model.selection_for_pair(&app, "Debug", "ARM64").platform, "x64");
+}
+
+/// Covers BUILDCONFIG-041, BUILDCONFIG-047 and BUILDCONFIG-060: duplicate names and unknown copy sources are refused, and an empty name gives the command
+/// message.
+#[test]
+fn create_and_rename_names_when_given_bad_names_should_be_refused() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, _, _) = standard_model(folder.path());
+
+    // Act and assert
+    assert!(model.create_configuration("debug", None, false).is_err(), "duplicate configuration");
+    assert!(model.create_configuration("Staging", Some("Nope"), false).is_err(), "unknown copy source");
+    assert!(model.create_configuration("  ", None, false).expect_err("empty name").contains("The name is empty."));
+    assert!(model.create_platform("x64", None, false).is_err(), "duplicate platform");
+    assert!(model.create_platform("ARM64", Some("Nope"), false).is_err(), "unknown copy source");
+    assert!(model.rename_configuration(None, "Nope", "Dev").is_err(), "unknown configuration");
+    assert!(model.rename_configuration(None, "Debug", "Debug").is_ok(), "the same name changes nothing");
+    assert!(model.rename_platform(None, "Nope", "AMD64").is_err(), "unknown platform");
+    assert!(model.rename_platform(None, "x64", "x64").is_ok(), "the same name changes nothing");
+    assert!(model.remove_configuration(None, "Nope", false).is_err(), "unknown configuration");
+    assert!(model.remove_platform(None, "Nope", false).is_err(), "unknown platform");
+    assert_eq!(NameProblem::Empty.command_message(), "The name is empty.");
+    assert!(NameProblem::AlreadyExists.command_message().contains("already"));
+    assert!(NameProblem::ForbiddenCharacter.command_message().contains("cannot contain"));
+}
+
+/// Covers BUILDCONFIG-043: a project configuration made only for the project leaves the solution's names alone and copies the first configuration by
+/// default.
+#[test]
+fn create_project_configuration_without_solution_should_change_only_the_project() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, lib) = standard_model(folder.path());
+
+    // Act
+    model.create_project_configuration(&app, "Profile", None, false).expect("the name is allowed");
+
+    // Assert
+    assert_eq!(model.configurations, ["Debug", "Release"], "the solution keeps its configurations");
+    let project = model.project(&app).expect("the project exists");
+    assert_eq!(project.own.configurations(), ["Debug", "Release", "Profile"]);
+    assert!(project.copied_configurations.iter().any(|copied| copied.name == "Profile" && copied.copied_from.as_deref() == Some("Debug")));
+    assert!(model.project(&lib).is_some_and(|lib_project| lib_project.own.configurations() == ["Debug", "Release"]));
+    assert!(model.has_unsaved_changes());
+}
+
+/// Covers BUILDCONFIG-043: a project platform made only for the project leaves the solution's names alone and copies the first platform by default.
+#[test]
+fn create_project_platform_without_solution_should_change_only_the_project() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, lib) = standard_model(folder.path());
+
+    // Act
+    model.create_project_platform(&app, "ARM32", None, false).expect("the name is allowed");
+
+    // Assert
+    assert_eq!(model.platforms, ["Any CPU", "x64"], "the solution keeps its platforms");
+    let project = model.project(&app).expect("the project exists");
+    assert_eq!(project.own.platforms(), ["AnyCPU", "x64", "ARM32"]);
+    assert!(project.copied_platforms.iter().any(|copied| copied.name == "ARM32" && copied.copied_from.as_deref() == Some("AnyCPU")));
+    assert!(model.project(&lib).is_some_and(|lib_project| lib_project.own.platforms() == ["AnyCPU", "x64"]));
+}
+
+/// Returns a model whose project App has only Debug and `AnyCPU`, while the solution has Staging and x64 too.
+fn narrow_project_model(folder: &Path) -> (ConfigurationModel, PathBuf) {
+    let path = folder.join("Demo.slnx");
+    let solution = solution_in(
+        &path,
+        &[("App", "App/App.csproj")],
+        "    <BuildType Name=\"Debug\" />\n    <BuildType Name=\"Release\" />\n    <BuildType Name=\"Staging\" />\n    <Platform Name=\"Any CPU\" />\n    <Platform Name=\"x64\" />\n",
+    );
+    let app = folder.join("App").join("App.csproj");
+    let own = HashMap::from([(app.clone(), ProjectConfigurations::new(vec!["Debug".to_owned()], vec!["AnyCPU".to_owned()]))]);
+    let names = HashMap::from([(app.clone(), "App".to_owned())]);
+    (ConfigurationModel::from_solution(&solution, &names, &own, &HashMap::new(), None), app)
+}
+
+/// Covers BUILDCONFIG-033, BUILDCONFIG-043, BUILDCONFIG-047 and edge cases: project names that are duplicates, forbidden, unknown copy sources or already
+/// used by the solution are refused, as are unknown and unusable projects.
+#[test]
+fn create_project_names_when_given_bad_input_should_be_refused() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app) = narrow_project_model(folder.path());
+    let unusable_folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (solution, _) = standard_solution(unusable_folder.path());
+    let unusable_app = unusable_folder.path().join("App").join("App.csproj");
+    let usable = HashMap::from([(unusable_app.clone(), false)]);
+    let mut unusable_model = ConfigurationModel::from_solution(&solution, &HashMap::new(), &HashMap::new(), &usable, None);
+
+    // Act and assert
+    let missing = Path::new("/missing/Other.csproj");
+    assert!(model.create_project_configuration(missing, "Profile", None, false).is_err(), "unknown project");
+    assert!(unusable_model.create_project_configuration(&unusable_app, "Profile", None, false).is_err(), "unusable project");
+    assert!(model.create_project_configuration(&app, "debug", None, false).is_err(), "duplicate project configuration");
+    assert!(model.create_project_configuration(&app, "Profile", Some("Nope"), false).is_err(), "unknown copy source");
+    assert!(model.create_project_configuration(&app, "Profile", Some(""), false).is_ok(), "empty copy source uses the first one");
+    assert!(model.create_project_configuration(&app, "Staging", None, true).is_err(), "the solution already has that configuration");
+    assert!(model.create_project_platform(missing, "ARM32", None, false).is_err(), "unknown project");
+    assert!(unusable_model.create_project_platform(&unusable_app, "ARM32", None, false).is_err(), "unusable project");
+    assert!(model.create_project_platform(&app, "anycpu", None, false).is_err(), "duplicate project platform");
+    assert!(model.create_project_platform(&app, "ARM32", Some("Nope"), false).is_err(), "unknown copy source");
+    assert!(model.create_project_platform(&app, "x64", None, true).is_err(), "the solution already has that platform");
+    assert!(model.rename_platform(Some(&app), "Nope", "AMD64").is_err(), "unknown project platform");
+    assert!(model.rename_platform(Some(missing), "AnyCPU", "AMD64").is_err(), "unknown project");
+    assert!(unusable_model.rename_platform(Some(&unusable_app), "AnyCPU", "AMD64").is_err(), "unusable project");
+    let (mut last_model, last_app) = narrow_project_model(folder.path());
+    assert!(last_model.remove_platform(Some(&last_app), "AnyCPU", false).is_err(), "the project's last platform");
+    assert!(last_model.remove_configuration(Some(&last_app), "Debug", true).is_err(), "the project's last configuration");
+    assert!(last_model.remove_configuration(Some(missing), "Debug", false).is_err(), "unknown project");
+    assert!(last_model.remove_platform(Some(missing), "AnyCPU", false).is_err(), "unknown project");
+}
+
+/// Covers BUILDCONFIG-045: renaming a solution platform updates the active name and the mapping keys.
+#[test]
+fn rename_platform_when_active_should_update_active_and_mappings() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, _) = standard_model(folder.path());
+
+    // Act
+    model.rename_platform(None, "any cpu", "AnyCPU2").expect("the name is allowed");
+
+    // Assert
+    assert_eq!(model.active_platform, "AnyCPU2");
+    assert_eq!(model.platforms, ["AnyCPU2", "x64"]);
+    assert_eq!(model.selection_for_pair(&app, "Debug", "AnyCPU2").platform, "AnyCPU", "the project's own platform keeps its name");
+}
+
+/// Covers BUILDCONFIG-045: renaming a project platform updates its own names and what was copied from it or named after it.
+#[test]
+fn rename_platform_of_project_should_update_the_project_and_its_copied_entries() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, _) = standard_model(folder.path());
+    model.create_platform("ARM64", Some("x64"), true).expect("the name is allowed");
+
+    // Act
+    model.rename_platform(Some(&app), "x64", "AMD64").expect("the name is allowed");
+    model.rename_platform(Some(&app), "arm64", "ARMv8").expect("the name is allowed");
+    let same = model.rename_platform(Some(&app), "AMD64", "AMD64");
+
+    // Assert
+    assert!(same.is_ok(), "the same name changes nothing");
+    let project = model.project(&app).expect("the project exists");
+    assert_eq!(project.own.platforms(), ["AnyCPU", "AMD64", "ARMv8"]);
+    assert!(project.copied_platforms.iter().any(|copied| copied.name == "ARMv8" && copied.copied_from.as_deref() == Some("AMD64")));
+}
+
+/// Covers BUILDCONFIG-046: removing an active solution platform activates the first remaining one, and with the check box takes the unused platform out
+/// of the projects.
+#[test]
+fn remove_platform_when_active_and_removing_from_projects_should_clean_the_projects() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, _) = standard_model(folder.path());
+    model.create_platform("ARM64", Some("x64"), true).expect("the name is allowed");
+
+    // Act
+    model.remove_platform(None, "ARM64", true).expect("another platform remains");
+
+    // Assert
+    assert_eq!(model.platforms, ["Any CPU", "x64"]);
+    assert_eq!(model.active_platform, "Any CPU");
+    assert!(model.project(&app).is_some_and(|project| project.own.platforms() == ["AnyCPU", "x64"]));
+}
+
+/// Covers BUILDCONFIG-046: removing a project platform or configuration replaces what used to map to it and drops its copied entry.
+#[test]
+fn remove_project_names_should_drop_copied_entries_and_remap() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, _) = standard_model(folder.path());
+    model.create_platform("ARM64", Some("x64"), true).expect("the name is allowed");
+    model.create_project_configuration(&app, "Profile", Some("Release"), false).expect("the name is allowed");
+
+    // Act
+    model.remove_platform(Some(&app), "ARM64", false).expect("another platform remains");
+    model.remove_configuration(Some(&app), "Profile", false).expect("another configuration remains");
+
+    // Assert
+    let project = model.project(&app).expect("the project exists");
+    assert_eq!(project.own.platforms(), ["AnyCPU", "x64"]);
+    assert_eq!(project.own.configurations(), ["Debug", "Release"]);
+    assert_eq!(project.copied_platforms, Vec::<CopiedName>::new(), "the project has no copied platforms");
+    assert_eq!(project.copied_configurations, Vec::<CopiedName>::new(), "the project has no copied configurations");
+    assert_eq!(model.selection_for_pair(&app, "Debug", "ARM64").platform, "AnyCPU", "the removed platform maps to the first remaining one");
+}
+
+/// Covers BUILDCONFIG-035: an unknown configuration or platform of a known project is refused with the names the project has.
+#[test]
+fn set_project_context_when_a_project_name_is_unknown_should_list_the_projects_names() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut model, app, _) = standard_model(folder.path());
+
+    // Act
+    let unknown_configuration = model.set_project_context(&app, "Nope", "AnyCPU", true);
+    let unknown_platform = model.set_project_context(&app, "Debug", "Nope", true);
+
+    // Assert
+    let message = unknown_configuration.expect_err("Nope is not a configuration");
+    assert!(message.contains("App") && message.contains("Nope") && message.contains("Release"), "{message}");
+    let platform_message = unknown_platform.expect_err("Nope is not a platform");
+    assert!(platform_message.contains("App") && platform_message.contains("Nope") && platform_message.contains("x64"), "{platform_message}");
+}

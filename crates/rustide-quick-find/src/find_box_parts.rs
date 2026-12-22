@@ -327,7 +327,7 @@ fn render_bottom_line(look: &BoxLook, is_focused: bool, theme: &Theme, app: &App
 /// Returns the shape of the tooltips in a box that is drawn with `theme`: as large as the box, and with a long line going on in the next one when
 /// `is_wrapped`.
 pub(crate) const fn tooltip_shape(is_wrapped: bool, theme: &Theme) -> TooltipShape {
-    TooltipShape { is_wrapped, zoom_factor: theme.metrics.zoom_factor }
+    TooltipShape { is_wrapped, zoom_factor: theme.metrics.zoom_factor, line_height: None }
 }
 
 /// Returns the room beside one of the two texts, which is as wide for both, so that the texts are as wide as each other.

@@ -1,12 +1,12 @@
 //! The [`SaveService`] type: what Save Selected Items and Save All apply to right now (specs/shell/file-commands.md).
 
-use std::{collections::BTreeMap, fmt, rc::Rc};
+use std::{collections::BTreeMap, fmt, path::PathBuf, rc::Rc};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Subscription};
 
 use crate::{
     DocumentEntry, DocumentWell, RegisteredToolWindow, SavableCheck, SelectedItems, SolutionService, ToolWindowId, ToolWindowSaving,
-    tool_window_in_use::ToolWindowInUse,
+    changed_files::changed_files, tool_window_in_use::ToolWindowInUse,
 };
 
 /// The main window's save service, which registering a tool window finds.
@@ -116,6 +116,15 @@ impl SaveService {
             Some(tool_window) => {
                 changed_documents(&self.documents, app).into_iter().filter(|entry| (tool_window.saving.saves_file)(entry.path(), app)).collect()
             }
+        }
+    }
+
+    /// Returns the paths of the changed files of other features that Save Selected Items covers (BUILDCONFIG-052): those that the saving of the tool window
+    /// in use says its selected items stand for. With no savable tool window in use the active document is saved, which covers none of them.
+    pub(crate) fn selected_changed_file_paths(&self, app: &App) -> Vec<PathBuf> {
+        match self.tool_window_in_use(app) {
+            Some(tool_window) => changed_files(app).into_iter().filter(|path| (tool_window.saving.saves_file)(path, app)).collect(),
+            None => Vec::new(),
         }
     }
 

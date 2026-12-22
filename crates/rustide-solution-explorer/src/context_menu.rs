@@ -136,7 +136,7 @@ fn solution_menu() -> Vec<Row> {
         Run("clean-solution"),
         Submenu("Analyze and Code Cleanup"),
         Run("batch-build"),
-        Run("configuration-manager"),
+        RunOther(CommandId::new("build.configuration-manager")),
         Run("manage-packages-for-solution"),
         Run("restore-packages"),
         Line,

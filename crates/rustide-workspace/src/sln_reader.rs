@@ -5,14 +5,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{SolutionEntry, solution_file::resolve_path};
+use crate::{
+    ProjectMapping, ProjectSelection, SolutionConfigurations, SolutionEntry,
+    solution_configurations::{parse_mapped_pair, parse_pair_line},
+    solution_file::resolve_path,
+};
 
 /// The project type that marks a solution folder in a `.sln` file, as written in every file that has one.
 const SOLUTION_FOLDER_TYPE: &str = "2150E333-8FDC-42A3-9474-1A3956D46DE8";
 
-/// Returns the entries of the `.sln` text `text`, resolving paths against `folder`.
-pub(crate) fn read_sln(folder: &Path, text: &str) -> Result<Vec<SolutionEntry>, String> {
+/// Returns the entries and configurations of the `.sln` text `text`, resolving paths against `folder`.
+pub(crate) fn read_sln_with_configurations(folder: &Path, text: &str) -> Result<(Vec<SolutionEntry>, SolutionConfigurations), String> {
     let parsed = parse_lines(folder, text)?;
+    let configurations = configurations_of(&parsed);
     let mut entries = Vec::new();
     let mut placed = HashSet::new();
     for identifier in &parsed.order {
@@ -30,7 +35,13 @@ pub(crate) fn read_sln(folder: &Path, text: &str) -> Result<Vec<SolutionEntry>, 
             entries.push(entry);
         }
     }
-    Ok(entries)
+    Ok((entries, configurations))
+}
+
+/// Returns the entries of the `.sln` text `text`, resolving paths against `folder`.
+#[cfg(test)]
+pub(crate) fn read_sln(folder: &Path, text: &str) -> Result<Vec<SolutionEntry>, String> {
+    read_sln_with_configurations(folder, text).map(|(entries, _)| entries)
 }
 
 /// The parts of a `.sln` file this reader uses.
@@ -42,6 +53,10 @@ struct ParsedSolution {
     order: Vec<String>,
     /// The parent solution folder of each nested item, by identifier.
     parents: HashMap<String, String>,
+    /// The solution configurations and platforms, in the order the file lists them.
+    solution_pairs: Vec<(String, String)>,
+    /// The mapping lines of each project, by its identifier.
+    project_rules: HashMap<String, ProjectRules>,
 }
 
 /// A project or solution folder as the file declares it.
@@ -56,12 +71,40 @@ struct ParsedItem {
     files: Vec<PathBuf>,
 }
 
-/// Reads the project declarations, solution items and nesting of `text`.
+/// What the file says about building one project in the solution's pairs.
+#[derive(Default)]
+struct ProjectRules {
+    /// Each mapped pair, by the solution pair's configuration and platform in lower case.
+    pairs: HashMap<String, PairRule>,
+}
+
+/// The mapping of one solution pair for one project.
+#[derive(Default)]
+struct PairRule {
+    /// The project's own configuration and platform, when an `ActiveCfg` line names them.
+    active: Option<(String, String)>,
+    /// Whether a `Build.0` line takes part in the build.
+    is_built: bool,
+}
+
+/// Which global section the lines being read belong to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Section {
+    /// Neither of the configuration sections.
+    Other,
+    /// `SolutionConfigurationPlatforms`.
+    Solution,
+    /// `ProjectConfigurationPlatforms`.
+    Project,
+}
+
+/// Reads the project declarations, solution items, nesting and mapping of `text`.
 fn parse_lines(folder: &Path, text: &str) -> Result<ParsedSolution, String> {
     let mut parsed = ParsedSolution::default();
     let mut current_item: Option<String> = None;
     let mut is_in_solution_items = false;
     let mut is_in_nested_projects = false;
+    let mut section = Section::Other;
     for (line_index, raw_line) in text.lines().enumerate() {
         let line = raw_line.trim();
         if line.starts_with("Project(") {
@@ -83,9 +126,26 @@ fn parse_lines(folder: &Path, text: &str) -> Result<ParsedSolution, String> {
             is_in_solution_items = true;
         } else if line.starts_with("GlobalSection(NestedProjects)") {
             is_in_nested_projects = true;
+        } else if line.starts_with("GlobalSection(SolutionConfigurationPlatforms)") {
+            section = Section::Solution;
+        } else if line.starts_with("GlobalSection(ProjectConfigurationPlatforms)") {
+            section = Section::Project;
         } else if line == "EndProjectSection" || line == "EndGlobalSection" {
             is_in_solution_items = false;
             is_in_nested_projects = false;
+            section = Section::Other;
+        } else if section != Section::Other {
+            if line.starts_with("GlobalSection(") {
+                section = Section::Other;
+            } else if section == Section::Solution {
+                if let Some(pair) = parse_pair_line(line)
+                    && !parsed.solution_pairs.iter().any(|known| known.0.eq_ignore_ascii_case(&pair.0) && known.1.eq_ignore_ascii_case(&pair.1))
+                {
+                    parsed.solution_pairs.push(pair);
+                }
+            } else if section == Section::Project {
+                read_project_rule(&mut parsed, line);
+            }
         } else if let Some((left, right)) = line.split_once('=') {
             if is_in_solution_items && let Some(item) = current_item.as_ref().and_then(|identifier| parsed.items.get_mut(identifier)) {
                 item.files.push(resolve_path(folder, left.trim()));
@@ -95,6 +155,76 @@ fn parse_lines(folder: &Path, text: &str) -> Result<ParsedSolution, String> {
         }
     }
     Ok(parsed)
+}
+
+/// Adds one line of `ProjectConfigurationPlatforms` to `parsed`, when it is one this reader uses.
+fn read_project_rule(parsed: &mut ParsedSolution, line: &str) {
+    let Some((left, right)) = line.split_once('=') else { return };
+    let left = left.trim();
+    let Some((identifier, rest)) = left.split_once('.') else { return };
+    let Some((pair_text, suffix)) =
+        rest.strip_suffix(".ActiveCfg").map(|pair| (pair, "ActiveCfg")).or_else(|| rest.strip_suffix(".Build.0").map(|pair| (pair, "Build.0")))
+    else {
+        return;
+    };
+    let Some((configuration, platform)) = pair_text.split_once('|') else { return };
+    let (configuration, platform) = (configuration.trim(), platform.trim());
+    if configuration.is_empty() || platform.is_empty() {
+        return;
+    }
+    let identifier = normalize_identifier(identifier);
+    let rules = parsed.project_rules.entry(identifier).or_default();
+    let key = format!("{}|{}", configuration.to_lowercase(), platform.to_lowercase());
+    let rule = rules.pairs.entry(key).or_default();
+    match suffix {
+        "ActiveCfg" => {
+            if let Some(mapped) = parse_mapped_pair(right) {
+                rule.active = Some(mapped);
+            }
+        }
+        "Build.0" => rule.is_built = true,
+        _ => {}
+    }
+}
+
+/// Returns the configurations and project mapping of `parsed`.
+fn configurations_of(parsed: &ParsedSolution) -> SolutionConfigurations {
+    let configurations: Vec<String> = parsed.solution_pairs.iter().map(|pair| pair.0.clone()).collect();
+    let platforms: Vec<String> = parsed.solution_pairs.iter().map(|pair| pair.1.clone()).collect();
+    let mut mappings: HashMap<PathBuf, ProjectMapping> = HashMap::new();
+    for identifier in &parsed.order {
+        let Some(item) = parsed.items.get(identifier).filter(|item| !item.is_folder) else { continue };
+        let Some(rules) = parsed.project_rules.get(identifier) else { continue };
+        let mut selections = Vec::new();
+        for pair in solution_pairs_of(&configurations, &platforms) {
+            let key = format!("{}|{}", pair.0.to_lowercase(), pair.1.to_lowercase());
+            let selection = match rules.pairs.get(&key) {
+                Some(rule) => {
+                    let (configuration, platform) = rule.active.clone().unwrap_or_else(|| (pair.0.clone(), pair.1.clone()));
+                    ProjectSelection { configuration, platform, is_built: rule.is_built }
+                }
+                None => ProjectSelection { configuration: pair.0.clone(), platform: pair.1.clone(), is_built: true },
+            };
+            selections.push((pair.0, pair.1, selection));
+        }
+        let mut mapping = ProjectMapping::default();
+        for (configuration, platform, selection) in selections {
+            mapping.insert(&configuration, &platform, selection);
+        }
+        mappings.insert(item.path.clone(), mapping);
+    }
+    SolutionConfigurations::new(configurations, platforms, mappings)
+}
+
+/// Returns every combination of a configuration and a platform of a solution that names none.
+fn solution_pairs_of(configurations: &[String], platforms: &[String]) -> Vec<(String, String)> {
+    let names = if configurations.is_empty() || platforms.is_empty() {
+        let default = SolutionConfigurations::new(Vec::new(), Vec::new(), HashMap::new());
+        (default.configurations().to_vec(), default.platforms().to_vec())
+    } else {
+        (configurations.to_vec(), platforms.to_vec())
+    };
+    names.0.iter().flat_map(|configuration| names.1.iter().map(move |platform| (configuration.clone(), platform.clone()))).collect()
 }
 
 /// Returns the entry for the item `identifier` and everything nested in it, marking each item placed. An item already

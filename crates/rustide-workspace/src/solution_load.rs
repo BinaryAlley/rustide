@@ -112,6 +112,8 @@ fn evaluate_projects(
             request_id: RequestId::new(1),
             solution_folder,
             project_paths: project_paths.iter().map(|path| path.to_string_lossy().into_owned()).collect(),
+            configuration: None,
+            platform: None,
         };
         run_host_session(connection.reader, connection.writer, request, events)
     });

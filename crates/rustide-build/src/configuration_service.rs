@@ -1,0 +1,2297 @@
+//! The [`ConfigurationService`] type: the active configuration and platform, the Configuration Manager and its dialogs, and the debug toolbar's
+//! configuration boxes and start controls (specs/build/configurations.md, specs/build/start-toolbar.md).
+
+use std::{
+    array,
+    collections::HashMap,
+    iter, mem,
+    path::{Path, PathBuf},
+    rc::Rc,
+    slice,
+};
+
+use gpui::{App, AppContext as _, Bounds, Context, Entity, Global, Pixels, SharedString, Subscription, Task};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind, PermissionNeed};
+use rustide_platform::is_same_path;
+use rustide_text::{ByteOffset, TextEdit};
+use rustide_theme::LogicalPixels;
+use rustide_user_interface::{
+    ActiveTheme, ChangedFileLister, ChangedFileSaver, ChangedFilesHook, ColumnSorting, CommandDispatcher, CommandEnablement, CommandHandler, DELETE_FILES,
+    GroupPlace, ModalDialog, OpenSolutionSaves, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, RegistrationError, SolutionService,
+    SortValue, StatePart, StateRegistry, ToolbarButton, ToolbarButtonBounds, ToolbarDropDownBox, ToolbarGroup, ToolbarItem, register_changed_files,
+    register_toolbar_group,
+};
+use rustide_workspace::{FileChange, KnownText, ProjectConfigurations, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, TextFile};
+use serde_json::{Value, json};
+
+use crate::{
+    BuildService, configuration_dialogs,
+    configuration_files::{edit_project_file, edit_solution_file},
+    configuration_model::{ConfigurationModel, ModelProject, NameProblem},
+    debug_commands::{
+        CHOOSE_PROJECT_PARAMETERS, CLOSE_CONFIGURATION_LIST, CLOSE_CONFIGURATION_MANAGER, CLOSE_LINKED_BROWSERS_LIST, CLOSE_PLATFORM_LIST, CLOSE_START_LIST,
+        CONFIGURATION_LIST, CONFIGURATION_MANAGER, CONFIGURE_STARTUP_PROJECTS, CREATE_CONFIGURATION, CREATE_PARAMETERS, CREATE_PLATFORM, EDIT_APPLY_RENAME,
+        EDIT_CANCEL_RENAME, EDIT_CLOSE, EDIT_REMOVE, EDIT_SELECT, EDIT_SET_NAME, EDIT_SET_REMOVE_FROM_PROJECTS, EDIT_START_RENAME, HOT_RELOAD,
+        LINKED_BROWSERS_LIST, MANAGER_CHOOSE_PROJECT_CONFIGURATION, MANAGER_CHOOSE_PROJECT_PLATFORM, MANAGER_CHOOSE_SOLUTION_CONFIGURATION,
+        MANAGER_CHOOSE_SOLUTION_PLATFORM, MANAGER_CLOSE_LIST, MANAGER_OPEN_PROJECT_CONFIGURATION_LIST, MANAGER_OPEN_PROJECT_PLATFORM_LIST,
+        MANAGER_OPEN_SOLUTION_CONFIGURATION_LIST, MANAGER_OPEN_SOLUTION_PLATFORM_LIST, MANAGER_SELECT_PROJECT, MANAGER_SET_COLUMN_WIDTH, MANAGER_SORT_COLUMN,
+        MANAGER_TOGGLE_BUILD, NEW_CONFIGURATION_CANCEL, NEW_CONFIGURATION_CONFIRM, NEW_CONFIGURATION_SET_COPY_FROM, NEW_CONFIGURATION_SET_CREATE,
+        NEW_CONFIGURATION_SET_NAME, NEW_PLATFORM_CANCEL, NEW_PLATFORM_CONFIRM, NEW_PLATFORM_SET_COPY_FROM, NEW_PLATFORM_SET_CREATE, NEW_PLATFORM_SET_NAME,
+        OPEN_LINKED_BROWSERS_DASHBOARD, PLATFORM_LIST, REFRESH_LINKED_BROWSERS, REMOVE_CONFIGURATION, REMOVE_PARAMETERS, REMOVE_PLATFORM, RENAME_CONFIGURATION,
+        RENAME_PARAMETERS, RENAME_PLATFORM, SELECT_STARTUP_ITEM, SELECT_WEB_BROWSER, SET_COLUMN_WIDTH_PARAMETERS, SET_CONFIGURATION, SET_PAIR_PARAMETERS,
+        SET_PLATFORM, SET_PROJECT_CONTEXT, SET_PROJECT_CONTEXT_PARAMETERS, SORT_COLUMN_PARAMETERS, START, START_LIST, START_WITHOUT_DEBUGGING,
+        TOGGLE_CSS_HOT_RELOAD, TOGGLE_LINKED_BROWSERS, TOGGLE_SCRIPT_DEBUGGING, VALUE_PARAMETERS, hot_reload_command, linked_browsers_command, start_command,
+        start_without_debugging_command, startup_item_command,
+    },
+    debug_toolbar_overlay,
+};
+
+/// The label that a copy-from list shows when nothing is copied.
+pub(crate) const COPY_EMPTY: &str = "<Empty>";
+/// The row that opens a New dialog.
+pub(crate) const NEW_ROW: &str = "<New...>";
+/// The row that opens an Edit dialog.
+pub(crate) const EDIT_ROW: &str = "<Edit...>";
+/// The platforms that a New Platform dialog offers besides the solution's own (BUILDCONFIG-042).
+pub(crate) const KNOWN_PLATFORMS: [&str; 4] = ["ARM32", "ARM64", "x64", "x86"];
+/// The id of the Configuration Manager's Project column (BUILDCONFIG-031).
+pub(crate) const COLUMN_PROJECT: &str = "project";
+/// The id of its Configuration column.
+pub(crate) const COLUMN_CONFIGURATION: &str = "configuration";
+/// The id of its Platform column.
+pub(crate) const COLUMN_PLATFORM: &str = "platform";
+/// The id of its Build column.
+pub(crate) const COLUMN_BUILD: &str = "build";
+/// The id of its Deploy column.
+pub(crate) const COLUMN_DEPLOY: &str = "deploy";
+/// The ids of the grid's columns, left to right.
+pub(crate) const GRID_COLUMNS: [&str; 5] = [COLUMN_PROJECT, COLUMN_CONFIGURATION, COLUMN_PLATFORM, COLUMN_BUILD, COLUMN_DEPLOY];
+/// The title of the Configuration Manager dialog.
+pub(crate) const MANAGER_TITLE: &str = "Configuration Manager";
+/// The question kind that asks before a configuration or platform is removed (BUILDCONFIG-046).
+const REMOVE_NAME_KIND: &str = "build.remove-name";
+/// What the agent explanation of a removal says.
+const REMOVE_EXPLANATION: &str =
+    "Removing a configuration or platform asks a question first and loses settings that used to belong to it, so an agent needs Delete Files.";
+/// The answer that removes the name.
+const REMOVE_ANSWER: QuestionAnswer = QuestionAnswer { id: "remove", permissions: &[&DELETE_FILES], is_default: false, is_way_out: false };
+/// The default answer and the way out: Cancel (BUILDCONFIG-046).
+const CANCEL_ANSWER: QuestionAnswer = QuestionAnswer { id: "cancel", permissions: &[], is_default: true, is_way_out: true };
+/// The question before removing a configuration or platform.
+const REMOVE_NAME: QuestionKind = QuestionKind {
+    id: REMOVE_NAME_KIND,
+    description: "Whether a configuration or platform of the solution or of a project is removed, which can lose project settings that belong to it.",
+    answers: &[REMOVE_ANSWER, CANCEL_ANSWER],
+    user_only: None,
+};
+
+/// The application's configuration service.
+struct MainConfiguration(Entity<ConfigurationService>);
+
+impl Global for MainConfiguration {}
+
+/// What the Configuration Manager keeps besides its rows.
+#[derive(Debug, Clone)]
+pub(crate) struct ManagerState {
+    /// The project whose row is selected, if any.
+    pub selected_project: Option<PathBuf>,
+    /// The open box list in the dialog, if any.
+    pub open_list: Option<ManagerOpenList>,
+    /// The column the grid is sorted by and the direction, when the user chose one (BUILDCONFIG-031).
+    pub sort: Option<ColumnSorting>,
+    /// The widths that the user dragged the columns to, in column order, or `None` for the default width (BUILDCONFIG-031).
+    pub widths: [Option<LogicalPixels>; 5],
+}
+
+/// Which list of a Configuration Manager box is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ManagerOpenList {
+    /// The solution configuration box.
+    SolutionConfiguration,
+    /// The solution platform box.
+    SolutionPlatform,
+    /// The configuration box of a project row.
+    ProjectConfiguration(PathBuf),
+    /// The platform box of a project row.
+    ProjectPlatform(PathBuf),
+}
+
+/// The state of the New Solution Configuration or New Project Configuration dialog (BUILDCONFIG-040, BUILDCONFIG-043).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NewConfigurationState {
+    /// The project the dialog is for, or `None` for the solution.
+    pub target: Option<PathBuf>,
+    /// The name typed.
+    pub name: String,
+    /// The entry chosen in Copy settings from.
+    pub copy_from: String,
+    /// Whether Create new project configurations is checked.
+    pub create_in_projects: bool,
+}
+
+/// The state of the New Solution Platform or New Project Platform dialog (BUILDCONFIG-042, BUILDCONFIG-043).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NewPlatformState {
+    /// The project the dialog is for, or `None` for the solution.
+    pub target: Option<PathBuf>,
+    /// The platform typed or chosen.
+    pub name: String,
+    /// The entry chosen in Copy settings from.
+    pub copy_from: String,
+    /// Whether Create new project platforms is checked.
+    pub create_in_projects: bool,
+}
+
+/// Whether an Edit dialog edits configurations or platforms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EditKind {
+    /// Configurations.
+    Configurations,
+    /// Platforms.
+    Platforms,
+}
+
+/// The configuration or platform whose name is being typed in an Edit dialog (BUILDCONFIG-045).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Renaming {
+    /// The name that the row had.
+    pub original: String,
+    /// What the box holds now.
+    pub text: String,
+}
+
+/// The state of an Edit Solution/Project Configurations/Platforms dialog (BUILDCONFIG-044, BUILDCONFIG-045).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EditState {
+    /// The project the dialog is for, or `None` for the solution.
+    pub target: Option<PathBuf>,
+    /// Whether it edits configurations or platforms.
+    pub kind: EditKind,
+    /// The selected name.
+    pub selected: Option<String>,
+    /// The name being renamed, when one is.
+    pub renaming: Option<Renaming>,
+    /// Whether removing also takes the name out of projects that no longer use it.
+    pub remove_from_projects: bool,
+}
+
+/// The modal windows of the dialogs, while they are open.
+#[derive(Debug, Default)]
+pub(crate) struct DialogHandles {
+    /// The Configuration Manager.
+    pub manager: Option<ModalDialog>,
+    /// The New Configuration dialog.
+    pub new_configuration: Option<ModalDialog>,
+    /// The New Platform dialog.
+    pub new_platform: Option<ModalDialog>,
+    /// The Edit dialog.
+    pub edit: Option<ModalDialog>,
+}
+
+/// The open lists under the toolbar boxes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ToolbarListKind {
+    /// The solution configuration list.
+    Configuration,
+    /// The solution platform list.
+    Platform,
+    /// The Start button's list.
+    Start,
+    /// The linked browsers button's list.
+    LinkedBrowsers,
+}
+
+/// The list under a toolbar box, ready to draw.
+pub(crate) struct ActiveToolbarList {
+    /// Which list it is.
+    pub kind: ToolbarListKind,
+    /// The rows, top to bottom.
+    pub rows: Vec<ToolbarListRow>,
+    /// Where the box was drawn.
+    pub anchor: Option<Bounds<Pixels>>,
+    /// Which row has the highlight when the list opens.
+    pub initial_row: Option<usize>,
+}
+
+/// One row of a list under a toolbar box.
+#[derive(Debug, Clone)]
+#[expect(clippy::struct_excessive_bools, reason = "each flag is an independent fact of a menu row that the state reports")]
+pub(crate) struct ToolbarListRow {
+    /// The label.
+    pub label: SharedString,
+    /// The icon, if it has one.
+    pub icon: Option<&'static str>,
+    /// The shortcut text, if it has one.
+    pub shortcut: Option<SharedString>,
+    /// Whether it shows a check mark.
+    pub is_checked: bool,
+    /// Whether it is a separator line.
+    pub is_separator: bool,
+    /// Whether it can be chosen.
+    pub is_enabled: bool,
+    /// Whether its command is implemented.
+    pub is_implemented: bool,
+    /// Whether it shows a submenu arrow.
+    pub has_submenu_arrow: bool,
+    /// What it runs when chosen.
+    pub command: CommandId,
+    /// What it is run with.
+    pub arguments: CommandArguments,
+}
+
+/// Whether the linked browsers feature and CSS Hot Reload are on, and whether script debugging is on (STARTBAR-031).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StartSettings {
+    /// Whether Linked Browsers is enabled. Off at first.
+    pub is_linked_browsers_enabled: bool,
+    /// Whether CSS Hot Reload is enabled. On at first.
+    pub is_css_hot_reload_enabled: bool,
+    /// Whether script debugging is enabled. Off at first.
+    pub is_script_debugging_enabled: bool,
+}
+
+impl Default for StartSettings {
+    fn default() -> Self {
+        Self { is_linked_browsers_enabled: false, is_css_hot_reload_enabled: true, is_script_debugging_enabled: false }
+    }
+}
+
+/// The bounds at which the debug toolbar's controls are drawn, so that lists and tooltips hang from them.
+#[derive(Debug, Default)]
+pub(crate) struct DebugToolbarBounds {
+    /// The configuration box.
+    pub configuration: ToolbarButtonBounds,
+    /// The platform box.
+    pub platform: ToolbarButtonBounds,
+    /// The startup item button.
+    pub startup: ToolbarButtonBounds,
+    /// The Start button.
+    pub start: ToolbarButtonBounds,
+    /// The Start Without Debugging button.
+    pub start_without_debugging: ToolbarButtonBounds,
+    /// The Hot Reload button.
+    pub hot_reload: ToolbarButtonBounds,
+    /// The linked browsers button.
+    pub linked_browsers: ToolbarButtonBounds,
+}
+
+/// What a removal asks the user to confirm.
+#[derive(Debug, Clone)]
+struct RemovalRequest {
+    /// The kind of name removed.
+    kind: EditKind,
+    /// The project whose name is removed, or `None` for the solution.
+    target: Option<PathBuf>,
+    /// The name removed.
+    name: String,
+    /// Whether a removed solution name is taken out of the projects that no longer use it.
+    remove_from_projects: bool,
+}
+
+/// The configuration service: the active pair of the open solution, the Configuration Manager and its dialogs, and the start controls.
+#[derive(Debug)]
+pub(crate) struct ConfigurationService {
+    /// The open solution.
+    solution: Entity<SolutionService>,
+    /// The builds, which disable the controls while one runs.
+    build: Entity<BuildService>,
+    /// The remembered pairs file, when there is a configuration folder.
+    remembered_file: Option<RememberedConfigurationsFile>,
+    /// The remembered pairs, by solution path.
+    remembered_pairs: Vec<RememberedConfiguration>,
+    /// Sends each chosen pair to the background writer, which writes them in order so that the newest pair wins.
+    remembered_writer: Option<async_channel::Sender<(PathBuf, String, String)>>,
+    /// Whether the user chose the active pair of the open solution, so that a remembered pair that arrives later does not replace it.
+    has_chosen_pair: bool,
+    /// The configuration model of the open solution, or `None` while none is open.
+    pub(crate) model: Option<ConfigurationModel>,
+    /// The task that reads the project configurations of the open solution.
+    project_configurations_task: Option<Task<()>>,
+    /// The task that loads the remembered pairs.
+    remembered_load_task: Option<Task<()>>,
+    /// The open list under a toolbar box.
+    pub(crate) open_list: Option<ToolbarListKind>,
+    /// Where the debug toolbar's controls were drawn.
+    pub(crate) bounds: DebugToolbarBounds,
+    /// The modal windows of the open dialogs.
+    pub(crate) dialogs: DialogHandles,
+    /// The Configuration Manager's state, while it is open.
+    pub(crate) manager: Option<ManagerState>,
+    /// The New Configuration dialog's state, while it is open.
+    pub(crate) new_configuration: Option<NewConfigurationState>,
+    /// The New Platform dialog's state, while it is open.
+    pub(crate) new_platform: Option<NewPlatformState>,
+    /// The Edit dialog's state, while it is open.
+    pub(crate) edit: Option<EditState>,
+    /// The start controls' choices.
+    pub(crate) start_settings: StartSettings,
+    /// The subscriptions to the solution and the builds.
+    _subscriptions: Vec<Subscription>,
+}
+
+impl ConfigurationService {
+    /// Returns the service that exists in `app`, if there is one.
+    pub(crate) fn main(app: &App) -> Option<Entity<Self>> {
+        app.try_global::<MainConfiguration>().map(|main| main.0.clone())
+    }
+
+    /// Creates the service for `solution`, `build` and the remembered pairs in `folder`.
+    pub(crate) fn create(app: &mut App, solution: &Entity<SolutionService>, build: &Entity<BuildService>, folder: Option<PathBuf>) -> Entity<Self> {
+        let remembered_file = folder.map(RememberedConfigurationsFile::new);
+        let (remembered_writer, writes) = async_channel::unbounded::<(PathBuf, String, String)>();
+        let file_writer = remembered_file.clone().map(|file| (file, writes));
+        let has_writer = file_writer.is_some();
+        let service = app.new(|context: &mut Context<'_, Self>| {
+            if let Some((file, receiver)) = file_writer {
+                context
+                    .background_spawn(async move {
+                        while let Ok((path, configuration, platform)) = receiver.recv().await {
+                            if let Err(error) = file.remember(&path, &configuration, &platform) {
+                                tracing::warn!(%error, "the chosen configuration and platform could not be remembered");
+                            }
+                        }
+                    })
+                    .detach();
+            }
+            let subscriptions: Vec<Subscription> = vec![
+                context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
+                context.observe(build, |this, _, observer_context| this.follow_build(observer_context)),
+            ];
+            Self {
+                solution: solution.clone(),
+                build: build.clone(),
+                remembered_file,
+                remembered_pairs: Vec::new(),
+                remembered_writer: has_writer.then_some(remembered_writer),
+                has_chosen_pair: false,
+                model: None,
+                project_configurations_task: None,
+                remembered_load_task: None,
+                open_list: None,
+                bounds: DebugToolbarBounds::default(),
+                dialogs: DialogHandles::default(),
+                manager: None,
+                new_configuration: None,
+                new_platform: None,
+                edit: None,
+                start_settings: StartSettings::default(),
+                _subscriptions: subscriptions,
+            }
+        });
+        app.set_global(MainConfiguration(service.clone()));
+        Self::load_remembered(&service, app);
+        service
+    }
+
+    /// Starts reading the remembered pairs in the background and takes them in when done.
+    fn load_remembered(service: &Entity<Self>, app: &mut App) {
+        let Some(file) = service.read(app).remembered_file.clone() else { return };
+        let read = app.background_spawn(async move { file.read().map_err(|error| error.to_string()) });
+        let service_for_task = service.downgrade();
+        let task = app.spawn(async move |task_app| {
+            let result = read.await;
+            if service_for_task.update(task_app, |this, context| this.take_remembered(result, context)).is_err() {
+                tracing::debug!("the remembered configurations arrived after the configuration service was gone");
+            }
+        });
+        service.update(app, |this, _| this.remembered_load_task = Some(task));
+    }
+
+    /// Takes the `result` of reading the remembered pairs.
+    fn take_remembered(&mut self, result: Result<Vec<RememberedConfiguration>, String>, context: &mut Context<'_, Self>) {
+        self.remembered_load_task = None;
+        match result {
+            Ok(pairs) => self.remembered_pairs = pairs,
+            Err(reason) => tracing::warn!(reason, "the remembered configurations could not be read"),
+        }
+        if !self.has_chosen_pair {
+            let path = self.model.as_ref().map(|model| model.solution_path.clone());
+            let remembered = path.as_deref().and_then(|path| self.remembered_for(path));
+            if let (Some(model), Some(remembered)) = (&mut self.model, remembered)
+                && model.set_active(&remembered.configuration, &remembered.platform).is_ok()
+            {
+                let (configuration, platform) = (model.active_configuration.clone(), model.active_platform.clone());
+                self.apply_pair_to_solution(&configuration, &platform, context);
+            }
+        }
+        refresh_window_overlays(context);
+        context.notify();
+    }
+
+    /// Returns the remembered pair for the solution at `path`.
+    fn remembered_for(&self, path: &Path) -> Option<RememberedConfiguration> {
+        self.remembered_pairs.iter().find(|pair| is_same_path(&pair.solution_path, path)).cloned()
+    }
+
+    /// Makes `configuration` and `platform` known to the language services, so that projects are evaluated again in the new pair and code coloring
+    /// follows its symbols (BUILDCONFIG-021).
+    fn apply_pair_to_solution(&self, configuration: &str, platform: &str, context: &mut Context<'_, Self>) {
+        if self.solution.read(context).session().is_some() {
+            self.solution.update(context, |service, solution_context| service.set_configuration_pair(configuration, platform, solution_context));
+        }
+    }
+
+    /// Follows the open solution: builds the model when a solution opens, and keeps the projects' usability in step with what loaded.
+    fn follow_solution(&mut self, context: &mut Context<'_, Self>) {
+        let session_info = self.solution.read(context).session().map(|session| {
+            let solution = session.solution().clone();
+            let states: Vec<(PathBuf, bool)> = solution
+                .project_paths()
+                .into_iter()
+                .map(|project| (project.clone(), !matches!(session.project_state(&project), Some(rustide_workspace::ProjectState::Failed { .. }))))
+                .collect();
+            (solution.path().to_path_buf(), solution, states)
+        });
+        let Some((path, solution, states)) = session_info else {
+            if self.model.take().is_some() || self.manager.is_some() {
+                self.has_chosen_pair = false;
+                self.open_list = None;
+                self.manager = None;
+                self.new_configuration = None;
+                self.new_platform = None;
+                self.edit = None;
+                self.project_configurations_task = None;
+                self.close_all_dialogs(context);
+                refresh_window_overlays(context);
+                context.notify();
+            }
+            return;
+        };
+        if self.model.as_ref().is_some_and(|model| model.solution_path == path) {
+            if self.update_project_usability(&states) {
+                refresh_window_overlays(context);
+                context.notify();
+            }
+            return;
+        }
+        let names = project_names(solution.entries());
+        let usable: HashMap<PathBuf, bool> = states.into_iter().collect();
+        let pair = self.remembered_for(&path).map(|pair| (pair.configuration, pair.platform));
+        let remembered = pair.as_ref().map(|(configuration, platform)| (configuration.as_str(), platform.as_str()));
+        let model = ConfigurationModel::from_solution(&solution, &names, &HashMap::new(), &usable, remembered);
+        let (configuration, platform) = (model.active_configuration.clone(), model.active_platform.clone());
+        let project_paths: Vec<PathBuf> = model.projects.iter().map(|project| project.path.clone()).collect();
+        self.model = Some(model);
+        self.has_chosen_pair = false;
+        self.open_list = None;
+        self.spawn_project_configuration_reads(project_paths, context);
+        self.apply_pair_to_solution(&configuration, &platform, context);
+        refresh_window_overlays(context);
+        context.notify();
+    }
+
+    /// Closes the windows of all open dialogs.
+    fn close_all_dialogs(&mut self, context: &mut Context<'_, Self>) {
+        let handles = mem::take(&mut self.dialogs);
+        for dialog in [handles.manager, handles.new_configuration, handles.new_platform, handles.edit].into_iter().flatten() {
+            dialog.close(context);
+        }
+    }
+
+    /// Clears a configuration list when a build starts, since the boxes are disabled while one runs (BUILD-031).
+    fn follow_build(&mut self, context: &mut Context<'_, Self>) {
+        if self.build.read(context).is_running() && matches!(self.open_list, Some(ToolbarListKind::Configuration | ToolbarListKind::Platform)) {
+            self.open_list = None;
+        }
+        refresh_window_overlays(context);
+        context.notify();
+    }
+
+    /// Updates whether each project can be changed from the load states, and returns whether that changed anything.
+    fn update_project_usability(&mut self, states: &[(PathBuf, bool)]) -> bool {
+        let Some(model) = &mut self.model else { return false };
+        let mut changed = false;
+        for (path, is_usable) in states {
+            if let Some(project) = model.projects.iter_mut().find(|project| project.path == *path)
+                && project.is_usable != *is_usable
+            {
+                project.is_usable = *is_usable;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Reads the configurations and platforms of the projects at `paths` in the background, and updates the model when they arrive.
+    fn spawn_project_configuration_reads(&mut self, paths: Vec<PathBuf>, context: &mut Context<'_, Self>) {
+        if paths.is_empty() {
+            return;
+        }
+        let read =
+            context.background_spawn(async move { paths.into_iter().map(|path| (path.clone(), ProjectConfigurations::read(&path))).collect::<Vec<_>>() });
+        let task = context.spawn(async move |service, task_context| {
+            let own = read.await;
+            if service.update(task_context, |this, update_context| this.take_project_configurations(own, update_context)).is_err() {
+                tracing::debug!("the projects' configurations arrived after the configuration service was gone");
+            }
+        });
+        self.project_configurations_task = Some(task);
+    }
+
+    /// Updates the projects' own configurations when their files were read.
+    fn take_project_configurations(&mut self, own: Vec<(PathBuf, ProjectConfigurations)>, context: &mut Context<'_, Self>) {
+        self.project_configurations_task = None;
+        let Some(model) = &mut self.model else { return };
+        let own: HashMap<PathBuf, ProjectConfigurations> = own.into_iter().collect();
+        model.apply_project_configurations(&own);
+        refresh_window_overlays(context);
+        context.notify();
+    }
+
+    /// Returns whether the solution is open and no build runs, which lets the configuration boxes and start controls be used.
+    pub(crate) fn can_use_debug_toolbar(&self, app: &App) -> bool {
+        self.model.is_some() && !self.build.read(app).is_running()
+    }
+
+    /// Returns a message why a change cannot be made now, if the solution is not open or a build runs.
+    fn check_may_change(&self, app: &App) -> Result<(), String> {
+        if self.model.is_none() {
+            return Err("There is no open solution.".to_owned());
+        }
+        if self.build.read(app).is_running() {
+            return Err("A build is running, so the configuration cannot be changed until it has ended.".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Returns whether the solution has a web project, which decides whether Start's list shows the browser and script rows (STARTBAR-021).
+    pub(crate) fn has_web_project(&self, app: &App) -> bool {
+        let Some(session) = self.solution.read(app).session().cloned() else { return false };
+        session
+            .solution()
+            .project_paths()
+            .into_iter()
+            .any(|path| matches!(session.project_state(&path), Some(rustide_workspace::ProjectState::Loaded(project)) if project.is_web_project))
+    }
+
+    /// Chooses the solution configuration `name` (BUILDCONFIG-060).
+    fn choose_configuration(&mut self, name: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_may_change(context)?;
+        let model = self.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
+        let before = (model.active_configuration.clone(), model.active_platform.clone());
+        let active_platform = model.active_platform.clone();
+        model.set_active(name, &active_platform)?;
+        let after = (model.active_configuration.clone(), model.active_platform.clone());
+        if before != after {
+            self.after_pair_changed(&after.0, &after.1, context);
+        }
+        Ok(())
+    }
+
+    /// Chooses the solution platform `name` (BUILDCONFIG-060).
+    fn choose_platform(&mut self, name: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_may_change(context)?;
+        let model = self.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
+        let before = (model.active_configuration.clone(), model.active_platform.clone());
+        let active_configuration = model.active_configuration.clone();
+        model.set_active(&active_configuration, name)?;
+        let after = (model.active_configuration.clone(), model.active_platform.clone());
+        if before != after {
+            self.after_pair_changed(&after.0, &after.1, context);
+        }
+        Ok(())
+    }
+
+    /// Remembers the new pair, tells the language services and redraws (BUILDCONFIG-021, BUILDCONFIG-022).
+    fn after_pair_changed(&mut self, configuration: &str, platform: &str, context: &mut Context<'_, Self>) {
+        self.has_chosen_pair = true;
+        if let Some(path) = self.model.as_ref().map(|model| model.solution_path.clone()) {
+            self.remember_pair(&path, configuration, platform);
+            self.apply_pair_to_solution(configuration, platform, context);
+        }
+        self.open_list = None;
+        refresh_window_overlays(context);
+    }
+
+    /// Keeps the pair in memory and sends it to the background writer.
+    fn remember_pair(&mut self, solution_path: &Path, configuration: &str, platform: &str) {
+        let pair =
+            RememberedConfiguration { solution_path: solution_path.to_path_buf(), configuration: configuration.to_owned(), platform: platform.to_owned() };
+        self.remembered_pairs.retain(|known| !is_same_path(&known.solution_path, solution_path));
+        self.remembered_pairs.insert(0, pair);
+        let Some(writer) = &self.remembered_writer else { return };
+        if writer.try_send((solution_path.to_path_buf(), configuration.to_owned(), platform.to_owned())).is_err() {
+            tracing::warn!("the chosen configuration and platform could not be sent to be remembered");
+        }
+    }
+
+    /// Returns the names of the solution's configurations, with the last two rows.
+    pub(crate) fn configuration_choices(&self) -> Vec<String> {
+        let Some(model) = &self.model else { return Vec::new() };
+        model.configurations.iter().cloned().chain([NEW_ROW.to_owned(), EDIT_ROW.to_owned()]).collect()
+    }
+
+    /// Returns the names of the solution's platforms, with the last two rows.
+    pub(crate) fn platform_choices(&self) -> Vec<String> {
+        let Some(model) = &self.model else { return Vec::new() };
+        model.platforms.iter().cloned().chain([NEW_ROW.to_owned(), EDIT_ROW.to_owned()]).collect()
+    }
+
+    /// Returns the list of a project's configuration box.
+    pub(crate) fn project_configuration_choices(&self, path: &Path) -> Vec<String> {
+        self.model
+            .as_ref()
+            .and_then(|model| model.project(path))
+            .map_or_else(Vec::new, |project| project.own.configurations().iter().cloned().chain([NEW_ROW.to_owned(), EDIT_ROW.to_owned()]).collect())
+    }
+
+    /// Returns the list of a project's platform box.
+    pub(crate) fn project_platform_choices(&self, path: &Path) -> Vec<String> {
+        self.model
+            .as_ref()
+            .and_then(|model| model.project(path))
+            .map_or_else(Vec::new, |project| project.own.platforms().iter().cloned().chain([NEW_ROW.to_owned(), EDIT_ROW.to_owned()]).collect())
+    }
+
+    /// Returns the state `build.configurations` (BUILDCONFIG-060).
+    pub(crate) fn configurations_state(&self, app: &App) -> Value {
+        let is_evaluating =
+            self.solution.read(app).session().is_some() && (self.solution.read(app).is_loading() || self.solution.read(app).is_reading_projects());
+        match &self.model {
+            Some(model) => json!({
+                "configurations": model.configurations,
+                "platforms": model.platforms,
+                "activeConfiguration": model.active_configuration,
+                "activePlatform": model.active_platform,
+                "isEvaluating": is_evaluating,
+                "configurationListOpen": self.open_list == Some(ToolbarListKind::Configuration),
+                "platformListOpen": self.open_list == Some(ToolbarListKind::Platform),
+                "hasUnsavedChanges": model.has_unsaved_changes(),
+            }),
+            None => json!({
+                "configurations": [],
+                "platforms": [],
+                "activeConfiguration": null,
+                "activePlatform": null,
+                "isEvaluating": false,
+                "configurationListOpen": false,
+                "platformListOpen": false,
+                "hasUnsavedChanges": false,
+            }),
+        }
+    }
+
+    /// Returns the state `build.configuration-manager` with the part `part` of its rows (BUILDCONFIG-061).
+    pub(crate) fn manager_state(&self, part: StatePart, app: &App) -> Value {
+        let Some(model) = &self.model else {
+            return json!({
+                "isOpen": false,
+                "rows": [], "rowCount": 0, "firstRow": part.start(),
+                "activeConfiguration": null, "activePlatform": null,
+                "solutionConfigurationChoices": [], "solutionPlatformChoices": [],
+                "selectedProject": null, "openDialog": null, "newConfiguration": null, "newPlatform": null, "edit": null, "managerList": null,
+                "sortColumn": null, "sortDirection": null, "columnWidths": self.manager_column_widths(app).map(LogicalPixels::get),
+            });
+        };
+        let order = self.manager_project_order();
+        let rows: Vec<Value> = order
+            .iter()
+            .skip(part.start())
+            .take(part.count())
+            .filter_map(|path| model.project(path))
+            .map(|project| {
+                let selection = model.selection_for(&project.path);
+                json!({
+                    "path": project.path.to_string_lossy(),
+                    "name": project.name,
+                    "configuration": selection.configuration,
+                    "platform": selection.platform,
+                    "isBuilt": selection.is_built,
+                    "deploy": false,
+                    "isDeployable": false,
+                    "isUsable": project.is_usable,
+                    "configurations": project.own.configurations(),
+                    "platforms": project.own.platforms(),
+                })
+            })
+            .collect();
+        let sort = self.manager.as_ref().and_then(|manager| manager.sort);
+        json!({
+            "isOpen": self.manager.is_some(),
+            "rows": rows,
+            "rowCount": model.projects.len(),
+            "firstRow": part.start(),
+            "activeConfiguration": model.active_configuration,
+            "activePlatform": model.active_platform,
+            "solutionConfigurationChoices": self.configuration_choices(),
+            "solutionPlatformChoices": self.platform_choices(),
+            "selectedProject": self.manager.as_ref().and_then(|manager| manager.selected_project.as_ref().map(|path| path.to_string_lossy().into_owned())),
+            "openDialog": if self.new_configuration.is_some() { json!("newConfiguration") }
+                else if self.new_platform.is_some() { json!("newPlatform") }
+                else if self.edit.is_some() { json!("edit") } else { Value::Null },
+            "newConfiguration": self.new_configuration.as_ref().map(|state| self.new_configuration_state(state)),
+            "newPlatform": self.new_platform.as_ref().map(|state| self.new_platform_state(state)),
+            "edit": self.edit.as_ref().map(|state| self.edit_state(state)),
+            "managerList": self.manager.as_ref().and_then(|manager| manager.open_list.as_ref()).map(manager_open_list_json),
+            "sortColumn": sort.map(|sorting| sorting.column),
+            "sortDirection": sort.map(|sorting| sorting.direction.name()),
+            "columnWidths": self.manager_column_widths(app).map(LogicalPixels::get),
+        })
+    }
+
+    /// Returns the project paths of the Configuration Manager's grid rows, top to bottom: sorted as the user chose, otherwise in alphabetical order
+    /// (BUILDCONFIG-031).
+    pub(crate) fn manager_project_order(&self) -> Vec<PathBuf> {
+        let Some(model) = &self.model else { return Vec::new() };
+        let sort = self.manager.as_ref().and_then(|manager| manager.sort);
+        let Some(sort) = sort else { return model.projects.iter().map(|project| project.path.clone()).collect() };
+        let keyed: Vec<(String, PathBuf)> = model
+            .projects
+            .iter()
+            .map(|project| {
+                let selection = model.selection_for(&project.path);
+                let key = match sort.column {
+                    COLUMN_PROJECT => project.name.to_lowercase(),
+                    COLUMN_CONFIGURATION => selection.configuration.to_lowercase(),
+                    COLUMN_PLATFORM => selection.platform.to_lowercase(),
+                    COLUMN_BUILD => u8::from(selection.is_built).to_string(),
+                    _ => "0".to_owned(),
+                };
+                (key, project.path.clone())
+            })
+            .collect();
+        let mut rows: Vec<(&str, PathBuf)> = keyed.iter().map(|(key, path)| (key.as_str(), path.clone())).collect();
+        sort.direction.sort_by_key(&mut rows, |(key, _)| SortValue::Text(key));
+        rows.into_iter().map(|(_, path)| path).collect()
+    }
+
+    /// Returns the path of the project in the Configuration Manager's row `index`, when it has one.
+    pub(crate) fn manager_project_at(&self, index: usize) -> Option<PathBuf> {
+        self.manager_project_order().get(index).cloned()
+    }
+
+    /// Returns the widths of the Configuration Manager's grid columns, in column order, with the defaults where the user dragged none (BUILDCONFIG-031).
+    pub(crate) fn manager_column_widths(&self, app: &App) -> [LogicalPixels; 5] {
+        let metrics = &ActiveTheme::of(app).metrics;
+        let defaults = [
+            metrics.configuration_grid_project_width,
+            metrics.configuration_grid_configuration_width,
+            metrics.configuration_grid_platform_width,
+            metrics.configuration_grid_build_width,
+            metrics.configuration_grid_deploy_width,
+        ];
+        let saved = self.manager.as_ref().map_or([None; 5], |manager| manager.widths);
+        array::from_fn(|index| saved.get(index).and_then(|width| *width).unwrap_or_else(|| defaults.get(index).copied().unwrap_or(LogicalPixels::new(0.0))))
+    }
+
+    /// Returns the New Configuration dialog as state.
+    pub(crate) fn new_configuration_state_for(&self, state: &NewConfigurationState) -> Value {
+        self.new_configuration_state(state)
+    }
+
+    /// Returns the New Platform dialog as state.
+    pub(crate) fn new_platform_state_for(&self, state: &NewPlatformState) -> Value {
+        self.new_platform_state(state)
+    }
+
+    /// Returns the Edit dialog as state.
+    pub(crate) fn edit_state_for(&self, state: &EditState) -> Value {
+        self.edit_state(state)
+    }
+
+    /// Returns one New Configuration dialog as state.
+    fn new_configuration_state(&self, state: &NewConfigurationState) -> Value {
+        let (title, names, copy_choices) = match &state.target {
+            None => {
+                let names = self.model.as_ref().map_or_else(Vec::new, |model| model.configurations.clone());
+                let choices = iter::once(COPY_EMPTY.to_owned()).chain(names.clone()).collect::<Vec<_>>();
+                ("New Solution Configuration", names, choices)
+            }
+            Some(path) => {
+                let names = self.model.as_ref().and_then(|model| model.project(path)).map_or_else(Vec::new, |project| project.own.configurations().to_vec());
+                let choices = iter::once(COPY_EMPTY.to_owned()).chain(names.clone()).collect::<Vec<_>>();
+                ("New Project Configuration", names, choices)
+            }
+        };
+        let problem = ConfigurationModel::check_new_name(&state.name, &names).err();
+        json!({
+            "title": title,
+            "target": state.target.as_ref().map(|path| path.to_string_lossy().into_owned()),
+            "name": state.name,
+            "copyFrom": state.copy_from,
+            "copyChoices": copy_choices,
+            "createInProjects": state.create_in_projects,
+            "createLabel": if state.target.is_none() { "Create new project configurations" } else { "Create new solution configurations" },
+            "nameMessage": problem.as_ref().and_then(NameProblem::message),
+            "isOkEnabled": problem.is_none(),
+        })
+    }
+
+    /// Returns one New Platform dialog as state.
+    fn new_platform_state(&self, state: &NewPlatformState) -> Value {
+        let (title, names, copy_choices, create_label) = match &state.target {
+            None => {
+                let names = self.model.as_ref().map_or_else(Vec::new, |model| model.platforms.clone());
+                let choices = iter::once(COPY_EMPTY.to_owned()).chain(names.clone()).collect::<Vec<_>>();
+                ("New Solution Platform", names, choices, "Create new project platforms")
+            }
+            Some(path) => {
+                let names = self.model.as_ref().and_then(|model| model.project(path)).map_or_else(Vec::new, |project| project.own.platforms().to_vec());
+                let choices = iter::once(COPY_EMPTY.to_owned()).chain(names.clone()).collect::<Vec<_>>();
+                ("New Project Platform", names, choices, "Create new solution platforms")
+            }
+        };
+        let problem = ConfigurationModel::check_new_name(&state.name, &names).err();
+        let offered: Vec<String> =
+            KNOWN_PLATFORMS.iter().filter(|known| !names.iter().any(|name| name.eq_ignore_ascii_case(known))).map(|known| (*known).to_owned()).collect();
+        json!({
+            "title": title,
+            "target": state.target.as_ref().map(|path| path.to_string_lossy().into_owned()),
+            "name": state.name,
+            "nameChoices": offered,
+            "copyFrom": state.copy_from,
+            "copyChoices": copy_choices,
+            "createInProjects": state.create_in_projects,
+            "createLabel": create_label,
+            "nameMessage": problem.as_ref().and_then(NameProblem::message),
+            "isOkEnabled": problem.is_none(),
+        })
+    }
+
+    /// Returns one Edit dialog as state.
+    fn edit_state(&self, state: &EditState) -> Value {
+        let names = self.edit_names(state);
+        let is_solution = state.target.is_none();
+        let title = match (is_solution, state.kind) {
+            (true, EditKind::Configurations) => "Edit Solution Configurations",
+            (true, EditKind::Platforms) => "Edit Solution Platforms",
+            (false, EditKind::Configurations) => "Edit Project Configurations",
+            (false, EditKind::Platforms) => "Edit Project Platforms",
+        };
+        let label = if state.kind == EditKind::Configurations { "Name:" } else { "Platforms:" };
+        let rename_message = state.renaming.as_ref().and_then(|renaming| {
+            let others: Vec<String> = names.iter().filter(|name| !name.eq_ignore_ascii_case(&renaming.original)).cloned().collect();
+            ConfigurationModel::check_new_name(&renaming.text, &others).err().and_then(|problem| problem.message())
+        });
+        let can_remove = state.selected.is_some() && names.len() > 1 && state.renaming.is_none();
+        json!({
+            "title": title,
+            "target": state.target.as_ref().map(|path| path.to_string_lossy().into_owned()),
+            "kind": if state.kind == EditKind::Configurations { "configurations" } else { "platforms" },
+            "label": label,
+            "names": names,
+            "selected": state.selected,
+            "isRenaming": state.renaming.is_some(),
+            "renameText": state.renaming.as_ref().map(|renaming| renaming.text.clone()),
+            "renameOriginal": state.renaming.as_ref().map(|renaming| renaming.original.clone()),
+            "renameMessage": rename_message,
+            "isRenameValid": state.renaming.as_ref().is_some_and(|renaming| {
+                let others: Vec<String> = names.iter().filter(|name| !name.eq_ignore_ascii_case(&renaming.original)).cloned().collect();
+                ConfigurationModel::check_new_name(&renaming.text, &others).is_ok()
+            }),
+            "canRemove": can_remove,
+            "canRename": state.selected.is_some() && state.renaming.is_none(),
+            "removeFromProjects": state.remove_from_projects,
+            "showRemoveFromProjects": is_solution,
+            "removeFromProjectsLabel": if state.kind == EditKind::Configurations {
+                "Remove deleted configurations from all projects where it is unused"
+            } else {
+                "Remove deleted platforms from all projects where it is unused"
+            },
+        })
+    }
+
+    /// Returns the names listed by an Edit dialog.
+    pub(crate) fn edit_names(&self, state: &EditState) -> Vec<String> {
+        let Some(model) = &self.model else { return Vec::new() };
+        match (&state.target, state.kind) {
+            (None, EditKind::Configurations) => model.configurations.clone(),
+            (None, EditKind::Platforms) => model.platforms.clone(),
+            (Some(path), EditKind::Configurations) => model.project(path).map_or_else(Vec::new, |project| project.own.configurations().to_vec()),
+            (Some(path), EditKind::Platforms) => model.project(path).map_or_else(Vec::new, |project| project.own.platforms().to_vec()),
+        }
+    }
+
+    /// Returns the open toolbar list's rows, for the overlay and its state.
+    pub(crate) fn active_toolbar_list(&self, app: &App) -> Option<ActiveToolbarList> {
+        let kind = self.open_list?;
+        match kind {
+            ToolbarListKind::Configuration => {
+                let model = self.model.as_ref()?;
+                let rows = self.plain_list_rows(&model.configurations, SET_CONFIGURATION, app);
+                let initial_row = model.configurations.iter().position(|name| name == &model.active_configuration).or(Some(0));
+                Some(ActiveToolbarList { kind, rows, anchor: self.bounds.configuration.get(), initial_row })
+            }
+            ToolbarListKind::Platform => {
+                let model = self.model.as_ref()?;
+                let rows = self.plain_list_rows(&model.platforms, SET_PLATFORM, app);
+                let initial_row = model.platforms.iter().position(|name| name == &model.active_platform).or(Some(0));
+                Some(ActiveToolbarList { kind, rows, anchor: self.bounds.platform.get(), initial_row })
+            }
+            ToolbarListKind::Start => Some(ActiveToolbarList { kind, rows: start_list_rows(self, app), anchor: self.bounds.start.get(), initial_row: Some(0) }),
+            ToolbarListKind::LinkedBrowsers => {
+                Some(ActiveToolbarList { kind, rows: linked_browsers_rows(self, app), anchor: self.bounds.linked_browsers.get(), initial_row: None })
+            }
+        }
+    }
+
+    /// Returns the rows of a configuration or platform list, with the Configuration Manager row last.
+    fn plain_list_rows(&self, names: &[String], choose: CommandId, app: &App) -> Vec<ToolbarListRow> {
+        let is_enabled = self.can_use_debug_toolbar(app);
+        let mut rows: Vec<ToolbarListRow> = names
+            .iter()
+            .map(|name| ToolbarListRow {
+                label: name.clone().into(),
+                icon: None,
+                shortcut: None,
+                is_checked: false,
+                is_separator: false,
+                is_enabled,
+                is_implemented: true,
+                has_submenu_arrow: false,
+                command: choose,
+                arguments: CommandArguments::default().with("name", name.as_str()),
+            })
+            .collect();
+        rows.push(ToolbarListRow {
+            label: "Configuration Manager...".into(),
+            icon: None,
+            shortcut: None,
+            is_checked: false,
+            is_separator: false,
+            is_enabled: is_enabled && CommandDispatcher::is_enabled(app, CONFIGURATION_MANAGER),
+            is_implemented: CommandDispatcher::is_implemented(app, CONFIGURATION_MANAGER),
+            has_submenu_arrow: false,
+            command: CONFIGURATION_MANAGER,
+            arguments: CommandArguments::default(),
+        });
+        rows
+    }
+
+    /// Makes the dialog windows match the dialog states: closes those whose state is gone and opens those whose state is there.
+    fn sync_dialogs(&mut self, service: &Entity<Self>, app: &mut App) {
+        let mut closed = Vec::new();
+        if self.manager.is_none() {
+            closed.extend(self.dialogs.manager.take());
+        }
+        if self.new_configuration.is_none() {
+            closed.extend(self.dialogs.new_configuration.take());
+        }
+        if self.new_platform.is_none() {
+            closed.extend(self.dialogs.new_platform.take());
+        }
+        if self.edit.is_none() {
+            closed.extend(self.dialogs.edit.take());
+        }
+        for dialog in closed {
+            dialog.close(app);
+        }
+        if self.manager.is_some() && self.dialogs.manager.is_none() {
+            self.dialogs.manager = configuration_dialogs::open_manager(service, app);
+        }
+        if let Some(state) = self.new_configuration.clone()
+            && self.dialogs.new_configuration.is_none()
+        {
+            self.dialogs.new_configuration = configuration_dialogs::open_new_configuration(service, &state, app);
+        }
+        if let Some(state) = self.new_platform.clone()
+            && self.dialogs.new_platform.is_none()
+        {
+            self.dialogs.new_platform = configuration_dialogs::open_new_platform(service, &state, app);
+        }
+        if let Some(state) = self.edit.clone()
+            && self.dialogs.edit.is_none()
+        {
+            self.dialogs.edit = configuration_dialogs::open_edit(service, &state, app);
+        }
+    }
+
+    /// Runs `work` on the entity, tells observers and keeps the dialog windows in step.
+    fn update_command(service: &Entity<Self>, app: &mut App, work: impl FnOnce(&mut Self, &mut Context<'_, Self>) -> Result<(), String>) -> Result<(), String> {
+        service.update(app, |this, context| {
+            let result = work(this, context);
+            this.sync_dialogs(service, context);
+            context.notify();
+            refresh_window_overlays(context);
+            result
+        })
+    }
+
+    /// Returns the paths of the solution and project files that have unsaved changes, from memory (BUILDCONFIG-052).
+    fn changed_file_paths(&self) -> Vec<PathBuf> {
+        let Some(model) = &self.model else { return Vec::new() };
+        let mut paths = Vec::new();
+        if model.is_solution_dirty {
+            paths.push(model.solution_path.clone());
+        }
+        paths.extend(model.projects.iter().filter(|project| project.is_dirty()).map(|project| project.path.clone()));
+        paths
+    }
+
+    /// Starts writing the changed solution and project files in the background, those in `only` or all when it is `None`, or returns `None` when nothing
+    /// in that scope is unsaved (BUILDCONFIG-052).
+    fn begin_save(service: &Entity<Self>, app: &mut App, only: Option<&[PathBuf]>) -> Option<Task<Result<(), String>>> {
+        let snapshot = service.read(app).model.clone()?;
+        let is_wanted = |path: &Path| is_same_path_in_scope(path, only);
+        let has_solution = snapshot.is_solution_dirty && is_wanted(&snapshot.solution_path);
+        let has_projects = snapshot.projects.iter().any(|project| project.is_dirty() && is_wanted(&project.path));
+        if !has_solution && !has_projects {
+            return None;
+        }
+        let only = only.map(<[PathBuf]>::to_vec);
+        let saved_snapshot = snapshot.clone();
+        let finish_scope = only.clone();
+        service.update(app, |_, context| {
+            let saves = OpenSolutionSaves::now(context);
+            let writing = context.background_spawn(async move { save_model_files(&snapshot, &saves, only.as_deref()) });
+            Some(context.spawn(async move |this_service, task_context| {
+                let result = writing.await;
+                if this_service
+                    .update(task_context, |this, update_context| {
+                        this.finish_save(&saved_snapshot, &result, finish_scope.as_deref());
+                        update_context.notify();
+                    })
+                    .is_err()
+                {
+                    tracing::debug!("a configuration save ended after the configuration service was gone");
+                }
+                result
+            }))
+        })
+    }
+
+    /// Clears the saved files' dirty marks when they were written from the snapshot that is still current, for the files in `only` or all when it is `None`.
+    fn finish_save(&mut self, snapshot: &ConfigurationModel, result: &Result<(), String>, only: Option<&[PathBuf]>) {
+        if result.is_err() {
+            return;
+        }
+        let Some(model) = &mut self.model else { return };
+        if model.revision == snapshot.revision && is_same_path_in_scope(&model.solution_path, only) {
+            model.is_solution_dirty = false;
+        }
+        for project in &mut model.projects {
+            if is_same_path_in_scope(&project.path, only)
+                && let Some(saved) = snapshot.projects.iter().find(|saved| saved.path == project.path)
+                && project.own == saved.own
+            {
+                project.initial_configurations = saved.own.configurations().to_vec();
+                project.initial_platforms = saved.own.platforms().to_vec();
+            }
+        }
+    }
+
+    /// Opens the Configuration Manager dialog.
+    fn open_manager(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_may_change(context)?;
+        self.open_list = None;
+        self.manager = Some(ManagerState { selected_project: None, open_list: None, sort: None, widths: [None; 5] });
+        self.new_configuration = None;
+        self.new_platform = None;
+        self.edit = None;
+        Ok(())
+    }
+
+    /// Closes the Configuration Manager and every dialog over it.
+    fn close_manager(&mut self) {
+        self.manager = None;
+        self.new_configuration = None;
+        self.new_platform = None;
+        self.edit = None;
+    }
+
+    /// Opens the New Configuration dialog for `target` (BUILDCONFIG-040, BUILDCONFIG-043).
+    fn open_new_configuration(&mut self, target: Option<PathBuf>) -> Result<(), String> {
+        if self.model.is_none() {
+            return Err("There is no open solution.".to_owned());
+        }
+        self.manager.as_mut().ok_or_else(|| "The Configuration Manager is not open.".to_owned())?;
+        self.new_configuration = Some(NewConfigurationState { target, name: String::new(), copy_from: COPY_EMPTY.to_owned(), create_in_projects: true });
+        self.new_platform = None;
+        self.edit = None;
+        Ok(())
+    }
+
+    /// Opens the New Platform dialog for `target` (BUILDCONFIG-042, BUILDCONFIG-043).
+    fn open_new_platform(&mut self, target: Option<PathBuf>) -> Result<(), String> {
+        let model = self.model.as_ref().ok_or_else(|| "There is no open solution.".to_owned())?;
+        self.manager.as_ref().ok_or_else(|| "The Configuration Manager is not open.".to_owned())?;
+        let (names, default_copy) = match &target {
+            None => {
+                (model.platforms.clone(), model.platforms.iter().find(|name| name.eq_ignore_ascii_case("Any CPU")).or_else(|| model.platforms.first()).cloned())
+            }
+            Some(path) => {
+                let names = model.project(path).map_or_else(Vec::new, |project| project.own.platforms().to_vec());
+                let default = names.iter().find(|name| name.eq_ignore_ascii_case("AnyCPU")).or_else(|| names.first()).cloned();
+                (names, default)
+            }
+        };
+        let default_name = KNOWN_PLATFORMS
+            .iter()
+            .find(|known| !names.iter().any(|name| name.eq_ignore_ascii_case(known)))
+            .map_or_else(String::new, |known| (*known).to_owned());
+        self.new_platform =
+            Some(NewPlatformState { target, name: default_name, copy_from: default_copy.unwrap_or_else(|| COPY_EMPTY.to_owned()), create_in_projects: true });
+        self.new_configuration = None;
+        self.edit = None;
+        Ok(())
+    }
+
+    /// Opens an Edit dialog for `target` and `kind` (BUILDCONFIG-044), with the active name selected.
+    fn open_edit(&mut self, target: Option<PathBuf>, kind: EditKind) -> Result<(), String> {
+        let model = self.model.as_ref().ok_or_else(|| "There is no open solution.".to_owned())?;
+        self.manager.as_ref().ok_or_else(|| "The Configuration Manager is not open.".to_owned())?;
+        let (names, active) = match (&target, kind) {
+            (None, EditKind::Configurations) => (model.configurations.clone(), model.active_configuration.clone()),
+            (None, EditKind::Platforms) => (model.platforms.clone(), model.active_platform.clone()),
+            (Some(path), EditKind::Configurations) => {
+                let names = model.project(path).map_or_else(Vec::new, |project| project.own.configurations().to_vec());
+                let active = model.selection_for(path).configuration;
+                (names, active)
+            }
+            (Some(path), EditKind::Platforms) => {
+                let names = model.project(path).map_or_else(Vec::new, |project| project.own.platforms().to_vec());
+                let active = model.selection_for(path).platform;
+                (names, active)
+            }
+        };
+        let selected = ConfigurationModel::canonical_name(&names, &active).or_else(|| names.first().cloned());
+        self.edit = Some(EditState { target, kind, selected, renaming: None, remove_from_projects: false });
+        self.new_configuration = None;
+        self.new_platform = None;
+        Ok(())
+    }
+
+    /// Applies a choice of one of the Configuration Manager's boxes (BUILDCONFIG-033, BUILDCONFIG-034).
+    fn choose_manager_entry(&mut self, target: Option<PathBuf>, kind: EditKind, name: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_may_change(context)?;
+        match name {
+            NEW_ROW => self.open_new_configuration_or_platform(target, kind),
+            EDIT_ROW => self.open_edit(target, kind),
+            _ => match (target, kind) {
+                (None, EditKind::Configurations) => self.choose_configuration(name, context),
+                (None, EditKind::Platforms) => self.choose_platform(name, context),
+                (Some(path), EditKind::Configurations) => self.set_project_field(&path, Some(name), None),
+                (Some(path), EditKind::Platforms) => self.set_project_field(&path, None, Some(name)),
+            },
+        }
+    }
+
+    /// Opens the New dialog of `kind` for `target`.
+    fn open_new_configuration_or_platform(&mut self, target: Option<PathBuf>, kind: EditKind) -> Result<(), String> {
+        match kind {
+            EditKind::Configurations => self.open_new_configuration(target),
+            EditKind::Platforms => self.open_new_platform(target),
+        }
+    }
+
+    /// Changes a project's configuration or platform in the active pair, keeping the other.
+    fn set_project_field(&mut self, path: &Path, configuration: Option<&str>, platform: Option<&str>) -> Result<(), String> {
+        let model = self.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
+        let current = model.selection_for(path);
+        model.set_project_context(path, configuration.unwrap_or(&current.configuration), platform.unwrap_or(&current.platform), current.is_built)
+    }
+
+    /// Switches a project's Build check in the active pair (BUILDCONFIG-035).
+    fn toggle_build(&mut self, path: &Path) -> Result<(), String> {
+        let model = self.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
+        let current = model.selection_for(path);
+        model.set_project_context(path, &current.configuration, &current.platform, !current.is_built)
+    }
+
+    /// Sorts the Configuration Manager's grid by `column`, cycling upwards, downwards and back to alphabetical order (BUILDCONFIG-031).
+    fn sort_manager(&mut self, column: &str) -> Result<(), String> {
+        if self.model.is_none() {
+            return Err("There is no open solution.".to_owned());
+        }
+        let column = grid_column(column)?;
+        let manager = self.manager.as_mut().ok_or_else(|| "The Configuration Manager is not open.".to_owned())?;
+        manager.sort = ColumnSorting::after_click(manager.sort, column);
+        Ok(())
+    }
+
+    /// Sets how wide the column `column` of the Configuration Manager's grid is (BUILDCONFIG-031).
+    fn set_manager_column_width(&mut self, column: &str, width: &str, app: &App) -> Result<(), String> {
+        if self.model.is_none() {
+            return Err("There is no open solution.".to_owned());
+        }
+        let column = grid_column(column)?;
+        let parsed: f32 = width.trim().parse().map_err(|_| format!("\"{width}\" is not a width."))?;
+        if !parsed.is_finite() || parsed < 0.0 {
+            return Err(format!("\"{width}\" is not a width."));
+        }
+        let minimum = ActiveTheme::of(app).metrics.column_minimum_width.get();
+        let index = GRID_COLUMNS.iter().position(|known| *known == column).unwrap_or_default();
+        let manager = self.manager.as_mut().ok_or_else(|| "The Configuration Manager is not open.".to_owned())?;
+        if let Some(slot_width) = manager.widths.get_mut(index) {
+            *slot_width = Some(LogicalPixels::new(parsed.max(minimum)));
+        }
+        Ok(())
+    }
+
+    /// Confirms the New Configuration dialog (BUILDCONFIG-041, BUILDCONFIG-043).
+    fn confirm_new_configuration(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_may_change(context)?;
+        let state = self.new_configuration.clone().ok_or_else(|| "The New Configuration dialog is not open.".to_owned())?;
+        let copy_from = (state.copy_from != COPY_EMPTY).then_some(state.copy_from.as_str());
+        let model = self.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
+        let before = (model.active_configuration.clone(), model.active_platform.clone());
+        match &state.target {
+            None => model.create_configuration(&state.name, copy_from, state.create_in_projects)?,
+            Some(path) => model.create_project_configuration(path, &state.name, copy_from, state.create_in_projects)?,
+        }
+        let after = (model.active_configuration.clone(), model.active_platform.clone());
+        self.new_configuration = None;
+        if before != after {
+            self.after_pair_changed(&after.0, &after.1, context);
+        }
+        Ok(())
+    }
+
+    /// Confirms the New Platform dialog (BUILDCONFIG-042, BUILDCONFIG-043).
+    fn confirm_new_platform(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_may_change(context)?;
+        let state = self.new_platform.clone().ok_or_else(|| "The New Platform dialog is not open.".to_owned())?;
+        let copy_from = (state.copy_from != COPY_EMPTY).then_some(state.copy_from.as_str());
+        let model = self.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
+        let before = (model.active_configuration.clone(), model.active_platform.clone());
+        match &state.target {
+            None => model.create_platform(&state.name, copy_from, state.create_in_projects)?,
+            Some(path) => model.create_project_platform(path, &state.name, copy_from, state.create_in_projects)?,
+        }
+        let after = (model.active_configuration.clone(), model.active_platform.clone());
+        self.new_platform = None;
+        if before != after {
+            self.after_pair_changed(&after.0, &after.1, context);
+        }
+        Ok(())
+    }
+
+    /// Applies the rename box of the Edit dialog (BUILDCONFIG-045).
+    fn apply_rename(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let state = self.edit.clone().ok_or_else(|| "The Edit dialog is not open.".to_owned())?;
+        let renaming = state.renaming.ok_or_else(|| "No name is being renamed.".to_owned())?;
+        let model = self.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
+        let before = (model.active_configuration.clone(), model.active_platform.clone());
+        let result = match state.kind {
+            EditKind::Configurations => model.rename_configuration(state.target.as_deref(), &renaming.original, &renaming.text),
+            EditKind::Platforms => model.rename_platform(state.target.as_deref(), &renaming.original, &renaming.text),
+        };
+        result?;
+        let after = match &self.model {
+            Some(current_model) => (current_model.active_configuration.clone(), current_model.active_platform.clone()),
+            None => (String::new(), String::new()),
+        };
+        if let Some(edit) = &mut self.edit {
+            edit.selected = Some(renaming.text);
+            edit.renaming = None;
+        }
+        self.normalize_edit();
+        if before != after {
+            self.after_pair_changed(&after.0, &after.1, context);
+        }
+        Ok(())
+    }
+
+    /// Normalizes the Edit dialog after the model changed, so that its selection still names something.
+    fn normalize_edit(&mut self) {
+        let Some(current_edit) = self.edit.clone() else { return };
+        let names = self.edit_names(&current_edit);
+        if let Some(edit_state) = &mut self.edit {
+            if edit_state.selected.as_ref().is_none_or(|selected| !names.iter().any(|name| name.eq_ignore_ascii_case(selected))) {
+                edit_state.selected = names.first().cloned();
+            }
+            if let Some(renaming) = &edit_state.renaming
+                && !names.iter().any(|name| name.eq_ignore_ascii_case(&renaming.original))
+            {
+                edit_state.renaming = None;
+            }
+        }
+    }
+
+    /// Returns the names listed by an Edit dialog, for a removal.
+    fn edit_removal_request(&self) -> Result<RemovalRequest, String> {
+        let state = self.edit.as_ref().ok_or_else(|| "The Edit dialog is not open.".to_owned())?;
+        let name = state.selected.clone().ok_or_else(|| "No name is selected.".to_owned())?;
+        Ok(RemovalRequest { kind: state.kind, target: state.target.clone(), name, remove_from_projects: state.remove_from_projects })
+    }
+}
+
+/// Returns the check box label of a dialog's Remove from projects option.
+fn manager_open_list_json(list: &ManagerOpenList) -> Value {
+    match list {
+        ManagerOpenList::SolutionConfiguration => json!("solutionConfiguration"),
+        ManagerOpenList::SolutionPlatform => json!("solutionPlatform"),
+        ManagerOpenList::ProjectConfiguration(path) => json!({ "projectConfiguration": path.to_string_lossy() }),
+        ManagerOpenList::ProjectPlatform(path) => json!({ "projectPlatform": path.to_string_lossy() }),
+    }
+}
+
+/// Returns the project names of `entries`, by project path.
+fn project_names(entries: &[SolutionEntry]) -> HashMap<PathBuf, String> {
+    let mut names = HashMap::new();
+    collect_project_names(entries, &mut names);
+    names
+}
+
+/// Collects the project names of `entries` into `names`.
+fn collect_project_names(entries: &[SolutionEntry], names: &mut HashMap<PathBuf, String>) {
+    for entry in entries {
+        match entry {
+            SolutionEntry::Folder { entries: folder_entries, .. } => collect_project_names(folder_entries, names),
+            SolutionEntry::Project { name, path } => {
+                names.insert(path.clone(), name.clone());
+            }
+            SolutionEntry::File { .. } => {}
+        }
+    }
+}
+
+/// Returns the rows of Start's list (STARTBAR-021).
+pub(crate) fn start_list_rows(service: &ConfigurationService, app: &App) -> Vec<ToolbarListRow> {
+    let mut rows = vec![command_row(START, app, false)];
+    rows.push(separator_row(START));
+    if service.has_web_project(app) {
+        rows.push(own_label_row(SELECT_WEB_BROWSER, "Web Browser", app, true));
+        rows.push(own_label_row(TOGGLE_SCRIPT_DEBUGGING, "Script Debugging", app, true));
+    }
+    rows.push(command_row(CONFIGURE_STARTUP_PROJECTS, app, false));
+    rows
+}
+
+/// Returns the rows of the linked browsers list (STARTBAR-031).
+pub(crate) fn linked_browsers_rows(service: &ConfigurationService, app: &App) -> Vec<ToolbarListRow> {
+    let is_enabled = service.start_settings.is_linked_browsers_enabled;
+    let mut refresh = own_label_row(REFRESH_LINKED_BROWSERS, "Refresh Linked Browsers", app, false);
+    refresh.is_enabled = is_enabled && refresh.is_enabled;
+    let mut rows = vec![refresh, separator_row(REFRESH_LINKED_BROWSERS)];
+    rows.push(command_row(OPEN_LINKED_BROWSERS_DASHBOARD, app, false));
+    let toggle_label = if is_enabled { "Disable Linked Browsers" } else { "Enable Linked Browsers" };
+    let mut toggle = own_label_row(TOGGLE_LINKED_BROWSERS, toggle_label, app, false);
+    toggle.label = toggle_label.into();
+    rows.push(toggle);
+    let mut css = own_label_row(TOGGLE_CSS_HOT_RELOAD, "Enable CSS Hot Reload", app, false);
+    css.is_checked = service.start_settings.is_css_hot_reload_enabled;
+    css.is_enabled = is_enabled && css.is_enabled;
+    rows.push(css);
+    rows
+}
+
+/// Returns a separator row for a list.
+fn separator_row(command: CommandId) -> ToolbarListRow {
+    ToolbarListRow {
+        label: SharedString::default(),
+        icon: None,
+        shortcut: None,
+        is_checked: false,
+        is_separator: true,
+        is_enabled: false,
+        is_implemented: true,
+        has_submenu_arrow: false,
+        command,
+        arguments: CommandArguments::default(),
+    }
+}
+
+/// Returns the row of `command` as a menu lists it.
+fn command_row(command: CommandId, app: &App, has_submenu_arrow: bool) -> ToolbarListRow {
+    let registered = CommandDispatcher::command(app, command);
+    ToolbarListRow {
+        label: CommandDispatcher::label(app, command),
+        icon: registered.as_ref().and_then(|registered_command| registered_command.icon),
+        shortcut: registered.as_ref().and_then(|registered_command| registered_command.shortcut).map(SharedString::from),
+        is_checked: false,
+        is_separator: false,
+        is_enabled: CommandDispatcher::is_enabled(app, command),
+        is_implemented: CommandDispatcher::is_implemented(app, command),
+        has_submenu_arrow,
+        command,
+        arguments: CommandArguments::default(),
+    }
+}
+
+/// Returns a row that runs `command` with `label` instead of the command's.
+fn own_label_row(command: CommandId, label: &'static str, app: &App, has_submenu_arrow: bool) -> ToolbarListRow {
+    let mut row = command_row(command, app, has_submenu_arrow);
+    row.label = label.into();
+    row
+}
+
+/// Returns whether `path` is among `only`, which `None` covers wholly.
+fn is_same_path_in_scope(path: &Path, only: Option<&[PathBuf]>) -> bool {
+    only.is_none_or(|paths| paths.iter().any(|known| is_same_path(known, path)))
+}
+
+/// Writes the changed solution and project files of `model` from what their fresh texts hold, those in `only` or all when it is `None`
+/// (BUILDCONFIG-050, BUILDCONFIG-053).
+fn save_model_files(model: &ConfigurationModel, saves: &rustide_workspace::SolutionSaves, only: Option<&[PathBuf]>) -> Result<(), String> {
+    let mut failures = Vec::new();
+    if model.is_solution_dirty
+        && is_same_path_in_scope(&model.solution_path, only)
+        && let Err(error) = save_solution_file(model, saves)
+    {
+        failures.push(error);
+    }
+    for project in model.projects.iter().filter(|project| project.is_dirty() && is_same_path_in_scope(&project.path, only)) {
+        if let Err(error) = save_project_file(project, saves) {
+            failures.push(error);
+        }
+    }
+    if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) }
+}
+
+/// Writes the solution file, replacing only its configuration sections (BUILDCONFIG-053).
+fn save_solution_file(model: &ConfigurationModel, saves: &rustide_workspace::SolutionSaves) -> Result<(), String> {
+    let path = &model.solution_path;
+    let file = TextFile::read(path).map_err(|error| format!("{} could not be saved: {}", path.display(), error.reason()))?;
+    let edited = edit_solution_file(path, &file.text, model).map_err(|reason| format!("{} could not be saved: {reason}", path.display()))?;
+    if edited == file.text {
+        return Ok(());
+    }
+    write_changed_text(saves, path, &file.text, &edited)
+}
+
+/// Writes the project file, replacing only its configuration names and copied groups.
+fn save_project_file(project: &ModelProject, saves: &rustide_workspace::SolutionSaves) -> Result<(), String> {
+    let path = &project.path;
+    let file = TextFile::read(path).map_err(|error| format!("{} could not be saved: {}", path.display(), error.reason()))?;
+    let edited = edit_project_file(&file.text, project);
+    if edited == file.text {
+        return Ok(());
+    }
+    write_changed_text(saves, path, &file.text, &edited)
+}
+
+/// Replaces the whole text of `path` with `edited`, provided it still holds `before` (BUILDCONFIG-053).
+fn write_changed_text(saves: &rustide_workspace::SolutionSaves, path: &Path, before: &str, edited: &str) -> Result<(), String> {
+    let expected = KnownText::of(before);
+    let edit = TextEdit::new(ByteOffset::new(0)..ByteOffset::new(before.len()), edited);
+    saves
+        .change(path, &[FileChange { expected: &expected, edits: slice::from_ref(&edit) }])
+        .map_err(|error| format!("{} could not be saved: {}", path.display(), error.reason()))
+}
+
+/// Refreshes the main window so that it draws the debug toolbar and its lists anew.
+fn refresh_window_overlays(app: &mut App) {
+    debug_toolbar_overlay::refresh(app);
+}
+
+/// Registers the configuration commands, states, question and the debug toolbar group, and the overlay that draws its lists.
+///
+/// # Errors
+///
+/// Returns a [`RegistrationError`] when a command, state, group or overlay is registered already.
+pub(crate) fn register_configuration(
+    app: &mut App,
+    solution: &Entity<SolutionService>,
+    build: &Entity<BuildService>,
+    folder: Option<PathBuf>,
+) -> Result<Entity<ConfigurationService>, RegistrationError> {
+    QuestionService::register(app, REMOVE_NAME)?;
+    let service = ConfigurationService::create(app, solution, build, folder);
+    register_commands(app, &service)?;
+    register_states(app, &service)?;
+    register_toolbar(app, &service)?;
+    debug_toolbar_overlay::register(app, &service)?;
+    let saver: ChangedFileSaver = {
+        let service = service.clone();
+        Rc::new(move |saver_app, only| ConfigurationService::begin_save(&service, saver_app, only))
+    };
+    let lister: ChangedFileLister = {
+        let service = service.clone();
+        Rc::new(move |listed_app| service.read(listed_app).changed_file_paths())
+    };
+    register_changed_files(app, ChangedFilesHook { changed_files: lister, save: saver });
+    Ok(service)
+}
+
+/// Registers every command of the configuration boxes, the manager and the start controls.
+fn register_commands(app: &mut App, service: &Entity<ConfigurationService>) -> Result<(), RegistrationError> {
+    register_configuration_commands(app, service)?;
+    register_dialog_commands(app, service)?;
+    register_start_commands(app, service)?;
+    set_enablements(app, service);
+    Ok(())
+}
+
+/// Registers the commands of the boxes and the manager.
+#[expect(clippy::too_many_lines, reason = "every command of the boxes and the manager is registered and set up together, which reads best in order")]
+fn register_configuration_commands(app: &mut App, service: &Entity<ConfigurationService>) -> Result<(), RegistrationError> {
+    CommandDispatcher::register(
+        app,
+        Command::new(CONFIGURATION_LIST, "Configuration List"),
+        Some(handler(service, move |this, _, context| {
+            this.open_list = if this.open_list == Some(ToolbarListKind::Configuration) {
+                None
+            } else {
+                this.check_may_change(context)?;
+                Some(ToolbarListKind::Configuration)
+            };
+            Ok(())
+        })),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(CLOSE_CONFIGURATION_LIST, "Close Configuration List"),
+        Some(handler(service, |this, _, _| {
+            if this.open_list == Some(ToolbarListKind::Configuration) {
+                this.open_list = None;
+            }
+            Ok(())
+        })),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(PLATFORM_LIST, "Platform List"),
+        Some(handler(service, |this, _, context| {
+            this.open_list = if this.open_list == Some(ToolbarListKind::Platform) {
+                None
+            } else {
+                this.check_may_change(context)?;
+                Some(ToolbarListKind::Platform)
+            };
+            Ok(())
+        })),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(CLOSE_PLATFORM_LIST, "Close Platform List"),
+        Some(handler(service, |this, _, _| {
+            if this.open_list == Some(ToolbarListKind::Platform) {
+                this.open_list = None;
+            }
+            Ok(())
+        })),
+    )?;
+    let set_configuration = Command::new(SET_CONFIGURATION, "Solution Configurations").with_parameters(SET_PAIR_PARAMETERS);
+    CommandDispatcher::register(
+        app,
+        set_configuration,
+        Some(handler(service, |this, arguments, context| {
+            let name = arguments.get("name").ok_or_else(|| "The command needs the name of a configuration.".to_owned())?;
+            this.choose_configuration(name, context)
+        })),
+    )?;
+    let set_platform = Command::new(SET_PLATFORM, "Solution Platforms").with_parameters(SET_PAIR_PARAMETERS);
+    CommandDispatcher::register(
+        app,
+        set_platform,
+        Some(handler(service, |this, arguments, context| {
+            let name = arguments.get("name").ok_or_else(|| "The command needs the name of a platform.".to_owned())?;
+            this.choose_platform(name, context)
+        })),
+    )?;
+    let manager = Command::new(CONFIGURATION_MANAGER, "Configuration Manager...").with_agent_access(AgentAccess::Harmless);
+    CommandDispatcher::register(app, manager, Some(handler(service, |this, _, context| this.open_manager(context))))?;
+    CommandDispatcher::register(
+        app,
+        Command::new(CLOSE_CONFIGURATION_MANAGER, "Close Configuration Manager"),
+        Some(handler(service, |this, _, _| {
+            this.close_manager();
+            Ok(())
+        })),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(MANAGER_SELECT_PROJECT, "Select Project").with_parameters(&[CommandParameter {
+            name: "project",
+            description: "The absolute path of the project file.",
+            kind: ParameterKind::Path,
+            is_required: true,
+        }]),
+        Some(handler(service, |this, arguments, _| {
+            let project = PathBuf::from(arguments.get("project").ok_or_else(|| "The command needs a project path.".to_owned())?);
+            let open_manager = this.manager.as_mut().ok_or_else(|| "The Configuration Manager is not open.".to_owned())?;
+            open_manager.selected_project = Some(project);
+            open_manager.open_list = None;
+            Ok(())
+        })),
+    )?;
+    for (command, label, list) in [
+        (MANAGER_OPEN_SOLUTION_CONFIGURATION_LIST, "Open Solution Configuration List", ManagerOpenList::SolutionConfiguration),
+        (MANAGER_OPEN_SOLUTION_PLATFORM_LIST, "Open Solution Platform List", ManagerOpenList::SolutionPlatform),
+    ] {
+        CommandDispatcher::register(
+            app,
+            Command::new(command, label),
+            Some(handler(service, move |this, _, _| {
+                let open_manager = this.manager.as_mut().ok_or_else(|| "The Configuration Manager is not open.".to_owned())?;
+                open_manager.open_list = Some(list.clone());
+                Ok(())
+            })),
+        )?;
+    }
+    for (command, label, is_configuration) in [
+        (MANAGER_OPEN_PROJECT_CONFIGURATION_LIST, "Open Project Configuration List", true),
+        (MANAGER_OPEN_PROJECT_PLATFORM_LIST, "Open Project Platform List", false),
+    ] {
+        CommandDispatcher::register(
+            app,
+            Command::new(command, label).with_parameters(CHOOSE_PROJECT_PARAMETERS_FIRST),
+            Some(handler(service, move |this, arguments, _| {
+                let project = PathBuf::from(arguments.get("project").ok_or_else(|| "The command needs a project path.".to_owned())?);
+                let open_manager = this.manager.as_mut().ok_or_else(|| "The Configuration Manager is not open.".to_owned())?;
+                open_manager.open_list =
+                    Some(if is_configuration { ManagerOpenList::ProjectConfiguration(project) } else { ManagerOpenList::ProjectPlatform(project) });
+                Ok(())
+            })),
+        )?;
+    }
+    CommandDispatcher::register(
+        app,
+        Command::new(MANAGER_CLOSE_LIST, "Close Configuration Manager List"),
+        Some(handler(service, |this, _, _| {
+            if let Some(open_manager) = &mut this.manager {
+                open_manager.open_list = None;
+            }
+            Ok(())
+        })),
+    )?;
+    for (command, label, kind) in [
+        (MANAGER_CHOOSE_SOLUTION_CONFIGURATION, "Choose Solution Configuration", EditKind::Configurations),
+        (MANAGER_CHOOSE_SOLUTION_PLATFORM, "Choose Solution Platform", EditKind::Platforms),
+    ] {
+        CommandDispatcher::register(
+            app,
+            Command::new(command, label).with_parameters(SET_PAIR_PARAMETERS),
+            Some(handler(service, move |this, arguments, context| {
+                let name = arguments.get("name").ok_or_else(|| "The command needs a name.".to_owned())?;
+                this.manager.as_ref().ok_or_else(|| "The Configuration Manager is not open.".to_owned())?;
+                this.choose_manager_entry(None, kind, name, context)?;
+                if let Some(open_manager) = &mut this.manager {
+                    open_manager.open_list = None;
+                }
+                Ok(())
+            })),
+        )?;
+    }
+    for (command, label, kind) in [
+        (MANAGER_CHOOSE_PROJECT_CONFIGURATION, "Choose Project Configuration", EditKind::Configurations),
+        (MANAGER_CHOOSE_PROJECT_PLATFORM, "Choose Project Platform", EditKind::Platforms),
+    ] {
+        CommandDispatcher::register(
+            app,
+            Command::new(command, label).with_parameters(CHOOSE_PROJECT_PARAMETERS),
+            Some(handler(service, move |this, arguments, context| {
+                let project = PathBuf::from(arguments.get("project").ok_or_else(|| "The command needs a project path.".to_owned())?);
+                let name = arguments.get("name").ok_or_else(|| "The command needs a name.".to_owned())?;
+                this.manager.as_ref().ok_or_else(|| "The Configuration Manager is not open.".to_owned())?;
+                this.choose_manager_entry(Some(project), kind, name, context)?;
+                if let Some(open_manager) = &mut this.manager {
+                    open_manager.open_list = None;
+                }
+                Ok(())
+            })),
+        )?;
+    }
+    CommandDispatcher::register(
+        app,
+        Command::new(MANAGER_TOGGLE_BUILD, "Toggle Build").with_parameters(CHOOSE_PROJECT_PARAMETERS_FIRST),
+        Some(handler(service, |this, arguments, context| {
+            this.check_may_change(context)?;
+            let project = PathBuf::from(arguments.get("project").ok_or_else(|| "The command needs a project path.".to_owned())?);
+            this.toggle_build(&project)
+        })),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(MANAGER_SORT_COLUMN, "Sort Configuration Manager").with_parameters(SORT_COLUMN_PARAMETERS),
+        Some(handler(service, |this, arguments, _| {
+            let column = arguments.get("column").ok_or_else(|| "The command needs a column.".to_owned())?;
+            this.sort_manager(column)
+        })),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(MANAGER_SET_COLUMN_WIDTH, "Resize Configuration Manager Column").with_parameters(SET_COLUMN_WIDTH_PARAMETERS),
+        Some(handler(service, |this, arguments, context| {
+            let column = arguments.get("column").ok_or_else(|| "The command needs a column.".to_owned())?;
+            let width = arguments.get("width").ok_or_else(|| "The command needs a width.".to_owned())?;
+            this.set_manager_column_width(column, width, context)
+        })),
+    )?;
+    register_model_commands(app, service)?;
+    Ok(())
+}
+
+/// The parameter of `build.manager-toggle-build`.
+const CHOOSE_PROJECT_PARAMETERS_FIRST: &[CommandParameter] =
+    &[CommandParameter { name: "project", description: "The absolute path of the project file.", kind: ParameterKind::Path, is_required: true }];
+
+/// Registers the commands that change the model without a dialog (BUILDCONFIG-061).
+#[expect(clippy::too_many_lines, reason = "every command that changes the model without a dialog is registered together, which reads best in order")]
+fn register_model_commands(app: &mut App, service: &Entity<ConfigurationService>) -> Result<(), RegistrationError> {
+    CommandDispatcher::register(
+        app,
+        Command::new(SET_PROJECT_CONTEXT, "Set Project Context").with_parameters(SET_PROJECT_CONTEXT_PARAMETERS).with_agent_access(AgentAccess::Harmless),
+        Some(handler(service, |this, arguments, context| {
+            this.check_may_change(context)?;
+            let project = PathBuf::from(arguments.get("project").ok_or_else(|| "The command needs a project path.".to_owned())?);
+            let configuration = arguments.get("configuration").ok_or_else(|| "The command needs a configuration.".to_owned())?;
+            let platform = arguments.get("platform").ok_or_else(|| "The command needs a platform.".to_owned())?;
+            let is_built = parse_bool(arguments.get("build").unwrap_or("true"))?;
+            let model = this.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
+            model.set_project_context(&project, configuration, platform, is_built)
+        })),
+    )?;
+    for (command, label, kind) in
+        [(CREATE_CONFIGURATION, "Create Configuration", EditKind::Configurations), (CREATE_PLATFORM, "Create Platform", EditKind::Platforms)]
+    {
+        CommandDispatcher::register(
+            app,
+            Command::new(command, label).with_parameters(CREATE_PARAMETERS),
+            Some(handler(service, move |this, arguments, context| {
+                this.check_may_change(context)?;
+                let name = arguments.get("name").ok_or_else(|| "The command needs a name.".to_owned())?;
+                let project = arguments.get("project").map(PathBuf::from);
+                let copy_from = arguments.get("copyFrom");
+                let create_in_projects = parse_bool(arguments.get("createInProjects").unwrap_or("false"))?;
+                let model = this.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
+                let before = (model.active_configuration.clone(), model.active_platform.clone());
+                match (&project, kind) {
+                    (None, EditKind::Configurations) => model.create_configuration(name, copy_from, create_in_projects)?,
+                    (None, EditKind::Platforms) => model.create_platform(name, copy_from, create_in_projects)?,
+                    (Some(path), EditKind::Configurations) => model.create_project_configuration(path, name, copy_from, create_in_projects)?,
+                    (Some(path), EditKind::Platforms) => model.create_project_platform(path, name, copy_from, create_in_projects)?,
+                }
+                let after = (model.active_configuration.clone(), model.active_platform.clone());
+                if before != after {
+                    this.after_pair_changed(&after.0, &after.1, context);
+                }
+                this.normalize_edit();
+                Ok(())
+            })),
+        )?;
+    }
+    for (command, label, kind) in
+        [(RENAME_CONFIGURATION, "Rename Configuration", EditKind::Configurations), (RENAME_PLATFORM, "Rename Platform", EditKind::Platforms)]
+    {
+        CommandDispatcher::register(
+            app,
+            Command::new(command, label).with_parameters(RENAME_PARAMETERS),
+            Some(handler(service, move |this, arguments, context| {
+                this.check_may_change(context)?;
+                let old_name = arguments.get("oldName").ok_or_else(|| "The command needs the old name.".to_owned())?;
+                let name = arguments.get("name").ok_or_else(|| "The command needs a new name.".to_owned())?;
+                let project = arguments.get("project").map(PathBuf::from);
+                let model = this.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
+                let before = (model.active_configuration.clone(), model.active_platform.clone());
+                match kind {
+                    EditKind::Configurations => model.rename_configuration(project.as_deref(), old_name, name)?,
+                    EditKind::Platforms => model.rename_platform(project.as_deref(), old_name, name)?,
+                }
+                let after = (model.active_configuration.clone(), model.active_platform.clone());
+                if before != after {
+                    this.after_pair_changed(&after.0, &after.1, context);
+                }
+                this.normalize_edit();
+                Ok(())
+            })),
+        )?;
+    }
+    for (command, label, kind) in
+        [(REMOVE_CONFIGURATION, "Remove Configuration", EditKind::Configurations), (REMOVE_PLATFORM, "Remove Platform", EditKind::Platforms)]
+    {
+        let access = AgentAccess::DependsOnState { explanation: REMOVE_EXPLANATION };
+        CommandDispatcher::register(
+            app,
+            Command::new(command, label).with_parameters(REMOVE_PARAMETERS).with_agent_access(access),
+            Some(handler(service, move |this, arguments, context| {
+                this.check_may_change(context)?;
+                let name = arguments.get("name").ok_or_else(|| "The command needs a name.".to_owned())?;
+                let project = arguments.get("project").map(PathBuf::from);
+                let remove_from_projects = parse_bool(arguments.get("removeFromProjects").unwrap_or("false"))?;
+                this.ask_removal(RemovalRequest { kind, target: project, name: name.to_owned(), remove_from_projects }, context)?;
+                Ok(())
+            })),
+        )?;
+        CommandDispatcher::set_agent_needs(app, command, Rc::new(|_, _| Ok(vec![&DELETE_FILES])));
+    }
+    Ok(())
+}
+
+/// The commands of the New and Edit dialogs.
+#[expect(clippy::too_many_lines, reason = "every command of the New dialogs is registered together, which reads best in order")]
+fn register_dialog_commands(app: &mut App, service: &Entity<ConfigurationService>) -> Result<(), RegistrationError> {
+    for (command, label, target_new) in
+        [(NEW_CONFIGURATION_SET_NAME, "Set New Configuration Name", true), (NEW_PLATFORM_SET_NAME, "Set New Platform Name", false)]
+    {
+        CommandDispatcher::register(
+            app,
+            Command::new(command, label).with_parameters(VALUE_PARAMETERS),
+            Some(handler(service, move |this, arguments, _| {
+                let value = arguments.get("value").ok_or_else(|| "The command needs a value.".to_owned())?;
+                if target_new {
+                    value.clone_into(&mut this.new_configuration.as_mut().ok_or_else(|| "The New Configuration dialog is not open.".to_owned())?.name);
+                } else {
+                    value.clone_into(&mut this.new_platform.as_mut().ok_or_else(|| "The New Platform dialog is not open.".to_owned())?.name);
+                }
+                Ok(())
+            })),
+        )?;
+    }
+    CommandDispatcher::register(
+        app,
+        Command::new(NEW_CONFIGURATION_SET_COPY_FROM, "Set Copy Settings From").with_parameters(VALUE_PARAMETERS),
+        Some(handler(service, |this, arguments, _| {
+            let value = arguments.get("value").ok_or_else(|| "The command needs a value.".to_owned())?;
+            value.clone_into(&mut this.new_configuration.as_mut().ok_or_else(|| "The New Configuration dialog is not open.".to_owned())?.copy_from);
+            Ok(())
+        })),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(NEW_PLATFORM_SET_COPY_FROM, "Set Platform Copy Settings From").with_parameters(VALUE_PARAMETERS),
+        Some(handler(service, |this, arguments, _| {
+            let value = arguments.get("value").ok_or_else(|| "The command needs a value.".to_owned())?;
+            value.clone_into(&mut this.new_platform.as_mut().ok_or_else(|| "The New Platform dialog is not open.".to_owned())?.copy_from);
+            Ok(())
+        })),
+    )?;
+    for (command, label, is_configuration) in
+        [(NEW_CONFIGURATION_SET_CREATE, "Set Create Project Configurations", true), (NEW_PLATFORM_SET_CREATE, "Set Create Project Platforms", false)]
+    {
+        CommandDispatcher::register(
+            app,
+            Command::new(command, label).with_parameters(VALUE_PARAMETERS),
+            Some(handler(service, move |this, arguments, _| {
+                let value = parse_bool(arguments.get("value").ok_or_else(|| "The command needs a value.".to_owned())?)?;
+                if is_configuration {
+                    this.new_configuration.as_mut().ok_or_else(|| "The New Configuration dialog is not open.".to_owned())?.create_in_projects = value;
+                } else {
+                    this.new_platform.as_mut().ok_or_else(|| "The New Platform dialog is not open.".to_owned())?.create_in_projects = value;
+                }
+                Ok(())
+            })),
+        )?;
+    }
+    CommandDispatcher::register(
+        app,
+        Command::new(NEW_CONFIGURATION_CONFIRM, "OK"),
+        Some(handler(service, |this, _, context| this.confirm_new_configuration(context))),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(NEW_CONFIGURATION_CANCEL, "Cancel"),
+        Some(handler(service, |this, _, _| {
+            this.new_configuration = None;
+            Ok(())
+        })),
+    )?;
+    CommandDispatcher::register(app, Command::new(NEW_PLATFORM_CONFIRM, "OK"), Some(handler(service, |this, _, context| this.confirm_new_platform(context))))?;
+    CommandDispatcher::register(
+        app,
+        Command::new(NEW_PLATFORM_CANCEL, "Cancel"),
+        Some(handler(service, |this, _, _| {
+            this.new_platform = None;
+            Ok(())
+        })),
+    )?;
+    register_edit_commands(app, service)
+}
+
+/// Registers the Edit dialog's commands.
+#[expect(clippy::too_many_lines, reason = "every command of the Edit dialog is registered together, which reads best in order")]
+fn register_edit_commands(app: &mut App, service: &Entity<ConfigurationService>) -> Result<(), RegistrationError> {
+    CommandDispatcher::register(
+        app,
+        Command::new(EDIT_SELECT, "Select Name").with_parameters(NAME_PARAMETERS_ONLY),
+        Some(handler(service, |this, arguments, _| {
+            let name = arguments.get("name").ok_or_else(|| "The command needs a name.".to_owned())?.to_owned();
+            let names = this.edit.as_ref().map(|state| this.edit_names(state)).ok_or_else(|| "The Edit dialog is not open.".to_owned())?;
+            if !names.iter().any(|known| known.eq_ignore_ascii_case(&name)) {
+                return Err(format!("There is no entry named \"{name}\"."));
+            }
+            let state = this.edit.as_mut().ok_or_else(|| "The Edit dialog is not open.".to_owned())?;
+            state.selected = Some(name);
+            state.renaming = None;
+            Ok(())
+        })),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(EDIT_START_RENAME, "Rename"),
+        Some(handler(service, |this, _, _| {
+            let state = this.edit.as_mut().ok_or_else(|| "The Edit dialog is not open.".to_owned())?;
+            let selected = state.selected.clone().ok_or_else(|| "No name is selected.".to_owned())?;
+            state.renaming = Some(Renaming { original: selected.clone(), text: selected });
+            Ok(())
+        })),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(EDIT_SET_NAME, "Set Name").with_parameters(VALUE_PARAMETERS),
+        Some(handler(service, |this, arguments, _| {
+            let value = arguments.get("value").ok_or_else(|| "The command needs a value.".to_owned())?;
+            let state = this.edit.as_mut().ok_or_else(|| "The Edit dialog is not open.".to_owned())?;
+            let renaming = state.renaming.as_mut().ok_or_else(|| "No name is being renamed.".to_owned())?;
+            value.clone_into(&mut renaming.text);
+            Ok(())
+        })),
+    )?;
+    CommandDispatcher::register(app, Command::new(EDIT_APPLY_RENAME, "Apply Rename"), Some(handler(service, |this, _, context| this.apply_rename(context))))?;
+    CommandDispatcher::register(
+        app,
+        Command::new(EDIT_CANCEL_RENAME, "Cancel Rename"),
+        Some(handler(service, |this, _, _| {
+            let state = this.edit.as_mut().ok_or_else(|| "The Edit dialog is not open.".to_owned())?;
+            if let Some(renaming) = state.renaming.take() {
+                state.selected = Some(renaming.original);
+            }
+            Ok(())
+        })),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(EDIT_SET_REMOVE_FROM_PROJECTS, "Remove From Projects").with_parameters(VALUE_PARAMETERS),
+        Some(handler(service, |this, arguments, _| {
+            let value = parse_bool(arguments.get("value").ok_or_else(|| "The command needs a value.".to_owned())?)?;
+            this.edit.as_mut().ok_or_else(|| "The Edit dialog is not open.".to_owned())?.remove_from_projects = value;
+            Ok(())
+        })),
+    )?;
+    let edit_remove_access = AgentAccess::DependsOnState { explanation: REMOVE_EXPLANATION };
+    CommandDispatcher::register(
+        app,
+        Command::new(EDIT_REMOVE, "Remove").with_agent_access(edit_remove_access),
+        Some(handler(service, |this, _, context| {
+            this.check_may_change(context)?;
+            let request = this.edit_removal_request()?;
+            this.ask_removal(request, context)?;
+            Ok(())
+        })),
+    )?;
+    CommandDispatcher::set_agent_needs(app, EDIT_REMOVE, Rc::new(|_, _| Ok(vec![&DELETE_FILES])));
+    CommandDispatcher::register(
+        app,
+        Command::new(EDIT_CLOSE, "Close"),
+        Some(handler(service, |this, _, _| {
+            this.edit = None;
+            Ok(())
+        })),
+    )?;
+    Ok(())
+}
+
+/// The parameter of a command that names a configuration or platform.
+const NAME_PARAMETERS_ONLY: &[CommandParameter] =
+    &[CommandParameter { name: "name", description: "The name of the configuration or platform.", kind: ParameterKind::Text, is_required: true }];
+
+/// Registers the start controls' commands and lists.
+#[expect(clippy::too_many_lines, reason = "the start controls, their placeholders and their lists are registered together, which reads best in order")]
+fn register_start_commands(app: &mut App, service: &Entity<ConfigurationService>) -> Result<(), RegistrationError> {
+    for command in [
+        startup_item_command(),
+        start_command(),
+        start_without_debugging_command(),
+        hot_reload_command(),
+        linked_browsers_command(),
+        Command::new(SELECT_WEB_BROWSER, "Web Browser"),
+        Command::new(TOGGLE_SCRIPT_DEBUGGING, "Script Debugging"),
+        Command::new(OPEN_LINKED_BROWSERS_DASHBOARD, "Linked Browsers Dashboard")
+            .with_icon("linked-browsers-dashboard")
+            .with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&rustide_user_interface::RUN_PROGRAMS)])),
+        Command::new(TOGGLE_LINKED_BROWSERS, "Enable Linked Browsers"),
+        Command::new(TOGGLE_CSS_HOT_RELOAD, "Enable CSS Hot Reload"),
+    ] {
+        CommandDispatcher::register_placeholder(app, command)?;
+    }
+    CommandDispatcher::register(
+        app,
+        Command::new(START_LIST, "Start List"),
+        Some(handler(service, |this, _, context| {
+            if this.open_list == Some(ToolbarListKind::Start) {
+                this.open_list = None;
+            } else {
+                if !this.can_use_debug_toolbar(context) {
+                    return Err("There is no open solution, or a build is running.".to_owned());
+                }
+                this.open_list = Some(ToolbarListKind::Start);
+            }
+            Ok(())
+        })),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(CLOSE_START_LIST, "Close Start List"),
+        Some(handler(service, |this, _, _| {
+            if this.open_list == Some(ToolbarListKind::Start) {
+                this.open_list = None;
+            }
+            Ok(())
+        })),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(LINKED_BROWSERS_LIST, "Linked Browsers List"),
+        Some(handler(service, |this, _, context| {
+            if this.open_list == Some(ToolbarListKind::LinkedBrowsers) {
+                this.open_list = None;
+            } else {
+                if !this.can_use_debug_toolbar(context) {
+                    return Err("There is no open solution, or a build is running.".to_owned());
+                }
+                this.open_list = Some(ToolbarListKind::LinkedBrowsers);
+            }
+            Ok(())
+        })),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(CLOSE_LINKED_BROWSERS_LIST, "Close Linked Browsers List"),
+        Some(handler(service, |this, _, _| {
+            if this.open_list == Some(ToolbarListKind::LinkedBrowsers) {
+                this.open_list = None;
+            }
+            Ok(())
+        })),
+    )?;
+    Ok(())
+}
+
+/// Sets the enablement of every command whose controls can be disabled.
+fn set_enablements(app: &mut App, service: &Entity<ConfigurationService>) {
+    let can_use: CommandEnablement = {
+        let service = service.clone();
+        Rc::new(move |enabled_app| service.read(enabled_app).can_use_debug_toolbar(enabled_app))
+    };
+    for command in [
+        SET_CONFIGURATION,
+        SET_PLATFORM,
+        CONFIGURATION_LIST,
+        PLATFORM_LIST,
+        CONFIGURATION_MANAGER,
+        CREATE_CONFIGURATION,
+        RENAME_CONFIGURATION,
+        REMOVE_CONFIGURATION,
+        CREATE_PLATFORM,
+        RENAME_PLATFORM,
+        REMOVE_PLATFORM,
+    ] {
+        CommandDispatcher::set_enablement(app, command, Rc::clone(&can_use));
+    }
+    for command in [SELECT_STARTUP_ITEM, START, START_WITHOUT_DEBUGGING, REFRESH_LINKED_BROWSERS, START_LIST, LINKED_BROWSERS_LIST] {
+        CommandDispatcher::set_enablement(app, command, Rc::clone(&can_use));
+    }
+    CommandDispatcher::set_enablement(app, HOT_RELOAD, Rc::new(|_| false));
+}
+
+/// Registers the states `build.configurations` and `build.configuration-manager`.
+fn register_states(app: &mut App, service: &Entity<ConfigurationService>) -> Result<(), RegistrationError> {
+    let shown = service.clone();
+    StateRegistry::register(
+        app,
+        "build.configurations",
+        "The configurations and platforms of the open solution in order, the active pair, whether the projects are still being evaluated for it, whether each of the two toolbar lists is open, and whether solution or project files have unsaved changes.",
+        Rc::new(move |reader_app| shown.read(reader_app).configurations_state(reader_app)),
+    )
+    .map_err(|id| RegistrationError::DuplicateState { id })?;
+    let listed = service.clone();
+    StateRegistry::register_long(
+        app,
+        "build.configuration-manager",
+        "The Configuration Manager: whether it is open; its grid rows in alphabetical order (those from firstRow on), each with the project's path, name, configuration, platform, Build check, Deploy check, and own names; the two active solution boxes with their choices; the selected project; any open dialog over it with its fields, lists, check boxes, messages and whether its buttons are enabled; and the open drop-down list of the dialog.",
+        Rc::new(move |reader_app, part| listed.read(reader_app).manager_state(part, reader_app)),
+    )
+    .map_err(|id| RegistrationError::DuplicateState { id })
+}
+
+/// Registers the debug toolbar group of the main toolbar.
+fn register_toolbar(app: &mut App, service: &Entity<ConfigurationService>) -> Result<(), RegistrationError> {
+    let shown = service.clone();
+    register_toolbar_group(
+        app,
+        ToolbarGroup { id: "build.debug", place: GroupPlace::new(400), items: Rc::new(move |drawn_app: &App| toolbar_items(&shown, drawn_app)) },
+    )
+}
+
+/// Returns the controls of the debug toolbar group, left to right (BUILDCONFIG-001, STARTBAR-001).
+fn toolbar_items(service: &Entity<ConfigurationService>, app: &App) -> Vec<ToolbarItem> {
+    let state = service.read(app);
+    let metrics = ActiveTheme::of(app).metrics;
+    let model = state.model.as_ref();
+    let configuration_text = model.map_or_else(String::new, |model| model.active_configuration.clone());
+    let platform_text = model.map_or_else(String::new, |model| model.active_platform.clone());
+    let is_configuration_open = state.open_list == Some(ToolbarListKind::Configuration);
+    let is_platform_open = state.open_list == Some(ToolbarListKind::Platform);
+    let is_start_open = state.open_list == Some(ToolbarListKind::Start);
+    let is_linked_open = state.open_list == Some(ToolbarListKind::LinkedBrowsers);
+    let configuration_box = ToolbarDropDownBox::new(SET_CONFIGURATION, configuration_text, "Solution Configurations", metrics.configuration_box_width)
+        .open_when(is_configuration_open)
+        .opening(Rc::clone(&state.bounds.configuration), open_list_command(CONFIGURATION_LIST));
+    let platform_box = ToolbarDropDownBox::new(SET_PLATFORM, platform_text, "Solution Platforms", metrics.platform_box_width)
+        .open_when(is_platform_open)
+        .with_left_margin(metrics.debug_toolbar_box_gap)
+        .opening(Rc::clone(&state.bounds.platform), open_list_command(PLATFORM_LIST));
+    let startup_item = ToolbarButton::new(SELECT_STARTUP_ITEM, "gear", "Startup Item")
+        .with_text("Startup Item")
+        .with_text_maximum_width(metrics.startup_item_label_maximum_width)
+        .with_drop_down_command(SELECT_STARTUP_ITEM)
+        .with_row_height()
+        .with_left_margin(metrics.debug_toolbar_box_gap)
+        .recording_bounds(Rc::clone(&state.bounds.startup));
+    let start_rows = start_list_menu_rows(state, app);
+    let start = ToolbarButton::new(START, "start", "Start (F5)")
+        .with_text("Start")
+        .with_drop_down_menu(START_LIST, start_rows)
+        .drop_down_open(is_start_open)
+        .with_row_height()
+        .recording_bounds(Rc::clone(&state.bounds.start));
+    let start_without_debugging = ToolbarButton::new(START_WITHOUT_DEBUGGING, "start-without-debugging", "Start Without Debugging (Ctrl+F5)")
+        .with_row_height()
+        .recording_bounds(Rc::clone(&state.bounds.start_without_debugging));
+    let hot_reload = ToolbarButton::new(HOT_RELOAD, "hot-reload", "Hot Reload (Alt+F10)")
+        .with_disabled_icon("hot-reload-disabled")
+        .with_drop_down_command(HOT_RELOAD)
+        .with_row_height()
+        .recording_bounds(Rc::clone(&state.bounds.hot_reload));
+    let linked_rows = linked_browsers_menu_rows(state);
+    let linked_browsers = ToolbarButton::new(REFRESH_LINKED_BROWSERS, "refresh", linked_browsers_tooltip(&state.start_settings))
+        .with_tooltip_line_height(metrics.tooltip_line_height)
+        .with_drop_down_menu(LINKED_BROWSERS_LIST, linked_rows)
+        .drop_down_open(is_linked_open)
+        .with_row_height()
+        .recording_bounds(Rc::clone(&state.bounds.linked_browsers));
+    vec![
+        ToolbarItem::DropDownBox(configuration_box),
+        ToolbarItem::DropDownBox(platform_box),
+        ToolbarItem::Button(startup_item),
+        ToolbarItem::Button(start),
+        ToolbarItem::Button(start_without_debugging),
+        ToolbarItem::Button(hot_reload),
+        ToolbarItem::Button(linked_browsers),
+    ]
+}
+
+/// Returns the opener of a configuration or platform list.
+fn open_list_command(command: CommandId) -> impl Fn(&mut gpui::Window, &mut App) + 'static {
+    move |_, app| {
+        let outcome = CommandDispatcher::run(command, &CommandArguments::default(), app);
+        tracing::debug!(%command, ?outcome, "debug toolbar list clicked");
+    }
+}
+
+/// Returns the tooltip of the linked browsers button, of two lines (STARTBAR-005).
+fn linked_browsers_tooltip(settings: &StartSettings) -> SharedString {
+    let state = if settings.is_linked_browsers_enabled { "Enabled" } else { "Disabled" };
+    let hint = if settings.is_linked_browsers_enabled {
+        "Open or refresh your project in a browser to refresh the linked browsers."
+    } else {
+        "Turn Linked Browsers on, then open or refresh your project in a browser to connect."
+    };
+    format!("Linked Browsers - {state}\n{hint}").into()
+}
+
+/// Returns the rows of Start's list as the menu state lists them (STARTBAR-021).
+fn start_list_menu_rows(state: &ConfigurationService, app: &App) -> Vec<MenuItem> {
+    let mut rows = vec![MenuItem::Command(START), MenuItem::Separator];
+    if state.has_web_project(app) {
+        rows.push(MenuItem::CommandRow(MenuCommandRow::new(SELECT_WEB_BROWSER).with_label("Web Browser")));
+        rows.push(MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_SCRIPT_DEBUGGING).with_label("Script Debugging")));
+    }
+    rows.push(MenuItem::Command(CONFIGURE_STARTUP_PROJECTS));
+    rows
+}
+
+/// Returns the rows of the linked browsers list as the menu state lists them (STARTBAR-031).
+fn linked_browsers_menu_rows(state: &ConfigurationService) -> Vec<MenuItem> {
+    let is_enabled = state.start_settings.is_linked_browsers_enabled;
+    let refresh = MenuCommandRow::new(REFRESH_LINKED_BROWSERS).with_label("Refresh Linked Browsers").available_when(is_enabled);
+    let toggle_label = if is_enabled { "Disable Linked Browsers" } else { "Enable Linked Browsers" };
+    let mut css =
+        MenuCommandRow::new(TOGGLE_CSS_HOT_RELOAD).with_label("Enable CSS Hot Reload").with_check_mark(state.start_settings.is_css_hot_reload_enabled);
+    css = css.available_when(is_enabled);
+    vec![
+        MenuItem::CommandRow(refresh),
+        MenuItem::Separator,
+        MenuItem::CommandRow(MenuCommandRow::new(OPEN_LINKED_BROWSERS_DASHBOARD)),
+        MenuItem::CommandRow(MenuCommandRow::new(TOGGLE_LINKED_BROWSERS).with_own_label(toggle_label.to_owned())),
+        MenuItem::CommandRow(css),
+    ]
+}
+
+/// Returns a handler that runs `work` on the service entity.
+fn handler<F>(service: &Entity<ConfigurationService>, work: F) -> CommandHandler
+where
+    F: Fn(&mut ConfigurationService, &CommandArguments, &mut Context<'_, ConfigurationService>) -> Result<(), String> + 'static,
+{
+    let entity = service.clone();
+    Rc::new(move |arguments, handler_app| ConfigurationService::update_command(&entity, handler_app, |this, context| work(this, arguments, context)))
+}
+
+/// Returns the id of the grid column that `text` names, or why it names none.
+fn grid_column(text: &str) -> Result<&'static str, String> {
+    let lower = text.trim().to_ascii_lowercase();
+    GRID_COLUMNS
+        .iter()
+        .find(|known| **known == lower)
+        .copied()
+        .ok_or_else(|| format!("\"{text}\" is not a column; write project, configuration, platform, build or deploy."))
+}
+
+/// Parses a boolean command argument.
+fn parse_bool(text: &str) -> Result<bool, String> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err(format!("\"{text}\" is neither true nor false.")),
+    }
+}
+
+impl ConfigurationService {
+    /// Asks the user before removing a configuration or platform (BUILDCONFIG-046), and removes it when the answer is Remove.
+    fn ask_removal(&mut self, request: RemovalRequest, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let Some(model) = &self.model else { return Err("There is no open solution.".to_owned()) };
+        let mut trial = model.clone();
+        match request.kind {
+            EditKind::Configurations => trial.remove_configuration(request.target.as_deref(), &request.name, request.remove_from_projects)?,
+            EditKind::Platforms => trial.remove_platform(request.target.as_deref(), &request.name, request.remove_from_projects)?,
+        }
+        let entity = context.entity();
+        let origin = CommandDispatcher::origin(context);
+        let title = match request.kind {
+            EditKind::Configurations => "Remove Configuration",
+            EditKind::Platforms => "Remove Platform",
+        };
+        let kind_word = match request.kind {
+            EditKind::Configurations => "configuration",
+            EditKind::Platforms => "platform",
+        };
+        let owner = match &request.target {
+            None => "the solution".to_owned(),
+            Some(path) => model.project(path).map_or_else(|| path.display().to_string(), |project| project.name.clone()),
+        };
+        let text = format!("Remove the {kind_word} \"{}\" from {owner}? Project settings that use it can be lost.", request.name);
+        let question = Question {
+            kind: REMOVE_NAME_KIND,
+            origin,
+            title: title.into(),
+            text: text.into(),
+            items: vec![QuestionItem::new(format!("{kind_word}: {}", request.name))],
+            note: None,
+            labels: vec![("remove", "Remove".into()), ("cancel", "Cancel".into())],
+        };
+        let asked = request;
+        QuestionService::ask(context, question, move |answer, answer_app| {
+            if answer == REMOVE_ANSWER.id {
+                let service_for_answer = entity.downgrade();
+                let applied = service_for_answer.upgrade().is_some_and(|service| {
+                    Self::update_command(&service, answer_app, |this, command_context| this.remove_now(&asked, command_context)).is_ok()
+                });
+                if !applied {
+                    tracing::warn!("a configuration or platform was to be removed after the build service was gone");
+                }
+            }
+        })
+        .map(drop)
+        .map_err(|error| error.to_string())
+    }
+
+    /// Removes a configuration or platform after the question was answered Remove.
+    fn remove_now(&mut self, request: &RemovalRequest, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let model = self.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
+        let before = (model.active_configuration.clone(), model.active_platform.clone());
+        match request.kind {
+            EditKind::Configurations => model.remove_configuration(request.target.as_deref(), &request.name, request.remove_from_projects)?,
+            EditKind::Platforms => model.remove_platform(request.target.as_deref(), &request.name, request.remove_from_projects)?,
+        }
+        let after = match &self.model {
+            Some(current_model) => (current_model.active_configuration.clone(), current_model.active_platform.clone()),
+            None => (String::new(), String::new()),
+        };
+        self.normalize_edit();
+        if before != after {
+            self.after_pair_changed(&after.0, &after.1, context);
+        }
+        Ok(())
+    }
+}

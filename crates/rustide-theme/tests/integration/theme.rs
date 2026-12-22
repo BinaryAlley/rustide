@@ -112,3 +112,33 @@ fn dark_when_called_should_size_the_navigation_bar_and_its_lists_as_measured() {
     assert!(metrics.navigation_list_scroll_bar_width > metrics.navigation_list_scroll_thumb_width);
     assert!(metrics.navigation_list_scroll_arrow_width > metrics.navigation_list_scroll_arrow_height);
 }
+
+/// Covers THEMEDARK-042, THEMEDARK-200, THEMEDARK-201 and THEMEDARK-204 to THEMEDARK-206: the build toolbar's boxes, lists and dialogs.
+#[test]
+fn dark_when_called_should_color_the_debug_toolbar_and_configuration_dialogs() {
+    // Act
+    let theme = Theme::dark();
+
+    // Assert
+    let colors = &theme.colors;
+    assert_eq!(colors.toolbar_box_empty_fill, ThemeColor::rgb(0x33, 0x33, 0x33));
+    assert_eq!(colors.toolbar_box_empty_border, ThemeColor::rgb(0x3D, 0x3D, 0x3D));
+    assert_eq!(colors.toolbar_box_open_border, ThemeColor::rgb(0x70, 0x70, 0x70));
+    assert_eq!(colors.grid_fill, ThemeColor::rgb(0x24, 0x24, 0x24));
+    assert_eq!(colors.grid_border, ThemeColor::rgb(0x6A, 0x6A, 0x75));
+    assert_eq!(colors.grid_line, ThemeColor::rgb(0x3D, 0x3D, 0x3D));
+    assert_eq!(colors.grid_heading_fill, ThemeColor::rgb(0x2E, 0x2E, 0x2E));
+    assert_eq!(colors.grid_heading_text, ThemeColor::rgb(0xD6, 0xD6, 0xD6));
+    assert_eq!(colors.grid_cell_text, ThemeColor::rgb(0xFA, 0xFA, 0xFA));
+    assert_eq!(colors.dialog_check_box_disabled, ThemeColor::rgb(0x5C, 0x5C, 0x5C));
+    let metrics = &theme.metrics;
+    assert_eq!(metrics.configuration_box_width, LogicalPixels::new(65.0));
+    assert_eq!(metrics.platform_box_width, LogicalPixels::new(110.0));
+    assert_eq!(metrics.toolbar_list_row_height, LogicalPixels::new(19.0));
+    assert_eq!(metrics.configuration_grid_row_height, LogicalPixels::new(25.0));
+    assert_eq!(metrics.tooltip_line_height, LogicalPixels::new(20.0));
+    assert_eq!(metrics.configuration_dialog_label_gap, LogicalPixels::new(3.0));
+    assert_eq!(metrics.configuration_dialog_inner_gap, LogicalPixels::new(2.0));
+    assert_eq!(metrics.configuration_dialog_arrow_inset, LogicalPixels::new(4.0));
+    assert_eq!(metrics.configuration_grid_check_cell_padding, LogicalPixels::new(3.0));
+}

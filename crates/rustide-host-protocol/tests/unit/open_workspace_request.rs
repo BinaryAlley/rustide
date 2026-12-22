@@ -7,7 +7,12 @@ use crate::{OpenWorkspaceRequest, RequestId};
 #[test]
 fn serialize_when_called_should_produce_the_wire_format() {
     // Arrange
-    let request = OpenWorkspaceRequest { request_id: RequestId::new(4), solution_path: "C:/Solutions/Sample/Sample.slnx".to_owned() };
+    let request = OpenWorkspaceRequest {
+        request_id: RequestId::new(4),
+        solution_path: "C:/Solutions/Sample/Sample.slnx".to_owned(),
+        configuration: None,
+        platform: None,
+    };
 
     // Act
     let json = serde_json::to_string(&request).expect("a request always serializes");
@@ -40,7 +45,7 @@ proptest! {
     #[test]
     fn deserialize_when_given_serialized_request_should_return_the_same_request(request_id in 0..=u64::MAX, solution_path in "\\PC{0,64}") {
         // Arrange
-        let request = OpenWorkspaceRequest { request_id: RequestId::new(request_id), solution_path };
+        let request = OpenWorkspaceRequest { request_id: RequestId::new(request_id), solution_path, configuration: None, platform: None };
         let json = serde_json::to_string(&request).expect("a request always serializes");
 
         // Act
@@ -49,4 +54,21 @@ proptest! {
         // Assert
         prop_assert_eq!(round_tripped, request);
     }
+}
+
+#[test]
+fn serialize_when_configuration_is_given_should_include_it_in_the_wire_format() {
+    // Arrange
+    let request = OpenWorkspaceRequest {
+        request_id: RequestId::new(6),
+        solution_path: "C:/Sample.slnx".to_owned(),
+        configuration: Some("Debug".to_owned()),
+        platform: Some("Any CPU".to_owned()),
+    };
+
+    // Act
+    let json = serde_json::to_string(&request).expect("a request always serializes");
+
+    // Assert
+    assert_eq!(json, r#"{"requestId":6,"solutionPath":"C:/Sample.slnx","configuration":"Debug","platform":"Any CPU"}"#);
 }

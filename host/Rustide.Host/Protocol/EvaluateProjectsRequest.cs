@@ -7,4 +7,11 @@ namespace Rustide.Host.Protocol;
 /// <param name="RequestId">Identifies this request.</param>
 /// <param name="SolutionFolder">The solution's folder. The .NET SDK is chosen from here, so a <c>global.json</c> above it applies.</param>
 /// <param name="ProjectPaths">The absolute paths of the project files to evaluate.</param>
-internal sealed record EvaluateProjectsRequest(ulong RequestId, string SolutionFolder, IReadOnlyList<string> ProjectPaths) : IMessageToHost;
+/// <param name="Configuration">The solution configuration to evaluate in, or <see langword="null"/> for the default.</param>
+/// <param name="Platform">The solution platform to evaluate in, or <see langword="null"/> for the default.</param>
+internal sealed record EvaluateProjectsRequest(
+    ulong RequestId,
+    string SolutionFolder,
+    IReadOnlyList<string> ProjectPaths,
+    string? Configuration = null,
+    string? Platform = null) : IMessageToHost;

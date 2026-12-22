@@ -411,6 +411,8 @@ pub struct ThemeMetrics {
     pub tooltip_gap: LogicalPixels,
     /// The height of a tooltip, border included (MAINWIN-042).
     pub tooltip_height: LogicalPixels,
+    /// The height of each line of a tooltip with several lines, so that two lines make 40 px (STARTBAR-005).
+    pub tooltip_line_height: LogicalPixels,
     /// The space between a tooltip's inner left and right edges and its text (MAINWIN-042).
     pub tooltip_text_inset: LogicalPixels,
     /// The width at which the text of a tooltip for cut-off text goes on in the next line (ERRORLIST-028).
@@ -449,6 +451,86 @@ pub struct ThemeMetrics {
     pub toolbar_box_height: LogicalPixels,
     /// The space between the sides of such a box and its text.
     pub toolbar_box_text_inset: LogicalPixels,
+    /// The width of the solution configuration box in the main toolbar (BUILDCONFIG-001).
+    pub configuration_box_width: LogicalPixels,
+    /// The width of the solution platform box in the main toolbar (BUILDCONFIG-001).
+    pub platform_box_width: LogicalPixels,
+    /// The space between neighbouring boxes of the debug toolbar (BUILDCONFIG-001, STARTBAR-001).
+    pub debug_toolbar_box_gap: LogicalPixels,
+    /// The height of a row of a list under a toolbar box (BUILDCONFIG-004, STARTBAR-031).
+    pub toolbar_list_row_height: LogicalPixels,
+    /// Where the text of a row in such a list starts, from the list's left border (BUILDCONFIG-004).
+    pub toolbar_list_text_inset: LogicalPixels,
+    /// The space after the widest text of such a list (BUILDCONFIG-004).
+    pub toolbar_list_trailing_space: LogicalPixels,
+    /// The longest that the startup item's label gets before it is cut off with "..." (STARTBAR edge cases).
+    pub startup_item_label_maximum_width: LogicalPixels,
+    /// The width of the Configuration Manager dialog (BUILDCONFIG-030).
+    pub configuration_manager_width: LogicalPixels,
+    /// The height of the Configuration Manager dialog (BUILDCONFIG-030).
+    pub configuration_manager_height: LogicalPixels,
+    /// The space between the edges of the configuration dialogs and their contents (BUILDCONFIG-030).
+    pub configuration_dialog_inset: LogicalPixels,
+    /// The space between a dialog's controls from top to bottom (BUILDCONFIG-030, BUILDCONFIG-040).
+    pub configuration_dialog_gap: LogicalPixels,
+    /// The width of a drop-down box in the Configuration Manager (BUILDCONFIG-030).
+    pub configuration_manager_box_width: LogicalPixels,
+    /// The height of the heading row of the Configuration Manager's grid (BUILDCONFIG-031).
+    pub configuration_grid_heading_height: LogicalPixels,
+    /// The height of a row of the Configuration Manager's grid (BUILDCONFIG-031).
+    pub configuration_grid_row_height: LogicalPixels,
+    /// The width of the grid's Project column (BUILDCONFIG-031).
+    pub configuration_grid_project_width: LogicalPixels,
+    /// The width of the grid's Configuration column (BUILDCONFIG-031).
+    pub configuration_grid_configuration_width: LogicalPixels,
+    /// The width of the grid's Platform column (BUILDCONFIG-031).
+    pub configuration_grid_platform_width: LogicalPixels,
+    /// The width of the grid's Build column (BUILDCONFIG-031).
+    pub configuration_grid_build_width: LogicalPixels,
+    /// The width of the grid's Deploy column (BUILDCONFIG-031).
+    pub configuration_grid_deploy_width: LogicalPixels,
+    /// The size of a check box in the Configuration Manager's grid (BUILDCONFIG-030).
+    pub configuration_grid_check_box_size: LogicalPixels,
+    /// The height of a drop-down box in a grid row (BUILDCONFIG-031).
+    pub configuration_grid_box_height: LogicalPixels,
+    /// The space between a label and the control under it in a configuration dialog (BUILDCONFIG-030).
+    pub configuration_dialog_label_gap: LogicalPixels,
+    /// The small space between rows of a configuration dialog (BUILDCONFIG-040).
+    pub configuration_dialog_inner_gap: LogicalPixels,
+    /// The space between the right edge of a configuration dialog's drop-down box and its arrow (BUILDCONFIG-030).
+    pub configuration_dialog_arrow_inset: LogicalPixels,
+    /// The padding around the check boxes of the Configuration Manager's grid (BUILDCONFIG-031).
+    pub configuration_grid_check_cell_padding: LogicalPixels,
+    /// The width of the New Solution Configuration dialog (BUILDCONFIG-040).
+    pub new_configuration_dialog_width: LogicalPixels,
+    /// The height of the New Solution Configuration dialog (BUILDCONFIG-040).
+    pub new_configuration_dialog_height: LogicalPixels,
+    /// The width of the New Solution Platform dialog (BUILDCONFIG-042).
+    pub new_platform_dialog_width: LogicalPixels,
+    /// The height of the New Solution Platform dialog (BUILDCONFIG-042).
+    pub new_platform_dialog_height: LogicalPixels,
+    /// The width of a text box in the New Solution Configuration dialog (BUILDCONFIG-040).
+    pub new_configuration_box_width: LogicalPixels,
+    /// The width of a text box in the New Solution Platform dialog (BUILDCONFIG-042).
+    pub new_platform_box_width: LogicalPixels,
+    /// The width of the Edit Configurations and Edit Platforms dialogs (BUILDCONFIG-044).
+    pub edit_configurations_dialog_width: LogicalPixels,
+    /// The height of the Edit Configurations and Edit Platforms dialogs (BUILDCONFIG-044).
+    pub edit_configurations_dialog_height: LogicalPixels,
+    /// The width of the list in an Edit Configurations or Edit Platforms dialog (BUILDCONFIG-044).
+    pub edit_configurations_list_width: LogicalPixels,
+    /// The height of the list in an Edit Configurations or Edit Platforms dialog (BUILDCONFIG-044).
+    pub edit_configurations_list_height: LogicalPixels,
+    /// The height of a row of that list (BUILDCONFIG-044).
+    pub edit_configurations_row_height: LogicalPixels,
+    /// The width of the Remove and Rename buttons of those dialogs (BUILDCONFIG-044).
+    pub edit_configurations_button_width: LogicalPixels,
+    /// The space between the Remove and Rename buttons (BUILDCONFIG-044).
+    pub edit_configurations_button_gap: LogicalPixels,
+    /// The width of the buttons of the configuration dialogs (BUILDCONFIG-030, BUILDCONFIG-040).
+    pub configuration_dialog_button_width: LogicalPixels,
+    /// The space between the buttons of the configuration dialogs (BUILDCONFIG-040).
+    pub configuration_dialog_button_gap: LogicalPixels,
     /// The width down to which a search box in a toolbar shrinks (ERRORLIST-002).
     pub toolbar_search_box_minimum_width: LogicalPixels,
     /// The boxes for the scope and the source in the Error List's toolbar (ERRORLIST-002).
@@ -998,6 +1080,7 @@ impl ThemeMetrics {
             &mut self.menu_trailing_space,
             &mut self.menu_separator_height,
             &mut self.tooltip_height,
+            &mut self.tooltip_line_height,
             &mut self.tooltip_text_inset,
             &mut self.tooltip_wrap_width,
             &mut self.dialog_text_box_text_inset,

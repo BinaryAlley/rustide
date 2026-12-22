@@ -97,6 +97,34 @@ public sealed class ProjectEvaluationTests : IDisposable
     }
 
     [Fact]
+    public async Task AnswerRequestAsync_WhenAConfigurationAndPlatformAreGiven_ShouldEvaluateInThatPair()
+    {
+        // Arrange
+        string projectPath = _projects.WriteProject(
+            "Conditioned",
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+              </PropertyGroup>
+              <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'">
+                <RootNamespace>ReleaseNamespace</RootNamespace>
+              </PropertyGroup>
+              <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|AnyCPU'">
+                <RootNamespace>DebugNamespace</RootNamespace>
+              </PropertyGroup>
+            </Project>
+            """);
+
+        // Act
+        await AnswerAsync([projectPath], CancellationToken.None, configuration: "Release", platform: "x64");
+
+        // Assert
+        EvaluatedProject project = Assert.IsType<ProjectEvaluationOutcome.Evaluated>(Assert.Single(_output.ProjectNotifications).Outcome).Project;
+        Assert.Equal("ReleaseNamespace", project.RootNamespace);
+    }
+
+    [Fact]
     public async Task AnswerRequestAsync_WhenProjectFileIsMalformed_ShouldReportTheProjectAsFailedAndComplete()
     {
         // Act
@@ -151,9 +179,9 @@ public sealed class ProjectEvaluationTests : IDisposable
         return Assert.IsType<ProjectEvaluationOutcome.Evaluated>(notification.Outcome).Project;
     }
 
-    private Task AnswerAsync(string[] projectPaths, CancellationToken cancellationToken)
+    private Task AnswerAsync(string[] projectPaths, CancellationToken cancellationToken, string? configuration = null, string? platform = null)
     {
         HostSession session = new(TextReader.Null, _output.Writer, TextWriter.Null);
-        return session.AnswerRequestAsync(new EvaluateProjectsRequest(11, _projects.SolutionFolder, projectPaths), cancellationToken);
+        return session.AnswerRequestAsync(new EvaluateProjectsRequest(11, _projects.SolutionFolder, projectPaths, configuration, platform), cancellationToken);
     }
 }

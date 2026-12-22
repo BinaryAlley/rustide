@@ -2,7 +2,11 @@
 
 use std::path::Path;
 
-use crate::{SolutionEntry, slnx_reader::read_slnx, solution_file::resolve_path};
+use crate::{
+    SolutionEntry,
+    slnx_reader::{read_slnx, read_slnx_with_configurations},
+    solution_file::resolve_path,
+};
 
 #[test]
 fn read_slnx_when_folders_hold_projects_and_files_should_nest_them() {
@@ -81,4 +85,48 @@ fn read_slnx_when_solution_element_is_self_closing_should_return_no_entries() {
 
     // Assert
     assert_eq!(result, Ok(Vec::new()));
+}
+
+/// Covers BUILDCONFIG-020 and BUILDCONFIG-023: `.slnx` names its configurations and maps projects through child elements.
+#[test]
+fn read_slnx_with_configurations_when_projects_have_rules_should_map_each_pair() {
+    // Arrange
+    let folder = Path::new("/solutions");
+    let text = r#"<Solution>
+  <Configurations><BuildType Name="Debug" /><BuildType Name="Release" /><Platform Name="Any CPU" /><Platform Name="x64" /></Configurations>
+  <Project Path="App/App.csproj"><Platform Project="x64" /></Project>
+  <Project Path="Core/Core.csproj"><BuildType Solution="Release|*" Project="Shipping" /><Build Type="x" /><Platform Project="x64" /></Project>
+  <Project Path="Left/Left.csproj"><Build Project="false" /></Project>
+</Solution>"#;
+
+    // Act
+    let (_, configurations) = read_slnx_with_configurations(folder, text).expect("the text is valid");
+    let app_release = configurations.selection_for(&resolve_path(folder, "App/App.csproj"), "Release", "x64");
+    let core_release = configurations.selection_for(&resolve_path(folder, "Core/Core.csproj"), "Release", "Any CPU");
+    let core_debug = configurations.selection_for(&resolve_path(folder, "Core/Core.csproj"), "Debug", "x64");
+    let left = configurations.selection_for(&resolve_path(folder, "Left/Left.csproj"), "Debug", "Any CPU");
+
+    // Assert
+    assert_eq!(configurations.configurations(), ["Debug", "Release"]);
+    assert_eq!(configurations.platforms(), ["Any CPU", "x64"]);
+    assert_eq!((app_release.configuration.as_str(), app_release.platform.as_str(), app_release.is_built), ("Release", "x64", true));
+    assert_eq!((core_release.configuration.as_str(), core_release.platform.as_str(), core_release.is_built), ("Shipping", "x64", true));
+    assert_eq!((core_debug.configuration.as_str(), core_debug.platform.as_str()), ("Debug", "x64"));
+    assert!(!left.is_built);
+}
+
+/// Covers BUILDCONFIG-020: without a Configurations element the usual names apply.
+#[test]
+fn read_slnx_with_configurations_when_there_is_no_configurations_element_should_give_the_defaults() {
+    // Arrange
+    let text = r#"<Solution><Project Path="App/App.csproj"><Platform Project="x64" /></Project></Solution>"#;
+
+    // Act
+    let (_, configurations) = read_slnx_with_configurations(Path::new("/s"), text).expect("the text is valid");
+    let selection = configurations.selection_for(Path::new("/s/App/App.csproj"), "Debug", "Any CPU");
+
+    // Assert
+    assert_eq!(configurations.configurations(), ["Debug", "Release"]);
+    assert_eq!(configurations.platforms(), ["Any CPU"]);
+    assert_eq!((selection.is_built, selection.platform.as_str()), (true, "x64"));
 }

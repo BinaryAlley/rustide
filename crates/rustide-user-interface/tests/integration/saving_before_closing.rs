@@ -1,11 +1,12 @@
 //! Integration tests for what the save prompt does when documents are saved or changed while it is open or while its files are written (QUESTION-022 and
 //! QUESTION-023).
 
-use std::path::PathBuf;
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
+use gpui::Task;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, EXIT_RUSTIDE};
-use serde_json::Value;
+use rustide_user_interface::{ChangedFilesHook, CommandDispatcher, EXIT_RUSTIDE, register_changed_files};
+use serde_json::{Value, json};
 
 use crate::file_command_shell::FileCommandShell;
 
@@ -202,4 +203,101 @@ fn answer_question_when_the_question_of_an_agent_is_shown_again_should_still_nam
         assert!(question_number(&shell) > number && number.is_some(), "changed while saving: {is_changed_while_saving}");
         assert_eq!(shell.state(QUESTION)["causedBy"], "agent", "changed while saving: {is_changed_while_saving}");
     }
+}
+
+/// Covers BUILDCONFIG-052, BUILDCONFIG-053 and FILECMD-030: closing a solution with unsaved configuration files asks first with the same question as
+/// documents, shows the folders of files with the same name, cancels, closes without saving on Don't Save, and saves before closing on Save, keeping the
+/// solution open with the status message when saving fails.
+#[test]
+#[expect(clippy::too_many_lines, reason = "the test covers the cancel, don't-save, failing-save, saving and no-question flows of closing a solution in order")]
+fn close_solution_when_configuration_files_are_unsaved_should_ask_and_act_on_the_answer() {
+    // Arrange — Cancel and Don't Save
+    let changed = vec![PathBuf::from("C:/work/One/Demo.csproj"), PathBuf::from("C:/work/Two/Demo.csproj"), PathBuf::from("C:/work/Three/Only.sln")];
+    let mut shell = FileCommandShell::new().expect("the shell can be set up");
+    shell.open_solution().expect("the solution opens");
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let recorded = Rc::clone(&calls);
+    let listed = changed.clone();
+    shell.context.update(|app| {
+        register_changed_files(
+            app,
+            ChangedFilesHook {
+                changed_files: Rc::new(move |_| listed.clone()),
+                save: Rc::new(move |_, only| {
+                    recorded.borrow_mut().push(only.map(<[PathBuf]>::to_vec));
+                    Some(Task::ready(Ok(())))
+                }),
+            },
+        );
+    });
+    let close = shell.run("file.close-solution", &[]);
+    let question = shell.state(QUESTION);
+    let listed_items = items(&shell);
+    let details: Vec<Option<String>> = question
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|item| item.get("detail").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    let cancel = answer_with(&shell, "cancel");
+    let still_open = shell.state("workspace.solution");
+    let close_again = shell.run("file.close-solution", &[]);
+    let dont_save = answer_with(&shell, "dont-save");
+    let closed = shell.state("workspace.solution");
+
+    // Assert — Cancel and Don't Save
+    assert!(matches!(close, CommandOutcome::Asked { .. }), "{close:?}");
+    assert_eq!(question.get("kind"), Some(&json!("documents.save-changes")));
+    assert_eq!(question.get("title"), Some(&json!("Rustide")));
+    assert_eq!(listed_items, ["Demo.csproj", "Demo.csproj", "Only.sln"]);
+    assert_eq!(details, [Some("C:/work/One".to_owned()), Some("C:/work/Two".to_owned()), None]);
+    assert_eq!(cancel, CommandOutcome::Completed);
+    assert!(!still_open.is_null(), "Cancel keeps the solution open");
+    assert!(matches!(close_again, CommandOutcome::Asked { .. }), "{close_again:?}");
+    assert_eq!(dont_save, CommandOutcome::Completed);
+    assert!(closed.is_null(), "Don't Save closes the solution");
+    assert!(calls.borrow().is_empty(), "Don't Save writes nothing");
+
+    // Act and assert — Save fails and keeps the solution open; Save succeeds and closes it
+    for (outcome, expected_status, expected_closed) in [(Err("disk full".to_owned()), Some("disk full"), false), (Ok(()), None, true)] {
+        let mut saving_shell = FileCommandShell::new().expect("the shell can be set up");
+        saving_shell.open_solution().expect("the solution opens");
+        let saving_calls = Rc::new(RefCell::new(Vec::new()));
+        let saving_recorded = Rc::clone(&saving_calls);
+        let saving_listed = changed.clone();
+        saving_shell.context.update(|app| {
+            register_changed_files(
+                app,
+                ChangedFilesHook {
+                    changed_files: Rc::new(move |_| saving_listed.clone()),
+                    save: Rc::new(move |_, only| {
+                        saving_recorded.borrow_mut().push(only.map(<[PathBuf]>::to_vec));
+                        Some(Task::ready(outcome.clone()))
+                    }),
+                },
+            );
+        });
+        let saving_close = saving_shell.run("file.close-solution", &[]);
+        let saved = answer_with(&saving_shell, "save");
+        saving_shell.context.run_until_parked();
+
+        // Assert
+        assert!(matches!(saving_close, CommandOutcome::Asked { .. }), "{saving_close:?}");
+        assert_eq!(saved, CommandOutcome::Completed);
+        if let Some(expected_status) = expected_status {
+            assert_eq!(saving_shell.status(), expected_status);
+        }
+        assert_eq!(saving_shell.state("workspace.solution").is_null(), expected_closed);
+        assert_eq!(saving_calls.borrow().as_slice(), [None], "Save saves every changed configuration file");
+    }
+
+    // Act and assert — with no changed files the solution closes without a question
+    let mut quiet_shell = FileCommandShell::new().expect("the shell can be set up");
+    quiet_shell.open_solution().expect("the solution opens");
+    let closed_directly = quiet_shell.run("file.close-solution", &[]);
+
+    // Assert
+    assert_eq!(closed_directly, CommandOutcome::Completed);
+    assert!(quiet_shell.state("workspace.solution").is_null());
 }

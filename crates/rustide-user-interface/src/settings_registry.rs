@@ -55,10 +55,22 @@ pub struct SettingsRegistry {
 
 impl Global for SettingsRegistry {}
 
+/// Rustide's own folder in the user's configuration folder, where features keep what they remember between runs (ADR 0004). It is set when the settings start
+/// and stays absent when they are kept in memory only.
+struct UserConfigurationFolder(Option<PathBuf>);
+
+impl Global for UserConfigurationFolder {}
+
+/// Returns the folder that holds Rustide's own files in the user's configuration folder, when there is one (BUILDCONFIG-022).
+pub fn configuration_folder(app: &App) -> Option<PathBuf> {
+    app.try_global::<UserConfigurationFolder>().and_then(|folder| folder.0.clone())
+}
+
 impl SettingsRegistry {
     /// Reads the settings file in `folder` in the background, and from then on writes what the user changes to it. Without a folder the settings are kept in
     /// memory only, as they are when this is never called. The application calls it once. The folder is closed to AI agents from then on (MCPOPTIONS-054).
     pub fn start(app: &mut App, folder: Option<PathBuf>) {
+        app.set_global(UserConfigurationFolder(folder.clone()));
         let store = Self::store(app);
         if let Some(folder) = folder {
             close_to_agents(app, &folder);

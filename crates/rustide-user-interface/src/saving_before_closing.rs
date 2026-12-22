@@ -2,7 +2,7 @@
 //! QUESTION-022, QUESTION-023).
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
 };
 
@@ -11,7 +11,8 @@ use rustide_commands::{CommandError, CommandId, CommandOrigin};
 
 use crate::{
     CommandDispatcher, DISCARD_UNSAVED_WORK, DocumentEntry, DocumentError, DocumentWell, EXIT_RUSTIDE, ModalDialog, Question, QuestionAnswer, QuestionItem,
-    QuestionKind, QuestionService, StatusMessage,
+    QuestionKind, QuestionService, SolutionService, StatusMessage,
+    changed_files::{changed_files, save_changed_files},
     document_commands::{SAVED_MESSAGE, save_failure_message},
     exiting::exit_rustide,
     options_window::OptionsWindow,
@@ -97,6 +98,85 @@ pub(crate) fn close_or_ask(documents: &Entity<DocumentWell>, path: &Path, app: &
     };
     let origin = CommandDispatcher::origin(app);
     Leaving { documents: documents.clone(), document: Some(document), origin }.leave_or_ask(app)
+}
+
+/// Closes the solution when its configuration and project files have no unsaved changes; otherwise asks first whether to save them, as for documents
+/// (BUILDCONFIG-052, EDITOR-121).
+///
+/// # Errors
+///
+/// Returns why nothing happened: a question is open, or the origin may not open one.
+pub(crate) fn close_solution_or_ask(solution: &Entity<SolutionService>, app: &mut App) -> Result<(), String> {
+    let files = changed_files(app);
+    if files.is_empty() {
+        solution.update(app, SolutionService::close);
+        return Ok(());
+    }
+    QuestionService::check_can_ask(app).map_err(|error| error.to_string())?;
+    let origin = CommandDispatcher::origin(app);
+    let question = Question {
+        kind: SAVE_CHANGES.id,
+        origin,
+        title: "Rustide".into(),
+        text: "Do you want to save the changes to these items?".into(),
+        items: changed_file_items(&files),
+        note: None,
+        labels: vec![(SAVE.id, "Save".into()), (DO_NOT_SAVE.id, "Don't Save".into()), (CANCEL.id, "Cancel".into())],
+    };
+    let closing = solution.clone();
+    QuestionService::ask(app, question, move |answer, answer_app| {
+        if answer == DO_NOT_SAVE.id {
+            closing.update(answer_app, SolutionService::close);
+        } else if answer == SAVE.id {
+            save_changed_files_and_close(&closing, answer_app);
+        }
+    })
+    .map(drop)
+    .map_err(|error| error.to_string())
+}
+
+/// Returns the list items of a question about `files`: each file's name, with its folder when another file has the same name.
+fn changed_file_items(files: &[PathBuf]) -> Vec<QuestionItem> {
+    let labels: Vec<String> =
+        files.iter().map(|path| path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())).collect();
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for label in &labels {
+        *counts.entry(label.as_str()).or_default() += 1;
+    }
+    files
+        .iter()
+        .zip(&labels)
+        .map(|(path, label)| {
+            let item = QuestionItem::new(label.as_str()).with_path(path.clone());
+            match path.parent().filter(|_| counts.get(label.as_str()).copied().unwrap_or_default() > 1) {
+                Some(folder) => item.with_detail(folder.display().to_string()),
+                None => item,
+            }
+        })
+        .collect()
+}
+
+/// Writes the changed files of other features and closes the solution when all were written; otherwise the status bar says why not and the solution stays open.
+fn save_changed_files_and_close(solution: &Entity<SolutionService>, app: &mut App) {
+    let solution = solution.clone();
+    app.spawn(async move |task_app| {
+        let saving = task_app.update(save_changed_files);
+        let mut failures = Vec::new();
+        for task in saving {
+            if let Err(error) = task.await {
+                failures.push(error);
+            }
+        }
+        task_app.update(|update_app| {
+            if failures.is_empty() {
+                StatusMessage::set(update_app, SAVED_MESSAGE);
+                solution.update(update_app, SolutionService::close);
+            } else {
+                StatusMessage::set(update_app, failures.join("; "));
+            }
+        });
+    })
+    .detach();
 }
 
 /// Exits Rustide when no document has unsaved changes; otherwise asks first whether to save those that have. File > Exit and closing the main window both

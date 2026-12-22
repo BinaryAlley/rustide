@@ -2,11 +2,11 @@
 
 use std::time::Duration;
 
-use gpui::{Context, IntoElement, Modifiers, ParentElement as _, Render, Styled as _, TestAppContext, Window, div, px};
+use gpui::{AppContext as _, Context, IntoElement, Modifiers, ParentElement as _, Render, Styled as _, TestAppContext, Window, div, px};
 use rustide_commands::CommandId;
 use rustide_theme::Theme;
 
-use crate::{ActiveTheme, ToolbarButton};
+use crate::{ActiveTheme, ToolbarButton, TooltipView};
 
 /// A view with one toolbar button in its bottom right corner.
 struct CornerButton;
@@ -16,6 +16,41 @@ impl Render for CornerButton {
         let button = ToolbarButton::new(CommandId::new("test.corner"), "save", "A tooltip wider than its button");
         div().size_full().relative().child(div().absolute().right(px(0.0)).bottom(px(0.0)).child(button))
     }
+}
+
+/// A tooltip with two lines.
+struct TwoLineTooltip {
+    /// The tooltip.
+    tooltip: gpui::Entity<TooltipView>,
+}
+
+impl Render for TwoLineTooltip {
+    fn render(&mut self, _window: &mut Window, _context: &mut Context<'_, Self>) -> impl IntoElement {
+        self.tooltip.clone().into_any_element()
+    }
+}
+
+/// Covers STARTBAR-005: a tooltip of two lines is 40 px tall, made of two 20 px lines.
+#[test]
+fn render_when_a_tooltip_has_two_lines_should_make_the_box_40_pixels_tall() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let tooltip = context.update(|app| {
+        let theme = Theme::dark();
+        let shape = crate::TooltipShape { is_wrapped: false, zoom_factor: 1.0, line_height: Some(theme.metrics.tooltip_line_height) };
+        app.set_global(ActiveTheme(theme));
+        app.new(|_| TooltipView { text: "Linked Browsers - Disabled\nTurn it on first".into(), target: None, shape })
+    });
+    let (_view, window) = context.add_window_view(|_, _| TwoLineTooltip { tooltip });
+    window.run_until_parked();
+
+    // Act
+    let bounds = window.debug_bounds("tooltip").expect("the tooltip is drawn");
+    let step = Theme::dark().metrics.tooltip_line_height;
+
+    // Assert
+    assert_eq!(bounds.size.height, px(step.get() * 2.0));
+    assert_eq!(step.get(), 20.0);
 }
 
 /// Covers MAINWIN-042: where the window ends right below the button, the tooltip opens above the button, and it stays inside

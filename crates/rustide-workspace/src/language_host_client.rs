@@ -71,6 +71,8 @@ struct ClientState {
     is_given_up: bool,
     /// Where the client's events go.
     events: Sender<LanguageHostEvent>,
+    /// The solution configuration and platform that evaluations and the workspace use, once chosen.
+    pair: Option<(String, String)>,
 }
 
 /// A message queued for the writer thread, with what it changes in the mirror of the workspace and the documents.
@@ -124,6 +126,7 @@ impl LanguageHostClient {
             stops_without_response: 0,
             is_given_up: false,
             events: event_sender,
+            pair: None,
         }));
         let writer_state = Arc::clone(&state);
         let spawned = thread::Builder::new().name("language host writer".to_owned()).spawn(move || write_messages(&queue, &writer_state, &connect));
@@ -143,6 +146,11 @@ impl LanguageHostClient {
         self.state.lock().connection
     }
 
+    /// Makes `configuration` and `platform` the solution pair that project evaluations and the language workspace use (BUILDCONFIG-021).
+    pub fn set_configuration(&self, configuration: &str, platform: &str) {
+        self.state.lock().pair = Some((configuration.to_owned(), platform.to_owned()));
+    }
+
     /// Asks the host to load the solution at `solution_path` for its language services, replacing any workspace opened
     /// before; every new host gets it too. The response is an [`rustide_host_protocol::OpenWorkspaceResponse`].
     pub fn open_workspace(&self, solution_path: &Path) -> PendingResponse {
@@ -153,7 +161,11 @@ impl LanguageHostClient {
         }
         let path = solution_path.to_owned();
         let solution_path = solution_path.to_string_lossy().into_owned();
-        self.send_request(|request_id| Outgoing::Workspace(Some(path), MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest { request_id, solution_path })))
+        let pair = self.state.lock().pair.clone();
+        self.send_request(|request_id| {
+            let (configuration, platform) = pair.map_or((None, None), |(configuration, platform)| (Some(configuration), Some(platform)));
+            Outgoing::Workspace(Some(path), MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest { request_id, solution_path, configuration, platform }))
+        })
     }
 
     /// Tells the host the solution was closed, and forgets it.
@@ -201,7 +213,17 @@ impl LanguageHostClient {
     pub fn evaluate_project(&self, solution_folder: &Path, project: &Path) -> PendingEvaluation {
         let solution_folder = solution_folder.to_string_lossy().into_owned();
         let project_paths = vec![project.to_string_lossy().into_owned()];
-        let request = |request_id| MessageToHost::EvaluateProjectsRequest(EvaluateProjectsRequest { request_id, solution_folder, project_paths });
+        let pair = self.state.lock().pair.clone();
+        let request = |request_id| {
+            let (configuration, platform) = pair.map_or((None, None), |(configuration, platform)| (Some(configuration), Some(platform)));
+            MessageToHost::EvaluateProjectsRequest(EvaluateProjectsRequest {
+                request_id,
+                solution_folder,
+                project_paths: project_paths.clone(),
+                configuration,
+                platform,
+            })
+        };
         PendingEvaluation::new(self.request(request))
     }
 
@@ -280,7 +302,7 @@ fn write_messages(queue: &Receiver<Outgoing>, state: &Arc<Mutex<ClientState>>, c
         if running.is_none() || writer.as_ref().map(|(connection, _)| *connection) != running {
             writer = None;
             match start_host(state, connect) {
-                Ok((connection, mut started)) => match replay(&mirror, &mut started, &outgoing) {
+                Ok((connection, mut started)) => match replay(&mirror, &mut started, &outgoing, state.lock().pair.clone()) {
                     Ok(()) => writer = Some((connection, started)),
                     Err(error) => {
                         stopped(state, connection, &error.to_string());
@@ -342,14 +364,20 @@ fn start_host(
 
 /// Sends the workspace and every open document of `mirror` to a new host on `writer`; the workspace is left to
 /// `trigger` when that is what opens it.
-fn replay(mirror: &Mirror, writer: &mut Box<dyn Write + Send>, trigger: &Outgoing) -> Result<(), WorkspaceError> {
+fn replay(mirror: &Mirror, writer: &mut Box<dyn Write + Send>, trigger: &Outgoing, pair: Option<(String, String)>) -> Result<(), WorkspaceError> {
     let mut messages = Vec::new();
     if let Some(workspace) = &mirror.workspace
         && !matches!(trigger, Outgoing::Workspace(Some(_), _))
     {
         // The replayed request's answer has no listener: the client's own request for it was answered by an earlier host.
         let request_id = RequestId::new(0);
-        messages.push(MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest { request_id, solution_path: workspace.to_string_lossy().into_owned() }));
+        let (configuration, platform) = pair.map_or((None, None), |(configuration, platform)| (Some(configuration), Some(platform)));
+        messages.push(MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest {
+            request_id,
+            solution_path: workspace.to_string_lossy().into_owned(),
+            configuration,
+            platform,
+        }));
     }
     messages.extend(mirror.documents.iter().map(|(path, snapshot)| MessageToHost::DocumentOpenedNotification(opened(path, snapshot))));
     for message in &messages {

@@ -10,7 +10,7 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::LogicalPixels;
 use serde_json::{Value, json};
 
-use crate::{ActiveTheme, CommandDispatcher, ToolWindowId, ToolbarButtonBounds, TooltipMemory, icon, text_width, to_color};
+use crate::{ActiveTheme, CommandDispatcher, ToolWindowId, ToolbarButtonBounds, TooltipMemory, icon, text_width, to_color, to_pixels};
 
 /// The width of the part with the arrow at the right end.
 const ARROW_WIDTH: f32 = 16.0;
@@ -39,6 +39,10 @@ pub struct ToolbarDropDownBox {
     list: Option<ToolbarBoxList>,
     /// The tool window whose toolbar it is in, if its command acts on that one of several.
     pub(crate) tool_window: Option<ToolWindowId>,
+    /// Whether its list is open, which draws the box with the fill and border of THEMEDARK-201.
+    is_open: bool,
+    /// The space before the box from the left, for a gap after what stands before it.
+    left_margin: Option<LogicalPixels>,
 }
 
 /// Opens the list of a drop-down box.
@@ -62,7 +66,19 @@ impl fmt::Debug for ToolbarBoxList {
 impl ToolbarDropDownBox {
     /// Creates a box `width` wide that shows `text` and runs `command`, with the tooltip `tooltip`.
     pub fn new(command: CommandId, text: impl Into<SharedString>, tooltip: impl Into<SharedString>, width: LogicalPixels) -> Self {
-        Self { command, text: text.into(), tooltip: tooltip.into(), width, minimum_width: None, label: None, debug_name: None, list: None, tool_window: None }
+        Self {
+            command,
+            text: text.into(),
+            tooltip: tooltip.into(),
+            width,
+            minimum_width: None,
+            label: None,
+            debug_name: None,
+            list: None,
+            tool_window: None,
+            is_open: false,
+            left_margin: None,
+        }
     }
 
     /// Returns the box with `label` before it. The tests of its window find the box as `debug_name`.
@@ -70,6 +86,20 @@ impl ToolbarDropDownBox {
     pub fn with_label(mut self, label: impl Into<SharedString>, debug_name: &'static str) -> Self {
         self.label = Some(label.into());
         self.debug_name = Some(debug_name);
+        self
+    }
+
+    /// Returns the box drawn with its list open, or closed (THEMEDARK-201).
+    #[must_use]
+    pub const fn open_when(mut self, is_open: bool) -> Self {
+        self.is_open = is_open;
+        self
+    }
+
+    /// Returns the box with `margin` of space before it.
+    #[must_use]
+    pub const fn with_left_margin(mut self, margin: LogicalPixels) -> Self {
+        self.left_margin = Some(margin);
         self
     }
 
@@ -88,13 +118,16 @@ impl ToolbarDropDownBox {
         self
     }
 
-    /// Returns the box as state: its command, its value, its tooltip, and whether its command is implemented and enabled (NOTDONE-006).
+    /// Returns the box as state: its command, its label, its value, its tooltip, whether its list is open, and whether its command is implemented and enabled
+    /// (NOTDONE-006, BUILDCONFIG-060).
     pub(crate) fn state(&self, app: &App) -> Value {
         json!({
             "kind": "dropDownBox",
             "command": self.command.as_str(),
+            "label": CommandDispatcher::label(app, self.command).as_ref(),
             "text": self.text.as_ref(),
             "tooltip": self.tooltip.as_ref(),
+            "isOpen": self.is_open,
             "isImplemented": CommandDispatcher::is_implemented(app, self.command),
             "isEnabled": CommandDispatcher::is_enabled_in(app, self.command, self.tool_window),
         })
@@ -102,6 +135,10 @@ impl ToolbarDropDownBox {
 }
 
 impl RenderOnce for ToolbarDropDownBox {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one box's colors, width, tooltip, hover, click and optional label are set up in order, which reads best in one place"
+    )]
     fn render(self, window: &mut Window, app: &mut App) -> impl IntoElement {
         let theme = ActiveTheme::of(app);
         let (colors, metrics) = (&theme.colors, &theme.metrics);
@@ -117,6 +154,21 @@ impl RenderOnce for ToolbarDropDownBox {
         let pressed = memory.clone();
         let hover_fill = to_color(colors.toolbar_box_hover_fill);
         let wash = (!is_implemented).then(|| to_color(colors.not_implemented_icon_wash));
+        let is_empty_disabled = !is_enabled && self.text.is_empty();
+        let fill = if self.is_open {
+            colors.toolbar_box_hover_fill
+        } else if is_empty_disabled {
+            colors.toolbar_box_empty_fill
+        } else {
+            colors.toolbar_box_fill
+        };
+        let border = if self.is_open {
+            colors.toolbar_box_open_border
+        } else if is_empty_disabled {
+            colors.toolbar_box_empty_border
+        } else {
+            colors.toolbar_box_border
+        };
         let tooltip = memory.read(app).tooltip(self.tooltip);
         let debug_name = self.debug_name.map_or_else(|| format!("{command}-button"), ToOwned::to_owned);
         let label_width = self.label.as_ref().map(|label| text_width(window, &theme, label) + px(metrics.toolbar_box_text_inset.get()));
@@ -135,20 +187,21 @@ impl RenderOnce for ToolbarDropDownBox {
             .items_center()
             .w(px(self.width.get()))
             .h(px(metrics.toolbar_box_height.get()))
-            .bg(to_color(colors.toolbar_box_fill))
+            .bg(to_color(fill))
             .border_1()
-            .border_color(to_color(colors.toolbar_box_border))
+            .border_color(to_color(border))
             .pl(px(metrics.toolbar_box_text_inset.get()))
             .text_color(to_color(text_color))
             .when_some(tooltip, StatefulInteractiveElement::tooltip)
-            .when(is_enabled, |enabled| {
-                enabled
-                    .hover(move |style| style.bg(hover_fill))
-                    .on_click(move |_, click_window, click_app| press_box(command, list.as_ref(), click_window, click_app))
-            })
+            .when(is_enabled && !self.is_open, |enabled| enabled.hover(move |style| style.bg(hover_fill)))
+            .when(is_enabled, |enabled| enabled.on_click(move |_, click_window, click_app| press_box(command, list.as_ref(), click_window, click_app)))
             .child(div().flex_1().min_w_0().truncate().child(self.text))
             .child(arrow(wash, window))
             .child(TooltipMemory::render_recorder(&memory, app));
+        let drop_down_box = match self.left_margin {
+            Some(margin) => drop_down_box.ml(to_pixels(margin)),
+            None => drop_down_box,
+        };
         let Some(label) = self.label else { return drop_down_box.into_any_element() };
         // Its share of the toolbar is worked out here, because a box inside another one does not say how narrow it can get.
         let box_width = self.minimum_width.unwrap_or(self.width);

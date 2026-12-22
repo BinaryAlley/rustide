@@ -18,7 +18,7 @@ pub(crate) const RUNS_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[Pe
 const PUBLISHES: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]);
 
 /// The commands of the rows that do nothing yet. The rows of projects name none until they follow the selection (BUILD-003).
-const LATER_COMMANDS: [Command; 10] = [
+const LATER_COMMANDS: [Command; 9] = [
     Command::new(CommandId::new("build.rebuild-solution"), "Rebuild Solution").with_agent_access(RUNS_PROGRAMS),
     Command::new(CommandId::new("build.clean-solution"), "Clean Solution").with_agent_access(RUNS_PROGRAMS),
     Command::new(CommandId::new("build.run-code-analysis"), "Run Code Analysis on Solution").with_shortcut("Alt+F11").with_agent_access(RUNS_PROGRAMS),
@@ -28,7 +28,6 @@ const LATER_COMMANDS: [Command; 10] = [
     Command::new(CommandId::new("build.pack"), "Pack Selection").with_agent_access(RUNS_PROGRAMS),
     Command::new(CommandId::new("build.publish"), "Publish Selection").with_icon("publish").with_agent_access(PUBLISHES),
     Command::new(CommandId::new("build.batch-build"), "Batch Build..."),
-    Command::new(CommandId::new("build.configuration-manager"), "Configuration Manager..."),
 ];
 
 /// The groups of rows between two separators, top to bottom, each with its identifier.

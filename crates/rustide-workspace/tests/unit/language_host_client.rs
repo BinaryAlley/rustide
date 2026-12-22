@@ -50,7 +50,9 @@ fn open_workspace_when_host_is_ready_should_send_the_solution_path_with_the_requ
         message,
         MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest {
             request_id: pending.request_id(),
-            solution_path: solution_path.to_string_lossy().into_owned()
+            solution_path: solution_path.to_string_lossy().into_owned(),
+            configuration: None,
+            platform: None,
         })
     );
 }
@@ -236,7 +238,9 @@ fn change_document_when_called_after_open_should_write_every_message_in_the_orde
         [
             MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest {
                 request_id: opened.request_id(),
-                solution_path: solution_path.to_string_lossy().into_owned()
+                solution_path: solution_path.to_string_lossy().into_owned(),
+                configuration: None,
+                platform: None,
             }),
             MessageToHost::DocumentOpenedNotification(DocumentOpenedNotification { path: path.clone(), version: 1, text: "a".to_owned() }),
             MessageToHost::DocumentChangedNotification(DocumentChangedNotification { path: path.clone(), version: 2, changes: vec![first_change] }),

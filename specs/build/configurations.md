@@ -183,6 +183,20 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
   the mapping, creating and renaming are harmless. Removing a name asks first and loses settings, so it needs Delete
   Files; without it an agent gets no question, and with it the question of BUILDCONFIG-046, which it can answer. It can
   always answer Cancel (ADR 0006, BUILDBASE-055).
+- **BUILDCONFIG-063** (stage 4) — **Commands for the Configuration Manager's boxes and grid** (AGENTS.md rule 22):
+  `build.manager-open-solution-configuration-list`, `build.manager-open-solution-platform-list`,
+  `build.manager-open-project-configuration-list` and `build.manager-open-project-platform-list` (with `project`) open
+  the corresponding drop-down list in the dialog, and `build.manager-close-list` closes it without a choice.
+  `build.manager-sort-column` with `column` (`project`, `configuration`, `platform`, `build` or `deploy`) sorts the
+  grid by that column, the next use turning the direction around and then going back to alphabetical order.
+  `build.manager-set-column-width` with `column` and `width` changes that column's width in logical pixels, but not
+  below the narrowest column width. All of them are harmless for agents.
+- **BUILDCONFIG-064** (stage 2) — **What the states also say**: `build.configurations` also has
+  `configurationListOpen`, `platformListOpen` and `hasUnsavedChanges`; the toolbar state gives each box its label
+  ("Solution Configurations" and "Solution Platforms") and whether its list is open; and `build.configuration-manager`
+  also has `sortColumn`, `sortDirection` (`up` or `down`, or null), `columnWidths` (the five widths in logical pixels)
+  and `managerList` (the open list of the dialog, as `solutionConfiguration`, `solutionPlatform`, or an object naming
+  the project and its configuration or platform list; null when none is open).
 
 ## Icons
 

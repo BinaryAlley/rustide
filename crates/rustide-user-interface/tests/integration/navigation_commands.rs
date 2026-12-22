@@ -567,8 +567,14 @@ fn toolbar_state_when_read_should_list_navigate_backward_and_navigate_forward_th
         entries.get(..3),
         Some(
             [
-                json!({ "kind": "button", "command": NAVIGATE_BACKWARD, "tooltip": "Navigate Backward (Ctrl+-)", "isImplemented": true, "isEnabled": false }),
-                json!({ "kind": "button", "command": NAVIGATE_FORWARD, "tooltip": "Navigate Forward (Ctrl+Shift+-)", "isImplemented": true, "isEnabled": false }),
+                json!({
+                    "kind": "button", "command": NAVIGATE_BACKWARD, "label": "Navigate Backward", "tooltip": "Navigate Backward (Ctrl+-)", "isImplemented": true,
+                    "isEnabled": false
+                }),
+                json!({
+                    "kind": "button", "command": NAVIGATE_FORWARD, "label": "Navigate Forward", "tooltip": "Navigate Forward (Ctrl+Shift+-)", "isImplemented": true,
+                    "isEnabled": false
+                }),
                 json!({ "kind": "separator" }),
             ]
             .as_slice()

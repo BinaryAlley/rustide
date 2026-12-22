@@ -38,6 +38,8 @@ fn deserialize_when_given_serialized_message_should_return_the_same_message() {
         request_id: RequestId::new(1),
         solution_folder: "C:/".to_owned(),
         project_paths: vec!["a.csproj".to_owned()],
+        configuration: None,
+        platform: None,
     });
     let json = serde_json::to_string(&message).expect("a message always serializes");
 
@@ -53,7 +55,12 @@ fn serialize_when_message_is_about_the_workspace_or_a_document_should_name_its_t
     // Arrange
     let cases = [
         (
-            MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest { request_id: RequestId::new(1), solution_path: "C:/S.sln".to_owned() }),
+            MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest {
+                request_id: RequestId::new(1),
+                solution_path: "C:/S.sln".to_owned(),
+                configuration: None,
+                platform: None,
+            }),
             r#"{"type":"openWorkspaceRequest","body":{"requestId":1,"solutionPath":"C:/S.sln"}}"#,
         ),
         (MessageToHost::WorkspaceClosedNotification(WorkspaceClosedNotification {}), r#"{"type":"workspaceClosedNotification","body":{}}"#),
@@ -195,7 +202,12 @@ fn deserialize_when_body_misses_a_field_should_fail() {
 fn deserialize_when_given_each_serialized_message_should_return_the_same_message() {
     // Arrange
     let messages = [
-        MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest { request_id: RequestId::new(1), solution_path: "C:/S.sln".to_owned() }),
+        MessageToHost::OpenWorkspaceRequest(OpenWorkspaceRequest {
+            request_id: RequestId::new(1),
+            solution_path: "C:/S.sln".to_owned(),
+            configuration: None,
+            platform: None,
+        }),
         MessageToHost::WorkspaceClosedNotification(WorkspaceClosedNotification {}),
         MessageToHost::DocumentOpenedNotification(DocumentOpenedNotification { path: "C:/a.cs".to_owned(), version: 1, text: "a𝄞".to_owned() }),
         MessageToHost::DocumentChangedNotification(DocumentChangedNotification {

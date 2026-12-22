@@ -133,7 +133,9 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
 
     private async Task AnswerOpenWorkspaceAsync(OpenWorkspaceRequest request, CancellationToken cancellationToken)
     {
-        EvaluationCompletion completion = await _workspace.OpenSolutionAsync(request.SolutionPath, cancellationToken).ConfigureAwait(false);
+        EvaluationCompletion completion = await _workspace
+            .OpenSolutionAsync(request.SolutionPath, cancellationToken, request.Configuration, request.Platform)
+            .ConfigureAwait(false);
         output.Write(new OpenWorkspaceResponse(request.RequestId, completion));
     }
 
@@ -343,6 +345,8 @@ internal sealed class HostSession(TextReader input, MessageWriter output, TextWr
             await ProjectEvaluator.EvaluateAsync(
                     request.ProjectPaths,
                     (projectPath, outcome) => output.Write(new ProjectEvaluatedNotification(request.RequestId, projectPath, outcome)),
+                    request.Configuration,
+                    request.Platform,
                     cancellationToken)
                 .ConfigureAwait(false);
             return new EvaluationCompletion.Completed();

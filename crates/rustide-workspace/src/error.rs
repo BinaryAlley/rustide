@@ -264,6 +264,31 @@ pub enum RecentSolutionsFileError {
     },
 }
 
+/// Why reading or writing the file of the configurations chosen last for each solution failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RememberedConfigurationsFileError {
+    /// The file could not be read or written, or makes no sense and was kept under another name.
+    #[error("the remembered configurations cannot be used: {reason}")]
+    Unusable {
+        /// What is wrong, with the path of the file.
+        reason: String,
+    },
+    /// A newer Rustide wrote the file, in a way that this one would misread. It stays as it is.
+    #[error("{path:?} has the format {format} of a newer Rustide")]
+    Newer {
+        /// The file.
+        path: PathBuf,
+        /// The number of its format.
+        format: u64,
+    },
+}
+
+impl From<ConfigurationFileError> for RememberedConfigurationsFileError {
+    fn from(error: ConfigurationFileError) -> Self {
+        Self::Unusable { reason: error.to_string() }
+    }
+}
+
 impl From<ConfigurationFileError> for RecentSolutionsFileError {
     fn from(error: ConfigurationFileError) -> Self {
         Self::Unusable { reason: error.to_string() }

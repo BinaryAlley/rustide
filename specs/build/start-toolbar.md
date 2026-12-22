@@ -120,6 +120,12 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
   browsers and opening their dashboard need Run Programs. Opening the lists, choosing the startup item or the browser
   and switching the options are harmless, since they start nothing (ADR 0006, BUILDBASE-055). The permission is named
   from the moment the command is registered, before it is implemented.
+- **STARTBAR-042** (stage 2) — **What the toolbar state and commands say** (NOTDONE-006): the toolbar state lists each
+  control's `label` (the command's label), its `command`, `tooltip`, `isEnabled` and `isImplemented`; the Start and
+  linked browsers buttons also give their `dropDown` command, `isOpen` and `rows`. `debug.start-list`,
+  `debug.close-start-list`, `debug.linked-browsers-list` and `debug.close-linked-browsers-list` open and close the two
+  lists, and `linked_browsers_command` carries the shortcut Ctrl+Alt+Enter, which the Refresh Linked Browsers row shows.
+  The two-line tooltip of the linked browsers button is 40 px tall, made of two 20 px lines (STARTBAR-005).
 
 ## Icons
 

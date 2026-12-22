@@ -53,6 +53,8 @@ fn context_menu_when_node_has_a_menu_should_only_use_registered_commands() {
     let mut registered: HashSet<_> = explorer_commands().into_iter().map(|command| command.id).collect();
     // The build feature's command, for which the Solution Explorer registers a placeholder (BUILD-005).
     registered.insert(CommandId::new("build.build-solution"));
+    // The build feature's Configuration Manager command (BUILDCONFIG-030).
+    registered.insert(CommandId::new("build.configuration-manager"));
     // The shell's command of File > New, which is the first row of the solution's Add submenu (FILEOP-200).
     registered.insert(CommandId::new("file.new-project"));
 

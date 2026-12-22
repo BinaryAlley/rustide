@@ -111,3 +111,16 @@ fn followed_folder_when_the_file_was_read_should_be_where_its_folder_leads() {
     assert_eq!(read.followed_folder(), PathDestination::of(folder.path()).path());
     assert_eq!(parsed.followed_folder(), None, "nobody looked at the disk");
 }
+
+#[test]
+fn configurations_when_parsed_should_expose_the_solution_pairs() {
+    // Arrange
+    let text = "Project(\"{1}\") = \"App\", \"App.csproj\", \"{11111111-1111-1111-1111-111111111111}\"\nEndProject\nGlobal\n\tGlobalSection(SolutionConfigurationPlatforms) = preSolution\n\t\tDebug|x64 = Debug|x64\n\t\tRelease|x64 = Release|x64\n\tEndGlobalSection\nEndGlobal\n";
+
+    // Act
+    let solution = SolutionFile::parse(Path::new("/solutions/Sample.sln"), text).expect("the text is a valid sln file");
+
+    // Assert
+    assert_eq!(solution.configurations().configurations(), ["Debug", "Release"]);
+    assert_eq!(solution.configurations().platforms(), ["x64"]);
+}

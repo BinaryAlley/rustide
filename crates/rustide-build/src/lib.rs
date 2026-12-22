@@ -22,10 +22,17 @@ mod build_state;
 mod build_status_bar;
 mod build_taskbar;
 mod build_windows;
+mod configuration_dialogs;
+mod configuration_files;
+mod configuration_model;
+mod configuration_service;
+mod debug_commands;
+mod debug_toolbar_overlay;
 mod ended_build;
 mod maximum_parallel_projects;
 mod project_record;
 mod shown_build;
 
 pub use build_options::BuildOptions;
+pub(crate) use build_service::BuildService;
 pub use build_service::register_build;

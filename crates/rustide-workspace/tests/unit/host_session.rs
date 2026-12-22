@@ -8,7 +8,13 @@ use crate::{SolutionLoadEvent, WorkspaceError, host_session::run_host_session};
 
 /// Returns the request the tests send.
 fn request() -> EvaluateProjectsRequest {
-    EvaluateProjectsRequest { request_id: RequestId::new(7), solution_folder: "/solution".to_owned(), project_paths: vec!["/solution/A.csproj".to_owned()] }
+    EvaluateProjectsRequest {
+        request_id: RequestId::new(7),
+        solution_folder: "/solution".to_owned(),
+        project_paths: vec!["/solution/A.csproj".to_owned()],
+        configuration: None,
+        platform: None,
+    }
 }
 
 /// Returns the line with which a host says that it is ready and speaks this build's protocol.

@@ -64,6 +64,10 @@ pub struct SolutionService {
     workspace_task: Option<Task<()>>,
     /// The tasks that wait for the projects that the language host reads again, by the path of the project's file; dropping one cancels its request.
     readings: HashMap<PathBuf, Task<()>>,
+    /// The active solution configuration told to the language services.
+    configuration: Option<String>,
+    /// The active solution platform told to the language services.
+    platform: Option<String>,
 }
 
 impl SolutionService {
@@ -81,6 +85,8 @@ impl SolutionService {
             unread_workspace: None,
             workspace_task: None,
             readings: HashMap::new(),
+            configuration: None,
+            platform: None,
         }
     }
 
@@ -108,6 +114,44 @@ impl SolutionService {
     /// Returns whether a solution is still loading, which it is until the tree shows everything the load reported.
     pub const fn is_loading(&self) -> bool {
         self.load.is_some() || self.access_task.is_some()
+    }
+
+    /// Returns whether the language host is still reading projects again, such as for another configuration and platform (BUILDCONFIG-021).
+    pub fn is_reading_projects(&self) -> bool {
+        !self.readings.is_empty()
+    }
+
+    /// Makes `configuration` and `platform` active for the language services: the projects are evaluated again in the new pair and the code coloring follows
+    /// its symbols (BUILDCONFIG-021). Choosing another pair while one is under way drops that one.
+    pub fn set_configuration_pair(&mut self, configuration: &str, platform: &str, context: &mut Context<'_, Self>) {
+        if self.configuration.as_deref() == Some(configuration) && self.platform.as_deref() == Some(platform) {
+            return;
+        }
+        self.configuration = Some(configuration.to_owned());
+        self.platform = Some(platform.to_owned());
+        let Some(client) = LanguageHost::client(context) else {
+            context.notify();
+            return;
+        };
+        client.set_configuration(configuration, platform);
+        let Some((path, project_paths)) = self.session.as_ref().map(|session| (session.solution().path().to_path_buf(), session.solution().project_paths()))
+        else {
+            context.notify();
+            return;
+        };
+        let opened = client.open_workspace(&path);
+        self.workspace_task = Some(context.spawn(async move |_, task_context: &mut AsyncApp| {
+            match opened.await {
+                Ok(response) => tracing::debug!(?response, "the language host loaded the solution for another configuration"),
+                Err(error) => tracing::warn!(%error, "the language host could not load the solution for another configuration"),
+            }
+            task_context.update(|app| LanguageKnowledge::set_loading(app, false));
+        }));
+        self.readings.clear();
+        for project in &project_paths {
+            self.read_again(project, &client, context);
+        }
+        context.notify();
     }
 
     /// Closes the open solution, if any, and starts opening the solution at `path` in the background.
@@ -153,6 +197,9 @@ impl SolutionService {
     /// Has the language host load the solution that was just read for its language services, unless that is not wanted.
     fn open_workspace(&mut self, context: &mut Context<'_, Self>) {
         let Some((path, client)) = self.unread_workspace.take().zip(LanguageHost::client(context)) else { return };
+        if let (Some(configuration), Some(platform)) = (&self.configuration, &self.platform) {
+            client.set_configuration(configuration, platform);
+        }
         let opened = client.open_workspace(&path);
         self.workspace_task = Some(context.spawn(async move |_, task_context: &mut AsyncApp| {
             match opened.await {
@@ -191,6 +238,8 @@ impl SolutionService {
         self.load = None;
         self.outcome = None;
         self.unread_workspace = None;
+        self.configuration = None;
+        self.platform = None;
         LanguageKnowledge::set_loading(context, false);
         AgentFolders::set_solution(context, None);
         OpenSolutionSaves::set_solution(context, None);
@@ -298,6 +347,9 @@ impl SolutionService {
                     AgentFolders::set_solution(context, Some(folder));
                     OpenSolutionSaves::set_solution(context, Some(solution.path()));
                     RecentSolutions::note_opened(context, solution.path());
+                    let (configuration, platform) = solution.configurations().default_pair();
+                    self.configuration = Some(configuration);
+                    self.platform = Some(platform);
                     self.open_workspace(context);
                     self.session = Some(SolutionSession::new(solution));
                 }

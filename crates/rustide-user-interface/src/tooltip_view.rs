@@ -18,12 +18,15 @@ pub struct TooltipShape {
     pub is_wrapped: bool,
     /// How many times as large as usual it is, for a control that lies over a zoomed text and grows with it (QUICKFIND-039).
     pub zoom_factor: f32,
+    /// The height of each line of a tooltip with several lines, when it is not the usual one (STARTBAR-005); `None` for the usual lines of
+    /// [`ThemeMetrics::tooltip_height`](rustide_theme::ThemeMetrics::tooltip_height) each.
+    pub line_height: Option<rustide_theme::LogicalPixels>,
 }
 
 impl From<bool> for TooltipShape {
     /// Returns the shape of the usual size that is wrapped or not.
     fn from(is_wrapped: bool) -> Self {
-        Self { is_wrapped, zoom_factor: 1.0 }
+        Self { is_wrapped, zoom_factor: 1.0, line_height: None }
     }
 }
 
@@ -98,10 +101,10 @@ impl Render for TooltipView {
             let text = div().max_w(px(metrics.tooltip_wrap_width.get())).whitespace_normal().child(self.text.clone());
             Self::render_box(&theme).py(px(metrics.tooltip_text_inset.get())).child(text)
         } else {
-            // Each line adds the height of a tooltip with one line, whose border belongs to it.
             let lines: Vec<Div> = self.text.split('\n').map(|line| div().flex_1().flex().items_center().child(line.to_owned())).collect();
             let line_count = f32::from(u16::try_from(lines.len()).unwrap_or(u16::MAX));
-            Self::render_box(&theme).flex().flex_col().h(px(metrics.tooltip_height.get() * line_count)).whitespace_nowrap().children(lines)
+            let line_height = self.shape.line_height.map_or_else(|| metrics.tooltip_height.get(), rustide_theme::LogicalPixels::get);
+            Self::render_box(&theme).flex().flex_col().h(px(line_height * line_count)).whitespace_nowrap().children(lines)
         };
         match self.target {
             Some(target) => {

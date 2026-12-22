@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::{
     ActiveTheme, CommandDispatcher, ToolWindowId, ToolbarDropDownBox, ToolbarSearchBox, TooltipMemory, TooltipShape, icon, icon_of_size, menu_rows_state,
-    to_color,
+    to_color, to_pixels,
 };
 
 /// The width the drop-down arrow of a button takes.
@@ -47,8 +47,12 @@ pub struct ToolbarButton {
     disabled_icon: Option<&'static str>,
     /// The text after the icon.
     text: Option<SharedString>,
+    /// How wide the text may get before it is cut off with "...", or `None` when it is never cut off.
+    text_maximum_width: Option<rustide_theme::LogicalPixels>,
     /// The tooltip text.
     tooltip: SharedString,
+    /// The height of each line of a tooltip with several lines, or `None` for the usual one (STARTBAR-005).
+    tooltip_line_height: Option<rustide_theme::LogicalPixels>,
     /// The drop-down arrow or part the button has, if any.
     drop_down: DropDown,
     /// The rows of the menu the drop-down part opens; `None` when it opens another kind of list, or there is none.
@@ -67,6 +71,8 @@ pub struct ToolbarButton {
     tool_window: Option<ToolWindowId>,
     /// How large it is drawn.
     zoom: ZoomLevel,
+    /// The space before the button from the left, for a gap after what stands before it.
+    left_margin: Option<rustide_theme::LogicalPixels>,
 }
 
 impl ToolbarButton {
@@ -77,7 +83,9 @@ impl ToolbarButton {
             icon,
             disabled_icon: None,
             text: None,
+            text_maximum_width: None,
             tooltip: tooltip.into(),
+            tooltip_line_height: None,
             drop_down: DropDown::None,
             drop_down_rows: None,
             is_drop_down_open: false,
@@ -87,6 +95,7 @@ impl ToolbarButton {
             press_reach: PressReach::Surroundings,
             tool_window: None,
             zoom: ZoomLevel::default(),
+            left_margin: None,
         }
     }
 
@@ -95,6 +104,20 @@ impl ToolbarButton {
     #[must_use]
     pub fn with_text(mut self, text: impl Into<SharedString>) -> Self {
         self.text = Some(text.into());
+        self
+    }
+
+    /// Returns the button whose tooltip with several lines has lines `height` tall instead of the usual ones (STARTBAR-005).
+    #[must_use]
+    pub const fn with_tooltip_line_height(mut self, height: rustide_theme::LogicalPixels) -> Self {
+        self.tooltip_line_height = Some(height);
+        self
+    }
+
+    /// Returns the button cutting its text off with "..." when it is wider than `width`.
+    #[must_use]
+    pub const fn with_text_maximum_width(mut self, width: rustide_theme::LogicalPixels) -> Self {
+        self.text_maximum_width = Some(width);
         self
     }
 
@@ -133,6 +156,13 @@ impl ToolbarButton {
     #[must_use]
     pub const fn with_disabled_icon(mut self, icon: &'static str) -> Self {
         self.disabled_icon = Some(icon);
+        self
+    }
+
+    /// Returns the button with `margin` of space before it.
+    #[must_use]
+    pub const fn with_left_margin(mut self, margin: rustide_theme::LogicalPixels) -> Self {
+        self.left_margin = Some(margin);
         self
     }
 
@@ -207,6 +237,7 @@ impl ToolbarButton {
         let mut state = json!({
             "kind": "button",
             "command": self.command.as_str(),
+            "label": CommandDispatcher::label(app, self.command).as_ref(),
             "tooltip": self.tooltip.as_ref(),
             "isImplemented": self.is_implemented(app),
             "isEnabled": self.is_enabled(app),
@@ -247,11 +278,16 @@ impl ToolbarButton {
     fn render_text(&self, is_enabled: bool, theme: &Theme, app: &App) -> Option<Div> {
         let color = match (self.is_implemented(app), is_enabled) {
             (false, _) => theme.colors.not_implemented_text,
-            (true, true) => theme.colors.text_primary,
+            (true, true) => theme.colors.text_secondary,
             (true, false) => theme.colors.text_disabled,
         };
         let text = self.text.clone()?;
-        Some(div().flex_none().pl(px(theme.metrics.toolbar_text_button_gap.get())).whitespace_nowrap().text_color(to_color(color)).child(text))
+        let label = div().flex_none().pl(px(theme.metrics.toolbar_text_button_gap.get())).whitespace_nowrap().text_color(to_color(color)).child(text);
+        let label = match self.text_maximum_width {
+            Some(maximum_width) => label.min_w_0().max_w(to_pixels(maximum_width)).truncate(),
+            None => label,
+        };
+        Some(label)
     }
 
     /// Returns `content`, under the not-implemented wash when the button is not implemented (NOTDONE-003).
@@ -296,6 +332,10 @@ impl ToolbarButton {
 }
 
 impl RenderOnce for ToolbarButton {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one button's icon, text, drop-down part, state colors and tooltip are set up in order, which reads best in one place"
+    )]
     fn render(self, window: &mut Window, app: &mut App) -> impl IntoElement {
         let theme = ActiveTheme::of(app).over_text_at(self.zoom.factor());
         let colors = &theme.colors;
@@ -305,10 +345,12 @@ impl RenderOnce for ToolbarButton {
         let group = SharedString::from(format!("toolbar-button-{command}"));
         let mut glyph_part = div().id(ElementId::Name(command.as_str().into())).h_full().flex().items_center().justify_center();
         glyph_part = match (self.drop_down_command(), &self.text) {
-            (Some(_), _) => glyph_part.w(px(theme.metrics.toolbar_button_width.get())),
+            (Some(_), None) => glyph_part.w(px(theme.metrics.toolbar_button_width.get())),
             (None, None) => glyph_part.px(px(2.0 * self.zoom.factor())),
             // The insets are those of the whole button, whose border is 1 px wide.
-            (None, Some(_)) => glyph_part.pl(px(theme.metrics.toolbar_text_button_start.get() - 1.0)).pr(px(theme.metrics.toolbar_text_button_end.get() - 1.0)),
+            (None | Some(_), Some(_)) => {
+                glyph_part.pl(px(theme.metrics.toolbar_text_button_start.get() - 1.0)).pr(px(theme.metrics.toolbar_text_button_end.get() - 1.0))
+            }
         };
         glyph_part = glyph_part.child(self.render_glyph(is_enabled, &theme, window, app)).children(self.render_text(is_enabled, &theme, app));
         if is_enabled && self.drop_down != DropDown::Menu {
@@ -333,6 +375,9 @@ impl RenderOnce for ToolbarButton {
             .border_1()
             .border_color(transparent_black())
             .child(glyph_part);
+        if let Some(margin) = self.left_margin {
+            button = button.ml(to_pixels(margin));
+        }
         if let Some(drop_down_command) = self.drop_down_command() {
             button = button.child(self.render_drop_down_part(drop_down_command, &group, &theme, window, app));
         }
@@ -343,7 +388,8 @@ impl RenderOnce for ToolbarButton {
             button = button.bg(to_color(colors.menu_fill)).border_color(to_color(colors.highlight_border)).border_b_0();
         } else {
             // The tooltip would cover the open list, and a press takes it away (MAINWIN-042).
-            let (text, shape) = (self.tooltip.clone(), TooltipShape { is_wrapped: false, zoom_factor: self.zoom.factor() });
+            let (text, shape) =
+                (self.tooltip.clone(), TooltipShape { is_wrapped: false, zoom_factor: self.zoom.factor(), line_height: self.tooltip_line_height });
             if let Some(tooltip) = memory.read(app).tooltip_from(move |_| text.clone(), shape) {
                 button = button.tooltip(tooltip);
             }

@@ -221,6 +221,8 @@ pub(crate) enum ConfigurationFileKind {
     Settings,
     /// Where the windows are ([`crate::WindowLayoutFile`]).
     WindowLayout,
+    /// The configurations and platforms chosen last for each solution ([`crate::RememberedConfigurationsFile`]).
+    RememberedConfigurations,
 }
 
 impl ConfigurationFileKind {
@@ -230,6 +232,7 @@ impl ConfigurationFileKind {
             Self::RecentSolutions => "recent-solutions.json",
             Self::Settings => "settings.json",
             Self::WindowLayout => "window-layout.json",
+            Self::RememberedConfigurations => "solution-configurations.json",
         }
     }
 
@@ -239,6 +242,7 @@ impl ConfigurationFileKind {
             Self::RecentSolutions => "recent-solutions.broken.json",
             Self::Settings => "settings.broken.json",
             Self::WindowLayout => "window-layout.broken.json",
+            Self::RememberedConfigurations => "solution-configurations.broken.json",
         }
     }
 
@@ -246,7 +250,7 @@ impl ConfigurationFileKind {
     fn check(self, values: &Map<String, Value>) -> Result<(), String> {
         match self {
             Self::Settings => Ok(()),
-            Self::RecentSolutions | Self::WindowLayout => match values.get(FORMAT) {
+            Self::RecentSolutions | Self::WindowLayout | Self::RememberedConfigurations => match values.get(FORMAT) {
                 Some(format) if format.as_u64().is_some_and(|number| number > 0) => Ok(()),
                 Some(format) => Err(format!("{format} is no format that a Rustide has written")),
                 None => Err("it does not say its format".to_owned()),

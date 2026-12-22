@@ -13,6 +13,7 @@ use rustide_platform::{plain_path, plain_path_on_disk};
 use crate::{
     CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentFocus, DocumentWell, ExitWork, FileAccess, NavigationService, PathDialog,
     SolutionService, StateRegistry, StatusMessage, TabLayout,
+    changed_files::{save_changed_files, save_changed_files_only},
     document_editors::{editor_for, set_main_document_well},
     options_window::OptionsWindow,
     register_exit_work,
@@ -134,8 +135,12 @@ fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>, solut
     let service = SaveService::create(app, documents, solution);
     let save_service = service.clone();
     let save: CommandHandler = Rc::new(move |_, handler_app| {
-        let entries = save_service.read(handler_app).documents_to_save(handler_app);
-        start_saving(&entries, handler_app)
+        let (entries, scope) = {
+            let read_service = save_service.read(handler_app);
+            (read_service.documents_to_save(handler_app), read_service.selected_changed_file_paths(handler_app))
+        };
+        let extra = save_changed_files_only(handler_app, &scope);
+        start_saving_with(&entries, extra, handler_app)
     });
     CommandDispatcher::register(app, Command::new(SAVE, SaveService::LABEL).with_shortcut("Ctrl+S").with_icon("save"), Some(save))?;
     let label_service = service.clone();
@@ -145,7 +150,8 @@ fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>, solut
     let save_all_documents = documents.clone();
     let save_all: CommandHandler = Rc::new(move |_, handler_app| {
         let entries = changed_documents(&save_all_documents, handler_app);
-        start_saving(&entries, handler_app)
+        let extra = save_changed_files(handler_app);
+        start_saving_with(&entries, extra, handler_app)
     });
     CommandDispatcher::register(app, Command::new(SAVE_ALL, "Save All").with_shortcut("Ctrl+Shift+S").with_icon("save-all"), Some(save_all))?;
     CommandDispatcher::set_enablement(app, SAVE_ALL, Rc::new(move |enabled_app| service.read(enabled_app).can_save_all(enabled_app)));
@@ -343,25 +349,28 @@ fn prompt_and_open(documents: &Entity<DocumentWell>, app: &mut App) -> Result<()
 /// build (BUILD-020). The status bar shows how it went. The returned task ends with the saving, with the message for the status bar when a file could not be
 /// saved; dropping it can stop what is not saved yet. A document that is closed to the agent that wants this is not saved, and the message says so.
 pub fn save_changed_documents(documents: &Entity<DocumentWell>, app: &mut App) -> Task<Result<(), String>> {
-    save_entries(&changed_documents(documents, app), app)
+    let entries = changed_documents(documents, app);
+    let extra = save_changed_files(app);
+    save_entries_and_files(&entries, extra, app)
 }
 
-/// Starts saving `entries` for a command.
+/// Starts saving `entries` and the changed files of other features as `extra`, and reports the refusals of the documents' access.
 ///
 /// # Errors
 ///
 /// Returns which of them are closed to the agent that runs the command, and why. The others are saved all the same.
-fn start_saving(entries: &[DocumentEntry], app: &mut App) -> Result<(), String> {
+fn start_saving_with(entries: &[DocumentEntry], extra: Vec<Task<Result<(), String>>>, app: &mut App) -> Result<(), String> {
     let refusals = entries.iter().filter_map(|entry| entry.check_access(app).err().map(|refusal| save_failure_message(entry.path(), &refusal)));
     let refused = refusals.collect::<Vec<_>>().join("; ");
-    save_entries(entries, app).detach();
+    save_entries_and_files(entries, extra, app).detach();
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
 
-/// Starts saving `entries`, and shows in the status bar when they are saved, or which could not be and why (FILECMD-035).
-/// With nothing to save it shows nothing (FILECMD-024, FILECMD-031). The returned task ends with the same message when one could not be saved.
-fn save_entries(entries: &[DocumentEntry], app: &mut App) -> Task<Result<(), String>> {
-    if entries.is_empty() {
+/// Starts saving `entries` and then the other features' changed files as `extra`, and shows in the status bar when they are saved, or which could not be
+/// and why (FILECMD-035). With nothing to save it shows nothing (FILECMD-024, FILECMD-031). The returned task ends with the same message when something could
+/// not be saved.
+fn save_entries_and_files(entries: &[DocumentEntry], extra: Vec<Task<Result<(), String>>>, app: &mut App) -> Task<Result<(), String>> {
+    if entries.is_empty() && extra.is_empty() {
         return Task::ready(Ok(()));
     }
     let tasks: Vec<_> = entries.iter().map(|entry| (entry.path().to_path_buf(), entry.save(app))).collect();
@@ -370,6 +379,11 @@ fn save_entries(entries: &[DocumentEntry], app: &mut App) -> Task<Result<(), Str
         for (path, task) in tasks {
             if let Err(error) = task.await {
                 failures.push(save_failure_message(&path, &error));
+            }
+        }
+        for task in extra {
+            if let Err(error) = task.await {
+                failures.push(error);
             }
         }
         let outcome = if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) };
