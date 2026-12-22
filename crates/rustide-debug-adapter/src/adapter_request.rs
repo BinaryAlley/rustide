@@ -1,0 +1,107 @@
+//! The [`AdapterRequest`] type.
+
+use crate::{DebuggedThreadId, LaunchRequest};
+
+/// A request of the Debug Adapter Protocol that Rustide sends to the debugger, with its arguments.
+///
+/// The variants carry our names; the protocol's own names for the commands and the arguments are what is written.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "command", content = "arguments", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+pub enum AdapterRequest {
+    /// Opens the conversation: says who the client is and how it counts lines and columns.
+    Initialize {
+        /// The client's identifier.
+        #[serde(rename = "clientID")]
+        client_id: String,
+        /// The identifier of the debugger the client expects.
+        #[serde(rename = "adapterID")]
+        adapter_id: String,
+        /// Whether the client counts lines from one.
+        #[serde(rename = "linesStartAt1")]
+        are_lines_counted_from_one: bool,
+        /// Whether the client counts columns from one.
+        #[serde(rename = "columnsStartAt1")]
+        are_columns_counted_from_one: bool,
+        /// How the client writes the paths of files: `path` for the operating system's own form.
+        path_format: String,
+    },
+    /// Starts a program to debug.
+    Launch(LaunchRequest),
+    /// Says that everything the debugger must know before the program runs was sent.
+    ConfigurationDone,
+    /// Asks for the threads of the debugged program.
+    Threads,
+    /// Lets the paused program run on.
+    #[serde(rename = "continue")]
+    Resume {
+        /// The thread the request is made for; all threads run on.
+        thread_id: DebuggedThreadId,
+    },
+    /// Pauses the running program.
+    Pause {
+        /// The thread the request is made for; all threads pause.
+        thread_id: DebuggedThreadId,
+    },
+    /// Runs to the next statement, over the methods the current one calls.
+    #[serde(rename = "next")]
+    StepOver {
+        /// The thread that takes the step.
+        thread_id: DebuggedThreadId,
+    },
+    /// Runs to the next statement, into a method the current one calls.
+    #[serde(rename = "stepIn")]
+    StepInto {
+        /// The thread that takes the step.
+        thread_id: DebuggedThreadId,
+    },
+    /// Runs until the current method returns.
+    StepOut {
+        /// The thread that takes the step.
+        thread_id: DebuggedThreadId,
+    },
+    /// Ends the session.
+    Disconnect {
+        /// Whether the debugged program is ended too, instead of running on without the debugger.
+        #[serde(rename = "terminateDebuggee")]
+        should_end_program: bool,
+    },
+    /// Says that the answer to an earlier request is no longer wanted.
+    Cancel {
+        /// The sequence number the earlier request was sent with.
+        request_id: u64,
+    },
+}
+
+impl AdapterRequest {
+    /// Returns the request that opens the conversation as Rustide does: lines and columns counted from one, paths in the operating system's form.
+    pub fn initialize() -> Self {
+        Self::Initialize {
+            client_id: "rustide".to_owned(),
+            adapter_id: "coreclr".to_owned(),
+            are_lines_counted_from_one: true,
+            are_columns_counted_from_one: true,
+            path_format: "path".to_owned(),
+        }
+    }
+
+    /// Returns the request's command, as the protocol names it.
+    pub const fn command(&self) -> &'static str {
+        match self {
+            Self::Initialize { .. } => "initialize",
+            Self::Launch(_) => "launch",
+            Self::ConfigurationDone => "configurationDone",
+            Self::Threads => "threads",
+            Self::Resume { .. } => "continue",
+            Self::Pause { .. } => "pause",
+            Self::StepOver { .. } => "next",
+            Self::StepInto { .. } => "stepIn",
+            Self::StepOut { .. } => "stepOut",
+            Self::Disconnect { .. } => "disconnect",
+            Self::Cancel { .. } => "cancel",
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/adapter_request.rs"]
+mod tests;

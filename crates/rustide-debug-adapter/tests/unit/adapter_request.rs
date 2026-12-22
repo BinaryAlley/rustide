@@ -1,0 +1,113 @@
+//! Unit tests for [`AdapterRequest`].
+
+use std::collections::BTreeMap;
+
+use proptest::prelude::*;
+
+use crate::{AdapterRequest, DebuggedThreadId, LaunchRequest};
+
+/// Returns a strategy for the requests that carry a thread or a number, each kind with generated values.
+fn request_with_numbers() -> impl Strategy<Value = AdapterRequest> {
+    (0..=6_usize, i64::MIN..=i64::MAX, 0..=u64::MAX, any::<bool>()).prop_map(|(kind, thread, request_id, should_end_program)| {
+        let thread_id = DebuggedThreadId::new(thread);
+        match kind {
+            0 => AdapterRequest::Resume { thread_id },
+            1 => AdapterRequest::Pause { thread_id },
+            2 => AdapterRequest::StepOver { thread_id },
+            3 => AdapterRequest::StepInto { thread_id },
+            4 => AdapterRequest::StepOut { thread_id },
+            5 => AdapterRequest::Disconnect { should_end_program },
+            _ => AdapterRequest::Cancel { request_id },
+        }
+    })
+}
+
+#[test]
+fn serialize_when_called_should_produce_the_wire_format() {
+    // Arrange
+    let thread_id = DebuggedThreadId::new(7);
+    let cases = [
+        (
+            AdapterRequest::initialize(),
+            r#"{"command":"initialize","arguments":{"clientID":"rustide","adapterID":"coreclr","linesStartAt1":true,"columnsStartAt1":true,"pathFormat":"path"}}"#,
+        ),
+        (AdapterRequest::ConfigurationDone, r#"{"command":"configurationDone"}"#),
+        (AdapterRequest::Threads, r#"{"command":"threads"}"#),
+        (AdapterRequest::Resume { thread_id }, r#"{"command":"continue","arguments":{"threadId":7}}"#),
+        (AdapterRequest::Pause { thread_id }, r#"{"command":"pause","arguments":{"threadId":7}}"#),
+        (AdapterRequest::StepOver { thread_id }, r#"{"command":"next","arguments":{"threadId":7}}"#),
+        (AdapterRequest::StepInto { thread_id }, r#"{"command":"stepIn","arguments":{"threadId":7}}"#),
+        (AdapterRequest::StepOut { thread_id }, r#"{"command":"stepOut","arguments":{"threadId":7}}"#),
+        (AdapterRequest::Disconnect { should_end_program: true }, r#"{"command":"disconnect","arguments":{"terminateDebuggee":true}}"#),
+        (AdapterRequest::Cancel { request_id: 12 }, r#"{"command":"cancel","arguments":{"requestId":12}}"#),
+    ];
+
+    for (request, expected) in cases {
+        // Act
+        let json = serde_json::to_string(&request).expect("a request always serializes");
+
+        // Assert
+        assert_eq!(json, expected);
+    }
+}
+
+#[test]
+fn deserialize_when_json_has_an_unknown_field_should_fail() {
+    // Act
+    let result = serde_json::from_str::<AdapterRequest>(r#"{"command":"pause","arguments":{"threadId":7,"extra":true}}"#);
+
+    // Assert
+    let error = result.expect_err("a request with an unknown field must be rejected");
+    assert!(error.to_string().contains("extra"), "unexpected error: {error}");
+}
+
+#[test]
+fn command_when_called_should_return_the_name_that_is_written() {
+    // Arrange
+    let thread_id = DebuggedThreadId::new(1);
+    let launch = LaunchRequest {
+        program: "Shop.App.dll".to_owned(),
+        arguments: Vec::new(),
+        working_directory: String::new(),
+        environment: BTreeMap::new(),
+        should_stop_at_entry: false,
+        is_limited_to_user_code: true,
+        should_step_over_properties: true,
+    };
+    let requests = [
+        AdapterRequest::initialize(),
+        AdapterRequest::Launch(launch),
+        AdapterRequest::ConfigurationDone,
+        AdapterRequest::Threads,
+        AdapterRequest::Resume { thread_id },
+        AdapterRequest::Pause { thread_id },
+        AdapterRequest::StepOver { thread_id },
+        AdapterRequest::StepInto { thread_id },
+        AdapterRequest::StepOut { thread_id },
+        AdapterRequest::Disconnect { should_end_program: false },
+        AdapterRequest::Cancel { request_id: 1 },
+    ];
+
+    for request in requests {
+        // Act
+        let command = request.command();
+
+        // Assert
+        let written = serde_json::to_value(&request).expect("a request always serializes");
+        assert_eq!(written.get("command").and_then(|name| name.as_str()), Some(command), "request: {request:?}");
+    }
+}
+
+proptest! {
+    #[test]
+    fn deserialize_when_given_serialized_request_should_return_the_same_request(request in request_with_numbers()) {
+        // Arrange
+        let json = serde_json::to_string(&request).expect("a request always serializes");
+
+        // Act
+        let round_tripped: AdapterRequest = serde_json::from_str(&json).expect("serialized output always deserializes");
+
+        // Assert
+        prop_assert_eq!(round_tripped, request);
+    }
+}

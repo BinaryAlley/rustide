@@ -1,0 +1,352 @@
+//! The [`DebugAdapterClient`] type.
+
+use std::{
+    collections::HashMap,
+    io::{BufRead, Write},
+    sync::{
+        Arc, Weak,
+        mpsc::{self, RecvTimeoutError},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use async_channel::{Receiver, Sender, WeakSender};
+use parking_lot::Mutex;
+use rustide_platform::ProcessTree;
+
+use crate::{
+    AdapterConnection, AdapterRequest, AdapterResponse, DebugAdapterError, DebugAdapterEvent, DebugAdapterLaunchOptions, MessageFromAdapter,
+    PendingAdapterResponse, adapter_connection::end_adapter, decode_message, encode_refusal, encode_request, pending_adapter_response::AdapterResponseSender,
+    read_adapter_message, write_adapter_message,
+};
+
+/// How long a request may stay without an answer before the debugger counts as not answering (DEBUGRUN-026).
+pub const ANSWER_TIME_LIMIT: Duration = Duration::from_secs(20);
+
+/// The connection to one debugger, for one debugging session. Clones share the debugger.
+///
+/// The debugger is started on a background thread as soon as the client is made; no method blocks. Requests are written
+/// in the order they are given and matched to their answers by their sequence numbers, so any number can wait at once;
+/// dropping a [`PendingAdapterResponse`] before it is ready cancels its request at the debugger (DEBUGRUN-027).
+///
+/// The debugger stops once, and is never started again (DEBUGRUN-026): when it cannot be started, when its process
+/// ends or its streams break, when it sends something that is not a message of the protocol as this crate knows it,
+/// when a request waits longer than the time limit for its answer, when [`DebugAdapterClient::stop`] is called, or
+/// when the last clone is dropped. Its process is ended then with everything it started, every waiting request fails
+/// with [`DebugAdapterError::AdapterStopped`], one [`DebugAdapterEvent::AdapterStopped`] is sent, and later requests
+/// fail at once.
+#[derive(Debug, Clone)]
+pub struct DebugAdapterClient {
+    /// The queue of messages to write, which the writer thread empties; the thread ends when every clone is dropped.
+    outgoing: Sender<Outgoing>,
+    /// What the client knows about the debugger, shared with its threads.
+    state: Arc<Mutex<ClientState>>,
+    /// Where the client's events arrive.
+    events: Receiver<DebugAdapterEvent>,
+}
+
+/// What a [`DebugAdapterClient`] knows about its debugger, shared between the client's clones and threads.
+#[derive(Debug)]
+struct ClientState {
+    /// The next message's sequence number.
+    next_sequence: u64,
+    /// The requests waiting for their answer, by their sequence numbers.
+    waiting: HashMap<u64, WaitingRequest>,
+    /// The debugger's process, while it runs.
+    process: Option<ProcessTree>,
+    /// Why the debugger stopped, once it did.
+    stop_reason: Option<String>,
+    /// How long a request may wait for its answer.
+    answer_time_limit: Duration,
+    /// Where the client's events go.
+    events: Sender<DebugAdapterEvent>,
+    /// Wakes the thread that watches the time limit, when a request starts to wait or the debugger stops.
+    time_limit_watch: mpsc::Sender<()>,
+    /// The queue of the writer thread, to tell it that the debugger stopped.
+    outgoing: WeakSender<Outgoing>,
+}
+
+/// A request that waits for its answer.
+#[derive(Debug)]
+struct WaitingRequest {
+    /// The request's command, as the protocol names it.
+    command: &'static str,
+    /// Where the answer goes.
+    sender: AdapterResponseSender,
+    /// When the debugger counts as not answering.
+    deadline: Instant,
+}
+
+/// A message queued for the writer thread.
+#[derive(Debug)]
+enum Outgoing {
+    /// A request, with its sequence number.
+    Request(u64, AdapterRequest),
+    /// The refusal, with its sequence number, of the debugger's request with the given sequence number and command.
+    Refusal(u64, u64, String),
+    /// The debugger stopped: nothing more is written.
+    Close,
+}
+
+impl DebugAdapterClient {
+    /// Creates a client that starts the debugger as `options` describe.
+    pub fn start(options: DebugAdapterLaunchOptions) -> Self {
+        Self::with_connection(move || options.spawn(), ANSWER_TIME_LIMIT)
+    }
+
+    /// Creates a client that gets its debugger from `connect`, which is called once, on the client's background thread, and lets each request wait
+    /// `answer_time_limit` for its answer.
+    pub fn with_connection(connect: impl FnOnce() -> Result<AdapterConnection, DebugAdapterError> + Send + 'static, answer_time_limit: Duration) -> Self {
+        let (outgoing, queue) = async_channel::unbounded();
+        let (event_sender, events) = async_channel::unbounded();
+        let (time_limit_watch, woken) = mpsc::channel();
+        let state = Arc::new(Mutex::new(ClientState {
+            next_sequence: 1,
+            waiting: HashMap::new(),
+            process: None,
+            stop_reason: None,
+            answer_time_limit,
+            events: event_sender,
+            time_limit_watch,
+            outgoing: outgoing.downgrade(),
+        }));
+        let writer_state = Arc::clone(&state);
+        let written = thread::Builder::new().name("debug adapter writer".to_owned()).spawn(move || write_messages(&queue, &writer_state, connect));
+        if let Err(error) = written {
+            stopped(&state, &format!("cannot start the debugger's writer thread: {error}"));
+        }
+        let watched_state = Arc::downgrade(&state);
+        let watched = thread::Builder::new().name("debug adapter time limit".to_owned()).spawn(move || watch_time_limit(&watched_state, &woken));
+        if let Err(error) = watched {
+            stopped(&state, &format!("cannot start the thread that watches the debugger's answers: {error}"));
+        }
+        Self { outgoing, state, events }
+    }
+
+    /// Returns the receiver of the client's events. Clones of the receiver share the events: each is received once.
+    pub fn events(&self) -> Receiver<DebugAdapterEvent> {
+        self.events.clone()
+    }
+
+    /// Sends `request` to the debugger and returns its pending response.
+    pub fn request(&self, request: AdapterRequest) -> PendingAdapterResponse {
+        let command = request.command();
+        let mut state = self.state.lock();
+        let sequence = take_sequence(&mut state);
+        let (pending, sender) = PendingAdapterResponse::new(sequence, self.cancellation(sequence));
+        if let Some(reason) = &state.stop_reason {
+            sender.fail(DebugAdapterError::AdapterStopped { reason: reason.clone() });
+            return pending;
+        }
+        let deadline = Instant::now() + state.answer_time_limit;
+        state.waiting.insert(sequence, WaitingRequest { command, sender, deadline });
+        if state.time_limit_watch.send(()).is_err() {
+            tracing::debug!("nothing watches the time limit of the debugger's answers");
+        }
+        drop(state);
+        if self.outgoing.try_send(Outgoing::Request(sequence, request)).is_err() {
+            tracing::debug!("a request to the debugger was dropped because the client is stopping");
+        }
+        pending
+    }
+
+    /// Ends the debugger and everything it started, the debugged program too. Requests that wait fail, and later ones fail at once.
+    pub fn stop(&self) {
+        stopped(&self.state, "the debugging session was ended");
+    }
+
+    /// Returns what cancels the request that was sent as `sequence`, if it still waits then: it waits no longer, and the debugger is told.
+    fn cancellation(&self, sequence: u64) -> Box<dyn FnOnce() + Send> {
+        let outgoing = self.outgoing.downgrade();
+        let state = Arc::downgrade(&self.state);
+        Box::new(move || {
+            let Some(state) = state.upgrade() else { return };
+            let cancellation_sequence = {
+                let mut current = state.lock();
+                if current.waiting.remove(&sequence).is_none() {
+                    return;
+                }
+                take_sequence(&mut current)
+            };
+            let cancellation = Outgoing::Request(cancellation_sequence, AdapterRequest::Cancel { request_id: sequence });
+            if outgoing.upgrade().is_some_and(|outgoing| outgoing.try_send(cancellation).is_err()) {
+                tracing::debug!("a cancellation was dropped because the client is stopping");
+            }
+        })
+    }
+}
+
+/// Returns the sequence number of the next message, and counts on.
+const fn take_sequence(state: &mut ClientState) -> u64 {
+    let sequence = state.next_sequence;
+    state.next_sequence = state.next_sequence.saturating_add(1);
+    sequence
+}
+
+/// The writer thread: starts the debugger with `connect`, then writes each queued message to it, until the debugger
+/// stops or every clone of the client is dropped; then stops the debugger.
+fn write_messages(queue: &Receiver<Outgoing>, state: &Arc<Mutex<ClientState>>, connect: impl FnOnce() -> Result<AdapterConnection, DebugAdapterError>) {
+    let Some(mut writer) = start_adapter(state, connect) else { return };
+    while let Ok(outgoing) = queue.recv_blocking() {
+        let body = match &outgoing {
+            Outgoing::Request(sequence, request) => encode_request(*sequence, request),
+            Outgoing::Refusal(sequence, request_sequence, command) => encode_refusal(*sequence, *request_sequence, command),
+            Outgoing::Close => break,
+        };
+        if let Err(error) = body.and_then(|body| write_adapter_message(&mut writer, &body)) {
+            stopped(state, &error.to_string());
+            break;
+        }
+    }
+    drop(writer);
+    stopped(state, "the debugging session was ended");
+}
+
+/// Starts the debugger with `connect` and its reader thread; returns where to write, or `None` when the debugger stopped
+/// before it could be used.
+fn start_adapter(state: &Arc<Mutex<ClientState>>, connect: impl FnOnce() -> Result<AdapterConnection, DebugAdapterError>) -> Option<Box<dyn Write + Send>> {
+    let connection = match connect() {
+        Ok(connection) => connection,
+        Err(error) => {
+            stopped(state, &error.to_string());
+            return None;
+        }
+    };
+    {
+        let mut current = state.lock();
+        if current.stop_reason.is_some() {
+            end_adapter(connection.process.as_ref());
+            return None;
+        }
+        current.process = connection.process;
+    }
+    let reader_state = Arc::clone(state);
+    let reader = connection.reader;
+    let read = thread::Builder::new().name("debug adapter reader".to_owned()).spawn(move || read_messages(reader, &reader_state));
+    if let Err(error) = read {
+        stopped(state, &format!("cannot start the debugger's reader thread: {error}"));
+        return None;
+    }
+    Some(connection.writer)
+}
+
+/// The reader thread: hands each answer to its request and each event to the listeners, until the debugger stops.
+fn read_messages(mut reader: Box<dyn BufRead + Send>, state: &Mutex<ClientState>) {
+    loop {
+        let message = read_adapter_message(&mut reader).and_then(|body| body.map(|body| decode_message(&body)).transpose());
+        let handled = match message {
+            Ok(Some(message)) => handle_message(message, state),
+            Ok(None) => Err(DebugAdapterError::ConnectionFailed { reason: "the debugger's process ended".to_owned() }),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = handled {
+            stopped(state, &error.to_string());
+            return;
+        }
+    }
+}
+
+/// Takes one message of the debugger into account: answers the request it belongs to, reports the event it is, or
+/// refuses what the debugger asks.
+fn handle_message(message: MessageFromAdapter, state: &Mutex<ClientState>) -> Result<(), DebugAdapterError> {
+    match message {
+        MessageFromAdapter::Response { request_seq, success, message, body, .. } => {
+            let Some(waiting) = state.lock().waiting.remove(&request_seq) else {
+                tracing::debug!(request_seq, "an answer came for a request that no longer waits");
+                return Ok(());
+            };
+            if !success {
+                waiting.sender.fail(DebugAdapterError::RequestRefused { command: waiting.command.to_owned(), message: message.unwrap_or_default() });
+                return Ok(());
+            }
+            match AdapterResponse::decode(waiting.command, body) {
+                Ok(response) => waiting.sender.succeed(response),
+                Err(error) => {
+                    waiting.sender.fail(DebugAdapterError::AdapterStopped { reason: error.to_string() });
+                    return Err(error);
+                }
+            }
+        }
+        MessageFromAdapter::Event { event, body, .. } => {
+            if let Some(event) = DebugAdapterEvent::decode(&event, body)?
+                && state.lock().events.try_send(event).is_err()
+            {
+                tracing::debug!("nobody listens to the debugger's events");
+            }
+        }
+        MessageFromAdapter::Request { seq, command, .. } => {
+            let mut current = state.lock();
+            let refusal = Outgoing::Refusal(take_sequence(&mut current), seq, command);
+            if current.outgoing.upgrade().is_some_and(|outgoing| outgoing.try_send(refusal).is_err()) {
+                tracing::debug!("a refusal was dropped because the client is stopping");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The thread that watches the time limit: stops the debugger when a request has waited for its answer longer than
+/// the limit. It ends when the debugger stopped or nothing is left of the client.
+fn watch_time_limit(state: &Weak<Mutex<ClientState>>, woken: &mpsc::Receiver<()>) {
+    loop {
+        let earliest_deadline = {
+            let Some(state) = state.upgrade() else { return };
+            let current = state.lock();
+            if current.stop_reason.is_some() {
+                return;
+            }
+            current.waiting.values().map(|waiting| waiting.deadline).min()
+        };
+        let waited = match earliest_deadline {
+            Some(deadline) => woken.recv_timeout(deadline.saturating_duration_since(Instant::now())),
+            None => woken.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match waited {
+            Ok(()) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Timeout) => {
+                let Some(state) = state.upgrade() else { return };
+                let now = Instant::now();
+                let unanswered = {
+                    let current = state.lock();
+                    let overdue = current.waiting.values().find(|waiting| waiting.deadline <= now).map(|waiting| waiting.command);
+                    overdue.map(|command| format!("no answer to the request {command} within {:?}", current.answer_time_limit))
+                };
+                if let Some(reason) = unanswered {
+                    stopped(&state, &reason);
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Marks the debugger stopped for `reason`, unless it was already: ends its process, fails every waiting request and
+/// tells the listeners and the client's threads.
+fn stopped(state: &Mutex<ClientState>, reason: &str) {
+    let mut current = state.lock();
+    if current.stop_reason.is_some() {
+        return;
+    }
+    current.stop_reason = Some(reason.to_owned());
+    end_adapter(current.process.take().as_ref());
+    tracing::info!(reason, "the debugger stopped");
+    // The event goes first, so that whoever sees a request fail can already see why.
+    if current.events.try_send(DebugAdapterEvent::AdapterStopped { reason: reason.to_owned() }).is_err() {
+        tracing::debug!("nobody listens to the debugger's events");
+    }
+    for (_, waiting) in current.waiting.drain() {
+        waiting.sender.fail(DebugAdapterError::AdapterStopped { reason: reason.to_owned() });
+    }
+    if current.time_limit_watch.send(()).is_err() {
+        tracing::debug!("nothing watches the time limit of the debugger's answers");
+    }
+    if current.outgoing.upgrade().is_some_and(|outgoing| outgoing.try_send(Outgoing::Close).is_err()) {
+        tracing::debug!("the debugger's writer thread is gone already");
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/debug_adapter_client.rs"]
+mod tests;

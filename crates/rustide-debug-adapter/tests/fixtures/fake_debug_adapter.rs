@@ -1,0 +1,294 @@
+//! The [`FakeDebugAdapter`] and [`FakeAdapterProcess`] types.
+
+use std::{
+    fmt,
+    future::Future,
+    io::{self, BufReader, PipeReader, PipeWriter, Write},
+    mem,
+    pin::pin,
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    },
+    task::{Context, Poll, Wake, Waker},
+    thread::{self, Thread},
+    time::{Duration, Instant},
+};
+
+use async_channel::Receiver as EventReceiver;
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+
+use crate::{
+    ANSWER_TIME_LIMIT, AdapterConnection, AdapterRequest, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent, read_adapter_message, write_adapter_message,
+};
+
+/// How long the fake waits for something a client should do before it reports that it did not happen. It only guards
+/// against a test hanging, and is generous enough that a correct client always makes it; no test asserts how long
+/// anything takes.
+const DEFAULT_WAIT_LIMIT: Duration = Duration::from_secs(10);
+
+/// A debugger that the test plays. Each [`DebugAdapterClient`] made by [`FakeDebugAdapter::client`] connects to it over
+/// in-memory pipes, and the debugger such a client starts arrives as a [`FakeAdapterProcess`], through which the test
+/// sends the debugger's messages and reads the client's.
+#[derive(Debug)]
+pub struct FakeDebugAdapter {
+    /// Where the clients' connect functions deliver the debuggers they start.
+    started_sender: Sender<FakeAdapterProcess>,
+    /// The debuggers the clients started that the test has not taken yet, oldest first.
+    started: Receiver<FakeAdapterProcess>,
+    /// Whether the next start fails, as a debugger that cannot be started does.
+    is_next_start_failing: Arc<Mutex<bool>>,
+    /// How long to wait for something a client should do before reporting that it did not happen.
+    wait_limit: Duration,
+}
+
+impl FakeDebugAdapter {
+    /// Returns a client whose debugger is this fake, with the time limit for answers that Rustide uses.
+    pub fn client(&self) -> DebugAdapterClient {
+        self.client_with_time_limit(ANSWER_TIME_LIMIT)
+    }
+
+    /// Returns a client whose debugger is this fake, and whose requests wait `answer_time_limit` for their answer.
+    pub fn client_with_time_limit(&self, answer_time_limit: Duration) -> DebugAdapterClient {
+        DebugAdapterClient::with_connection(self.connector(), answer_time_limit)
+    }
+
+    /// Returns a function that starts a debugger of this fake when it is called.
+    pub fn connector(&self) -> impl FnOnce() -> Result<AdapterConnection, DebugAdapterError> + Send + use<> + 'static {
+        let started_sender = self.started_sender.clone();
+        let is_next_start_failing = Arc::clone(&self.is_next_start_failing);
+        let wait_limit = self.wait_limit;
+        move || connect(&started_sender, &is_next_start_failing, wait_limit)
+    }
+
+    /// Makes the next start fail with [`DebugAdapterError::StartFailed`].
+    pub fn fail_next_start(&self) {
+        *self.is_next_start_failing.lock() = true;
+    }
+
+    /// Returns the next debugger a client started, waiting for the start if it has not happened yet; `None` when none
+    /// starts in time.
+    pub fn next_start(&self) -> Option<FakeAdapterProcess> {
+        self.started.recv_timeout(self.wait_limit).ok()
+    }
+
+    /// Returns the next of `events`, waiting for it if it has not happened yet; `None` when the events end or none comes
+    /// in time.
+    pub fn next_event(&self, events: &EventReceiver<DebugAdapterEvent>) -> Option<DebugAdapterEvent> {
+        self.wait_for(events.recv()).and_then(Result::ok)
+    }
+
+    /// Polls `future` on the calling thread until it is ready and returns its output; `None` when it is not ready in
+    /// time.
+    pub fn wait_for<Output>(&self, future: impl Future<Output = Output>) -> Option<Output> {
+        let mut future = pin!(future);
+        let waker = Waker::from(Arc::new(ThreadWaker(thread::current())));
+        let mut context = Context::from_waker(&waker);
+        let deadline = Instant::now() + self.wait_limit;
+        loop {
+            if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
+                return Some(output);
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return None;
+            }
+            thread::park_timeout(remaining);
+        }
+    }
+}
+
+impl Default for FakeDebugAdapter {
+    fn default() -> Self {
+        let (started_sender, started) = mpsc::channel();
+        Self { started_sender, started, is_next_start_failing: Arc::default(), wait_limit: DEFAULT_WAIT_LIMIT }
+    }
+}
+
+/// A message that a client wrote to a [`FakeAdapterProcess`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReceivedMessage {
+    /// A request.
+    Request {
+        /// The sequence number the client gave the request.
+        sequence: u64,
+        /// The request.
+        request: AdapterRequest,
+    },
+    /// The client's refusal of a request that the debugger made.
+    Refusal {
+        /// The sequence number of the debugger's request.
+        request_sequence: u64,
+        /// The command of the debugger's request.
+        command: String,
+    },
+}
+
+/// The debugger a client started, as the test plays it. Dropping it, or calling [`FakeAdapterProcess::exit`], makes the
+/// debugger exit: the client's reads end.
+pub struct FakeAdapterProcess {
+    /// Where the debugger's messages to the client go.
+    writer: PipeWriter,
+    /// The client's messages, decoded on a thread of their own. The channel closes when the client closes its end of
+    /// the pipe, or writes something that is not a message to a debugger.
+    messages: Receiver<ReceivedMessage>,
+    /// Every message the test has received from the client so far, oldest first.
+    received: Vec<ReceivedMessage>,
+    /// The sequence number of the debugger's next message.
+    next_sequence: u64,
+    /// How long to wait for the client's messages before reporting that they did not come.
+    wait_limit: Duration,
+}
+
+impl FakeAdapterProcess {
+    /// Answers the client's request `sequence` for `command` with `body`, as a debugger that did what was asked.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the write when the client no longer reads.
+    pub fn respond(&mut self, sequence: u64, command: &str, body: &Value) -> io::Result<()> {
+        self.send_message(&json!({"type": "response", "request_seq": sequence, "success": true, "command": command, "body": body}))
+    }
+
+    /// Answers the client's request `sequence` for `command` with a refusal that says `message`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the write when the client no longer reads.
+    pub fn refuse(&mut self, sequence: u64, command: &str, message: &str) -> io::Result<()> {
+        self.send_message(&json!({"type": "response", "request_seq": sequence, "success": false, "command": command, "message": message}))
+    }
+
+    /// Sends the event that the protocol names `event`, with `body`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the write when the client no longer reads.
+    pub fn send_event(&mut self, event: &str, body: &Value) -> io::Result<()> {
+        self.send_message(&json!({"type": "event", "event": event, "body": body}))
+    }
+
+    /// Sends `message` behind its header, after giving it the debugger's next sequence number.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the write when the client no longer reads.
+    pub fn send_message(&mut self, message: &Value) -> io::Result<()> {
+        let mut numbered = message.clone();
+        if let Some(fields) = numbered.as_object_mut() {
+            fields.insert("seq".to_owned(), Value::from(self.next_sequence));
+        }
+        self.next_sequence = self.next_sequence.saturating_add(1);
+        let body = serde_json::to_vec(&numbered).map_err(io::Error::other)?;
+        write_adapter_message(&mut self.writer, &body).map_err(io::Error::other)
+    }
+
+    /// Sends `bytes` to the client as they are, for output that no well-behaved debugger writes.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the write when the client no longer reads.
+    pub fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.writer.write_all(bytes)?;
+        self.writer.flush()
+    }
+
+    /// Returns the client's next message, waiting for it if it has not been written yet; `None` when the client closed
+    /// the connection or wrote nothing in time.
+    pub fn receive(&mut self) -> Option<ReceivedMessage> {
+        let message = self.messages.recv_timeout(self.wait_limit).ok()?;
+        self.received.push(message.clone());
+        Some(message)
+    }
+
+    /// Returns the client's next message if it is a request, with its sequence number, waiting as [`Self::receive`] does.
+    pub fn receive_request(&mut self) -> Option<(u64, AdapterRequest)> {
+        match self.receive()? {
+            ReceivedMessage::Request { sequence, request } => Some((sequence, request)),
+            ReceivedMessage::Refusal { .. } => None,
+        }
+    }
+
+    /// Returns every message received so far, oldest first.
+    pub fn received(&self) -> &[ReceivedMessage] {
+        &self.received
+    }
+
+    /// Receives the client's messages until it closes the connection, and returns whether it did in time.
+    pub fn wait_until_closed(&mut self) -> bool {
+        loop {
+            match self.messages.recv_timeout(self.wait_limit) {
+                Ok(message) => self.received.push(message),
+                Err(RecvTimeoutError::Disconnected) => return true,
+                Err(RecvTimeoutError::Timeout) => return false,
+            }
+        }
+    }
+
+    /// Makes the debugger exit: the client's reads end.
+    pub fn exit(self) {
+        drop(self);
+    }
+}
+
+impl fmt::Debug for FakeAdapterProcess {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("FakeAdapterProcess").field("received", &self.received).finish_non_exhaustive()
+    }
+}
+
+/// Wakes the thread that waits in [`FakeDebugAdapter::wait_for`].
+struct ThreadWaker(Thread);
+
+impl Wake for ThreadWaker {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// Starts a debugger of the fake: delivers its test side to `started_sender` and returns the client's side.
+fn connect(
+    started_sender: &Sender<FakeAdapterProcess>,
+    is_next_start_failing: &Mutex<bool>,
+    wait_limit: Duration,
+) -> Result<AdapterConnection, DebugAdapterError> {
+    if mem::take(&mut *is_next_start_failing.lock()) {
+        return Err(DebugAdapterError::StartFailed { reason: "the fake debugger was told to fail this start".to_owned() });
+    }
+    let start_failed = |error: io::Error| DebugAdapterError::StartFailed { reason: error.to_string() };
+    let (client_reader, adapter_writer) = io::pipe().map_err(start_failed)?;
+    let (adapter_reader, client_writer) = io::pipe().map_err(start_failed)?;
+    let (message_sender, messages) = mpsc::channel();
+    thread::spawn(move || read_client_messages(adapter_reader, &message_sender));
+    let process = FakeAdapterProcess { writer: adapter_writer, messages, received: Vec::new(), next_sequence: 1, wait_limit };
+    started_sender.send(process).map_err(|_| DebugAdapterError::StartFailed { reason: "the test no longer takes started debuggers".to_owned() })?;
+    Ok(AdapterConnection { reader: Box::new(BufReader::new(client_reader)), writer: Box::new(client_writer), process: None })
+}
+
+/// Decodes what the client writes to `reader` and sends each message on, until the client closes its end or writes
+/// something that is not a message to a debugger.
+fn read_client_messages(reader: PipeReader, messages: &Sender<ReceivedMessage>) {
+    let mut reader = BufReader::new(reader);
+    while let Ok(Some(body)) = read_adapter_message(&mut reader) {
+        let Some(message) = serde_json::from_slice::<Value>(&body).ok().and_then(received_message) else { break };
+        if messages.send(message).is_err() {
+            break;
+        }
+    }
+}
+
+/// Returns what the client's message `message` is; `None` when it is neither a request nor a refusal.
+fn received_message(mut message: Value) -> Option<ReceivedMessage> {
+    let fields = message.as_object_mut()?;
+    let sequence = fields.remove("seq")?.as_u64()?;
+    match fields.remove("type")?.as_str()? {
+        "request" => Some(ReceivedMessage::Request { sequence, request: serde_json::from_value(message).ok()? }),
+        "response" => {
+            let request_sequence = fields.get("request_seq")?.as_u64()?;
+            let command = fields.get("command")?.as_str()?.to_owned();
+            (fields.get("success")? == &Value::Bool(false)).then_some(ReceivedMessage::Refusal { request_sequence, command })
+        }
+        _ => None,
+    }
+}

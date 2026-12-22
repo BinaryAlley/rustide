@@ -9,6 +9,7 @@ members = [
     "crates/rustide-build",
     "crates/rustide-commands",
     "crates/rustide-csharp",
+    "crates/rustide-debug-adapter",
     "crates/rustide-editor",
     "crates/rustide-editor-view",
     "crates/rustide-error-list-window",
@@ -71,6 +72,7 @@ rustide-automation = { path = "crates/rustide-automation" }
 rustide-build = { path = "crates/rustide-build" }
 rustide-commands = { path = "crates/rustide-commands" }
 rustide-csharp = { path = "crates/rustide-csharp" }
+rustide-debug-adapter = { path = "crates/rustide-debug-adapter" }
 rustide-editor = { path = "crates/rustide-editor" }
 rustide-editor-view = { path = "crates/rustide-editor-view" }
 rustide-error-list-window = { path = "crates/rustide-error-list-window" }

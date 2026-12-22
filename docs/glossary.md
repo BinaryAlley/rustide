@@ -383,3 +383,21 @@ this list (see `docs/technical/templates/RustConventions.md`).
   Rustide keeps it in a file from one run to the next (`CommitMessageFiles`).
 - **Prepared message**: the message that Git has ready for the commit that finishes a merge, cherry-pick or revert.
 - **Scope**: which changes a commit takes: what is staged, all of them, or all but new files (`CommitScope`).
+
+## Debugging
+
+- **Debugger**: netcoredbg, the program that Rustide runs as a process of its own to debug a .NET program, and talks to
+  over the Debug Adapter Protocol (`DebugAdapterClient`). Only `rustide-debug-adapter` knows it (AGENTS.md rule 27). One
+  debugger serves one debugging session and is never started again.
+- **Debugged program**: the program that the debugger started and controls.
+- **Adapter request**, **adapter response**: what Rustide asks of the debugger and what the debugger answers
+  (`AdapterRequest`, `AdapterResponse`). A request that the debugger answers with a refusal fails as refused; the session
+  goes on.
+- **Debug adapter event**: something that the debugger reports without being asked (`DebugAdapterEvent`): the program
+  paused, runs on, wrote something, loaded a module, ended.
+- **Pause reason**: why the debugged program paused (`PauseReason`): a step ended, a breakpoint, an exception, the user
+  asked, or the program's first statement.
+- **Answer time limit**: how long a request to the debugger may wait for its answer before the debugger counts as not
+  answering and is stopped (`ANSWER_TIME_LIMIT`).
+- **The debugger stopped**: the one end of a debugger: its process ended or could not be started, it broke the protocol,
+  it did not answer in time, or Rustide ended the session. Every waiting request fails and the session ends.

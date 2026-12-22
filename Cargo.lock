@@ -4872,6 +4872,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustide-debug-adapter"
+version = "0.0.0"
+dependencies = [
+ "async-channel",
+ "futures-channel",
+ "parking_lot",
+ "proptest",
+ "rustide-debug-adapter",
+ "rustide-platform",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "rustide-editor"
 version = "0.0.0"
 dependencies = [
