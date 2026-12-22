@@ -18,6 +18,7 @@ mod navigation_bar;
 mod new_file_contents;
 mod opening_at_places;
 mod peek_definition;
+mod peek_definition_for_agents;
 mod peek_definition_in_split_editor;
 mod prepared_changes;
 mod reference_hints;
