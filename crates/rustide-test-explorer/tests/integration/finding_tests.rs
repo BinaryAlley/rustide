@@ -163,6 +163,38 @@ fn open_solution_when_no_host_can_be_started_should_say_so_in_the_status_line_an
     assert_eq!(shell.window_state("progressLine"), Value::Null);
 }
 
+/// Covers TESTEXP-037: the name of the output is taken when something is first written to it. Where no tests were looked for or run, there is no output
+/// named "Tests", and the name is free for whatever asks for it.
+#[test]
+fn open_solution_when_no_tests_were_looked_for_or_run_should_leave_the_name_of_the_output_free() {
+    // Arrange
+    let mut shell = TestExplorerShell::new().expect("the shell can be set up");
+
+    // Act
+    shell.open_solution_as(CommandOrigin::Agent(None));
+    let taken = shell.take_output_name();
+
+    // Assert
+    assert_eq!(shell.run_state("isFinding"), json!(false));
+    assert_eq!(taken.err(), None, "the Test Explorer has taken the name of an output that it has written nothing to");
+}
+
+/// Covers TESTEXP-037: from the moment when tests are looked for, the output named "Tests" is that of the Test Explorer.
+#[test]
+fn open_solution_when_its_tests_are_looked_for_should_take_the_name_of_the_output() {
+    // Arrange
+    let mut shell = TestExplorerShell::new().expect("the shell can be set up");
+
+    // Act
+    shell.open_solution();
+    let (_process, request) = shell.next_host();
+    let taken = shell.take_output_name();
+
+    // Assert
+    assert!(discover_request(&request).is_some(), "{request:?}");
+    assert_eq!(taken.err(), Some("Tests"));
+}
+
 /// Covers TESTEXP-126, TESTEXP-037 and TESTEXP-004: what a host writes goes to the "Tests" output, its warnings and errors are counted at the right end of
 /// the status line, and when it says that the tests could not be found, the status line points to the output.
 #[test]

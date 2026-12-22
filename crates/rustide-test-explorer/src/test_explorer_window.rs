@@ -45,9 +45,9 @@ const LIST_SHARE: f32 = 0.52;
 /// What stands in place of the rows while the open solution has no tests (TESTEXP-013).
 const NO_TESTS: &str = "No tests were found: add a test project to the solution, or build the solution.";
 
-/// Adds the Test Explorer to `app`: its commands, the rows of the Test menu, the tool window in `docking`, which View > Test Explorer shows, the output
-/// "Tests", and the states `test-explorer.window`, `test-explorer.tests` and `test-explorer.run`. The tests of the solution that is open in `solution` are
-/// found and run as `options` say.
+/// Adds the Test Explorer to `app`: its commands, the rows of the Test menu, the tool window in `docking`, which View > Test Explorer shows, and the
+/// states `test-explorer.window`, `test-explorer.tests` and `test-explorer.run`. The tests of the solution that is open in `solution` are found and run as
+/// `options` say, and what that writes goes to the output "Tests", which is there from the moment when tests are first looked for or run.
 ///
 /// # Errors
 ///

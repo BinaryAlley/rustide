@@ -15,7 +15,7 @@ use rustide_host_protocol::{DiscoverTestsRequest, RequestId, RunTestsRequest, Te
 use rustide_user_interface::{
     CommandDispatcher, OutputService, RegistrationError, SolutionBuildEvent, SolutionBuilds, SolutionService, StateRegistry, StatusMessage, drop_in_background,
 };
-use rustide_workspace::{OutputEntry, OutputLineKind, OutputText, ProjectState};
+use rustide_workspace::{OutputEntry, OutputLimits, OutputLineKind, OutputText, ProjectState};
 use serde_json::{Value, json};
 
 use crate::{
@@ -165,8 +165,9 @@ pub(crate) struct TestRunService {
     tests: Entity<TestExplorerService>,
     /// How tests are found and run.
     options: TestExplorerOptions,
-    /// The output named "Tests".
-    output: OutputText,
+    /// The output named "Tests", from the moment when tests are first looked for or run. Until then nothing was written to it, and its name is not taken
+    /// (TESTEXP-037).
+    output: Option<OutputText>,
     /// The file of the open solution, as far as this service has taken note of it.
     solution_path: Option<PathBuf>,
     /// Whether it was decided, once the open solution had loaded, whether its tests are looked for.
@@ -194,8 +195,8 @@ pub(crate) struct TestRunService {
 }
 
 impl TestRunService {
-    /// Adds what finds and runs the tests of `solution` to `app`, as `options` say: the commands that run tests and the one that cancels, the output
-    /// "Tests" and the state `test-explorer.run`. The tests go to `tests`.
+    /// Adds what finds and runs the tests of `solution` to `app`, as `options` say: the commands that run tests and the one that cancels, and the state
+    /// `test-explorer.run`. The tests go to `tests`. The output "Tests" is added when tests are first looked for or run.
     ///
     /// # Errors
     ///
@@ -206,8 +207,7 @@ impl TestRunService {
         tests: &Entity<TestExplorerService>,
         options: TestExplorerOptions,
     ) -> Result<Entity<Self>, RegistrationError> {
-        let output = OutputService::register(app, OUTPUT_NAME).map_err(|name| RegistrationError::DuplicateOutput { name })?;
-        let service = app.new(|context| Self::new(solution, tests, options, output, context));
+        let service = app.new(|context| Self::new(solution, tests, options, context));
         Self::register_commands(&service, app)?;
         let shown = service.clone();
         StateRegistry::register(
@@ -220,14 +220,8 @@ impl TestRunService {
         Ok(service)
     }
 
-    /// Creates the service for the tests of `solution`, which go to `tests`. Hosts are started as `options` say and write to `output`.
-    fn new(
-        solution: &Entity<SolutionService>,
-        tests: &Entity<TestExplorerService>,
-        options: TestExplorerOptions,
-        output: OutputText,
-        context: &mut Context<'_, Self>,
-    ) -> Self {
+    /// Creates the service for the tests of `solution`, which go to `tests`. Hosts are started as `options` say.
+    fn new(solution: &Entity<SolutionService>, tests: &Entity<TestExplorerService>, options: TestExplorerOptions, context: &mut Context<'_, Self>) -> Self {
         let builds = SolutionBuilds::global(context);
         let subscriptions = vec![
             context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
@@ -243,7 +237,7 @@ impl TestRunService {
             solution: solution.clone(),
             tests: tests.clone(),
             options,
-            output,
+            output: None,
             solution_path: None,
             has_looked: false,
             last_serial: 0,
@@ -257,6 +251,19 @@ impl TestRunService {
             error_count: 0,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Returns the output named "Tests" to write to, which is registered with the first call: an output's name is taken only once there is something to
+    /// write to it (TESTEXP-037). When something else has the name by then, tests are found and run all the same, and what they write is shown nowhere.
+    fn written_output(&mut self, app: &mut App) -> OutputText {
+        if let Some(output) = &self.output {
+            return output.clone();
+        }
+        let output = OutputService::register(app, OUTPUT_NAME).unwrap_or_else(|name| {
+            tracing::error!("something else has taken the output {name}, so what finding and running tests write is shown nowhere");
+            OutputText::new(OutputLimits::default())
+        });
+        self.output.insert(output).clone()
     }
 
     /// Registers the commands of runs, which keep `service` alive, and says when each can run.
@@ -437,12 +444,13 @@ impl TestRunService {
     /// Starts a host for `request` as the process of what goes on, and returns what receives everything it says. The output is emptied first and begins
     /// with `heading`, if there is one.
     fn start_host(&mut self, request: TestHostRequest, heading: Option<String>, context: &mut Context<'_, Self>) -> Option<Receiver<TestHostEvent>> {
-        let work = self.active.as_mut()?;
+        self.active.as_ref()?;
         self.warning_count = 0;
         self.error_count = 0;
         self.tests.read(context).change(TestModel::begin_finding);
-        let output = TestHostOutput { text: self.output.clone(), heading, predecessors: mem::take(&mut self.retired) };
+        let output = TestHostOutput { text: self.written_output(context), heading, predecessors: mem::take(&mut self.retired) };
         let (run, events) = TestHostRun::start(request, Arc::clone(&self.options.connect), output);
+        let work = self.active.as_mut()?;
         work.host = Some(EndOnDrop::new(run));
         work.hosting_started = Some(Instant::now());
         context.notify();
@@ -551,7 +559,8 @@ impl TestRunService {
             TestHostEnding::Cancelled | TestHostEnding::Ran(_) => None,
             TestHostEnding::Broken(_) if is_cancelling => None,
             TestHostEnding::Broken(reason) => {
-                self.output.append_as(OutputLineKind::Error, [OutputEntry { text: reason.clone(), project_number: None, message: None }]);
+                let entry = OutputEntry { text: reason.clone(), project_number: None, message: None };
+                self.written_output(context).append_as(OutputLineKind::Error, [entry]);
                 Some(reason)
             }
         };
@@ -586,13 +595,13 @@ impl TestRunService {
     }
 
     /// Writes how the run `ended` to the output, and when its build did not succeed also to the status bar (TESTEXP-032, TESTEXP-039).
-    fn say_how_it_ended(&self, ended: &EndedRun, context: &mut Context<'_, Self>) {
+    fn say_how_it_ended(&mut self, ended: &EndedRun, context: &mut Context<'_, Self>) {
         let text = ended.text();
         let kind = match ended.ending {
             RunEnding::Finished | RunEnding::Cancelled | RunEnding::NoTests => OutputLineKind::BuildMessage,
             RunEnding::BuildFailed | RunEnding::Failed | RunEnding::BrokenOff(_) => OutputLineKind::Error,
         };
-        self.output.append_as(kind, [OutputEntry { text: text.clone(), project_number: None, message: None }]);
+        self.written_output(context).append_as(kind, [OutputEntry { text: text.clone(), project_number: None, message: None }]);
         if ended.ending == RunEnding::BuildFailed {
             StatusMessage::set(context, text);
         }
@@ -695,7 +704,9 @@ impl TestRunService {
                     run.withdraw();
                 }
                 // The shell emptied the outputs before this was told, so a text may have been written in between.
-                drop(output.clear());
+                if let Some(text) = output {
+                    drop(text.clear());
+                }
             })
             .detach();
         self.has_looked = false;

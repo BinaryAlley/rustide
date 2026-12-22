@@ -27,7 +27,7 @@ use rustide_user_interface::{
     register_docking_commands, register_document_editor, register_options_entry, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{
-    HostLaunchOptions,
+    HostLaunchOptions, OutputText,
     fixtures::{FakeHostProcess, FakeLanguageHost, SampleSolutionLoad},
 };
 use serde_json::{Value, json};
@@ -387,6 +387,15 @@ impl TestExplorerShell {
             let (snapshot, _) = OutputService::global(app).read(app).chosen_text();
             (0..snapshot.line_count()).filter_map(|index| snapshot.line(index).map(|line| line.text.to_owned())).collect()
         })
+    }
+
+    /// Registers an output named "Tests", as something else than the Test Explorer would that wants the name, and returns its text.
+    ///
+    /// # Errors
+    ///
+    /// Returns the name when there is an output with it already.
+    pub(crate) fn take_output_name(&self) -> Result<OutputText, &'static str> {
+        self.context.update(|app| OutputService::register(app, "Tests"))
     }
 
     /// Opens the main window, with every command's shortcut bound, goes to the Test Explorer in it, and lets it draw.

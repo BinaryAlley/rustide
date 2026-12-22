@@ -442,6 +442,32 @@ fn run_when_the_host_writes_texts_should_show_them_in_the_output_and_count_warni
     assert_eq!(lines, expected);
 }
 
+/// Covers TESTEXP-037: when something else has an output named "Tests" by the time tests are looked for, they are found and run all the same, and nothing
+/// of it is written to that output.
+#[test]
+fn run_when_something_else_has_the_output_named_tests_should_run_the_tests_and_write_nothing_there() {
+    // Arrange
+    let mut shell = TestExplorerShell::new().expect("the shell can be set up");
+    let other = shell.take_output_name().expect("nothing has the name before tests are looked for");
+    let tests = sample_tests();
+    shell.open_solution_with(&tests);
+
+    // Act
+    let outcome = shell.run(RUN_ALL, &[]);
+    let (mut process, _) = shell.next_host();
+    process.send(&output(TestOutputSeverity::Information, "Shop.Tests has 5 tests.")).expect("the host is listened to");
+    process.send(&run_started(5)).expect("the host is listened to");
+    let all = tests.iter().map(|test| result_of(test, TestOutcome::Passed, None)).collect();
+    process.send(&results(&[], all)).expect("the host is listened to");
+    process.send(&run_ended(TestRequestOutcome::Completed)).expect("the host is listened to");
+    let is_over = has_ended(&shell);
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Started { .. }) && is_over, "{outcome:?}: {}", shell.state(RUN_STATE));
+    assert_eq!(shell.last_run("ending"), json!("finished"));
+    assert_eq!(other.snapshot().line_count(), 0);
+}
+
 /// Covers TESTEXP-035: while a run goes on, no other run starts.
 #[test]
 fn run_when_a_run_goes_on_should_start_no_second_run() {
