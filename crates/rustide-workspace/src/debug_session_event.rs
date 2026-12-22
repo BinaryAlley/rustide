@@ -1,6 +1,6 @@
 //! The [`DebugSessionEvent`] type.
 
-use rustide_debug_adapter::{DebuggedThreadId, OutputCategory};
+use rustide_debug_adapter::{CallFrameId, DebuggedThreadId, DebuggedVariable, OutputCategory, VariableScope, VariableSetId};
 
 /// Something that happened in a debugging session, for whoever shows the session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,6 +11,22 @@ pub enum DebugSessionEvent {
     FramesChanged,
     /// What the session knows of breakpoints changed: which there are, or what the debugger says about one.
     BreakpointsChanged,
+    /// The debugger answered to [`crate::DebugSession::list_scopes`], and the program has not run on since.
+    ScopesListed {
+        /// The frame whose scopes were asked for.
+        frame_id: CallFrameId,
+        /// The scopes, or why the debugger did not list them.
+        scopes: Result<Vec<VariableScope>, String>,
+    },
+    /// The debugger answered to [`crate::DebugSession::list_variables`], and the program has not run on since.
+    VariablesListed {
+        /// The set whose variables were asked for.
+        set: VariableSetId,
+        /// How many of the set's first variables were left out.
+        first: u32,
+        /// The variables, or why the debugger did not list them.
+        variables: Result<Vec<DebuggedVariable>, String>,
+    },
     /// The program or the debugger wrote `text`, which is one or more whole lines, or what was left of a line when the session ended (DEBUGRUN-006).
     Output {
         /// Who wrote it, and where.

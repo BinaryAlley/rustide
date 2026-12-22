@@ -7,8 +7,8 @@ use std::{
 
 use async_channel::Receiver;
 use rustide_debug_adapter::{
-    AdapterBreakpointId, AdapterRequest, AdapterResponse, BreakpointLine, BreakpointStatus, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent,
-    DebuggedThreadId, LaunchRequest, OutputCategory, SourceFile,
+    AdapterBreakpointId, AdapterRequest, AdapterResponse, BreakpointLine, BreakpointStatus, CallFrameId, DebugAdapterClient, DebugAdapterError,
+    DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, SourceFile, VariableSetId,
 };
 
 use crate::{
@@ -154,6 +154,28 @@ impl DebugSession {
         }
         step.events.push(DebugSessionEvent::BreakpointsChanged);
         step
+    }
+
+    /// Asks the debugger for the scopes of the frame `frame_id` of the paused program (VARIABLES-010). Its answer comes as
+    /// [`DebugSessionEvent::ScopesListed`], unless the program has run on by then.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugSessionError::NotPaused`] when the program is not paused: the debugger's names for frames hold only while it is.
+    pub fn list_scopes(&self, frame_id: CallFrameId) -> Result<DebugSessionStep, DebugSessionError> {
+        self.ask_while_paused(AdapterRequest::Scopes { frame_id }, AnswerPurpose::ListingScopes { pause_count: self.pause_count, frame_id })
+    }
+
+    /// Asks the debugger for variables of `set`: those of a scope, or the members of a value (VARIABLES-004). The first `first` are left out, and at
+    /// most `count` are listed, or all for zero (VARIABLES-051). Its answer comes as [`DebugSessionEvent::VariablesListed`], unless the program has
+    /// run on by then.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugSessionError::NotPaused`] when the program is not paused: the debugger's names for sets hold only while it is.
+    pub fn list_variables(&self, set: VariableSetId, first: u32, count: u32) -> Result<DebugSessionStep, DebugSessionError> {
+        let purpose = AnswerPurpose::ListingVariables { pause_count: self.pause_count, set, first };
+        self.ask_while_paused(AdapterRequest::Variables { set, first, count }, purpose)
     }
 
     /// Takes `event`, which the debugger reported, and returns what follows from it. Nothing follows once the session has ended.
@@ -315,6 +337,25 @@ impl DebugSession {
         step.pending.push(PendingDebugAnswer::new(purpose, self.client.request(request)));
     }
 
+    /// Sends `request` to the debugger when the program is paused, and returns the step that waits for its answer, which is for `purpose`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugSessionError::NotPaused`] when the program is not paused.
+    fn ask_while_paused(&self, request: AdapterRequest, purpose: AnswerPurpose) -> Result<DebugSessionStep, DebugSessionError> {
+        if !matches!(self.state, DebugSessionState::Paused { .. }) {
+            return Err(DebugSessionError::NotPaused { state: self.state.clone() });
+        }
+        let mut step = DebugSessionStep::default();
+        self.ask(request, purpose, &mut step);
+        Ok(step)
+    }
+
+    /// Returns whether an answer that was asked for when the program had paused `pause_count` times speaks of the program as it stands.
+    fn is_of_this_pause(&self, pause_count: u64) -> bool {
+        pause_count == self.pause_count && matches!(self.state, DebugSessionState::Paused { .. })
+    }
+
     /// Tells the debugger the breakpoints of `file`.
     fn tell_breakpoints(&mut self, file: &FileBreakpoints, step: &mut DebugSessionStep) {
         let breakpoints = file.breakpoints.iter().map(|breakpoint| BreakpointLine { line: breakpoint.line }).collect();
@@ -419,6 +460,23 @@ impl DebugSession {
                 };
                 self.take_frames(pause_count, frames, step);
             }
+            AnswerPurpose::ListingScopes { pause_count, frame_id } => {
+                if self.is_of_this_pause(pause_count) {
+                    let scopes =
+                        if let AdapterResponse::Scopes(scopes) = response { Ok(scopes) } else { Err("The debugger did not list the scopes.".to_owned()) };
+                    step.events.push(DebugSessionEvent::ScopesListed { frame_id, scopes });
+                }
+            }
+            AnswerPurpose::ListingVariables { pause_count, set, first } => {
+                if self.is_of_this_pause(pause_count) {
+                    let variables = if let AdapterResponse::Variables(variables) = response {
+                        Ok(variables)
+                    } else {
+                        Err("The debugger did not list the variables.".to_owned())
+                    };
+                    step.events.push(DebugSessionEvent::VariablesListed { set, first, variables });
+                }
+            }
             AnswerPurpose::SettingBreakpoints { revision } => {
                 let statuses = match response {
                     AdapterResponse::Breakpoints(statuses) => statuses,
@@ -436,7 +494,7 @@ impl DebugSession {
     /// Keeps `frames` as what is known of the frames, when they are of the pause that the program is in: `pause_count` says after which pause they were
     /// asked for.
     fn take_frames(&mut self, pause_count: u64, frames: PausedFrames, step: &mut DebugSessionStep) {
-        if pause_count == self.pause_count && matches!(self.state, DebugSessionState::Paused { .. }) {
+        if self.is_of_this_pause(pause_count) {
             self.frames = frames;
             step.events.push(DebugSessionEvent::FramesChanged);
         }
@@ -496,6 +554,18 @@ impl DebugSession {
             AnswerPurpose::ListingFrames { pause_count } => {
                 let frames = PausedFrames::Refused { reason: format!("The debugger could not list the frames: {message}") };
                 self.take_frames(pause_count, frames, step);
+            }
+            AnswerPurpose::ListingScopes { pause_count, frame_id } => {
+                if self.is_of_this_pause(pause_count) {
+                    let scopes = Err(format!("The debugger could not list the scopes: {message}"));
+                    step.events.push(DebugSessionEvent::ScopesListed { frame_id, scopes });
+                }
+            }
+            AnswerPurpose::ListingVariables { pause_count, set, first } => {
+                if self.is_of_this_pause(pause_count) {
+                    let variables = Err(format!("The debugger could not list the variables: {message}"));
+                    step.events.push(DebugSessionEvent::VariablesListed { set, first, variables });
+                }
             }
             AnswerPurpose::SettingBreakpoints { revision } => {
                 if let Some(file) = self.answered_breakpoints(revision) {

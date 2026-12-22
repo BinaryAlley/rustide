@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use rustide_debug_adapter::{
-    AdapterBreakpointId, AdapterRequest, BreakpointLine, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterEvent, DebuggedThreadId, LaunchRequest,
-    OutputCategory, PauseReason, SourceFile,
+    AdapterBreakpointId, AdapterRequest, BreakpointLine, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterEvent, DebuggedThreadId, DebuggedVariable,
+    LaunchRequest, OutputCategory, PauseReason, SourceFile, VariableScope, VariableSetId,
     fixtures::{FakeAdapterProcess, FakeDebugAdapter},
 };
 use serde_json::{Value, json};
@@ -1200,4 +1200,123 @@ fn handle_event_when_a_breakpoint_changes_before_the_answer_that_names_it_should
     ];
     assert_eq!(after_the_answer, expected);
     assert_eq!(cart_breakpoints(&played), [SessionBreakpoint { line: 1, binding: BreakpointBinding::NotBound { reason: waiting.to_owned() } }]);
+}
+
+/// Returns the set of variables that the debugger names with `reference`, which must not be zero.
+fn variable_set(reference: u32) -> VariableSetId {
+    VariableSetId::from_reference(reference).expect("a reference that is not zero names a set")
+}
+
+/// Covers VARIABLES-010: the scopes of a frame are asked of the debugger while the program is paused, and handed on as it gives them.
+#[test]
+fn list_scopes_when_the_program_is_paused_should_ask_the_debugger_and_hand_on_its_scopes() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    let frame_id = CallFrameId::new(10);
+
+    // Act
+    let asked = played.run(|session| session.list_scopes(frame_id));
+    let (sequence, request) = played.receive().expect("the session asks the debugger");
+    let said = json!({"scopes": [{"expensive": false, "name": "Locals", "namedVariables": 5, "variablesReference": 1}]});
+    let answered = played.answer(sequence, &request, &said);
+
+    // Assert
+    assert_eq!((asked, answered), (Ok(()), Some(())));
+    assert_eq!(request, AdapterRequest::Scopes { frame_id });
+    let locals = VariableScope { name: "Locals".to_owned(), variables: Some(variable_set(1)), named_count: Some(5) };
+    assert_eq!(played.events.last(), Some(&DebugSessionEvent::ScopesListed { frame_id, scopes: Ok(vec![locals]) }));
+}
+
+/// Covers VARIABLES-004 and VARIABLES-051: the variables of a set are asked for in the part that is wanted, and handed on as the debugger gives them.
+#[test]
+fn list_variables_when_the_program_is_paused_should_ask_for_the_part_and_hand_on_its_variables() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    let set = variable_set(7);
+
+    // Act
+    let asked = played.run(|session| session.list_variables(set, 100, 50));
+    let (sequence, request) = played.receive().expect("the session asks the debugger");
+    let said = json!({"variables": [{"evaluateName": "cart.Owner", "name": "Owner", "type": "string", "value": "\"Ada\"", "variablesReference": 0}]});
+    let answered = played.answer(sequence, &request, &said);
+
+    // Assert
+    assert_eq!((asked, answered), (Ok(()), Some(())));
+    assert_eq!(request, AdapterRequest::Variables { set, first: 100, count: 50 });
+    let owner = DebuggedVariable {
+        name: "Owner".to_owned(),
+        value: "\"Ada\"".to_owned(),
+        type_name: "string".to_owned(),
+        evaluate_name: "cart.Owner".to_owned(),
+        members: None,
+        named_count: None,
+    };
+    assert_eq!(played.events.last(), Some(&DebugSessionEvent::VariablesListed { set, first: 100, variables: Ok(vec![owner]) }));
+}
+
+/// Covers VARIABLES-007: the debugger's names for frames and sets of variables hold only while the program is paused, so nothing is asked otherwise.
+#[test]
+fn list_scopes_and_list_variables_when_the_program_is_not_paused_should_return_not_paused() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    let waiting_before = played.pending.len();
+
+    // Act
+    let scopes = played.run(|session| session.list_scopes(CallFrameId::new(10)));
+    let variables = played.run(|session| session.list_variables(variable_set(7), 0, 0));
+
+    // Assert
+    let expected = Err(DebugSessionError::NotPaused { state: DebugSessionState::Running });
+    assert_eq!((scopes, variables), (expected.clone(), expected));
+    assert_eq!(played.pending.len(), waiting_before);
+}
+
+/// Covers AGENTS.md rule 30: when the debugger refuses to list scopes or variables, the reason is handed on in their place, and the session goes on.
+#[test]
+fn handle_answer_when_the_debugger_refuses_scopes_or_variables_should_hand_on_the_reason() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    let frame_id = CallFrameId::new(10);
+    let set = variable_set(7);
+
+    // Act
+    let asked_scopes = played.run(|session| session.list_scopes(frame_id));
+    let refused_scopes = played.refuse_next("the frame is gone");
+    let scopes_event = played.events.last().cloned();
+    let asked_variables = played.run(|session| session.list_variables(set, 0, 0));
+    let refused_variables = played.refuse_next("the value is gone");
+    let variables_event = played.events.last().cloned();
+
+    // Assert
+    assert_eq!((asked_scopes, asked_variables), (Ok(()), Ok(())));
+    assert_eq!((refused_scopes, refused_variables), (Some(AdapterRequest::Scopes { frame_id }), Some(AdapterRequest::Variables { set, first: 0, count: 0 })));
+    let has_scopes_reason = matches!(&scopes_event, Some(DebugSessionEvent::ScopesListed { frame_id: of, scopes: Err(reason) }) if *of == frame_id && reason.contains("the frame is gone"));
+    let has_variables_reason = matches!(
+        &variables_event,
+        Some(DebugSessionEvent::VariablesListed { set: of, first: 0, variables: Err(reason) }) if *of == set && reason.contains("the value is gone")
+    );
+    assert!(has_scopes_reason && has_variables_reason, "events: {scopes_event:?}, {variables_event:?}");
+    assert!(matches!(played.session.state(), DebugSessionState::Paused { .. }), "state: {:?}", played.session.state());
+}
+
+/// Covers VARIABLES-007: an answer that was asked for in an earlier pause says nothing about the program as it stands now, and is dropped.
+#[test]
+fn handle_answer_when_the_program_ran_on_since_should_drop_the_scopes_and_variables() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    played.run(|session| session.list_scopes(CallFrameId::new(10))).expect("the program is paused");
+    played.run(|session| session.list_variables(variable_set(7), 0, 0)).expect("the program is paused");
+    let (scopes_sequence, scopes_request) = played.receive().expect("the session asks for the scopes");
+    let (variables_sequence, variables_request) = played.receive().expect("the session asks for the variables");
+    played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+    played.report(paused(PauseReason::Step, Some(MAIN_THREAD)));
+
+    // Act
+    let scopes = played.answer(scopes_sequence, &scopes_request, &json!({"scopes": []}));
+    let variables = played.answer(variables_sequence, &variables_request, &json!({"variables": []}));
+
+    // Assert
+    assert_eq!((scopes, variables), (Some(()), Some(())));
+    let is_listing = |event: &DebugSessionEvent| matches!(event, DebugSessionEvent::ScopesListed { .. } | DebugSessionEvent::VariablesListed { .. });
+    assert!(!played.events.iter().any(is_listing), "events: {:?}", played.events);
 }

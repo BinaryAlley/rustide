@@ -8,8 +8,8 @@ use std::{
 
 use async_channel::Receiver;
 use rustide_debug_adapter::{
-    AdapterRequest, BreakpointLine, DebugAdapterClient, DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason, SourceFile,
-    fixtures::FakeDebugAdapter,
+    AdapterRequest, BreakpointLine, CallFrameId, DebugAdapterClient, DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason,
+    SourceFile, VariableScope, VariableSetId, fixtures::FakeDebugAdapter,
 };
 use rustide_workspace::{
     BreakpointBinding, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PausedFrames, PendingDebugAnswer,
@@ -64,8 +64,20 @@ impl DrivenSession {
     /// Brings the session the answers it waits for and the debugger's events until `is_met` holds, and returns whether it came to hold before the debugger
     /// had nothing more to say.
     pub(crate) fn drive_until(&mut self, is_met: impl Fn(&DebugSession) -> bool) -> bool {
+        self.drive(|driven| is_met(&driven.session))
+    }
+
+    /// Brings the session the answers it waits for and the debugger's events until something happened in it that `is_wanted` holds for, and returns
+    /// whether that came before the debugger had nothing more to say.
+    fn drive_until_happened(&mut self, is_wanted: impl Fn(&DebugSessionEvent) -> bool) -> bool {
+        self.drive(|driven| driven.events.iter().any(&is_wanted))
+    }
+
+    /// Brings the session the answers it waits for and the debugger's events until `is_met` holds, and returns whether it came to hold before the
+    /// debugger had nothing more to say.
+    fn drive(&mut self, is_met: impl Fn(&Self) -> bool) -> bool {
         loop {
-            if is_met(&self.session) {
+            if is_met(self) {
                 return true;
             }
             let step = if let Some(pending) = self.pending.pop_front() {
@@ -292,4 +304,50 @@ fn debug_session_when_breakpoints_are_set_before_and_during_the_session_should_k
     let let_go = position(&AdapterRequest::ConfigurationDone);
     assert!(told_first.is_some() && told_first < let_go, "requests: {requests:?}");
     assert!(position(&AdapterRequest::SetBreakpoints { source: till, breakpoints: vec![BreakpointLine { line: 30 }] }) > let_go, "requests: {requests:?}");
+}
+
+/// Covers VARIABLES-004 and VARIABLES-010: while the program is paused, the scopes of a frame and the variables of a scope are listed as the debugger
+/// gives them.
+#[test]
+fn debug_session_when_the_program_is_paused_should_list_the_scopes_of_a_frame_and_their_variables() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let variable = |name: &str, value: &str| json!({"name": name, "value": value, "type": "int", "evaluateName": name, "variablesReference": 0});
+    fake_adapter.set_variables(1, vec![variable("price", "21"), variable("total", "0")]);
+    let client = fake_adapter.client();
+    let mut driven = DrivenSession::start(fake_adapter, client, launch(true));
+    let frame_id = CallFrameId::new(0);
+    let locals = VariableSetId::from_reference(1).expect("a reference that is not zero names a set");
+
+    // Act
+    let has_paused = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Paused { .. }));
+    let asked_scopes = driven.session.list_scopes(frame_id).map(|step| driven.take(step));
+    let has_scopes = driven.drive_until_happened(|event| matches!(event, DebugSessionEvent::ScopesListed { .. }));
+    let asked_variables = driven.session.list_variables(locals, 0, 0).map(|step| driven.take(step));
+    let has_variables = driven.drive_until_happened(|event| matches!(event, DebugSessionEvent::VariablesListed { .. }));
+
+    // Assert
+    assert_eq!((has_paused, has_scopes, has_variables), (true, true, true));
+    assert_eq!((asked_scopes, asked_variables), (Ok(()), Ok(())));
+    let scope = VariableScope { name: "Locals".to_owned(), variables: Some(locals), named_count: Some(2) };
+    assert!(driven.events.contains(&DebugSessionEvent::ScopesListed { frame_id, scopes: Ok(vec![scope]) }), "events: {:?}", driven.events);
+    let listed: Vec<(String, String)> = driven
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            DebugSessionEvent::VariablesListed { variables: Ok(variables), .. } => Some(variables.clone()),
+            DebugSessionEvent::VariablesListed { variables: Err(_), .. }
+            | DebugSessionEvent::StateChanged
+            | DebugSessionEvent::FramesChanged
+            | DebugSessionEvent::BreakpointsChanged
+            | DebugSessionEvent::ScopesListed { .. }
+            | DebugSessionEvent::Output { .. }
+            | DebugSessionEvent::ModuleLoaded { .. }
+            | DebugSessionEvent::ThreadEnded { .. }
+            | DebugSessionEvent::CommandRefused { .. } => None,
+        })
+        .flatten()
+        .map(|listed_variable| (listed_variable.name, listed_variable.value))
+        .collect();
+    assert_eq!(listed, [("price".to_owned(), "21".to_owned()), ("total".to_owned(), "0".to_owned())]);
 }

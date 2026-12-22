@@ -1,6 +1,6 @@
 //! The [`PendingDebugAnswer`] and [`DebugAnswer`] types.
 
-use rustide_debug_adapter::{AdapterResponse, DebugAdapterError, PendingAdapterResponse};
+use rustide_debug_adapter::{AdapterResponse, CallFrameId, DebugAdapterError, PendingAdapterResponse, VariableSetId};
 
 /// What a [`crate::DebugSession`] asked the debugger for, by which it knows what an answer means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +29,22 @@ pub(crate) enum AnswerPurpose {
     ListingFrames {
         /// How often the session had paused when it asked.
         pause_count: u64,
+    },
+    /// Asking for the scopes of a frame.
+    ListingScopes {
+        /// How often the session had paused when it asked.
+        pause_count: u64,
+        /// The frame.
+        frame_id: CallFrameId,
+    },
+    /// Asking for variables of a set.
+    ListingVariables {
+        /// How often the session had paused when it asked.
+        pause_count: u64,
+        /// The set.
+        set: VariableSetId,
+        /// How many of the set's first variables were left out.
+        first: u32,
     },
     /// Telling the breakpoints of a source file.
     SettingBreakpoints {
