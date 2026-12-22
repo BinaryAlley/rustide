@@ -204,8 +204,10 @@ questions.
   (public documentation). So does giving it the focus by other means, such as its shortcut or the View menu. When it
   loses the focus, it slides out of view again (public documentation). Clicking the tab of the window that is already
   slid into view slides it back in, collapsing it; a click on another auto-hide tab shows that other window instead
-  (operator, 2026-12-22). A press on an auto-hide tab is not a click outside the slid-out window, so the window stays
-  out until the press is handled.
+  (operator, 2026-12-22). A press on an auto-hide tab is not a click outside the slid-out window, and it moves the
+  focus nowhere, so the window that is out keeps the focus and stays out until the click is handled; otherwise the
+  window would slide back on the press and the click would show it again (operator, 2026-12-22: in the main window the
+  second click showed the window again with a flicker).
   - Moving or resting the pointer over the tab shows nothing. This is the setting
     `docking.show-auto-hidden-windows-on-hover` (options page, "Show auto-hidden windows on mouse over"), **off by
     default** (operator, 2026-12-18), which agents may change.

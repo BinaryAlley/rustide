@@ -296,6 +296,35 @@ fn slide_in_when_the_empty_document_area_is_clicked_should_give_the_focus_to_the
     focus_shell.check(None, "click on the empty document area");
 }
 
+/// Covers DOCK-033 and DOCK-044: in the main window, a click on the tab of the auto-hidden window that is out and has the focus slides it back and leaves it
+/// in, and the next click on the tab shows it again with the focus.
+#[test]
+fn click_when_the_tab_of_the_window_that_is_out_is_clicked_should_slide_it_in_until_the_next_click() {
+    for has_document in [true, false] {
+        // Arrange
+        let mut focus_shell = FocusShell::new().expect("the shell can be set up");
+        let path = has_document.then(|| focus_shell.shell.open("first.txt"));
+        focus_shell.run_for(AUTO_HIDE, EXPLORER);
+        focus_shell.shell.show(EXPLORER);
+        let holder_before = focus_shell.holder();
+
+        // Act
+        focus_shell.click("auto-hide-tab-explorer");
+        let is_drawn_after_one_click = focus_shell.window.debug_bounds(EXPLORER.as_str()).is_some();
+        let holder_after_one_click = focus_shell.holder();
+        focus_shell.click("auto-hide-tab-explorer");
+
+        // Assert
+        let case = format!("with a document: {has_document}");
+        let expected_holder = path.map_or(Holder::Other, Holder::Document);
+        assert_eq!(holder_before, Holder::ToolWindow(EXPLORER), "{case}");
+        assert!(!is_drawn_after_one_click, "{case}: the click on the tab of the window that is out showed it again");
+        assert_eq!(holder_after_one_click, expected_holder, "{case}: the focus stayed in the window that slid in");
+        assert!(focus_shell.window.debug_bounds(EXPLORER.as_str()).is_some(), "{case}: the second click did not show the window");
+        assert_eq!(focus_shell.holder(), Holder::ToolWindow(EXPLORER), "{case}: the window that is shown again has no focus");
+    }
+}
+
 /// Covers DOCK-009 and DOCK-044: the window that floats is the one the system gives the keys to; when it closes, the main window is, with the focus in the
 /// active document or in the window itself.
 #[test]

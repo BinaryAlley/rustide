@@ -675,7 +675,10 @@ impl DockArea {
                 if side == DockSide::Bottom { tab.flex_col().child(label).child(bar_element) } else { tab.flex_col().child(bar_element).child(label) }
             };
             let click_docking = docking.clone();
+            // A press on a tab leaves the focus where it is: the main window would take it otherwise, which slides the window that is out back in before the
+            // click arrives, so that the click would show it again instead of hiding it (DOCK-033).
             tab.child(record_tab_bounds(id, Rc::clone(&tab_bounds)))
+                .on_mouse_down(MouseButton::Left, |_, press_window, _| press_window.prevent_default())
                 .on_click(move |_, _, click_app| click_auto_hide_tab(&click_docking, id, click_app))
                 .on_hover(move |is_hovered, _, hover_app| {
                     if *is_hovered && SettingsRegistry::get(hover_app, &SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER) {
