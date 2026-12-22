@@ -25,6 +25,11 @@ pub(crate) enum AnswerPurpose {
     Pausing,
     /// Asking which threads the program has, to pause one of them.
     FindingThreadToPause,
+    /// Asking for the frames of the thread that paused.
+    ListingFrames {
+        /// How often the session had paused when it asked.
+        pause_count: u64,
+    },
 }
 
 /// An answer of the debugger that a [`crate::DebugSession`] waits for. Dropping it tells the debugger that its request is not wanted any more

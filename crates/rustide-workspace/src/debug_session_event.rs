@@ -7,6 +7,8 @@ use rustide_debug_adapter::{DebuggedThreadId, OutputCategory};
 pub enum DebugSessionEvent {
     /// The session is in another state, or more is known of its program: read it from the session.
     StateChanged,
+    /// What the session knows of the frames of the thread that paused changed.
+    FramesChanged,
     /// The program or the debugger wrote `text`, which is one or more whole lines, or what was left of a line when the session ended (DEBUGRUN-006).
     Output {
         /// Who wrote it, and where.

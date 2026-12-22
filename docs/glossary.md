@@ -397,6 +397,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
   paused, runs on, wrote something, loaded a module, ended.
 - **Frame**: one call on the call stack of a paused thread, with the statement it is at (`CallFrame`). The debugger
   lists the newest first. A frame without a source file belongs to code whose source the debugger does not know.
+  A debugging session knows the newest frames of the thread that paused, or why the debugger did not list them
+  (`PausedFrames`), and forgets them when the program runs on.
 - **Pause reason**: why the debugged program paused (`PauseReason`): a step ended, a breakpoint, an exception, the user
   asked, or the program's first statement.
 - **Answer time limit**: how long a request to the debugger may wait for its answer before the debugger counts as not

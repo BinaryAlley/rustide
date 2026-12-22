@@ -4,12 +4,15 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use rustide_debug_adapter::{
-    AdapterRequest, DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason,
+    AdapterRequest, CallFrame, CallFrameId, DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason, SourceFile,
     fixtures::{FakeAdapterProcess, FakeDebugAdapter},
 };
 use serde_json::{Value, json};
 
-use crate::{DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PendingDebugAnswer};
+use crate::{
+    DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, LISTED_FRAME_LIMIT, PausedFrames,
+    PendingDebugAnswer,
+};
 
 /// The thread that the program of these tests starts with.
 const MAIN_THREAD: DebuggedThreadId = DebuggedThreadId::new(4348);
@@ -74,10 +77,12 @@ impl PlayedSession {
         Some(played)
     }
 
-    /// Starts a session and plays the debugger until the program is paused at a breakpoint on [`MAIN_THREAD`].
+    /// Starts a session and plays the debugger until the program is paused at a breakpoint on [`MAIN_THREAD`] and the debugger has listed its frames, of
+    /// which there are none.
     fn start_paused() -> Option<Self> {
         let mut played = Self::start_running()?;
         played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+        played.list_frames(&json!([]))?;
         Some(played)
     }
 
@@ -112,6 +117,15 @@ impl PlayedSession {
         let step = self.session.handle_answer(answer);
         self.take(step);
         Some(())
+    }
+
+    /// Answers the session's next request, which asks for the frames of the thread that paused, with `frames`, each as the protocol writes a frame, and
+    /// returns the request.
+    fn list_frames(&mut self, frames: &Value) -> Option<AdapterRequest> {
+        let (sequence, request) = self.receive()?;
+        let count = frames.as_array().map_or(0, Vec::len);
+        self.answer(sequence, &request, &json!({"stackFrames": frames, "totalFrames": count}))?;
+        Some(request)
     }
 
     /// Answers the session's next request as a debugger that did what was asked, and returns the request.
@@ -513,6 +527,7 @@ fn pause_when_the_program_does_not_run_should_fail_with_the_state_and_change_not
 fn resume_when_the_program_is_paused_should_ask_the_debugger_and_stay_paused_until_it_answers() {
     // Arrange
     let mut played = PlayedSession::start_paused().expect("the program is paused");
+    let events_before = played.events.len();
 
     // Act
     let outcome = played.run(DebugSession::resume);
@@ -525,7 +540,7 @@ fn resume_when_the_program_is_paused_should_ask_the_debugger_and_stay_paused_unt
     assert_eq!(asked.map(|(_, request)| request), Some(AdapterRequest::Resume { thread_id: MAIN_THREAD }));
     assert_eq!(before_answer, paused_state(PauseReason::Breakpoint, Some(MAIN_THREAD)));
     assert_eq!(played.session.state(), &DebugSessionState::Running);
-    assert_eq!(played.events.last(), Some(&DebugSessionEvent::StateChanged));
+    assert_eq!(played.events.get(events_before..), Some([DebugSessionEvent::StateChanged, DebugSessionEvent::FramesChanged].as_slice()));
 }
 
 /// Covers DEBUGRUN-076: an answer that comes after the program has paused again says nothing about that pause, so the session stays paused.
@@ -583,12 +598,13 @@ fn resume_when_the_debugger_was_asked_already_should_fail_until_the_program_has_
     let waiting_after_second = played.pending.len();
     played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
     played.report(paused(PauseReason::Step, Some(MAIN_THREAD)));
+    let waiting_before_third = played.pending.len();
     let third = played.run(DebugSession::resume);
 
     // Assert
     assert_eq!(second, Err(DebugSessionError::AlreadyResuming));
     assert_eq!(waiting_after_second, 1);
-    assert_eq!((third, played.pending.len()), (Ok(()), 2));
+    assert_eq!((third, played.pending.len() > waiting_before_third), (Ok(()), true));
 }
 
 /// Covers DEBUGRUN-075: a pause whose thread the debugger did not tell runs on by a thread that it told before; with none, Continue fails.
@@ -600,6 +616,7 @@ fn resume_when_the_pause_names_no_thread_should_use_a_known_thread_or_fail_witho
     let mut without_thread = PlayedSession::start_running().expect("the program runs");
     without_thread.report(DebugAdapterEvent::ThreadExited { thread_id: MAIN_THREAD });
     without_thread.report(paused(PauseReason::Requested, None));
+    with_thread.list_frames(&json!([])).expect("the session asks for the frames by the thread it knows");
 
     // Act
     let known = with_thread.run(DebugSession::resume);
@@ -656,7 +673,7 @@ fn stop_when_the_session_has_not_ended_should_end_it_at_once_and_end_the_debugge
 
         // Assert
         assert_eq!(played.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Stopped));
-        assert_eq!(played.events.get(events_before..), Some([DebugSessionEvent::StateChanged].as_slice()));
+        assert_eq!(played.events.get(events_before), Some(&DebugSessionEvent::StateChanged));
         assert!(played.process.wait_until_closed(), "the debugger is ended with the session");
     }
 }
@@ -794,6 +811,149 @@ fn step_when_the_debugger_refuses_should_stay_paused_and_report_the_refusal() {
     );
     assert!(reported, "events: {:?}", played.events);
     assert_eq!(again, Ok(()));
+}
+
+/// Returns the frame of the method `name` at `line` of `Cart.cs`, as the protocol writes it.
+fn frame_json(id: i64, name: &str, line: u32) -> Value {
+    json!({"id": id, "name": name, "line": line, "column": 9, "endLine": line, "endColumn": 30, "moduleId": "m", "source": {"name": "Cart.cs", "path": "shop/Cart.cs"}})
+}
+
+/// Returns the frame that [`frame_json`] writes.
+fn frame(id: i64, name: &str, line: u32) -> CallFrame {
+    CallFrame {
+        id: CallFrameId::new(id),
+        name: name.to_owned(),
+        source: Some(SourceFile { name: "Cart.cs".to_owned(), path: "shop/Cart.cs".to_owned() }),
+        line,
+        column: 9,
+        end_line: line,
+        end_column: 30,
+        module_id: "m".to_owned(),
+    }
+}
+
+/// Covers DEBUGRUN-050 and DEBUGRUN-056: a pause makes the session ask for the newest frames of the thread that paused, and for no more than the limit;
+/// until the debugger has answered, the frames are not known.
+#[test]
+fn handle_event_when_the_program_pauses_should_ask_for_the_newest_frames_of_the_thread_that_paused() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+
+    // Act
+    played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    let asked = played.receive().map(|(_, request)| request);
+
+    // Assert
+    assert_eq!(asked, Some(AdapterRequest::StackTrace { thread_id: MAIN_THREAD, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT }));
+    assert_eq!(played.session.frames(), &PausedFrames::Unknown);
+    assert_eq!(played.pending.len(), 1);
+}
+
+/// Covers DEBUGRUN-050 and DEBUGRUN-056: the frames that the debugger lists are kept, the newest first, with how many there are, and the session says
+/// that they changed.
+#[test]
+fn handle_answer_when_the_debugger_lists_the_frames_should_keep_them_and_say_that_they_changed() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    let (sequence, request) = played.receive().expect("the session asks for the frames");
+    let events_before = played.events.len();
+    let listed = json!({"stackFrames": [frame_json(10, "Shop.App.Cart.Total()", 22), frame_json(11, "Shop.App.Program.Main()", 9)], "totalFrames": 5000});
+
+    // Act
+    let answered = played.answer(sequence, &request, &listed);
+
+    // Assert
+    assert_eq!(answered, Some(()));
+    let frames = vec![frame(10, "Shop.App.Cart.Total()", 22), frame(11, "Shop.App.Program.Main()", 9)];
+    assert_eq!(played.session.frames(), &PausedFrames::Listed { frames, total_count: Some(5000) });
+    assert_eq!(played.events.get(events_before..), Some([DebugSessionEvent::FramesChanged].as_slice()));
+    assert_eq!(played.session.state(), &paused_state(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+}
+
+/// Covers DEBUGRUN-050: frames that the debugger lists for an earlier pause say nothing about the present one, so they are dropped.
+#[test]
+fn handle_answer_when_the_frames_belong_to_an_earlier_pause_should_drop_them() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    let (first_sequence, first_request) = played.receive().expect("the session asks for the frames of the first pause");
+    played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+    played.report(paused(PauseReason::Step, Some(MAIN_THREAD)));
+    let (second_sequence, second_request) = played.receive().expect("the session asks for the frames of the second pause");
+
+    // Act
+    let first = played.answer(first_sequence, &first_request, &json!({"stackFrames": [frame_json(10, "Shop.App.Cart.Total()", 22)], "totalFrames": 1}));
+    let after_first = played.session.frames().clone();
+    let second = played.answer(second_sequence, &second_request, &json!({"stackFrames": [frame_json(20, "Shop.App.Program.Main()", 9)], "totalFrames": 1}));
+
+    // Assert
+    assert_eq!((first, second), (Some(()), Some(())));
+    assert_eq!(after_first, PausedFrames::Unknown);
+    assert_eq!(played.session.frames(), &PausedFrames::Listed { frames: vec![frame(20, "Shop.App.Program.Main()", 9)], total_count: Some(1) });
+}
+
+/// Covers DEBUGRUN-043 and DEBUGRUN-055: when the program runs on or the session ends, the frames are forgotten, and the session says so.
+#[test]
+fn handle_event_when_the_program_runs_on_or_the_session_ends_should_forget_the_frames() {
+    // Arrange
+    let mut resumed = PlayedSession::start_running().expect("the program runs");
+    let mut stopped = PlayedSession::start_running().expect("the program runs");
+    for played in [&mut resumed, &mut stopped] {
+        played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+        played.list_frames(&json!([frame_json(10, "Shop.App.Cart.Total()", 22)])).expect("the session asks for the frames");
+    }
+    let (resumed_before, stopped_before) = (resumed.events.len(), stopped.events.len());
+    let were_listed = [&resumed, &stopped].map(|played| matches!(played.session.frames(), PausedFrames::Listed { .. }));
+
+    // Act
+    resumed.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+    let step = stopped.session.stop();
+    stopped.take(step);
+
+    // Assert
+    assert_eq!(were_listed, [true, true]);
+    assert_eq!((resumed.session.frames(), stopped.session.frames()), (&PausedFrames::Unknown, &PausedFrames::Unknown));
+    let has_said_so = |events: Option<&[DebugSessionEvent]>| events.is_some_and(|events| events.contains(&DebugSessionEvent::FramesChanged));
+    assert_eq!((has_said_so(resumed.events.get(resumed_before..)), has_said_so(stopped.events.get(stopped_before..))), (true, true));
+}
+
+/// Covers DEBUGRUN-056 and AGENTS.md rule 30: when the debugger refuses to list the frames, the session stays paused and keeps the debugger's words in
+/// place of the frames.
+#[test]
+fn handle_answer_when_the_debugger_refuses_to_list_the_frames_should_keep_why() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    played.report(paused(PauseReason::Requested, Some(MAIN_THREAD)));
+
+    // Act
+    let refused = played.refuse_next("the thread is in native code");
+
+    // Assert
+    assert_eq!(refused, Some(AdapterRequest::StackTrace { thread_id: MAIN_THREAD, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT }));
+    let is_kept = matches!(played.session.frames(), PausedFrames::Refused { reason } if reason.contains("the thread is in native code"));
+    assert!(is_kept, "frames: {:?}", played.session.frames());
+    assert_eq!(played.session.state(), &paused_state(PauseReason::Requested, Some(MAIN_THREAD)));
+    assert_eq!(played.events.last(), Some(&DebugSessionEvent::FramesChanged));
+}
+
+/// Covers DEBUGRUN-050: a pause whose thread the debugger did not tell asks for the frames of a thread that it told before; without any, nothing is asked
+/// and the frames stay unknown.
+#[test]
+fn handle_event_when_the_pause_names_no_thread_should_ask_for_the_frames_of_a_known_thread_or_ask_nothing() {
+    // Arrange
+    let mut with_thread = PlayedSession::start_running().expect("the program runs");
+    let mut without_thread = PlayedSession::start_running().expect("the program runs");
+    without_thread.report(DebugAdapterEvent::ThreadExited { thread_id: MAIN_THREAD });
+
+    // Act
+    with_thread.report(paused(PauseReason::Requested, None));
+    without_thread.report(paused(PauseReason::Requested, None));
+    let asked = with_thread.receive().map(|(_, request)| request);
+
+    // Assert
+    assert_eq!(asked, Some(AdapterRequest::StackTrace { thread_id: MAIN_THREAD, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT }));
+    assert_eq!((without_thread.pending.len(), without_thread.session.frames()), (0, &PausedFrames::Unknown));
 }
 
 #[test]

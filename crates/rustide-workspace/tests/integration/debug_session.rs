@@ -10,7 +10,10 @@ use async_channel::Receiver;
 use rustide_debug_adapter::{
     AdapterRequest, DebugAdapterClient, DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason, fixtures::FakeDebugAdapter,
 };
-use rustide_workspace::{DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PendingDebugAnswer};
+use rustide_workspace::{
+    DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PausedFrames, PendingDebugAnswer,
+};
+use serde_json::json;
 
 /// Returns the program that the sessions of these tests debug, pausing at its first statement when `should_stop_at_entry` says so.
 fn launch(should_stop_at_entry: bool) -> LaunchRequest {
@@ -111,9 +114,11 @@ fn debug_session_when_a_program_is_started_paused_resumed_and_ends_should_follow
         AdapterRequest::Pause { thread_id },
         AdapterRequest::Resume { thread_id },
     ];
-    // The session asks for the threads first when it is told to pause before the debugger named one, which depends on how fast the debugger is.
-    let asked_without_threads: Vec<AdapterRequest> = program.requests().into_iter().filter(|request| request != &AdapterRequest::Threads).collect();
-    assert_eq!(asked_without_threads, asked);
+    // The session asks for the threads first when it is told to pause before the debugger named one, which depends on how fast the debugger is, and for
+    // the frames after each pause.
+    let is_of_the_program = |request: &AdapterRequest| !matches!(request, AdapterRequest::Threads | AdapterRequest::StackTrace { .. });
+    let asked_of_the_program: Vec<AdapterRequest> = program.requests().into_iter().filter(is_of_the_program).collect();
+    assert_eq!(asked_of_the_program, asked);
 }
 
 /// Covers DEBUGRUN-021 as far as the session goes: a program that is to stop at its first statement is paused there.
@@ -210,4 +215,35 @@ fn debug_session_when_the_program_pauses_at_its_first_statement_and_takes_a_step
     assert_eq!(at_entry, DebugSessionState::Paused { reason: PauseReason::Entry, thread_id: Some(thread_id), text: None });
     assert_eq!(driven.session.state(), &DebugSessionState::Paused { reason: PauseReason::Step, thread_id: Some(thread_id), text: None });
     assert!(program.requests().contains(&AdapterRequest::StepOver { thread_id }), "requests: {:?}", program.requests());
+}
+
+/// Covers DEBUGRUN-050 and DEBUGRUN-043: when the program pauses, the session comes to know the frames that the debugger lists, and forgets them when the
+/// program runs on.
+#[test]
+fn debug_session_when_the_program_pauses_should_know_the_frames_until_it_runs_on() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let source = json!({"name": "Cart.cs", "path": "shop/Cart.cs"});
+    fake_adapter.set_frames(vec![
+        json!({"id": 10, "name": "Shop.App.Cart.Total()", "line": 22, "column": 9, "endLine": 22, "endColumn": 30, "moduleId": "m", "source": source}),
+        json!({"id": 11, "name": "System.Environment.CallEntryPoint()", "line": 0, "column": 0, "endLine": 0, "endColumn": 0, "moduleId": ""}),
+    ]);
+    let client = fake_adapter.client();
+    let mut driven = DrivenSession::start(fake_adapter, client, launch(true));
+
+    // Act
+    let has_listed = driven.drive_until(|session| matches!(session.frames(), PausedFrames::Listed { .. }));
+    let while_paused = driven.session.frames().clone();
+    let resumed = driven.session.resume().map(|step| driven.take(step));
+    let has_run_on = driven.drive_until(|session| session.state() == &DebugSessionState::Running);
+
+    // Assert
+    assert_eq!((has_listed, resumed, has_run_on), (true, Ok(()), true));
+    let names = match while_paused {
+        PausedFrames::Listed { frames, total_count } => (frames.into_iter().map(|frame| frame.name).collect::<Vec<String>>(), total_count),
+        PausedFrames::Unknown | PausedFrames::Refused { .. } => (Vec::new(), None),
+    };
+    assert_eq!(names, (vec!["Shop.App.Cart.Total()".to_owned(), "System.Environment.CallEntryPoint()".to_owned()], Some(2)));
+    assert_eq!(driven.session.frames(), &PausedFrames::Unknown);
+    assert!(driven.events.contains(&DebugSessionEvent::FramesChanged), "events: {:?}", driven.events);
 }

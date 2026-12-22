@@ -547,7 +547,8 @@ fn write_when_the_settings_file_is_empty_should_start_with_the_changes() {
 }
 
 /// Covers DEBUGRUN-026 and AGENTS.md rule 30: a debugger that reports what cannot be, in an order that cannot be, leaves the session in a state that the
-/// debugger did report, asks the debugger nothing, and never panics; one megabyte without an end of line is kept until the session ends.
+/// debugger did report, asks the debugger for nothing but the frames after each pause, and never panics; one megabyte without an end of line is kept
+/// until the session ends.
 #[test]
 fn handle_event_when_the_debugger_reports_what_cannot_be_should_stay_in_a_reported_state_without_panicking() {
     // Arrange
@@ -596,7 +597,7 @@ fn handle_event_when_the_debugger_reports_what_cannot_be_should_stay_in_a_report
     events.extend(session.handle_event(DebugAdapterEvent::Terminated).events);
 
     // Assert
-    assert_eq!(asked, 1, "only the opening of the conversation was asked");
+    assert_eq!(asked, 3, "the opening of the conversation was asked, and the frames after each of the two pauses");
     assert_eq!(while_hostile, DebugSessionState::Paused { reason: PauseReason::Entry, thread_id: None, text: None });
     assert_eq!(pause_count, 2);
     assert_eq!(session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: Some(i64::MIN) }));

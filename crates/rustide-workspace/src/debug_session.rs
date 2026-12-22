@@ -8,9 +8,12 @@ use rustide_debug_adapter::{
 };
 
 use crate::{
-    DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PendingDebugAnswer,
+    DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PausedFrames, PendingDebugAnswer,
     pending_debug_answer::{AnswerPurpose, DebugAnswer},
 };
+
+/// How many of the newest frames of the thread that paused a session asks the debugger for (DEBUGRUN-056).
+pub const LISTED_FRAME_LIMIT: u32 = 1_000;
 
 /// One debugging session: a program under the debugger, from the moment it is handed to the debugger until the session has ended (DEBUGRUN-001).
 ///
@@ -37,6 +40,8 @@ pub struct DebugSession {
     threads: BTreeSet<DebuggedThreadId>,
     /// How often the program has paused.
     pause_count: u64,
+    /// What is known of the frames of the thread that paused.
+    frames: PausedFrames,
     /// The exit code of the program, once the debugger told it.
     exit_code: Option<i64>,
     /// Whether the debugger was asked to let the program run on or take a step, and has neither answered nor said that the program runs.
@@ -58,6 +63,7 @@ impl DebugSession {
             process_id: None,
             threads: BTreeSet::new(),
             pause_count: 0,
+            frames: PausedFrames::Unknown,
             exit_code: None,
             is_resuming: false,
             unfinished_output: Vec::new(),
@@ -92,6 +98,12 @@ impl DebugSession {
         self.pause_count
     }
 
+    /// Returns what is known of the frames of the thread that paused (DEBUGRUN-050): nothing while the program is not paused, and after a pause until
+    /// the debugger has listed them.
+    pub const fn frames(&self) -> &PausedFrames {
+        &self.frames
+    }
+
     /// Takes `event`, which the debugger reported, and returns what follows from it. Nothing follows once the session has ended.
     pub fn handle_event(&mut self, event: DebugAdapterEvent) -> DebugSessionStep {
         let mut step = DebugSessionStep::default();
@@ -114,6 +126,11 @@ impl DebugSession {
                 self.is_resuming = false;
                 self.state = DebugSessionState::Paused { reason, thread_id, text };
                 step.events.push(DebugSessionEvent::StateChanged);
+                self.forget_frames(&mut step);
+                if let Some(thread_id) = thread_id.or_else(|| self.threads.first().copied()) {
+                    let request = AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT };
+                    self.ask(request, AnswerPurpose::ListingFrames { pause_count: self.pause_count }, &mut step);
+                }
             }
             DebugAdapterEvent::Resumed { .. } => self.run_on(&mut step),
             DebugAdapterEvent::ThreadStarted { thread_id } => {
@@ -258,6 +275,7 @@ impl DebugSession {
             self.is_resuming = false;
             self.state = DebugSessionState::Running;
             step.events.push(DebugSessionEvent::StateChanged);
+            self.forget_frames(step);
         }
     }
 
@@ -277,6 +295,30 @@ impl DebugSession {
                 }
             }
             AnswerPurpose::FindingThreadToPause => self.pause_one_of(response, step),
+            AnswerPurpose::ListingFrames { pause_count } => {
+                let frames = match response {
+                    AdapterResponse::Frames { frames, total_count } => PausedFrames::Listed { frames, total_count },
+                    AdapterResponse::Done | AdapterResponse::Threads(_) => PausedFrames::Refused { reason: "The debugger did not list the frames.".to_owned() },
+                };
+                self.take_frames(pause_count, frames, step);
+            }
+        }
+    }
+
+    /// Keeps `frames` as what is known of the frames, when they are of the pause that the program is in: `pause_count` says after which pause they were
+    /// asked for.
+    fn take_frames(&mut self, pause_count: u64, frames: PausedFrames, step: &mut DebugSessionStep) {
+        if pause_count == self.pause_count && matches!(self.state, DebugSessionState::Paused { .. }) {
+            self.frames = frames;
+            step.events.push(DebugSessionEvent::FramesChanged);
+        }
+    }
+
+    /// Forgets the frames, which hold only while the program stands still, and says so when there were any.
+    fn forget_frames(&mut self, step: &mut DebugSessionStep) {
+        if self.frames != PausedFrames::Unknown {
+            self.frames = PausedFrames::Unknown;
+            step.events.push(DebugSessionEvent::FramesChanged);
         }
     }
 
@@ -318,6 +360,10 @@ impl DebugSession {
             }
             AnswerPurpose::Pausing | AnswerPurpose::FindingThreadToPause => {
                 step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The program could not be paused: {message}") });
+            }
+            AnswerPurpose::ListingFrames { pause_count } => {
+                let frames = PausedFrames::Refused { reason: format!("The debugger could not list the frames: {message}") };
+                self.take_frames(pause_count, frames, step);
             }
         }
     }
@@ -361,6 +407,7 @@ impl DebugSession {
         self.is_resuming = false;
         self.state = DebugSessionState::Ended(end);
         step.events.push(DebugSessionEvent::StateChanged);
+        self.forget_frames(step);
     }
 }
 
