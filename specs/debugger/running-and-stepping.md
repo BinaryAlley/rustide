@@ -40,7 +40,11 @@ The stages are shared by the three specs of this folder.
   (observed; `starting` is a decision, no capture shows it).
 - **DEBUGRUN-002** (stage 1) — **Marks of a session** (observed while paused): the window title reads
   "Shop (Debugging)"; the status bar has its own color (THEMEDARK-308); Start becomes Continue; the controls of
-  DEBUGRUN-010 come onto the toolbar. The title while the program runs is "Shop (Running)" (inferred).
+  DEBUGRUN-010 come onto the toolbar. The title while the program runs is "Shop (Running)" (inferred). In Rustide the
+  title goes on with the product's name, as without a session: "Shop (Debugging) - Rustide". The words and the color
+  are there from the moment the session begins (DEBUGRUN-076) until it has ended: "(Running)" while the session is
+  `starting` or `running`, "(Debugging)" while it is `paused` (decision for `starting`; inferred that the color holds
+  while the program runs, open question 1). An agent reads the same from `debug.session`.
 - **DEBUGRUN-003** (stage 1) — **Arrangement of the windows.** A session has an arrangement of tool windows of its own.
   It comes when a session starts and goes when it ends, and what the user changes in it is kept for the next session
   (observed: both arrangements; the keeping is inferred). Documents stay as they are (observed). By default the bottom
@@ -157,6 +161,17 @@ The stages are shared by the three specs of this folder.
   message is at most 16 MiB long; a longer one counts as breaking down, and is not read.
 - **DEBUGRUN-027** (stage 1) — **A request that is no longer wanted** is cancelled at the debugger, and an answer that
   comes all the same is dropped (decision; AGENTS.md rule 26 asks the same of the language host).
+- **DEBUGRUN-028** (stage 1) — **Closing during a session** (inferred that the product asks; the words and the answers
+  are a decision). File > Exit, closing the main window and File > Close Solution do not go on while there is a
+  session. They ask first, with a question of the kind `debug.stop-before-closing` (QUESTION-050): its title is
+  "Rustide", it says that the program, which it names, is being debugged and that closing ends the session and the
+  program, and its answers are Stop Debugging, the default, and Cancel, the way out. Stop Debugging ends the session as
+  DEBUGRUN-022 does and then goes on with what was asked for, which may ask about unsaved changes next (EDITOR-121).
+  Cancel leaves everything as it is. An agent may answer Stop Debugging only with Run Programs (DEBUGRUN-078), and
+  before an exit only with Exit Rustide as well (EXITING-020). Nothing is asked while a debugger is still being started
+  and there is no session yet (DEBUGRUN-076), or when Rustide ends in a way that asks nothing (EXITING-014,
+  EXITING-021), or when the solution of the session is closed in another way, such as by opening another one: then the
+  debugger and the program are ended with what closes, as by Stop Debugging.
 
 ### Stepping
 
@@ -179,13 +194,28 @@ The stages are shared by the three specs of this folder.
 
 - **DEBUGRUN-040** (stage 1) — **The next statement** has a yellow fill behind exactly its text, with black text, and a
   yellow arrow in the breakpoint margin, over the dot if there is a breakpoint (observed). The document comes to the
-  front, with the caret at the statement, and scrolls only if it is not in view (observed).
+  front, with the caret at the statement, and scrolls only if it is not in view (observed). It gets the keyboard focus
+  (inferred). The arrow is the icon of Show Next Statement (decision: one drawing for one meaning, AGENTS.md rule 16).
 - **DEBUGRUN-041** (stage 1) — **Another current frame**: its call has a gray-green fill and a bent green arrow in the
   margin (observed); its document is shown as above. Calls of the other frames on the stack have a gray fill, without an
   arrow (observed).
 - **DEBUGRUN-042** (stage 3) — **How long the last step took** stands after the next statement, small and gray, such as
   "≤ 2ms elapsed" (observed; option of OPTDEBUG-001).
 - **DEBUGRUN-043** (stage 1) — All marks go when the program runs on or the session ends (observed for the end).
+- **DEBUGRUN-044** (stage 1) — **Where the next statement is** comes from the debugger (decision): it is the place of
+  the newest frame of the thread that paused, with the file, and the line and the column at which the statement begins
+  and ends. The mark is set once the debugger has listed the frames, on the text that the open document has then, and
+  moves with edits from there on (DEBUGRUN-035). A statement whose end the debugger does not tell is marked from its
+  beginning to the end of its line. When the document is closed and opened again while the program is paused, it gets
+  the mark again. Nothing is marked, and the status bar says why, when the newest frame has no source file (open
+  question 2; the page of DEBUGRUN-024 comes with the Call Stack), when the debugger refuses to list the frames, when
+  the file cannot be opened as text, or when the file has no such line.
+- **DEBUGRUN-045** (stage 1) — **The next statement for agents** (decision): the state `debug.next-statement`. While
+  the program is paused and the debugger has told the place, it has `path`, `line` and `column`, and `endLine` and
+  `endColumn` when the debugger told the end, all as the debugger counts them, from one; and `isMarked`, which says
+  whether the open document shows the mark. While the program is paused and nothing can be marked, it has `reason`,
+  the sentence of DEBUGRUN-044. In every other case, which includes the time until the debugger has listed the
+  frames, it has no fields.
 
 ### Call Stack
 
@@ -317,7 +347,7 @@ THEMEDARK-308 to THEMEDARK-312.
 
 - **The source changed after the build**: the product asks for the right file (OPTDEBUG-001). In stage 1 Rustide says
   so and shows the file it has (decision).
-- **Closing Rustide or the solution during a session** asks whether to stop it (inferred).
+- **Closing Rustide or the solution during a session** asks whether to stop it (inferred; DEBUGRUN-028).
 - **Building during a session** is not possible; the commands are dimmed (inferred). One that is run all the same
   fails, says that a program is being debugged, and builds nothing (decision).
 - **Several threads**: the frames shown are those of the thread that paused; changing it is stage 3.
