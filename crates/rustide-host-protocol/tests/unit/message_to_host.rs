@@ -379,3 +379,102 @@ fn serialize_when_message_is_an_inheritance_margin_request_should_name_its_type_
     let round_tripped: MessageToHost = serde_json::from_str(&json).expect("serialized output always deserializes");
     assert_eq!(round_tripped, message);
 }
+
+/// Covers TESTEXP-121 and TESTEXP-122: the two requests about tests are messages to the host, each under its `type`.
+#[test]
+fn serialize_when_message_is_a_request_about_tests_should_name_its_type_and_carry_its_body() {
+    // Arrange
+    use crate::{DiscoverTestsRequest, RunTestsRequest, TestProjectSelection};
+    let cases = [
+        (
+            MessageToHost::DiscoverTestsRequest(DiscoverTestsRequest {
+                request_id: RequestId::new(3),
+                solution_path: "C:/Shop/Shop.slnx".to_owned(),
+                configuration: None,
+                platform: None,
+                project_paths: None,
+            }),
+            concat!(
+                r#"{"type":"discoverTestsRequest","body":{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":null,"platform":null,"#,
+                r#""projectPaths":null}}"#,
+            ),
+        ),
+        (
+            MessageToHost::RunTestsRequest(RunTestsRequest {
+                request_id: RequestId::new(3),
+                solution_path: "C:/Shop/Shop.slnx".to_owned(),
+                configuration: Some("Debug".to_owned()),
+                platform: None,
+                projects: Some(vec![TestProjectSelection { project_path: "a.csproj".to_owned(), target_framework: None, test_identifiers: None }]),
+            }),
+            concat!(
+                r#"{"type":"runTestsRequest","body":{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":"Debug","platform":null,"#,
+                r#""projects":[{"projectPath":"a.csproj","targetFramework":null,"testIdentifiers":null}]}}"#,
+            ),
+        ),
+    ];
+
+    for (message, expected) in cases {
+        // Act
+        let json = serde_json::to_string(&message).expect("a message always serializes");
+
+        // Assert
+        assert_eq!(json, expected);
+        assert_eq!(serde_json::from_str::<MessageToHost>(&json).expect("serialized output always deserializes"), message);
+    }
+}
+
+/// Covers TESTEXP-129: the notification that cancels any request names a request about tests by its identifier and by nothing else.
+#[test]
+fn serialize_when_a_request_about_tests_is_cancelled_should_name_only_its_identifier() {
+    // Arrange
+    use crate::{DiscoverTestsRequest, RunTestsRequest};
+    let discover = DiscoverTestsRequest {
+        request_id: RequestId::new(41),
+        solution_path: "C:/Shop/Shop.slnx".to_owned(),
+        configuration: None,
+        platform: None,
+        project_paths: None,
+    };
+    let run =
+        RunTestsRequest { request_id: RequestId::new(42), solution_path: "C:/Shop/Shop.slnx".to_owned(), configuration: None, platform: None, projects: None };
+    let cases = [
+        (discover.request_id, r#"{"type":"cancelRequestNotification","body":{"requestId":41}}"#),
+        (run.request_id, r#"{"type":"cancelRequestNotification","body":{"requestId":42}}"#),
+    ];
+
+    for (request_id, expected) in cases {
+        let message = MessageToHost::CancelRequestNotification(CancelRequestNotification { request_id });
+
+        // Act
+        let json = serde_json::to_string(&message).expect("a message always serializes");
+
+        // Assert
+        assert_eq!(json, expected);
+    }
+}
+
+/// Covers TESTEXP-123 to TESTEXP-128: what the host says about tests is no message to the host.
+#[test]
+fn deserialize_when_a_message_about_tests_comes_from_the_host_should_fail() {
+    // Arrange
+    let cases = [
+        ("testsDiscoveredNotification", r#"{"requestId":3,"projectPath":"a.csproj","targetFramework":"net10.0","tests":[],"isLast":true}"#),
+        ("testRunStartedNotification", r#"{"requestId":3,"testCount":0}"#),
+        ("testResultsNotification", r#"{"requestId":3,"startedTestIdentifiers":[],"results":[]}"#),
+        ("testOutputNotification", r#"{"requestId":3,"outputs":[]}"#),
+        ("discoverTestsResponse", r#"{"requestId":3,"outcome":"completed","testProjectCount":0,"notBuiltProjectPaths":[],"durationMilliseconds":0}"#),
+        ("runTestsResponse", r#"{"requestId":3,"outcome":"completed","missingTestCount":0,"notBuiltProjectPaths":[],"durationMilliseconds":0}"#),
+    ];
+
+    for (message_type, body) in cases {
+        let json = format!(r#"{{"type":"{message_type}","body":{body}}}"#);
+
+        // Act
+        let result = serde_json::from_str::<MessageToHost>(&json);
+
+        // Assert
+        let error = result.expect_err("a message of the host must be rejected as a message to it");
+        assert!(error.to_string().contains(message_type), "case: {message_type}, unexpected error: {error}");
+    }
+}

@@ -361,3 +361,94 @@ fn serialize_when_message_is_an_inheritance_margin_response_should_name_its_type
     let round_tripped: MessageFromHost = serde_json::from_str(&json).expect("serialized output always deserializes");
     assert_eq!(round_tripped, message);
 }
+
+/// Covers TESTEXP-123 to TESTEXP-128: the six things the host says about tests are messages from the host, each under its `type`.
+#[test]
+fn serialize_when_message_is_about_tests_should_name_its_type_and_carry_its_body() {
+    // Arrange
+    use crate::{
+        DiscoverTestsResponse, RunTestsResponse, TestOutputNotification, TestRequestOutcome, TestResultsNotification, TestRunStartedNotification,
+        TestsDiscoveredNotification,
+    };
+    let request_id = RequestId::new(3);
+    let cases = [
+        (
+            MessageFromHost::TestsDiscoveredNotification(TestsDiscoveredNotification {
+                request_id,
+                project_path: "a.csproj".to_owned(),
+                target_framework: "net10.0".to_owned(),
+                tests: Vec::new(),
+                is_last: true,
+            }),
+            r#"{"type":"testsDiscoveredNotification","body":{"requestId":3,"projectPath":"a.csproj","targetFramework":"net10.0","tests":[],"isLast":true}}"#,
+        ),
+        (
+            MessageFromHost::TestRunStartedNotification(TestRunStartedNotification { request_id, test_count: 0 }),
+            r#"{"type":"testRunStartedNotification","body":{"requestId":3,"testCount":0}}"#,
+        ),
+        (
+            MessageFromHost::TestResultsNotification(TestResultsNotification { request_id, started_test_identifiers: Vec::new(), results: Vec::new() }),
+            r#"{"type":"testResultsNotification","body":{"requestId":3,"startedTestIdentifiers":[],"results":[]}}"#,
+        ),
+        (
+            MessageFromHost::TestOutputNotification(TestOutputNotification { request_id, outputs: Vec::new() }),
+            r#"{"type":"testOutputNotification","body":{"requestId":3,"outputs":[]}}"#,
+        ),
+        (
+            MessageFromHost::DiscoverTestsResponse(DiscoverTestsResponse {
+                request_id,
+                outcome: TestRequestOutcome::Completed,
+                test_project_count: 0,
+                not_built_project_paths: Vec::new(),
+                duration_milliseconds: 0,
+            }),
+            concat!(
+                r#"{"type":"discoverTestsResponse","body":{"requestId":3,"outcome":"completed","testProjectCount":0,"notBuiltProjectPaths":[],"#,
+                r#""durationMilliseconds":0}}"#,
+            ),
+        ),
+        (
+            MessageFromHost::RunTestsResponse(RunTestsResponse {
+                request_id,
+                outcome: TestRequestOutcome::Cancelled,
+                missing_test_count: 0,
+                not_built_project_paths: Vec::new(),
+                duration_milliseconds: 0,
+            }),
+            concat!(
+                r#"{"type":"runTestsResponse","body":{"requestId":3,"outcome":"cancelled","missingTestCount":0,"notBuiltProjectPaths":[],"#,
+                r#""durationMilliseconds":0}}"#,
+            ),
+        ),
+    ];
+
+    for (message, expected) in cases {
+        // Act
+        let json = serde_json::to_string(&message).expect("a message always serializes");
+
+        // Assert
+        assert_eq!(json, expected);
+        assert_eq!(serde_json::from_str::<MessageFromHost>(&json).expect("serialized output always deserializes"), message);
+    }
+}
+
+/// Covers TESTEXP-121 and TESTEXP-122: a request about tests is no message from the host.
+#[test]
+fn deserialize_when_a_request_about_tests_comes_from_the_host_should_fail() {
+    // Arrange
+    let cases = [
+        ("discoverTestsRequest", r#"{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":null,"platform":null,"projectPaths":null}"#),
+        ("runTestsRequest", r#"{"requestId":3,"solutionPath":"C:/Shop/Shop.slnx","configuration":null,"platform":null,"projects":null}"#),
+    ];
+
+    for (message_type, body) in cases {
+        let json = format!(r#"{{"type":"{message_type}","body":{body}}}"#);
+
+        // Act
+        let result = serde_json::from_str::<MessageFromHost>(&json);
+
+        // Assert
+        let error = result.expect_err("a request to the host must be rejected as a message from it");
+        assert!(error.to_string().contains(message_type), "case: {message_type}, unexpected error: {error}");
+    }
+}
