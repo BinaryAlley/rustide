@@ -24,7 +24,8 @@ const RENAME: &str = "edit.rename";
 /// Where the shortcut of Rename works: in the text editor, because Solution Explorer has a Rename of its own with the same key.
 const RENAME_CONTEXT: &str = "Editor";
 
-/// The key context of the text editor, which the keys to the next and previous issue in a file act in.
+/// The key context of the text editor, which the keys to the next and previous issue in a file and to remove parameters act in: a tool window has a command
+/// of its own with the same keys.
 const EDITOR_CONTEXT: &str = "Editor";
 
 /// The Edit menu's commands that do nothing yet: identifier, label, shortcut text and icon. The text editor registers its own commands, one that does nothing
@@ -242,7 +243,7 @@ pub(crate) fn register_edit_menu_commands(app: &mut App) -> Result<(), CommandEr
     for (id, label, shortcut, icon) in EDIT_NOT_IMPLEMENTED {
         let shortcut_context = match id {
             RENAME => Some(RENAME_CONTEXT),
-            "edit.go-to-next-issue-in-file" | "edit.go-to-previous-issue-in-file" => Some(EDITOR_CONTEXT),
+            "edit.go-to-next-issue-in-file" | "edit.go-to-previous-issue-in-file" | "edit.remove-parameters" => Some(EDITOR_CONTEXT),
             _ => None,
         };
         let agent_access = agent_access(id);

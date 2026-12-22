@@ -33,6 +33,7 @@ rustide-git.workspace = true
 rustide-platform.workspace = true
 rustide-quick-find.workspace = true
 rustide-solution-explorer.workspace = true
+rustide-test-explorer.workspace = true
 rustide-theme.workspace = true
 rustide-user-interface.workspace = true
 rustide-workspace.workspace = true

@@ -84,6 +84,9 @@ const STATES: &[&str] = &[
     "solution-explorer.new-item",
     "solution-explorer.tree",
     "symbol-results.window",
+    "test-explorer.run",
+    "test-explorer.tests",
+    "test-explorer.window",
     "workspace.solution",
 ];
 

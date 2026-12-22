@@ -17,6 +17,7 @@ use rustide_git::{GitService, GitServiceOptions, register_git_changes_window, re
 use rustide_output_window::OutputWindow;
 use rustide_quick_find::{register_quick_find, register_quick_find_options};
 use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
+use rustide_test_explorer::{TestExplorerOptions, register_test_explorer};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, DockingService, DocumentWell, ExitProgress, LanguageHost, MainWindow, SolutionService, StatusMessage, WindowLayout, exit_progress,
@@ -50,8 +51,8 @@ pub struct Workbench {
 
 impl Workbench {
     /// Sets up the services in `app`, registers every built-in command, state and feature, and binds the commands'
-    /// shortcuts. The language host and the process of each build are started with `host_options`, and the solution's Git repository is read as `git_options`
-    /// say.
+    /// shortcuts. The language host and the process of each build and of each run of tests are started with `host_options`, and the solution's Git
+    /// repository is read as `git_options` say.
     ///
     /// # Errors
     ///
@@ -110,8 +111,10 @@ impl Workbench {
         let output_window = OutputWindow::create(app)?;
         OutputWindow::register_tool_window(&output_window, &docking, app)?;
         let configuration_folder = rustide_user_interface::configuration_folder(app);
-        let build_options = configure(BuildOptions::new(host_options).with_configuration_folder(configuration_folder).with_console_host(console_host()));
+        let build_options =
+            configure(BuildOptions::new(host_options.clone()).with_configuration_folder(configuration_folder).with_console_host(console_host()));
         register_build(app, &solution, &documents, &docking, build_options)?;
+        register_test_explorer(app, &solution, &docking, TestExplorerOptions::new(host_options))?;
         let find_in_files = FindInFiles::create(&solution, &documents, app)?;
         register_find_windows(&find_in_files, &docking, app)?;
         register_quick_find(app, &documents)?;
