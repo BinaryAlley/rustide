@@ -715,6 +715,18 @@ this feature and not used yet.
 - **THEMEDARK-405** — Height of the peek view (PEEK-004): 366 px, from the top of the strip to the line at the bottom,
   rounded up to whole rows of the document.
 
+### Task List
+
+Sizes are read off the operator's captures of 2026-12-22 (TASKLIST-002, TASKLIST-003); the colors are those of the
+controls named. THEMEDARK-482 to THEMEDARK-499 are kept for this feature and not used yet.
+
+- **THEMEDARK-480** — Task List: rows, headings and the selected task as in the Error List (THEMEDARK-215,
+  THEMEDARK-217). Scope box 150 px wide; search box 200 px, as the Error List's (inferred). Columns at first: the one
+  of the priority 38 px, Project 150 px, File 150 px, Line 50 px (observed); Path 300 px and Column 60 px (decision).
+- **THEMEDARK-481** — Priority glyphs, for drawing our own (AGENTS.md rule 16): the exclamation mark of High in the red
+  of the error disc, #F14B5C, the arrow of Low in the blue of the message disc, #51B4FF (inferred from THEMEDARK-216;
+  the captured mark stands on a light page).
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -746,6 +758,7 @@ this feature and not used yet.
 | Code coverage, THEMEDARK-260 to THEMEDARK-262 | as listed | #108718 and #FFA500: pixels of the margin bars in a published picture; the others not measured |
 | Dark tooltip and the boxes of the options pages, THEMEDARK-340 and THEMEDARK-341 | as listed | not measured; taken from the controls they name |
 | Peek view, THEMEDARK-400 to THEMEDARK-405 | as listed | pixel runs and pixel rows of the operator's three captures of 2026-12-22, which agree; the ring of a dot is between 1 and 2 px wide |
+| Task List, THEMEDARK-480 and THEMEDARK-481 | as listed | sizes: pixel rows of the operator's capture of 2026-12-22; colors not measured, taken from the controls they name |
 
 ## Edge cases
 

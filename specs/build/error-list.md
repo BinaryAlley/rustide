@@ -295,7 +295,7 @@ tall as those in our captures; inferred). Colors were not taken from it.
 
 - Finding errors while typing, squiggles in the editor, fixing and suppressing errors (stage A).
 - Assistant features that explain or fix errors.
-- The Task List.
+- The Task List ([../task-list/task-list.md](../task-list/task-list.md)).
 
 ## Open questions
 

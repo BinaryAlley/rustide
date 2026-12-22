@@ -402,7 +402,7 @@ about that product's development.
 
   | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
   |---|---|---|---|---|---|---|
-  | Task List Tokens | Token list: | list to edit (new) | HACK, TODO, UNDONE, UnresolvedMergeConflict; the last with a red exclamation mark before it | — | — | not decided; Rustide has no Task List |
+  | Task List Tokens | Token list: | list to edit (new) | HACK, TODO, UNDONE, UnresolvedMergeConflict; the last with a red exclamation mark before it | — | — | setting `task-list.tokens` (TASKLIST-070); the page waits for the control (TASKLIST-071) |
   | Task List Tokens | Priority: | list | Normal | stands right of the list, as does Name | — | — |
   | Task List Tokens | Name: | text box | empty | — | — | — |
   | Task List Tokens | Add, Delete, Change | three buttons below the list | disabled | — | — | — |

@@ -1,0 +1,336 @@
+# Task List
+
+Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme
+Observer: the operator's captures of 2026-12-22, read by an agent session
+Sources: seven captures of the window, its scope list, its search box, its context menu with both submenus and the
+tooltip of its toolbar button, two captures of the View menu, and one of the options page Environment > Task List (none
+kept in the repository); public documentation: https://learn.microsoft.com/en-us/visualstudio/ide/using-the-task-list
+(page dated 2026-10-08), and the reference page of the options page, "Task List, Environment, Options Dialog Box", as
+the site's search still quotes it (the page itself now leads to the article above)
+
+## Summary
+
+The Task List shows the comments of the solution that begin with a token such as `TODO` or `HACK`, one row for each: a
+list of the things somebody left to do, with the project, file and line of each. A user opens it to see what is still
+open, narrows it to a project or a document, searches it, and goes from a row to its line. Which words are tokens, and
+how urgent each is, is the user's choice.
+
+The captures show the operator's own solution. Nothing of it is in this file: every name and comment here is a sample of
+our own.
+
+Each requirement names its source: **observed** (the captures), **documented** (public documentation), **inferred**, or
+**decision**. Stage 1 is the window with everything that the captures show working. Stage 2 is what needs a control or
+a service that Rustide does not have yet; each such requirement says what is missing.
+
+## Requirements
+
+### Layout
+
+- **TASKLIST-001** (stage 1) — A tool window titled "Task List" (observed). It opens with View > Task List, Ctrl+W, T
+  (observed) or Ctrl+\\, T (documented), as a tab at the bottom, between the Error List and Find Symbol Results
+  (observed). From top to bottom: the title bar, a toolbar, the column headings, and the tasks, which fill the rest
+  (observed). The row of the View menu has an icon (observed; MENUBAR-024).
+- **TASKLIST-002** (stage 1) — **Toolbar**, left to right (observed):
+
+  | # | Control | Stage |
+  |---|---|---|
+  | 1 | Scope: a drop-down box, 150 px wide, showing "Entire Solution" (TASKLIST-035) | 1 |
+  | — | separator | |
+  | 2 | Clear All Filters: a funnel with a red cross (TASKLIST-037) | 1 |
+  | 3 | Search box "Search Task List", at the right end (TASKLIST-036) | 1 |
+
+  The button is drawn in dark gray while there is nothing to clear (observed), and has the checked look while there is
+  (inferred from ERRORLIST-002). In a narrow window the search box shrinks first, as in the Error List (ERRORLIST-002).
+  The captured search box has an arrow at its right end that opens a list below it, which was empty (observed). That
+  list, of the texts searched for before, is stage 2: the search box of toolbars has no list yet, and the arrow is not
+  drawn until then.
+- **TASKLIST-003** (stage 1) — **Columns**, left to right (observed for those shown at first and for the order of the
+  menu; "content" documented or inferred):
+
+  | Id | Heading | Content | Width at first | Shown at first |
+  |---|---|---|---|---|
+  | `priority` | (none) | the glyph of the priority (TASKLIST-012) | 38 px | yes |
+  | `description` | Description | the comment's text from the token on | what is left | yes |
+  | `project` | Project | the name of the file's project | 150 px | yes |
+  | `project-rank` | Project Rank | the place of the project among those it depends on (documented) | — | no; stage 2 |
+  | `path` | Path | the folder of the file, in full | 300 px | no |
+  | `file` | File | the file's name without its folder | 150 px | yes |
+  | `line` | Line | the line of the token, counted from 1 | 50 px | yes |
+  | `column` | Column | the place of the token in its line, counted from 1 as in the Error List | 60 px | no |
+
+  The widths of the columns shown at first are measured; the others are decisions. Project Rank needs the references
+  between the projects, which the session does not give to features yet, so its row of the menu is there in the
+  not-implemented red (AGENTS.md rule 30).
+- **TASKLIST-004** (stage 1) — **Rows** are those of the Error List: one line of text each, all of one height, text that
+  does not fit ends with "...", no lines between rows (ERRORLIST-004; observed for the file names that are cut off).
+  The whole text of a description or a file's name shows in a tooltip (decision).
+- **TASKLIST-005** (stage 1) — **Empty texts**, as in the Error List (ERRORLIST-005; decision, our words): "Looking for
+  task comments..." while the files are read for the first time and nothing is found yet, "No task comments." when
+  everything is read and there is none, "No task matches the filters." when the scope or the search hides all of them.
+  Without a solution and without an open document the list is blank.
+
+### What a task is
+
+- **TASKLIST-010** (stage 1) — **The files.** The list is of the files of the open solution, those of its projects and
+  those in its solution folders, and of every other document that is open, while it is open (decision; the
+  documentation speaks of "your code"). A file takes part when its language says where its comments are, through the
+  language extension point (AGENTS.md rule 57); a file of another kind has no tasks. Today that is C#. Where a
+  comment begins and ends is decided by the language's grammar, so a `// TODO` inside a string is no task (decision).
+- **TASKLIST-011** (stage 1) — **A task** is a line of a comment that begins with a token (documented: the comment
+  marker, the token, the text). Before the token there may be the comment's marker, white space, and, on a further line
+  of a comment of several lines, an asterisk with white space around it. The token ends there: the next character is
+  not a letter, a digit or an underscore, or the line ends, so `// TODOS` is no task (decision). Capitals do not
+  matter: `// todo: ask` is a task (documented in the article; the older reference page says that they matter in C#,
+  and the newer text wins: decision). A comment of several lines has a task for each of its lines that begins with a
+  token (decision). Documentation comments are comments (decision).
+- **TASKLIST-012** (stage 1) — **What a task has**: the description, which is the text of its line from the token on
+  as it is written, without the white space at its end and without the marker that ends the comment, such as "TODO:
+  check the total" (observed: rows begin with the token and a colon); the file; the project, the first one by name that
+  the file belongs to, or none; the line and the column of the token's first character; and the priority of its token:
+  High, Normal or Low (documented). The glyph of High is a red exclamation mark (observed on the options page), that of
+  Low a blue arrow that points down (decision), and Normal has none (observed).
+- **TASKLIST-013** (stage 1) — **The tokens** are the setting `task-list.tokens` (TASKLIST-070), a list of names with a
+  priority each. At first: HACK, TODO and UNDONE with Normal, UnresolvedMergeConflict with High (observed on the
+  options page; documented for the names). When the list changes, every file is looked through again with the new
+  tokens, and the list follows without a restart (AGENTS.md rule 57).
+- **TASKLIST-014** (stage 1) — **Limits** (decision). A description is cut after 1,000 characters and ends with "..."
+  then. At most 100,000 tasks are kept, the first ones in the order of TASKLIST-030; the state says that some are
+  left out (FINDFILES-041). A file that cannot be read as text has no tasks, and the state counts it.
+
+### Keeping the list up to date
+
+- **TASKLIST-020** (stage 1) — **Looking for tasks happens in the background**, never on the user interface thread
+  (AGENTS.md rule 24): reading files, finding comments, sorting and filtering many tasks. It begins when the list is
+  first asked for: when the window is drawn, or when one of its commands runs (TASKLIST-061). Before that nothing is
+  read, so that a solution opens no slower with this feature (decision). From then on it goes on for as long as Rustide
+  runs, also while the window is hidden.
+- **TASKLIST-021** (stage 1) — **Open documents** count as they are, with their unsaved text (decision). After an edit
+  the document is looked through again a short while after the last key, from its snapshot; until then its tasks stay
+  on their lines, moved with the edits (AGENTS.md rule 25). Each answer carries the version of the snapshot it was
+  worked out for, and one for a text that has changed since is dropped, because a newer one is on its way.
+- **TASKLIST-022** (stage 1) — **Files that are not open** are read from the disk: when looking begins; when the
+  solution's tree changes; when a document is saved, closed or discarded; and each time the command View > Task List
+  runs (decision). Then only a file whose size or time of last change is another one than when it was read is read
+  again. A file that another program changes in between shows its new tasks at the next of these moments.
+- **TASKLIST-023** (stage 1) — When the solution closes, its tasks go; those of documents that stay open stay
+  (decision). Tasks of a file that leaves the solution go, and those of a new one come.
+- **TASKLIST-024** (stage 1) — **Speed.** A file in which no token occurs at all, as plain text, is not parsed (decision);
+  so the first look costs little more than reading the files. Only what changed is looked through again
+  (TASKLIST-021, TASKLIST-022). Typing in a document never waits for the list (AGENTS.md rule 46). The list stays
+  quick with 1,000 projects, with a file of 100,000 lines, and with 100,000 tasks.
+
+### Order, columns, scope and search
+
+- **TASKLIST-030** (stage 1) — **Order at first**: by project, then by the file's path, then by line; tasks without a
+  project come last (decision; ERRORLIST-015). Names and paths are compared without regard to capitals.
+- **TASKLIST-031** (stage 1) — **Sorting.** A click on a heading sorts by that column (documented): upwards at first,
+  downwards with the next click, and with the third the order of TASKLIST-030 is back (decision, as the lists of
+  results; FINDFILES-090). A small arrow in the heading shows the direction. Lines and columns sort as numbers, texts
+  without regard to capitals, the priority column as High, Normal, Low, and what is equal keeps the order of
+  TASKLIST-030 (decision). The sorting is kept while Rustide runs. Holding Shift to sort by a further column
+  (documented) is stage 2: the shared list shows one sorted column.
+- **TASKLIST-032** (stage 1) — Dragging the line between two headings changes a column's width, and the widths are
+  remembered (ERRORLIST-017; inferred). Dragging a heading to another place to move its column (documented) is stage 2:
+  the shared list cannot move columns yet.
+- **TASKLIST-033** (stage 1) — **Show Columns** of the context menu is a submenu with a row for each column of
+  TASKLIST-003, in that order, the first one named "Priority", with a check mark for each column shown (observed).
+  Choosing a row shows or hides its column. The choice is remembered for the IDE (inferred).
+- **TASKLIST-034** (stage 1) — **Lock column widths** of the context menu has a check mark while it is on, and then no
+  column can be dragged wider or narrower (observed for the row; FINDFILES-074).
+- **TASKLIST-035** (stage 1) — **Scope** (observed for the rows and their order): "Entire Solution", every task;
+  "Current Project", those of the project of the active document; "Current Document", those of the active document;
+  "Changed Documents", those of the open documents with unsaved changes; "Open Documents", those of all open
+  documents (the meanings are decisions, as FINDFILES-072 and ERRORLIST-019). The list follows when the active
+  document, the open documents or what is unsaved changes. The box shows the chosen row, and its list has a check mark
+  at it. The scope is "Entire Solution" each time Rustide starts (decision).
+- **TASKLIST-036** (stage 1) — **Search** (observed for the box; the rest as ERRORLIST-022 and FINDFILES-072): the box
+  shows only the tasks that have its text in one of the columns shown, without regard to capitals, while the user
+  types. The order stays. Esc in the box empties it; Esc in an empty box goes to the active document, as everywhere
+  (DOCK-059).
+- **TASKLIST-037** (stage 1) — **Clear All Filters** (observed for the button and its tooltip, "Clear All Filters")
+  sets the scope back to "Entire Solution" and empties the search box (ERRORLIST-020). It is enabled while the scope is
+  another one; a text in the search box alone does not enable it (FINDFILES-072; decision).
+- **TASKLIST-038** (stage 1) — **Grouping** of the context menu is a submenu with the rows Priority, Project, Path and
+  File (observed; none was checked). Choosing a row puts the tasks into groups by that column and checks the row;
+  choosing the checked row again ends the grouping; choosing another row groups by that one instead (decision, as
+  ERRORLIST-021; in the product's lists of results each row switches a level on or off, FINDFILES-088, and that is
+  stage 2 here). A group has a row with its name in bold and its number of tasks in parentheses, such as "Shop.Core
+  (12)", and can be collapsed and expanded like a tree node (THEMEDARK-336 to THEMEDARK-338). Groups stand in the
+  order of their names, those of Priority as High, Normal, Low, and the tasks inside keep their order or sorting.
+  The group of the tasks without a project is named "No project" and comes last. A group of File is one file: two
+  files with the same name in two folders are two groups. The grouping is remembered for the IDE (inferred). Groups
+  inside groups are stage 2.
+- **TASKLIST-039** (stage 1) — Scope, search, sorting and grouping change only what is shown. They never change a
+  file, and the state `task-list.entries` keeps listing every task (decision).
+
+### Using a task
+
+- **TASKLIST-040** (stage 1) — **Selecting** is that of the shared list: a click selects a row, Ctrl+click adds or
+  removes one, Shift+click selects a range, and the arrow keys, Page Up, Page Down, Home and End move the selection
+  (ERRORLIST-025; inferred). A click on a task only selects it (decision). The selection is kept by task, so it stays
+  on its task when rows above it come or go.
+- **TASKLIST-041** (stage 1) — **Going to a task**: a double click (documented) or Enter (inferred) opens the file with
+  the caret before the token and moves the focus into the document. For a document that is open with unsaved changes
+  that is the token's place in the text as it is now. A file that is gone or cannot be opened says why in the status
+  bar, as opening an entry of the Error List does. A group row opens nothing; Enter and a double click collapse or
+  expand it (decision).
+- **TASKLIST-042** (stage 1) — **Next Task and Previous Task**, in the View menu (observed; no shortcut) and the context
+  menu (observed), select the task after or before the selected one, in the order shown, and go to it as
+  TASKLIST-041 does (documented). Without a selection they take the first or the last one; at an end they begin again
+  at the other (inferred, FINDFILES-035). Tasks in a collapsed group are passed over. When no task is shown, nothing
+  happens and the status bar says so: "The Task List shows no task." (decision, our words).
+- **TASKLIST-043** (stage 1) — **Copy**, Ctrl+C in the list (observed in the context menu, with its icon), writes one
+  line for each selected task to the clipboard, in the order shown: the cells of the columns shown, with tabs between
+  them, the priority as its word (decision). It is disabled while no task is selected.
+- **TASKLIST-044** (stage 1) — **Context menu** of a task and, the same, of a heading and of the empty part of the list
+  (observed): Show Columns ▸, Grouping ▸, Lock column widths, a separator, Copy "Ctrl+C", a separator, Next Task,
+  Previous Task.
+
+### Automation
+
+- **TASKLIST-060** (stage 1) — **State `task-list.entries`**, a long state (LONGSTATE-001) whose list is every task
+  that was found, in the order of TASKLIST-030, whatever the window shows: each with its id, priority (`high`,
+  `normal`, `low`), token, description, project, the full path of its file, line and column. Other fields: the number
+  of tasks, the position of the first one returned, whether looking has begun and whether it still goes on
+  (`isLooking`), the tokens, the number of files that could not be read (`unreadFiles`), the number of files left
+  out for agents (`filesLeftOut`, TASKLIST-064), and whether tasks were left out for their number (`isCutOff`,
+  TASKLIST-014). Nothing here says "complete" while looking goes on (AGENTS.md rule 30).
+- **TASKLIST-061** (stage 1) — **Commands** (AGENTS.md rules 22 and 62), all working without a window:
+
+  | Command | Arguments | What it does |
+  |---|---|---|
+  | `view.task-list` | — | shows the window (TASKLIST-001) |
+  | `view.next-task`, `view.previous-task` | — | TASKLIST-042 |
+  | `task-list.select-entry` | `entry`, an id; `selection`: `only` (also when left out), `toggle` or `range` | TASKLIST-040 |
+  | `task-list.open-entry` | `entry`, an id | TASKLIST-041 |
+  | `task-list.set-scope` | `scope`: `entire-solution`, `current-project`, `current-document`, `changed-documents` or `open-documents` | TASKLIST-035 |
+  | `task-list.search` | `text` | TASKLIST-036; an empty text shows all |
+  | `task-list.clear-all-filters` | — | TASKLIST-037 |
+  | `task-list.sort` | `column`; `direction`: `up`, `down` or `none` | TASKLIST-031 |
+  | `task-list.toggle-column` | `column`, an id of TASKLIST-003 | TASKLIST-033 |
+  | `task-list.show-project-rank` | — | not implemented (TASKLIST-003) |
+  | `task-list.lock-column-widths` | — | TASKLIST-034 |
+  | `task-list.group-by` | `column`: `priority`, `project`, `path` or `file` | TASKLIST-038 |
+  | `task-list.toggle-group` | `group`, the name of a group as the window's state gives it | collapses or expands it |
+  | `task-list.copy` | — | TASKLIST-043 |
+
+  The id of a task is given by the state. It stays the same while the task stays in its file, also when its line
+  moves, and is not used again while Rustide runs. An id or a name that is not known is refused with a message, and so
+  is an argument that is missing or has no such value (AGENTS.md rule 30).
+- **TASKLIST-062** (stage 1) — **State `task-list.window`**: what a person sees of the window: the toolbar with each
+  control's command, tooltip, whether it is enabled and `isImplemented` (NOTDONE-006), the scope and the text of the
+  search box, the columns, the sorting, the grouping, the rows on the screen with the text of each cell, the text of
+  an empty list, and the context menu while it is open, with its check marks. The rows are given only while the
+  window is shown, as for the Error List (ERRORLIST-064).
+- **TASKLIST-063** (stage 1) — **Permissions for agents** (ADR 0006). Reading both states and every command of
+  TASKLIST-061 is harmless: they change what is shown, go to a place within the limits of TASKLIST-065, or write
+  the clipboard (MCPOPTIONS-060). No command of the Task List changes or deletes a file, runs a program or asks a
+  question.
+- **TASKLIST-064** (stage 1) — **What is read for an agent stays in its folders** (AGENTS.md rule 63; FINDFILES-064;
+  decision). The list belongs to whoever asked for it. While only agents have asked, by running a command of
+  TASKLIST-061, only files that the agent may use are read: those in the folders of its connection (MCPOPTIONS-059),
+  and none that is closed to agents (GITBASE-098, MCPOPTIONS-054), also while the user has them open as documents;
+  links are followed before the check. The other files are left out: nothing of them is read, no task of them is
+  listed, and `filesLeftOut` counts them without their names. Once a person has asked, by seeing the window drawn or
+  by running a command, every file is read, the ones left out too, and the list is the user's: what a person sees an
+  agent can read (AGENTS.md rule 61), as with a document that the user has open or the results of a person's search.
+  A later command of an agent does not make the list smaller again.
+- **TASKLIST-065** (stage 1) — **Going to a task as an agent** (MCPOPTIONS-059; BUILDBASE-053). `task-list.open-entry`
+  for a task whose file the agent may not use is refused with the sentence that opening such a file always gives, and
+  nothing is opened or selected. `view.next-task` and `view.previous-task` pass over such tasks for an agent, and
+  when none is left they say that no task is shown. The task itself, with its text and path, can still be read.
+- **TASKLIST-066** (stage 1) — **The tokens are the user's** (OPTIONS-081; decision). No agent can change
+  `task-list.tokens`, by `options.change-setting` or in any other way, because a token decides which lines of which
+  files the list shows. The columns, the grouping and whatever else the commands of TASKLIST-061 change are for
+  agents too.
+- **TASKLIST-067** (stage 1) — **Hostile input** (AGENTS.md rule 48). None of these stops Rustide, blocks the user
+  interface thread or shows a task that is not there: a file of the solution that is missing, is a folder, cannot be
+  read, is not text, is empty or is very large; a line that is very long; a comment that never ends; a file whose
+  path leads through a link to somewhere else; a setting `task-list.tokens` that somebody wrote by hand with no
+  tokens, with a thousand of them, with names that are empty, very long, the same twice or made of white space; and
+  a text of the search box that is very long or has characters that mean something in patterns.
+
+### Settings
+
+- **TASKLIST-070** (stage 1) — **Settings** (ADR 0004; AGENTS.md rule 57):
+  - `task-list.tokens`: the tokens, each with `name` and `priority` (`low`, `normal` or `high`), in the order of the
+    options page. A name has 1 to 64 characters, none of them white space, and must begin and end with a letter, a
+    digit or an underscore, since a token ends where a word ends (TASKLIST-011; decision). At most 100 tokens count.
+    Of two names that differ only in capitals the first counts. TODO is always a token: a list without it gets it
+    back, with Normal (documented: it cannot be deleted or renamed, only its priority changes). A value that is no
+    such list counts as if the user had chosen nothing.
+  - `task-list.columns`: which columns are hidden, their widths, and whether the widths are locked (TASKLIST-032 to
+    TASKLIST-034).
+  - `task-list.grouping`: the column that the tasks are grouped by, or none (TASKLIST-038).
+- **TASKLIST-071** (stage 2) — **The options page** Environment > Task List (OPTENV-015; observed): the group "Task
+  List Tokens" with the list of tokens, a glyph before those of High, the list "Priority:" and the text box "Name:" at
+  its right, and the buttons Add, Delete and Change below it. It needs a control that the options window does not
+  have yet, a list whose entries the user adds, changes and deletes (OPTENV-015 names it "list to edit"), which
+  belongs to the shared controls of the options window and is built once for all pages that need it. Until then the
+  page stays in the not-implemented red, and the tokens are changed in the settings file.
+
+## Icons
+
+Rustide draws its own (AGENTS.md rule 16). Colors: THEMEDARK-481.
+
+| Glyph | What the captures show (for metaphor and color only) | Rustide's drawing |
+|---|---|---|
+| Task List (View menu) | A clipboard with gold text lines (MENUBAR-024). | Our own clipboard with two gold lines, each after a small check mark. |
+| High priority | A red exclamation mark. | Our own, with a round dot. |
+| Low priority | Not captured. | Our own blue arrow that points down. |
+| Clear All Filters | A funnel with a red cross, dark gray while disabled. | The icons of the Error List (ERRORLIST-002). |
+| Copy | Two pages. | The icon of the Edit menu. |
+
+## Measurements
+
+Sizes are screen pixels at 100%, read off the captures of the window, which is docked at the bottom of a maximized
+main window.
+
+| Item | Value | How measured |
+|---|---|---|
+| Scope box | 150 px wide | pixel row |
+| Priority column | 38 px | pixel row, from the left edge to the heading "Description" less its inset |
+| Project and File columns | 150 px each | pixel row between the lines of the headings |
+| Line column | 50 px | pixel row |
+| List below the search box | as wide as the box, about 75 px tall, empty | capture |
+| Context menu | the rows of TASKLIST-044, Copy with an icon and "Ctrl+C" | capture |
+
+## Edge cases
+
+- **A file in two projects** has its tasks once, under the first project by name (TASKLIST-012).
+- **A token in the middle of a comment**, as in `// see the TODO list`, is no task (TASKLIST-011).
+- **A token alone**, as in `// TODO`, is a task whose description is the token.
+- **Two comments on one line** can be two tasks with the same line and different columns.
+- **A document that is closed without saving** has the tasks of its file on the disk again (TASKLIST-022).
+- **A file changed by another program** while Rustide runs keeps its old tasks until one of the moments of
+  TASKLIST-022. Going to such a task opens the file at the old line, as going to an old entry of the Error List does.
+- **The active document is no file of the solution**: "Current Project" shows no task, and "Current Document" shows
+  those of that document.
+- **The window is hidden**: looking goes on, and the commands and the state `task-list.entries` work; the rows of
+  `task-list.window` are not given.
+
+## Out of scope
+
+- **Task shortcuts** (Edit > Bookmarks > Add Task List Shortcut, documented): they are bookmarks, which Rustide does
+  not have yet, and no capture shows one. The command `edit.add-task-list-shortcut` stays not implemented.
+- **Tasks that the user types into the list**: the documentation of today does not have them.
+- **Lines that a version control conflict leaves in a file**: nothing captured or documented says what the token
+  UnresolvedMergeConflict does beyond being a token, so it is one like the others.
+- **Languages other than C#**: each brings its comments with its own support (TASKLIST-010).
+- **The Project Rank column, the list of earlier searches, sorting by several columns, moving columns, groups inside
+  groups and the options page**: stage 2, each named at its requirement with what it needs.
+
+## Open questions
+
+1. A click on a task only selects it; a double click or Enter goes there (TASKLIST-040). Default: as written. The
+   lists of results show the place with one click (FINDFILES-034); should the Task List do that too?
+2. Grouping takes one column at a time (TASKLIST-038). Default: as written. In the product's lists of results the
+   rows are levels that are switched on and off one by one (FINDFILES-088); please try whether two rows of the Task
+   List's menu can be checked at once, so that stage 2 builds what is there.
+3. Low priority has a blue arrow that points down (TASKLIST-012). Default: as written. Please capture a task of a
+   token with Low, and one with High in the window, so the glyphs can be compared.
+4. A file that another program changes is noticed at the moments of TASKLIST-022 only. Default: as written. Should
+   the list also look again each time the main window becomes active?
+5. Does the title say the scope, as the Error List's does ("Task List - Current Project (Shop.Core)")? Default: no;
+   no capture shows the window with another scope.
+6. Should an open document that belongs to no project have its tasks listed (TASKLIST-010)? Default: yes.
