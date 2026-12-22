@@ -15,7 +15,8 @@ Right after the configuration and platform boxes, the main toolbar holds the con
 project or profile to start, **Start** with the debugger, **Start Without Debugging**, applying code changes to the
 running program, and refreshing linked browsers. Starting belongs to the debugger and is not part of the build system;
 this spec fixes how the controls look, what their lists hold and what each one is for, so that they can stand in their
-places, marked as not implemented, until that work is done. Stages, the meaning of the sources and the rules for all
+places, marked as not implemented, until that work is done. Choosing what starts and starting it without the debugger
+is stage R1; everything that needs the debugger is stage R2. Stages, the meaning of the sources and the rules for all
 build specs are in [shared-behavior.md](shared-behavior.md).
 
 Positions are main window coordinates as in MAINWIN-003, recovered from the configuration box, whose place is known.
@@ -28,18 +29,19 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
 
   | Control | Look | Tooltip | Command | Works in |
   |---|---|---|---|---|
-  | Startup item | split button with a gear glyph and the name of the chosen item | Startup Item | `debug.select-startup-item` | R |
-  | Start | split button with a filled green triangle and the label "Start" | Start | `debug.start` | R |
-  | Start Without Debugging | ordinary button with an outlined green triangle | Start Without Debugging (Ctrl+F5) | `debug.start-without-debugging` | R |
-  | Hot Reload | split button with a flame glyph | Hot Reload (Alt+F10) | `debug.hot-reload` | R |
-  | Linked browsers | split button with a blue circular arrow | two lines, STARTBAR-005 | `debug.refresh-linked-browsers` | R |
+  | Startup item | split button with a gear glyph and the name of the chosen item | Startup Item | `debug.select-startup-item` | R1 |
+  | Start | split button with a filled green triangle and the label "Start" | Start | `debug.start` | R2 |
+  | Start Without Debugging | ordinary button with an outlined green triangle | Start Without Debugging (Ctrl+F5) | `debug.start-without-debugging` | R1 |
+  | Hot Reload | split button with a flame glyph | Hot Reload (Alt+F10) | `debug.hot-reload` | R2 |
+  | Linked browsers | split button with a blue circular arrow | two lines, STARTBAR-005 | `debug.refresh-linked-browsers` | R2 |
 
   A separator follows (capture). They appear together with the configuration boxes in stage 2.
-- **STARTBAR-002** (stage 2) — **Not implemented yet**: until stage R all five are drawn as NOTDONE-003 and NOTDONE-004
-  say, with the red wash over the glyphs and red labels and arrows. The lists of Start and the linked browsers button
-  open and show their rows in the red (NOTDONE-001). The startup item reads "Startup Item" and opens no list, since what
-  can be started is not known yet; Hot Reload opens none, since its list was not captured (decision). Hot Reload is
-  disabled, the others are enabled (decision). Running a command reports that it is not implemented (AGENTS.md rule 30).
+- **STARTBAR-002** (stage 2) — **Not implemented yet**: each of the five is drawn as NOTDONE-003 and NOTDONE-004 say
+  until its stage in the table, with the red wash over the glyphs and red labels and arrows. The lists of Start and the
+  linked browsers button open and show their rows in the red (NOTDONE-001). Until stage R1 the startup item reads
+  "Startup Item" and opens no list, since what can be started is not known yet; Hot Reload opens none, since its list
+  was not captured (decision). Hot Reload is disabled, the others are enabled (decision). Running a command that is not
+  implemented reports that (AGENTS.md rule 30).
 - **STARTBAR-003** (stage 2) — **A split button with a label** looks and behaves as MAINWIN-040 and MAINWIN-041 say:
   hover fill and a 1 px border around both parts, a divider before the arrow's part, and, with its list open, the menu's
   fill without the divider (capture for the startup item, Start and the linked browsers). The label is in the toolbar's
@@ -49,30 +51,71 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
 - **STARTBAR-005** (stage 2) — **Tooltip of two lines** (capture): the linked browsers button shows its name and state
   on the first line, for example "Linked Browsers - Disabled", and on the second line, in our own words, what to do:
   turn the feature on, then open or refresh the project in a browser. The box is 40 px tall, otherwise as MAINWIN-042.
-- **STARTBAR-006** (stage R) — **When they are enabled**: startup item, Start and Start Without Debugging with a
-  solution open and no program running (inferred). Hot Reload only while a program runs (capture: disabled at rest,
-  glyph and arrow in dark gray; public documentation: it applies changes to the running program).
+- **STARTBAR-006** (stage R1; Start and Hot Reload stage R2) — **When they are enabled**: startup item, Start and Start
+  Without Debugging with a solution open and no program running (inferred), and while no build runs (BUILD-031). Start
+  and Start Without Debugging also need a startup item (edge cases). Hot Reload only while a program runs (capture:
+  disabled at rest, glyph and arrow in dark gray; public documentation: it applies changes to the running program). A
+  program that was started without the debugger does not count as running here: Rustide does not follow it as a session,
+  and the controls stay as they are at rest (decision).
 
 ### Startup item
 
-- **STARTBAR-010** (stage R) — The button shows what Start starts: a project, or a **launch profile**, which starts
-  several projects together (public documentation).
-- **STARTBAR-011** (stage R) — **Its list** (capture) is a menu (CTXMENU-001 to CTXMENU-008): first the launch profiles,
+- **STARTBAR-010** (stage R1) — The button shows what Start starts: a project, or a **launch profile**, which starts
+  several projects together (public documentation). Launch profiles cannot be made yet (out of scope), so until then
+  the item is always one project, the **startup project** (decision).
+- **STARTBAR-011** (stage R1) — **Its list** (capture) is a menu (CTXMENU-001 to CTXMENU-008): first the launch profiles,
   the chosen one with a check mark in the icon column, then a separator, then the projects that can be started, in
   alphabetical order. Libraries are not in it; programs, web projects and test projects are (capture; that the kind of
   project decides is inferred). The published screenshot shows a project's folder in parentheses after its name when the
   name alone is not clear (public documentation; the reason is inferred). Without profiles the list starts with the
   projects, and the check mark is at the chosen one (inferred).
-- **STARTBAR-012** (stage R) — **Long lists**: the captured list has 42 rows and is 935 px tall. When it does not fit
+- **STARTBAR-012** (stage R1) — **Long lists**: the captured list has 42 rows and is 935 px tall. When it does not fit
   the screen, it scrolls as a long menu does (NAVHIST-035), and only its visible rows are drawn (decision).
-- **STARTBAR-013** (stage R) — Clicking the main part of the button opens the list too, since choosing is all it does
+- **STARTBAR-013** (stage R1) — Clicking the main part of the button opens the list too, since choosing is all it does
   (inferred). The choice is remembered for the solution, stored as BUILDCONFIG-022 says (inferred). Choosing a project
   is the same as Set as Startup Project in its context menu (inferred).
+- **STARTBAR-014** (stage R1) — **Which projects can be started** (decision, from STARTBAR-011): a project that builds
+  a program (STARTBAR-015), a web project and a test project. **The item at first**: the startup project remembered for
+  the solution, if the solution still has it; otherwise the first project that can be started, in the order of the
+  solution file (decision). Set as Startup Project chooses any project of the solution, also one that cannot be
+  started: the button then shows its name, and starting it says why it cannot be started (decision).
+- **STARTBAR-015** (stage R1) — **What the language host reports.** With each evaluated project the host reports its
+  `startTarget`: how the project's program is started once it is built, in the active configuration and platform
+  (BUILDCONFIG-021). It has the `command`, which is the program itself or the .NET host that runs it; the `arguments`
+  in order, each a single argument; the `workingDirectory`; and `isConsoleProgram`, which says whether the program
+  wants a console window and is not one with windows of its own. It is `null` for a project that builds no program,
+  such as a library. The host takes them from what MSBuild evaluates for the project: its output type, and the run
+  command, run arguments and run working directory of the .NET SDK (public documentation and the SDK's source:
+  the properties `OutputType`, `RunCommand`, `RunArguments` and `RunWorkingDirectory`). This is version 14 of the
+  language host protocol.
 
 ### Start
 
-- **STARTBAR-020** (stage R) — Start builds what is out of date and then starts the startup item with the debugger; F5
-  does the same. Start Without Debugging, Ctrl+F5, does it without the debugger (public documentation).
+- **STARTBAR-020** (stage R2; Start Without Debugging stage R1) — Start builds what is out of date and then starts the
+  startup item with the debugger; F5 does the same. Start Without Debugging, Ctrl+F5, does it without the debugger
+  (public documentation).
+- **STARTBAR-022** (stage R1) — **Start Without Debugging, step by step** (decision, except where marked):
+  1. Without a startup item, or with one that cannot be started (STARTBAR-014), nothing is built and nothing starts;
+     the command fails and says why.
+  2. The solution is built as Build Solution builds it (BUILD-010), in the active configuration and platform: changed
+     files are saved first, and the Output window and the status bar show the build. It is the whole solution, because
+     single projects cannot be built yet (open question 4). MSBuild builds only what is out of date.
+  3. When the build has succeeded, the startup project's program is started (STARTBAR-023) with the start target that
+     is known then (STARTBAR-015). When the build fails, is cancelled or does not start, the program is not started
+     (DEBUGRUN-020), and the status bar says so.
+  4. The command returns as soon as the build has started, with the number of the start, which grows with each start
+     (as BUILDBASE-051 for builds). The state `debug.starts` tells how it went on (STARTBAR-043).
+  5. While the build of a start runs, the start controls are disabled like the configuration boxes (BUILD-031), so
+     there is one start at a time. Closing the solution drops a start that still waits for its build.
+- **STARTBAR-023** (stage R1) — **Where the program runs** (decision; DEBUGRUN-005 is the model). The program runs
+  outside Rustide as a process of its own, in the working directory of its start target. It is not ended when Rustide
+  exits or the solution is closed. A console program gets a console window of its own. When the program has ended, the
+  window stays open, says with which exit code it ended, and closes on Enter. For that the program runs under Rustide's
+  console host, `rustide-cli console`, which stands beside the Rustide executable; without it the program is started in
+  a console window that closes with the program, and the status bar says so. A program with windows of its own gets no
+  console. The option that closes the console when debugging stops (OPTDEBUG-001) belongs to sessions with the debugger
+  and is not followed here (open question 6). **Windows only so far**: Linux and macOS have no one way to open a
+  console window, so there a console program is not started, and the command says so (open question 5).
 - **STARTBAR-021** (stage 2) — **Start's list** (capture) is a menu with these rows:
 
   | Row | Label | Icon | In Rustide |
@@ -89,7 +132,7 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
 
 ### Hot Reload and linked browsers
 
-- **STARTBAR-030** (stage R) — **Hot Reload** (Alt+F10) applies the code changes made since the program started to the
+- **STARTBAR-030** (stage R2) — **Hot Reload** (Alt+F10) applies the code changes made since the program started to the
   running program, without restarting it (public documentation). Its list
   (observed): Hot Reload (flame), Restart Application (blue round arrow), separator, Hot Reload on File Save (a switch,
   OPTDEBUG-002), Settings (gear).
@@ -105,7 +148,7 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
   | 3 | Enable Linked Browsers | | none | enabled |
   | 4 | Enable CSS Hot Reload | | check mark | disabled, checked |
 
-- **STARTBAR-032** (stage R) — Rows 1 and 4 are enabled while the feature is on (inferred from the capture, where it is
+- **STARTBAR-032** (stage R2) — Rows 1 and 4 are enabled while the feature is on (inferred from the capture, where it is
   off). Row 3 switches it (public documentation); whether it then changes its label or gets a check mark was not seen.
 
 ### Automation
@@ -113,7 +156,7 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
 - **STARTBAR-040** (stage 2) — The toolbar's state lists the five controls with label, command, tooltip, whether each is
   enabled and `isImplemented`, and the rows of an open list (FILECMD-041, NOTDONE-006). Opening and closing each list
   has commands, as for New Project's list (FILECMD-040). The startup items are a long state (LONGSTATE-001),
-  `debug.startup-items`, from stage R. The lists' other rows run `debug.select-web-browser`,
+  `debug.startup-items`, from stage R1 (STARTBAR-044). The lists' other rows run `debug.select-web-browser`,
   `debug.toggle-script-debugging`, `debug.open-linked-browsers-dashboard`, `debug.toggle-linked-browsers` and
   `debug.toggle-css-hot-reload`.
 - **STARTBAR-041** (stage 2) — **Permissions for agents**: Start, Start Without Debugging, Hot Reload, refreshing linked
@@ -126,6 +169,21 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
   `debug.close-start-list`, `debug.linked-browsers-list` and `debug.close-linked-browsers-list` open and close the two
   lists, and `linked_browsers_command` carries the shortcut Ctrl+Alt+Enter, which the Refresh Linked Browsers row shows.
   The two-line tooltip of the linked browsers button is 40 px tall, made of two 20 px lines (STARTBAR-005).
+- **STARTBAR-043** (stage R1) — **State `debug.starts`** (decision): `isStarting`, whether a start still waits for its
+  build or for its program to start; and `starts`, the last 20 starts, the newest first. Each has its `number`, the
+  `project` (the path of the project file) and its `name`, `withDebugger` (false in stage R1), the `buildNumber` of its
+  build, and its `state`: `building`, `starting`, `running`, `ended` or `notStarted`. A start that is `notStarted` has
+  the `reason` as a sentence; one that is `running` or `ended` has the `processId` of what was started; one that is
+  `ended` has the `exitCode` when it is known. No start is `running` before its program has really been started
+  (AGENTS.md rule 30).
+- **STARTBAR-044** (stage R1) — **The startup item for agents** (decision). `debug.select-startup-item` with a `project`,
+  the path of a project file of the solution, chooses that project; without one it opens the list, or closes it when
+  it is open, as a click on the button does. `debug.close-startup-item-list` closes the list without a choice. The
+  long state `debug.startup-items` has `startupProject` (the path of the chosen project, or null), `isListOpen`,
+  `itemCount`, `firstItem` and `items`: the projects that can be started in the order of the list, those from
+  `firstItem` on, each with its `project`, `name`, `label` (the name, with the folder in parentheses where STARTBAR-011
+  says so) and `isChosen`. The button's label in the toolbar's state is the name of the startup project, "No Startup
+  Item" when no project can be started, and empty without a solution (edge cases).
 
 ## Icons
 
@@ -164,12 +222,22 @@ Each list's left border is 1 px right of its button's left edge, and its top bor
 ## Edge cases
 
 - **A project or profile name that is very long**: the label is cut off with "..." at 200 px (decision).
-- **No project that can be started**: the startup item reads "No Startup Item" and Start is disabled (decision).
+- **No project that can be started**: the startup item reads "No Startup Item", and Start and Start Without Debugging
+  are disabled (decision).
+- **The remembered startup project is no longer in the solution**: the item at first is chosen as for a solution
+  without a remembered one (STARTBAR-014).
+- **The projects are still being evaluated**: what can be started is not known yet, so the list holds only the projects
+  known so far, and the button shows the remembered project's name, or "No Startup Item" (decision).
+- **The program cannot be started**, for example because it was deleted after the build: the start is `notStarted` with
+  the operating system's reason, and the status bar says so (decision).
 - **No solution open**: all controls are disabled, and the startup item has no label (inferred).
 
 ## Out of scope
 
-- Everything that happens after a program has started: stage R, the debugger.
+- Everything that happens after a program has started with the debugger: stage R2,
+  [../debugger/running-and-stepping.md](../debugger/running-and-stepping.md).
+- The launch settings of a project (environment variables, arguments and addresses for a start) and opening a browser
+  for a web project: no spec yet (open question 7).
 - The dialog behind Configure Startup Projects... and creating launch profiles.
 - The two buttons after the separator, which are not about starting: a folder with a magnifier, and a window with a
   house. They belong to finding and to web projects.
@@ -185,3 +253,12 @@ product is still open.
 2. Should the row for the tunnel service be shown in red instead of left out? Default: left out (STARTBAR-021).
 3. Are the names "Linked Browsers" and "Hot Reload" right for Rustide? Default: both, the second because it is used by
    many tools as a general name.
+4. Start Without Debugging builds the whole solution (STARTBAR-022). The option "Only build startup projects and
+   dependencies on Run" (OPTPROJ-004) is on in the product, which Rustide can follow only once single projects can be
+   built. Is the whole solution right until then? Default: yes.
+5. How should a console program get its console window on Linux and macOS (STARTBAR-023)? Default: not started there
+   until this is decided; candidates are the terminal named by the user's environment, or the Output window.
+6. Should "Automatically close the console when debugging stops" (OPTDEBUG-001) also close the console of a program
+   started without the debugger? Default: no, that window always stays open until Enter (STARTBAR-023).
+7. Should a start follow the project's launch settings file, and open a browser for a web project? Default: not yet;
+   the program starts with Rustide's environment and the arguments of its start target (STARTBAR-015).

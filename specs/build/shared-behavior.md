@@ -51,9 +51,11 @@ as not implemented (BUILDBASE-040).
 | 4 | Change how a solution builds | Configuration Manager, project dependencies and build order, Batch Build |
 | 5 | Later | Pack, Publish, code analysis, settings pages |
 | A | Live analysis | errors found while typing, in the same Error List; needs stage 1 and the language services |
-| R | Start | the start controls work; needs stage 2 and the debugger |
+| R1 | Start without the debugger | choose what Start starts, and start it without the debugger; needs stage 2 |
+| R2 | Start with the debugger | Start, and applying changes to the running program; needs stage R1 and the debugger |
 
-A and R belong to other features. They are named here so that their place is kept free.
+A and R2 belong to other features. They are named here so that their place is kept free. "Stage R" in older text means
+both R1 and R2.
 
 ## Requirements
 
@@ -201,6 +203,7 @@ A and R belong to other features. They are named here so that their place is kep
   | `debug.start`, `debug.start-without-debugging`, `debug.hot-reload` | Run Programs |
   | `debug.refresh-linked-browsers`, `debug.open-linked-browsers-dashboard` | Run Programs |
   | `debug.select-startup-item`, `debug.select-web-browser`, `debug.toggle-script-debugging`, `debug.toggle-linked-browsers`, `debug.toggle-css-hot-reload`: they start nothing | harmless |
+  | `debug.close-startup-item-list`, and `solution-explorer.set-as-startup-project`, which chooses the startup item as `debug.select-startup-item` does (STARTBAR-013): they start nothing | harmless |
 
   Building and cleaning delete and replace only what builds produce, so they do not need Delete Files as well.
 
