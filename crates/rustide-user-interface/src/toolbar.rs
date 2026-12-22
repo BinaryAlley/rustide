@@ -234,10 +234,11 @@ impl ToolbarButton {
     /// Returns the button as state: its command, its tooltip, whether its command is implemented and enabled, its text if it has one, whether it is checked if
     /// it can be, and the menu its drop-down part opens, if it opens one.
     fn state(&self, app: &App) -> Value {
+        let label = CommandDispatcher::command(app, self.command).map_or_else(|| self.tooltip.clone(), |_| CommandDispatcher::label(app, self.command));
         let mut state = json!({
             "kind": "button",
             "command": self.command.as_str(),
-            "label": CommandDispatcher::label(app, self.command).as_ref(),
+            "label": label.as_ref(),
             "tooltip": self.tooltip.as_ref(),
             "isImplemented": self.is_implemented(app),
             "isEnabled": self.is_enabled(app),

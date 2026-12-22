@@ -217,8 +217,6 @@ const HARMLESS: &[&str] = &[
     "editor.caret-page-up",
     "editor.caret-right",
     "editor.caret-up",
-    "editor.choose-inheritance-target",
-    "editor.open-inheritance-menu",
     "editor.caret-view-bottom",
     "editor.caret-view-top",
     "editor.caret-word-left",
