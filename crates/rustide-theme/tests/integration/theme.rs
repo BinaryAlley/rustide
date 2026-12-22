@@ -216,3 +216,23 @@ fn dark_when_called_should_size_the_results_of_go_to_implementation_as_measured(
     assert!(metrics.symbol_results_search_box_width > metrics.toolbar_search_box_minimum_width, "the box can still shrink");
     assert!(metrics.symbol_results_project_width > metrics.find_results_number_width);
 }
+
+/// Covers THEMEDARK-480: the boxes of the Task List's toolbar and its columns are as wide as measured, and the hidden columns have room for what they show.
+#[test]
+fn dark_when_called_should_size_the_task_list_as_measured() {
+    // Act
+    let metrics = Theme::dark().metrics;
+
+    // Assert
+    assert_eq!(metrics.task_list_scope_box_width, LogicalPixels::new(150.0));
+    assert_eq!(metrics.task_list_search_box_width, LogicalPixels::new(200.0));
+    assert_eq!(metrics.task_list_priority_width, LogicalPixels::new(38.0));
+    assert_eq!(metrics.task_list_project_width, LogicalPixels::new(150.0));
+    assert_eq!(metrics.task_list_file_width, LogicalPixels::new(150.0));
+    assert_eq!(metrics.task_list_line_width, LogicalPixels::new(50.0));
+    assert_eq!(metrics.task_list_path_width, LogicalPixels::new(300.0));
+    assert_eq!(metrics.task_list_column_width, LogicalPixels::new(60.0));
+    assert!(metrics.task_list_search_box_width > metrics.toolbar_search_box_minimum_width, "the box can still shrink");
+    assert!(metrics.task_list_priority_width > metrics.icon_size, "the glyph of the priority fits its column");
+    assert!(metrics.task_list_path_width > metrics.task_list_file_width, "a path is longer than the name at its end");
+}

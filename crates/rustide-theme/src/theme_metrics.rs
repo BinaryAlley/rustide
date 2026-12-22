@@ -574,6 +574,22 @@ pub struct ThemeMetrics {
     pub error_list_file_width: LogicalPixels,
     /// The Error List's column Line.
     pub error_list_line_width: LogicalPixels,
+    /// The box for the scope in the Task List's toolbar (THEMEDARK-480, as the ones below).
+    pub task_list_scope_box_width: LogicalPixels,
+    /// The search box in the Task List's toolbar.
+    pub task_list_search_box_width: LogicalPixels,
+    /// The Task List's column with the glyph of the priority.
+    pub task_list_priority_width: LogicalPixels,
+    /// The Task List's column Project.
+    pub task_list_project_width: LogicalPixels,
+    /// The Task List's column File.
+    pub task_list_file_width: LogicalPixels,
+    /// The Task List's column Line.
+    pub task_list_line_width: LogicalPixels,
+    /// The Task List's column Path.
+    pub task_list_path_width: LogicalPixels,
+    /// The Task List's column Column.
+    pub task_list_column_width: LogicalPixels,
     /// The space between the left side of the Output window's text area and the text (OUTPUT-004).
     pub output_text_inset: LogicalPixels,
     /// The box with the outputs in the Output window's toolbar (OUTPUT-002).
