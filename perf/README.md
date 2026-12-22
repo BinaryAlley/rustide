@@ -90,6 +90,18 @@ arrive. After opening the file, the harness settles the editor until a classify 
 empty), then types 120 keystrokes the same way. The 99th percentile of the keystroke-to-frame times is compared with 16 ms:
 completing frames while the language service owes an answer shows that the typing path does not wait for the host.
 
+### `task-list` — `task_list.typing_p99_ms`
+
+The same large-file typing measurement with the Task List registered and shown below the editor (TASKLIST-024). The setting
+`task-list.tokens` holds the one token `Member`, with which the comment above each member of `large.cs` begins, so the list holds
+a task for every member of the file. The harness opens the file, shows the Task List with `view.task-list`, lets the list look
+through the document, and checks that the window is shown, that the list has finished looking and that `view.next-task` goes to
+a task, which fails while the list is empty. It then gives the focus back to the document and types 120 keystrokes the same way
+as the `editor` mode. Each sample therefore includes what the Task List
+does on the UI thread for an edit: noting the edit, by which its tasks stay on their lines, and drawing its rows again. Looking
+through the document again happens in the background after a pause and is not part of a sample, as with classification. The 99th
+percentile is compared with 16 ms.
+
 ### `git-real` — `git.first_state_ms`, `git.save_to_row_ms`
 
 A headless Rustide shell with the real `GitService`, the Git Changes window and the installed `GitProgram`, against

@@ -48,6 +48,18 @@ unit = "frames"
 platforms = ["windows", "linux", "macos"]
 status = "measured"
 
+# --- TASKLIST-024: typing while the Task List follows the document ---
+
+[[budget]]
+id = "task_list.typing.keystroke_to_frame_p99"
+description = "Typing on the large reference C# file while the Task List is shown and lists a task for each member of the file: time from a keystroke to the painted frame, at the 99th percentile, in a release build."
+source = "TASKLIST-024"
+measurement = "task_list.typing_p99_ms"
+target = 16
+unit = "ms"
+platforms = ["windows", "linux", "macos"]
+status = "measured"
+
 # --- GITBASE-021: targets on the reference repository of 100,000 files ---
 
 [[budget]]

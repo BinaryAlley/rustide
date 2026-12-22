@@ -1,5 +1,5 @@
-//! The measurement harness behind `cargo xtask perf`: it measures the editor typing and scrolling budgets (AGENTS.md rule 46) and the Git
-//! state budgets (GITBASE-021) in a headless Rustide, and prints what it measured as JSON.
+//! The measurement harness behind `cargo xtask perf`: it measures the editor typing and scrolling budgets (AGENTS.md rule 46), typing while the Task List
+//! follows the document (TASKLIST-024) and the Git state budgets (GITBASE-021) in a headless Rustide, and prints what it measured as JSON.
 //!
 //! Every mode runs the real views and services of Rustide in the test application context (a deterministic, headless platform), in a release build. What is
 //! timed in each mode is described in `perf/README.md`.
@@ -28,13 +28,14 @@ use rustide_git::{
 };
 use rustide_language::{LanguageService, fixtures::FakeLanguageService};
 use rustide_platform::{FolderChangeReporter, FolderWatch, resident_memory_bytes};
+use rustide_task_list_window::register_task_list_window;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DockingService, DocumentWell, MainWindow, SolutionService, StatePart, StateRegistry, StatusMessage, install_key_bindings,
-    register_docking_commands, register_shell_commands, register_shell_states,
+    ActiveTheme, CommandDispatcher, DockingService, DocumentWell, MainWindow, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry,
+    StatusMessage, install_key_bindings, register_docking_commands, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{HostLaunchOptions, SolutionFile, SolutionLoad, SolutionLoadEvent};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// How many positions on the large reference file each typing measurement types at.
 const LARGE_TYPING_POSITIONS: usize = 120;
@@ -72,16 +73,23 @@ const WINDOW_HEIGHT: f32 = 1_000.0;
 /// The point inside the text area of the document editor where scroll events are sent.
 const EDITOR_POINT: (f32, f32) = (800.0, 500.0);
 
+/// The setting with the tokens of the Task List.
+const TASK_TOKENS: Setting<Value> = Setting { name: "task-list.tokens", default: Value::Null, description: "" };
+
+/// The word that the comment above each member of the large reference file begins with.
+const MEMBER_TOKEN: &str = "Member";
+
 fn main() -> anyhow::Result<()> {
     let arguments: Vec<String> = env::args().skip(1).collect();
-    let mode = arguments.first().ok_or_else(|| anyhow!("no harness mode given: editor, editor-host, git-real or git-state"))?;
+    let mode = arguments.first().ok_or_else(|| anyhow!("no harness mode given: editor, editor-host, task-list, git-real or git-state"))?;
     let options = Options::parse(arguments.get(1..).unwrap_or_default())?;
     let output = match mode.as_str() {
         "editor" => measure_editor(&options)?,
         "editor-host" => measure_editor_host(&options)?,
+        "task-list" => measure_task_list(&options)?,
         "git-real" => measure_git_real(&options)?,
         "git-state" => measure_git_state(&options)?,
-        unknown => bail!("unknown harness mode `{unknown}`: editor, editor-host, git-real or git-state"),
+        unknown => bail!("unknown harness mode `{unknown}`: editor, editor-host, task-list, git-real or git-state"),
     };
     let value = serde_json::json!({ "measurements": &output.measurements, "not_measured": &output.not_measured });
     let text = serde_json::to_string(&value).context("writing the harness result as JSON")?;
@@ -177,8 +185,9 @@ struct EditorShell {
 }
 
 impl EditorShell {
-    /// Creates the shell with the text editor, C# support and, when given, `language_service` as the language service of C# files.
-    fn new(language_service: Option<Arc<dyn LanguageService>>) -> anyhow::Result<Self> {
+    /// Creates the shell with the text editor, C# support and, when given, `language_service` as the language service of C# files. It has the Task List
+    /// too if `has_task_list` says so.
+    fn new(language_service: Option<Arc<dyn LanguageService>>, has_task_list: bool) -> anyhow::Result<Self> {
         let mut context = TestAppContext::single();
         let (solution, docking, documents) = context.update(|app| -> anyhow::Result<_> {
             app.set_global(ActiveTheme(Theme::dark()));
@@ -191,6 +200,9 @@ impl EditorShell {
             register_csharp(app).map_err(|error| anyhow!("registering C# support: {error}"))?;
             register_docking_commands(app, &docking).map_err(|error| anyhow!("registering docking commands: {error}"))?;
             register_shell_states(app, &solution).map_err(|error| anyhow!("registering shell states: {error}"))?;
+            if has_task_list {
+                register_task_list_window(app, &solution, &documents, &docking).map_err(|error| anyhow!("registering the Task List: {error}"))?;
+            }
             if let Some(language_service) = language_service {
                 register_language(
                     app,
@@ -357,13 +369,13 @@ fn first_window_handle(context: &TestAppContext) -> anyhow::Result<AnyWindowHand
 
 /// Measures typing on the reference files and scrolling them, in release-mode Rustide views.
 fn measure_editor(options: &Options) -> anyhow::Result<MeasurementOutput> {
-    let mut shell = EditorShell::new(None)?;
+    let mut shell = EditorShell::new(None, false)?;
     let mut samples = measure_file_typing(&mut shell, &options.large_file, LARGE_TYPING_POSITIONS)?;
     for path in typical_files(&options.typical_folder)? {
         samples.extend(measure_file_typing(&mut shell, &path, TYPICAL_TYPING_POSITIONS)?);
     }
     let p99 = percentile_99(&samples)?;
-    let mut scroll_shell = EditorShell::new(None)?;
+    let mut scroll_shell = EditorShell::new(None, false)?;
     let dropped = measure_scrolling(&mut scroll_shell, &options.large_file, &typical_files(&options.typical_folder)?)?;
     let mut output = MeasurementOutput::default();
     output.set("editor.typing.p99_ms", p99);
@@ -377,7 +389,7 @@ fn measure_editor_host(options: &Options) -> anyhow::Result<MeasurementOutput> {
     language_service.hold_answers();
     let cloned_service = Arc::clone(&language_service);
     let service: Arc<dyn LanguageService> = cloned_service;
-    let mut shell = EditorShell::new(Some(service))?;
+    let mut shell = EditorShell::new(Some(service), false)?;
     let text = read_text(&options.large_file)?;
     shell.open_file(&options.large_file)?;
     shell.settle();
@@ -388,6 +400,40 @@ fn measure_editor_host(options: &Options) -> anyhow::Result<MeasurementOutput> {
     let p99 = percentile_99(&samples)?;
     let mut output = MeasurementOutput::default();
     output.set("editor.typing.unresponsive_host_p99_ms", p99);
+    Ok(output)
+}
+
+/// Measures typing on the large reference file while the Task List is shown and lists a task for each member of the file (TASKLIST-024).
+fn measure_task_list(options: &Options) -> anyhow::Result<MeasurementOutput> {
+    let mut shell = EditorShell::new(None, true)?;
+    shell.context.update(|app| SettingsRegistry::set(app, &TASK_TOKENS, json!([{ "name": MEMBER_TOKEN, "priority": "normal" }])));
+    let text = read_text(&options.large_file)?;
+    shell.open_file(&options.large_file)?;
+    shell.settle();
+    shell.run_command("view.task-list", &[])?;
+    shell.settle();
+    shell.window.run_until_parked();
+    let docking = shell.context.read(|app| StateRegistry::read(app, "shell.docking")).unwrap_or_default();
+    if docking.get("active") != Some(&json!("task-list")) {
+        bail!("the Task List is not shown: {docking}");
+    }
+    let entries = shell
+        .context
+        .read(|app| StateRegistry::read_part(app, "task-list.entries", StatePart::new(Some(0), Some(1))))
+        .ok_or_else(|| anyhow!("the state task-list.entries is not registered"))?;
+    if entries.get("hasBegun") != Some(&Value::Bool(true)) || entries.get("isLooking") != Some(&Value::Bool(false)) {
+        bail!("the Task List has not finished looking through the reference file: {entries}");
+    }
+    // The file is in no solution, so the state gives none of its tasks (TASKLIST-064). Next Task, which fails while the list is empty, tells that the
+    // window lists them.
+    shell.run_command("view.next-task", &[]).context("the Task List has no task of the reference file")?;
+    shell.settle();
+    let active = shell.active_document_path()?;
+    shell.run_command("window.activate-document", &[("path", &active)])?;
+    shell.context.run_until_parked();
+    let samples = type_at_positions(&mut shell, &options.large_file, &text, LARGE_TYPING_POSITIONS)?;
+    let mut output = MeasurementOutput::default();
+    output.set("task_list.typing_p99_ms", percentile_99(&samples)?);
     Ok(output)
 }
 

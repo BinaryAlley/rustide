@@ -67,6 +67,30 @@ fn needed_modes_when_budgets_are_measured_should_run_only_the_modes_that_measure
     assert_eq!((report.failure_count, report.measured_count), (0, 1));
 }
 
+/// Covers TASKLIST-024: the budget for typing while the Task List follows the document is measured by a mode of its own.
+#[test]
+fn needed_modes_when_the_task_list_budget_is_measured_should_run_the_task_list_mode() {
+    // Arrange
+    let root = TempDir::new().expect("the temporary folder exists");
+    write_budgets(&root, &measured_budget("task_list.typing_p99_ms"));
+    let sizes = small_sizes();
+    let calls = RefCell::new(Vec::<String>::new());
+    let run_mode = |mode: &str, _references: &References| {
+        calls.borrow_mut().push(mode.to_owned());
+        let mut results = MeasurementResults::new();
+        results.insert_value("task_list.typing_p99_ms", 3.0).expect("the measurement is new");
+        Ok(results)
+    };
+
+    // Act
+    let report = run_perf_with(root.path(), &sizes, Platform::Windows, &run_mode).expect("the check runs");
+    let modes = calls.borrow().clone();
+
+    // Assert
+    assert_eq!(modes, ["task-list"]);
+    assert_eq!((report.failure_count, report.measured_count), (0, 1));
+}
+
 #[test]
 fn run_perf_with_when_budgets_need_no_harness_should_report_not_measured_without_generating_references() {
     // Arrange
