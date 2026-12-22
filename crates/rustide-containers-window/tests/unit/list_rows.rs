@@ -1,6 +1,6 @@
 //! Unit tests for the rows of the two lists (CONTAINERS-020 to CONTAINERS-033, CONTAINERS-091).
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::Path};
 
 use crate::{
     container_entry::ContainerEntry,
@@ -135,4 +135,28 @@ fn image_rows_when_images_come_from_several_registries_should_group_them_by_regi
     ];
     assert_eq!(texts(&rows), expected);
     assert_eq!(image_rows(&[], &closed), Vec::new());
+}
+
+/// Covers CONTAINERS-023, CONTAINERS-032 and CONTAINERS-130: the glyph of each row of the two lists is one of our own drawings.
+#[test]
+fn container_rows_and_image_rows_when_called_should_name_only_icons_we_drew() {
+    // Arrange
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/source");
+    let states = ["running", "paused", "exited", "created", "restarting", "removing", "dead", "a state of tomorrow"];
+    let entries: Vec<ContainerEntry> = states
+        .into_iter()
+        .zip('a'..)
+        .map(|(state, digit)| ContainerEntry { state: state.to_owned(), ..container(digit, "web", "sample/web:1", Some("shop")) })
+        .collect();
+    let images = [image('1', None), image('2', Some("sample/web-shop:1.0"))];
+
+    // Act
+    let mut rows = container_rows(&entries, &BTreeSet::new(), true, "");
+    rows.extend(image_rows(&images, &BTreeSet::new()));
+
+    // Assert
+    let icons: BTreeSet<&str> = rows.iter().map(|row| row.icon).collect();
+    let missing: Vec<&str> = icons.iter().copied().filter(|icon| !sources.join(format!("{icon}.pcraft")).is_file()).collect();
+    assert_eq!(missing, Vec::<&str>::new());
+    assert_eq!(icons.len(), 6, "a running, a paused and a stopped container, a group, a registry and an image: {icons:?}");
 }

@@ -1,5 +1,7 @@
 //! Tests of [`register_containers_window`]: what it adds to the application.
 
+use std::path::Path;
+
 use gpui::{AppContext as _, TestAppContext};
 use rustide_commands::CommandId;
 use rustide_containers_window::register_containers_window;
@@ -75,4 +77,25 @@ fn register_containers_window_when_called_twice_should_fail_the_second_time() {
     assert_eq!(first, Ok(()));
     assert!(second.is_err(), "{second:?}");
     assert!(context.read(|app| CommandDispatcher::command(app, CommandId::new("containers.refresh")).is_some()));
+}
+
+/// Covers CONTAINERS-130: the glyph of every command of the window is one of our own drawings.
+#[test]
+fn register_containers_window_when_called_should_give_its_commands_only_icons_we_drew() {
+    // Arrange
+    let shell = ContainersShell::new().expect("the shell can be set up");
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/source");
+
+    // Act
+    let icons: Vec<(&'static str, &'static str)> = shell.context.read(|app| {
+        let own = CommandDispatcher::commands(app)
+            .into_iter()
+            .filter(|command| command.id.as_str() == "view.containers" || command.id.as_str().starts_with("containers."));
+        own.filter_map(|command| command.icon.map(|icon| (command.id.as_str(), icon))).collect()
+    });
+
+    // Assert
+    let missing: Vec<&(&str, &str)> = icons.iter().filter(|(_, icon)| !sources.join(format!("{icon}.pcraft")).is_file()).collect();
+    assert_eq!(missing, Vec::<&(&str, &str)>::new());
+    assert!(icons.iter().any(|(id, _)| *id == "view.containers"), "the window has a glyph: {icons:?}");
 }
