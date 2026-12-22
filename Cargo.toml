@@ -8,6 +8,7 @@ members = [
     "build/xtask",
     "crates/rustide-build",
     "crates/rustide-commands",
+    "crates/rustide-containers-window",
     "crates/rustide-csharp",
     "crates/rustide-debug-adapter",
     "crates/rustide-editor",
@@ -73,6 +74,7 @@ rustide = { path = "apps/rustide" }
 rustide-automation = { path = "crates/rustide-automation" }
 rustide-build = { path = "crates/rustide-build" }
 rustide-commands = { path = "crates/rustide-commands" }
+rustide-containers-window = { path = "crates/rustide-containers-window" }
 rustide-csharp = { path = "crates/rustide-csharp" }
 rustide-debug-adapter = { path = "crates/rustide-debug-adapter" }
 rustide-editor = { path = "crates/rustide-editor" }

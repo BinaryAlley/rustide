@@ -4856,6 +4856,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustide-containers-window"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "rustide-commands",
+ "rustide-platform",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "rustide-csharp"
 version = "0.0.0"
 dependencies = [
