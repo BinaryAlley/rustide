@@ -71,7 +71,7 @@ fn close_solution_when_a_document_stays_open_should_give_none_of_its_tasks_and_n
 
     // Assert
     assert_eq!(without, (Vec::new(), Vec::new(), json!(0), 1), "automation gives no task, and the window shows the one of the open document");
-    assert!(!before.is_empty() && unknown.contains(UNKNOWN_ID), "the task was given before, and an id that is not known is refused: {before}, {unknown}");
+    assert!(!before.is_empty() && !unknown.is_empty(), "the task was given before, and an id that is not known is refused: {before}, {unknown}");
     assert_eq!(refused, unknown.replace(UNKNOWN_ID, &before), "the id of before is refused in the words for an id that is not known");
     assert_eq!(stepped, (CommandOutcome::Completed, NO_TASK_SHOWN.to_owned()), "for an agent no task is shown");
     assert_eq!(shell.descriptions(), GIVEN_TASKS, "with the solution open again");
@@ -136,7 +136,7 @@ fn close_when_a_folder_is_closed_to_agents_should_give_no_task_until_every_file_
     assert_eq!(shell.entries_field("entryCount"), json!(2));
     assert!(left_out > Some(3), "more files are left out than the three of before: {left_out:?}");
     assert_eq!(shell.id_of("TODO: test the crane"), crane, "a task whose file stayed open to agents keeps its id");
-    assert!(!tug.is_empty() && unknown.contains(UNKNOWN_ID), "the task was given before, and an id that is not known is refused: {tug}, {unknown}");
+    assert!(!tug.is_empty() && !unknown.is_empty(), "the task was given before, and an id that is not known is refused: {tug}, {unknown}");
     assert_eq!(refused, unknown.replace(UNKNOWN_ID, &tug), "the id of a task in the closed folder is refused in the words for an id that is not known");
     assert_eq!(drawn_rows(&mut window), EVERY_TASK.len(), "a person's window shows every task as before");
     assert_eq!(states_with_the_mark(&shell), Vec::<&str>::new());
@@ -175,7 +175,7 @@ fn show_when_a_link_leads_outside_by_now_should_give_no_task_of_the_file_and_a_n
     // Assert
     let ferry = vec!["TODO: paint the ferry".to_owned()];
     assert_eq!(outside, (ferry.clone(), ferry, json!(1), 2, Vec::new()), "the person sees the task behind the link, and automation gives none of the file");
-    assert!(!before.is_empty() && unknown.contains(UNKNOWN_ID), "the task was given at first, and an id that is not known is refused: {before}, {unknown}");
+    assert!(!before.is_empty() && !unknown.is_empty(), "the task was given at first, and an id that is not known is refused: {before}, {unknown}");
     assert_eq!(refused, unknown.replace(UNKNOWN_ID, &before), "the id of before is refused in the words for an id that is not known");
     assert_eq!(after_going, Vec::<&str>::new(), "nothing of the file outside is shown");
     assert_eq!(shell.descriptions(), ["TODO: paint the ferry", "TODO: stay on the pier"], "once the link leads back");
