@@ -1,0 +1,397 @@
+//! The commands of the Task List and its context menu (TASKLIST-044, TASKLIST-061). All of them work without a window.
+
+use std::{collections::HashSet, ops::Range, rc::Rc};
+
+use gpui::{App, Context, Entity};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
+use rustide_user_interface::{
+    ColumnSorting, CommandDispatcher, CommandHandler, DocumentWell, SelectionChange, SettingsRegistry, SortDirection, StatusMessage, open_at_place,
+};
+use rustide_workspace::SourcePosition;
+
+use crate::{
+    task_column::{COLUMNS_SETTING, TaskColumn},
+    task_file::FileKey,
+    task_list::TaskPlace,
+    task_list_service::TaskListService,
+    task_view::{GROUPING_SETTING, GroupColumn, TaskScope},
+};
+
+/// View > Task List: shows the window (TASKLIST-001).
+const SHOW_TASK_LIST: CommandId = CommandId::new("view.task-list");
+/// View > Next Task (TASKLIST-042).
+const NEXT_TASK: CommandId = CommandId::new("view.next-task");
+/// View > Previous Task (TASKLIST-042).
+const PREVIOUS_TASK: CommandId = CommandId::new("view.previous-task");
+/// Selects a task or the row of a group (TASKLIST-040).
+pub(crate) const SELECT_ENTRY: CommandId = CommandId::new("task-list.select-entry");
+/// Goes to a task (TASKLIST-041).
+pub(crate) const OPEN_ENTRY: CommandId = CommandId::new("task-list.open-entry");
+/// Toolbar: the scope of the list (TASKLIST-035).
+pub(crate) const SET_SCOPE: CommandId = CommandId::new("task-list.set-scope");
+/// Toolbar: the search box (TASKLIST-036).
+pub(crate) const SEARCH: CommandId = CommandId::new("task-list.search");
+/// Toolbar: Clear All Filters (TASKLIST-037).
+pub(crate) const CLEAR_ALL_FILTERS: CommandId = CommandId::new("task-list.clear-all-filters");
+/// The heading of a column: sorts the tasks by it (TASKLIST-031).
+pub(crate) const SORT: CommandId = CommandId::new("task-list.sort");
+/// Context menu: shows or hides a column (TASKLIST-033).
+const TOGGLE_COLUMN: CommandId = CommandId::new("task-list.toggle-column");
+/// Context menu: the column Project Rank, which is not there yet (TASKLIST-003).
+const SHOW_PROJECT_RANK: CommandId = CommandId::new("task-list.show-project-rank");
+/// Context menu: Lock column widths (TASKLIST-034).
+const LOCK_COLUMN_WIDTHS: CommandId = CommandId::new("task-list.lock-column-widths");
+/// Context menu: groups the tasks by a column, or ends the grouping (TASKLIST-038).
+const GROUP_BY: CommandId = CommandId::new("task-list.group-by");
+/// Collapses or expands a group (TASKLIST-038).
+pub(crate) const TOGGLE_GROUP: CommandId = CommandId::new("task-list.toggle-group");
+/// Context menu: Copy (TASKLIST-043).
+pub(crate) const COPY: CommandId = CommandId::new("task-list.copy");
+
+/// The key context of the Task List's window, where the shortcuts for its tasks work.
+pub(crate) const TASK_LIST_KEY_CONTEXT: &str = "TaskList";
+
+/// What [`SORT`] calls the direction that puts the order of the list back.
+pub(crate) const UNSORTED: &str = "none";
+
+/// What the status bar says when Next Task or Previous Task finds no task to go to (TASKLIST-042).
+const NO_TASK_SHOWN: &str = "The Task List shows no task.";
+
+/// The inputs of [`SELECT_ENTRY`].
+const SELECT_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "entry",
+        description: "The id of a task, as the state task-list.entries lists it. Either this or group is given.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "group",
+        description: "The group whose row is selected, as the state task-list.window calls it, in place of a task.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "selection",
+        description: "What becomes of the other rows: only unselects them, toggle keeps them and turns the row itself around, range selects from the row selected last in another way up to this one and nothing else. It is only when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
+/// The input of [`OPEN_ENTRY`].
+const ENTRY_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "entry",
+    description: "The id of a task, as the state task-list.entries lists it.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The input of [`SET_SCOPE`].
+const SCOPE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "scope",
+    description: "The tasks that are shown: entire-solution, current-project (those of the active document's project), current-document, changed-documents (those of the open documents with unsaved changes) or open-documents.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The input of [`SEARCH`].
+const TEXT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "text",
+    description: "The text that the shown tasks have in one of the columns shown, whatever its capitals. With an empty one all are shown.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The inputs of [`SORT`].
+const SORTING_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "column",
+        description: "The column that the tasks are sorted by: priority, description, project, path, file, line or column. It can be left out with the direction none.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "direction",
+        description: "up for the beginning of the alphabet, the smallest number or the highest priority first, down for the other end first, or none for the order of the list.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+];
+
+/// The input of [`TOGGLE_COLUMN`].
+const COLUMN_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "column",
+    description: "The column that is hidden if it is shown, and shown if it is hidden: priority, description, project, path, file, line or column.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The input of [`GROUP_BY`].
+const GROUPING_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "column",
+    description: "The column that the tasks are grouped by: priority, project, path or file. The column that they are grouped by already ends the grouping.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The input of [`TOGGLE_GROUP`].
+const GROUP_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "group",
+    description: "The group that is collapsed if it is expanded, and expanded if it is collapsed, as the state task-list.window calls it.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// Returns the command that shows the window.
+pub(crate) const fn show_command() -> Command {
+    Command::new(SHOW_TASK_LIST, "Task List").with_shortcut("Ctrl+W, T").with_more_shortcuts(&["Ctrl+\\, T"]).with_icon("task-list")
+}
+
+/// Registers the commands of the Task List but the one that shows its window. They act on the tasks of `service` and open files in `documents`.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when one of them is already registered.
+pub(crate) fn register_commands(app: &mut App, service: &Entity<TaskListService>, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
+    register_task_commands(app, service, documents)?;
+    register_view_commands(app, service)?;
+    register_column_commands(app, service)
+}
+
+/// Returns a handler that does `work` with the arguments once `service` knows that somebody asks for the list, which makes it begin to look for tasks
+/// (TASKLIST-020) and decides whose list it is (TASKLIST-064).
+fn asking(
+    service: &Entity<TaskListService>,
+    work: impl Fn(&CommandArguments, &Entity<TaskListService>, &mut App) -> Result<(), String> + 'static,
+) -> CommandHandler {
+    let asked = service.clone();
+    Rc::new(move |arguments, handler_app| {
+        ask(&asked, handler_app);
+        work(arguments, &asked, handler_app)
+    })
+}
+
+/// Tells `service` that whoever runs a command now asks for the list.
+fn ask(service: &Entity<TaskListService>, app: &mut App) {
+    let origin = CommandDispatcher::origin(app);
+    service.update(app, |this, context| this.ask(origin, context));
+}
+
+/// Returns a handler that changes the list of `service` with the value of the argument `name`, which has to be there.
+fn changing(
+    service: &Entity<TaskListService>,
+    name: &'static str,
+    change: fn(&mut TaskListService, &str, &mut Context<'_, TaskListService>) -> Result<(), String>,
+) -> CommandHandler {
+    asking(service, move |arguments, asked, handler_app| {
+        let value = argument(arguments, name)?;
+        asked.update(handler_app, |this, context| change(this, value, context))
+    })
+}
+
+/// Registers the commands that select tasks, go to them and copy them (TASKLIST-040 to TASKLIST-043).
+fn register_task_commands(app: &mut App, service: &Entity<TaskListService>, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
+    let select = asking(service, |arguments, asked, handler_app| {
+        let change = selection_change(arguments)?;
+        match (arguments.get("entry"), arguments.get("group")) {
+            (Some(_), Some(_)) => Err("Either entry or group is given, not both.".to_owned()),
+            (Some(text), None) => {
+                let id = task_id(text)?;
+                asked.update(handler_app, |this, context| this.select_task(id, change, context))
+            }
+            (None, Some(group)) => asked.update(handler_app, |this, context| this.select_group(group, change, context)),
+            (None, None) => Err("The argument entry is missing.".to_owned()),
+        }
+    });
+    CommandDispatcher::register(app, Command::new(SELECT_ENTRY, "Select Task").with_parameters(SELECT_PARAMETERS), Some(select))?;
+    let opened_in = documents.clone();
+    let open = asking(service, move |arguments, asked, handler_app| {
+        let id = task_id(argument(arguments, "entry")?)?;
+        let (path, place) = asked.read(handler_app).place_of(id)?;
+        // A file that the one who runs this may not open is refused here, and then nothing is selected (TASKLIST-065).
+        open_at_place(&opened_in, &path, Some(caret_at(place)), handler_app)?;
+        asked.update(handler_app, |this, context| this.select_if_shown(id, context));
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(OPEN_ENTRY, "Go To Task").with_parameters(ENTRY_PARAMETERS), Some(open))?;
+    for (command, label, is_forward) in [(NEXT_TASK, "Next Task", true), (PREVIOUS_TASK, "Previous Task", false)] {
+        let opened_beside = documents.clone();
+        let go = asking(service, move |_, asked, handler_app| {
+            go_beside(asked, &opened_beside, is_forward, handler_app);
+            Ok(())
+        });
+        CommandDispatcher::register(app, Command::new(command, label), Some(go))?;
+    }
+    let copy = asking(service, |_, asked, handler_app| asked.read(handler_app).copy_selected(handler_app));
+    let copy_command = Command::new(COPY, "Copy").with_shortcut("Ctrl+C").with_shortcut_context(TASK_LIST_KEY_CONTEXT).with_icon("copy");
+    CommandDispatcher::register(app, copy_command, Some(copy))?;
+    let copied = service.clone();
+    CommandDispatcher::set_enablement(app, COPY, Rc::new(move |enabled_app| copied.read(enabled_app).has_selected_task()));
+    Ok(())
+}
+
+/// Registers the commands that decide which tasks are shown, and in which order and groups (TASKLIST-031, TASKLIST-035 to TASKLIST-038).
+fn register_view_commands(app: &mut App, service: &Entity<TaskListService>) -> Result<(), CommandError> {
+    let set_scope = changing(service, "scope", |this, name, context| {
+        this.set_scope(TaskScope::from_argument(name)?, context);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(SET_SCOPE, "Scope").with_parameters(SCOPE_PARAMETERS), Some(set_scope))?;
+    let search = changing(service, "text", |this, text, context| {
+        this.set_search(text, context);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(SEARCH, "Search Task List").with_parameters(TEXT_PARAMETERS), Some(search))?;
+    let clear = asking(service, |_, asked, handler_app| {
+        asked.update(handler_app, TaskListService::clear_filters);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(CLEAR_ALL_FILTERS, "Clear All Filters").with_icon("clear-all-filters"), Some(clear))?;
+    let cleared = service.clone();
+    CommandDispatcher::set_enablement(app, CLEAR_ALL_FILTERS, Rc::new(move |enabled_app| cleared.read(enabled_app).has_filters_to_clear()));
+    let sort = asking(service, |arguments, asked, handler_app| {
+        let sorting = sorting_of(arguments)?;
+        asked.update(handler_app, |this, context| this.sort(sorting, context));
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(SORT, "Sort Task List").with_parameters(SORTING_PARAMETERS), Some(sort))?;
+    let group = asking(service, |arguments, _, handler_app| {
+        let column = GroupColumn::from_argument(argument(arguments, "column")?)?;
+        let grouped_by = SettingsRegistry::get(handler_app, &GROUPING_SETTING);
+        SettingsRegistry::set(handler_app, &GROUPING_SETTING, (grouped_by != Some(column)).then_some(column));
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(GROUP_BY, "Group Task List").with_parameters(GROUPING_PARAMETERS), Some(group))?;
+    let toggle_group = changing(service, "group", TaskListService::toggle_group);
+    let toggle_command = Command::new(TOGGLE_GROUP, "Collapse or Expand Group of Tasks").with_parameters(GROUP_PARAMETERS);
+    CommandDispatcher::register(app, toggle_command, Some(toggle_group))
+}
+
+/// Registers the commands that change the columns (TASKLIST-032 to TASKLIST-034), and the one for the column that is not there yet.
+fn register_column_commands(app: &mut App, service: &Entity<TaskListService>) -> Result<(), CommandError> {
+    let toggle = asking(service, |arguments, _, handler_app| {
+        let column = TaskColumn::from_argument(argument(arguments, "column")?)?;
+        let arrangement = column.toggled_in(SettingsRegistry::get(handler_app, &COLUMNS_SETTING));
+        SettingsRegistry::set(handler_app, &COLUMNS_SETTING, arrangement);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(TOGGLE_COLUMN, "Show or Hide Task List Column").with_parameters(COLUMN_PARAMETERS), Some(toggle))?;
+    let lock = asking(service, |_, _, handler_app| {
+        let arrangement = SettingsRegistry::get(handler_app, &COLUMNS_SETTING).with_toggled_lock();
+        SettingsRegistry::set(handler_app, &COLUMNS_SETTING, arrangement);
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(LOCK_COLUMN_WIDTHS, "Lock column widths"), Some(lock))?;
+    // It needs the references between the projects, which the session does not give to features yet.
+    CommandDispatcher::register(app, Command::new(SHOW_PROJECT_RANK, "Project Rank").not_implemented(), None)
+}
+
+/// Returns the context menu of a task, of a heading and of the empty part of the list, as it is now (TASKLIST-044): with a check mark for each column
+/// shown, for the column of the groups and for the lock.
+pub(crate) fn context_menu(app: &App) -> Vec<MenuItem> {
+    let arrangement = SettingsRegistry::get(app, &COLUMNS_SETTING);
+    let grouped_by = SettingsRegistry::get(app, &GROUPING_SETTING);
+    let column_rows = |column: TaskColumn| {
+        let row = MenuCommandRow::new(TOGGLE_COLUMN).with_argument("column", column.id()).with_label(column.label());
+        let shown = MenuItem::CommandRow(row.with_check_mark(!column.is_hidden(&arrangement)));
+        // Project Rank stands behind Project.
+        if column == TaskColumn::Project { vec![shown, MenuItem::Command(SHOW_PROJECT_RANK)] } else { vec![shown] }
+    };
+    let group_row = |column: GroupColumn| {
+        let row = MenuCommandRow::new(GROUP_BY).with_argument("column", column.name()).with_label(column.label());
+        MenuItem::CommandRow(row.with_check_mark(grouped_by == Some(column)))
+    };
+    vec![
+        MenuItem::Submenu { label: "Show Columns", items: TaskColumn::ALL.into_iter().flat_map(column_rows).collect() },
+        MenuItem::Submenu { label: "Grouping", items: GroupColumn::ALL.map(group_row).to_vec() },
+        MenuItem::CommandRow(MenuCommandRow::new(LOCK_COLUMN_WIDTHS).with_check_mark(arrangement.are_widths_locked())),
+        MenuItem::Separator,
+        MenuItem::Command(COPY),
+        MenuItem::Separator,
+        MenuItem::Command(NEXT_TASK),
+        MenuItem::Command(PREVIOUS_TASK),
+    ]
+}
+
+/// Goes to the task after the one selected last, or to the one before it unless `is_forward`, in the order shown, and selects it (TASKLIST-042). A task
+/// whose file cannot be opened is passed over, which is how an agent stays out of the files it may not use (TASKLIST-065). When no task is left the
+/// status bar says so.
+fn go_beside(service: &Entity<TaskListService>, documents: &Entity<DocumentWell>, is_forward: bool, app: &mut App) {
+    let (rows, from) = {
+        let tasks = service.read(app);
+        (tasks.rows().clone(), tasks.current_position())
+    };
+    // Each file that cannot be opened is tried once.
+    let mut refused: HashSet<&FileKey> = HashSet::new();
+    for (task, place) in rows.tasks_beside(from, is_forward) {
+        if refused.contains(&task.file.key) {
+            continue;
+        }
+        match open_at_place(documents, &task.file.path, Some(caret_at(place)), app) {
+            Ok(()) => {
+                let id = task.id;
+                service.update(app, |this, context| this.select_if_shown(id, context));
+                return;
+            }
+            Err(reason) => {
+                tracing::debug!(reason, "a task was passed over");
+                refused.insert(&task.file.key);
+            }
+        }
+    }
+    StatusMessage::set(app, NO_TASK_SHOWN);
+}
+
+/// Returns the empty selection before the token at `place`, which puts the caret there.
+fn caret_at(place: TaskPlace) -> Range<SourcePosition> {
+    let position = SourcePosition { line: place.line, column: Some(place.column) };
+    position..position
+}
+
+/// Returns the value of the argument `name`.
+///
+/// # Errors
+///
+/// Returns that it is missing.
+fn argument<'arguments>(arguments: &'arguments CommandArguments, name: &str) -> Result<&'arguments str, String> {
+    arguments.get(name).ok_or_else(|| format!("The argument {name} is missing."))
+}
+
+/// Returns the id of a task that `text` is.
+///
+/// # Errors
+///
+/// Returns that it is no id.
+fn task_id(text: &str) -> Result<u64, String> {
+    text.parse().map_err(|_| format!("entry must be the id of a task, not \"{text}\"."))
+}
+
+/// Returns what the argument `selection` says becomes of the other rows: they are unselected when it is left out.
+///
+/// # Errors
+///
+/// Returns that there is no such way to select.
+fn selection_change(arguments: &CommandArguments) -> Result<SelectionChange, String> {
+    let Some(text) = arguments.get("selection") else { return Ok(SelectionChange::Only) };
+    SelectionChange::from_name(text).ok_or_else(|| format!("selection must be only, toggle or range, not \"{text}\"."))
+}
+
+/// Returns the sorting that the arguments of [`SORT`] name, which is `None` for the order of the list.
+///
+/// # Errors
+///
+/// Returns that there is no such column or direction, or that one of them is missing.
+fn sorting_of(arguments: &CommandArguments) -> Result<Option<ColumnSorting>, String> {
+    let column = arguments.get("column").map(TaskColumn::from_argument).transpose()?;
+    let name = argument(arguments, "direction")?;
+    if name == UNSORTED {
+        return Ok(None);
+    }
+    let direction = SortDirection::from_name(name).ok_or_else(|| format!("direction must be up, down or none, not \"{name}\"."))?;
+    Ok(Some(ColumnSorting { column: column.ok_or_else(|| "The argument column is missing.".to_owned())?.id(), direction }))
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/window_commands.rs"]
+mod tests;

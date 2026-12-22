@@ -22,6 +22,7 @@ members = [
     "crates/rustide-quick-find",
     "crates/rustide-solution-explorer",
     "crates/rustide-syntax",
+    "crates/rustide-task-list-window",
     "crates/rustide-test-explorer",
     "crates/rustide-testkit",
     "crates/rustide-text",
@@ -86,6 +87,7 @@ rustide-quick-find = { path = "crates/rustide-quick-find" }
 rustide-solution-explorer = { path = "crates/rustide-solution-explorer" }
 rustide-language = { path = "crates/rustide-language" }
 rustide-syntax = { path = "crates/rustide-syntax" }
+rustide-task-list-window = { path = "crates/rustide-task-list-window" }
 rustide-test-explorer = { path = "crates/rustide-test-explorer" }
 rustide-testkit = { path = "crates/rustide-testkit" }
 rustide-text = { path = "crates/rustide-text" }

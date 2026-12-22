@@ -5116,6 +5116,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustide-task-list-window"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "regex",
+ "rustide-commands",
+ "rustide-editor",
+ "rustide-editor-view",
+ "rustide-platform",
+ "rustide-testkit",
+ "rustide-text",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "rustide-test-explorer"
 version = "0.0.0"
 dependencies = [
