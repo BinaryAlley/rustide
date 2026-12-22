@@ -7,9 +7,7 @@ use rustide_commands::{Command, CommandId};
 use rustide_theme::Theme;
 use serde_json::json;
 
-use crate::{
-    ActiveTheme, CommandDispatcher, CommandHandler, ToolWindowTab, to_color, tool_window_tabs, tool_window_tabs::text_color, tool_window_tabs_state,
-};
+use crate::{ActiveTheme, CommandDispatcher, CommandHandler, ToolWindowTab, to_color, tool_window_tabs, tool_window_tabs::text_color, tool_window_tabs_state};
 
 /// The command of the first tab.
 const FIRST: CommandId = CommandId::new("test.first");
