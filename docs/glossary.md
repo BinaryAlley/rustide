@@ -292,7 +292,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Start target**: how the program of a project is started once it is built (`StartTarget`): the command, its arguments,
   the working directory, and whether it is a **console program**, which wants a console window. A library has none.
 - **Start**: one time that Rustide builds the solution and then starts the startup project, with a number that no other
-  start has while Rustide runs (`StartService`). It **waits** until its program was started or was not.
+  start has while Rustide runs (`StartService`). It **waits** until its program was started or was not. It starts the
+  program by itself or hands it to the debugger (`StartKind`); a start under the debugger follows its debugging session
+  from then on.
 - **Console host**: `rustide-cli console`, under which a console program runs in a console window of its own, so that
   the window stays open when the program has ended and says how it ended.
 
@@ -425,7 +427,19 @@ this list (see `docs/technical/templates/RustConventions.md`).
   ended (`DebugSession`). It is starting, running or paused, and says running or paused only once the debugger has
   said so; an ended session counts as stopped, as no session does (`DebugSessionState`).
 - **Session end**: how a debugging session ended (`DebugSessionEnd`): the program ended by itself, the session was
-  stopped, or the debugger failed.
+  stopped, or the debugger failed. A debugger that could not be started, or went before it had answered for the first
+  time, ends a run that never became a session.
+- **A session has begun** once its debugger has answered for the first time and was handed the program. Until then
+  nothing shows a session; the start that waits for it is starting.
+- **Debug service**: the one owner of the debugging session in the user interface (`DebugService`). It starts the
+  debugger in the background, brings the debugger's answers and events back to the session, and is what commands and
+  windows ask about the session; no feature holds a session of its own.
+- **Phase**: how far the debugging session is, as everything that shows it tells it (`DebugPhase`): stopped, starting,
+  running or paused. Stopped also stands for no session and for one that has ended.
+- **Debug start**, **debug progress**: what the debug service needs to begin a session for a start (`DebugStart`), and
+  what it tells of that start afterwards (`DebugProgress`): starting, running, ended, or not started with the cause.
+- **Session controls**: the buttons of the main toolbar that are there only during a debugging session, right of the
+  start controls: Break All, Stop Debugging and Restart, the steps, and Show Threads in Source.
 - **Session step**: what follows from one thing that a debugging session took (`DebugSessionStep`): what happened in
   the session (`DebugSessionEvent`), and the answers of the debugger it now waits for (`PendingDebugAnswer`), which
   whoever owns the session brings back to it.
