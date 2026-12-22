@@ -105,7 +105,9 @@ Each stage is useful alone, after the ones before it.
 - **TESTEXP-010** (stage 1) — After a solution is opened and after each build, the tests of all test projects are found
   without running them, in the background. The list fills as they are found (observed: there without any build).
 - **TESTEXP-011** (stage 1) — **How.** A test project is one that the test platform of .NET can run, whatever the
-  framework. Rustide talks to both ways .NET runs tests, as [code-coverage.md](code-coverage.md) lists them (decision).
+  framework. Rustide talks to both ways .NET runs tests, as [code-coverage.md](code-coverage.md) lists them (decision):
+  the older one first, and until the newer one is built its projects are named as not supported ("What the host has to
+  deliver", 2; open question 11).
 - **TESTEXP-012** (stage 3) — **From the source.** Test methods of C# are found while the user types, without saving or
   building. A new one appears within a few seconds as not run, a deleted one goes away (observed for a new one). The
   option "Discover tests in real time from C# and Visual Basic .NET source files" (OPTTEST-001) switches it off.
@@ -216,6 +218,18 @@ Each stage is useful alone, after the ones before it.
   finished are shown as failed with a message that says the process ended, and Cancel always works (decision).
 - **TESTEXP-037** (stage 1) — The run's whole output goes to the Output window as an output named "Tests" (OUTPUT-010;
   decision).
+- **TESTEXP-038** (stage 1) — **Tests are found and run outside the frontend and outside the language services**, each
+  time in a host process of its own that the frontend only talks to over the host protocol (TESTEXP-120), like a build
+  (BUILDBASE-020, BUILDBASE-021). Nothing on the UI thread waits for it. Coloring, the completion list and loading
+  projects keep working while tests run, hang or crash, and ending a run by force does not end or restart them
+  (decision).
+- **TESTEXP-039** (stage 1) — **The end of a run.** Cancel asks the host to stop. When the host has not said within 2 s
+  that the run has ended, the frontend ends the host and every process it started by force (decision; the limit makes
+  TESTEXP-034 hold). When the host process ends without having said how the run ended, the run ends as broken off: the
+  tests that have no result yet are shown as TESTEXP-036 says, and the status line and the "Tests" output say in our
+  own words that the test process stopped. After a run, however it ended, no process keeps the built files open, and
+  when Rustide exits no process it started for tests stays behind (as BUILDBASE-026). Test programs get no input and
+  open no console window (as BUILDBASE-024).
 
 ### Filtering, searching, sorting and grouping
 
@@ -372,12 +386,207 @@ Each stage is useful alone, after the ones before it.
 
 - **TESTEXP-110** (stage 1) — Every command works headless and through MCP (AGENTS.md rules 22, 61 and 62). Running
   takes a list of full names, a search text or nothing, and reports each result as it arrives. Reading any state,
-  selecting, filtering, cancelling and clearing results are harmless.
+  selecting, filtering, cancelling and clearing results are harmless. In detail (decision): `test.run` and
+  `test.select` take `fullNames`, a list of fully qualified names, each of which chooses every test and case that has
+  it; `test.run` without it runs the selected rows. A search text as an argument comes with the search of stage 2. **A
+  run goes on after its command returns**, like a build (BUILDBASE-051): the result says that it has started and gives
+  the run's number, which grows with each run; `test-explorer.run` tells how far that run is and how it ended, and
+  `test-explorer.tests` holds each result as soon as it has arrived. No result says that tests passed before they have.
 - **TESTEXP-111** (stage 1) — **Permission**: whatever builds or runs tests needs **Run Programs** (ADR 0006,
-  BUILDBASE-054).
+  BUILDBASE-054). Without it the command does nothing at all: no document is saved, no build and no test process
+  starts, no result changes, no window is shown and no output is emptied. The result says that it did not run, which
+  permission is missing and that only the user can turn it on. This is checked before anything else, also before
+  whether a solution is open, whether there are tests and whether a run is going on. However an agent reaches a run,
+  by a command of the Test menu, of the window, of the editor or of Solution Explorer, the same permission applies.
+  People are never asked for one (decision, as BUILDBASE-054).
 - **TESTEXP-112** (stage 1) — **State**: the tests with state, whether outdated, duration, message, file and line, as a
   long state ([../shell/reading-long-state.md](../shell/reading-long-state.md)); the counters; the run going on and how
-  far it is; filters, search, grouping, sorting, columns and selection; and the details of any test by its name.
+  far it is; filters, search, grouping, sorting, columns and selection; and the details of any test by its name. The
+  states (decision):
+
+  | State | Holds |
+  |---|---|
+  | `test-explorer.window` | the toolbar with each button's command, tooltip, whether it is enabled and `isImplemented` (NOTDONE-006); the status line; the counters; the columns; the selection; the details as they are shown; an open menu with its rows |
+  | `test-explorer.tests` | a long state: the rows of the list in their order, groups and tests alike, each with its level, name, kind, number of tests for a group, state, whether outdated, duration, first line of the message, and for a test its fully qualified name, project, target framework, file and line |
+  | `test-explorer.run` | whether tests are being found or run; the run's number; what it is doing (building, finding, running); how many tests it covers and how many have finished; how the last run ended, with its numbers and its time; the warnings and errors of the status line |
+
+  Nothing in a state names a file outside the folders an agent may use unless a person could read the same in the
+  window (TESTEXP-115).
+- **TESTEXP-113** (stage 1) — **What each command needs** when an agent runs it (ADR 0006; the assignment of each
+  command is a decision). A new command is added here with its permission before it is built:
+
+  | Commands | For an agent |
+  |---|---|
+  | `test.run-all`, `test.run-all-in-view`, `test.run`, `test.run-failed`, `test.run-not-run`, `test.run-passed`, `test.repeat-last-run`, `test.run-until-failure` | Run Programs |
+  | `test.debug`, `test.debug-all`, `test.debug-all-in-view`, `test.debug-last-run` | Run Programs |
+  | `editor.run-tests`, `editor.debug-tests`, `solution-explorer.run-tests`, `solution-explorer.debug-tests` | Run Programs, as before |
+  | `test.cancel` | harmless |
+  | `test.clear-results`, `test.clear-all-results-in-view`, `test.clear-all-results` | harmless: the tests can be run again |
+  | `view.test-explorer`, `test.select`, `test.expand`, `test.collapse`, `test.expand-all`, `test.collapse-all`, `test.open-run-menu`, `test.open-options-menu`, `test.open-playlist-menu`, `test.open-context-menu`, `test.close-menu` | harmless |
+  | `test.go-to-test` | harmless; refused for a file an agent may not open (TESTEXP-115) |
+  | `test.clear-all-filters`, `test.group-by`, `test.search`, `test.toggle-wrap-text` | harmless; they change only what the window shows |
+  | `test.options` | never: it opens the options window (OPTIONS-080) |
+  | `test.toggle-auto-detect-run-settings`, `test.select-run-settings-file`, `test.toggle-run-after-build`, `test.toggle-run-in-parallel`, `test.set-processor-architecture-auto`, `test.set-processor-architecture-x86`, `test.set-processor-architecture-x64`, `test.set-processor-architecture-arm64` | not decided before stage 4: they decide what later runs do |
+  | `test.toggle-play-sound`, `test.open-playlist-file`, `test.add-to-playlist`, `test.open-test-log` | not decided before stage 4 |
+
+  A command that is not decided is registered as not implemented and does nothing for anyone until then.
+- **TESTEXP-114** (stage 1) — **Finding tests by itself.** Finding tests loads the files that the test projects built,
+  so code of the solution can run. Rustide does it by itself only as part of what was allowed already: after a solution
+  is opened, which an agent may do only with **Open Solutions**, whose text says that a solution decides what runs when
+  it is opened, and after a build or as part of a run, which need **Run Programs** (decision; open question 10). It
+  never builds in order to find tests, and no command of an agent that is harmless starts it.
+- **TESTEXP-115** (stage 1) — **Files an agent may open.** `test.go-to-test` and the links of the details are refused
+  for an agent when the file is outside the solution's folder and the folders passed on the command line, whatever its
+  permissions (AGENTS.md rule 63, BUILDBASE-053). The file's path and line can still be read in the state, as a person
+  reads them in the window.
+
+## The language host protocol
+
+Finding and running tests is version 15 of the language host protocol (AGENTS.md rule 26). All of it is a decision of
+Rustide's. A message is one line of JSON, `{"type": ..., "body": ...}`, as before; field names are written as on the
+wire. A field that may be `null` is always present. A message or an object with a field that is not listed here is
+rejected by both sides, and so is a value that an enumeration does not list.
+
+- **TESTEXP-120** (stage 1) — **Version and kind of host.** `PROTOCOL_VERSION` is 15. A host started as
+  `Rustide.Host.dll test` finds or runs tests: after its `hostReadyNotification` it takes exactly one
+  `discoverTestsRequest` or one `runTestsRequest`, answers it, and ends when its input is closed. It answers a second
+  request, and any request of another kind, in no way. A host started in another way does not answer the two requests.
+- **TESTEXP-121** (stage 1) — **`discoverTestsRequest`** (to the host) asks for the tests of test projects, without
+  building and without running a test:
+
+  | Field | Value | Meaning |
+  |---|---|---|
+  | `requestId` | number | identifies the request |
+  | `solutionPath` | text | the absolute path of the solution file; the .NET SDK is chosen from its folder, as for a build |
+  | `configuration` | text or `null` | the solution configuration whose built files are used, `null` for the solution's default |
+  | `platform` | text or `null` | the solution platform, `null` for the default |
+  | `projectPaths` | list of texts or `null` | the absolute paths of the project files to look in; `null` for every test project of the solution |
+
+  The host answers with `testOutputNotification`s and `testsDiscoveredNotification`s in the order things happened and
+  last with one `discoverTestsResponse`.
+- **TESTEXP-122** (stage 1) — **`runTestsRequest`** (to the host) asks to find the tests of the chosen projects again
+  and then to run the chosen ones, without building:
+
+  | Field | Value | Meaning |
+  |---|---|---|
+  | `requestId` | number | identifies the request |
+  | `solutionPath` | text | as in TESTEXP-121 |
+  | `configuration` | text or `null` | as in TESTEXP-121 |
+  | `platform` | text or `null` | as in TESTEXP-121 |
+  | `projects` | list of objects or `null` | what to run; `null` for all tests of every test project of the solution |
+
+  Each object of `projects`:
+
+  | Field | Value | Meaning |
+  |---|---|---|
+  | `projectPath` | text | the absolute path of the project file |
+  | `targetFramework` | text or `null` | the target framework to run, such as `net10.0`; `null` for each one the project has |
+  | `testIdentifiers` | list of texts or `null` | the `identifier`s (TESTEXP-123) of the tests to run; `null` for all tests of it |
+
+  The host answers with `testOutputNotification`s at any time; first with `testsDiscoveredNotification`s for the chosen
+  projects; then with one `testRunStartedNotification`; then with `testResultsNotification`s; and last with one
+  `runTestsResponse`. An identifier that names no test any more is not an error: it is counted in the response.
+- **TESTEXP-123** (stage 1) — **`testsDiscoveredNotification`** (from the host) names tests of one project and target
+  framework:
+
+  | Field | Value | Meaning |
+  |---|---|---|
+  | `requestId` | number | the request it belongs to |
+  | `projectPath` | text | the absolute path of the project file |
+  | `targetFramework` | text | the target framework the tests were found for, such as `net10.0` |
+  | `tests` | list of objects | the tests; may be empty |
+  | `isLast` | `true` or `false` | `true` in the last notification for this project and target framework: it has no tests but those named for it since the request began |
+
+  Each object of `tests`:
+
+  | Field | Value | Meaning |
+  |---|---|---|
+  | `identifier` | text | names the test among all tests of the solution, and stays the same in later requests while its project, target framework and names stay the same; the frontend does not take it apart |
+  | `fullyQualifiedName` | text | namespace, class and method, such as `Shop.Tests.CartTests.Adds_the_price`; the cases of one method share it |
+  | `name` | text | what the list shows: the method's name, for a case with its arguments, or the name its author gave it |
+  | `namespaceName` | text or `null` | the namespace of its class, `null` when it has none or it is not known |
+  | `className` | text or `null` | the name of its class without the namespace |
+  | `methodName` | text or `null` | the name of its method |
+  | `sourcePath` | text or `null` | the absolute path of the file with its method, `null` when not known |
+  | `sourceLine` | number or `null` | the line of its method in that file, the first line being 1; `null` exactly when `sourcePath` is |
+  | `traits` | list of objects | its traits, each `{"name": text, "value": text}`, in the order the test platform reports them |
+
+- **TESTEXP-124** (stage 1) — **`testRunStartedNotification`** (from the host) says that the tests of a
+  `runTestsRequest` have been found and the run begins: `requestId`, and `testCount`, the number of tests that will
+  run. It is sent once, after the last `testsDiscoveredNotification` and before the first result, also when
+  `testCount` is 0.
+- **TESTEXP-125** (stage 1) — **`testResultsNotification`** (from the host) reports progress of a run, in batches:
+
+  | Field | Value | Meaning |
+  |---|---|---|
+  | `requestId` | number | the request it belongs to |
+  | `startedTestIdentifiers` | list of texts | the tests that began to run since the notification before |
+  | `results` | list of objects | the tests that ended since the notification before |
+
+  Each object of `results`:
+
+  | Field | Value | Meaning |
+  |---|---|---|
+  | `testIdentifier` | text | the test |
+  | `outcome` | `"passed"`, `"failed"`, `"skipped"` or `"processEnded"` | how it ended; `processEnded` when its test process ended or was ended before the test had finished |
+  | `durationMicroseconds` | number | how long it ran, 0 when not known |
+  | `message` | text or `null` | the message of a failed test or the reason of a skipped one, unchanged |
+  | `stackTrace` | text or `null` | the stack trace of a failed test, unchanged |
+  | `standardOutput` | text or `null` | what the test wrote, unchanged |
+  | `isTextCut` | `true` or `false` | whether the host cut one of the three texts because it was longer than 262,144 characters |
+
+  Unless the run is cancelled, every test that was to run gets exactly one result before the response. A notification
+  holds at most 1,000 results and is sent at the latest 100 ms after its first result arrived.
+- **TESTEXP-126** (stage 1) — **`testOutputNotification`** (from the host) carries what finding and running say, for the
+  "Tests" output (TESTEXP-037): `requestId` and `outputs`, a list in order of `{"severity": ..., "text": ...}` with the
+  severity `"information"`, `"warning"` or `"error"`. Texts of the test platform and the test frameworks are passed
+  through unchanged and can hold line breaks and control characters; what the host itself says, such as that a project
+  has not been built, is in our own words. The warnings and errors are what the status line counts (TESTEXP-004).
+- **TESTEXP-127** (stage 1) — **`discoverTestsResponse`** (from the host) ends a `discoverTestsRequest`; nothing about it
+  follows, and no process it started runs any more:
+
+  | Field | Value | Meaning |
+  |---|---|---|
+  | `requestId` | number | the request it ends |
+  | `outcome` | `"completed"`, `"cancelled"` or `"failed"` | `failed` when the tests could not be looked for at all; an output of severity error says why |
+  | `testProjectCount` | number | how many test projects were looked at |
+  | `notBuiltProjectPaths` | list of texts | the test projects among them that have no built files, so that their tests could not be found |
+  | `durationMilliseconds` | number | how long it took |
+
+- **TESTEXP-128** (stage 1) — **`runTestsResponse`** (from the host) ends a `runTestsRequest` in the same way:
+  `requestId`; `outcome`, with the values of TESTEXP-127; `missingTestCount`, the number of chosen identifiers that
+  named no test any more; `notBuiltProjectPaths` as in TESTEXP-127; and `durationMilliseconds`.
+- **TESTEXP-129** (stage 1) — **Cancelling.** The `cancelRequestNotification` that exists cancels either request. The
+  host ends the test processes it started, sends no further result, and answers with the outcome `cancelled` (TESTEXP-039
+  for a host that does not).
+- **TESTEXP-130** (stage 1) — **What the frontend does with what it cannot trust.** A message for another request than
+  the one it sent, a result or a start for an identifier it was not told, a second response, and anything after the
+  response are left out without an error. A test named twice for one project and target framework is one test, the
+  later naming replacing the earlier. A line that is not a message of this version ends the request as broken off
+  (TESTEXP-039). Texts are shown as text, whatever characters they hold, and a text of any length makes neither the
+  list nor the state slow: the list shows the first line only, and the state cuts a text after 4,096 characters and
+  says so (decision).
+
+### What the host has to deliver
+
+What has to arrive at the frontend, not how it is produced. The number in brackets is the first stage that needs it.
+
+1. (1) Find the test projects of the solution in a given configuration and platform, and for each target framework the
+   file it builds, with MSBuild from the .NET SDK that the solution's folder selects. A test project is one that says
+   so in its evaluation (public documentation: the property `IsTestProject`).
+2. (1) Find the tests of those files through the test platform of that SDK, without running them, with what
+   TESTEXP-123 lists. A project that can only be run the newer way (Microsoft.Testing.Platform, TESTEXP-011) is named
+   in the output as not supported yet until that way is built; it is never shown as having no tests (AGENTS.md rule
+   30).
+3. (1) Run chosen tests, report each start and each result while the run goes on, and the output of the test platform.
+4. (1) Stop on request with every process it started, and confirm the end (TESTEXP-129).
+5. (1) Survive a test process that ends by itself: report the tests it left unfinished as `processEnded` and go on with
+   the other projects.
+6. (1) Separation from the language services and from builds (TESTEXP-038), no locked files, no processes left behind,
+   no input and no window for test programs (TESTEXP-039).
+7. (1) Never build, restore or change a file of the solution.
+8. (3) The same for tests found in source text that is not saved (TESTEXP-012).
+9. (4) Run settings files, the processor architecture, running in parallel and running until a failure.
 
 ## Measurements
 
@@ -411,6 +620,11 @@ to THEMEDARK-307).
 - **A test is renamed** while results are shown: the old one goes, the new one is not run (inferred).
 - **The solution is closed during a run**: the run is cancelled first (decision).
 - **A case whose arguments contain line breaks or are very long**: one line, cut off with "..." (inferred).
+- **A test that reports several results in one run**, such as cases that are known only while it runs: it shows the
+  worst of them, failed before skipped before passed, the sum of their durations and their messages one after another
+  (inferred).
+- **A test project that has not been built**: its tests are not known yet; the tests it had stay in the list until a
+  build shows otherwise, and the "Tests" output names the project (decision).
 
 ## Out of scope
 
@@ -433,3 +647,8 @@ to THEMEDARK-307).
 8. How does the product write a duration of an hour or more? Default: in minutes (TESTEXP-022).
 9. Should results be kept when a solution is closed and shown again as outdated, as the capture of 2026-12-22 suggests
    (TESTEXP-028)?
+10. Finding tests loads built files of the solution, so its code can run. Is it right that this happens by itself
+    after an agent opened a solution with Open Solutions, without Run Programs (TESTEXP-114)? The other choice is to
+    find tests by itself only for a person and after a build.
+11. Projects that can only be run the newer way (Microsoft.Testing.Platform) are named as not supported until that way
+    is built (TESTEXP-011). Is the older way first the right order?
