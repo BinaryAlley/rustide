@@ -28,5 +28,6 @@ mod quick_find_over_mcp;
 mod session_end;
 mod split_editor_over_mcp;
 mod startup_item_over_mcp;
+mod tests_over_mcp;
 mod undo_redo_over_mcp;
 mod workbench_over_mcp;

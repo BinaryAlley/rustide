@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use gpui::{App, TestAppContext};
 use rustide::Workbench;
 use rustide_automation::{AgentAccessDescription, AutomationRequest, AutomationResponse, answer_request};
-use rustide_commands::{AgentAccess, AgentPermission, Command, CommandAvailability, PermissionNeed};
+use rustide_commands::{
+    AgentAccess, AgentPermission, Command, CommandArguments, CommandAvailability, CommandId, CommandOrigin, CommandOutcome, PermissionNeed,
+};
 use rustide_git::COMMIT;
 use rustide_user_interface::{
     CHANGE_CLOSED_FILES, CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, QuestionKind, QuestionService,
@@ -500,6 +502,25 @@ const HARMLESS: &[&str] = &[
     "symbol-results.search",
     "symbol-results.select",
     "symbol-results.toggle-group",
+    "test.cancel",
+    "test.clear-all-filters",
+    "test.clear-all-results",
+    "test.clear-all-results-in-view",
+    "test.clear-results",
+    "test.close-menu",
+    "test.collapse",
+    "test.collapse-all",
+    "test.expand",
+    "test.expand-all",
+    "test.go-to-test",
+    "test.group-by",
+    "test.open-context-menu",
+    "test.open-options-menu",
+    "test.open-playlist-menu",
+    "test.open-run-menu",
+    "test.search",
+    "test.select",
+    "test.toggle-wrap-text",
     "tools.create-guid",
     "tools.error-lookup",
     "view.all-windows",
@@ -667,6 +688,18 @@ const DANGEROUS: &[(&str, &[PermissionNeed])] = &[
     ("solution-explorer.unload-project", &[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
     ("solution-explorer.update-packages", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("solution-explorer.view-in-browser", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("test.debug", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("test.debug-all", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("test.debug-all-in-view", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("test.debug-last-run", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("test.repeat-last-run", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("test.run", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("test.run-all", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("test.run-all-in-view", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("test.run-failed", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("test.run-not-run", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("test.run-passed", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
+    ("test.run-until-failure", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
     ("view.terminal", &[PermissionNeed::Always(&RUN_PROGRAMS)]),
 ];
 
@@ -773,6 +806,7 @@ const USER_ONLY: &[&str] = &[
     "quick-find.find-in-files",
     "quick-find.replace-in-files",
     "quick-find.set-choice",
+    "test.options",
     "tools.options",
 ];
 
@@ -813,6 +847,18 @@ const UNDECIDED: &[(&str, &str)] = &[
     ("solution-explorer.rename", "renames files"),
     ("solution-explorer.save-as-solution-filter", "it can replace another file"),
     ("solution-explorer.sync-namespaces", "changes many files at once"),
+    ("test.add-to-playlist", "TESTEXP-113 leaves it open until stage 4"),
+    ("test.open-playlist-file", "TESTEXP-113 leaves it open until stage 4"),
+    ("test.open-test-log", "TESTEXP-113 leaves it open until stage 4"),
+    ("test.select-run-settings-file", "it decides what later runs do, and TESTEXP-113 leaves it open until stage 4"),
+    ("test.set-processor-architecture-arm64", "it decides what later runs do, and TESTEXP-113 leaves it open until stage 4"),
+    ("test.set-processor-architecture-auto", "it decides what later runs do, and TESTEXP-113 leaves it open until stage 4"),
+    ("test.set-processor-architecture-x64", "it decides what later runs do, and TESTEXP-113 leaves it open until stage 4"),
+    ("test.set-processor-architecture-x86", "it decides what later runs do, and TESTEXP-113 leaves it open until stage 4"),
+    ("test.toggle-auto-detect-run-settings", "it decides what later runs do, and TESTEXP-113 leaves it open until stage 4"),
+    ("test.toggle-play-sound", "TESTEXP-113 leaves it open until stage 4"),
+    ("test.toggle-run-after-build", "it decides what later runs do, and TESTEXP-113 leaves it open until stage 4"),
+    ("test.toggle-run-in-parallel", "it decides what later runs do, and TESTEXP-113 leaves it open until stage 4"),
     ("tools.choose-toolbox-items", "it can load components from other programs' files"),
     ("tools.code-snippets-manager", "it can add and remove files"),
     ("tools.connect-to-database", "it contacts a server"),
@@ -895,6 +941,108 @@ fn create_when_called_should_register_exactly_the_commands_that_are_decided() {
     let left_over: Vec<&str> = unique.difference(&registered).copied().collect();
     assert_eq!(left_over, Vec::<&str>::new(), "these commands are not registered any more");
     assert_eq!(unique.len(), decided.len(), "a command is in more than one list");
+}
+
+/// What a command that builds or runs tests needs from an agent (TESTEXP-111).
+const RUN_PROGRAMS_ALONE: &[PermissionNeed] = &[PermissionNeed::Always(&RUN_PROGRAMS)];
+
+/// The commands that TESTEXP-113 leaves open until stage 4.
+const TEST_COMMANDS_NOT_DECIDED: [&str; 12] = [
+    "test.toggle-auto-detect-run-settings",
+    "test.select-run-settings-file",
+    "test.toggle-run-after-build",
+    "test.toggle-run-in-parallel",
+    "test.set-processor-architecture-auto",
+    "test.set-processor-architecture-x86",
+    "test.set-processor-architecture-x64",
+    "test.set-processor-architecture-arm64",
+    "test.toggle-play-sound",
+    "test.open-playlist-file",
+    "test.add-to-playlist",
+    "test.open-test-log",
+];
+
+/// Covers TESTEXP-113: every command of its table is registered, with what its row says an agent needs. The rows are in the order of the table.
+#[test]
+fn create_when_called_should_register_every_command_of_the_test_explorer_as_its_table_says() {
+    // Arrange
+    let needs_run_programs = [
+        "test.run-all",
+        "test.run-all-in-view",
+        "test.run",
+        "test.run-failed",
+        "test.run-not-run",
+        "test.run-passed",
+        "test.repeat-last-run",
+        "test.run-until-failure",
+        "test.debug",
+        "test.debug-all",
+        "test.debug-all-in-view",
+        "test.debug-last-run",
+        "editor.run-tests",
+        "editor.debug-tests",
+        "solution-explorer.run-tests",
+        "solution-explorer.debug-tests",
+    ];
+    let harmless = [
+        "test.cancel",
+        "test.clear-results",
+        "test.clear-all-results-in-view",
+        "test.clear-all-results",
+        "view.test-explorer",
+        "test.select",
+        "test.expand",
+        "test.collapse",
+        "test.expand-all",
+        "test.collapse-all",
+        "test.open-run-menu",
+        "test.open-options-menu",
+        "test.open-playlist-menu",
+        "test.open-context-menu",
+        "test.close-menu",
+        "test.go-to-test",
+        "test.clear-all-filters",
+        "test.group-by",
+        "test.search",
+        "test.toggle-wrap-text",
+    ];
+
+    // Act
+    let commands = with_workbench(|app| CommandDispatcher::commands(app)).expect("the workbench is created once");
+
+    // Assert
+    let access_of = |id: &str| commands.iter().find(|command| command.id.as_str() == id).map(|command| command.agent_access);
+    for id in needs_run_programs {
+        assert_eq!(access_of(id), Some(AgentAccess::NeedsPermissions(RUN_PROGRAMS_ALONE)), "{id}");
+    }
+    for id in harmless.into_iter().chain(TEST_COMMANDS_NOT_DECIDED) {
+        assert_eq!(access_of(id), Some(AgentAccess::Harmless), "{id}");
+    }
+    assert!(matches!(access_of("test.options"), Some(AgentAccess::UserOnly { .. })), "test.options: {:?}", access_of("test.options"));
+}
+
+/// Covers TESTEXP-113: a command that is not decided is registered as not implemented and does nothing for anyone, whatever an agent may do.
+#[test]
+fn run_when_a_test_command_is_not_decided_should_do_nothing_for_a_person_and_for_an_agent() {
+    // Act
+    let outcomes = with_workbench(|app| {
+        TEST_COMMANDS_NOT_DECIDED.map(|name| {
+            let id = CommandId::new(name);
+            let for_a_person = CommandDispatcher::run(id, &CommandArguments::default(), app);
+            let for_an_agent = CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), BTreeSet::from([RUN_PROGRAMS.name]), |agent_app| {
+                CommandDispatcher::run(id, &CommandArguments::default(), agent_app)
+            });
+            (name, CommandDispatcher::command(app, id).map(|command| command.availability), for_a_person, for_an_agent)
+        })
+    })
+    .expect("the workbench is created once");
+
+    // Assert
+    for (name, availability, for_a_person, for_an_agent) in outcomes {
+        assert_eq!(availability, Some(CommandAvailability::NotImplemented), "{name}");
+        assert!(matches!(for_a_person, CommandOutcome::NotImplemented { .. }), "{name} for a person: {for_a_person:?}");
+        assert!(matches!(for_an_agent, CommandOutcome::NotImplemented { .. }), "{name} for an agent: {for_an_agent:?}");
+    }
 }
 
 /// Returns the permissions `command` names when it is registered.
