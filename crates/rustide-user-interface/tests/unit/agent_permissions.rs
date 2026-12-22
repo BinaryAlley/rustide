@@ -1,10 +1,11 @@
 //! Unit tests for [`AgentPermissions`]: what a feature can register, and what is needed and on.
 
-use std::{fs, rc::Rc};
+use std::{collections::BTreeSet, fs, rc::Rc};
 
 use gpui::TestAppContext;
 use rustide_commands::{AgentAccess, AgentPermission, Command, CommandError, CommandId, PermissionNeed};
 use rustide_platform::fixtures::{SaveStep, start_whole_file};
+use serde_json::Value;
 
 use super::{AgentPermissions, DELETE_FILES, PUSH, register_agent_permissions};
 use crate::{AgentPermissionEntry, CommandDispatcher, GroupPlace};
@@ -131,4 +132,27 @@ fn is_mcp_on_in_folder_when_the_save_of_the_settings_was_cut_off_should_go_by_th
             assert_eq!(is_on, is_on_now, "{step:?}");
         }
     }
+}
+
+/// Covers MCPOPTIONS-025: a permission that keeps something from being read is needed once its feature says so, although no command names it.
+#[test]
+fn need_for_reading_when_no_command_names_the_permission_should_make_it_needed() {
+    // Arrange
+    let context = TestAppContext::single();
+    let registered = context.update(|app| {
+        register_agent_permissions(app)?;
+        AgentPermissions::register(app, entry_of(SEND_MAIL, "Mail", "mcp.allow-send-mail"))
+    });
+    let before = context.read(AgentPermissions::needed_names);
+
+    // Act
+    context.update(|app| AgentPermissions::need_for_reading(app, &SEND_MAIL));
+
+    // Assert
+    assert_eq!(registered, Ok(()));
+    assert_eq!(before, BTreeSet::new());
+    assert_eq!(context.read(AgentPermissions::needed_names), [SEND_MAIL.name].into());
+    let state = context.read(AgentPermissions::state);
+    let shown = state.as_array().into_iter().flatten().find(|permission| permission["name"] == SEND_MAIL.name).cloned();
+    assert_eq!(shown.map(|permission| permission["isImplemented"].clone()), Some(Value::Bool(true)));
 }

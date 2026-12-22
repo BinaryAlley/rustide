@@ -97,6 +97,8 @@ const ENTRIES: [AgentPermissionEntry; 9] = [
 /// - A feature with a danger that no registered permission covers registers one of its own, once, at start-up ([`AgentPermissions::register`]), and its
 ///   commands name it in their [`AgentAccess`]. It gets a check box on the page Dangerous Actions of the options window, off at first and in the
 ///   not-implemented red until a command that works needs it, and a line with its risk in the question of Enable All.
+/// - A feature that keeps something from being read by agents while a permission of its own is off, such as a part of a state it registers, says so once with
+///   [`AgentPermissions::need_for_reading`]. The permission then counts as needed, so that the user can switch it on, although no command names it.
 /// - Only the user switches a permission on or off, in the options window or in the settings file. No function offers it to a feature (MCPOPTIONS-050).
 /// - [`CommandDispatcher::run`] checks the permissions of every command that an agent is behind. A feature checks nothing itself.
 ///
@@ -105,6 +107,8 @@ const ENTRIES: [AgentPermissionEntry; 9] = [
 pub struct AgentPermissions {
     /// What is registered, in the order of the page.
     entries: Vec<AgentPermissionEntry>,
+    /// The names of the permissions that keep something from being read while they are off (MCPOPTIONS-025).
+    needed_for_reading: BTreeSet<&'static str>,
     /// The names of the permissions that a test has on instead of the user's.
     #[cfg(any(test, feature = "fixtures"))]
     given: Option<BTreeSet<&'static str>>,
@@ -132,6 +136,12 @@ impl AgentPermissions {
         let place_of = |group: &str| GROUPS.iter().position(|known| *known == group).unwrap_or(GROUPS.len());
         entries.sort_by_key(|registered| (place_of(registered.group), registered.group, registered.place, registered.permission.name));
         Ok(())
+    }
+
+    /// Says that something agents could read is kept from them while `permission` is off, so that the permission is needed although no command names it
+    /// (MCPOPTIONS-025). What is kept back, and that it is, is the feature's own to do: it asks [`Self::is_on`] whenever an agent reads.
+    pub fn need_for_reading(app: &mut App, permission: &AgentPermission) {
+        app.default_global::<Self>().needed_for_reading.insert(permission.name);
     }
 
     /// Returns whether MCP is on: the user has switched it on, and no other Rustide has switched it off since.
@@ -189,7 +199,8 @@ impl AgentPermissions {
         app.try_global::<Self>().map_or(&[], |permissions| &permissions.entries)
     }
 
-    /// Returns the names of the permissions that something in Rustide needs: a command that works, or an answer to a question (MCPOPTIONS-025).
+    /// Returns the names of the permissions that something in Rustide needs: a command that works, an answer to a question, or what is kept from being read
+    /// ([`Self::need_for_reading`]; MCPOPTIONS-025).
     pub(crate) fn needed_names(app: &App) -> BTreeSet<&'static str> {
         let by_commands = CommandDispatcher::commands(app).into_iter().filter(|command| CommandDispatcher::is_implemented(app, command.id));
         let of_command = |access: AgentAccess| match access {
@@ -201,6 +212,7 @@ impl AgentPermissions {
             .flat_map(|command| of_command(command.agent_access))
             .map(|need| need.permission().name)
             .chain(by_questions.map(|permission| permission.name))
+            .chain(app.try_global::<Self>().into_iter().flat_map(|permissions| permissions.needed_for_reading.iter().copied()))
             .collect()
     }
 
