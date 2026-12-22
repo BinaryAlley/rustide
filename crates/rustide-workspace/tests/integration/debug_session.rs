@@ -153,9 +153,10 @@ fn debug_session_when_the_program_is_to_stop_at_its_entry_should_be_paused_there
     assert_eq!(driven.session.state(), &expected);
 }
 
-/// Covers DEBUGRUN-026: a debugger that cannot be started ends the session as failed, and the session never says that the program ran.
+/// Covers DEBUGRUN-026 and DEBUGRUN-077, with open question 6: a debugger that cannot be started ends the session as not started; the session has not
+/// begun, and never says that the program ran.
 #[test]
-fn debug_session_when_the_debugger_cannot_be_started_should_end_as_failed() {
+fn debug_session_when_the_debugger_cannot_be_started_should_end_as_not_started() {
     // Arrange
     let fake_adapter = FakeDebugAdapter::answering();
     fake_adapter.fail_next_start();
@@ -167,9 +168,13 @@ fn debug_session_when_the_debugger_cannot_be_started_should_end_as_failed() {
 
     // Assert
     assert!(has_ended, "state: {:?}", driven.session.state());
-    assert!(matches!(driven.session.state(), DebugSessionState::Ended(DebugSessionEnd::DebuggerFailed { .. })), "state: {:?}", driven.session.state());
+    assert!(
+        matches!(driven.session.state(), DebugSessionState::Ended(DebugSessionEnd::DebuggerNotStarted { reason }) if reason.contains("told to fail this start")),
+        "state: {:?}",
+        driven.session.state()
+    );
     assert_eq!(driven.events, [DebugSessionEvent::StateChanged]);
-    assert_eq!(driven.session.process_id(), None);
+    assert_eq!((driven.session.process_id(), driven.session.has_begun()), (None, false));
 }
 
 /// Covers DEBUGRUN-026: a debugger that does not answer in time ends the session as failed.

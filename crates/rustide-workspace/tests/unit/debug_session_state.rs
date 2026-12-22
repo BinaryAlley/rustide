@@ -14,6 +14,7 @@ fn name_when_called_should_return_the_word_for_each_state() {
         (DebugSessionState::Paused { reason: PauseReason::Step, thread_id: None, text: None }, "paused"),
         (DebugSessionState::Ended(DebugSessionEnd::Stopped), "stopped"),
         (DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: Some(0) }), "stopped"),
+        (DebugSessionState::Ended(DebugSessionEnd::DebuggerNotStarted { reason: "the debugger is not installed".to_owned() }), "stopped"),
     ];
 
     for (state, expected) in cases {

@@ -7,7 +7,8 @@ use crate::DebugSessionEnd;
 /// In which state a debugging session is (DEBUGRUN-001, DEBUGRUN-076). It says that the program runs or is paused only once the debugger has said so.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DebugSessionState {
-    /// The program was handed to the debugger, which has not said yet that it runs.
+    /// The debugger is being started, or was handed the program and has not said yet that it runs. [`crate::DebugSession::has_begun`] tells the two
+    /// apart.
     Starting,
     /// The program runs.
     Running,

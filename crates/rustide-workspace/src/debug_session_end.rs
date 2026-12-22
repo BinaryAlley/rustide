@@ -15,4 +15,10 @@ pub enum DebugSessionEnd {
         /// Why, as a sentence.
         reason: String,
     },
+    /// The debugger could not be started, or went or refused before it took up the conversation. No session has begun then: the debugger was never
+    /// handed the program (DEBUGRUN-076, DEBUGRUN-077).
+    DebuggerNotStarted {
+        /// Why, as a sentence.
+        reason: String,
+    },
 }

@@ -176,11 +176,13 @@ fn start_when_called_should_be_starting_and_open_the_conversation_with_the_debug
     assert_eq!((played.session.process_id(), played.session.process_name(), played.session.pause_count()), (None, None, 0));
 }
 
-/// Covers DEBUGRUN-020: once the conversation is open, the program is handed to the debugger as it was given to the session.
+/// Covers DEBUGRUN-020 and DEBUGRUN-076: once the conversation is open, the program is handed to the debugger as it was given to the session, and
+/// the session has begun from then on and says so.
 #[test]
 fn handle_answer_when_the_conversation_is_open_should_hand_the_program_to_the_debugger() {
     // Arrange
     let mut played = PlayedSession::start().expect("the session starts its debugger");
+    let has_begun_before = played.session.has_begun();
 
     // Act
     let opened = played.answer_next();
@@ -190,6 +192,39 @@ fn handle_answer_when_the_conversation_is_open_should_hand_the_program_to_the_de
     assert_eq!(opened, Some(AdapterRequest::initialize()));
     assert_eq!(second, Some(AdapterRequest::Launch(launch())));
     assert_eq!(played.session.state(), &DebugSessionState::Starting);
+    assert_eq!((has_begun_before, played.session.has_begun()), (false, true));
+    assert_eq!(played.events, [DebugSessionEvent::StateChanged]);
+}
+
+/// Covers DEBUGRUN-076 and DEBUGRUN-077, with open question 6: a debugger that cannot be started, or that goes or refuses before it has taken up the
+/// conversation, was never the debugger of a session. The session ends as not started, with the reason, and has not begun.
+#[test]
+fn handle_answer_and_handle_event_when_the_debugger_never_took_up_the_conversation_should_end_the_session_as_not_started() {
+    // Arrange
+    let failing = FakeDebugAdapter::default();
+    failing.fail_next_start();
+    let (mut not_started, first_step) = DebugSession::start(failing.client(), launch());
+    let mut gone = PlayedSession::start().expect("the session starts its debugger");
+    let mut refused = PlayedSession::start().expect("the session starts its debugger");
+
+    // Act
+    let answers = first_step.pending.into_iter().filter_map(|pending| failing.wait_for(pending.answer()));
+    let not_started_events: Vec<_> = answers.flat_map(|answer| not_started.handle_answer(answer).events).collect();
+    gone.report(DebugAdapterEvent::AdapterStopped { reason: "the debugger's process ended".to_owned() });
+    let refused_request = refused.refuse_next("this debugger opens no conversation");
+
+    // Assert
+    assert_eq!((not_started_events, refused_request), (vec![DebugSessionEvent::StateChanged], Some(AdapterRequest::initialize())));
+    let reason_of = |session: &DebugSession| match session.state() {
+        DebugSessionState::Ended(DebugSessionEnd::DebuggerNotStarted { reason }) => Some(reason.clone()),
+        DebugSessionState::Starting | DebugSessionState::Running | DebugSessionState::Paused { .. } | DebugSessionState::Ended(_) => None,
+    };
+    let reasons = [reason_of(&not_started), reason_of(&gone.session), reason_of(&refused.session)].map(Option::unwrap_or_default);
+    let [cannot_start, has_gone, has_refused] = &reasons;
+    assert!(cannot_start.contains("the fake debugger was told to fail this start"), "reasons: {reasons:?}");
+    assert!(has_gone.contains("the debugger's process ended") && has_refused.contains("this debugger opens no conversation"), "reasons: {reasons:?}");
+    assert_eq!([not_started.has_begun(), gone.session.has_begun(), refused.session.has_begun()], [false; 3]);
+    assert_eq!(gone.events, [DebugSessionEvent::StateChanged]);
 }
 
 /// Covers DEBUGRUN-020: the program is let go once the debugger has taken it and has said that it is ready, in whichever order the two come.
@@ -238,17 +273,38 @@ fn handle_event_when_the_debugger_reports_the_process_should_be_running_with_tha
     played.answer_next().expect("the session opens the conversation");
     played.report(DebugAdapterEvent::Initialized);
     played.answer_next().expect("the session hands the program to the debugger");
-    played.answer_next().expect("the session lets the program start");
-    let before = played.session.state().clone();
+    let asked = played.receive().map(|(_, request)| request);
+    let (before, events_before) = (played.session.state().clone(), played.events.len());
 
     // Act
     played.report(DebugAdapterEvent::ProcessStarted { name: "dotnet".to_owned(), process_id: Some(20976) });
 
     // Assert
-    assert_eq!(before, DebugSessionState::Starting);
+    assert_eq!((asked, before), (Some(AdapterRequest::ConfigurationDone), DebugSessionState::Starting));
     assert_eq!(played.session.state(), &DebugSessionState::Running);
     assert_eq!((played.session.process_name(), played.session.process_id()), (Some("dotnet"), Some(20976)));
-    assert_eq!(played.events, [DebugSessionEvent::StateChanged]);
+    assert_eq!(played.events.get(events_before..), Some([DebugSessionEvent::StateChanged].as_slice()));
+}
+
+/// Covers DEBUGRUN-076: a debugger that has answered that nothing more is to be set has let the program go, so the session runs from then on, also when
+/// the debugger has not told the program's process, which it tells nothing of until then.
+#[test]
+fn handle_answer_when_the_debugger_has_answered_that_nothing_more_is_to_be_set_should_be_running() {
+    // Arrange
+    let mut played = PlayedSession::start().expect("the session starts its debugger");
+    played.answer_next().expect("the session opens the conversation");
+    played.report(DebugAdapterEvent::Initialized);
+    played.answer_next().expect("the session hands the program to the debugger");
+    let (before, events_before) = (played.session.state().clone(), played.events.len());
+
+    // Act
+    let answered = played.answer_next();
+
+    // Assert
+    assert_eq!((answered, before), (Some(AdapterRequest::ConfigurationDone), DebugSessionState::Starting));
+    assert_eq!(played.session.state(), &DebugSessionState::Running);
+    assert_eq!((played.session.process_name(), played.session.process_id()), (None, None));
+    assert_eq!(played.events.get(events_before..), Some([DebugSessionEvent::StateChanged].as_slice()));
 }
 
 /// Covers DEBUGRUN-026 and DEBUGRUN-077: a debugger that refuses to take the program ends the session as failed, with its own words, and is ended.
@@ -257,6 +313,7 @@ fn handle_answer_when_the_debugger_refuses_the_program_should_end_the_session_as
     // Arrange
     let mut played = PlayedSession::start().expect("the session starts its debugger");
     played.answer_next().expect("the session opens the conversation");
+    let events_before = played.events.len();
 
     // Act
     let refused = played.refuse_next("Shop.App.dll was not found");
@@ -267,7 +324,7 @@ fn handle_answer_when_the_debugger_refuses_the_program_should_end_the_session_as
         panic!("the session has not ended as failed: {:?}", played.session.state())
     };
     assert!(reason.contains("Shop.App.dll was not found"), "reason: {reason}");
-    assert_eq!(played.events, [DebugSessionEvent::StateChanged]);
+    assert_eq!(played.events.get(events_before..), Some([DebugSessionEvent::StateChanged].as_slice()));
     assert!(played.process.wait_until_closed(), "the debugger is ended with the session");
 }
 

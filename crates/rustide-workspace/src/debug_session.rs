@@ -104,6 +104,12 @@ impl DebugSession {
         &self.state
     }
 
+    /// Returns whether the session has begun: its debugger was started, has taken up the conversation and was handed the program. Until then the session
+    /// is no more than an attempt to start a debugger, and when that fails it ends as [`DebugSessionEnd::DebuggerNotStarted`] (DEBUGRUN-076).
+    pub const fn has_begun(&self) -> bool {
+        self.launch.is_none()
+    }
+
     /// Returns the name of the program's process, once the debugger has told it.
     pub fn process_name(&self) -> Option<&str> {
         self.process_name.as_deref()
@@ -452,10 +458,18 @@ impl DebugSession {
             AnswerPurpose::Opening => {
                 if let Some(launch) = self.launch.take() {
                     self.ask(AdapterRequest::Launch(launch), AnswerPurpose::Launching, step);
+                    step.events.push(DebugSessionEvent::StateChanged);
                 }
             }
             AnswerPurpose::Launching => self.hand_over(self.handover.when_taken(), step),
-            AnswerPurpose::Configuring | AnswerPurpose::Pausing => {}
+            // The debugger lets the program go when it answers this, and some tell nothing of the program's process (DEBUGRUN-076).
+            AnswerPurpose::Configuring => {
+                if self.state == DebugSessionState::Starting {
+                    self.state = DebugSessionState::Running;
+                    step.events.push(DebugSessionEvent::StateChanged);
+                }
+            }
+            AnswerPurpose::Pausing => {}
             AnswerPurpose::Resuming { pause_count } | AnswerPurpose::Stepping { pause_count } => {
                 if pause_count == self.pause_count {
                     self.run_on(step);
@@ -602,11 +616,13 @@ impl DebugSession {
         }
     }
 
-    /// Ends the session because the debugger stopped or refused the program, for `reason`. When the program had ended by then, it ended by itself.
+    /// Ends the session because the debugger stopped or refused the program, for `reason`. When the program had ended by then, it ended by itself; when
+    /// the debugger was never handed the program, it was not started.
     fn fail(&mut self, reason: String, step: &mut DebugSessionStep) {
         let end = match self.exit_code {
             Some(exit_code) => DebugSessionEnd::Exited { exit_code: Some(exit_code) },
-            None => DebugSessionEnd::DebuggerFailed { reason },
+            None if self.has_begun() => DebugSessionEnd::DebuggerFailed { reason },
+            None => DebugSessionEnd::DebuggerNotStarted { reason },
         };
         self.end(end, step);
     }
