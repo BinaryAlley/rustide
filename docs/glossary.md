@@ -445,3 +445,26 @@ this list (see `docs/technical/templates/RustConventions.md`).
   whoever owns the session brings back to it.
 - **Step**: letting the paused program run to the next statement (`DebugStepKind`): into a method that the statement
   calls, over it, or out of the current method. A step ends in a pause. It is not a session step.
+
+## Tests
+
+- **Test**: one case that a test framework can run and give a result for (`TestItem`). It belongs to a project and a
+  target framework, and has an **identifier** that stays the same from finding to running.
+- **Group**: a row of the Test Explorer that holds tests: a project, a namespace, a class, or a method with several
+  cases.
+- **Test state**: failed, skipped, passed or not run (`TestState`). A group has the first of these that one of its tests
+  has.
+- **Outdated**: said of a result of an earlier run that may not hold any more, because its project has been built again
+  since or because a later run did not get to its test.
+- **Finding tests**: asking for the tests of the solution without running them. A **run** finds the chosen tests again
+  and runs them; it has a number that no other run has while Rustide runs.
+- **Run scope**: what a command says of the tests to run, before anybody has looked which those are (`RunScope`); the
+  **run selection** is the tests it turned out to be (`RunSelection`), which Repeat Last Run uses again.
+- **Tally**: how far a run is, counted from the rows of the list: how many of its tests passed, failed and were skipped
+  (`RunTally`).
+- **Test process**: the host in its test mode (`HostLaunchOptions::for_tests`, `TestSession`), started to find or to run
+  tests once and ended with that. It is no language host and no build process.
+- **Test target**: what a test project builds for one of its target frameworks (`TestTarget`): the file its tests are
+  found in and run from.
+- **Hold on builds**: what a feature puts on building the solution while it uses the built files (`SolutionBuilds`).
+  Commands that build are disabled meanwhile and say why.

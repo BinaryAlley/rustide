@@ -45,7 +45,8 @@ Each stage is useful alone, after the ones before it.
   parts side by side: the list at the left and the details at the right, with a border between them that can be dragged
   (observed; dragging inferred). The list takes about half of the width, 52% in a window 1,542 px wide, and has its own
   scroll bar at its right (observed, operator's capture of 2026-12-22, 2026-12-22-15-28-36.png). In a window narrower
-  than about 700 px the details are below the list (inferred, open question 1).
+  than about 700 px the details are below the list (inferred, open question 1). The window is closed until it is
+  opened for the first time, and then stands below the documents, with the Output window (decision).
 - **TESTEXP-002** (stage 1, or the stage in the table) — **Toolbar**, left to right (observed). The tooltip is the
   name, with the shortcut in parentheses (observed, operator's captures of 2026-12-22, 2026-12-22-15-29-01.png to
   2026-12-22-15-35-30.png; the product's tooltip of Clear All Filters is a sentence, Rustide's is the name like the
@@ -88,7 +89,7 @@ Each stage is useful alone, after the ones before it.
   | running | "Running tests: 6 of 8 finished" |
   | finished | "Finished: 8 tests in 4.3 s (5 passed, 2 failed, 1 skipped)" |
   | cancelled | "Cancelled: 2 of 8 tests finished" |
-  | the build failed | "No tests were run, because the build failed. See the Error List." |
+  | the build did not succeed | "No tests were run, because the build did not succeed." |
 
   In between, the product shows lines the test framework writes; Rustide does not (decision). At the right end stand the
   numbers of warnings and errors of the run, "1 Warning" and "2 Errors", with the glyphs of the Error List; a click
@@ -121,8 +122,13 @@ Each stage is useful alone, after the ones before it.
   public documentation). A method with several cases is one more group (observed). Groups and tests are sorted by name
   (observed). A row is 20 px tall: an arrow to fold a group, the state's glyph, and the name, 10 px further in for each
   level (observed). A group's name is followed by its number of tests in parentheses, such as "ScoreTests (6)"
-  (observed). A test's name is its method's name; a case adds its arguments (observed).
+  (observed). A test's name is its method's name; a case adds its arguments (observed). A group is unfolded until it
+  is folded, so that tests are seen as soon as they are found (decision; how the product shows a tree for the first
+  time was not captured). A project that is built for several target frameworks is one group for each of them, with
+  the framework in its name (decision; "Edge cases").
 - **TESTEXP-021** (stage 1) — **Columns**: Test, Duration, Traits and Error Message, with a heading row (observed).
+  Traits are written as name, colon and value, with commas between them, such as "Kind: Fast, Area: Shop" (decision,
+  open question 12).
   A name or message too long for its column ends with "..."; a tooltip shows the whole text (observed for names).
 - **TESTEXP-022** (stage 1) — **Duration** is written as "< 1 ms", "737 ms", "4.7 sec" or "6.3 min", at the right of its
   column (observed; minutes observed, operator's capture of 2026-12-22, 2026-12-22-15-28-36.png, which shows "117 ms",
@@ -206,7 +212,9 @@ Each stage is useful alone, after the ones before it.
 - **TESTEXP-032** (stage 1) — **What a run does**, in this order (observed): changed documents are saved and the chosen
   tests' projects are built as [../build/building.md](../build/building.md) says; the tests are found again; they run.
   If the build fails, nothing runs, all results stay as they were, the Error List opens and both the status line and the
-  status bar say so (observed).
+  status bar say so (observed). A build that somebody cancelled with the build's own Cancel counts the same, which is
+  why the sentence says that the build did not succeed; Cancel of the Test Explorer during the build ends the run as
+  cancelled (decision). Without a feature that builds, the tests run from the files as they are (decision).
 - **TESTEXP-033** (stage 1) — **Results appear as they arrive**: each test's row, the groups above it, the counters, the
   details and the status line (observed). The window stays usable meanwhile (AGENTS.md rule 24).
 - **TESTEXP-034** (stage 1) — **Cancel** stops the test processes at once (observed: within 1.5 s). Tests that finished
@@ -328,6 +336,9 @@ Each stage is useful alone, after the ones before it.
   | Wrap Text in Summary Pane | on, off | off | 2 |
   | Options... | opens Test > General of the options window | | 2 |
 
+  Options... is built with stage 1 already: it opens the options window at Test > General, and while the options
+  have no such page it does nothing and says so (decision).
+
   The product also has Configure Remote Test Environments, which Rustide leaves out until it has such a feature
   (decision). Values seen may be the operator's own choices. The settings of the options window are OPTTEST-001; that
   page and this menu change the same settings. In the two submenus the choice in use has a check mark, and Select
@@ -388,7 +399,9 @@ Each stage is useful alone, after the ones before it.
   takes a list of full names, a search text or nothing, and reports each result as it arrives. Reading any state,
   selecting, filtering, cancelling and clearing results are harmless. In detail (decision): `test.run` and
   `test.select` take `fullNames`, a list of fully qualified names, each of which chooses every test and case that has
-  it; `test.run` without it runs the selected rows. A search text as an argument comes with the search of stage 2. **A
+  it; `test.run` without it runs the selected rows. The list is one text with one name in each line. `test.run`
+  with nothing selected and without names fails and says that no test is selected; names that no test has start a
+  run that ends at once as one without tests. A search text as an argument comes with the search of stage 2. **A
   run goes on after its command returns**, like a build (BUILDBASE-051): the result says that it has started and gives
   the run's number, which grows with each run; `test-explorer.run` tells how far that run is and how it ended, and
   `test-explorer.tests` holds each result as soon as it has arrived. No result says that tests passed before they have.
@@ -588,6 +601,15 @@ What has to arrive at the frontend, not how it is produced. The number in bracke
 8. (3) The same for tests found in source text that is not saved (TESTEXP-012).
 9. (4) Run settings files, the processor architecture, running in parallel and running until a failure.
 
+How stage 1 delivers it (decision): the host is started with the argument `test`, answers one request and ends. It
+knows a test project only after its packages have been restored once, since the property comes from them, and it finds
+tests only in what is built: a project that is not built is named in the output and in the response. A test keeps its
+identifier from finding to running as long as its project, its target framework and the name the test framework gives
+it stay the same. The projects of a request are worked on one after another. A test without a result at the end of
+its project's turn, when the run was not cancelled, is reported as `processEnded`, whatever became of its program. A
+cancellation ends the test programs after one second at the latest, so that the frontend's limit (TESTEXP-039) is not
+reached by a host that works.
+
 ## Measurements
 
 Sizes are screen pixels at 100%, measured on captures. Colors are in [../theme/dark.md](../theme/dark.md) (THEMEDARK-305
@@ -652,3 +674,10 @@ to THEMEDARK-307).
     find tests by itself only for a person and after a build.
 11. Projects that can only be run the newer way (Microsoft.Testing.Platform) are named as not supported until that way
     is built (TESTEXP-011). Is the older way first the right order?
+12. How does the product write the traits of a test in the column Traits? None was captured with a trait. Default:
+    name, colon and value, with commas between them (TESTEXP-021).
+13. Ctrl+R, V is the shortcut of Run All Tests In View (TESTEXP-030) and also stands beside Edit > Refactor > Remove
+    Parameters (MENUBAR-031). Default: Remove Parameters has it in the editor only, Run All Tests In View in the Test
+    Explorer only. Which keys should Remove Parameters have when it is built?
+14. Should a group be unfolded when it is shown for the first time (TESTEXP-020)? With many thousands of tests the
+    list then starts long. Default: unfolded.
