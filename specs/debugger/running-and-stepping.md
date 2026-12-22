@@ -218,6 +218,47 @@ The stages are shared by the three specs of this folder.
   Programs (decision).
 - **DEBUGRUN-074** (stage 1) — The debugger is reached only as AGENTS.md rule 27 says. What it cannot do is shown as not
   available, never as done (rule 30).
+- **DEBUGRUN-075** (stage 1) — **The commands of a session, by their ids** (decision). A command that is not enabled
+  fails, says in which state the session is, and changes nothing.
+
+  | Id | Label | Shortcut | Enabled | What it does |
+  |---|---|---|---|---|
+  | `debug.start` | Start; Continue while a session is paused | F5 | without a session: when Start Without Debugging is (STARTBAR-006); paused: yes; starting or running: no | without a session: builds and starts the startup item under the debugger, as STARTBAR-022 says step by step for a start without it, and returns the number of the start; paused: lets the program run on |
+  | `debug.continue` | Continue | none of its own | paused | lets the program run on |
+  | `debug.stop-debugging` | Stop Debugging | Shift+F5 | starting, running or paused | ends the program and the session at once (DEBUGRUN-022) |
+  | `debug.break-all` | Break All | Ctrl+Alt+Break | running | pauses the program (DEBUGRUN-024) |
+  | `debug.step-into` | Step Into | F11 | paused; without a session as `debug.start` | DEBUGRUN-030; without a session DEBUGRUN-021 |
+  | `debug.step-over` | Step Over | F10 | paused | DEBUGRUN-031 |
+  | `debug.step-out` | Step Out | Shift+F11 | paused | DEBUGRUN-032 |
+
+- **DEBUGRUN-076** (stage 1) — **State `debug.session`** (decision; part of DEBUGRUN-072, whose threads, frames and
+  exception come with the windows that show them). `state` is `stopped`, `starting`, `running` or `paused`; a session
+  is `starting` from the moment its program is handed to the debugger until the debugger says that it runs. While
+  there is a session: `startNumber`, the number of its start in `debug.starts`; `project` and `name` of what was
+  started; and, once the debugger told them, `processId` and `processName`. While it is `paused`: `pauseReason`, one
+  of `step`, `breakpoint`, `exception`, `break` (the user or an agent asked) and `entry` (the first statement);
+  `pausedThread`, the debugger's number of the thread that paused; and `pauseText` when the debugger says more.
+  `pauseCount` says how often this session has paused so far. After a session, `lastEnd` tells how the last one ended:
+  its `startNumber`; `how`, one of `exited` (the program ended by itself), `stopped` (Stop Debugging) and
+  `debuggerFailed` (DEBUGRUN-026); the `exitCode` when the program ended by itself; and for `debuggerFailed` the
+  `reason` as a sentence. Without a session and before any, the state is `state: stopped` and nothing else. No state
+  says `running` or `paused` before the debugger said so (AGENTS.md rule 30).
+- **DEBUGRUN-077** (stage 1) — **A start under the debugger in `debug.starts`** (STARTBAR-043): `withDebugger` is true.
+  It is `starting` until the debugger says that the program runs, `running` while the session runs or is paused, and
+  `ended` with the session, with the `exitCode` when the program ended by itself. When the debugger cannot be started
+  or breaks down before the program runs, the start is `notStarted` with the reason. The `processId` is that of the
+  debugged program.
+- **DEBUGRUN-078** (stage 1) — **What an agent may do, command by command** (decision; says DEBUGRUN-073 for the ids of
+  DEBUGRUN-075). `debug.start`, `debug.continue`, `debug.stop-debugging`, `debug.break-all`, `debug.step-into`,
+  `debug.step-over` and `debug.step-out` each need Run Programs, and each names it from the moment it is registered.
+  Stopping and pausing need it too, because they reach into a program that the user may be working in. Without the
+  permission each of them is refused before anything happens: no build starts, no program and no debugger is
+  started, a session that exists is in the same state as before, `debug.starts` has no new start, and the refusal
+  names the permission (ADR 0006). The states `debug.session` and `debug.starts` are read without a permission.
+  Nothing that an agent can run turns the permission on.
+- **DEBUGRUN-079** (stage 1) — **Waiting, for an agent** (decision, until open question 5 is answered): an agent waits
+  for the next pause or the end of a session by reading `debug.session` again; a `pauseCount` that grew, or a `state`
+  that changed, tells it. Rustide never holds a command back until the program pauses.
 
 ## Measurements
 
@@ -258,3 +299,6 @@ THEMEDARK-308 to THEMEDARK-312.
    DEBUGRUN-006 says what Rustide does until this is answered. Ways that were looked at: starting the program in the
    console host and attaching the debugger to it afterwards, which misses breakpoints in what runs first; a debugger
    that can start the program in a console that the IDE gives it, which the pinned one cannot.
+5. How does an agent wait for the next pause or the end of a session with a limit of time (DEBUGRUN-071)? Nothing in
+   Rustide lets an agent wait for a state to change yet; a build is followed by reading its state again, too.
+   DEBUGRUN-079 says what an agent does until then.
