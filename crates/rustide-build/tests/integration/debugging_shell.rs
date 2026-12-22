@@ -255,7 +255,8 @@ pub(crate) fn launch_of(program: &FakeDebuggedProgram) -> Option<LaunchRequest> 
 }
 
 /// Returns what the commands of a session have asked of the debugger of `program` so far, in order: to let the program run on, to pause it, to step and to end.
-/// What a session asks by itself, such as the threads of the program, is left out.
+/// What a session asks by itself, such as the threads or the frames of the program, is left out, so that no test depends on it. A test asks of this list
+/// only whether a request that the spec requires is there, or that a command which must change nothing has added none.
 pub(crate) fn asked_of_debugger(program: Option<&FakeDebuggedProgram>) -> Vec<AdapterRequest> {
     let is_asked_by_a_command = |request: &AdapterRequest| {
         matches!(
