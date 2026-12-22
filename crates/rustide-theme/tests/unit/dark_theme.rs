@@ -484,6 +484,35 @@ fn dark_theme_when_called_should_color_the_matches_of_a_search_with_their_measur
     }
 }
 
+/// Covers PEEK-004, PEEK-005, PEEK-008, PEEK-009 and PEEK-010.
+#[test]
+fn dark_theme_when_called_should_draw_the_peek_view_with_its_measured_values() {
+    // Arrange
+    let cases: [(&str, ColorToken, ThemeColor); 7] = [
+        ("THEMEDARK-400 embedded editor surface", |colors| colors.embedded_editor_surface, ThemeColor::rgb(0x00, 0x1F, 0x33)),
+        ("THEMEDARK-401 embedded editor frame", |colors| colors.embedded_editor_frame, ThemeColor::rgb(0x00, 0x7A, 0xCC)),
+        ("THEMEDARK-402 peek tab fill", |colors| colors.peek_tab_fill, ThemeColor::rgb(0x3D, 0x3D, 0x3D)),
+        ("THEMEDARK-402 peek tab text", |colors| colors.peek_tab_text, ThemeColor::rgb(0xFA, 0xFA, 0xFA)),
+        ("THEMEDARK-403 peek dot", |colors| colors.peek_dot, ThemeColor::rgb(0x66, 0x66, 0x66)),
+        ("THEMEDARK-403 peek dot of the definition shown", |colors| colors.peek_current_dot, ThemeColor::rgb(0x00, 0x7A, 0xCC)),
+        ("THEMEDARK-404 peek definition bar", |colors| colors.peek_definition_bar, ThemeColor::rgb(0x33, 0x99, 0xFF)),
+    ];
+
+    // Act
+    let theme = dark_theme();
+
+    // Assert
+    for (case, color_token, expected) in cases {
+        assert_eq!(color_token(&theme.colors), expected, "case: {case}");
+    }
+    let metrics = &theme.metrics;
+    assert!(metrics.peek_view_height.get() > 10.0 * metrics.editor_line_height.get(), "THEMEDARK-405: the view shows many lines");
+    assert!(metrics.peek_strip_height > metrics.editor_line_height && metrics.peek_strip_height < metrics.peek_view_height, "THEMEDARK-402");
+    assert!(metrics.peek_definition_bar_width <= metrics.editor_change_mark_width, "THEMEDARK-404: the bar fits the change mark column");
+    assert!(metrics.peek_dot_ring < metrics.peek_dot_size && metrics.peek_dot_gap < metrics.peek_dot_size, "THEMEDARK-403");
+    assert!(metrics.peek_dots_right > metrics.peek_tab_text_inset && metrics.embedded_editor_frame < metrics.peek_strip_height, "THEMEDARK-401, THEMEDARK-402");
+}
+
 /// Covers SESEARCH-006, SESEARCH-007, SESEARCH-011, SESEARCH-012, SESEARCH-014, SESEARCH-043, SESEARCH-046 and SESEARCH-068.
 #[test]
 fn dark_theme_when_called_should_color_the_solution_explorer_search_with_its_measured_values() {

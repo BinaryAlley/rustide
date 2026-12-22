@@ -629,4 +629,18 @@ pub struct ThemeColors {
     pub navigation_list_highlight_text: ThemeColor,
     /// The arrows of a navigation bar list's scroll bar (THEMEDARK-335, THEMEDARK-017).
     pub navigation_scroll_arrow: ThemeColor,
+    /// The background of an editor embedded between the lines of another (THEMEDARK-400).
+    pub embedded_editor_surface: ThemeColor,
+    /// The lines that close an embedded editor at the top and at the bottom (THEMEDARK-401).
+    pub embedded_editor_frame: ThemeColor,
+    /// The fill of the file tab of the peek view (THEMEDARK-402).
+    pub peek_tab_fill: ThemeColor,
+    /// The text of the file tab of the peek view (THEMEDARK-402).
+    pub peek_tab_text: ThemeColor,
+    /// The ring of a dot of the peek view whose definition is not the one shown (THEMEDARK-403).
+    pub peek_dot: ThemeColor,
+    /// The dot of the definition that the peek view shows (THEMEDARK-403).
+    pub peek_current_dot: ThemeColor,
+    /// The bar beside the lines of the peeked definition (THEMEDARK-404).
+    pub peek_definition_bar: ThemeColor,
 }

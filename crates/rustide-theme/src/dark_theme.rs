@@ -337,6 +337,13 @@ const fn dark_colors() -> ThemeColors {
         navigation_list_highlight_border: ThemeColor::rgb(0x80, 0x80, 0x80),    // THEMEDARK-335
         navigation_list_highlight_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),      // THEMEDARK-335
         navigation_scroll_arrow: ThemeColor::rgb(0x99, 0x99, 0x99),             // THEMEDARK-335, THEMEDARK-017
+        embedded_editor_surface: ThemeColor::rgb(0x00, 0x1F, 0x33),             // THEMEDARK-400
+        embedded_editor_frame: ThemeColor::rgb(0x00, 0x7A, 0xCC),               // THEMEDARK-401
+        peek_tab_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                       // THEMEDARK-402
+        peek_tab_text: ThemeColor::rgb(0xFA, 0xFA, 0xFA),                       // THEMEDARK-402
+        peek_dot: ThemeColor::rgb(0x66, 0x66, 0x66),                            // THEMEDARK-403
+        peek_current_dot: ThemeColor::rgb(0x00, 0x7A, 0xCC),                    // THEMEDARK-403
+        peek_definition_bar: ThemeColor::rgb(0x33, 0x99, 0xFF),                 // THEMEDARK-404
     }
 }
 
@@ -873,6 +880,16 @@ const fn dark_metrics() -> ThemeMetrics {
         navigation_list_scroll_arrow_width: LogicalPixels::new(9.0),
         navigation_list_scroll_arrow_height: LogicalPixels::new(5.0),
         navigation_list_scroll_arrow_inset: LogicalPixels::new(6.0),
+        embedded_editor_frame: LogicalPixels::new(1.0),
+        peek_view_height: LogicalPixels::new(366.0),
+        peek_strip_height: LogicalPixels::new(21.0),
+        peek_tab_text_inset: LogicalPixels::new(4.0),
+        peek_tab_button_gap: LogicalPixels::new(6.0),
+        peek_dot_size: LogicalPixels::new(8.0),
+        peek_dot_gap: LogicalPixels::new(6.0),
+        peek_dot_ring: LogicalPixels::new(1.5),
+        peek_dots_right: LogicalPixels::new(376.0),
+        peek_definition_bar_width: LogicalPixels::new(4.0),
         zoom_factor: 1.0,
     }
 }

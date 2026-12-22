@@ -1067,6 +1067,26 @@ pub struct ThemeMetrics {
     pub navigation_list_scroll_arrow_height: LogicalPixels,
     /// How far a navigation list scroll bar's arrows stand from its top and bottom (DOCWELL-046).
     pub navigation_list_scroll_arrow_inset: LogicalPixels,
+    /// How thick the lines are that close an embedded editor at the top and at the bottom (THEMEDARK-401).
+    pub embedded_editor_frame: LogicalPixels,
+    /// How high the peek view is, from the top of its strip to the line at its bottom, before it is rounded up to whole rows (THEMEDARK-405).
+    pub peek_view_height: LogicalPixels,
+    /// How high the strip above the editor of the peek view is, which is the height of its file tab with the border (THEMEDARK-402).
+    pub peek_strip_height: LogicalPixels,
+    /// The space before the text of the peek view's file tab, and after its last button (THEMEDARK-402).
+    pub peek_tab_text_inset: LogicalPixels,
+    /// The space between the text of the peek view's file tab and its buttons (THEMEDARK-402).
+    pub peek_tab_button_gap: LogicalPixels,
+    /// The diameter of a dot of the peek view (THEMEDARK-403).
+    pub peek_dot_size: LogicalPixels,
+    /// The space between two dots of the peek view (THEMEDARK-403).
+    pub peek_dot_gap: LogicalPixels,
+    /// How thick the ring of a dot is whose definition is not the one shown (THEMEDARK-403).
+    pub peek_dot_ring: LogicalPixels,
+    /// How far left of the peek view's right edge its row of dots ends (PEEK-010).
+    pub peek_dots_right: LogicalPixels,
+    /// How wide the bar beside the lines of the peeked definition is at 100% zoom (THEMEDARK-404).
+    pub peek_definition_bar_width: LogicalPixels,
     /// How many times as large as usual all this is, which is 1 but over a text that is zoomed ([`crate::Theme::over_text_at`]). For the few distances that
     /// are part of a drawing and no size of the theme.
     pub zoom_factor: f32,
