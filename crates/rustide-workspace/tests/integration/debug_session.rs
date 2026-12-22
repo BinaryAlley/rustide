@@ -31,22 +31,23 @@ fn launch(should_stop_at_entry: bool) -> LaunchRequest {
 }
 
 /// A session with what its owner keeps: the debugger's events, the answers the session waits for, and what happened so far.
-struct DrivenSession {
-    /// The fake debugger.
+pub(crate) struct DrivenSession {
+    /// The fake debugger, which also says how long a wait for the session's debugger may take.
     fake_adapter: FakeDebugAdapter,
     /// The session.
-    session: DebugSession,
+    pub(crate) session: DebugSession,
     /// Where the debugger's events arrive.
     adapter_events: Receiver<DebugAdapterEvent>,
     /// The answers the session waits for, oldest first.
     pending: VecDeque<PendingDebugAnswer>,
     /// What happened in the session so far, in order.
-    events: Vec<DebugSessionEvent>,
+    pub(crate) events: Vec<DebugSessionEvent>,
 }
 
 impl DrivenSession {
-    /// Starts a session that debugs `launch` with `client`, a client of `fake_adapter`.
-    fn start(fake_adapter: FakeDebugAdapter, client: DebugAdapterClient, launch: LaunchRequest) -> Self {
+    /// Starts a session that debugs `launch` with `client`: a client of `fake_adapter`, or one of a real debugger, for which `fake_adapter` only says
+    /// how long a wait may take.
+    pub(crate) fn start(fake_adapter: FakeDebugAdapter, client: DebugAdapterClient, launch: LaunchRequest) -> Self {
         let (session, step) = DebugSession::start(client, launch);
         let adapter_events = session.adapter_events();
         let mut driven = Self { fake_adapter, session, adapter_events, pending: VecDeque::new(), events: Vec::new() };
@@ -55,14 +56,14 @@ impl DrivenSession {
     }
 
     /// Keeps what `step` holds.
-    fn take(&mut self, step: DebugSessionStep) {
+    pub(crate) fn take(&mut self, step: DebugSessionStep) {
         self.pending.extend(step.pending);
         self.events.extend(step.events);
     }
 
     /// Brings the session the answers it waits for and the debugger's events until `is_met` holds, and returns whether it came to hold before the debugger
     /// had nothing more to say.
-    fn drive_until(&mut self, is_met: impl Fn(&DebugSession) -> bool) -> bool {
+    pub(crate) fn drive_until(&mut self, is_met: impl Fn(&DebugSession) -> bool) -> bool {
         loop {
             if is_met(&self.session) {
                 return true;

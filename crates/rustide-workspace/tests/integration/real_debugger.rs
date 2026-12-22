@@ -1,0 +1,137 @@
+//! End-to-end tests with the real debugger and the .NET SDK: a small program of our own is built and debugged. They need no network. Run
+//! `build/install-tools.ps1` first, which installs both, and dot-source `build/environment.ps1`.
+
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use rustide_debug_adapter::{
+    DebugAdapterClient, DebugAdapterLaunchOptions, LaunchRequest, OutputCategory, PauseReason, SourceFile, fixtures::FakeDebugAdapter,
+};
+use rustide_workspace::{
+    BreakpointBinding, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugStepKind, PausedFrames, SessionBreakpoint,
+};
+
+use crate::debug_session::DrivenSession;
+
+/// The program that these tests debug. The breakpoint of the tests is on [`CALL_LINE`].
+const PROGRAM: &str = "namespace Shop.App;
+
+internal static class Program
+{
+    private static int Twice(int price)
+    {
+        int doubled = price * 2;
+        return doubled;
+    }
+
+    private static int Main(string[] arguments)
+    {
+        int price = 21;
+        int total = Twice(price);
+        System.Console.WriteLine(\"total \" + total);
+        return 3;
+    }
+}
+";
+
+/// The line of [`PROGRAM`], counted from one, on which `Main` calls `Twice`.
+const CALL_LINE: u32 = 14;
+
+/// Returns the .NET SDK's program: the one `RUSTIDE_DOTNET` names, or else `dotnet` on the search path.
+fn dotnet() -> PathBuf {
+    env::var_os("RUSTIDE_DOTNET").map_or_else(|| PathBuf::from("dotnet"), PathBuf::from)
+}
+
+/// Writes [`PROGRAM`] as a console project into `folder` and builds it. Returns the source file and the built assembly.
+///
+/// # Errors
+///
+/// Returns what went wrong, with what the build wrote.
+fn build_program(folder: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let source = folder.join("Program.cs");
+    let project =
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>";
+    let written = fs::write(&source, PROGRAM)
+        .and_then(|()| fs::write(folder.join("Shop.App.csproj"), project))
+        .and_then(|()| fs::write(folder.join("nuget.config"), "<configuration><packageSources><clear /></packageSources></configuration>"));
+    written.map_err(|error| format!("the project could not be written: {error}"))?;
+    let build = Command::new(dotnet())
+        .args(["build", "--nologo", "--disable-build-servers", "-nodeReuse:false", "-c", "Debug"])
+        .current_dir(folder)
+        .output()
+        .map_err(|error| format!("the .NET SDK could not be started: {error}"))?;
+    let assembly = folder.join("bin/Debug/net11.0/Shop.App.dll");
+    if build.status.success() && assembly.exists() {
+        Ok((source, assembly))
+    } else {
+        Err(format!("the program was not built: {}{}", String::from_utf8_lossy(&build.stdout), String::from_utf8_lossy(&build.stderr)))
+    }
+}
+
+/// Returns the name and the line of the newest frame that `session` knows, when the debugger has listed the frames of the pause.
+fn newest_frame(session: &DebugSession) -> Option<(String, u32, Option<String>)> {
+    match session.frames() {
+        PausedFrames::Listed { frames, .. } => {
+            frames.first().map(|frame| (frame.name.clone(), frame.line, frame.source.as_ref().map(|source| source.name.clone())))
+        }
+        PausedFrames::Unknown | PausedFrames::Refused { .. } => None,
+    }
+}
+
+/// Covers DEBUGRUN-001, DEBUGRUN-006, DEBUGRUN-020, DEBUGRUN-023, DEBUGRUN-030, DEBUGRUN-050, BREAKPOINT-004 and BREAKPOINT-013 with the debugger that
+/// Rustide ships: a program is started under it, pauses at a breakpoint that was set before it ran, steps into a method, runs on, writes a line and ends
+/// with its exit code. Every message of the debugger on the way is one that the client reads.
+#[test]
+fn debug_session_when_a_real_program_runs_to_a_breakpoint_steps_and_ends_should_follow_the_debugger() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder for the program can be made");
+    let (source_path, assembly) = build_program(folder.path()).expect("the program is built");
+    let path = source_path.to_string_lossy().into_owned();
+    let launch = LaunchRequest {
+        program: dotnet().to_string_lossy().into_owned(),
+        arguments: vec![assembly.to_string_lossy().into_owned()],
+        working_directory: folder.path().to_string_lossy().into_owned(),
+        environment: BTreeMap::new(),
+        should_stop_at_entry: false,
+        is_limited_to_user_code: true,
+        should_step_over_properties: true,
+    };
+    let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());
+    let mut driven = DrivenSession::start(FakeDebugAdapter::default(), client, launch);
+    let has_listed_pause = |session: &DebugSession, pause_count: u64| {
+        matches!(session.state(), DebugSessionState::Ended(_)) || (session.pause_count() == pause_count && newest_frame(session).is_some())
+    };
+
+    // Act
+    let set = driven.session.set_breakpoints(SourceFile { name: "Program.cs".to_owned(), path: path.clone() }, vec![CALL_LINE]);
+    driven.take(set);
+    let has_paused = driven.drive_until(|session| has_listed_pause(session, 1));
+    let at_the_breakpoint = (driven.session.state().clone(), newest_frame(&driven.session), driven.session.breakpoints_of(&path).to_vec());
+    let stepped = driven.session.step(DebugStepKind::Into).map(|step| driven.take(step));
+    let has_stepped = driven.drive_until(|session| has_listed_pause(session, 2));
+    let after_the_step = (driven.session.state().clone(), newest_frame(&driven.session));
+    let resumed = driven.session.resume().map(|step| driven.take(step));
+    let has_ended = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_)));
+
+    // Assert
+    assert_eq!((has_paused, has_stepped, has_ended), (true, true, true), "state: {:?}, events: {:?}", driven.session.state(), driven.events);
+    assert_eq!((stepped, resumed), (Ok(()), Ok(())));
+    let (state, frame, breakpoints) = at_the_breakpoint;
+    assert!(matches!(state, DebugSessionState::Paused { reason: PauseReason::Breakpoint, thread_id: Some(_), .. }), "state: {state:?}");
+    assert!(matches!(&frame, Some((name, CALL_LINE, Some(file))) if name.contains("Main") && file == "Program.cs"), "frame: {frame:?}");
+    assert_eq!(breakpoints, [SessionBreakpoint { line: CALL_LINE, binding: BreakpointBinding::Bound { line: CALL_LINE } }]);
+    let (stepped_state, stepped_frame) = after_the_step;
+    assert!(matches!(stepped_state, DebugSessionState::Paused { reason: PauseReason::Step, .. }), "state: {stepped_state:?}");
+    assert!(matches!(&stepped_frame, Some((name, line, _)) if name.contains("Twice") && *line < CALL_LINE), "frame: {stepped_frame:?}");
+    assert_eq!(driven.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: Some(3) }));
+    let has_written = driven
+        .events
+        .iter()
+        .any(|event| matches!(event, DebugSessionEvent::Output { category: OutputCategory::StandardOutput, text } if text.contains("total 42")));
+    assert!(has_written, "events: {:?}", driven.events);
+    assert!(driven.session.process_id().is_some(), "the debugger tells the program's process");
+}
