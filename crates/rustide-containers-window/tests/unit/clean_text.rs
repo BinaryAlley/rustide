@@ -68,7 +68,7 @@ fn clean_line_when_the_text_is_longer_than_the_limit_should_cut_it_after_the_lim
         let cleaned = clean_line(&text, limit);
 
         // Assert
-        let expected = if is_cut { format!("{}...", "é".repeat(limit)) } else { text.clone() };
+        let expected = if is_cut { format!("{}...", "é".repeat(limit)) } else { text };
         assert_eq!(cleaned, expected, "length: {length}");
     }
 }
@@ -103,7 +103,8 @@ fn clean_lines_when_the_text_has_several_lines_should_keep_the_line_breaks_and_c
 #[test]
 fn clean_lines_when_the_text_has_more_lines_than_the_limit_should_keep_the_first_ones() {
     // Arrange
-    let text: String = (1..=ERROR_LINE_LIMIT + 5).map(|number| format!("line {number}\n")).collect();
+    let numbered: Vec<String> = (1..=ERROR_LINE_LIMIT + 5).map(|number| format!("line {number}\n")).collect();
+    let text = numbered.concat();
 
     // Act
     let cleaned = clean_lines(&text, ERROR_LINE_LIMIT);

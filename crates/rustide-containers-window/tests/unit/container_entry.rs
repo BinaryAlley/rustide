@@ -138,10 +138,10 @@ fn shown_name_when_the_container_has_no_name_should_be_the_first_twelve_characte
     let short = ContainerEntry { id: "c1".to_owned(), ..ContainerEntry::default() };
 
     // Act
-    let names = [named.shown_name(), nameless.shown_name(), short.shown_name()];
+    let shown = [named.shown_name(), nameless.shown_name(), short.shown_name()];
 
     // Assert
-    assert_eq!(names, ["web-shop", "cccccccccccc", "c1"]);
+    assert_eq!(shown, ["web-shop", "cccccccccccc", "c1"]);
 }
 
 /// Covers CONTAINERS-114: the boundary of the number of rows.
@@ -149,7 +149,8 @@ fn shown_name_when_the_container_has_no_name_should_be_the_first_twelve_characte
 fn read_listing_when_there_are_more_rows_than_a_list_shows_should_keep_the_first_ones_and_say_that_there_were_more() {
     for (count, has_more) in [(ROW_LIMIT - 1, false), (ROW_LIMIT, false), (ROW_LIMIT + 1, true)] {
         // Arrange
-        let output: String = (0..count).map(|number| format!("{{\"ID\":\"{number:012x}\"}}\n")).collect();
+        let lines: Vec<String> = (0..count).map(|number| format!("{{\"ID\":\"{number:012x}\"}}\n")).collect();
+        let output = lines.concat();
 
         // Act
         let listing = read_listing(output.as_bytes(), ContainerEntry::from_json).expect("the lines can be used");

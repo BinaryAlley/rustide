@@ -44,7 +44,7 @@ pub(crate) fn parse_layers(output: &[u8]) -> Result<DetailTable, EngineError> {
         .rev()
         .enumerate()
         .map(|(number, step)| {
-            let cell = |name: &str| text_of(step, &[name]).map(|text| clean_line(text, LINE_LIMIT)).unwrap_or_default();
+            let cell = |name: &str| text_of(step, &[name]).map_or_default(|text| clean_line(text, LINE_LIMIT));
             vec![number.to_string(), cell("CreatedBy"), cell("Size")]
         })
         .collect();

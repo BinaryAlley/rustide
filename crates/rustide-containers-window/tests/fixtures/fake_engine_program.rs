@@ -119,6 +119,7 @@ impl FakeEngineProgram {
     ///
     /// Returns an error of the kind [`io::ErrorKind::InvalidInput`] when `command` is not two words of small letters, and the error of the write when the
     /// answer cannot be written.
+    #[expect(clippy::needless_pass_by_value, reason = "a test makes an answer for this call and has no other use for it")]
     pub fn answer(&self, command: &str, answer: FakeEngineAnswer) -> io::Result<()> {
         let is_word = |word: &str| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase());
         let name = match command.split_once(' ') {

@@ -1,5 +1,7 @@
 //! Reading the JSON that the client of a container engine prints, none of which is trusted (CONTAINERS-112).
 
+use std::mem;
+
 use serde_json::{Map, Value};
 
 use crate::error::EngineError;
@@ -100,7 +102,7 @@ pub(crate) fn indented(text: &str) -> Vec<String> {
 
 /// Ends `line`, which goes to `lines`, and starts the next one at `depth`.
 fn start_line(lines: &mut Vec<String>, line: &mut String, depth: usize) {
-    lines.push(std::mem::replace(line, "  ".repeat(depth)));
+    lines.push(mem::replace(line, "  ".repeat(depth)));
 }
 
 /// Returns whether the lists and objects of the JSON `text` are nested at most [`DEPTH_LIMIT`] deep. Brackets inside a text of the JSON do not count.

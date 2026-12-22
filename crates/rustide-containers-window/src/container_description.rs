@@ -40,7 +40,7 @@ impl ContainerDescription {
         Ok(Self {
             environment: DetailTable::of_first(variables.into_iter().flatten().filter_map(Value::as_str).map(variable_row).collect()),
             labels: labels_table(configuration),
-            ports: DetailTable::of_first(port_map.map(port_rows).unwrap_or_default()),
+            ports: DetailTable::of_first(port_map.map_or_default(port_rows)),
             volumes: DetailTable::of_first(mounts.into_iter().flatten().filter_map(Value::as_object).map(mount_row).collect()),
             details,
         })
@@ -103,7 +103,7 @@ fn port_rows(port_map: &Map<String, Value>) -> Vec<Vec<String>> {
             continue;
         }
         for mapping in mapped {
-            let cell = |name: &str| text_of(mapping, &[name]).map(|text| clean_line(text, LINE_LIMIT)).unwrap_or_default();
+            let cell = |name: &str| text_of(mapping, &[name]).map_or_default(|text| clean_line(text, LINE_LIMIT));
             rows.push(vec![port.clone(), cell("HostPort"), cell("HostIp"), protocol.clone()]);
         }
     }
@@ -113,10 +113,10 @@ fn port_rows(port_map: &Map<String, Value>) -> Vec<Vec<String>> {
 /// Returns the row of the mount `mount`: its type with a capital first letter, the volume's name or else the source path, the destination, whether it can be
 /// written to, and the driver.
 fn mount_row(mount: &Map<String, Value>) -> Vec<String> {
-    let cell = |name: &str| text_of(mount, &[name]).map(|text| clean_line(text, LINE_LIMIT)).unwrap_or_default();
+    let cell = |name: &str| text_of(mount, &[name]).map_or_default(|text| clean_line(text, LINE_LIMIT));
     let kind = cell("Type");
     let mut letters = kind.chars();
-    let capitalized: String = letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default();
+    let capitalized: String = letters.next().map_or_default(|first| first.to_uppercase().chain(letters).collect());
     let source = Some(cell("Name")).filter(|name| !name.is_empty()).unwrap_or_else(|| cell("Source"));
     let permissions = match mount.get("RW").and_then(Value::as_bool) {
         Some(true) => "Read write",

@@ -58,10 +58,10 @@ fn read_log_when_a_line_has_no_time_should_keep_it_behind_the_line_before_it() {
 #[test]
 fn read_log_when_lines_are_hostile_should_clean_each_line() {
     // Arrange
-    let long = "x".repeat(LONG_LINE_LIMIT + 1);
+    let long_text = "x".repeat(LONG_LINE_LIMIT + 1);
     let mut output = log_line(1, "\u{1b}[32mok\u{1b}[0m\tdone\u{202e}").into_bytes();
     output.extend_from_slice(b"2026-12-22T10:00:02.000000000Z bad \xff byte\r\n");
-    output.extend_from_slice(log_line(3, &long).as_bytes());
+    output.extend_from_slice(log_line(3, &long_text).as_bytes());
 
     // Act
     let log = read_log(&output, b"", false);

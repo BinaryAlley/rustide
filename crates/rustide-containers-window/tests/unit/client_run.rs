@@ -147,6 +147,6 @@ fn finish_when_the_run_was_ended_before_it_began_should_start_no_program() {
     let output = run(vec![program.client()], &["container", "ls"], 1_024).finish(&running);
 
     // Assert
-    assert!(output.is_err());
+    assert_eq!(output.err(), Some(EngineError::Failed { client_error: String::new() }), "a run that was ended fails without a text of the client");
     assert_eq!(program.calls().expect("the runs can be read"), Vec::<String>::new());
 }

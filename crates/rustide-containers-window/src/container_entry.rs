@@ -45,13 +45,13 @@ impl ContainerEntry {
             Some(Value::Array(names)) => names.first().and_then(Value::as_str).map(str::to_owned),
             Some(Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_)) | None => None,
         };
-        let name = first_name.map(|name| clean_line(name.trim_start_matches('/'), LINE_LIMIT)).unwrap_or_default();
+        let name = first_name.map_or_default(|name| clean_line(name.trim_start_matches('/'), LINE_LIMIT));
         Some(Self {
             passable_id: checked_container_id(printed_id).ok().map(str::to_owned),
             id,
             name,
-            image: text_of(object, &["Image"]).map(|image| clean_line(image, LINE_LIMIT)).unwrap_or_default(),
-            state: text_of(object, &["State"]).map(|state| clean_line(state, LINE_LIMIT)).unwrap_or_default(),
+            image: text_of(object, &["Image"]).map_or_default(|image| clean_line(image, LINE_LIMIT)),
+            state: text_of(object, &["State"]).map_or_default(|state| clean_line(state, LINE_LIMIT)),
             compose_project: compose_project(object.get("Labels")),
         })
     }
