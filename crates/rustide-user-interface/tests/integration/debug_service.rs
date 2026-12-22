@@ -8,12 +8,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{Context, Entity, TestAppContext};
+use gpui::{Context, Entity, Hsla, TestAppContext, VisualTestContext};
 use rustide_debug_adapter::{
     AdapterRequest, DebuggedThreadId, LaunchRequest,
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
 };
-use rustide_user_interface::{DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, OutputService, StatusMessage};
+use rustide_theme::Theme;
+use rustide_user_interface::{DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, OutputService, StatusMessage, to_color};
 use rustide_workspace::DebugStepKind;
 use serde_json::{Value, json};
 
@@ -533,6 +534,51 @@ fn main_window_when_a_session_runs_pauses_and_ends_should_say_so_in_its_title() 
     assert_eq!((is_paused, stopping, has_ended), (true, Ok(()), true));
     let expected = ["Sample - Rustide", "Sample (Running) - Rustide", "Sample (Debugging) - Rustide", "Sample - Rustide"];
     assert_eq!(titles, expected.map(|title| Some(title.to_owned())));
+}
+
+/// Returns the fill with which `window` drew its status bar last: that of the quad that is as wide as the window, as high as a status bar, and ends at
+/// the window's lower edge. Nothing here makes the window draw.
+fn drawn_status_bar_fill(window: &mut VisualTestContext) -> Option<Hsla> {
+    window.run_until_parked();
+    let (quads, viewport, scale) = window.update(|drawn, _| (drawn.painted_quads(), drawn.viewport_size(), drawn.scale_factor()));
+    let (width, bottom) = (f32::from(viewport.width) * scale, f32::from(viewport.height) * scale);
+    let height = Theme::dark().metrics.status_bar_height.get() * scale;
+    let is_near = |one: f32, other: f32| (one - other).abs() < 0.5;
+    let bar = quads.iter().find(|quad| {
+        let (origin, size) = (quad.bounds.origin, quad.bounds.size);
+        is_near(size.width.0, width) && is_near(size.height.0, height) && is_near(origin.y.0 + size.height.0, bottom)
+    });
+    bar.and_then(|quad| quad.background.as_solid())
+}
+
+/// Covers DEBUGRUN-002: the main window draws its status bar again whenever the phase of the session changes, though nothing else changes at that moment:
+/// in the fill of a session from the beginning of the session to its end, and in the ordinary fill before it and afterwards.
+#[test]
+fn main_window_when_the_phase_of_the_session_changes_should_draw_the_status_bar_in_the_fill_of_that_phase() {
+    // Arrange
+    let mut debugged = DebuggedShell::new().expect("the shell can be set up");
+    let mut window = debugged.shell.open_window();
+    let colors = Theme::dark().colors;
+    let (ordinary, of_session) = (to_color(colors.status_bar_fill), to_color(colors.status_bar_debugging_fill));
+    let mut fills = vec![drawn_status_bar_fill(&mut window)];
+
+    // Act
+    let program = debugged.begin_running(1).expect("the program runs");
+    fills.push(drawn_status_bar_fill(&mut window));
+    program.pause("breakpoint");
+    let is_paused = debugged.wait_for_state("paused");
+    fills.push(drawn_status_bar_fill(&mut window));
+    let resuming = debugged.command(DebugService::resume);
+    let has_run_on = debugged.wait_for_state("running");
+    fills.push(drawn_status_bar_fill(&mut window));
+    let stopping = debugged.command(DebugService::stop);
+    let has_ended = debugged.wait_for_state("stopped");
+    fills.push(drawn_status_bar_fill(&mut window));
+
+    // Assert
+    assert_eq!((is_paused, resuming, has_run_on, stopping, has_ended), (true, Ok(()), true, Ok(()), true));
+    assert_ne!(ordinary, of_session, "the two fills can be told apart");
+    assert_eq!(fills, [ordinary, of_session, of_session, of_session, ordinary].map(Some), "before, running, paused, running again, ended");
 }
 
 /// Covers the contract of the output extension point: when another feature has taken the name of the output, the service runs its sessions all the
