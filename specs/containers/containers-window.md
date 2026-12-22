@@ -355,7 +355,10 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   The defaults are those of the public documentation. OPTCONT-003 lists five settings that confirm something; this
   feature builds four of them, because the fifth asks before Run, which is out of scope and asks nothing yet. It gets
   its setting, for the user only like the others, in the round that builds Run. The four questions protect the user,
-  so their settings are for the user only (OPTIONS-081); the other two are harmless for agents (decision). The
+  so their settings are for the user only (OPTIONS-081); the other two only change what the list shows and are
+  harmless for agents (decision). A page says that of a setting with the control that shows it (OPTIONS-070), and
+  the display format has no control yet (CONTAINERS-091). So until it has one, `options.settings` gives it without a
+  page and for the user only, like every setting that nothing was said about (OPTIONS-081). The
   product's dialogs have a check box that switches their question off (public documentation); Rustide's question
   dialog has none, so the options page is the one place (decision).
 - **CONTAINERS-091** (stage 2) — **Display string format.** While the setting is empty, or holds only spaces, a row
@@ -611,7 +614,9 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   `containers.window` lists the last twenty actions, the newest first, each with its `number`, its command as
   `action`, the name of what it acts on as `target`, its `state` (`running`, `done` or `failed`) and, when it failed,
   why as `message`. A command that started an action returns that number as its operation, so whoever ran it finds its
-  action by the number. Who reads a state makes no difference to what it gives (CONTAINERS-103).
+  action by the number. The answer to a question is given with the command of the shell, which returns no number
+  (QUESTION-061): the action that the answer `remove` started is in `operations` when that command has returned,
+  as the newest one. Who reads a state makes no difference to what it gives (CONTAINERS-103).
 - **CONTAINERS-122** (stage 1) — Controls of what is out of scope are drawn in the not-implemented red and their
   commands return that they are not implemented (NOTDONE-005, AGENTS.md rule 30).
 
