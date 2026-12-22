@@ -14,18 +14,22 @@ autotests = false
 fixtures = ["dep:tempfile"]
 
 [dependencies]
+async-channel.workspace = true
 gpui.workspace = true
+parking_lot.workspace = true
 rustide-commands.workspace = true
 rustide-platform.workspace = true
+rustide-theme.workspace = true
 rustide-user-interface.workspace = true
+serde_json.workspace = true
 tempfile = { workspace = true, optional = true }
+thiserror.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
-rustide-theme.workspace = true
 rustide-user-interface = { workspace = true, features = ["fixtures"] }
 rustide-workspace.workspace = true
-serde_json.workspace = true
 tempfile.workspace = true
 
 [[test]]
