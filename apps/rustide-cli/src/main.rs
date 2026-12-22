@@ -1,6 +1,7 @@
 //! The `rustide-cli` executable. `rustide-cli mcp` serves Rustide to an AI agent over the Model Context Protocol, on
 //! standard input and output: a headless Rustide in this process, or with `--attach` the desktop Rustide already
-//! running for this user. While the user has MCP switched off, it ends at once. Run it with no arguments for the usage.
+//! running for this user. While the user has MCP switched off, it ends at once. `rustide-cli console` runs a console program that Rustide starts, and keeps
+//! its window open when it has ended. Run it with no arguments for the usage.
 
 use std::{
     env,
@@ -10,7 +11,7 @@ use std::{
 
 use gpui::App;
 use rustide_automation::AutomationEndpoint;
-use rustide_cli::{CliArguments, USAGE, serve_attached_mcp, start_headless_mcp};
+use rustide_cli::{CONSOLE_COMMAND, CliArguments, USAGE, run_console_host, serve_attached_mcp, start_headless_mcp};
 use rustide_git::GitServiceOptions;
 use rustide_platform::configuration_folder;
 use rustide_user_interface::{AgentPermissions, SettingsRegistry};
@@ -19,7 +20,11 @@ use rustide_user_interface::{AgentPermissions, SettingsRegistry};
 const SWITCHED_OFF: &str = "MCP is switched off. Only the user can switch it on, in Tools > Options > MCP.";
 
 fn main() -> ExitCode {
-    let arguments = match CliArguments::parse(env::args_os().skip(1)) {
+    let mut arguments = env::args_os().skip(1).peekable();
+    if arguments.peek().is_some_and(|first| first == CONSOLE_COMMAND) {
+        return ExitCode::from(run_console_host(arguments.skip(1)));
+    }
+    let arguments = match CliArguments::parse(arguments) {
         Ok(arguments) => arguments,
         Err(message) => return ExitCode::from(fail(&format!("{message}\n\n{USAGE}"))),
     };

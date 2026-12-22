@@ -4,11 +4,14 @@ use std::{ffi::OsString, path::PathBuf};
 
 /// The usage text shown when the arguments cannot be understood.
 pub const USAGE: &str = "usage: rustide-cli mcp [--solution <file>] [--allow <folder>]... [--attach]
+       rustide-cli console [--window] -- <program> [<argument>]...
 
   mcp                Serves Rustide to an AI agent over the Model Context Protocol, on standard input and output.
   --solution <file>  Opens this .sln or .slnx file first. Not with --attach.
   --allow <folder>   Lets the agent name paths inside this folder too, besides the open solution's folder.
-  --attach           Works in the desktop Rustide already running for this user instead of a headless one.";
+  --attach           Works in the desktop Rustide already running for this user instead of a headless one.
+  console            Runs the program in this console, then says how it ended and waits for Enter. Rustide starts console programs this way.
+  --window           Uses the console of the window that this was started in, whatever its standard input and output are.";
 
 /// What `rustide-cli mcp` was asked to do.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

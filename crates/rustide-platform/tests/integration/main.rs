@@ -6,6 +6,7 @@ mod caret_blink;
 mod chosen_version;
 mod computer_of_path;
 mod configuration_folder;
+mod console_window;
 mod folder_watch;
 mod hidden_folder;
 mod process_tree;
