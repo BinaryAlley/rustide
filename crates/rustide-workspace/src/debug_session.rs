@@ -263,31 +263,38 @@ impl DebugSession {
 
     /// Takes `response`, with which the debugger did what was asked for `purpose`.
     fn take_response(&mut self, purpose: AnswerPurpose, response: AdapterResponse, step: &mut DebugSessionStep) {
-        match (purpose, response) {
-            (AnswerPurpose::Opening, AdapterResponse::Done | AdapterResponse::Threads(_)) => {
+        match purpose {
+            AnswerPurpose::Opening => {
                 if let Some(launch) = self.launch.take() {
                     self.ask(AdapterRequest::Launch(launch), AnswerPurpose::Launching, step);
                 }
             }
-            (AnswerPurpose::Launching, AdapterResponse::Done | AdapterResponse::Threads(_)) => self.hand_over(self.handover.when_taken(), step),
-            (AnswerPurpose::Configuring | AnswerPurpose::Pausing, AdapterResponse::Done | AdapterResponse::Threads(_)) => {}
-            (AnswerPurpose::Resuming { pause_count } | AnswerPurpose::Stepping { pause_count }, AdapterResponse::Done | AdapterResponse::Threads(_)) => {
+            AnswerPurpose::Launching => self.hand_over(self.handover.when_taken(), step),
+            AnswerPurpose::Configuring | AnswerPurpose::Pausing => {}
+            AnswerPurpose::Resuming { pause_count } | AnswerPurpose::Stepping { pause_count } => {
                 if pause_count == self.pause_count {
                     self.run_on(step);
                 }
             }
-            (AnswerPurpose::FindingThreadToPause, AdapterResponse::Threads(threads)) => match threads.first() {
-                Some(thread) if self.state == DebugSessionState::Running => {
-                    self.ask(AdapterRequest::Pause { thread_id: thread.id }, AnswerPurpose::Pausing, step);
-                }
-                Some(_) => {}
-                None => step.events.push(DebugSessionEvent::CommandRefused { reason: "The program could not be paused: it has no thread.".to_owned() }),
-            },
-            (AnswerPurpose::FindingThreadToPause, AdapterResponse::Done) => {
-                step.events
-                    .push(DebugSessionEvent::CommandRefused { reason: "The program could not be paused: the debugger did not tell its threads.".to_owned() });
-            }
+            AnswerPurpose::FindingThreadToPause => self.pause_one_of(response, step),
         }
+    }
+
+    /// Pauses the running program by the first of the threads that `response` lists, and says that it could not be paused when there is none.
+    fn pause_one_of(&self, response: AdapterResponse, step: &mut DebugSessionStep) {
+        let reason = match response {
+            AdapterResponse::Threads(threads) => match threads.first() {
+                Some(thread) => {
+                    if self.state == DebugSessionState::Running {
+                        self.ask(AdapterRequest::Pause { thread_id: thread.id }, AnswerPurpose::Pausing, step);
+                    }
+                    return;
+                }
+                None => "The program could not be paused: it has no thread.",
+            },
+            AdapterResponse::Done | AdapterResponse::Frames { .. } => "The program could not be paused: the debugger did not tell its threads.",
+        };
+        step.events.push(DebugSessionEvent::CommandRefused { reason: reason.to_owned() });
     }
 
     /// Takes that the debugger refused what was asked for `purpose`, saying `message`. A program that the debugger does not take or start ends the session;

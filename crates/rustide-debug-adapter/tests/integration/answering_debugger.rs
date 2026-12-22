@@ -4,9 +4,10 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use rustide_debug_adapter::{
-    AdapterRequest, AdapterResponse, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent, DebuggedThread, DebuggedThreadId, LaunchRequest, OutputCategory,
-    PauseReason, fixtures::FakeDebugAdapter,
+    AdapterRequest, AdapterResponse, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent, DebuggedThread, DebuggedThreadId,
+    LaunchRequest, OutputCategory, PauseReason, SourceFile, fixtures::FakeDebugAdapter,
 };
+use serde_json::json;
 
 /// Returns the request that launches `Shop.App.dll`, pausing at its first statement when `should_stop_at_entry` says so.
 fn launch(should_stop_at_entry: bool) -> AdapterRequest {
@@ -239,4 +240,47 @@ fn start_count_when_nothing_was_started_should_be_zero_without_waiting() {
     assert_eq!(before, 0);
     assert_eq!(started, [true, true], "a connector starts a debugger each time it is called");
     assert_eq!(fake_adapter.start_count(), 2);
+}
+
+/// The debugger lists the frames that the test gave it, the part that was asked for, and says how many there are; without any from the test it lists none.
+#[test]
+fn request_when_the_frames_of_a_thread_are_asked_for_should_return_the_part_that_was_asked_for() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    start(&fake_adapter, &client, true);
+    let thread_id = main_thread();
+    let before = ask(&fake_adapter, &client, AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: 0 });
+    let source = json!({"name": "Cart.cs", "path": "shop/Cart.cs"});
+    fake_adapter.set_frames(vec![
+        json!({"id": 10, "name": "Shop.App.Cart.Total()", "line": 22, "column": 9, "endLine": 22, "endColumn": 30, "moduleId": "m", "source": source}),
+        json!({"id": 11, "name": "Shop.App.Program.Main()", "line": 9, "column": 5, "endLine": 9, "endColumn": 40, "moduleId": "m", "source": source}),
+        json!({"id": 12, "name": "System.Environment.CallEntryPoint()", "line": 0, "column": 0, "endLine": 0, "endColumn": 0, "moduleId": ""}),
+    ]);
+
+    // Act
+    let all = ask(&fake_adapter, &client, AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: 0 });
+    let second = ask(&fake_adapter, &client, AdapterRequest::StackTrace { thread_id, first_frame: 1, frame_limit: 1 });
+    let beyond = ask(&fake_adapter, &client, AdapterRequest::StackTrace { thread_id, first_frame: 7, frame_limit: 2 });
+
+    // Assert
+    assert_eq!(before, Some(Ok(AdapterResponse::Frames { frames: Vec::new(), total_count: Some(0) })));
+    let main = CallFrame {
+        id: CallFrameId::new(11),
+        name: "Shop.App.Program.Main()".to_owned(),
+        source: Some(SourceFile { name: "Cart.cs".to_owned(), path: "shop/Cart.cs".to_owned() }),
+        line: 9,
+        column: 5,
+        end_line: 9,
+        end_column: 40,
+        module_id: "m".to_owned(),
+    };
+    assert_eq!(second, Some(Ok(AdapterResponse::Frames { frames: vec![main], total_count: Some(3) })));
+    assert_eq!(beyond, Some(Ok(AdapterResponse::Frames { frames: Vec::new(), total_count: Some(3) })));
+    let listed = all.and_then(Result::ok).map(|response| match response {
+        AdapterResponse::Frames { frames, total_count } => (frames.into_iter().map(|frame| frame.name).collect::<Vec<String>>(), total_count),
+        AdapterResponse::Done | AdapterResponse::Threads(_) => (Vec::new(), None),
+    });
+    let names = ["Shop.App.Cart.Total()", "Shop.App.Program.Main()", "System.Environment.CallEntryPoint()"].map(str::to_owned);
+    assert_eq!(listed, Some((names.to_vec(), Some(3))));
 }

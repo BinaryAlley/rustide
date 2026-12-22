@@ -3,6 +3,8 @@
 mod adapter_connection;
 mod adapter_request;
 mod adapter_response;
+mod call_frame;
+mod call_frame_id;
 mod debug_adapter_client;
 mod debug_adapter_event;
 mod debug_adapter_launch_options;
@@ -18,10 +20,13 @@ mod message_from_adapter;
 mod output_category;
 mod pause_reason;
 mod pending_adapter_response;
+mod source_file;
 
 pub use adapter_connection::AdapterConnection;
 pub use adapter_request::AdapterRequest;
 pub use adapter_response::AdapterResponse;
+pub use call_frame::CallFrame;
+pub use call_frame_id::CallFrameId;
 pub use debug_adapter_client::{ANSWER_TIME_LIMIT, DebugAdapterClient};
 pub use debug_adapter_event::DebugAdapterEvent;
 pub use debug_adapter_launch_options::DebugAdapterLaunchOptions;
@@ -34,3 +39,4 @@ pub use message_from_adapter::MessageFromAdapter;
 pub use output_category::OutputCategory;
 pub use pause_reason::PauseReason;
 pub use pending_adapter_response::PendingAdapterResponse;
+pub use source_file::SourceFile;

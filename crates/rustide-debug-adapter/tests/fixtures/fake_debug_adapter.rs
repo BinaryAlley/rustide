@@ -70,6 +70,8 @@ pub(crate) struct FakeBehavior {
     pub(crate) refused: HashMap<String, String>,
     /// The commands that a debugger which answers by itself leaves without an answer.
     pub(crate) unanswered: HashSet<String>,
+    /// The frames that a debugger which answers by itself lists for a paused thread, the newest first, each as the protocol writes it.
+    pub(crate) frames: Vec<Value>,
 }
 
 impl FakeDebugAdapter {
@@ -109,6 +111,12 @@ impl FakeDebugAdapter {
     /// names it, saying `message`.
     pub fn refuse(&self, command: &str, message: &str) {
         self.behavior.lock().refused.insert(command.to_owned(), message.to_owned());
+    }
+
+    /// Makes the debuggers that answer by themselves list `frames` for a paused thread, the newest first, each as the
+    /// protocol writes a frame. Until a test says so they list none.
+    pub fn set_frames(&self, frames: Vec<Value>) {
+        self.behavior.lock().frames = frames;
     }
 
     /// Makes the debuggers that answer by themselves leave every request with the command `command` without an answer.

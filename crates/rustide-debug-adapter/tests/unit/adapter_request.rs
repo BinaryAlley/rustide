@@ -8,7 +8,7 @@ use crate::{AdapterRequest, DebuggedThreadId, LaunchRequest};
 
 /// Returns a strategy for the requests that carry a thread or a number, each kind with generated values.
 fn request_with_numbers() -> impl Strategy<Value = AdapterRequest> {
-    (0..=6_usize, i64::MIN..=i64::MAX, 0..=u64::MAX, any::<bool>()).prop_map(|(kind, thread, request_id, should_end_program)| {
+    (0..=7_usize, i64::MIN..=i64::MAX, 0..=u64::MAX, any::<bool>(), any::<(u32, u32)>()).prop_map(|(kind, thread, request_id, should_end_program, frames)| {
         let thread_id = DebuggedThreadId::new(thread);
         match kind {
             0 => AdapterRequest::Resume { thread_id },
@@ -17,6 +17,7 @@ fn request_with_numbers() -> impl Strategy<Value = AdapterRequest> {
             3 => AdapterRequest::StepInto { thread_id },
             4 => AdapterRequest::StepOut { thread_id },
             5 => AdapterRequest::Disconnect { should_end_program },
+            6 => AdapterRequest::StackTrace { thread_id, first_frame: frames.0, frame_limit: frames.1 },
             _ => AdapterRequest::Cancel { request_id },
         }
     })
@@ -38,6 +39,10 @@ fn serialize_when_called_should_produce_the_wire_format() {
         (AdapterRequest::StepOver { thread_id }, r#"{"command":"next","arguments":{"threadId":7}}"#),
         (AdapterRequest::StepInto { thread_id }, r#"{"command":"stepIn","arguments":{"threadId":7}}"#),
         (AdapterRequest::StepOut { thread_id }, r#"{"command":"stepOut","arguments":{"threadId":7}}"#),
+        (
+            AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: 20 },
+            r#"{"command":"stackTrace","arguments":{"threadId":7,"startFrame":0,"levels":20}}"#,
+        ),
         (AdapterRequest::Disconnect { should_end_program: true }, r#"{"command":"disconnect","arguments":{"terminateDebuggee":true}}"#),
         (AdapterRequest::Cancel { request_id: 12 }, r#"{"command":"cancel","arguments":{"requestId":12}}"#),
     ];
@@ -84,6 +89,7 @@ fn command_when_called_should_return_the_name_that_is_written() {
         AdapterRequest::StepOver { thread_id },
         AdapterRequest::StepInto { thread_id },
         AdapterRequest::StepOut { thread_id },
+        AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: 1 },
         AdapterRequest::Disconnect { should_end_program: false },
         AdapterRequest::Cancel { request_id: 1 },
     ];

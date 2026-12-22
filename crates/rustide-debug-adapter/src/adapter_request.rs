@@ -59,6 +59,17 @@ pub enum AdapterRequest {
         /// The thread that takes the step.
         thread_id: DebuggedThreadId,
     },
+    /// Asks for frames on the call stack of a paused thread, the newest first.
+    StackTrace {
+        /// The thread whose frames are asked for.
+        thread_id: DebuggedThreadId,
+        /// How many of the newest frames are left out.
+        #[serde(rename = "startFrame")]
+        first_frame: u32,
+        /// The most frames to return; zero for all.
+        #[serde(rename = "levels")]
+        frame_limit: u32,
+    },
     /// Ends the session.
     Disconnect {
         /// Whether the debugged program is ended too, instead of running on without the debugger.
@@ -96,6 +107,7 @@ impl AdapterRequest {
             Self::StepOver { .. } => "next",
             Self::StepInto { .. } => "stepIn",
             Self::StepOut { .. } => "stepOut",
+            Self::StackTrace { .. } => "stackTrace",
             Self::Disconnect { .. } => "disconnect",
             Self::Cancel { .. } => "cancel",
         }

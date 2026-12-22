@@ -7,7 +7,7 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{
     AdapterRequest, LaunchRequest,
@@ -197,6 +197,13 @@ fn answer(
             process.send_event("continued", &continued).ok()?;
             process.respond(sequence, command, &json!({})).ok()?;
             process.send_event("stopped", &stopped("step")).ok()
+        }
+        AdapterRequest::StackTrace { first_frame, frame_limit, .. } => {
+            let all = behavior.lock().frames.clone();
+            let first = usize::try_from(*first_frame).unwrap_or(usize::MAX);
+            let limit = if *frame_limit == 0 { usize::MAX } else { usize::try_from(*frame_limit).unwrap_or(usize::MAX) };
+            let listed: Vec<&Value> = all.iter().skip(first).take(limit).collect();
+            process.respond(sequence, command, &json!({"stackFrames": listed, "totalFrames": all.len()})).ok()
         }
         AdapterRequest::Disconnect { .. } => {
             process.respond(sequence, command, &json!({})).ok()?;
