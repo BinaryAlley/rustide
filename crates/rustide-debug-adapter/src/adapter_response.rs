@@ -1,9 +1,9 @@
 //! The [`AdapterResponse`] type.
 
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::Value;
 
-use crate::{BreakpointStatus, CallFrame, DebugAdapterError, DebuggedThread};
+use crate::{BreakpointStatus, CallFrame, DebugAdapterError, DebuggedThread, DebuggedVariable, VariableScope, VariableSetId};
 
 /// What the debugger answered to a request that it did not refuse.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +21,60 @@ pub enum AdapterResponse {
     },
     /// What the debugger says about each breakpoint of a source file that it was told, in the order in which it was told them.
     Breakpoints(Vec<BreakpointStatus>),
+    /// The scopes of a frame.
+    Scopes(Vec<VariableScope>),
+    /// Variables of a set, in the debugger's order.
+    Variables(Vec<DebuggedVariable>),
+}
+
+/// The body of the answer to the scopes of a frame.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScopesBody {
+    /// The scopes.
+    scopes: Vec<ScopeFields>,
+}
+
+/// A scope as the protocol writes it.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ScopeFields {
+    /// The scope's name.
+    name: String,
+    /// The debugger's number of the set that holds the scope's variables; zero when it has none.
+    variables_reference: u32,
+    /// How many variables the set holds.
+    named_variables: Option<u64>,
+    /// Whether the variables take long to fetch; not used.
+    #[serde(rename = "expensive")]
+    _is_expensive: IgnoredAny,
+}
+
+/// The body of the answer to the variables of a set.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VariablesBody {
+    /// The variables.
+    variables: Vec<VariableFields>,
+}
+
+/// A variable as the protocol writes it.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct VariableFields {
+    /// The name.
+    name: String,
+    /// The value, as text.
+    value: String,
+    /// The name of the value's type.
+    #[serde(rename = "type")]
+    type_name: String,
+    /// The expression that names the variable from its frame.
+    evaluate_name: String,
+    /// The debugger's number of the set that holds the value's members; zero when it has none.
+    variables_reference: u32,
+    /// How many members the set holds.
+    named_variables: Option<u64>,
 }
 
 /// The body of the answer to the breakpoints of a source file.
@@ -69,6 +123,27 @@ impl AdapterResponse {
             "setBreakpoints" => {
                 let listed: BreakpointsBody = read_body(command, body)?;
                 Ok(Self::Breakpoints(listed.breakpoints))
+            }
+            "scopes" => {
+                let listed: ScopesBody = read_body(command, body)?;
+                let scopes = listed.scopes.into_iter().map(|scope| VariableScope {
+                    name: scope.name,
+                    variables: VariableSetId::from_reference(scope.variables_reference),
+                    named_count: scope.named_variables,
+                });
+                Ok(Self::Scopes(scopes.collect()))
+            }
+            "variables" => {
+                let listed: VariablesBody = read_body(command, body)?;
+                let variables = listed.variables.into_iter().map(|variable| DebuggedVariable {
+                    name: variable.name,
+                    value: variable.value,
+                    type_name: variable.type_name,
+                    evaluate_name: variable.evaluate_name,
+                    members: VariableSetId::from_reference(variable.variables_reference),
+                    named_count: variable.named_variables,
+                });
+                Ok(Self::Variables(variables.collect()))
             }
             _ => Ok(Self::Done),
         }

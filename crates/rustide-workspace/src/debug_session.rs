@@ -411,16 +411,22 @@ impl DebugSession {
             AnswerPurpose::ListingFrames { pause_count } => {
                 let frames = match response {
                     AdapterResponse::Frames { frames, total_count } => PausedFrames::Listed { frames, total_count },
-                    AdapterResponse::Done | AdapterResponse::Threads(_) | AdapterResponse::Breakpoints(_) => {
-                        PausedFrames::Refused { reason: "The debugger did not list the frames.".to_owned() }
-                    }
+                    AdapterResponse::Done
+                    | AdapterResponse::Threads(_)
+                    | AdapterResponse::Breakpoints(_)
+                    | AdapterResponse::Scopes(_)
+                    | AdapterResponse::Variables(_) => PausedFrames::Refused { reason: "The debugger did not list the frames.".to_owned() },
                 };
                 self.take_frames(pause_count, frames, step);
             }
             AnswerPurpose::SettingBreakpoints { revision } => {
                 let statuses = match response {
                     AdapterResponse::Breakpoints(statuses) => statuses,
-                    AdapterResponse::Done | AdapterResponse::Threads(_) | AdapterResponse::Frames { .. } => Vec::new(),
+                    AdapterResponse::Done
+                    | AdapterResponse::Threads(_)
+                    | AdapterResponse::Frames { .. }
+                    | AdapterResponse::Scopes(_)
+                    | AdapterResponse::Variables(_) => Vec::new(),
                 };
                 self.take_breakpoint_statuses(revision, statuses, step);
             }
@@ -456,9 +462,11 @@ impl DebugSession {
                 }
                 None => "The program could not be paused: it has no thread.",
             },
-            AdapterResponse::Done | AdapterResponse::Frames { .. } | AdapterResponse::Breakpoints(_) => {
-                "The program could not be paused: the debugger did not tell its threads."
-            }
+            AdapterResponse::Done
+            | AdapterResponse::Frames { .. }
+            | AdapterResponse::Breakpoints(_)
+            | AdapterResponse::Scopes(_)
+            | AdapterResponse::Variables(_) => "The program could not be paused: the debugger did not tell its threads.",
         };
         step.events.push(DebugSessionEvent::CommandRefused { reason: reason.to_owned() });
     }

@@ -5,7 +5,8 @@ use std::{collections::BTreeMap, time::Duration};
 
 use rustide_debug_adapter::{
     AdapterBreakpointId, AdapterRequest, AdapterResponse, BreakpointLine, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterError,
-    DebugAdapterEvent, DebuggedThread, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason, SourceFile, fixtures::FakeDebugAdapter,
+    DebugAdapterEvent, DebuggedThread, DebuggedThreadId, DebuggedVariable, LaunchRequest, OutputCategory, PauseReason, SourceFile, VariableScope,
+    VariableSetId, fixtures::FakeDebugAdapter,
 };
 use serde_json::json;
 
@@ -279,7 +280,9 @@ fn request_when_the_frames_of_a_thread_are_asked_for_should_return_the_part_that
     assert_eq!(beyond, Some(Ok(AdapterResponse::Frames { frames: Vec::new(), total_count: Some(3) })));
     let listed = all.and_then(Result::ok).map(|response| match response {
         AdapterResponse::Frames { frames, total_count } => (frames.into_iter().map(|frame| frame.name).collect::<Vec<String>>(), total_count),
-        AdapterResponse::Done | AdapterResponse::Threads(_) | AdapterResponse::Breakpoints(_) => (Vec::new(), None),
+        AdapterResponse::Done | AdapterResponse::Threads(_) | AdapterResponse::Breakpoints(_) | AdapterResponse::Scopes(_) | AdapterResponse::Variables(_) => {
+            (Vec::new(), None)
+        }
     });
     let names = ["Shop.App.Cart.Total()", "Shop.App.Program.Main()", "System.Environment.CallEntryPoint()"].map(str::to_owned);
     assert_eq!(listed, Some((names.to_vec(), Some(3))));
@@ -330,4 +333,37 @@ fn request_when_breakpoints_are_set_should_bind_them_once_the_program_runs() {
     let changes: Vec<&DebugAdapterEvent> = reported.iter().flatten().filter(|event| matches!(event, DebugAdapterEvent::BreakpointChanged { .. })).collect();
     assert_eq!(changes, [&DebugAdapterEvent::BreakpointChanged { status: bound(1, 22) }, &DebugAdapterEvent::BreakpointChanged { status: bound(2, 9) }]);
     assert_eq!(during, Some(Ok(AdapterResponse::Breakpoints(vec![bound(3, 30)]))));
+}
+
+/// A debugger that answers by itself has one scope, the local variables, and lists the variables that the test gave it for a set, in parts when asked.
+#[test]
+fn request_when_scopes_and_variables_are_asked_for_should_list_what_the_test_gave() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let variable = |name: &str, members: u32| json!({"name": name, "value": "1", "type": "int", "evaluateName": name, "variablesReference": members});
+    fake_adapter.set_variables(1, vec![variable("price", 0), variable("cart", 2), variable("total", 0)]);
+    let client = fake_adapter.client();
+    let locals = VariableSetId::from_reference(1).expect("a reference that is not zero names a set");
+    let unknown = VariableSetId::from_reference(9).expect("a reference that is not zero names a set");
+
+    // Act
+    let scopes = ask(&fake_adapter, &client, AdapterRequest::Scopes { frame_id: CallFrameId::new(0) });
+    let all = ask(&fake_adapter, &client, AdapterRequest::Variables { set: locals, first: 0, count: 0 });
+    let part = ask(&fake_adapter, &client, AdapterRequest::Variables { set: locals, first: 1, count: 1 });
+    let none = ask(&fake_adapter, &client, AdapterRequest::Variables { set: unknown, first: 0, count: 0 });
+
+    // Assert
+    let listed = |name: &str, members: u32| DebuggedVariable {
+        name: name.to_owned(),
+        value: "1".to_owned(),
+        type_name: "int".to_owned(),
+        evaluate_name: name.to_owned(),
+        members: VariableSetId::from_reference(members),
+        named_count: None,
+    };
+    let expected_scope = VariableScope { name: "Locals".to_owned(), variables: Some(locals), named_count: Some(3) };
+    assert_eq!(scopes, Some(Ok(AdapterResponse::Scopes(vec![expected_scope]))));
+    assert_eq!(all, Some(Ok(AdapterResponse::Variables(vec![listed("price", 0), listed("cart", 2), listed("total", 0)]))));
+    assert_eq!(part, Some(Ok(AdapterResponse::Variables(vec![listed("cart", 2)]))));
+    assert_eq!(none, Some(Ok(AdapterResponse::Variables(Vec::new()))));
 }

@@ -1,7 +1,7 @@
 //! The [`FakeDebugAdapter`] and [`FakeAdapterProcess`] types.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt,
     future::Future,
     io::{self, BufReader, PipeReader, PipeWriter, Write},
@@ -72,6 +72,8 @@ pub(crate) struct FakeBehavior {
     pub(crate) unanswered: HashSet<String>,
     /// The frames that a debugger which answers by itself lists for a paused thread, the newest first, each as the protocol writes it.
     pub(crate) frames: Vec<Value>,
+    /// The variables that a debugger which answers by itself lists for each set, by the set's number, each as the protocol writes it.
+    pub(crate) variables: BTreeMap<u32, Vec<Value>>,
 }
 
 impl FakeDebugAdapter {
@@ -117,6 +119,12 @@ impl FakeDebugAdapter {
     /// protocol writes a frame. Until a test says so they list none.
     pub fn set_frames(&self, frames: Vec<Value>) {
         self.behavior.lock().frames = frames;
+    }
+
+    /// Makes the debuggers that answer by themselves list `variables` for the set with the number `set`, each as the protocol writes a variable. The
+    /// set with the number one is that of the local variables, the one scope such a debugger has. Until a test says so every set is empty.
+    pub fn set_variables(&self, set: u32, variables: Vec<Value>) {
+        self.behavior.lock().variables.insert(set, variables);
     }
 
     /// Makes the debuggers that answer by themselves leave every request with the command `command` without an answer.

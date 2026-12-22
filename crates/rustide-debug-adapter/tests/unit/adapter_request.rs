@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use proptest::prelude::*;
 
-use crate::{AdapterRequest, BreakpointLine, DebuggedThreadId, LaunchRequest, SourceFile};
+use crate::{AdapterRequest, BreakpointLine, CallFrameId, DebuggedThreadId, LaunchRequest, SourceFile, VariableSetId};
 
 /// Returns a strategy for the requests that carry a thread or a number, each kind with generated values.
 fn request_with_numbers() -> impl Strategy<Value = AdapterRequest> {
@@ -28,6 +28,7 @@ fn serialize_when_called_should_produce_the_wire_format() {
     // Arrange
     let thread_id = DebuggedThreadId::new(7);
     let source = SourceFile { name: "Program.cs".to_owned(), path: "C:\\shop\\Program.cs".to_owned() };
+    let set = VariableSetId::from_reference(8).expect("a reference that is not zero names a set");
     let cases = [
         (
             AdapterRequest::initialize(),
@@ -52,6 +53,8 @@ fn serialize_when_called_should_produce_the_wire_format() {
             AdapterRequest::SetBreakpoints { source, breakpoints: Vec::new() },
             r#"{"command":"setBreakpoints","arguments":{"source":{"name":"Program.cs","path":"C:\\shop\\Program.cs"},"breakpoints":[]}}"#,
         ),
+        (AdapterRequest::Scopes { frame_id: CallFrameId::new(3) }, r#"{"command":"scopes","arguments":{"frameId":3}}"#),
+        (AdapterRequest::Variables { set, first: 100, count: 50 }, r#"{"command":"variables","arguments":{"variablesReference":8,"start":100,"count":50}}"#),
         (AdapterRequest::Disconnect { should_end_program: true }, r#"{"command":"disconnect","arguments":{"terminateDebuggee":true}}"#),
         (AdapterRequest::Cancel { request_id: 12 }, r#"{"command":"cancel","arguments":{"requestId":12}}"#),
     ];
@@ -100,6 +103,7 @@ fn command_when_called_should_return_the_name_that_is_written() {
         AdapterRequest::StepOut { thread_id },
         AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: 1 },
         AdapterRequest::SetBreakpoints { source: SourceFile { name: "a.cs".to_owned(), path: "a.cs".to_owned() }, breakpoints: Vec::new() },
+        AdapterRequest::Scopes { frame_id: CallFrameId::new(0) },
         AdapterRequest::Disconnect { should_end_program: false },
         AdapterRequest::Cancel { request_id: 1 },
     ];

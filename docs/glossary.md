@@ -407,6 +407,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
   was set on, and its binding (`BreakpointBinding`), which is what the debugger says about it: nothing yet, bound at a
   line, or not bound and why. A session knows the breakpoints of each source file from the moment they are set in it
   until it ends; which breakpoints the user has is kept elsewhere.
+- **Scope**, **variable set**: a scope is a group of variables that a frame of a paused program can see, such as its
+  local variables (`VariableScope`). A variable set is the debugger's name for the variables of a scope or the members
+  of a value (`VariableSetId`), by which they are asked for, in parts if there are many. A variable or member as the
+  debugger shows it is a `DebuggedVariable`: name, value as text, type, and the set of its members if it has any. The
+  names of sets hold only until the program runs on.
 - **Pause reason**: why the debugged program paused (`PauseReason`): a step ended, a breakpoint, an exception, the user
   asked, or the program's first statement.
 - **Answer time limit**: how long a request to the debugger may wait for its answer before the debugger counts as not

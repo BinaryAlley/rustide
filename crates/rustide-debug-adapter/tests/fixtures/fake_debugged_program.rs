@@ -20,6 +20,9 @@ const MAIN_THREAD: i64 = 1;
 /// The identifier of the process of the program of a debugger that answers by itself.
 const PROCESS_ID: u32 = 4242;
 
+/// The number of the set that holds the local variables, the one scope that a debugger which answers by itself has.
+const LOCALS_SET: u32 = 1;
+
 /// What a debugger that answers by itself gets to work on.
 pub(crate) enum Served {
     /// A message of the client.
@@ -207,6 +210,16 @@ fn answer(
             process.send_event("stopped", &stopped("step")).ok()
         }
         AdapterRequest::StackTrace { first_frame, frame_limit, .. } => list_frames(process, behavior, sequence, (*first_frame, *frame_limit)),
+        AdapterRequest::Scopes { .. } => {
+            let count = behavior.lock().variables.get(&LOCALS_SET).map_or(0, Vec::len);
+            let locals = json!({"name": "Locals", "variablesReference": LOCALS_SET, "namedVariables": count, "expensive": false});
+            process.respond(sequence, command, &json!({"scopes": [locals]})).ok()
+        }
+        AdapterRequest::Variables { set, first, count } => {
+            let all = behavior.lock().variables.get(&set.get()).cloned().unwrap_or_default();
+            let listed = part_of(&all, *first, *count);
+            process.respond(sequence, command, &json!({"variables": listed})).ok()
+        }
         AdapterRequest::SetBreakpoints { source, breakpoints } => take_breakpoints(process, sequence, (source, breakpoints), program),
         AdapterRequest::Disconnect { .. } => {
             process.respond(sequence, command, &json!({})).ok()?;
@@ -238,10 +251,15 @@ fn start_program(process: &mut FakeAdapterProcess, sequence: u64, program: &mut 
 /// Answers the request `sequence` for the frames from `first_frame` on, at most `frame_limit` of them or all for zero, with those that `behavior` holds.
 fn list_frames(process: &mut FakeAdapterProcess, behavior: &Mutex<FakeBehavior>, sequence: u64, (first_frame, frame_limit): (u32, u32)) -> Option<()> {
     let all = behavior.lock().frames.clone();
-    let first = usize::try_from(first_frame).unwrap_or(usize::MAX);
-    let limit = if frame_limit == 0 { usize::MAX } else { usize::try_from(frame_limit).unwrap_or(usize::MAX) };
-    let listed: Vec<&Value> = all.iter().skip(first).take(limit).collect();
+    let listed = part_of(&all, first_frame, frame_limit);
     process.respond(sequence, "stackTrace", &json!({"stackFrames": listed, "totalFrames": all.len()})).ok()
+}
+
+/// Returns the part of `all` that begins after the first `first` and holds at most `limit` of them, or all the rest for zero.
+fn part_of(all: &[Value], first: u32, limit: u32) -> Vec<&Value> {
+    let first = usize::try_from(first).unwrap_or(usize::MAX);
+    let limit = if limit == 0 { usize::MAX } else { usize::try_from(limit).unwrap_or(usize::MAX) };
+    all.iter().skip(first).take(limit).collect()
 }
 
 /// Answers the request `sequence`, which sets `breakpoints` in `source`: each gets an identifier of its own, and is bound at once when `program` was

@@ -1,6 +1,6 @@
 //! The [`AdapterRequest`] type.
 
-use crate::{BreakpointLine, DebuggedThreadId, LaunchRequest, SourceFile};
+use crate::{BreakpointLine, CallFrameId, DebuggedThreadId, LaunchRequest, SourceFile, VariableSetId};
 
 /// A request of the Debug Adapter Protocol that Rustide sends to the debugger, with its arguments.
 ///
@@ -70,6 +70,23 @@ pub enum AdapterRequest {
         #[serde(rename = "levels")]
         frame_limit: u32,
     },
+    /// Asks for the scopes of a frame of a paused thread: the groups of variables that the frame can see.
+    Scopes {
+        /// The frame.
+        #[serde(rename = "frameId")]
+        frame_id: CallFrameId,
+    },
+    /// Asks for variables of a set: those of a scope, or the members of a value.
+    Variables {
+        /// The set.
+        #[serde(rename = "variablesReference")]
+        set: VariableSetId,
+        /// How many of the first variables are left out.
+        #[serde(rename = "start")]
+        first: u32,
+        /// The most variables to return; zero for all.
+        count: u32,
+    },
     /// Says which breakpoints a source file has. They take the place of all that the debugger was told for the file before.
     SetBreakpoints {
         /// The file.
@@ -115,6 +132,8 @@ impl AdapterRequest {
             Self::StepInto { .. } => "stepIn",
             Self::StepOut { .. } => "stepOut",
             Self::StackTrace { .. } => "stackTrace",
+            Self::Scopes { .. } => "scopes",
+            Self::Variables { .. } => "variables",
             Self::SetBreakpoints { .. } => "setBreakpoints",
             Self::Disconnect { .. } => "disconnect",
             Self::Cancel { .. } => "cancel",

@@ -13,6 +13,7 @@ mod debug_adapter_event;
 mod debug_adapter_launch_options;
 mod debugged_thread;
 mod debugged_thread_id;
+mod debugged_variable;
 mod error;
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
@@ -24,6 +25,8 @@ mod output_category;
 mod pause_reason;
 mod pending_adapter_response;
 mod source_file;
+mod variable_scope;
+mod variable_set_id;
 
 pub use adapter_breakpoint_id::AdapterBreakpointId;
 pub use adapter_connection::AdapterConnection;
@@ -38,6 +41,7 @@ pub use debug_adapter_event::DebugAdapterEvent;
 pub use debug_adapter_launch_options::DebugAdapterLaunchOptions;
 pub use debugged_thread::DebuggedThread;
 pub use debugged_thread_id::DebuggedThreadId;
+pub use debugged_variable::DebuggedVariable;
 pub use error::DebugAdapterError;
 pub use launch_request::LaunchRequest;
 pub use message_codec::{MAXIMUM_MESSAGE_LENGTH, decode_message, encode_refusal, encode_request, read_adapter_message, write_adapter_message};
@@ -46,3 +50,5 @@ pub use output_category::OutputCategory;
 pub use pause_reason::PauseReason;
 pub use pending_adapter_response::PendingAdapterResponse;
 pub use source_file::SourceFile;
+pub use variable_scope::VariableScope;
+pub use variable_set_id::VariableSetId;

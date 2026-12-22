@@ -2,7 +2,10 @@
 
 use serde_json::json;
 
-use crate::{AdapterBreakpointId, AdapterResponse, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterError, DebuggedThread, DebuggedThreadId, SourceFile};
+use crate::{
+    AdapterBreakpointId, AdapterResponse, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterError, DebuggedThread, DebuggedThreadId, DebuggedVariable,
+    SourceFile, VariableScope, VariableSetId,
+};
 
 #[test]
 fn decode_when_the_command_is_threads_should_return_the_threads() {
@@ -172,5 +175,75 @@ fn decode_when_the_breakpoints_are_not_as_the_protocol_gives_them_should_return_
 
         // Assert
         assert!(matches!(response, Err(DebugAdapterError::MalformedMessage { .. })), "case: {case}, unexpected response: {response:?}");
+    }
+}
+
+/// The bodies are what netcoredbg 3.2.0 answered for a small program of our own that was paused in `Main`.
+#[test]
+fn decode_when_the_command_is_scopes_or_variables_should_return_them_with_the_sets_that_hold_more() {
+    // Arrange
+    let scopes = json!({"scopes": [
+        {"expensive": false, "name": "Locals", "namedVariables": 5, "variablesReference": 1},
+        {"expensive": false, "name": "Statics", "variablesReference": 0}
+    ]});
+    let variables = json!({"variables": [
+        {"evaluateName": "arguments", "name": "arguments", "namedVariables": 1, "type": "string[]", "value": "{string[1]}", "variablesReference": 2},
+        {"evaluateName": "discount", "name": "discount", "type": "int", "value": "0", "variablesReference": 0}
+    ]});
+
+    // Act
+    let decoded_scopes = AdapterResponse::decode("scopes", Some(scopes));
+    let decoded_variables = AdapterResponse::decode("variables", Some(variables));
+
+    // Assert
+    let expected_scopes = vec![
+        VariableScope { name: "Locals".to_owned(), variables: VariableSetId::from_reference(1), named_count: Some(5) },
+        VariableScope { name: "Statics".to_owned(), variables: None, named_count: None },
+    ];
+    let expected_variables = vec![
+        DebuggedVariable {
+            name: "arguments".to_owned(),
+            value: "{string[1]}".to_owned(),
+            type_name: "string[]".to_owned(),
+            evaluate_name: "arguments".to_owned(),
+            members: VariableSetId::from_reference(2),
+            named_count: Some(1),
+        },
+        DebuggedVariable {
+            name: "discount".to_owned(),
+            value: "0".to_owned(),
+            type_name: "int".to_owned(),
+            evaluate_name: "discount".to_owned(),
+            members: None,
+            named_count: None,
+        },
+    ];
+    assert_eq!(decoded_scopes, Ok(AdapterResponse::Scopes(expected_scopes)));
+    assert_eq!(decoded_variables, Ok(AdapterResponse::Variables(expected_variables)));
+}
+
+#[test]
+fn decode_when_scopes_or_variables_are_not_as_the_protocol_gives_them_should_return_malformed_message() {
+    // Arrange
+    let cases = [
+        ("scopes", None),
+        ("scopes", Some(json!({"scopes": [{"name": "Locals"}]}))),
+        ("scopes", Some(json!({"scopes": [{"expensive": false, "name": "Locals", "variablesReference": -1}]}))),
+        ("scopes", Some(json!({"scopes": [{"expensive": false, "name": "Locals", "variablesReference": 1, "line": 3}]}))),
+        ("variables", Some(json!({}))),
+        ("variables", Some(json!({"variables": [{"name": "a", "value": "1", "type": "int", "evaluateName": "a"}]}))),
+        ("variables", Some(json!({"variables": [{"name": "a", "value": 1, "type": "int", "evaluateName": "a", "variablesReference": 0}]}))),
+        (
+            "variables",
+            Some(json!({"variables": [{"name": "a", "value": "1", "type": "int", "evaluateName": "a", "variablesReference": 0, "memoryReference": "0x1"}]})),
+        ),
+    ];
+
+    for (command, body) in cases {
+        // Act
+        let response = AdapterResponse::decode(command, body.clone());
+
+        // Assert
+        assert!(matches!(response, Err(DebugAdapterError::MalformedMessage { .. })), "case: {command} {body:?}, unexpected response: {response:?}");
     }
 }
