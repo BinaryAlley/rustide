@@ -7,8 +7,8 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, BorrowAppContext as _, Context, Entity, EntityId, Global, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _,
-    Subscription, WeakEntity, Window, div, px,
+    AnyElement, App, BorrowAppContext as _, Context, Entity, EntityId, Global, InteractiveElement as _, IntoElement as _, MouseDownEvent, ParentElement as _,
+    Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use rustide_editor::{DisplayRow, EditorModel, EditorSettings, Selection};
 use rustide_platform::{PathDestination, is_same_path};
@@ -22,6 +22,7 @@ use crate::{
     editor_geometry::{EditorGeometry, rows_to_hold, to_float},
     editor_view::STRUCTURE_DELAY,
     shared_language_document::SharedLanguageDocument,
+    split_editor::SplitPane,
 };
 
 /// The word in the key context of the text of an embedded editor, beside the editor's own, so that a key can mean something else there.
@@ -52,7 +53,11 @@ const FOLLOWED_STEP: &str = "Change in Document";
 ///   otherwise; the language service sees one document per file throughout (PEEK-006);
 /// - a text that cannot be changed (PEEK-007);
 /// - the keyboard (PEEK-013): the editor inside has it from the moment it is embedded, a click moves it, [`EditorView::set_keyboard_inside`] moves it for the
-///   feature, and every editor command that names no document acts on the part that has it.
+///   feature, and every editor command that names no document acts on the part that has it;
+/// - one pane of a split host (PEEK-020 to PEEK-022): the editor inside shows in the pane that has the focus when it is embedded, and the other pane has the
+///   room empty at those lines, because both panes show the same rows. The editor inside has the keyboard only while its pane has the focus. A feature that
+///   embeds another editor in place of the one that is there gives that pane the focus first, with [`EditorView::focus_embedded_pane`], when the editor is to
+///   stay in its pane. Splitting the host leaves the editor inside in the lower pane, and removing the split in the pane that stays.
 ///
 /// It may rely on this: nothing of the editor inside is drawn while its room is scrolled out of view, opening it reads no file on the user interface
 /// thread, and typing in the host costs what it cost without it (PEEK-017). The file is read on behalf of whoever the [`FileAccess`] stands for that the
@@ -128,6 +133,8 @@ struct EmbeddedSlot {
     has_keyboard: bool,
     /// Whether the focus must go to the part that has the keyboard, with the next drawing.
     wants_focus: bool,
+    /// Whether the focus must leave the editor inside with the next drawing, if it is still there: its pane lost the focus (PEEK-022).
+    leaves: bool,
 }
 
 /// What an embedded editor gets of the document whose text it shows, or of the embedded editor that read the file first.
@@ -234,7 +241,7 @@ impl EditorView {
     }
 
     /// Shows `embedded` below its line, in place of the editor that was embedded before, gives it the keyboard, and scrolls no further than it takes to show
-    /// the line and the editor.
+    /// the line and the editor. In a split editor it shows in the pane that has the focus (PEEK-020).
     ///
     /// # Errors
     ///
@@ -249,7 +256,8 @@ impl EditorView {
             before.embedded.editor.update(context, |view, view_context| view.set_visibility(DocumentVisibility::Hidden, view_context));
         }
         embedded.editor.update(context, |view, view_context| view.set_visibility(visibility, view_context));
-        self.embedding.slot = Some(EmbeddedSlot { embedded, has_keyboard: true, wants_focus: true });
+        self.embedding.slot = Some(EmbeddedSlot { embedded, has_keyboard: true, wants_focus: true, leaves: false });
+        self.show_embedded_in_focused_pane();
         self.reveal_embedded();
         context.notify();
         Ok(())
@@ -263,6 +271,9 @@ impl EditorView {
             model.set_row_gap(None);
         }
         self.follow_rows();
+        // The pane of a split editor that is kept aside finds its lines now, as it does with every drawing, so that its state is right before the next one.
+        self.exchange_panes();
+        self.exchange_panes();
         if slot.has_keyboard {
             self.wanted_focus = Some(TextSurfaceFocus::Text);
         }
@@ -287,12 +298,32 @@ impl EditorView {
         self.embedding.slot.as_ref().is_some_and(|slot| slot.has_keyboard)
     }
 
-    /// Gives the keyboard to the embedded editor, or back to this editor's own text. The focus follows with the next drawing.
+    /// Gives the keyboard to the embedded editor, or back to this editor's own text. The focus follows with the next drawing. In a split editor the pane
+    /// of the embedded editor gets the focus with it (PEEK-022).
     pub fn set_keyboard_inside(&mut self, is_inside: bool, context: &mut Context<'_, Self>) {
+        if is_inside {
+            self.focus_embedded_pane(context);
+        }
         let Some(slot) = self.embedding.slot.as_mut() else { return };
         slot.has_keyboard = is_inside;
         slot.wants_focus = true;
         context.notify();
+    }
+
+    /// Gives the pane of a split editor that shows the embedded editor the focus (PEEK-022). Nothing changes without an embedded editor, in an editor of
+    /// one pane, and when that pane has the focus.
+    pub fn focus_embedded_pane(&mut self, context: &mut Context<'_, Self>) {
+        if let Some(pane) = self.embedded_pane().filter(|_| self.embedding.slot.is_some()) {
+            self.focus_pane(pane, context);
+        }
+    }
+
+    /// Takes the keyboard from the embedded editor, whose pane lost the focus. The focus leaves it with the next drawing (PEEK-022).
+    pub(crate) fn leave_embedded(&mut self) {
+        if let Some(slot) = self.embedding.slot.as_mut().filter(|slot| slot.has_keyboard) {
+            slot.has_keyboard = false;
+            slot.leaves = true;
+        }
     }
 
     /// Returns the first and the last line of the block that the bar of an embedded editor marks: from the line of its place to the last line of the block
@@ -541,12 +572,12 @@ impl EditorView {
     pub(crate) fn follow_embedded(&mut self, metrics: &ThemeMetrics, window: &mut Window, context: &mut Context<'_, Self>) {
         let Some(slot) = self.embedding.slot.as_mut() else { return };
         let inside = slot.embedded.editor.read(context).focus_handle.clone();
+        // The editor inside whose pane lost the focus gives the focus up, unless something else took it meanwhile.
+        let leaves = mem::take(&mut slot.leaves) && inside.contains_focused(window, context);
         // The focus comes back to the text of this editor when its document is activated; the keyboard stays where it was.
-        if mem::take(&mut slot.wants_focus) || (slot.has_keyboard && self.focus_handle.is_focused(window)) {
+        if mem::take(&mut slot.wants_focus) || leaves || (slot.has_keyboard && self.focus_handle.is_focused(window)) {
             let handle = if slot.has_keyboard { inside } else { self.focus_handle.clone() };
             window.defer(context, move |deferred_window, app| deferred_window.focus(&handle, app));
-        } else if inside.is_focused(window) {
-            slot.has_keyboard = true;
         }
         self.fit_embedded(metrics);
     }
@@ -563,7 +594,7 @@ impl EditorView {
     }
 
     /// Returns the embedded editor with its strip, where its room is, and what keeps the pointer in the margins beside it from reaching the rows. Nothing
-    /// is drawn while the room is out of view (PEEK-017).
+    /// is drawn while the room is out of view (PEEK-017). The pane of a split editor that the embedded editor is not in gets the room empty (PEEK-021).
     pub(crate) fn render_embedded(
         &self,
         geometry: &EditorGeometry,
@@ -581,7 +612,27 @@ impl EditorView {
         if top + height <= 0.0 || top >= view_height {
             return Vec::new();
         }
+        let pane = self.held_pane();
         let frame_line = || div().flex_none().h(px(theme.metrics.embedded_editor_frame.get())).bg(to_color(theme.colors.embedded_editor_frame));
+        if let Some(other) = pane.filter(|held| self.embedded_pane() != Some(*held)) {
+            let room = div()
+                .debug_selector(|| "editor-embedded-room".to_owned())
+                .ml(px(geometry.text_left))
+                .h_full()
+                .flex()
+                .flex_col()
+                .bg(to_color(theme.colors.embedded_editor_surface))
+                .child(frame_line())
+                .child(div().flex_1())
+                .child(frame_line());
+            // The room is no text of this pane either: a press there gives the pane the focus and no more, and the wheel passes to the pane.
+            let pressed = context.listener(move |view, _: &MouseDownEvent, pressed_window, press_context| {
+                view.focus_pane(other, press_context);
+                pressed_window.focus(&view.focus_handle, press_context);
+            });
+            let place = div().absolute().top(px(top)).left_0().right(px(scroll_bar_width)).h(px(height));
+            return vec![place.block_mouse_except_scroll().on_any_mouse_down(pressed).child(room).into_any_element()];
+        }
         let strip = slot.embedded.strip.as_ref().map(|strip| div().flex_none().h(px(strip.height)).child((strip.render)(window, context)));
         let view = div()
             .debug_selector(|| "editor-embedded".to_owned())
@@ -591,6 +642,7 @@ impl EditorView {
             .right(px(scroll_bar_width))
             .h(px(height))
             .occlude()
+            .on_any_mouse_down(Self::focusing(pane, context))
             .flex()
             .flex_col()
             .bg(to_color(theme.colors.editor_surface))
@@ -598,8 +650,18 @@ impl EditorView {
             .children(strip)
             .child(div().flex_1().min_h_0().child(slot.embedded.editor.clone()))
             .child(frame_line());
-        let margins = div().absolute().top(px(top)).left_0().w(px(geometry.text_left)).h(px(height)).occlude();
+        let margins = div().absolute().top(px(top)).left_0().w(px(geometry.text_left)).h(px(height)).occlude().on_any_mouse_down(Self::focusing(pane, context));
         vec![margins.into_any_element(), view.into_any_element()]
+    }
+
+    /// Returns what gives `pane` the focus when the pointer is pressed, as a press anywhere in a pane does (SPLIT-013), for the places of the pane where
+    /// the embedded editor keeps the press from the rows. It does nothing in an editor of one pane.
+    fn focusing(pane: Option<SplitPane>, context: &Context<'_, Self>) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+        context.listener(move |view, _: &MouseDownEvent, _, press_context| {
+            if let Some(pressed) = pane {
+                view.focus_pane(pressed, press_context);
+            }
+        })
     }
 
     /// Returns the bar beside the marked block of an embedded editor, over its rows in view (PEEK-008).

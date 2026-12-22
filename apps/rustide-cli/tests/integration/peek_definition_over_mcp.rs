@@ -96,3 +96,35 @@ fn serve_mcp_when_an_agent_peeks_at_definitions_should_let_it_read_them_move_bet
     assert_eq!(after, Value::Null, "PEEK-012: the view is gone");
     assert!(closed_again.1, "closing a view that is not there is told as a failure: {closed_again:?}");
 }
+
+/// Covers PEEK-020, PEEK-022, PEEK-024 and PEEK-026 through MCP (AGENTS.md rules 61 and 62): an agent splits the editor, peeks, reads the pane of the view,
+/// goes to the other pane and removes the split.
+#[test]
+fn serve_mcp_when_an_agent_peeks_in_a_split_editor_should_let_it_read_the_pane_of_the_view_and_keep_the_view_without_the_split() {
+    // Arrange
+    let agent = Agent::new().expect("the workbench is created");
+    let service = serve_csharp(&agent.context);
+    let target = agent.folder.path().join("Target.cs");
+    fs::write(&target, TARGET).expect("the file can be written");
+    service.set_symbol_locations(SymbolRelation::Definition, vec![location(&target, 2)]);
+    service.set_symbol_name("Target");
+    let path = agent.open("Use.cs", USE).expect("the file can be written");
+
+    // Act
+    let selected = agent.call("command_editor_set-selection", &json!({ "anchor": "12" }));
+    let split = agent.call("command_window_split-editor", &json!({}));
+    let peeked = agent.call("command_edit_peek-definition", &json!({}));
+    let opened = peek_view(&agent, &path);
+    let moved = agent.call("command_window_next-split-pane", &json!({}));
+    let in_other_pane = peek_view(&agent, &path);
+    let removed = agent.call("command_window_remove-split", &json!({}));
+    let after = peek_view(&agent, &path);
+
+    // Assert
+    let ran = [&selected, &split, &peeked, &moved, &removed];
+    assert!(ran.iter().all(|(_, is_error)| !is_error), "every command of the agent ran: {ran:?}");
+    assert_eq!((opened.get("pane"), &opened["hasKeyboard"]), (Some(&json!("lower")), &json!(true)), "PEEK-020: the view is in the pane that asked: {opened}");
+    assert_eq!((in_other_pane.get("pane"), &in_other_pane["hasKeyboard"]), (Some(&json!("lower")), &json!(false)), "PEEK-022: {in_other_pane}");
+    assert_eq!((after.get("pane"), &after["hasKeyboard"]), (Some(&Value::Null), &json!(false)), "PEEK-024: the upper pane stayed, and the view: {after}");
+    assert_eq!(after["entries"].as_array().map(Vec::len), Some(1), "{after}");
+}

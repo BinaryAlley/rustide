@@ -13,8 +13,8 @@ use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, Sy
 use rustide_text::{ByteOffset, LineIndex, TextVersion};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, FileAccess, Setting, SettingsRegistry, TooltipView, active_document, icon, main_document_well, open_at_place, text_width,
-    to_color, to_pixels,
+    ActiveTheme, CommandDispatcher, FileAccess, Setting, SettingsRegistry, TooltipView, icon, main_document_well, open_at_place, text_width, to_color,
+    to_pixels,
 };
 use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
@@ -22,9 +22,10 @@ use serde_json::{Value, json};
 use crate::{
     EditorView,
     completion_commands::PATH_PARAMETERS,
-    editor_commands::{KEY_CONTEXT, editor_of, target_editor},
+    editor_commands::{KEY_CONTEXT, document_editor, target_editor},
     editor_view::report,
     embedded_editor::{EmbeddedEditor, EmbeddedStrip},
+    split_editor::{EditorSplit, SplitPane},
 };
 
 /// Peek Definition (PEEK-001).
@@ -82,6 +83,17 @@ struct PeekEntry {
     location: SymbolLocation,
     /// The editor that shows it, which keeps its caret and scroll position while another entry is shown.
     editor: Entity<EditorView>,
+}
+
+/// What Peek Definition asked the language service about.
+#[derive(Debug, Clone, Copy)]
+struct PeekQuestion {
+    /// The version of the text that the question is about.
+    version: TextVersion,
+    /// The line of the place that was asked about, which the view opens below.
+    line: LineIndex,
+    /// The pane of a split editor that had the focus; `None` in an editor of one pane.
+    pane: Option<SplitPane>,
 }
 
 /// What the strip above the peek view shows (PEEK-009, PEEK-010).
@@ -217,7 +229,7 @@ fn enable_with_view(app: &mut App, id: CommandId, is_enabled: fn(&PeekSession) -
 
 /// Returns the editor of the active document, whose peek view the commands act on, or why there is none.
 fn peek_host(app: &App) -> Result<Entity<EditorView>, String> {
-    editor_of(&active_document(app).ok_or_else(|| "No document is open.".to_owned())?)
+    document_editor(None, app)
 }
 
 impl EditorView {
@@ -245,12 +257,12 @@ impl EditorView {
             Some(document) => document.find_symbol_locations(&snapshot, position, SymbolRelation::Definition),
             None => return Err(format!("No language service finds symbols in {}.", self.file_path().display())),
         };
-        let line = snapshot.line_of(position);
+        let asked = PeekQuestion { version, line: snapshot.line_of(position), pane: self.split().map(EditorSplit::focused) };
         let task = context.spawn(async move |view, task_context| {
             let answer = request.await;
             let resolved = view.update(task_context, |this, update_context| {
                 this.symbol_navigation_task = None;
-                this.finish_peek((version, line), answer, access, update_context);
+                this.finish_peek(asked, answer, access, update_context);
             });
             if let Err(error) = resolved {
                 tracing::debug!(%error, "an editor closed before the definition to peek at arrived");
@@ -260,16 +272,10 @@ impl EditorView {
         Ok(())
     }
 
-    /// Takes `answer` about the symbol in the line `asked.1` of the text at the version `asked.0`. An answer for another text is dropped (PEEK-003). The
-    /// first place is shown in the peek view, or the status bar says why nothing is (PEEK-015, PEEK-019).
-    fn finish_peek(
-        &mut self,
-        asked: (TextVersion, LineIndex),
-        answer: Result<SymbolLocations, LanguageServiceError>,
-        access: FileAccess,
-        context: &mut Context<'_, Self>,
-    ) {
-        if self.model().is_none_or(|model| model.version() != asked.0) {
+    /// Takes `answer` to what was `asked`. An answer for another text is dropped (PEEK-003). The first place is shown in the peek view, or the status bar
+    /// says why nothing is (PEEK-015, PEEK-019).
+    fn finish_peek(&mut self, asked: PeekQuestion, answer: Result<SymbolLocations, LanguageServiceError>, access: FileAccess, context: &mut Context<'_, Self>) {
+        if self.model().is_none_or(|model| model.version() != asked.version) {
             return;
         }
         match answer {
@@ -279,8 +285,10 @@ impl EditorView {
                     // embedded in it, and this one is being changed right now.
                     let inside_of = self.embedding.host();
                     let host = inside_of.clone().unwrap_or_else(|| context.entity());
-                    let below = inside_of.is_none().then_some(asked.1);
-                    context.defer(move |app| host.update(app, |view, host_context| view.add_peek_entry(symbol, location, below, access, host_context)));
+                    let from_document = inside_of.is_none().then_some(asked);
+                    context.defer(move |app| {
+                        host.update(app, |view, host_context| view.add_peek_entry(symbol, location, from_document, access, host_context));
+                    });
                 }
                 None if symbol.is_empty() => report(context, NO_DEFINITION.to_owned()),
                 None => report(context, format!("The definition of '{symbol}' is not in source. Peeking at definitions from metadata is not supported yet.")),
@@ -290,13 +298,20 @@ impl EditorView {
         }
     }
 
-    /// Shows the definition of `symbol` at `location` in the peek view. With `below`, the definition was peeked at from this document's own text: the view
-    /// opens below that line, with this definition alone. Without it, the definition was peeked at from inside the view: it becomes the entry after the
-    /// current one, and those that stood there are dropped (PEEK-002, PEEK-010).
-    fn add_peek_entry(&mut self, symbol: String, location: SymbolLocation, below: Option<LineIndex>, access: FileAccess, context: &mut Context<'_, Self>) {
+    /// Shows the definition of `symbol` at `location` in the peek view. With `from_document`, the definition was peeked at from this document's own text:
+    /// the view opens below the line that was asked about, with this definition alone, in the pane that asked (PEEK-023). Without it, the definition was
+    /// peeked at from inside the view: it becomes the entry after the current one, and those that stood there are dropped (PEEK-002, PEEK-010).
+    fn add_peek_entry(
+        &mut self,
+        symbol: String,
+        location: SymbolLocation,
+        from_document: Option<PeekQuestion>,
+        access: FileAccess,
+        context: &mut Context<'_, Self>,
+    ) {
         let place = SourcePosition { line: location.start_line, column: Some(location.start_column) };
-        let kept = if below.is_none() { self.peek.take().zip(self.embedded_place()) } else { None };
-        let Some(line) = below.or_else(|| kept.as_ref().map(|(_, (line, _))| *line)) else { return };
+        let kept = if from_document.is_none() { self.peek.take().zip(self.embedded_place()) } else { None };
+        let Some(line) = from_document.map(|asked| asked.line).or_else(|| kept.as_ref().map(|(_, (line, _))| *line)) else { return };
         let editor = self.open_embedded(location.path.clone(), place, access, context);
         let entry = PeekEntry { symbol, location, editor };
         let session = match kept {
@@ -309,6 +324,14 @@ impl EditorView {
             None => PeekSession { entries: vec![entry], current: 0 },
         };
         self.peek = Some(session);
+        match from_document.map(|asked| asked.pane) {
+            // The pane that asked gets the focus back, and the view with it.
+            Some(Some(pane)) => self.focus_pane(pane, context),
+            // The editor was one pane then: the view opens in the pane that has the focus now.
+            Some(None) => {}
+            // A definition that was peeked at from inside stays in the pane of the view (PEEK-020).
+            None => self.focus_embedded_pane(context),
+        }
         if let Err(message) = self.show_current_peek(line, context) {
             self.peek = None;
             report(context, message);
@@ -348,6 +371,8 @@ impl EditorView {
         let (line, _) = self.embedded_place().ok_or_else(|| NO_PEEK_VIEW.to_owned())?;
         let session = self.peek.as_mut().filter(|_| index < count).ok_or_else(|| format!("The peek view has {count} definitions, counted from 1."))?;
         session.current = index;
+        // The view stays in its pane, which gets the focus as the view gets the keyboard (PEEK-022).
+        self.focus_embedded_pane(context);
         self.show_current_peek(line, context)
     }
 
@@ -443,6 +468,7 @@ impl EditorView {
             "line": line.get().saturating_add(1),
             "rows": rows,
             "hasKeyboard": self.has_keyboard_inside(),
+            "pane": self.embedded_pane().map(SplitPane::name),
             "current": session.current.saturating_add(1),
             "entries": entries,
             "editor": session.entries.get(session.current).map(|entry| entry.editor.read(app).inside_state()),

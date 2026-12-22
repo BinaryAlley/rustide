@@ -27,15 +27,15 @@ const USE: &str = "class Use { Target target; }\nclass Other;\nclass Last;\n";
 const TARGET: &str = "// first\n// second\nclass Target {\n    Deeper deeper;\n}\n// after\n";
 
 /// The text of the file that the definition in [`TARGET`] leads on to.
-const DEEPER: &str = "class Deeper;\n";
+pub(crate) const DEEPER: &str = "class Deeper;\n";
 
 /// Returns the place of a name in `path` from `start_line`, `start_column` to `end_column` on that line, all counted from 1.
-fn location(path: &Path, start_line: u32, start_column: u32, end_column: u32) -> SymbolLocation {
+pub(crate) fn location(path: &Path, start_line: u32, start_column: u32, end_column: u32) -> SymbolLocation {
     SymbolLocation { path: path.to_path_buf(), start_line, start_column, end_line: start_line, end_column, code: Vec::new() }
 }
 
 /// Returns the state of the peek view of the active document, or null without one.
-fn peek(fixture: &EditorFixture) -> Value {
+pub(crate) fn peek(fixture: &EditorFixture) -> Value {
     fixture.state().get("peekDefinition").cloned().unwrap_or(Value::Null)
 }
 
@@ -56,11 +56,20 @@ fn status_text(fixture: &EditorFixture) -> String {
 ///
 /// Returns why the shell could not be set up or a file could not be written or opened.
 fn peeking_fixture() -> Result<(EditorFixture, Arc<FakeLanguageService>, PathBuf), String> {
+    peeking_fixture_on(USE)
+}
+
+/// Returns a fixture as [`peeking_fixture`] does, with `Use.cs` open on `text`, which has the name `Target` at byte 12.
+///
+/// # Errors
+///
+/// Returns why the shell could not be set up or a file could not be written or opened.
+pub(crate) fn peeking_fixture_on(text: &str) -> Result<(EditorFixture, Arc<FakeLanguageService>, PathBuf), String> {
     let fixture = EditorFixture::new()?;
     let service = Arc::new(FakeLanguageService::default());
     fixture.classify_csharp_semantically_with(&service);
     let target = fixture.file("Target.cs", TARGET)?;
-    fixture.open("Use.cs", USE)?;
+    fixture.open("Use.cs", text)?;
     fixture.run("editor.set-selection", &[("anchor", "12"), ("head", "12")]);
     service.set_symbol_locations(SymbolRelation::Definition, vec![location(&target, 3, 7, 13)]);
     service.set_symbol_name("Target");
@@ -68,7 +77,7 @@ fn peeking_fixture() -> Result<(EditorFixture, Arc<FakeLanguageService>, PathBuf
 }
 
 /// Runs Peek Definition and lets the answer and the file arrive.
-fn run_peek(fixture: &EditorFixture) -> CommandOutcome {
+pub(crate) fn run_peek(fixture: &EditorFixture) -> CommandOutcome {
     let outcome = fixture.run("edit.peek-definition", &[]);
     fixture.settle();
     outcome
@@ -439,7 +448,7 @@ fn peek_definition_when_a_tab_opens_on_the_file_later_should_show_the_text_of_th
 }
 
 /// Presses and releases the left mouse button at `position` with `modifiers`.
-fn click(shell: &mut SurfaceShell, position: Point<Pixels>, modifiers: Modifiers) {
+pub(crate) fn click(shell: &mut SurfaceShell, position: Point<Pixels>, modifiers: Modifiers) {
     shell.window.simulate_event(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false });
     shell.window.simulate_event(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: 1 });
     shell.draw();
@@ -461,7 +470,7 @@ fn peeking_shell() -> Result<(SurfaceShell, Arc<FakeLanguageService>, PathBuf), 
 /// # Errors
 ///
 /// Returns why the window could not be set up or a file could not be written or opened.
-fn peeking_shell_on(text: &str) -> Result<(SurfaceShell, Arc<FakeLanguageService>, PathBuf), String> {
+pub(crate) fn peeking_shell_on(text: &str) -> Result<(SurfaceShell, Arc<FakeLanguageService>, PathBuf), String> {
     let mut shell = SurfaceShell::new("Other.txt", "x")?;
     let service = Arc::new(FakeLanguageService::default());
     shell.fixture.classify_csharp_semantically_with(&service);

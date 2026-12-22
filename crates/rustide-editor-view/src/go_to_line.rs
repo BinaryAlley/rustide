@@ -2,14 +2,18 @@
 
 use std::rc::Rc;
 
-use gpui::{App, AppContext as _, Context};
+use gpui::{App, AppContext as _, Context, Entity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_text::LineIndex;
 use rustide_user_interface::{CommandDispatcher, ModalDialog, TextSurfaceFocus};
 use serde_json::{Value, json};
 
 use crate::{
-    EditorView, completion_commands::PATH_PARAMETER, editor_commands::target_editor, editor_navigation::NavigationReport, editor_view::PlaceToShow,
+    EditorView,
+    completion_commands::PATH_PARAMETER,
+    editor_commands::{document_editor, target_editor},
+    editor_navigation::NavigationReport,
+    editor_view::PlaceToShow,
     go_to_line_dialog::GoToLineDialog,
 };
 
@@ -169,10 +173,24 @@ pub(crate) fn register_go_to_line(app: &mut App) -> Result<(), CommandError> {
 /// What a command does with the editor that it is about.
 pub(crate) type EditorDeed = fn(&mut EditorView, &CommandArguments, &mut Context<'_, EditorView>) -> Result<(), String>;
 
-/// Registers `command`, which does `deed` with the editor that its argument `path` names, or with the active one.
+/// What finds the editor that a command is about: that of the document at a path, or of the active document without one.
+type EditorFinder = fn(Option<&str>, &App) -> Result<Entity<EditorView>, String>;
+
+/// Registers `command`, which does `deed` with the editor that its argument `path` names, or with the part of the active one that has the keyboard.
 pub(crate) fn register_for_editor(app: &mut App, command: Command, deed: EditorDeed) -> Result<(), CommandError> {
+    register_for(app, command, target_editor, deed)
+}
+
+/// Registers `command`, which does `deed` with the editor of the document that its argument `path` names, or of the active one, also while the keyboard
+/// is in an editor embedded in it.
+pub(crate) fn register_for_document_editor(app: &mut App, command: Command, deed: EditorDeed) -> Result<(), CommandError> {
+    register_for(app, command, document_editor, deed)
+}
+
+/// Registers `command`, which does `deed` with the editor that `find` returns for its argument `path`.
+fn register_for(app: &mut App, command: Command, find: EditorFinder, deed: EditorDeed) -> Result<(), CommandError> {
     let run = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| {
-        let editor = target_editor(arguments.get("path"), run_app)?;
+        let editor = find(arguments.get("path"), run_app)?;
         run_app.update_entity(&editor, |view, context| deed(view, arguments, context))
     });
     CommandDispatcher::register(app, command, Some(run))

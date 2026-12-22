@@ -492,13 +492,20 @@ fn handler_for(id: CommandId, action: EditorAction) -> CommandHandler {
     })
 }
 
-/// Returns the editor of the open document at `path`, or of the active document when `path` is `None`, or why there
-/// is none.
+/// Returns the editor of the open document at `path`, or the part of the active document that has the keyboard when `path` is `None`, or why there is
+/// none.
 pub(crate) fn target_editor(path: Option<&str>, app: &App) -> Result<Entity<EditorView>, String> {
+    let editor = document_editor(path, app)?;
+    // A command that names no document acts on the part of the active one that has the keyboard (PEEK-013).
+    Ok(if path.is_none() { editor_with_keyboard(editor, app) } else { editor })
+}
+
+/// Returns the editor of the open document at `path`, or of the active document when `path` is `None`, or why there is none. It is never an editor
+/// embedded in that one.
+pub(crate) fn document_editor(path: Option<&str>, app: &App) -> Result<Entity<EditorView>, String> {
     match path {
         Some(path) => editor_of(&open_document(app, Path::new(path)).ok_or_else(|| format!("{path} is not open."))?),
-        // A command that names no document acts on the part of the active one that has the keyboard (PEEK-013).
-        None => Ok(editor_with_keyboard(editor_of(&active_document(app).ok_or_else(|| "No document is open.".to_owned())?)?, app)),
+        None => editor_of(&active_document(app).ok_or_else(|| "No document is open.".to_owned())?),
     }
 }
 

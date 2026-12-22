@@ -44,7 +44,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Row gap**: room below a row, some whole rows high, that holds something that is no text of the document, such as an embedded editor (`RowGap`).
   Like a hint it is no row and only moves the rows below it down.
 - **Embedded editor**: an editor that a feature puts into a row gap of another editor, its **host**, to show a file there (`EmbeddedEditor`). While its
-  file is open in a document tab it **follows** that document's text; otherwise it reads the file itself.
+  file is open in a document tab it **follows** that document's text; otherwise it reads the file itself. In a split editor it is in one pane, and
+  the other pane shows the row gap as an **empty room**.
 - **Peek view**: the embedded editor of Peek Definition with the strip above it. Each definition peeked in it is an **entry**, shown as a dot.
 - **Outlining**: collapsing and expanding regions. A **collapsed** region shows as its header row with a box standing
   for the hidden text.

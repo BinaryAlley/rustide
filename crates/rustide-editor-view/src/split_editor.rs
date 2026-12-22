@@ -15,11 +15,11 @@ use crate::{
     change_tracking::ScrollBarMarks,
     completion_commands::PATH_PARAMETER,
     editor_changes::{TopLine, line_now},
-    editor_commands::target_editor,
+    editor_commands::document_editor,
     editor_geometry::EditorGeometry,
     editor_navigation::NavigationReport,
     editor_view::{PlaceToShow, selections_state},
-    go_to_line::register_for_editor,
+    go_to_line::register_for_document_editor,
     horizontal_scroll_bar::DrawnScrollBar,
     scrolled_rows::TopRow,
 };
@@ -89,6 +89,8 @@ pub(crate) struct EditorSplit {
     upper_share: f32,
     /// The pane that the editor's own fields are not about.
     kept: KeptPane,
+    /// The pane that shows the editor embedded in this one, while there is one (PEEK-020).
+    embedded_in: SplitPane,
     /// The top and the height of the room that both panes and the divider have, as it was drawn last; set while painting.
     pub(crate) area: Rc<Cell<Option<(Pixels, Pixels)>>>,
 }
@@ -102,6 +104,11 @@ impl EditorSplit {
     /// Returns the upper pane's part of the height that both panes have together.
     pub(crate) const fn upper_share(&self) -> f32 {
         self.upper_share
+    }
+
+    /// Returns the pane that the editor's own fields are about right now.
+    const fn held(&self) -> SplitPane {
+        if self.is_exchanged { self.focused.other() } else { self.focused }
     }
 }
 
@@ -214,6 +221,10 @@ impl EditorView {
             split.focused = pane;
             split.is_exchanged = false;
         }
+        // An editor embedded in the other pane cannot keep the keyboard (PEEK-022).
+        if self.embedded_pane() != Some(pane) {
+            self.leave_embedded();
+        }
         if let Ok(model) = self.model_mut() {
             model.end_typing_run();
         }
@@ -221,6 +232,23 @@ impl EditorView {
         self.follow_navigation(NavigationReport::Edits, context);
         self.restart_caret_blink(context);
         context.notify();
+    }
+
+    /// Returns the pane that the editor's own fields are about right now, or `None` while the editor is one pane.
+    pub(crate) fn held_pane(&self) -> Option<SplitPane> {
+        self.split.as_ref().map(EditorSplit::held)
+    }
+
+    /// Returns the pane that shows the editor embedded in this one, or `None` while the editor is one pane (PEEK-020).
+    pub(crate) fn embedded_pane(&self) -> Option<SplitPane> {
+        self.split.as_ref().map(|split| split.embedded_in)
+    }
+
+    /// Makes the pane with the focus the one that shows the editor embedded in this one (PEEK-020).
+    pub(crate) fn show_embedded_in_focused_pane(&mut self) {
+        if let Some(split) = &mut self.split {
+            split.embedded_in = split.focused;
+        }
     }
 
     /// Returns `state`, what automation shows of the document, with the split added (SPLIT-021).
@@ -236,7 +264,7 @@ impl EditorView {
         let (Some(split), Some(model)) = (&self.split, self.model()) else { return Value::Null };
         let snapshot = model.snapshot();
         let display = model.outlining().display_map();
-        let held = if split.is_exchanged { split.focused.other() } else { split.focused };
+        let held = split.held();
         let own = PaneState { selections: model.selections().clone(), first_line: display.line_of_row(self.row_at_top()), scroll_left: self.scroll_left };
         let kept_top = split.kept.top_line.and_then(|(version, start, _)| line_now(model, version, start)).unwrap_or_default();
         let kept = PaneState {
@@ -275,7 +303,8 @@ impl EditorView {
             top_line: None,
         };
         let area = Rc::new(Cell::new(self.panes_area(context)));
-        self.split = Some(EditorSplit { focused: SplitPane::Lower, is_exchanged: false, upper_share: share, kept, area });
+        // What is embedded in the editor stays with the editor as it was, which is the lower pane (PEEK-024).
+        self.split = Some(EditorSplit { focused: SplitPane::Lower, is_exchanged: false, upper_share: share, kept, embedded_in: SplitPane::Lower, area });
         context.notify();
         Ok(())
     }
@@ -366,13 +395,13 @@ pub(crate) fn register_split_editor(app: &mut App) -> Result<(), CommandError> {
     }
     CommandDispatcher::set_visibility(app, REMOVE_SPLIT, Rc::new(|shown_app| active_editor_is(shown_app, |view| view.split.is_some())));
     let split = Command::new(SPLIT_EDITOR, "Split").with_icon("split-editor").with_parameters(SPLIT_PARAMETERS);
-    register_for_editor(app, split, |view, arguments, context| view.split_in_two(arguments.get("share"), context))?;
+    register_for_document_editor(app, split, |view, arguments, context| view.split_in_two(arguments.get("share"), context))?;
     let remove = Command::new(REMOVE_SPLIT, "Remove Split").with_parameters(REMOVE_PARAMETERS);
-    register_for_editor(app, remove, |view, arguments, context| view.remove_split(arguments.get("keep"), context))?;
+    register_for_document_editor(app, remove, |view, arguments, context| view.remove_split(arguments.get("keep"), context))?;
     let move_split = Command::new(MOVE_SPLIT, "Move Split").with_parameters(MOVE_PARAMETERS);
-    register_for_editor(app, move_split, |view, arguments, context| view.move_split(arguments.get("share"), context))?;
+    register_for_document_editor(app, move_split, |view, arguments, context| view.move_split(arguments.get("share"), context))?;
     for (id, label) in [(NEXT_SPLIT_PANE, "Next Split Pane"), (PREVIOUS_SPLIT_PANE, "Previous Split Pane")] {
-        register_for_editor(app, Command::new(id, label).with_parameters(&[PATH_PARAMETER]), |view, _, context| view.go_to_other_pane(context))?;
+        register_for_document_editor(app, Command::new(id, label).with_parameters(&[PATH_PARAMETER]), |view, _, context| view.go_to_other_pane(context))?;
     }
     let rows = MenuGroup {
         id: SPLIT_MENU_GROUP,
@@ -383,9 +412,10 @@ pub(crate) fn register_split_editor(app: &mut App) -> Result<(), CommandError> {
     register_menu_group(app, rows).map_err(|_| CommandError::DuplicateId { id: CommandId::new(SPLIT_MENU_GROUP) })
 }
 
-/// Returns whether the active document is a text editor of which `check` holds.
+/// Returns whether the active document is a text editor of which `check` holds. The split belongs to the document, also while the keyboard is in an editor
+/// embedded in it (PEEK-025).
 fn active_editor_is(app: &App, check: fn(&EditorView) -> bool) -> bool {
-    target_editor(None, app).is_ok_and(|editor| check(editor.read(app)))
+    document_editor(None, app).is_ok_and(|editor| check(editor.read(app)))
 }
 
 /// Returns the share that `text` is: a number above 0 and below 1.
