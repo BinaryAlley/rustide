@@ -39,6 +39,8 @@ pub(crate) enum ProgramDirective {
     Pause(String, Option<String>),
     /// The program or the debugger writes the text, in the category the protocol names so.
     Write(String, String),
+    /// The debugger sends the event that the protocol names so, with the body.
+    Report(String, Value),
     /// The program ends with the exit code.
     Exit(i64),
     /// The debugger ends without a word.
@@ -78,6 +80,12 @@ impl FakeDebuggedProgram {
     /// Makes the debugger report `text` as written in `category`, as the protocol names it: `stdout`, `stderr` or `console`.
     pub fn write(&self, category: &str, text: &str) {
         self.tell(ProgramDirective::Write(category.to_owned(), text.to_owned()));
+    }
+
+    /// Makes the debugger send the event `event` with `body`, both as the protocol writes them: a `module` that was loaded or a `thread` that ended,
+    /// for example.
+    pub fn report(&self, event: &str, body: Value) {
+        self.tell(ProgramDirective::Report(event.to_owned(), body));
     }
 
     /// Makes the program end by itself with `exit_code`.
@@ -304,6 +312,7 @@ fn follow(process: &mut FakeAdapterProcess, directive: ProgramDirective) -> Opti
             process.send_event("stopped", &body).ok()
         }
         ProgramDirective::Write(category, text) => process.send_event("output", &json!({"category": category, "output": text})).ok(),
+        ProgramDirective::Report(event, body) => process.send_event(&event, &body).ok(),
         ProgramDirective::Exit(exit_code) => {
             process.send_event("exited", &json!({"exitCode": exit_code})).ok()?;
             process.send_event("terminated", &json!({})).ok()

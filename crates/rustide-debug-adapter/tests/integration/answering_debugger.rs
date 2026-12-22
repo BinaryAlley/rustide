@@ -155,6 +155,32 @@ fn fake_debugged_program_when_the_test_steers_it_should_report_what_happens_to_t
 }
 
 #[test]
+fn fake_debugged_program_when_told_to_report_an_event_should_send_it_as_the_debugger() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    start(&fake_adapter, &client, false);
+    let events = client.events();
+    let start_event_count = (0..3).filter_map(|_| fake_adapter.next_event(&events)).count();
+    let program = fake_adapter.next_program().expect("the debugger that was started has a program");
+    let module = json!({"id": 7, "name": "Shop.App.dll", "path": "shop/Shop.App.dll", "symbolStatus": "Symbols loaded."});
+
+    // Act
+    program.report("module", json!({"reason": "new", "module": module}));
+    program.report("thread", json!({"reason": "exited", "threadId": 1}));
+
+    // Assert
+    assert_eq!(start_event_count, 3);
+    let reported = [fake_adapter.next_event(&events), fake_adapter.next_event(&events)];
+    let loaded = DebugAdapterEvent::ModuleLoaded {
+        name: "Shop.App.dll".to_owned(),
+        path: "shop/Shop.App.dll".to_owned(),
+        symbol_status: Some("Symbols loaded.".to_owned()),
+    };
+    assert_eq!(reported, [Some(loaded), Some(DebugAdapterEvent::ThreadExited { thread_id: main_thread() })]);
+}
+
+#[test]
 fn fake_debugged_program_when_it_crashes_should_end_the_debugger_without_a_word() {
     // Arrange
     let fake_adapter = FakeDebugAdapter::answering();
