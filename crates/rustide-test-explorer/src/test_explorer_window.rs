@@ -21,7 +21,7 @@ use crate::{
     test_columns::test_content,
     test_commands::{
         CLOSE_MENU, COLLAPSE, EXPAND, GO_TO_TEST, OPEN_CONTEXT_MENU, OPEN_OPTIONS_MENU, OPEN_PLAYLIST_MENU, OPEN_RUN_MENU, SELECT, TEST_EXPLORER_KEY_CONTEXT,
-        register_implemented, register_test_menu, show_command,
+        options_handler, register_implemented, register_test_menu, show_command,
     },
     test_counter::TestCounter,
     test_details::TestDetails,
@@ -64,6 +64,7 @@ pub fn register_test_explorer(
     let window = app.new(|context| TestExplorerWindow::new((service.clone(), run), solution, docking, context));
     let mut handlers = TestExplorerService::handlers(&service);
     handlers.extend(TestExplorerWindow::handlers(&window));
+    handlers.push(options_handler());
     register_implemented(app, &handlers)?;
     TestExplorerService::register_state(app, &service, solution)?;
     let shown = window.clone();

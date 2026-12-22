@@ -22,9 +22,9 @@ use rustide_test_explorer::{
 use rustide_testkit::Override;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, CommandHandler, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, MainWindow, OutputService,
-    SolutionBuildEvent, SolutionBuilds, SolutionService, StartingCommandHandler, StatePart, StateRegistry, StatusMessage, install_key_bindings,
-    register_docking_commands, register_document_editor, register_shell_commands, register_shell_states,
+    ActiveTheme, CommandDispatcher, CommandHandler, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, MainWindow, OptionsEntry,
+    OutputService, SolutionBuildEvent, SolutionBuilds, SolutionService, StartingCommandHandler, StatePart, StateRegistry, StatusMessage, install_key_bindings,
+    register_docking_commands, register_document_editor, register_options_entry, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{
     HostLaunchOptions,
@@ -291,6 +291,20 @@ impl TestExplorerShell {
             CommandDispatcher::register(app, Command::new(CommandId::new(CANCEL_BUILD), "Cancel"), Some(cancel)).map_err(|error| error.to_string())
         })?;
         Ok(builds)
+    }
+
+    /// Announces the section Test of the options window with its page General, as the app does for the pages that no feature has filled in yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns why an entry could not be announced.
+    pub(crate) fn announce_options_page(&self) -> Result<(), String> {
+        let entries = [("test", "Test", None), ("test.general", "General", Some("test"))];
+        self.context.update(|app| {
+            entries.into_iter().try_for_each(|(id, name, parent)| {
+                register_options_entry(app, OptionsEntry { id, name, parent, place: None, search_words: &[] }).map_err(|error| error.to_string())
+            })
+        })
     }
 
     /// Tells the features what a build of the solution did, as the feature that builds does.

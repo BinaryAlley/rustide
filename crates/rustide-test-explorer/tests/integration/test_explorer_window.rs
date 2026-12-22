@@ -104,7 +104,7 @@ fn window_state_when_read_should_give_each_button_its_name_and_its_shortcut_as_t
 }
 
 /// Covers AGENTS.md rule 30, NOTDONE-005 and NOTDONE-006: what does nothing yet says so, also a button whose menu has no row that works. The buttons that
-/// run tests and the two that fold the groups work.
+/// run tests and the two that fold the groups work, and so does the gear, whose menu has a row that works: Options... (TESTEXP-070).
 #[test]
 fn window_state_when_a_command_is_not_built_should_mark_its_button() {
     // Arrange
@@ -119,7 +119,7 @@ fn window_state_when_a_command_is_not_built_should_mark_its_button() {
         ("test.group-by", false),
         ("test.expand-all", true),
         ("test.collapse-all", true),
-        ("test.open-options-menu", false),
+        ("test.open-options-menu", true),
         ("test.search", false),
     ];
 

@@ -51,7 +51,7 @@ const TEST_MENU: [Row; 13] = [
     Row::Line,
     Row::Runs("view.test-explorer", "Test Explorer", Some("Ctrl+E, T"), Some("test-explorer")),
     Row::Line,
-    Row::Red("test.options", "Options...", None, Some("gear")),
+    Row::Runs("test.options", "Options...", None, Some("gear")),
 ];
 
 /// The menu of the Run button (TESTEXP-030).
@@ -81,7 +81,7 @@ const OPTIONS_MENU: [Row; 8] = [
     Row::Red("test.toggle-play-sound", "Play a Sound When Tests Finish Running", Some("Ctrl+R, S"), None),
     Row::RedMenu("Columns", &[]),
     Row::Red("test.toggle-wrap-text", "Wrap Text in Summary Pane", None, None),
-    Row::Red("test.options", "Options...", None, Some("gear")),
+    Row::Runs("test.options", "Options...", None, Some("gear")),
 ];
 
 /// The menu of the Open Playlist File button (TESTEXP-002).
@@ -376,4 +376,23 @@ fn icons_when_a_command_or_a_state_has_one_should_name_one_that_was_drawn() {
     for icon in of_states {
         assert!(sources.join(format!("{icon}.pcraft")).is_file(), "{icon} was not drawn");
     }
+}
+
+/// Covers TESTEXP-070: Options... opens the options window at the page Test > General, and says why not while the options have no such page.
+#[test]
+fn run_when_options_is_chosen_should_open_the_options_window_at_the_page_of_tests() {
+    // Arrange
+    let shell = TestExplorerShell::with_sample_tests().expect("the shell opens");
+
+    // Act
+    let without_the_page = shell.run("test.options", &[]);
+    let closed = shell.state("options.window");
+    shell.announce_options_page().expect("the page can be announced");
+    let with_the_page = shell.run("test.options", &[]);
+
+    // Assert
+    assert!(matches!(&without_the_page, CommandOutcome::Failed { message } if message.contains("test.general")), "without: {without_the_page:?}");
+    assert_eq!(closed, Value::Null, "nothing was opened");
+    assert_eq!(with_the_page, CommandOutcome::Completed);
+    assert_eq!(shell.state("options.window").get("selected"), Some(&json!("test.general")));
 }

@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use gpui::App;
-use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, MenuItem, ParameterKind, PermissionNeed};
-use rustide_user_interface::{CommandDispatcher, CommandHandler, GroupPlace, MenuGroup, RUN_PROGRAMS, RegistrationError, register_menu_group};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandOutcome, CommandParameter, MenuItem, ParameterKind, PermissionNeed};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, GroupPlace, MenuGroup, RUN_PROGRAMS, RegistrationError, SHOW_OPTIONS, register_menu_group};
 
 /// The key context of the window, in which the shortcuts of its list work.
 pub(crate) const TEST_EXPLORER_KEY_CONTEXT: &str = "TestExplorer";
@@ -58,6 +58,9 @@ pub(crate) const RUN_PASSED: CommandId = CommandId::new("test.run-passed");
 /// Cancels the run, or finding tests.
 pub(crate) const CANCEL: CommandId = CommandId::new("test.cancel");
 
+/// Opens the options window at the page of the tests.
+pub(crate) const OPTIONS: CommandId = CommandId::new("test.options");
+
 /// Runs the selected tests under the debugger. Not built yet, like every command below.
 pub(crate) const DEBUG: CommandId = CommandId::new("test.debug");
 /// Removes all filters.
@@ -68,8 +71,6 @@ pub(crate) const OPEN_TEST_LOG: CommandId = CommandId::new("test.open-test-log")
 pub(crate) const GROUP_BY: CommandId = CommandId::new("test.group-by");
 /// Searches the tests.
 pub(crate) const SEARCH: CommandId = CommandId::new("test.search");
-/// Opens the options window at the page of the tests.
-pub(crate) const OPTIONS: CommandId = CommandId::new("test.options");
 
 /// The commands that will run tests and are not built yet, which need an open solution.
 pub(crate) const RUNS_TESTS: [CommandId; 4] =
@@ -123,8 +124,11 @@ const FOLD_PARAMETERS: &[CommandParameter] = &[
 /// The arguments of a command that acts on a row or on the selected ones.
 const ROW_PARAMETERS: &[CommandParameter] = &[ROW];
 
-/// The commands that are built, each with what an agent needs for it: nothing.
-const IMPLEMENTED: [Command; 14] = [
+/// The page of the options window that holds the settings of tests (OPTTEST-001).
+const OPTIONS_PAGE: &str = "test.general";
+
+/// The commands that are built, each with what an agent needs for it: nothing, but for the one that no agent can run.
+const IMPLEMENTED: [Command; 15] = [
     Command::new(SELECT, "Select Test").with_parameters(SELECT_PARAMETERS),
     Command::new(EXPAND, "Expand").with_shortcut("Ctrl+Right Arrow").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_parameters(FOLD_PARAMETERS),
     Command::new(COLLAPSE, "Collapse").with_shortcut("Ctrl+Left Arrow").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_parameters(FOLD_PARAMETERS),
@@ -139,6 +143,7 @@ const IMPLEMENTED: [Command; 14] = [
     Command::new(OPEN_PLAYLIST_MENU, "Open Playlist File").with_icon("open-playlist-file"),
     Command::new(OPEN_CONTEXT_MENU, "Open Context Menu").with_shortcut("Shift+F10").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT),
     Command::new(CLOSE_MENU, "Close Menu"),
+    Command::new(OPTIONS, "Options...").with_icon("gear").with_agent_access(OPENS_OPTIONS),
 ];
 
 /// The arguments of [`RUN`].
@@ -180,7 +185,7 @@ pub(crate) const RUNNING: [Command; 8] = [
 
 /// The commands that do nothing yet, each with what an agent will need for it (TESTEXP-113). Those of stage 4 that are not decided yet need nothing, and
 /// must not be built before they are decided.
-const LATER: [Command; 22] = [
+const LATER: [Command; 21] = [
     Command::new(CommandId::new("test.run-until-failure"), "Run Until Failure")
         .with_shortcut("Ctrl+R, U")
         .with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT)
@@ -203,7 +208,6 @@ const LATER: [Command; 22] = [
     Command::new(GROUP_BY, "Group By").with_icon("group-by"),
     Command::new(SEARCH, "Search Test Explorer").with_shortcut("Ctrl+I").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT),
     Command::new(CommandId::new("test.toggle-wrap-text"), "Wrap Text in Summary Pane"),
-    Command::new(OPTIONS, "Options...").with_icon("gear").with_agent_access(OPENS_OPTIONS),
     Command::new(CommandId::new("test.toggle-auto-detect-run-settings"), "Auto Detect runsettings Files"),
     Command::new(CommandId::new("test.select-run-settings-file"), "Select Solution Wide runsettings File").with_icon("gear"),
     Command::new(CommandId::new("test.toggle-run-after-build"), "Run Tests After Build"),
@@ -221,6 +225,17 @@ const LATER: [Command; 22] = [
 /// Returns the command that shows the window.
 pub(crate) const fn show_command() -> Command {
     Command::new(SHOW_TEST_EXPLORER, "Test Explorer").with_shortcut("Ctrl+E, T").with_icon("test-explorer")
+}
+
+/// Returns what runs for [`OPTIONS`]: it opens the options window at the page of the tests (TESTEXP-070). That window is not this feature's, so it is
+/// asked with its command, and says itself what keeps it from opening.
+pub(crate) fn options_handler() -> (CommandId, CommandHandler) {
+    let show: CommandHandler = Rc::new(|_, app| match CommandDispatcher::run(SHOW_OPTIONS, &CommandArguments::default().with("page", OPTIONS_PAGE), app) {
+        CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } => Ok(()),
+        CommandOutcome::Failed { message } | CommandOutcome::NotImplemented { message } => Err(message),
+        CommandOutcome::Unknown => Err("Rustide runs without the options window here.".to_owned()),
+    });
+    (OPTIONS, show)
 }
 
 /// Registers the commands that are built, each with the one of `handlers` that has its identifier. One without a handler is registered as not implemented.
