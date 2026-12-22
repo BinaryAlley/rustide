@@ -656,6 +656,34 @@ fn select_container_when_read_container_contents_is_on_should_give_the_values_to
     assert_eq!(text(&afterwards, "/withheld"), WITHHELD);
 }
 
+/// Covers CONTAINERS-103 (with MCPOPTIONS-040): the permission counts at each read. While a detail tab shows what is withheld, an agent gets it only as
+/// long as Read Container Contents is on; the next read after it was switched off withholds it again, on each tab that withholds, and no read of the
+/// state runs the client.
+#[test]
+fn detail_tabs_when_read_container_contents_is_switched_off_again_should_withhold_at_the_next_read() {
+    // Arrange
+    let tabs = [("containers.show-environment", SECRET), ("containers.show-details", SECRET), ("containers.show-logs", LOG_SECRET)];
+
+    for (tab, secret) in tabs {
+        let shell = shell_with_secrets();
+        show_details(&shell, tab, &[]);
+        let runs_before = calls(&shell);
+
+        // Act
+        let read = |is_on: bool| if is_on { shell.state_with(&[READ], DETAILS_STATE) } else { shell.state(DETAILS_STATE) };
+        let reads: Vec<(bool, Value)> = [false, true, false, true, true, false].into_iter().map(|is_on| (is_on, read(is_on))).collect();
+
+        // Assert
+        for (index, (is_on, state)) in reads.iter().enumerate() {
+            let withheld = state.get("withheld").cloned();
+            assert_eq!(holds(state, secret), *is_on, "{tab}, read {index}: {state}");
+            assert_eq!(withheld, Some(if *is_on { Value::Null } else { json!(WITHHELD) }), "{tab}, read {index}: {state}");
+        }
+        assert_eq!(calls(&shell), runs_before, "{tab}: reading the state ran the client");
+        assert_eq!(leaks(&shell), Vec::<String>::new(), "{tab}");
+    }
+}
+
 /// Covers CONTAINERS-103: the text of Details, which repeats the environment, is given only with Read Container Contents, for a container and for an
 /// image; without it the tab has no rows for an agent and says that they are withheld.
 #[test]
