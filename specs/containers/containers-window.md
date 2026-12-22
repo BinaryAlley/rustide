@@ -465,7 +465,9 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   selected, and nothing else can be done with it. The sentence then shows where the answer of the program would have
   shown: in place of the details of the selected row (CONTAINERS-016), with the status `failed`, and as the failure of
   Start, Stop or Remove in the command's outcome or in the status bar and the list of actions (CONTAINERS-071). An
-  agent cannot get around the check with an argument, because an argument only chooses a row (CONTAINERS-104).
+  agent cannot get around the check with an argument, because an argument only chooses a row (CONTAINERS-104). Remove
+  of such a row fails with the sentence before its question is asked: nobody is asked about what cannot be done. For
+  an agent the missing permission still comes first (CONTAINERS-101).
 - **CONTAINERS-106** (stage 1) — **No other way in.** The feature starts only the client that CONTAINERS-011 names,
   only with the commands this spec lists, and never with a folder, a file or an address that came from the engine or
   from an agent. It reads and writes no file itself.
@@ -507,12 +509,20 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
 - **CONTAINERS-111** (stage 1) — **Size limits.** Rustide reads at most 16 MiB of a client's output and 64 KiB of its
   error output. A client that prints more is ended by force, and what was read is thrown away: a list or description
   that is cut off is not shown in part (decision). A log is not thrown away: reading stops at the limit and the last
-  row says "The log is longer than Rustide reads." (decision).
+  row says "The log is longer than Rustide reads." (decision). The line at which reading stopped is not shown: of each
+  of the two outputs, a last line that no line break ends is left out then, so that half a time never counts as a time
+  and half a line never as a line.
 - **CONTAINERS-112** (stage 1) — **Broken output.** Output that is not UTF-8 is read with each wrong byte replaced.
   A line of a list that is not a JSON object, or that lacks an identifier, is left out, and the rest is shown; when no
   line of a list that has lines can be used, the window says that it could not understand the output
   (CONTAINERS-016). A field of the wrong type counts as absent. JSON nested deeper than 64 levels is not read. Nothing
   in the output can make Rustide panic or stop reading later lists (decision).
+
+  Every field that a row is read from is a text (documentation of the client): of a container `ID`, `Names`, `Image`
+  and `State`, of an image `ID`, `Repository` and `Tag`. `Names` holds the names with commas between them, of which
+  the first one counts. The identifier is read from `Id` when there is no `ID`, which is how a description spells
+  it. A name that is given as a list, like any other field that is no text, is absent, and the row shows what
+  CONTAINERS-022 or CONTAINERS-033 says for a container or an image without a name.
 
   An identifier that is empty, or empty once it is cleaned, counts as lacking. A line of the list of containers is an
   object and, behind it, the value of the Compose label as a JSON text (CONTAINERS-106). The object alone decides
