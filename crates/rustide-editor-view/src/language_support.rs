@@ -7,6 +7,8 @@ use rustide_editor::{BracketPair, IndentationProvider, OpeningBraceStyle, Struct
 use rustide_language::{LanguageService, NewFilePlace};
 use rustide_syntax::Classifier;
 
+use crate::structure_providers::LanguageStructure;
+
 /// The file extensions of languages written with braces, which the brace structure provider serves until a language
 /// service gives exact regions.
 const BRACE_LANGUAGE_EXTENSIONS: [&str; 20] =
@@ -138,6 +140,14 @@ pub(crate) fn is_data_file(path: &Path) -> bool {
 pub(crate) fn data_file_contents(place: &NewFilePlace, _: &App) -> String {
     let contents = if has_extension_in(Path::new(&place.file_name), &["json"]) { NEW_JSON_FILE } else { NEW_XML_FILE };
     contents.to_owned()
+}
+
+/// Returns the structure provider of each registered language that has one, in the order they were registered.
+pub(crate) fn registered_structure_providers(app: &App) -> Vec<LanguageStructure> {
+    let languages = app.try_global::<Languages>().map_or_default(|languages| languages.0.as_slice());
+    let structure =
+        |language: &LanguageSupport| Some(LanguageStructure { can_handle: language.can_handle, provider: Arc::clone(language.structure_provider.as_ref()?) });
+    languages.iter().filter_map(structure).collect()
 }
 
 /// Returns the structure provider for the file at `path`: the last registered one that serves it.

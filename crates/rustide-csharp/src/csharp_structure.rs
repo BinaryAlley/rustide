@@ -1,12 +1,12 @@
 //! The [`CSharpStructureProvider`] type.
 
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 use rustide_editor::{BraceStructureProvider, DeclaredName, NavigationOutline, StructureProvider, StructureRegion, TextBlock};
 use rustide_syntax::{Node, parse_text};
 use rustide_text::{ByteOffset, TextSnapshot};
 
-use crate::{csharp_navigation, csharp_syntax_extension::CSharpSyntaxExtension};
+use crate::{csharp_comments, csharp_navigation, csharp_syntax_extension::CSharpSyntaxExtension};
 
 /// How deep declarations are looked for inside each other. Nobody writes a program like that, but a file can hold it.
 const MAXIMUM_DEPTH: usize = 64;
@@ -38,6 +38,10 @@ impl StructureProvider for CSharpStructureProvider {
 
     fn navigation_outline(&self, snapshot: &TextSnapshot) -> Option<NavigationOutline> {
         csharp_navigation::navigation_outline(snapshot)
+    }
+
+    fn comment_lines(&self, snapshot: &TextSnapshot) -> Option<Vec<Range<ByteOffset>>> {
+        csharp_comments::comment_lines(snapshot)
     }
 }
 

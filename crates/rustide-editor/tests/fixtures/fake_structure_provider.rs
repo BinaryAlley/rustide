@@ -1,5 +1,7 @@
 //! The [`FakeStructureProvider`] type.
 
+use std::ops::Range;
+
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
 
 use crate::{BraceStructureProvider, DeclaredName, StructureProvider, StructureRegion};
@@ -7,8 +9,11 @@ use crate::{BraceStructureProvider, DeclaredName, StructureProvider, StructureRe
 /// The words that begin a declaration for [`FakeStructureProvider`].
 const DECLARING_WORDS: [&str; 2] = ["class ", "void "];
 
-/// A [`StructureProvider`] that finds the regions by the braces, and takes every line that begins with `class` or `void` for the beginning of a declaration of
-/// the word behind it.
+/// What begins a comment for [`FakeStructureProvider`].
+const COMMENT_MARK: &str = "//";
+
+/// A [`StructureProvider`] that finds the regions by the braces, takes every line that begins with `class` or `void` for the beginning of a declaration of
+/// the word behind it, and everything from the first `//` of a line to its end for a comment, wherever that stands.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FakeStructureProvider;
 
@@ -30,5 +35,21 @@ impl StructureProvider for FakeStructureProvider {
             names.push(DeclaredName { start: at(start), name: at(name)..at(end) });
         }
         names
+    }
+
+    fn comment_lines(&self, snapshot: &TextSnapshot) -> Option<Vec<Range<ByteOffset>>> {
+        let mut lines = Vec::new();
+        for line in (0..snapshot.line_count()).map(LineIndex::new) {
+            let text = snapshot.line_text(line).unwrap_or_default();
+            let Some((before, comment)) = text.split_once(COMMENT_MARK) else { continue };
+            let said = comment.trim();
+            if said.is_empty() {
+                continue;
+            }
+            let in_line = before.len().saturating_add(COMMENT_MARK.len()).saturating_add(comment.len().saturating_sub(comment.trim_start().len()));
+            let start = snapshot.line_start(line).unwrap_or_default().get().saturating_add(in_line);
+            lines.push(ByteOffset::new(start)..ByteOffset::new(start.saturating_add(said.len())));
+        }
+        Some(lines)
     }
 }

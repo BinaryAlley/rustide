@@ -1,8 +1,10 @@
 //! Unit tests for [`BraceStructureProvider`].
 
+use std::borrow::Cow;
+
 use rustide_text::{LineIndex, TextSnapshot, TextVersion};
 
-use crate::{BraceStructureProvider, StructureKind, StructureProvider};
+use crate::{BraceStructureProvider, StructureKind, StructureProvider, fixtures::FakeStructureProvider};
 
 /// Returns each region of `kind` in `text` as its header, opening and closing lines.
 fn lines_of(text: &str, kind: StructureKind) -> Vec<(usize, usize, usize)> {
@@ -205,4 +207,31 @@ fn regions_when_a_line_starts_with_a_rust_attribute_should_keep_its_list() {
     // Assert
     assert_eq!(lists, [(0, 0, 2), (0, 0, 2)], "a # before a bracket starts no directive");
     assert_eq!(lines_of(text, StructureKind::Directive), []);
+}
+
+/// Covers TASKLIST-010: a provider that says nothing about comments knows none, so the files it serves have no tasks.
+#[test]
+fn comment_lines_when_the_provider_says_nothing_should_know_none() {
+    // Arrange
+    let text = TextSnapshot::new("// TODO: weigh the parcel\n", TextVersion::default());
+
+    // Act
+    let lines = BraceStructureProvider.comment_lines(&text);
+
+    // Assert
+    assert_eq!(lines, None);
+}
+
+/// The provider that other crates' tests use takes what follows two slashes for a comment, so that they have comments without a grammar.
+#[test]
+fn comment_lines_when_the_fake_provider_reads_a_text_should_take_what_follows_two_slashes() {
+    // Arrange
+    let text = TextSnapshot::new("int a; //  TODO: weigh the parcel  \n//\nint b;\n// HACK é\r\n", TextVersion::default());
+
+    // Act
+    let lines = FakeStructureProvider.comment_lines(&text).unwrap_or_default();
+
+    // Assert
+    let said: Vec<_> = lines.into_iter().map(|line| text.text_in(line).map(Cow::into_owned)).collect();
+    assert_eq!(said, [Ok("TODO: weigh the parcel".to_owned()), Ok("HACK é".to_owned())]);
 }
