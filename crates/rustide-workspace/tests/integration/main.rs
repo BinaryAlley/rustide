@@ -4,6 +4,7 @@ mod debug_session;
 mod error_list;
 mod fake_host_program;
 mod fake_solution_load;
+mod fake_test_host_program;
 mod hostile_input;
 mod navigation_history;
 mod output_line_kinds;
