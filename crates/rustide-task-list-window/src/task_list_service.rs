@@ -6,12 +6,12 @@ use std::{
     mem,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{Arc, Weak, atomic::AtomicU64},
+    sync::{Arc, Weak},
     time::Duration,
 };
 
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Subscription, Task as BackgroundTask};
-use rustide_commands::{AgentConnectionId, CommandOrigin};
+use rustide_commands::CommandOrigin;
 use rustide_editor_view::StructureProviders;
 use rustide_text::TextVersion;
 use rustide_user_interface::{
@@ -24,9 +24,9 @@ use serde_json::{Value, json};
 use crate::{
     task_column::{COLUMNS_SETTING, TaskColumn},
     task_file::FileKey,
-    task_list::{Task, TaskList, TaskPlace},
+    task_list::{Task, TaskLists, TaskPlace},
     task_rows::{Arrangement, KeptEdits, PendingEdits, TaskRow, TaskRowKey, TaskRows},
-    task_scan::{FileRecords, OpenDocument, ScannedFiles, TaskScan, TaskSource},
+    task_scan::{FileRecords, OpenDocument, ScannedFiles, TaskIds, TaskScan, TaskSource},
     task_token::TOKENS_SETTING,
     task_view::{ChosenView, GROUPING_SETTING, GroupColumn, ScopeDocument, TaskScope},
     token_finder::TokenFinder,
@@ -39,14 +39,14 @@ const PAUSE: Duration = Duration::from_millis(250);
 /// goes on typing does not make them ever more.
 const MOST_WAITING_EDITS: usize = 256;
 
-/// For whom the list is (TASKLIST-064).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Who has asked for the list, which decides what is read (TASKLIST-064).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Readers {
-    /// Nobody has asked for it, so nothing is read (TASKLIST-020).
+    /// Nobody has, so nothing is read (TASKLIST-020).
     Nobody,
-    /// Only agents have, with these connections. A file is read when each of them may use it.
-    Agents(Vec<Option<AgentConnectionId>>),
-    /// A person has: every file is read, and what a person sees an agent can read.
+    /// Only agents have, and no window has shown the list: the files that are not open to agents are not read.
+    Agents,
+    /// A person has, by a command or by a window that shows the list: every file is read.
     Person,
 }
 
@@ -75,12 +75,16 @@ struct OpenState {
 struct RoundResult {
     /// What is known of the files now, when files were looked through.
     records: Option<FileRecords>,
-    /// Every task.
-    list: Arc<TaskList>,
-    /// The rows of the window.
+    /// The tasks.
+    lists: TaskLists,
+    /// The rows of a person's window.
     arrangement: Arrangement,
+    /// The rows that automation gives, when its tasks are not all those of the window (TASKLIST-064).
+    given_arrangement: Option<Arrangement>,
     /// Whether every file was looked through.
     was_everything: bool,
+    /// How often the folders of the agents had changed when the round began.
+    folder_changes: u64,
 }
 
 /// The tasks of the session and what the window shows of them. It exists without a window, so the commands and the states work headless.
@@ -93,20 +97,29 @@ pub(crate) struct TaskListService {
     solution: Entity<SolutionService>,
     /// The open documents.
     documents: Entity<DocumentWell>,
-    /// For whom the list is.
+    /// Who has asked for the list.
     readers: Readers,
     /// What is known of every file that was looked through.
     records: Arc<FileRecords>,
-    /// The rows of the window, with every task.
+    /// The rows of a person's window, with every task.
     rows: TaskRows,
+    /// The rows that automation gives, with the tasks of the files open to agents (TASKLIST-064). They are those of the window while every file is open
+    /// to agents, and none while the folders of the agents have changed since every file was checked.
+    given_rows: TaskRows,
+    /// The folder of the open solution and where its name leads, as they were when the folders of the agents changed last.
+    solution_folder: Option<(PathBuf, Option<PathBuf>)>,
+    /// How often the folders of the agents have changed.
+    folder_changes: u64,
+    /// How often they had changed when the last round began that looked through every file and is done.
+    folder_changes_checked: u64,
     /// The edits of open documents since their tasks were found.
     edits: Arc<PendingEdits>,
     /// The rows that are selected (TASKLIST-040).
     selection: ListSelection<TaskRows>,
     /// What finds the tasks in a text, with the tokens of now.
     finder: Arc<TokenFinder>,
-    /// The id of the next new task.
-    ids: Arc<AtomicU64>,
+    /// What gives the new tasks their ids.
+    ids: Arc<TaskIds>,
     /// The scope (TASKLIST-035). It is the entire solution each time Rustide starts.
     scope: TaskScope,
     /// The text of the search box (TASKLIST-036).
@@ -158,13 +171,15 @@ impl Wanted {
 
 impl RoundResult {
     /// Does the work of a round: looks through the files of `scan`, if there is one, and works out the rows for `view` of the tasks then, which are those
-    /// of `list` when no file was looked through.
-    fn of(scan: Option<TaskScan>, view: ChosenView, list: Arc<TaskList>) -> Self {
+    /// of `lists` when no file was looked through. `folder_changes` says how often the folders of the agents had changed when the round began.
+    fn of(scan: Option<TaskScan>, view: ChosenView, lists: TaskLists, folder_changes: u64) -> Self {
         let was_everything = scan.as_ref().is_some_and(|looked| matches!(looked.files, ScannedFiles::Everything(_)));
         let records = scan.map(TaskScan::run);
-        let tasks = records.as_ref().map_or(list, |known| Arc::new(known.list()));
-        let arrangement = Arrangement::new(&tasks, &view.resolve());
-        Self { records, list: tasks, arrangement, was_everything }
+        let tasks = records.as_ref().map_or(lists, FileRecords::lists);
+        let resolved = view.resolve();
+        let arrangement = Arrangement::new(&tasks.everything, &resolved);
+        let given_arrangement = (!Arc::ptr_eq(&tasks.everything, &tasks.given)).then(|| Arrangement::new(&tasks.given, &resolved));
+        Self { records, lists: tasks, arrangement, given_arrangement, was_everything, folder_changes }
     }
 }
 
@@ -176,19 +191,24 @@ impl TaskListService {
             context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
             context.observe(documents, |this, _, observer_context| this.follow_documents(observer_context)),
             context.observe_global::<SettingsRegistry>(Self::follow_settings),
-            context.observe_global::<AgentFolders>(Self::follow_folders),
+            context.observe_global::<AgentFolders>(Self::follow_usable_folders),
             context.observe_global::<ClosedFolders>(Self::follow_folders),
         ];
+        let solution_folder = solution_folder(solution, context);
         Self {
             solution: solution.clone(),
             documents: documents.clone(),
             readers: Readers::Nobody,
             records: Arc::default(),
             rows: TaskRows::default(),
+            given_rows: TaskRows::default(),
+            solution_folder,
+            folder_changes: 0,
+            folder_changes_checked: 0,
             edits: Arc::default(),
             selection: ListSelection::default(),
             finder: Arc::new(TokenFinder::new(&SettingsRegistry::get(context, &TOKENS_SETTING), 0)),
-            ids: Arc::new(AtomicU64::new(1)),
+            ids: Arc::default(),
             scope: TaskScope::default(),
             search: String::new(),
             sorting: None,
@@ -220,9 +240,24 @@ impl TaskListService {
         );
     }
 
-    /// Returns the rows of the window, with every task.
+    /// Returns the rows of a person's window, with every task.
     pub(crate) const fn rows(&self) -> &TaskRows {
         &self.rows
+    }
+
+    /// Returns the rows that automation gives, which have no task of a file that is not open to agents (TASKLIST-064). The states are made of these,
+    /// because a state does not know who reads it.
+    pub(crate) const fn given_rows(&self) -> &TaskRows {
+        &self.given_rows
+    }
+
+    /// Returns the rows that a command acts on which runs on behalf of `origin`: those that automation gives for an agent, and those of the window for a
+    /// person and for Rustide itself (TASKLIST-065).
+    pub(crate) const fn rows_of(&self, origin: CommandOrigin) -> &TaskRows {
+        match origin {
+            CommandOrigin::Agent(_) => &self.given_rows,
+            CommandOrigin::User | CommandOrigin::Rustide => &self.rows,
+        }
     }
 
     /// Returns which rows are selected.
@@ -245,8 +280,8 @@ impl TaskListService {
         self.sorting
     }
 
-    /// Returns whether a person has asked for the list, so that every file is read.
-    pub(crate) fn is_the_users(&self) -> bool {
+    /// Returns whether every file is read, because a person has asked for the list.
+    pub(crate) fn reads_everything(&self) -> bool {
         self.readers == Readers::Person
     }
 
@@ -260,21 +295,36 @@ impl TaskListService {
         self.is_scanning || self.wanted.has_scan() || self.wanted_later.has_scan()
     }
 
-    /// Returns the text that stands in place of the tasks while none is shown (TASKLIST-005), or `None` for a list that is blank.
+    /// Returns the text that stands in a person's window in place of the tasks while none is shown (TASKLIST-005), or `None` for a list that is blank.
     pub(crate) fn message(&self, app: &App) -> Option<&'static str> {
+        self.message_of(&self.rows, self.has_looked, app)
+    }
+
+    /// Returns the text in place of the tasks as automation gives it, which goes by the tasks that it gives (TASKLIST-064).
+    pub(crate) fn given_message(&self, app: &App) -> Option<&'static str> {
+        self.message_of(&self.given_rows, self.has_looked && self.are_folders_checked(), app)
+    }
+
+    /// Returns the text that stands in place of `rows` while they are none. `has_looked` says whether every file was looked through for them.
+    fn message_of(&self, rows: &TaskRows, has_looked: bool, app: &App) -> Option<&'static str> {
         let has_something_open = self.solution.read(app).session().is_some() || !self.open.is_empty();
-        if self.rows.row_count() > 0 || self.readers == Readers::Nobody || !has_something_open {
+        if rows.row_count() > 0 || self.readers == Readers::Nobody || !has_something_open {
             return None;
         }
-        Some(match (self.rows.list().tasks().is_empty(), self.has_looked) {
+        Some(match (rows.list().tasks().is_empty(), has_looked) {
             (false, _) => "No task matches the filters.",
             (true, false) => "Looking for task comments...",
             (true, true) => "No task comments.",
         })
     }
 
-    /// Takes note that the list is asked for on behalf of `origin`, and looks for tasks when the list is for more readers than before, so also when it is
-    /// the first to ask (TASKLIST-020). The list of agents becomes the user's once a person asks, and never an agent's again (TASKLIST-064).
+    /// Returns whether every file was checked since the folders of the agents changed last, so that it is known which files are open to agents.
+    const fn are_folders_checked(&self) -> bool {
+        self.folder_changes_checked == self.folder_changes
+    }
+
+    /// Takes note that the list is asked for on behalf of `origin`, and looks for tasks when more is to be read than before, so also when it is the
+    /// first to ask (TASKLIST-020). Once a person has asked, every file is read from then on (TASKLIST-064).
     pub(crate) fn ask(&mut self, origin: CommandOrigin, context: &mut Context<'_, Self>) {
         if self.add_reader(origin, context) {
             self.look_again(context);
@@ -288,7 +338,7 @@ impl TaskListService {
         self.look_again(context);
     }
 
-    /// Takes note that the list is for `origin` too, and returns whether it is for more readers than before.
+    /// Takes note that `origin` asks for the list too, and returns whether more is to be read than before.
     fn add_reader(&mut self, origin: CommandOrigin, context: &Context<'_, Self>) -> bool {
         if self.readers == Readers::Nobody {
             // What happened while nobody had asked was not followed.
@@ -302,18 +352,7 @@ impl TaskListService {
         match origin {
             // Rustide itself may use every file, as a person may.
             CommandOrigin::User | CommandOrigin::Rustide => mem::replace(&mut self.readers, Readers::Person) != Readers::Person,
-            CommandOrigin::Agent(connection) => match &mut self.readers {
-                Readers::Person => false,
-                Readers::Agents(known) if known.contains(&connection) => false,
-                Readers::Agents(known) => {
-                    known.push(connection);
-                    true
-                }
-                Readers::Nobody => {
-                    self.readers = Readers::Agents(vec![connection]);
-                    true
-                }
-            },
+            CommandOrigin::Agent(_) => self.readers == Readers::Nobody && mem::replace(&mut self.readers, Readers::Agents) == Readers::Nobody,
         }
     }
 
@@ -353,13 +392,13 @@ impl TaskListService {
         }
     }
 
-    /// Collapses the group that commands call `identity` if it is expanded, and expands it if it is collapsed (TASKLIST-038).
+    /// Collapses the group that commands call `identity` if it is expanded, and expands it if it is collapsed (TASKLIST-038), on behalf of `origin`.
     ///
     /// # Errors
     ///
-    /// Returns that there is no such group.
-    pub(crate) fn toggle_group(&mut self, identity: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let key = self.rows.group(identity).ok_or_else(|| no_group(identity))?.key;
+    /// Returns that there is no such group, which is so for an agent when automation gives no task of the group (TASKLIST-065).
+    pub(crate) fn toggle_group(&mut self, identity: &str, origin: CommandOrigin, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let key = self.rows_of(origin).group(identity).ok_or_else(|| no_group(identity))?.key;
         let collapsed = Arc::make_mut(&mut self.collapsed);
         if !collapsed.remove(&key) {
             collapsed.insert(key);
@@ -368,69 +407,75 @@ impl TaskListService {
         Ok(())
     }
 
-    /// Selects the task `id` in the way `change` says (TASKLIST-040).
+    /// Selects the task `id` in the way `change` says (TASKLIST-040), on behalf of `origin`.
     ///
     /// # Errors
     ///
-    /// Returns why nothing was selected: no task has that id, or the window does not show the task.
-    pub(crate) fn select_task(&mut self, id: u64, change: SelectionChange, context: &mut Context<'_, Self>) -> Result<(), String> {
-        self.rows.list().task(id).ok_or_else(|| no_task(id))?;
-        if self.rows.position(TaskRowKey::Task(id)).is_none() {
+    /// Returns why nothing was selected: no task has that id, which is so for an agent when automation does not give the task (TASKLIST-065), or the
+    /// window does not show the task.
+    pub(crate) fn select_task(&mut self, id: u64, change: (SelectionChange, CommandOrigin), context: &mut Context<'_, Self>) -> Result<(), String> {
+        let rows = self.rows_of(change.1);
+        rows.list().task(id).ok_or_else(|| no_task(id))?;
+        if rows.position(TaskRowKey::Task(id)).is_none() {
             return Err(format!("The Task List does not show the task {id}: the scope, the search or a collapsed group hides it."));
         }
         self.select(TaskRowKey::Task(id), change, context);
         Ok(())
     }
 
-    /// Selects the row of the group that commands call `identity` in the way `change` says.
+    /// Selects the row of the group that commands call `identity` in the way `change` says, on behalf of `origin`.
     ///
     /// # Errors
     ///
-    /// Returns that there is no such group.
-    pub(crate) fn select_group(&mut self, identity: &str, change: SelectionChange, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let key = self.rows.group(identity).ok_or_else(|| no_group(identity))?.key;
+    /// Returns that there is no such group, which is so for an agent when automation gives no task of the group (TASKLIST-065).
+    pub(crate) fn select_group(&mut self, identity: &str, change: (SelectionChange, CommandOrigin), context: &mut Context<'_, Self>) -> Result<(), String> {
+        let key = self.rows_of(change.1).group(identity).ok_or_else(|| no_group(identity))?.key;
         self.select(TaskRowKey::Group(key), change, context);
         Ok(())
     }
 
-    /// Selects the task `id` alone if the window shows it, as going to a task does (TASKLIST-041).
-    pub(crate) fn select_if_shown(&mut self, id: u64, context: &mut Context<'_, Self>) {
-        if self.rows.position(TaskRowKey::Task(id)).is_some() {
-            self.select(TaskRowKey::Task(id), SelectionChange::Only, context);
+    /// Selects the task `id` alone if the rows of `origin` show it, as going to a task does (TASKLIST-041).
+    pub(crate) fn select_if_shown(&mut self, id: u64, origin: CommandOrigin, context: &mut Context<'_, Self>) {
+        if self.rows_of(origin).position(TaskRowKey::Task(id)).is_some() {
+            self.select(TaskRowKey::Task(id), (SelectionChange::Only, origin), context);
         }
     }
 
-    /// Returns the file of the task `id` and where its token stands now.
+    /// Returns the file of the task `id` and where its token stands now, for a command that runs on behalf of `origin`.
     ///
     /// # Errors
     ///
-    /// Returns that no task has that id.
-    pub(crate) fn place_of(&self, id: u64) -> Result<(PathBuf, TaskPlace), String> {
-        let task = self.rows.list().task(id).ok_or_else(|| no_task(id))?;
-        Ok((task.file.path.clone(), self.rows.place_of(task)))
+    /// Returns that no task has that id, which is so for an agent when automation does not give the task (TASKLIST-065).
+    pub(crate) fn place_of(&self, id: u64, origin: CommandOrigin) -> Result<(PathBuf, TaskPlace), String> {
+        let rows = self.rows_of(origin);
+        let task = rows.list().task(id).ok_or_else(|| no_task(id))?;
+        Ok((task.file.path.clone(), rows.place_of(task)))
     }
 
-    /// Returns the position of the row that Next Task and Previous Task go on from: the one selected last, if it is shown (TASKLIST-042).
-    pub(crate) fn current_position(&self) -> Option<usize> {
-        self.selection.current(&self.rows).and_then(|key| self.rows.position(key))
+    /// Returns the position, among the rows of `origin`, of the row that Next Task and Previous Task go on from: the one selected last, if it is shown
+    /// there (TASKLIST-042).
+    pub(crate) fn current_position(&self, origin: CommandOrigin) -> Option<usize> {
+        let rows = self.rows_of(origin);
+        self.selection.current(rows).and_then(|key| rows.position(key))
     }
 
-    /// Returns whether a task that is shown is selected, so that Copy has something to write (TASKLIST-043).
-    pub(crate) fn has_selected_task(&self) -> bool {
-        self.selected_positions().next().is_some()
+    /// Returns whether a task that the rows of `origin` show is selected, so that Copy has something to write (TASKLIST-043).
+    pub(crate) fn has_selected_task(&self, origin: CommandOrigin) -> bool {
+        self.selected_positions(self.rows_of(origin)).next().is_some()
     }
 
     /// Puts a line for each selected task on the clipboard, in the order shown: the cells of the columns shown with tabs between them, the priority as its
-    /// word (TASKLIST-043).
+    /// word (TASKLIST-043). On behalf of an agent these are the selected tasks that automation gives (TASKLIST-064).
     ///
     /// # Errors
     ///
     /// Returns that no task is selected.
-    pub(crate) fn copy_selected(&self, app: &App) -> Result<(), String> {
-        let mut positions: Vec<usize> = self.selected_positions().collect();
+    pub(crate) fn copy_selected(&self, origin: CommandOrigin, app: &App) -> Result<(), String> {
+        let rows = self.rows_of(origin);
+        let mut positions: Vec<usize> = self.selected_positions(rows).collect();
         positions.sort_unstable();
         let columns = TaskColumn::shown(&SettingsRegistry::get(app, &COLUMNS_SETTING));
-        let line = |position: usize| match self.rows.row(position)? {
+        let line = |position: usize| match rows.row(position)? {
             TaskRow::Task { task, place, .. } => Some(columns.iter().map(|column| task.text(*column, place)).collect::<Vec<_>>().join("\t")),
             TaskRow::Group(_) => None,
         };
@@ -442,10 +487,10 @@ impl TaskListService {
         Ok(())
     }
 
-    /// Returns the tasks in `part` of all that were found, whatever the window shows of them, and how far looking is (TASKLIST-060). The work for it
-    /// depends on the number of those tasks only (LONGSTATE-030).
+    /// Returns the tasks in `part` of all that automation gives, whatever the window shows of them, and how far looking is (TASKLIST-060,
+    /// TASKLIST-064). The work for it depends on the number of those tasks only (LONGSTATE-030).
     pub(crate) fn entries_state(&self, part: StatePart) -> Value {
-        let list = self.rows.list();
+        let list = self.given_rows.list();
         let tasks = list.tasks().iter().skip(part.start()).take(part.count());
         let tokens = self.finder.tokens().tokens().iter().map(|token| json!({ "name": token.name, "priority": token.priority.name() }));
         json!({
@@ -461,9 +506,9 @@ impl TaskListService {
         })
     }
 
-    /// Returns what automation shows of `task`.
+    /// Returns what automation shows of `task`, which is one that it gives.
     fn entry_state(&self, task: &Task) -> Value {
-        let place = self.rows.place_of(task);
+        let place = self.given_rows.place_of(task);
         let key = TaskRowKey::Task(task.id);
         json!({
             "id": task.id,
@@ -483,15 +528,17 @@ impl TaskListService {
         self.selection.contains(key) && self.rows.position(key).is_some()
     }
 
-    /// Returns the positions of the selected tasks that are shown, in no particular order.
-    fn selected_positions(&self) -> impl Iterator<Item = usize> {
+    /// Returns the positions in `rows` of the selected tasks that these show, in no particular order.
+    fn selected_positions(&self, rows: &TaskRows) -> impl Iterator<Item = usize> {
         let tasks = self.selection.keys().filter(|key| matches!(key, TaskRowKey::Task(_)));
-        tasks.filter_map(|key| self.rows.position(key))
+        tasks.filter_map(|key| rows.position(key))
     }
 
-    /// Selects the row `key` in the way `change` says.
-    fn select(&mut self, key: TaskRowKey, change: SelectionChange, context: &mut Context<'_, Self>) {
-        let replaced = self.selection.select(&self.rows, key, change);
+    /// Selects the row `key` in the way `change` says, among the rows of the one on whose behalf this happens, which `change` names too. So a range that
+    /// an agent selects holds only tasks that automation gives (TASKLIST-065).
+    fn select(&mut self, key: TaskRowKey, (change, origin): (SelectionChange, CommandOrigin), context: &mut Context<'_, Self>) {
+        let rows = self.rows_of(origin).clone();
+        let replaced = self.selection.select(&rows, key, change);
         drop_in_background(replaced, context);
         context.notify();
     }
@@ -564,18 +611,23 @@ impl TaskListService {
                 let file = FileKey::of(path);
                 if self.records.files.contains_key(&file) {
                     Arc::make_mut(&mut self.edits).add(file, after.version(), edit.clone());
-                    self.rows = self.rows.with_edits(Arc::clone(&self.edits));
-                    context.notify();
+                    self.move_tasks(context);
                 }
             }
             DocumentEditsEvent::Discarded { path } => {
                 Arc::make_mut(&mut self.edits).forget(&FileKey::of(path));
-                self.rows = self.rows.with_edits(Arc::clone(&self.edits));
-                context.notify();
+                self.move_tasks(context);
             }
             // The document stays open, and the list has its text.
             DocumentEditsEvent::Saved { .. } => {}
         }
+    }
+
+    /// Shows the tasks where the edits have moved them to.
+    fn move_tasks(&mut self, context: &mut Context<'_, Self>) {
+        self.rows = self.rows.with_edits(Arc::clone(&self.edits));
+        self.given_rows = self.given_rows.with_edits(Arc::clone(&self.edits));
+        context.notify();
     }
 
     /// Looks through every file again when the tokens have changed (TASKLIST-013), and works out the rows again when the columns or the grouping have.
@@ -594,11 +646,27 @@ impl TaskListService {
         }
     }
 
-    /// Looks through every file again when the folders that agents may use have changed, while the list is for agents (TASKLIST-064).
-    fn follow_folders(&mut self, context: &mut Context<'_, Self>) {
-        if matches!(self.readers, Readers::Agents(_)) {
-            self.look_again(context);
+    /// Checks every file again when the folder of the solution is another one, which is what every agent may use (TASKLIST-064). The folders that one
+    /// agent was given change nothing here: automation gives the same to all.
+    fn follow_usable_folders(&mut self, context: &mut Context<'_, Self>) {
+        let now = solution_folder(&self.solution, context);
+        if now != self.solution_folder {
+            self.solution_folder = now;
+            self.follow_folders(context);
         }
+    }
+
+    /// Takes back what automation gives when the folders that agents may use have changed, until every file was checked again, which begins here
+    /// (TASKLIST-064). A person's window keeps its tasks.
+    fn follow_folders(&mut self, context: &mut Context<'_, Self>) {
+        self.folder_changes = self.folder_changes.saturating_add(1);
+        if self.readers == Readers::Nobody {
+            // Nothing was read yet, and whoever asks first makes every file be checked.
+            return;
+        }
+        drop_in_background(mem::take(&mut self.given_rows), context);
+        self.look_again(context);
+        context.notify();
     }
 
     /// Does `work` once [`PAUSE`] is over. A pause that runs begins again if `restarts` says so, so that the work waits for the last of several changes.
@@ -632,10 +700,11 @@ impl TaskListService {
         let scan = wanted.has_scan().then(|| self.scan(wanted, context));
         let view = self.chosen_view(context);
         self.arranged_for = (view.shown_columns.clone(), view.grouping);
-        let list = Arc::clone(self.rows.list());
+        let lists = TaskLists { everything: Arc::clone(self.rows.list()), given: Arc::clone(self.given_rows.list()) };
+        let folder_changes = self.folder_changes;
         self.is_scanning = scan.is_some();
         self.round = Some(context.spawn(async move |service, task_context| {
-            let done = task_context.background_spawn(async move { RoundResult::of(scan, view, list) }).await;
+            let done = task_context.background_spawn(async move { RoundResult::of(scan, view, lists, folder_changes) }).await;
             let applied = service.update(task_context, |this, update_context| this.finish_round(done, update_context));
             if applied.is_err() {
                 tracing::debug!("the Task List was gone before it had looked through the files");
@@ -649,6 +718,9 @@ impl TaskListService {
         self.round = None;
         self.is_scanning = false;
         self.has_looked |= done.was_everything;
+        if done.was_everything {
+            self.folder_changes_checked = done.folder_changes;
+        }
         if let Some(records) = done.records {
             Arc::make_mut(&mut self.edits).keep(|file| match records.files.get(file).map(|record| record.source) {
                 Some(TaskSource::Document(version)) => KeptEdits::After(version),
@@ -657,8 +729,15 @@ impl TaskListService {
             });
             drop_in_background(mem::replace(&mut self.records, Arc::new(records)), context);
         }
-        let rows = TaskRows::new(done.list, Arc::new(done.arrangement), Arc::clone(&self.edits));
+        let rows = TaskRows::new(done.lists.everything, Arc::new(done.arrangement), Arc::clone(&self.edits));
+        let given_rows = match done.given_arrangement {
+            // Which files are open to agents is not known while their folders have changed since every file was checked.
+            _ if !self.are_folders_checked() => TaskRows::default(),
+            Some(arrangement) => TaskRows::new(done.lists.given, Arc::new(arrangement), Arc::clone(&self.edits)),
+            None => rows.clone(),
+        };
         drop_in_background(mem::replace(&mut self.rows, rows), context);
+        drop_in_background(mem::replace(&mut self.given_rows, given_rows), context);
         self.start_round(context);
         context.notify();
     }
@@ -668,21 +747,16 @@ impl TaskListService {
         let files = if wanted.everything { ScannedFiles::Everything(self.solution.read(context).tree()) } else { ScannedFiles::Files(wanted.files) };
         let entries = self.documents.read(context).documents();
         let documents = entries.into_iter().map(|entry| OpenDocument { path: entry.path().to_path_buf(), text: entry.text_snapshot(context) }).collect();
-        let connections = match &self.readers {
-            Readers::Agents(connections) => connections.clone(),
-            Readers::Nobody | Readers::Person => Vec::new(),
-        };
-        // Each of them may use what it may use now, not what it could when it asked.
-        let access_of = |connection: Option<AgentConnectionId>, app: &mut App| {
-            CommandDispatcher::run_for(app, CommandOrigin::Agent(connection), |agent_app| FileAccess::now(agent_app))
-        };
+        // What every agent may use is what one may use that was given no folders of its own, as it is now.
+        let agents = CommandDispatcher::run_for(context, CommandOrigin::Agent(None), |agent_app| FileAccess::now(agent_app));
         TaskScan {
             files,
             documents,
             known: Arc::clone(&self.records),
             finder: Arc::clone(&self.finder),
             providers: StructureProviders::now(context),
-            agents: connections.into_iter().map(|connection| access_of(connection, context)).collect(),
+            agents,
+            reads_everything: self.reads_everything(),
             ids: Arc::clone(&self.ids),
         }
     }
@@ -701,6 +775,12 @@ impl TaskListService {
             collapsed: Arc::clone(&self.collapsed),
         }
     }
+}
+
+/// Returns the folder of the solution that is open in `solution`, and where its name leads if that is known.
+fn solution_folder(solution: &Entity<SolutionService>, app: &App) -> Option<(PathBuf, Option<PathBuf>)> {
+    let file = solution.read(app).session()?.solution();
+    Some((file.folder().to_path_buf(), file.followed_folder().map(Path::to_path_buf)))
 }
 
 /// Returns the columns that the settings show and the column that they group by.
@@ -728,3 +808,7 @@ fn no_task(id: u64) -> String {
 fn no_group(identity: &str) -> String {
     format!("The Task List has no group called \"{identity}\".")
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/task_list_service.rs"]
+mod tests;

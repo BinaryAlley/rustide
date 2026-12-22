@@ -42,11 +42,17 @@ pub(crate) const SELECT: &str = "task-list.select-entry";
 /// Goes to the task whose id is the argument `entry` (TASKLIST-041).
 pub(crate) const OPEN: &str = "task-list.open-entry";
 
+/// Puts the selected tasks on the clipboard (TASKLIST-043).
+pub(crate) const COPY: &str = "task-list.copy";
+
 /// Longer than the list waits after an edit before it looks at the document again.
 const PAUSE: Duration = Duration::from_secs(2);
 
 /// The size of the main window.
 const WINDOW_SIZE: (f32, f32) = (1600.0, 2000.0);
+
+/// More rows than the main window has room for.
+const MOST_DRAWN_ROWS: usize = 1_000;
 
 /// The shell with the Task List's window and the text editor.
 pub(crate) struct TaskListShell {
@@ -295,6 +301,21 @@ impl TaskListShell {
         Some((active, self.active_document().pointer("/selection/head").and_then(Value::as_u64)?))
     }
 
+    /// Returns what a person sees in `window`, which automation does not give for files that are not open to agents (TASKLIST-064): the lines that Copy
+    /// writes after the person has selected every row that is drawn, by a click on the first and a click with Shift on the last. Each line has the cells
+    /// of the columns shown, with tabs between them.
+    pub(crate) fn copied_by_a_person(&self, window: &mut VisualTestContext) -> Vec<String> {
+        self.settle();
+        window.run_until_parked();
+        let drawn = (0..MOST_DRAWN_ROWS).take_while(|index| window.debug_bounds(row_selector(*index)).is_some()).count();
+        let Some(last) = drawn.checked_sub(1) else { return Vec::new() };
+        click(window, row_selector(0));
+        press_on(window, row_selector(last), MouseButton::Left, Modifiers::shift(), 1);
+        self.run(COPY, &[]);
+        let copied = window.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+        copied.lines().map(str::to_owned).collect()
+    }
+
     /// Opens the main window, with every command's shortcut bound, shows the Task List in it, and lets it draw.
     pub(crate) fn open_window(&mut self) -> VisualTestContext {
         let (solution, docking, documents) = (self.solution.clone(), self.docking.clone(), self.documents.clone());
@@ -320,7 +341,7 @@ impl TaskListShell {
 /// Shop/Shop.App/notes.txt      a text file, which has no comments
 /// Shop/Shop.Core/Orders.cs     line 2: UNDONE: cancel an order; line 4: UnresolvedMergeConflict in the totals
 /// Shop/Shop.Core/Empty.cs      no comment
-/// Outside/Shared.cs            line 1: TODO: share the prices; held by both projects
+/// Shop/Common/Shared.cs      line 1: TODO: share the prices; held by both projects
 /// Shop/docs/Sample.cs          line 1: TODO: write the sample; in a solution folder
 /// ```
 pub(crate) fn shop() -> SolutionOnDisk {
@@ -331,10 +352,10 @@ pub(crate) fn shop() -> SolutionOnDisk {
     files
         .write("Shop/Shop.Core/Orders.cs", "class Orders {\n    // UNDONE: cancel an order\n    int total;\n    // UnresolvedMergeConflict in the totals\n}\n");
     files.write("Shop/Shop.Core/Empty.cs", "class Empty { }\n");
-    files.write("Outside/Shared.cs", "// TODO: share the prices\n");
+    files.write("Shop/Common/Shared.cs", "// TODO: share the prices\n");
     files.write("Shop/docs/Sample.cs", "// TODO: write the sample\n");
-    files.add_project("Shop.Core", &["Shop/Shop.Core/Orders.cs", "Shop/Shop.Core/Empty.cs", "Outside/Shared.cs"]);
-    files.add_project("Shop.App", &["Shop/Shop.App/Program.cs", "Shop/Shop.App/Cart.cs", "Shop/Shop.App/notes.txt", "Outside/Shared.cs"]);
+    files.add_project("Shop.Core", &["Shop/Shop.Core/Orders.cs", "Shop/Shop.Core/Empty.cs", "Shop/Common/Shared.cs"]);
+    files.add_project("Shop.App", &["Shop/Shop.App/Program.cs", "Shop/Shop.App/Cart.cs", "Shop/Shop.App/notes.txt", "Shop/Common/Shared.cs"]);
     files.add_solution_item("Shop/docs/Sample.cs");
     files
 }

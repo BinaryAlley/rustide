@@ -478,6 +478,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Scope**: which tasks the Task List shows: those of the entire solution, the current project, the open documents,
   the changed documents or the current document (`TaskScope`).
 - **Unread file**: a file of the solution that could not be read, so that the Task List does not know its tasks.
-- **Left-out file**: a file that is not read because the agent that asked for the tasks may not use it.
+- **Open to agents**: said of a file that every agent may use, which is one that an agent without folders of its own
+  may use. Automation **gives** the tasks of these files only (`TaskLists`), and a person's window shows every task.
+- **Left-out file**: a file that is not open to agents, so that automation gives none of its tasks.
 - **Pending edit**: an edit of a document that its tasks have not been found again after (`PendingEdits`). Until then
   the tasks stay on their lines, moved with the edits.

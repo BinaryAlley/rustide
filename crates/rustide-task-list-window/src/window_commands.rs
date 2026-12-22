@@ -3,7 +3,7 @@
 use std::{collections::HashSet, ops::Range, rc::Rc};
 
 use gpui::{App, Context, Entity};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
 use rustide_user_interface::{
     ColumnSorting, CommandDispatcher, CommandHandler, DocumentWell, SelectionChange, SettingsRegistry, SortDirection, StatusMessage, open_at_place,
 };
@@ -190,10 +190,16 @@ fn changing(
     })
 }
 
+/// Returns on whose behalf the command runs that is being handled. An agent's commands act on the tasks that automation gives, and a person's on every
+/// task (TASKLIST-065).
+fn origin(app: &App) -> CommandOrigin {
+    CommandDispatcher::origin(app)
+}
+
 /// Registers the commands that select tasks, go to them and copy them (TASKLIST-040 to TASKLIST-043).
 fn register_task_commands(app: &mut App, service: &Entity<TaskListService>, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
     let select = asking(service, |arguments, asked, handler_app| {
-        let change = selection_change(arguments)?;
+        let change = (selection_change(arguments)?, origin(handler_app));
         match (arguments.get("entry"), arguments.get("group")) {
             (Some(_), Some(_)) => Err("Either entry or group is given, not both.".to_owned()),
             (Some(text), None) => {
@@ -208,10 +214,11 @@ fn register_task_commands(app: &mut App, service: &Entity<TaskListService>, docu
     let opened_in = documents.clone();
     let open = asking(service, move |arguments, asked, handler_app| {
         let id = task_id(argument(arguments, "entry")?)?;
-        let (path, place) = asked.read(handler_app).place_of(id)?;
+        let runs_for = origin(handler_app);
+        let (path, place) = asked.read(handler_app).place_of(id, runs_for)?;
         // A file that the one who runs this may not open is refused here, and then nothing is selected (TASKLIST-065).
         open_at_place(&opened_in, &path, Some(caret_at(place)), handler_app)?;
-        asked.update(handler_app, |this, context| this.select_if_shown(id, context));
+        asked.update(handler_app, |this, context| this.select_if_shown(id, runs_for, context));
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(OPEN_ENTRY, "Go To Task").with_parameters(ENTRY_PARAMETERS), Some(open))?;
@@ -223,11 +230,11 @@ fn register_task_commands(app: &mut App, service: &Entity<TaskListService>, docu
         });
         CommandDispatcher::register(app, Command::new(command, label), Some(go))?;
     }
-    let copy = asking(service, |_, asked, handler_app| asked.read(handler_app).copy_selected(handler_app));
+    let copy = asking(service, |_, asked, handler_app| asked.read(handler_app).copy_selected(origin(handler_app), handler_app));
     let copy_command = Command::new(COPY, "Copy").with_shortcut("Ctrl+C").with_shortcut_context(TASK_LIST_KEY_CONTEXT).with_icon("copy");
     CommandDispatcher::register(app, copy_command, Some(copy))?;
     let copied = service.clone();
-    CommandDispatcher::set_enablement(app, COPY, Rc::new(move |enabled_app| copied.read(enabled_app).has_selected_task()));
+    CommandDispatcher::set_enablement(app, COPY, Rc::new(move |enabled_app| copied.read(enabled_app).has_selected_task(origin(enabled_app))));
     Ok(())
 }
 
@@ -263,7 +270,7 @@ fn register_view_commands(app: &mut App, service: &Entity<TaskListService>) -> R
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(GROUP_BY, "Group Task List").with_parameters(GROUPING_PARAMETERS), Some(group))?;
-    let toggle_group = changing(service, "group", TaskListService::toggle_group);
+    let toggle_group = changing(service, "group", |this, identity, context| this.toggle_group(identity, origin(context), context));
     let toggle_command = Command::new(TOGGLE_GROUP, "Collapse or Expand Group of Tasks").with_parameters(GROUP_PARAMETERS);
     CommandDispatcher::register(app, toggle_command, Some(toggle_group))
 }
@@ -314,13 +321,14 @@ pub(crate) fn context_menu(app: &App) -> Vec<MenuItem> {
     ]
 }
 
-/// Goes to the task after the one selected last, or to the one before it unless `is_forward`, in the order shown, and selects it (TASKLIST-042). A task
-/// whose file cannot be opened is passed over, which is how an agent stays out of the files it may not use (TASKLIST-065). When no task is left the
-/// status bar says so.
+/// Goes to the task after the one selected last, or to the one before it unless `is_forward`, in the order shown, and selects it (TASKLIST-042). For an
+/// agent these are the tasks that automation gives (TASKLIST-065). A task whose file cannot be opened is passed over. When no task is left the status bar
+/// says so.
 fn go_beside(service: &Entity<TaskListService>, documents: &Entity<DocumentWell>, is_forward: bool, app: &mut App) {
+    let runs_for = origin(app);
     let (rows, from) = {
         let tasks = service.read(app);
-        (tasks.rows().clone(), tasks.current_position())
+        (tasks.rows_of(runs_for).clone(), tasks.current_position(runs_for))
     };
     // Each file that cannot be opened is tried once.
     let mut refused: HashSet<&FileKey> = HashSet::new();
@@ -331,7 +339,7 @@ fn go_beside(service: &Entity<TaskListService>, documents: &Entity<DocumentWell>
         match open_at_place(documents, &task.file.path, Some(caret_at(place)), app) {
             Ok(()) => {
                 let id = task.id;
-                service.update(app, |this, context| this.select_if_shown(id, context));
+                service.update(app, |this, context| this.select_if_shown(id, runs_for, context));
                 return;
             }
             Err(reason) => {

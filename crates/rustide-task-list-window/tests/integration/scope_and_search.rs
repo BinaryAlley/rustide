@@ -49,7 +49,7 @@ fn set_scope_when_current_project_is_chosen_should_show_the_tasks_of_the_active_
     let files = shop();
     let mut shell = TaskListShell::new(&files).expect("the shell can be set up");
     let _window = shell.open_window();
-    let loose = files.write("Outside/Loose.cs", "// HACK: nobody holds this file\n");
+    let loose = files.write("Shop/Apart/Loose.cs", "// HACK: nobody holds this file\n");
     shell.open(&files.path("Shop/Shop.Core/Empty.cs"));
 
     // Act

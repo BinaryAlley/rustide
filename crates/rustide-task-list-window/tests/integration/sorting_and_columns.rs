@@ -125,7 +125,7 @@ fn toggle_column_when_run_for_each_column_should_show_the_hidden_ones_and_hide_t
     assert_eq!(at_first, ["priority", "description", "project", "file", "line"]);
     assert_eq!(outcomes, [(); 7].map(|()| CommandOutcome::Completed));
     assert_eq!(toggled, ["path", "column"]);
-    assert_eq!(cells, (Some(files.path("Outside").display().to_string()), Some("4".to_owned())));
+    assert_eq!(cells, (Some(files.path("Shop/Common").display().to_string()), Some("4".to_owned())));
     assert!(refused.iter().all(|outcome| matches!(outcome, CommandOutcome::Failed { message } if !message.is_empty())), "{refused:?}");
     assert!(shell.setting(COLUMNS_SETTING).is_object(), "the arrangement is a setting: {}", shell.setting(COLUMNS_SETTING));
 }

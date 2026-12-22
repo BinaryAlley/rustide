@@ -1,4 +1,4 @@
-//! The [`TaskList`] type: every task that was found, at one moment.
+//! The [`TaskList`] type: the tasks that were found, at one moment, and [`TaskLists`]: those for a person's window and those that automation gives.
 
 use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
@@ -29,19 +29,28 @@ pub(crate) struct Task {
     pub(crate) found: FoundTask,
 }
 
-/// Every task that was found, in the order of TASKLIST-030. It never changes: looking again makes another list.
+/// The tasks that were found, in the order of TASKLIST-030. It never changes: looking again makes another list.
 #[derive(Debug, Default)]
 pub(crate) struct TaskList {
     /// The tasks, in the order of the list.
     tasks: Vec<Task>,
     /// Where each task is, by its id.
     positions: HashMap<u64, usize>,
-    /// How many files could not be read as text (TASKLIST-014).
+    /// How many of its files could not be read as text (TASKLIST-014).
     pub(crate) unread_files: usize,
-    /// How many files were left out because an agent that asked for the list may not use them (TASKLIST-064).
+    /// How many files are not open to agents, so that automation gives no task of them (TASKLIST-064).
     pub(crate) files_left_out: usize,
     /// Whether there were more tasks than the list keeps (TASKLIST-014).
     pub(crate) is_cut_off: bool,
+}
+
+/// The tasks at one moment, for the two that read them (TASKLIST-064). A clone shares both lists.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct TaskLists {
+    /// Every task that was found, which a person's window shows.
+    pub(crate) everything: Arc<TaskList>,
+    /// The tasks of the files open to agents, which automation gives. It is the same list while every file that was read is open to them.
+    pub(crate) given: Arc<TaskList>,
 }
 
 impl Task {

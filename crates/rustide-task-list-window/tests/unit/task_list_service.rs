@@ -1,0 +1,284 @@
+//! Unit tests for [`TaskListService`]: the tasks that it keeps for a person's window and those that it keeps for automation, and on which of them its
+//! functions act for a person and for an agent.
+
+use std::{path::PathBuf, sync::Arc, time::Duration};
+
+use gpui::{AppContext as _, Context, Entity, TestAppContext};
+use rustide_commands::CommandOrigin;
+use rustide_editor::fixtures::FakeStructureProvider;
+use rustide_editor_view::{LanguageSupport, register_language};
+use rustide_user_interface::{DocumentWell, ListRows as _, SelectionChange, SettingsRegistry, SolutionService, StatePart};
+use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
+use serde_json::{Value, json};
+
+use crate::{
+    task_column::COLUMNS_SETTING,
+    task_list_service::TaskListService,
+    task_rows::{TaskRow, TaskRowKey, TaskRows},
+    task_token::TOKENS_SETTING,
+    task_view::{GROUPING_SETTING, GroupColumn},
+};
+
+/// An agent that was given no folders of its own.
+const AGENT: CommandOrigin = CommandOrigin::Agent(None);
+
+/// A person.
+const PERSON: CommandOrigin = CommandOrigin::User;
+
+/// The service with a solution open whose second project has its file outside the solution's folder, so that this file is not open to agents.
+struct Tasks {
+    /// The application.
+    context: TestAppContext,
+    /// The open solution.
+    solution: Entity<SolutionService>,
+    /// The service.
+    service: Entity<TaskListService>,
+    /// The files of the solution, which go with this.
+    _files: SolutionOnDisk,
+}
+
+impl Tasks {
+    /// Sets up the service with the sample solution open. Nobody has asked for the list yet.
+    ///
+    /// ```text
+    /// Shop/Alpha/First.cs    TODO: first      in the project Alpha
+    /// Outside/Hidden.cs      TODO: hidden     in the project Beta, outside the solution's folder
+    /// Shop/Gamma/Last.cs     TODO: last       in the project Gamma
+    /// ```
+    fn new() -> Result<Self, String> {
+        let mut files = SolutionOnDisk::new();
+        files.write("Shop/Alpha/First.cs", "// TODO: first\n");
+        files.write("Outside/Hidden.cs", "// TODO: hidden\n");
+        files.write("Shop/Gamma/Last.cs", "// TODO: last\n");
+        files.add_project("Alpha", &["Shop/Alpha/First.cs"]);
+        files.add_project("Beta", &["Outside/Hidden.cs"]);
+        files.add_project("Gamma", &["Shop/Gamma/Last.cs"]);
+        let context = TestAppContext::single();
+        let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+        let (solution, service) = context.update(|app| {
+            for registered in [
+                SettingsRegistry::register(app, &TOKENS_SETTING),
+                SettingsRegistry::register(app, &COLUMNS_SETTING),
+                SettingsRegistry::register(app, &GROUPING_SETTING),
+            ] {
+                registered.map_err(str::to_owned)?;
+            }
+            register_language(
+                app,
+                LanguageSupport {
+                    can_handle: |path| path.extension().is_some_and(|extension| extension == "cs"),
+                    structure_provider: Some(Arc::new(FakeStructureProvider)),
+                    line_comment: Some("//"),
+                    classifier: None,
+                    language_service: None,
+                    indentation_provider: None,
+                    bracket_pairs: None,
+                    opening_brace_style: None,
+                    new_file_contents: None,
+                },
+            );
+            let solution = app.new(|_| SolutionService::new(options));
+            let documents = app.new(|_| DocumentWell::new());
+            let service = app.new(|service_context| TaskListService::new(&solution, &documents, service_context));
+            Ok::<_, String>((solution, service))
+        })?;
+        let load = files.load();
+        context.update(|app| solution.update(app, |opened, solution_context| opened.open_load(load, solution_context)));
+        let tasks = Self { context, solution, service, _files: files };
+        tasks.settle();
+        Ok(tasks)
+    }
+
+    /// Lets everything that waits happen, and the pauses of the list pass.
+    fn settle(&self) {
+        self.context.run_until_parked();
+        self.context.executor().advance_clock(Duration::from_secs(2));
+        self.context.run_until_parked();
+    }
+
+    /// Asks for the list on behalf of `origin`, and waits until the files are looked through.
+    fn ask(&self, origin: CommandOrigin) {
+        self.context.update(|app| self.service.update(app, |service, context| service.ask(origin, context)));
+        self.settle();
+    }
+
+    /// Returns what `read` reads of the service.
+    fn read<T>(&self, read: impl FnOnce(&TaskListService) -> T) -> T {
+        self.context.read(|app| read(self.service.read(app)))
+    }
+
+    /// Does `change` with the service, and waits until the rows are worked out again.
+    fn change<T>(&self, change: impl FnOnce(&mut TaskListService, &mut Context<'_, TaskListService>) -> T) -> T {
+        let done = self.context.update(|app| self.service.update(app, change));
+        self.settle();
+        done
+    }
+
+    /// Returns the id of the task that says `description`, which a person's window has.
+    fn id_of(&self, description: &str) -> Option<u64> {
+        self.read(|service| service.rows().list().tasks().iter().find(|task| &*task.found.description == description).map(|task| task.id))
+    }
+
+    /// Returns the ids of the tasks first, hidden and last.
+    fn ids(&self) -> Result<[u64; 3], String> {
+        let id = |description: &str| self.id_of(description).ok_or_else(|| format!("the window has no task that says {description}"));
+        Ok([id("TODO: first")?, id("TODO: hidden")?, id("TODO: last")?])
+    }
+
+    /// Returns the lines on the clipboard.
+    fn copied(&self) -> Vec<String> {
+        let text = self.context.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+        text.lines().map(str::to_owned).collect()
+    }
+}
+
+/// Returns what the rows `rows` say, top down: the descriptions of the tasks, and the texts of the rows of the groups.
+fn texts(rows: &TaskRows) -> Vec<String> {
+    (0..rows.row_count())
+        .filter_map(|position| match rows.row(position)? {
+            TaskRow::Task { task, .. } => Some(task.found.description.to_string()),
+            TaskRow::Group(group) => Some(group.text()),
+        })
+        .collect()
+}
+
+/// Returns the field `field` of the state with the tasks.
+fn entries_field(tasks: &Tasks, field: &str) -> Value {
+    tasks.read(|service| service.entries_state(StatePart::default())).get(field).cloned().unwrap_or_default()
+}
+
+/// Covers TASKLIST-064: while only agents have asked, a file that is not open to agents is not read. Once a person has asked it is, and then the window
+/// has its tasks and automation has not.
+#[test]
+fn ask_when_a_person_asks_after_an_agent_should_read_the_other_files_for_the_window_only() {
+    // Arrange
+    let tasks = Tasks::new().expect("the service can be set up");
+
+    // Act
+    tasks.ask(AGENT);
+    let for_agents = tasks.read(|service| (texts(service.rows()), texts(service.given_rows()), service.reads_everything()));
+    let left_out_for_agents = entries_field(&tasks, "filesLeftOut");
+    tasks.ask(PERSON);
+    tasks.ask(AGENT);
+
+    // Assert
+    let both = ["TODO: first".to_owned(), "TODO: last".to_owned()];
+    assert_eq!(for_agents, (both.to_vec(), both.to_vec(), false));
+    assert_eq!(tasks.read(|service| texts(service.rows())), ["TODO: first", "TODO: hidden", "TODO: last"]);
+    assert_eq!(tasks.read(|service| (texts(service.given_rows()), service.reads_everything())), (both.to_vec(), true), "an agent's asking takes nothing back");
+    assert_eq!((left_out_for_agents, entries_field(&tasks, "filesLeftOut"), entries_field(&tasks, "entryCount")), (json!(1), json!(1), json!(2)));
+    assert_eq!(tasks.read(|service| (texts(service.rows_of(AGENT)).len(), texts(service.rows_of(PERSON)).len())), (2, 3));
+}
+
+/// Covers TASKLIST-065: for an agent a task that automation does not give is not there, and a range that it selects holds only the tasks given.
+#[test]
+fn select_task_when_an_agent_selects_should_act_on_the_tasks_that_automation_gives() {
+    // Arrange
+    let tasks = Tasks::new().expect("the service can be set up");
+    tasks.ask(PERSON);
+    let [first, hidden, last] = tasks.ids().expect("the window has the three tasks");
+    let selected = || tasks.read(|service| [first, hidden, last].map(|id| service.is_selected(TaskRowKey::Task(id))));
+
+    // Act
+    let refused = tasks.change(|service, context| service.select_task(hidden, (SelectionChange::Only, AGENT), context));
+    let place = tasks.read(|service| (service.place_of(hidden, AGENT).is_err(), service.place_of(hidden, PERSON).is_ok()));
+    tasks.change(|service, context| service.select_task(first, (SelectionChange::Only, AGENT), context)).expect("automation gives the first task");
+    tasks.change(|service, context| service.select_task(last, (SelectionChange::Range, AGENT), context)).expect("automation gives the last task");
+    let by_the_agent = selected();
+    tasks.change(|service, context| service.select_task(first, (SelectionChange::Only, PERSON), context)).expect("the window has the first task");
+    tasks.change(|service, context| service.select_task(last, (SelectionChange::Range, PERSON), context)).expect("the window has the last task");
+
+    // Assert
+    assert_eq!(refused, Err(format!("The Task List has no task with the id {hidden}.")));
+    assert_eq!(place, (true, true));
+    assert_eq!((by_the_agent, selected()), ([true, false, true], [true, true, true]));
+}
+
+/// Covers TASKLIST-064 and TASKLIST-065: what an agent copies holds only tasks that automation gives, and Next Task goes on from a row that it has.
+#[test]
+fn copy_selected_when_an_agent_copies_should_write_only_the_tasks_that_automation_gives() {
+    // Arrange
+    let tasks = Tasks::new().expect("the service can be set up");
+    tasks.ask(PERSON);
+    let [first, hidden, last] = tasks.ids().expect("the window has the three tasks");
+    tasks.change(|service, context| service.select_task(first, (SelectionChange::Only, PERSON), context)).expect("the window has the first task");
+    tasks.change(|service, context| service.select_task(last, (SelectionChange::Range, PERSON), context)).expect("the window has the last task");
+
+    // Act
+    tasks.context.update(|app| tasks.service.read(app).copy_selected(PERSON, app)).expect("a person has selected three tasks");
+    let by_a_person = tasks.copied();
+    tasks.context.update(|app| tasks.service.read(app).copy_selected(AGENT, app)).expect("two of the selected tasks are given");
+    let by_an_agent = tasks.copied();
+    tasks.change(|service, context| service.select_task(hidden, (SelectionChange::Only, PERSON), context)).expect("the window has the hidden task");
+    let of_the_hidden_one = tasks.context.update(|app| tasks.service.read(app).copy_selected(AGENT, app));
+    let has_selected = tasks.read(|service| (service.has_selected_task(AGENT), service.has_selected_task(PERSON)));
+    let goes_on_from = tasks.read(|service| (service.current_position(AGENT), service.current_position(PERSON)));
+
+    // Assert
+    let said = |lines: &[String]| lines.iter().filter_map(|line| line.split('\t').nth(1).map(str::to_owned)).collect::<Vec<_>>();
+    assert_eq!(said(&by_a_person), ["TODO: first", "TODO: hidden", "TODO: last"]);
+    assert_eq!(said(&by_an_agent), ["TODO: first", "TODO: last"]);
+    assert_eq!((of_the_hidden_one, has_selected), (Err("No task is selected.".to_owned()), (false, true)));
+    assert_eq!(goes_on_from, (None, Some(1)));
+}
+
+/// Covers TASKLIST-064 and TASKLIST-065: automation gives each group with the number of its tasks that it gives, and no group without one. For an agent
+/// such a group is not there.
+#[test]
+fn toggle_group_when_automation_gives_no_task_of_the_group_should_be_refused_for_an_agent() {
+    // Arrange
+    let tasks = Tasks::new().expect("the service can be set up");
+    tasks.ask(PERSON);
+    tasks.context.update(|app| SettingsRegistry::set(app, &GROUPING_SETTING, Some(GroupColumn::Project)));
+    tasks.settle();
+
+    // Act
+    let grouped = tasks.read(|service| (texts(service.rows()), texts(service.given_rows())));
+    let by_an_agent = tasks.change(|service, context| service.toggle_group("Beta", AGENT, context));
+    let selected_by_an_agent = tasks.change(|service, context| service.select_group("Beta", (SelectionChange::Only, AGENT), context));
+    let by_a_person = tasks.change(|service, context| service.toggle_group("Beta", PERSON, context));
+    tasks.change(|service, context| service.toggle_group("Alpha", AGENT, context)).expect("automation gives a task of the group");
+
+    // Assert
+    assert_eq!(grouped.0, ["Alpha (1)", "TODO: first", "Beta (1)", "TODO: hidden", "Gamma (1)", "TODO: last"]);
+    assert_eq!(grouped.1, ["Alpha (1)", "TODO: first", "Gamma (1)", "TODO: last"]);
+    let no_group = Err("The Task List has no group called \"Beta\".".to_owned());
+    assert_eq!((by_an_agent, selected_by_an_agent, by_a_person), (no_group.clone(), no_group, Ok(())));
+    assert_eq!(tasks.read(|service| texts(service.rows())), ["Alpha (1)", "Beta (1)", "Gamma (1)", "TODO: last"]);
+    assert_eq!(tasks.read(|service| texts(service.given_rows())), ["Alpha (1)", "Gamma (1)", "TODO: last"]);
+}
+
+/// Covers TASKLIST-005 and TASKLIST-064: the text of an empty list goes by the tasks that each of the two has.
+#[test]
+fn given_message_when_the_search_leaves_only_a_task_that_automation_does_not_give_should_say_that_no_task_matches() {
+    // Arrange
+    let tasks = Tasks::new().expect("the service can be set up");
+    tasks.ask(PERSON);
+
+    // Act
+    tasks.change(|service, context| service.set_search("hidden", context));
+
+    // Assert
+    let messages = tasks.context.read(|app| (tasks.service.read(app).message(app), tasks.service.read(app).given_message(app)));
+    assert_eq!(messages, (None, Some("No task matches the filters.")));
+    assert_eq!(tasks.read(|service| (texts(service.rows()), texts(service.given_rows()))), (vec!["TODO: hidden".to_owned()], Vec::new()));
+}
+
+/// Covers TASKLIST-064: when the folder of the solution is another one, automation gives no task until every file was checked again, and the window keeps
+/// its tasks meanwhile.
+#[test]
+fn follow_folders_when_the_solution_closes_should_take_back_what_automation_gives_at_once() {
+    // Arrange
+    let tasks = Tasks::new().expect("the service can be set up");
+    tasks.ask(PERSON);
+
+    // Act
+    tasks.context.update(|app| tasks.solution.update(app, SolutionService::close));
+    let at_once = tasks.read(|service| (texts(service.rows()).len(), texts(service.given_rows()).len()));
+    let is_looking = entries_field(&tasks, "isLooking");
+    tasks.settle();
+
+    // Assert
+    assert_eq!((at_once, is_looking), ((3, 0), json!(true)), "nothing is given while the files are checked again");
+    assert_eq!(tasks.read(|service| (texts(service.rows()).len(), texts(service.given_rows()).len())), (0, 0), "the tasks of the solution went with it");
+}

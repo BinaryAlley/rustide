@@ -43,7 +43,7 @@ fn show_when_the_solution_has_tasks_should_list_each_with_its_project_its_file_a
     let shared = task(&shell, "TODO: share the prices");
     assert_eq!(
         (text_in(&shared, "project"), text_in(&shared, "file"), text_in(&shared, "token"), text_in(&shared, "priority")),
-        ("Shop.App".to_owned(), files.path("Outside/Shared.cs").display().to_string(), "TODO".to_owned(), "normal".to_owned())
+        ("Shop.App".to_owned(), files.path("Shop/Common/Shared.cs").display().to_string(), "TODO".to_owned(), "normal".to_owned())
     );
     assert_eq!((shared.get("line"), shared.get("column")), (Some(&json!(1)), Some(&json!(4))));
     let small = task(&shell, "todo: empty the cart");
@@ -183,15 +183,18 @@ fn show_when_a_file_changed_on_the_disk_should_list_its_new_tasks_and_keep_the_i
 fn close_solution_when_a_document_stays_open_should_keep_only_its_tasks() {
     // Arrange
     let files = shop();
-    let shell = TaskListShell::shown(&files).expect("the shell can be set up");
+    let mut shell = TaskListShell::new(&files).expect("the shell can be set up");
+    let mut window = shell.open_window();
     shell.open(&files.path("Shop/Shop.App/Cart.cs"));
 
     // Act
     shell.close_solution();
 
     // Assert
-    assert_eq!(shell.descriptions(), ["HACK the total is rounded here", "todo: empty the cart"]);
-    assert_eq!(shell.tasks().first().and_then(|task| task.get("project")), Some(&Value::Null), "no solution, no project");
+    let lines = shell.copied_by_a_person(&mut window);
+    let cell = |line: usize, cell: usize| lines.get(line).and_then(|text| text.split('\t').nth(cell));
+    assert_eq!((lines.len(), cell(0, 1), cell(1, 1)), (2, Some("HACK the total is rounded here"), Some("todo: empty the cart")), "{lines:?}");
+    assert_eq!(cell(0, 2), Some(""), "no solution, no project");
 }
 
 /// Covers TASKLIST-022 and TASKLIST-023: when the tree of the solution changes, the tasks of the files that left go and those of the new ones come.
@@ -220,7 +223,7 @@ fn open_when_a_file_outside_the_solution_is_opened_should_list_its_tasks_while_i
     // Arrange
     let files = shop();
     let shell = TaskListShell::shown(&files).expect("the shell can be set up");
-    let loose = files.write("Outside/Loose.cs", "// HACK: nobody holds this file\n");
+    let loose = files.write("Shop/Apart/Loose.cs", "// HACK: nobody holds this file\n");
 
     // Act
     shell.open(&loose);

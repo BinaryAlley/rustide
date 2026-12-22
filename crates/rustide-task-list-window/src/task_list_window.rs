@@ -65,7 +65,7 @@ pub fn register_task_list_window(
     StateRegistry::register_long(
         app,
         ENTRIES_STATE,
-        "The tasks that the Task List found, whatever its window shows of them: each with its id, priority, token, description, project, file, line and column, and whether it is selected. It also says whether looking has begun and still goes on, the tokens, how many files could not be read, how many were left out because an agent may not use them, and whether tasks were left out for their number.",
+        "The tasks that the Task List found in the files that every AI agent may use, whatever its window shows of them: each with its id, priority, token, description, project, file, line and column, and whether it is selected. It also says whether looking has begun and still goes on, the tokens, how many of these files could not be read, how many files are left out because not every agent may use them, and whether tasks were left out for their number.",
         Rc::new(move |reader_app, part| listed.read(reader_app).entries_state(part)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -74,7 +74,7 @@ pub fn register_task_list_window(
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Task List's window: its toolbar, the scope, the text of the search box, the columns, the sorting, the grouping, the rows on the screen with the text of each column, the text in place of rows, and the context menu of a task or a heading. The state task-list.entries holds all tasks.",
+        "The Task List's window: its toolbar, the scope, the text of the search box, the columns, the sorting, the grouping, the rows on the screen with the text of each column, the text in place of rows, and the context menu of a task or a heading. Tasks of files that not every AI agent may use are left out. The state task-list.entries holds all the others.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -359,14 +359,18 @@ impl TaskListWindow {
         div().flex_none().capture_key_down(context.listener(Self::toolbar_key_down)).child(tool_window_toolbar(items, context))
     }
 
-    /// Returns what a person sees of the window (TASKLIST-062). Rows are on the screen only while the window is.
+    /// Returns what a person sees of the window, without the tasks that automation does not give (TASKLIST-062, TASKLIST-064). Rows are on the screen
+    /// only while the window is.
     fn state(&self, app: &App) -> Value {
         let (list, service) = (self.list.read(app), self.service.read(app));
         let is_scope_list_open = self.scope_list.is_some();
         let items = toolbar_items(service, &ActiveTheme::of(app).metrics, |scope_box, search_box| (scope_box.open_when(is_scope_list_open), search_box));
         let in_view = if self.docking.read(app).is_shown(TASK_LIST_WINDOW) { list.rows_on_screen(app) } else { 0..0 };
         let shown_columns = TaskColumn::shown(&SettingsRegistry::get(app, &COLUMNS_SETTING));
-        let rows: Vec<Value> = in_view.filter_map(|position| row_state(service, (list.rows(), position), &shown_columns)).collect();
+        // Of the rows on the screen, automation gives those that it has too, and each group with the number of its tasks that it gives (TASKLIST-064).
+        let given = service.given_rows();
+        let given_position = |position: usize| given.position(list.rows().key_at(position)?);
+        let rows: Vec<Value> = in_view.filter_map(|position| row_state(service, (given, given_position(position)?), &shown_columns)).collect();
         json!({
             "toolbar": toolbar_state(&items, app),
             "scope": service.scope().name(),
@@ -375,7 +379,7 @@ impl TaskListWindow {
             "sorting": service.sorting().map(|sorting| json!({ "column": sorting.column, "direction": sorting.direction.name() })),
             "grouping": SettingsRegistry::get(app, &GROUPING_SETTING).map(GroupColumn::name),
             "rows": rows,
-            "message": service.message(app),
+            "message": service.given_message(app),
             "contextMenu": menu_rows_state(&context_menu(app), app),
             "isContextMenuOpen": self.context_menu.is_some(),
             "isScopeListOpen": is_scope_list_open,
@@ -391,8 +395,8 @@ impl Focusable for TaskListWindow {
 
 impl Render for TaskListWindow {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
-        if !self.service.read(context).is_the_users() {
-            // A person sees the window, so the list is the user's from now on (TASKLIST-020, TASKLIST-064).
+        if !self.service.read(context).reads_everything() {
+            // A window shows the list, so every file is read from now on, for the person (TASKLIST-020, TASKLIST-064).
             let service = self.service.clone();
             context.defer(move |app| service.update(app, |tasks, service_context| tasks.ask(CommandOrigin::User, service_context)));
         }

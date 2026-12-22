@@ -5,16 +5,13 @@ use std::fs;
 use rustide_commands::CommandOutcome;
 use serde_json::json;
 
-use crate::task_list_shell::{OPEN, SELECT, SHOP_TASKS, TaskListShell, shop, text_in};
+use crate::task_list_shell::{COPY, OPEN, SELECT, SHOP_TASKS, TaskListShell, shop, text_in};
 
 /// Goes to the next task (TASKLIST-042).
 const NEXT: &str = "view.next-task";
 
 /// Goes to the previous task (TASKLIST-042).
 const PREVIOUS: &str = "view.previous-task";
-
-/// Copies the selected tasks (TASKLIST-043).
-const COPY: &str = "task-list.copy";
 
 /// Returns what a failed command said, or an empty text for any other outcome.
 fn refusal(outcome: &CommandOutcome) -> String {
@@ -158,7 +155,7 @@ fn next_task_when_run_again_and_again_should_go_through_the_tasks_and_begin_agai
     let after_the_last = (shell.run(NEXT, &[]), shell.selected());
 
     // Assert
-    assert_eq!(first, (CommandOutcome::Completed, vec!["TODO: share the prices".to_owned()], Some((files.path("Outside/Shared.cs"), 3))));
+    assert_eq!(first, (CommandOutcome::Completed, vec!["TODO: share the prices".to_owned()], Some((files.path("Shop/Common/Shared.cs"), 3))));
     assert_eq!(second, (CommandOutcome::Completed, vec!["HACK the total is rounded here".to_owned()]));
     assert_eq!(after_the_last.1, ["TODO: share the prices"]);
 }
