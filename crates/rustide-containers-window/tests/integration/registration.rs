@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use gpui::{AppContext as _, TestAppContext};
-use rustide_commands::CommandId;
-use rustide_containers_window::register_containers_window;
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_containers_window::{CONTAINERS_WINDOW, register_containers_window};
 use rustide_user_interface::{CommandDispatcher, DockingService};
 
 use crate::containers_shell::ContainersShell;
@@ -98,4 +98,24 @@ fn register_containers_window_when_called_should_give_its_commands_only_icons_we
     let missing: Vec<&(&str, &str)> = icons.iter().filter(|(_, icon)| !sources.join(format!("{icon}.pcraft")).is_file()).collect();
     assert_eq!(missing, Vec::<&(&str, &str)>::new());
     assert!(icons.iter().any(|(id, _)| *id == "view.containers"), "the window has a glyph: {icons:?}");
+}
+
+/// Covers CONTAINERS-002: the window is closed until its command shows it, also when nothing else stands below the documents.
+#[test]
+fn register_containers_window_when_called_should_leave_the_window_closed_until_its_command_shows_it() {
+    // Arrange
+    let context = TestAppContext::single();
+    let docking = context.update(|app| app.new(|_| DockingService::new(0.25)));
+    let is_shown = || context.read(|app| docking.read(app).is_shown(CONTAINERS_WINDOW));
+
+    // Act
+    let registered = context.update(|app| register_containers_window(app, &docking));
+    let at_first = is_shown();
+    let outcome = context.update(|app| CommandDispatcher::run(CommandId::new("view.containers"), &CommandArguments::default(), app));
+
+    // Assert
+    assert_eq!(registered, Ok(()));
+    assert!(!at_first, "nothing opens the window by itself");
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert!(is_shown(), "its command shows it");
 }

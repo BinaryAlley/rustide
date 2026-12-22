@@ -30,7 +30,8 @@ const MENU_PLACE: GroupPlace = GroupPlace::new(120);
 /// each with what an agent needs for it (CONTAINERS-100, CONTAINERS-101), the states `containers.window` and `containers.details`, the tool window in
 /// `docking`, and its row in View > Other Windows.
 ///
-/// The window reads nothing until it is shown, and then only with the clients that [`crate::use_container_engine_clients`] named.
+/// The window is closed until its command shows it (CONTAINERS-002). It reads nothing before that, and afterwards only with the clients that
+/// [`crate::use_container_engine_clients`] named.
 ///
 /// # Errors
 ///
@@ -44,7 +45,7 @@ pub fn register_containers_window(app: &mut App, docking: &Entity<DockingService
     register_service_states(app, &service)?;
     let view = app.new(|context| ContainersView::new(&service, context));
     let entry = ToolWindowEntry::new("Containers", &view, app);
-    register_tool_window(app, docking, CONTAINERS_WINDOW, tool_window(entry, PLACE), show_command())?;
+    register_tool_window(app, docking, CONTAINERS_WINDOW, tool_window(entry, PLACE).closed_at_first(), show_command())?;
     let row =
         MenuGroup { id: "containers.window", menu: &["View", "Other Windows"], place: MENU_PLACE, items: vec![MenuItem::Command(SHOW_CONTAINERS_WINDOW)] };
     register_menu_group(app, row)

@@ -42,13 +42,16 @@ pub(crate) const NEEDS_REMOVE: AgentAccess = AgentAccess::NeedsPermissions(&[Per
 pub(crate) const NEEDS_RUN_PROGRAMS_IN_CONTAINERS: AgentAccess =
     AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&RUN_CONTAINERS)]);
 
-/// Registers the permissions of this file.
+/// Registers the permissions of this file. Read Container Contents is needed for reading alone: no command names it, and the state of the details asks
+/// whether it is on (CONTAINERS-103).
 ///
 /// # Errors
 ///
 /// Returns the error of [`AgentPermissions::register`].
 pub(crate) fn register_containers_permissions(app: &mut App) -> Result<(), CommandError> {
-    ENTRIES.into_iter().try_for_each(|entry| AgentPermissions::register(app, entry))
+    ENTRIES.into_iter().try_for_each(|entry| AgentPermissions::register(app, entry))?;
+    AgentPermissions::need_for_reading(app, &READ_CONTAINER_CONTENTS);
+    Ok(())
 }
 
 /// Returns the entry of `permission` at `place` in the group, whose setting is `setting` and whose risk is `risk`.
