@@ -1,9 +1,12 @@
 //! Integration tests for [`FakeHostProgram`], which other crates' tests of loaded projects rely on.
 
-use std::fs;
+use std::{fs, num::NonZeroU32};
 
-use rustide_host_protocol::StartTarget;
-use rustide_workspace::{ProjectState, SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession, fixtures::FakeHostProgram};
+use rustide_host_protocol::{BuildOutcome, BuildSolutionRequest, MessageFromHost, MessageToHost, RequestId, StartTarget};
+use rustide_workspace::{
+    ProjectState, SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession, fixtures::FakeHostProgram, read_host_message, read_host_ready,
+    write_host_message,
+};
 
 #[test]
 fn reporting_when_a_solution_is_loaded_should_give_each_project_its_files() {
@@ -86,4 +89,52 @@ fn reporting_programs_when_a_solution_is_loaded_should_tell_the_programs_from_th
         })
         .collect();
     assert_eq!(start_targets, [Some((Some(target), true)), Some((None, false))]);
+}
+
+/// A program that was told to succeed at builds answers the request of a build, when it is started for one, with a build that succeeded and built nothing. It
+/// still reports its projects when it is started for the solution.
+#[test]
+fn succeeding_at_builds_when_started_for_a_build_should_say_that_the_build_succeeded() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Sample.slnx");
+    fs::write(&path, "<Solution><Project Path=\"A/A.csproj\" /></Solution>").expect("the solution file can be written");
+    let project_path = folder.path().join("A").join("A.csproj");
+    let request = BuildSolutionRequest {
+        request_id: RequestId::new(1),
+        solution_path: path.to_string_lossy().into_owned(),
+        configuration: None,
+        platform: None,
+        maximum_parallel_project_count: NonZeroU32::MIN,
+        maximum_pending_batch_count: NonZeroU32::MIN,
+    };
+
+    // Act
+    let program = FakeHostProgram::reporting_programs(&[(project_path.as_path(), None)])
+        .and_then(FakeHostProgram::succeeding_at_builds)
+        .expect("the program can be written");
+
+    // Assert
+    let mut connection = program.launch_options().for_builds().spawn().expect("the program starts");
+    let ready = read_host_ready(&mut *connection.reader);
+    let asked = write_host_message(&mut *connection.writer, &MessageToHost::BuildSolutionRequest(request));
+    let answer = read_host_message(&mut *connection.reader);
+    assert!(ready.is_ok() && asked.is_ok(), "ready: {ready:?}, asked: {asked:?}");
+    let Ok(MessageFromHost::BuildSolutionResponse(response)) = answer else { panic!("unexpected answer: {answer:?}") };
+    assert_eq!((response.request_id, response.outcome, response.failed_count, response.error_count), (RequestId::new(1), BuildOutcome::Succeeded, 0, 0));
+    let load = SolutionLoad::start(path, program.launch_options());
+    let mut evaluated_count = 0;
+    let mut last = None;
+    while let Ok(event) = load.events().recv_blocking() {
+        match event {
+            SolutionLoadEvent::ProjectEvaluated { .. } => evaluated_count += 1,
+            SolutionLoadEvent::SolutionRead(_) | SolutionLoadEvent::SaveRecovered { .. } => {}
+            SolutionLoadEvent::Finished | SolutionLoadEvent::Failed(_) => {
+                last = Some(event);
+                break;
+            }
+        }
+    }
+    assert!(matches!(last, Some(SolutionLoadEvent::Finished)), "the load ended with: {last:?}");
+    assert_eq!(evaluated_count, 1);
 }

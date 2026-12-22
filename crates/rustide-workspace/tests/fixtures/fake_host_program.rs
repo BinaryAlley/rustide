@@ -6,8 +6,8 @@ use std::{
 };
 
 use rustide_host_protocol::{
-    EvaluateProjectsResponse, EvaluatedProject, EvaluationCompletion, HostReadyNotification, ItemPattern, MessageFromHost, PROTOCOL_VERSION,
-    ProjectEvaluatedNotification, ProjectEvaluationOutcome, ProjectItem, RequestId, StartTarget, encode_message_line,
+    BuildOutcome, BuildSolutionResponse, EvaluateProjectsResponse, EvaluatedProject, EvaluationCompletion, HostReadyNotification, ItemPattern, MessageFromHost,
+    PROTOCOL_VERSION, ProjectEvaluatedNotification, ProjectEvaluationOutcome, ProjectItem, RequestId, StartTarget, encode_message_line,
 };
 use tempfile::TempDir;
 
@@ -25,6 +25,15 @@ const BATCH_PROGRAM: &str = "@echo off\r\ntype \"%~dp0ready.jsonl\"\r\nset /p re
 
 /// The same program for the shell of the other platforms.
 const SHELL_PROGRAM: &str = "folder=$(dirname \"$0\")\ncat \"$folder/ready.jsonl\"\nread -r request\ncat \"$folder/answer.jsonl\"\nread -r hangup\n";
+
+/// The file that holds what the host answers to the request of a build.
+const BUILD_ANSWER_FILE: &str = "build.jsonl";
+
+/// The program on Windows that answers the request of a build as well, when it is started for builds: the word after its own name says so.
+const BUILDING_BATCH_PROGRAM: &str = "@echo off\r\ntype \"%~dp0ready.jsonl\"\r\nset /p request=\r\nif \"%2\"==\"build\" (type \"%~dp0build.jsonl\") else (type \"%~dp0answer.jsonl\")\r\nset /p hangup=\r\n";
+
+/// The same program for the shell of the other platforms.
+const BUILDING_SHELL_PROGRAM: &str = "folder=$(dirname \"$0\")\ncat \"$folder/ready.jsonl\"\nread -r request\nif [ \"$1\" = build ]; then cat \"$folder/build.jsonl\"; else cat \"$folder/answer.jsonl\"; fi\nread -r hangup\n";
 
 /// A language host program that reports projects the test chose, so that a test can load a solution whose projects hold files
 /// without .NET. It answers one evaluation request, the one [`crate::SolutionLoad`] sends; a test plays every other
@@ -91,6 +100,31 @@ impl FakeHostProgram {
         fs::write(folder.path().join("host.cmd"), BATCH_PROGRAM)?;
         fs::write(folder.path().join("host.sh"), SHELL_PROGRAM)?;
         Ok(Self { folder })
+    }
+
+    /// Makes the program answer the request of a build too, when it is started for one ([`HostLaunchOptions::for_builds`]): it builds nothing and says that
+    /// the build succeeded, so that a test can go on with what comes after a build without .NET. Without this the program answers a build as it answers the
+    /// solution, which no build understands.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the write when the program cannot be written.
+    pub fn succeeding_at_builds(self) -> io::Result<Self> {
+        let response = BuildSolutionResponse {
+            request_id: RequestId::new(1),
+            outcome: BuildOutcome::Succeeded,
+            succeeded_count: 0,
+            failed_count: 0,
+            up_to_date_count: 0,
+            skipped_count: 0,
+            error_count: 0,
+            warning_count: 0,
+            duration_milliseconds: 0,
+        };
+        fs::write(self.folder.path().join(BUILD_ANSWER_FILE), message_line(&MessageFromHost::BuildSolutionResponse(response))?)?;
+        fs::write(self.folder.path().join("host.cmd"), BUILDING_BATCH_PROGRAM)?;
+        fs::write(self.folder.path().join("host.sh"), BUILDING_SHELL_PROGRAM)?;
+        Ok(self)
     }
 
     /// Returns the options that start the program.
