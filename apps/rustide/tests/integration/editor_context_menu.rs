@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, fs, sync::Arc};
 
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome, answer_request};
 use rustide_editor_view::{LanguageSupport, register_language};
-use rustide_language::{LanguageService, SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
+use rustide_language::{DescriptionPart, LanguageService, SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
 use serde_json::{Value, json};
 
 use crate::edit_shell::EditShell;
@@ -106,7 +106,14 @@ fn answer_request_when_going_to_definition_should_open_the_target_and_select_the
     fs::write(&target, "class Target;\n").expect("the target can be written");
     service.set_symbol_locations(
         SymbolRelation::Definition,
-        vec![SymbolLocation { path: target.clone(), start_line: 1, start_column: 7, end_line: 1, end_column: 13, code: "class Target".to_owned() }],
+        vec![SymbolLocation {
+            path: target.clone(),
+            start_line: 1,
+            start_column: 7,
+            end_line: 1,
+            end_column: 13,
+            code: vec![DescriptionPart { text: "class Target".to_owned(), classification: None }],
+        }],
     );
     shell.run("editor.set-selection", &[("path", source.as_str()), ("anchor", "6"), ("head", "6")]);
     let mut arguments = BTreeMap::new();

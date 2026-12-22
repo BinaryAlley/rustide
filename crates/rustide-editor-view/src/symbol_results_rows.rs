@@ -6,6 +6,7 @@ use std::{
     sync::Arc,
 };
 
+use rustide_language::{DescriptionPart, SymbolLocation};
 use rustide_user_interface::ListRows;
 
 /// The heading of the group for places that belong to no project.
@@ -14,8 +15,10 @@ pub(crate) const MISCELLANEOUS_PROJECT: &str = "Miscellaneous Files";
 /// A place shown in the Find Symbol Results window (GODEF-004).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SymbolResultEntry {
-    /// The declaration's label shown in the Code column, such as `class Shelf`.
+    /// The declaration's label shown in the Code column, such as `class Shelf`: the texts of its parts, joined (GODEF-015).
     pub(crate) code: String,
+    /// The parts of the label, in reading order, each with what colors it as code.
+    pub(crate) code_parts: Vec<DescriptionPart>,
     /// The file of the place.
     pub(crate) path: PathBuf,
     /// The file's name without its folder.
@@ -36,11 +39,12 @@ pub(crate) struct SymbolResultEntry {
 
 impl SymbolResultEntry {
     /// Creates the entry of `location`, whose file belongs to `project`.
-    pub(crate) fn new(location: &rustide_language::SymbolLocation, project: String) -> Self {
+    pub(crate) fn new(location: &SymbolLocation, project: String) -> Self {
         let path_text = location.path.to_string_lossy().into_owned();
         let file_name = location.path.file_name().map_or_else(|| path_text.clone(), |name| name.to_string_lossy().into_owned());
         Self {
-            code: location.code.clone(),
+            code: location.code.iter().map(|part| part.text.as_str()).collect(),
+            code_parts: location.code.clone(),
             path: location.path.clone(),
             file_name,
             path_text,

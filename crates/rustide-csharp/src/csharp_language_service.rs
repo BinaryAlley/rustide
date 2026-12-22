@@ -362,7 +362,7 @@ fn parts_of(parts: Vec<rustide_host_protocol::DescriptionPart>) -> Vec<Descripti
     parts.into_iter().map(part_of).collect()
 }
 
-/// Returns the place the host's `location` names.
+/// Returns the place the host's `location` names; a classification in its code that is not a known one makes plain text (GODEF-015).
 fn location_of(location: SymbolLocation) -> LanguageSymbolLocation {
     LanguageSymbolLocation {
         path: PathBuf::from(location.path),
@@ -370,7 +370,7 @@ fn location_of(location: SymbolLocation) -> LanguageSymbolLocation {
         start_column: location.start_column,
         end_line: location.end_line,
         end_column: location.end_column,
-        code: location.code,
+        code: parts_of(location.code),
     }
 }
 

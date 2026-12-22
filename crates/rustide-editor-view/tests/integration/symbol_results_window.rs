@@ -4,7 +4,7 @@ use std::{path::Path, sync::Arc};
 
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
 use rustide_commands::CommandOutcome;
-use rustide_language::{SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
+use rustide_language::{DescriptionPart, SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
 use rustide_user_interface::StateRegistry;
 use serde_json::{Value, json};
 
@@ -12,7 +12,14 @@ use crate::editor_fixture::EditorFixture;
 
 /// Returns a place in `path` with the declaration label `code`, selecting the name of column 7 through 10 on line 1.
 fn location(path: &Path, code: &str) -> SymbolLocation {
-    SymbolLocation { path: path.to_path_buf(), start_line: 1, start_column: 7, end_line: 1, end_column: 10, code: code.to_owned() }
+    SymbolLocation {
+        path: path.to_path_buf(),
+        start_line: 1,
+        start_column: 7,
+        end_line: 1,
+        end_column: 10,
+        code: vec![DescriptionPart { text: code.to_owned(), classification: None }],
+    }
 }
 
 /// Returns the state `symbol-results.window`, as automation reads it.

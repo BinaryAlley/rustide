@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use crate::DescriptionPart;
+
 /// A place in a source file that a symbol is at (GODEF-006).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SymbolLocation {
@@ -15,8 +17,9 @@ pub struct SymbolLocation {
     pub end_line: u32,
     /// The column behind the last character of the name, counted from 1 in UTF-16 code units.
     pub end_column: u32,
-    /// The declaration's label shown in the results list, such as `class Shelf` (GODEF-011).
-    pub code: String,
+    /// The declaration's label shown in the results list, such as `class Shelf` (GODEF-011), as the parts it is colored by, in reading order (GODEF-015).
+    /// The label a person reads is the texts of the parts, joined.
+    pub code: Vec<DescriptionPart>,
 }
 
 /// The answer to a request for symbol locations (GODEF-006).

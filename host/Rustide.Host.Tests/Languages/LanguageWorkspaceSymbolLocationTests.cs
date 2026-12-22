@@ -114,7 +114,7 @@ public sealed class LanguageWorkspaceSymbolLocationTests(CompletionSolution solu
         const string marked = "using Models;\n\nclass Use { $$Shelf s; }\n";
         (string text, uint position, _) = LocatedText.Parse(solution.DocumentPath, marked);
         OpenedText opened = solution.Open(marked);
-        SymbolLocation expected = new(modelPath, 3, 14, 3, 19, "class Shelf");
+        SymbolLocation expected = new(modelPath, 3, 14, 3, 19, [new DescriptionPart("class", "keyword"), new DescriptionPart(" ", null), new DescriptionPart("Shelf", "type.class")]);
 
         // Act
         SymbolLocationOutcome outcome =
@@ -144,7 +144,79 @@ public sealed class LanguageWorkspaceSymbolLocationTests(CompletionSolution solu
         // Assert
         SymbolLocationOutcome.Completed completed = Assert.IsType<SymbolLocationOutcome.Completed>(outcome);
         Assert.Equal("IShape", completed.Symbol);
-        Assert.Equal(["class Circle", "class Ellipse"], completed.Locations.Select(location => location.Code));
+        Assert.Equal(["class Circle", "class Ellipse"], completed.Locations.Select(location => string.Concat(location.Code.Select(part => part.Text))));
+    }
+
+    /// <summary>
+    /// Covers GODEF-011 and GODEF-015: the label of a place is in parts, each with the shared classification name of its kind, or none for spaces and
+    /// for kinds without a shared name.
+    /// </summary>
+    [Theory]
+    [InlineData("a class", "class $$Shape { }\nclass Circle : Shape { }", "class|keyword,  |, Circle|type.class")]
+    [InlineData("an interface with a type parameter", "interface $$IBox<T> { }\ninterface ISmallBox<T> : IBox<T> { }\nclass Crate<TItem> : ISmallBox<TItem> { }", "class|keyword,  |, Crate|type.class, <|punctuation, TItem|type.parameter, >|punctuation")]
+    [InlineData("a struct", "interface $$IShape { }\nstruct Dot : IShape { }", "struct|keyword,  |, Dot|type.struct")]
+    [InlineData("a record struct", "interface $$IShape { }\nrecord struct Dot : IShape;", "record|keyword,  |, struct|keyword,  |, Dot|type.record-struct")]
+    public async Task FindSymbolLocationsAsync_WhenAPlaceIsFound_ShouldGiveItsLabelInPartsWithTheirClassifications(string kind, string marked, string expected)
+    {
+        // Arrange
+        (string text, uint position, _) = LocatedText.Parse(SampleCode.LoosePath, marked);
+        using LanguageWorkspace workspace = new();
+        workspace.OpenDocument(SampleCode.LoosePath, 1, text);
+
+        // Act
+        SymbolLocationOutcome outcome =
+            await workspace.FindSymbolLocationsAsync(SampleCode.LoosePath, 1, position, SymbolRelation.Implementation, TestContext.Current.CancellationToken);
+
+        // Assert
+        SymbolLocationOutcome.Completed completed = Assert.IsType<SymbolLocationOutcome.Completed>(outcome);
+        SymbolLocation found = Assert.Single(completed.Locations);
+        Assert.True(expected == string.Join(", ", found.Code.Select(part => $"{part.Text}|{part.Classification}")), $"{kind}: {string.Join(", ", found.Code.Select(part => $"{part.Text}|{part.Classification}"))}");
+    }
+
+    /// <summary>Covers GODEF-011 and GODEF-015: the label of a member is its display in parts, the member's name with the shared name of its kind.</summary>
+    [Fact]
+    public async Task FindSymbolLocationsAsync_WhenAPlaceIsAMethod_ShouldGiveItsNameAsAMethodAndItsKeywordsAsKeywords()
+    {
+        // Arrange
+        const string marked = "abstract class Shape { public abstract void $$Draw(int size); }\nclass Circle : Shape { public override void Draw(int size) { } }";
+        (string text, uint position, _) = LocatedText.Parse(SampleCode.LoosePath, marked);
+        using LanguageWorkspace workspace = new();
+        workspace.OpenDocument(SampleCode.LoosePath, 1, text);
+
+        // Act
+        SymbolLocationOutcome outcome =
+            await workspace.FindSymbolLocationsAsync(SampleCode.LoosePath, 1, position, SymbolRelation.Implementation, TestContext.Current.CancellationToken);
+
+        // Assert
+        SymbolLocationOutcome.Completed completed = Assert.IsType<SymbolLocationOutcome.Completed>(outcome);
+        IReadOnlyList<DescriptionPart> code = Assert.Single(completed.Locations).Code;
+        Assert.Contains(new DescriptionPart("Draw", "method"), code);
+        Assert.Contains(new DescriptionPart("void", "keyword"), code);
+        Assert.Contains(new DescriptionPart("int", "keyword"), code);
+        Assert.Contains(new DescriptionPart(" ", null), code);
+        Assert.DoesNotContain(code, part => part.Text.Length == 0);
+        Assert.Contains("Draw(int", string.Concat(code.Select(part => part.Text)), StringComparison.Ordinal);
+    }
+
+    /// <summary>Covers GODEF-011: two places are the same when their paths, ranges and the parts of their labels are, also when the labels are two lists.</summary>
+    [Fact]
+    public void Equals_WhenTwoPlacesHaveTheSamePartsInTwoLists_ShouldBeTrueAndFalseWhenAPartDiffers()
+    {
+        // Arrange
+        SymbolLocation first = new("p", 1, 2, 3, 4, [new DescriptionPart("class", "keyword"), new DescriptionPart(" ", null)]);
+        SymbolLocation same = new("p", 1, 2, 3, 4, [new DescriptionPart("class", "keyword"), new DescriptionPart(" ", null)]);
+        SymbolLocation otherPart = new("p", 1, 2, 3, 4, [new DescriptionPart("class", "keyword"), new DescriptionPart(" ", "punctuation")]);
+        SymbolLocation otherPlace = new("p", 1, 2, 3, 5, [new DescriptionPart("class", "keyword"), new DescriptionPart(" ", null)]);
+
+        // Act
+        bool isSame = first.Equals(same);
+
+        // Assert
+        Assert.True(isSame);
+        Assert.Equal(first.GetHashCode(), same.GetHashCode());
+        Assert.NotEqual(first, otherPart);
+        Assert.NotEqual(first, otherPlace);
+        Assert.Equal(default(SymbolLocation), default(SymbolLocation));
     }
 
     /// <summary>Covers GODEF-012: a document not open at the version asked about is cancelled.</summary>

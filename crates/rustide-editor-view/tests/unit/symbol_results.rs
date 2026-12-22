@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rustide_language::SymbolLocation;
+use rustide_language::{DescriptionPart, SymbolLocation};
 
 use crate::{
     symbol_results::{SymbolResults, compare_projects, grouped_entries},
@@ -11,7 +11,14 @@ use crate::{
 
 /// Returns a place in `path` with the code label `code` on line `line`.
 fn location(path: &str, code: &str, line: u32) -> SymbolLocation {
-    SymbolLocation { path: PathBuf::from(path), start_line: line, start_column: 7, end_line: line, end_column: 12, code: code.to_owned() }
+    SymbolLocation {
+        path: PathBuf::from(path),
+        start_line: line,
+        start_column: 7,
+        end_line: line,
+        end_column: 12,
+        code: vec![DescriptionPart { text: code.to_owned(), classification: None }],
+    }
 }
 
 /// Covers GODEF-004: places are grouped by project, ordered by project name ignoring case with "Miscellaneous Files" last, keeping the order within each group.

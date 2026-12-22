@@ -51,13 +51,17 @@ internal static class SymbolLocations
         _ => symbol.Name,
     };
 
-    /// <summary>Returns the declaration label the results window shows for <paramref name="symbol"/>.</summary>
-    private static string CodeOf(ISymbol symbol)
+    /// <summary>
+    /// Returns the declaration label the results window shows for <paramref name="symbol"/>, in the parts it is colored by (GODEF-011, GODEF-015): Roslyn's
+    /// display parts, behind the kind keyword for a type, with the classifications that completion descriptions give the same kinds.
+    /// </summary>
+    private static IReadOnlyList<DescriptionPart> CodeOf(ISymbol symbol)
     {
-        string display = symbol.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        IEnumerable<TaggedText> display =
+            symbol.ToDisplayParts(SymbolDisplayFormat.MinimallyQualifiedFormat).Select(part => new TaggedText(TagOf(part.Kind), part.ToString()));
         if (symbol is not INamedTypeSymbol type)
         {
-            return display;
+            return CompletionEntries.PartsOf(display);
         }
         string keyword = type.TypeKind switch
         {
@@ -68,8 +72,43 @@ internal static class SymbolLocations
             TypeKind.Delegate => "delegate",
             _ => "class",
         };
-        return $"{keyword} {display}";
+        IEnumerable<TaggedText> keywords = keyword.Split(' ').SelectMany(word => new[] { new TaggedText(TextTags.Keyword, word), new TaggedText(TextTags.Space, " ") });
+        return CompletionEntries.PartsOf(keywords.Concat(display));
     }
+
+    /// <summary>
+    /// Returns the text tag of a display part of <paramref name="kind"/>, for the kinds that completion descriptions color; every other kind is plain text.
+    /// </summary>
+    private static string TagOf(SymbolDisplayPartKind kind) => kind switch
+    {
+        SymbolDisplayPartKind.Keyword => TextTags.Keyword,
+        SymbolDisplayPartKind.ClassName => TextTags.Class,
+        SymbolDisplayPartKind.RecordClassName => TextTags.Record,
+        SymbolDisplayPartKind.StructName => TextTags.Struct,
+        SymbolDisplayPartKind.RecordStructName => TextTags.RecordStruct,
+        SymbolDisplayPartKind.InterfaceName => TextTags.Interface,
+        SymbolDisplayPartKind.EnumName => TextTags.Enum,
+        SymbolDisplayPartKind.DelegateName => TextTags.Delegate,
+        SymbolDisplayPartKind.TypeParameterName => TextTags.TypeParameter,
+        SymbolDisplayPartKind.ModuleName => TextTags.Module,
+        SymbolDisplayPartKind.MethodName => TextTags.Method,
+        SymbolDisplayPartKind.ExtensionMethodName => TextTags.ExtensionMethod,
+        SymbolDisplayPartKind.PropertyName => TextTags.Property,
+        SymbolDisplayPartKind.FieldName => TextTags.Field,
+        SymbolDisplayPartKind.EventName => TextTags.Event,
+        SymbolDisplayPartKind.LocalName => TextTags.Local,
+        SymbolDisplayPartKind.ParameterName => TextTags.Parameter,
+        SymbolDisplayPartKind.RangeVariableName => TextTags.RangeVariable,
+        SymbolDisplayPartKind.EnumMemberName => TextTags.EnumMember,
+        SymbolDisplayPartKind.ConstantName => TextTags.Constant,
+        SymbolDisplayPartKind.NamespaceName => TextTags.Namespace,
+        SymbolDisplayPartKind.LabelName => TextTags.Label,
+        SymbolDisplayPartKind.Punctuation => TextTags.Punctuation,
+        SymbolDisplayPartKind.Operator => TextTags.Operator,
+        SymbolDisplayPartKind.NumericLiteral => TextTags.NumericLiteral,
+        SymbolDisplayPartKind.StringLiteral => TextTags.StringLiteral,
+        _ => TextTags.Text,
+    };
 
     /// <summary>Returns the symbols that declare <paramref name="symbol"/> in source, or its source definition when it is from metadata.</summary>
     private static async Task<IReadOnlyList<ISymbol>> DefinitionsAsync(ISymbol symbol, Document document, CancellationToken cancellationToken)
@@ -184,7 +223,7 @@ internal static class SymbolLocations
         List<SymbolLocation> places = [];
         foreach (ISymbol target in targets)
         {
-            string code = CodeOf(target);
+            IReadOnlyList<DescriptionPart> code = CodeOf(target);
             List<SymbolLocation> ofSymbol = [.. target.Locations.Where(location => location.IsInSource && !location.SourceSpan.IsEmpty).Select(location => LocationOf(location, code)).OfType<SymbolLocation>()];
             ofSymbol.Sort(Compare);
             places.AddRange(ofSymbol);
@@ -205,7 +244,7 @@ internal static class SymbolLocations
     }
 
     /// <summary>Returns where <paramref name="location"/> is, in lines and columns counted from 1, or <see langword="null"/> when it has no file.</summary>
-    private static SymbolLocation? LocationOf(Location location, string code)
+    private static SymbolLocation? LocationOf(Location location, IReadOnlyList<DescriptionPart> code)
     {
         string? path = location.SourceTree?.FilePath;
         if (string.IsNullOrEmpty(path))

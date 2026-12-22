@@ -212,7 +212,10 @@ fn find_symbol_locations_when_configured_should_answer_per_relation_and_record_t
         start_column: 7,
         end_line: 1,
         end_column: 11,
-        code: "class Base".to_owned(),
+        code: vec![
+            DescriptionPart { text: "class".to_owned(), classification: Some(Classification::KEYWORD) },
+            DescriptionPart { text: " Base".to_owned(), classification: None },
+        ],
     };
     service.set_symbol_locations(SymbolRelation::Base, vec![base.clone()]);
     service.set_symbol_name("Base");

@@ -1,6 +1,6 @@
 //! The [`SymbolLocationResponse`] type.
 
-use crate::RequestId;
+use crate::{DescriptionPart, RequestId};
 
 /// Answers a [`crate::SymbolLocationRequest`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -46,8 +46,8 @@ pub struct SymbolLocation {
     pub end_line: u32,
     /// The column behind the last character of the name, counted from 1 in UTF-16 code units.
     pub end_column: u32,
-    /// The declaration's label shown in the results list, such as `class EntityId<TId>`.
-    pub code: String,
+    /// The declaration's label shown in the results list, such as `class EntityId<TId>`, as the parts it is colored by, in reading order.
+    pub code: Vec<DescriptionPart>,
 }
 
 #[cfg(test)]

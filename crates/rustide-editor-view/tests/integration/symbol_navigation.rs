@@ -5,7 +5,7 @@ use std::{path::Path, sync::Arc};
 
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point};
 use rustide_commands::CommandOutcome;
-use rustide_language::{LanguageServiceError, SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
+use rustide_language::{DescriptionPart, LanguageServiceError, SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
 use rustide_user_interface::{StateRegistry, StatusMessage};
 use serde_json::{Value, json};
 
@@ -34,7 +34,14 @@ fn location(path: &Path, start_line: u32, start_column: u32, end_line: u32, end_
 
 /// Returns a place in `path` from `start_line`, `start_column` to `end_line`, `end_column`, with `code` as its declaration label.
 fn location_with_code(path: &Path, start_line: u32, start_column: u32, end_line: u32, end_column: u32, code: &str) -> SymbolLocation {
-    SymbolLocation { path: path.to_path_buf(), start_line, start_column, end_line, end_column, code: code.to_owned() }
+    SymbolLocation {
+        path: path.to_path_buf(),
+        start_line,
+        start_column,
+        end_line,
+        end_column,
+        code: vec![DescriptionPart { text: code.to_owned(), classification: None }],
+    }
 }
 
 /// Returns the state of the Find Symbol Results window, as automation reads it.

@@ -2364,7 +2364,11 @@ fn find_symbol_locations_when_host_answers_should_ask_with_the_relation_and_retu
         start_column: 14,
         end_line: 3,
         end_column: 19,
-        code: "class Shelf".to_owned(),
+        code: vec![
+            ProtocolDescriptionPart { text: "class".to_owned(), classification: Some("keyword".to_owned()) },
+            ProtocolDescriptionPart { text: " ".to_owned(), classification: None },
+            ProtocolDescriptionPart { text: "Shelf".to_owned(), classification: Some("type.class".to_owned()) },
+        ],
     };
     let expected = LanguageSymbolLocation {
         path: "C:/Sample/Models/Shelf.cs".into(),
@@ -2372,7 +2376,11 @@ fn find_symbol_locations_when_host_answers_should_ask_with_the_relation_and_retu
         start_column: 14,
         end_line: 3,
         end_column: 19,
-        code: "class Shelf".to_owned(),
+        code: vec![
+            DescriptionPart { text: "class".to_owned(), classification: Some(Classification::KEYWORD) },
+            DescriptionPart { text: " ".to_owned(), classification: None },
+            DescriptionPart { text: "Shelf".to_owned(), classification: Some(Classification::TYPE_CLASS) },
+        ],
     };
     let expected_answer = SymbolLocations { symbol: "Shelf".to_owned(), locations: vec![expected] };
     let cases = [
@@ -2402,6 +2410,47 @@ fn find_symbol_locations_when_host_answers_should_ask_with_the_relation_and_retu
         assert_eq!((request.version, request.position, request.relation), (4, Utf16Offset::new(18), sent_relation), "relation: {relation:?}");
         assert_eq!(result, Some(Ok(expected_answer.clone())), "relation: {relation:?}");
     }
+}
+
+/// Covers GODEF-015.
+#[test]
+fn find_symbol_locations_when_a_classification_name_is_unknown_should_keep_its_text_as_plain_text() {
+    // Arrange
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(1));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let mut locating = document.find_symbol_locations(&snapshot, ByteOffset::new(8), SymbolRelation::Implementation);
+    assert!(locating.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+    let Some(MessageToHost::SymbolLocationRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::SymbolLocationRequest(_))) else {
+        panic!("the service asks the host for the places");
+    };
+    let code = vec![
+        ProtocolDescriptionPart { text: "class".to_owned(), classification: Some("keyword".to_owned()) },
+        ProtocolDescriptionPart { text: " Shelf".to_owned(), classification: Some("no.such.kind".to_owned()) },
+    ];
+    let sent = SymbolLocation { path: "C:/Sample/Shelf.cs".to_owned(), start_line: 1, start_column: 7, end_line: 1, end_column: 12, code };
+    host.send(&MessageFromHost::SymbolLocationResponse(SymbolLocationResponse {
+        request_id: request.request_id,
+        outcome: SymbolLocationOutcome::Completed { symbol: "Shelf".to_owned(), locations: vec![sent] },
+    }))
+    .expect("the client reads the host's messages");
+
+    // Act
+    let result = fake_host.wait_for(locating);
+
+    // Assert
+    let codes = result.map(|answer| answer.map(|found| found.locations.into_iter().map(|location| location.code).collect::<Vec<Vec<DescriptionPart>>>()));
+    assert_eq!(
+        codes,
+        Some(Ok(vec![vec![
+            DescriptionPart { text: "class".to_owned(), classification: Some(Classification::KEYWORD) },
+            DescriptionPart { text: " Shelf".to_owned(), classification: None },
+        ]]))
+    );
 }
 
 /// Covers GODEF-010.

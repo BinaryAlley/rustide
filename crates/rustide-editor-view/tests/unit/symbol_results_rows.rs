@@ -2,6 +2,8 @@
 
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
+use rustide_language::{DescriptionPart, SymbolLocation};
+use rustide_syntax::Classification;
 use rustide_user_interface::ListRows;
 
 use crate::symbol_results_rows::{SymbolResultEntry, SymbolResultGroup, SymbolResultKey, SymbolResultRowRef, SymbolResultsRows};
@@ -11,6 +13,7 @@ fn entry(code: &str, file_name: &str, project: &str) -> SymbolResultEntry {
     let path = PathBuf::from(file_name);
     SymbolResultEntry {
         code: code.to_owned(),
+        code_parts: vec![DescriptionPart { text: code.to_owned(), classification: None }],
         path,
         file_name: file_name.to_owned(),
         path_text: file_name.to_owned(),
@@ -80,4 +83,24 @@ fn new_when_a_group_is_collapsed_should_hide_its_places_and_keep_the_heading() {
     assert_eq!(rows.position(SymbolResultKey::Location(0)), None);
     assert_eq!(rows.position(SymbolResultKey::Location(2)), Some(2));
     assert_eq!(rows.entry_at(1).map(|entry| entry.code.as_str()), None);
+}
+
+/// Covers GODEF-015: the label a person reads is the texts of the parts joined, and the parts keep what colors them.
+#[test]
+fn new_when_the_code_has_parts_should_join_their_texts_and_keep_the_parts() {
+    // Arrange
+    let keyword = DescriptionPart { text: "class".to_owned(), classification: Some(Classification::KEYWORD) };
+    let space = DescriptionPart { text: " ".to_owned(), classification: None };
+    let name = DescriptionPart { text: "Shélf𝄞".to_owned(), classification: Some(Classification::TYPE_CLASS) };
+    let cases = [("three parts", vec![keyword.clone(), space, name], "class Shélf𝄞"), ("one part", vec![keyword], "class"), ("no parts", Vec::new(), "")];
+
+    for (case, code, expected) in cases {
+        let location = SymbolLocation { path: PathBuf::from("Shelf.cs"), start_line: 1, start_column: 7, end_line: 1, end_column: 12, code: code.clone() };
+
+        // Act
+        let entry = SymbolResultEntry::new(&location, "Alpha".to_owned());
+
+        // Assert
+        assert_eq!((entry.code.as_str(), &entry.code_parts), (expected, &code), "case: {case}");
+    }
 }

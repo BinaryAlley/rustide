@@ -622,14 +622,17 @@ public sealed class HostSessionTests
         // Assert
         SymbolLocationResponse[] responses = [.. output.SymbolLocationResponses.OrderBy(response => response.RequestId)];
         Assert.Equal([70UL, 71UL, 72UL, 73UL, 74UL, 75UL], responses.Select(response => response.RequestId));
-        AssertLocations([new SymbolLocation(SampleCode.LoosePath, 1, 7, 1, 11, "class Base")], responses[0].Outcome, "definition");
-        AssertLocations([new SymbolLocation(SampleCode.LoosePath, 1, 7, 1, 11, "class Base")], responses[1].Outcome, "base");
-        AssertLocations([new SymbolLocation(SampleCode.LoosePath, 2, 7, 2, 14, "class Derived")], responses[2].Outcome, "implementation");
+        AssertLocations([new SymbolLocation(SampleCode.LoosePath, 1, 7, 1, 11, ClassCode("Base"))], responses[0].Outcome, "definition");
+        AssertLocations([new SymbolLocation(SampleCode.LoosePath, 1, 7, 1, 11, ClassCode("Base"))], responses[1].Outcome, "base");
+        AssertLocations([new SymbolLocation(SampleCode.LoosePath, 2, 7, 2, 14, ClassCode("Derived"))], responses[2].Outcome, "implementation");
         AssertLocations([], responses[3].Outcome, "no symbol");
         Assert.IsType<SymbolLocationOutcome.Cancelled>(responses[4].Outcome);
         Assert.IsType<SymbolLocationOutcome.Failed>(responses[5].Outcome);
         Assert.Equal("Base", Assert.IsType<SymbolLocationOutcome.Completed>(responses[2].Outcome).Symbol);
     }
+
+    /// <summary>Returns the parts of the code label of the class <paramref name="name"/>, as GODEF-015 writes them.</summary>
+    private static DescriptionPart[] ClassCode(string name) => [new("class", "keyword"), new(" ", null), new(name, "type.class")];
 
     private static void AssertLocations(IReadOnlyList<SymbolLocation> expected, SymbolLocationOutcome outcome, string testCase)
     {
