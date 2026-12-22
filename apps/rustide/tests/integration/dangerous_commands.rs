@@ -69,28 +69,6 @@ const HARMLESS: &[&str] = &[
     "build.set-configuration",
     "build.set-platform",
     "build.set-project-context",
-    "containers.clear-logs",
-    "containers.collapse-all",
-    "containers.copy-full-tag",
-    "containers.refresh",
-    "containers.refresh-logs",
-    "containers.select-container",
-    "containers.select-group",
-    "containers.select-image",
-    "containers.show-all-containers",
-    "containers.show-containers",
-    "containers.show-details",
-    "containers.show-environment",
-    "containers.show-files",
-    "containers.show-images",
-    "containers.show-labels",
-    "containers.show-layers",
-    "containers.show-logs",
-    "containers.show-only-solution-containers",
-    "containers.show-ports",
-    "containers.show-volumes",
-    "containers.toggle-group",
-    "containers.toggle-log-stream",
     "debug.close-linked-browsers-list",
     "debug.close-start-list",
     "debug.close-startup-item-list",
@@ -131,6 +109,28 @@ const HARMLESS: &[&str] = &[
     "completion.select-previous",
     "completion.select-previous-page",
     "completion.toggle-expander",
+    "containers.clear-logs",
+    "containers.collapse-all",
+    "containers.copy-full-tag",
+    "containers.refresh",
+    "containers.refresh-logs",
+    "containers.select-container",
+    "containers.select-group",
+    "containers.select-image",
+    "containers.show-all-containers",
+    "containers.show-containers",
+    "containers.show-details",
+    "containers.show-environment",
+    "containers.show-files",
+    "containers.show-images",
+    "containers.show-labels",
+    "containers.show-layers",
+    "containers.show-logs",
+    "containers.show-only-solution-containers",
+    "containers.show-ports",
+    "containers.show-volumes",
+    "containers.toggle-group",
+    "containers.toggle-log-stream",
     "edit.add-task-list-shortcut",
     "edit.cancel-go-to-line",
     "edit.close-quick-info",
@@ -1166,23 +1166,14 @@ fn create_when_called_should_list_every_permission_a_command_names() {
 }
 
 /// Covers MCPOPTIONS-022 and MCPOPTIONS-060: the permissions that several features share come in the order of the page, with Read the Clipboard last, and Git
-/// adds its own after them. Permissions that nothing needs yet may be there or not, but in their place.
+/// adds its own after them. Permissions that nothing needs yet may be there or not, but in their place. The Containers window adds its own as well
+/// (CONTAINERS-100), in the order of its table and after those that several features share, as Git does. Whether Git's or the window's come first in this
+/// list is not decided; their place on the page is (MCPOPTIONS-022), and it is tested with the page.
 #[test]
 fn create_when_called_should_list_the_permissions_in_the_order_of_the_page() {
     // Arrange
-    let shared = [
-        DISCARD_UNSAVED_WORK,
-        DELETE_FILES,
-        PUSH,
-        OPEN_SOLUTIONS,
-        RUN_PROGRAMS,
-        EXIT_RUSTIDE,
-        READ_THE_CLIPBOARD,
-        COMMIT,
-        RUN_CONTAINERS,
-        REMOVE_CONTAINERS_AND_IMAGES,
-        READ_CONTAINER_CONTENTS,
-    ];
+    let shared = [DISCARD_UNSAVED_WORK, DELETE_FILES, PUSH, OPEN_SOLUTIONS, RUN_PROGRAMS, EXIT_RUSTIDE, READ_THE_CLIPBOARD, COMMIT];
+    let of_the_containers_window = [RUN_CONTAINERS, REMOVE_CONTAINERS_AND_IMAGES, READ_CONTAINER_CONTENTS];
     let not_needed_yet = ["Rename and Move Files", "Change Closed Files"];
 
     // Act
@@ -1191,11 +1182,38 @@ fn create_when_called_should_list_the_permissions_in_the_order_of_the_page() {
     // Assert
     let (early, needed): (Vec<AgentPermission>, Vec<AgentPermission>) =
         permissions.iter().copied().partition(|permission| not_needed_yet.contains(&permission.name));
-    assert_eq!(needed, shared);
+    let (own, others): (Vec<AgentPermission>, Vec<AgentPermission>) = needed.into_iter().partition(|permission| of_the_containers_window.contains(permission));
+    assert_eq!(others, shared);
+    assert_eq!(own, of_the_containers_window);
     let place = |name: &str| permissions.iter().position(|permission| permission.name == name);
+    assert!(place(READ_THE_CLIPBOARD.name) < place(RUN_CONTAINERS.name), "the window's own come after the shared ones: {permissions:?}");
     for permission in early {
         assert!(place(DELETE_FILES.name) < place(permission.name) && place(permission.name) < place(PUSH.name), "{}: {permissions:?}", permission.name);
     }
+}
+
+/// Covers CONTAINERS-100 and MCPOPTIONS-022: the names and the texts of the three permissions of the Containers window are those that the user reads on the
+/// page.
+#[test]
+fn permissions_of_the_containers_window_when_shown_should_have_the_names_and_texts_of_the_page() {
+    // Assert
+    assert_eq!(
+        [RUN_CONTAINERS, REMOVE_CONTAINERS_AND_IMAGES, READ_CONTAINER_CONTENTS].map(|permission| (permission.name, permission.description)),
+        [
+            (
+                "Run Containers",
+                "Agents may start and stop containers, make new ones from images, and download images. A container runs programs on this computer with whatever its image and its settings give it, such as your files and your network."
+            ),
+            (
+                "Remove Containers and Images",
+                "Agents may remove containers and images, prune both, and give an image a name that another image had. The files and the log of a removed container are gone, and nothing brings them back."
+            ),
+            (
+                "Read Container Contents",
+                "Agents may read the values of a container's environment variables, its description, its log and its files. These can hold passwords and other private text, and they lie outside the solution's folder."
+            ),
+        ]
+    );
 }
 
 /// Covers MCPOPTIONS-022: the name and the text of the new permission are those that the user reads on the page.

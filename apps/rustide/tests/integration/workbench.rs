@@ -179,6 +179,36 @@ fn create_with_debugger_when_called_should_register_the_built_in_features_and_st
     assert_eq!(fake_adapter.start_count(), 0);
 }
 
+/// Covers CONTAINERS-090 and CONTAINERS-102: the four settings that switch a question of the Containers window off are on at first and for the user only,
+/// so that no agent can take a question away; the two that only change what the list shows are harmless for agents.
+#[test]
+fn answer_request_when_the_settings_are_read_should_leave_the_questions_of_the_containers_window_to_the_user() {
+    // Arrange
+    let context = TestAppContext::single();
+    let created = context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing()).map(|_| ()));
+    let cases = [
+        ("containers.confirm-before-pruning-containers", serde_json::json!(true), true),
+        ("containers.confirm-before-pruning-images", serde_json::json!(true), true),
+        ("containers.confirm-before-removing-a-container", serde_json::json!(true), true),
+        ("containers.confirm-before-removing-an-image", serde_json::json!(true), true),
+        ("containers.display-string-format", serde_json::json!(""), false),
+        ("containers.group-by-compose-project", serde_json::json!(true), false),
+    ];
+
+    // Act
+    let settings = read_state(&context, "options.settings");
+
+    // Assert
+    assert!(created.is_ok(), "created: {created:?}");
+    for (name, default, is_for_user_only) in cases {
+        let is_named = |entry: &&serde_json::Value| entry.get("name").and_then(serde_json::Value::as_str) == Some(name);
+        let entry = settings.as_array().into_iter().flatten().find(is_named).cloned().unwrap_or_default();
+        assert_eq!(entry.get("default"), Some(&default), "{name}: {entry}");
+        assert_eq!(entry.get("value"), Some(&default), "{name}: {entry}");
+        assert_eq!(entry.get("isForUserOnly"), Some(&serde_json::json!(is_for_user_only)), "{name}: {entry}");
+    }
+}
+
 #[test]
 fn open_main_window_when_shortcuts_are_pressed_should_run_their_commands_where_they_apply() {
     // Arrange
