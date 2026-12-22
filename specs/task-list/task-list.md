@@ -192,6 +192,12 @@ a service that Rustide does not have yet; each such requirement says what is mis
 - **TASKLIST-044** (stage 1) — **Context menu** of a task and, the same, of a heading and of the empty part of the list
   (observed): Show Columns ▸, Grouping ▸, Lock column widths, a separator, Copy "Ctrl+C", a separator, Next Task,
   Previous Task.
+- **TASKLIST-045** (stage 1) — **Places in the navigation history**, as with the Error List (BUILDBASE-005;
+  decision). Going to a task is a jump (NAVHIST-020). The window takes part as Solution Explorer does (NAVHIST-024):
+  activating it records a place for it, with the task selected last, and going to a task from it records the window
+  with that task, then the document at the task's line. Going back to the window's place selects the task again if
+  it is still listed. Next Task and Previous Task without activating the window record only the place in the
+  document.
 
 ### Automation
 
