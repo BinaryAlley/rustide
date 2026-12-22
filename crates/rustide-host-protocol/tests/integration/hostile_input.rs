@@ -83,6 +83,39 @@ fn decode_message_from_host_when_a_symbol_location_answer_is_malformed_should_re
             r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":[]}]}}}"#,
         ),
         (
+            "a location without a code",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1}]}}}"#,
+        ),
+        ("a completed outcome without a symbol", r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","locations":[]}}}"#),
+        (
+            "an unknown relation in a request",
+            r#"{"type":"symbolLocationRequest","body":{"requestId":1,"path":"a","version":1,"position":0,"relation":"resolve"}}"#,
+        ),
+        (
+            "a location list that is not a list",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":{}}}}"#,
+        ),
+        (
+            "a truncated location answer",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","sta"#,
+        ),
+    ];
+
+    for (case, line) in cases {
+        // Act
+        let result = decode_message_from_host(line);
+
+        // Assert
+        assert!(matches!(result, Err(ProtocolError::InvalidMessage { .. })), "case: {case}, unexpected result: {:?}", result.as_ref().map(|_| ()));
+    }
+}
+
+/// Covers GODEF-015.
+#[test]
+fn decode_message_from_host_when_the_code_of_a_symbol_location_is_malformed_should_return_invalid_message() {
+    // Arrange
+    let cases = [
+        (
             "a code that is a string, as in version 13",
             r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":"class Shelf"}]}}}"#,
         ),
@@ -129,23 +162,6 @@ fn decode_message_from_host_when_a_symbol_location_answer_is_malformed_should_re
         (
             "a code cut off inside a part",
             r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":[{"text":"class","classi"#,
-        ),
-        (
-            "a location without a code",
-            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1}]}}}"#,
-        ),
-        ("a completed outcome without a symbol", r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","locations":[]}}}"#),
-        (
-            "an unknown relation in a request",
-            r#"{"type":"symbolLocationRequest","body":{"requestId":1,"path":"a","version":1,"position":0,"relation":"resolve"}}"#,
-        ),
-        (
-            "a location list that is not a list",
-            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":{}}}}"#,
-        ),
-        (
-            "a truncated location answer",
-            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","sta"#,
         ),
     ];
 
