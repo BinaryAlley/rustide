@@ -193,6 +193,28 @@ fn build_tree_when_a_project_lies_outside_the_solution_folder_should_show_its_fi
     assert_eq!(child_texts(&tree, node_called(&tree, "Models")), ["own.cs"]);
 }
 
+/// Covers SETREE-019: a language host may name a project as the solution file does, with a path that goes up. The session knows the project by where it
+/// is, so what the host reports reaches it, and its files show in their folders.
+#[test]
+fn apply_project_outcome_when_the_host_names_the_project_with_parent_segments_should_load_that_project() {
+    // Arrange
+    let text = r#"<Solution><Project Path="../tests/Sample.Tests/Sample.Tests.csproj" /></Solution>"#;
+    let solution = SolutionFile::parse(Path::new("/solutions/src/SampleSolution.slnx"), text).expect("the sample is a valid slnx file");
+    let known_path = solution.project_paths().first().cloned().expect("the solution has one project");
+    let named_by_the_host = Path::new("/solutions").join("src").join("..").join("tests").join("Sample.Tests").join("Sample.Tests.csproj");
+    let mut session = SolutionSession::new(solution);
+
+    // Act
+    let is_known = session.apply_project_outcome(&named_by_the_host, project_with_a_linked_file(&known_path));
+
+    // Assert
+    let tree = session.build_tree();
+    let project_children = child_texts(&tree, node_called(&tree, "Sample.Tests"));
+    assert!(is_known);
+    assert!(matches!(session.project_state(&known_path), Some(ProjectState::Loaded(_))));
+    assert!(project_children.contains(&"Models".to_owned()), "children: {project_children:?}");
+}
+
 #[test]
 fn contains_file_when_projects_are_loaded_should_find_a_files_projects_and_solution_but_no_folder() {
     // Arrange

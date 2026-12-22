@@ -70,13 +70,15 @@ impl SolutionSession {
     }
 
     /// Records what evaluating the project at `project_path` produced. Returns whether the solution has that project;
-    /// an unknown project changes nothing.
+    /// an unknown project changes nothing. The path may hold `.` and `..` segments, as a language host may write it:
+    /// the project is known by where it is.
     pub fn apply_project_outcome(&mut self, project_path: &Path, outcome: ProjectEvaluationOutcome) -> bool {
-        let Some(state) = self.project_states.get_mut(project_path) else {
+        let project_path = normalize_lexically(project_path);
+        let Some(state) = self.project_states.get_mut(project_path.as_path()) else {
             return false;
         };
         *state = match outcome {
-            ProjectEvaluationOutcome::Evaluated { project } => ProjectState::Loaded(Arc::new(LoadedProject::new(project_path.to_path_buf(), *project))),
+            ProjectEvaluationOutcome::Evaluated { project } => ProjectState::Loaded(Arc::new(LoadedProject::new(project_path, *project))),
             ProjectEvaluationOutcome::Failed { message } => ProjectState::Failed { message },
         };
         self.version = self.version.saturating_add(1);
