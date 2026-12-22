@@ -3,7 +3,7 @@
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::{CallFrame, DebugAdapterError, DebuggedThread};
+use crate::{BreakpointStatus, CallFrame, DebugAdapterError, DebuggedThread};
 
 /// What the debugger answered to a request that it did not refuse.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +19,16 @@ pub enum AdapterResponse {
         /// How many frames the call stack has, when the debugger tells it.
         total_count: Option<u64>,
     },
+    /// What the debugger says about each breakpoint of a source file that it was told, in the order in which it was told them.
+    Breakpoints(Vec<BreakpointStatus>),
+}
+
+/// The body of the answer to the breakpoints of a source file.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BreakpointsBody {
+    /// What the debugger says about each breakpoint.
+    breakpoints: Vec<BreakpointStatus>,
 }
 
 /// The body of the answer to a request for the threads.
@@ -55,6 +65,10 @@ impl AdapterResponse {
             "stackTrace" => {
                 let listed: StackTraceBody = read_body(command, body)?;
                 Ok(Self::Frames { frames: listed.stack_frames, total_count: listed.total_frames })
+            }
+            "setBreakpoints" => {
+                let listed: BreakpointsBody = read_body(command, body)?;
+                Ok(Self::Breakpoints(listed.breakpoints))
             }
             _ => Ok(Self::Done),
         }

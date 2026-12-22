@@ -3,7 +3,7 @@
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::{Map, Value};
 
-use crate::{DebugAdapterError, DebuggedThreadId, OutputCategory, PauseReason};
+use crate::{BreakpointStatus, DebugAdapterError, DebuggedThreadId, OutputCategory, PauseReason};
 
 /// Something that happened in the debugger or the debugged program, as a [`crate::DebugAdapterClient`] reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +65,16 @@ pub enum DebugAdapterEvent {
         category: OutputCategory,
         /// What was written.
         text: String,
+    },
+    /// Something about a breakpoint changed, such as that the code it belongs to was loaded.
+    BreakpointChanged {
+        /// What the debugger says about the breakpoint now.
+        status: BreakpointStatus,
+    },
+    /// The debugger dropped a breakpoint.
+    BreakpointRemoved {
+        /// What the debugger said about the breakpoint last.
+        status: BreakpointStatus,
     },
     /// The debugged program ended.
     Exited {
@@ -192,6 +202,28 @@ struct OutputFields {
     _source: IgnoredAny,
 }
 
+/// The body of the event that something about a breakpoint changed.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BreakpointFields {
+    /// What happened to the breakpoint.
+    reason: BreakpointChange,
+    /// The breakpoint.
+    breakpoint: BreakpointStatus,
+}
+
+/// What an event says happened to a breakpoint.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum BreakpointChange {
+    /// The debugger has a breakpoint that it did not have.
+    New,
+    /// Something about the breakpoint changed.
+    Changed,
+    /// The debugger dropped the breakpoint.
+    Removed,
+}
+
 /// The body of the event that the debugged program ended.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -230,6 +262,13 @@ impl DebugAdapterEvent {
             "output" => {
                 let fields: OutputFields = read_fields(event, body)?;
                 Self::Output { category: fields.category, text: fields.output }
+            }
+            "breakpoint" => {
+                let fields: BreakpointFields = read_fields(event, body)?;
+                match fields.reason {
+                    BreakpointChange::New | BreakpointChange::Changed => Self::BreakpointChanged { status: fields.breakpoint },
+                    BreakpointChange::Removed => Self::BreakpointRemoved { status: fields.breakpoint },
+                }
             }
             "exited" => Self::Exited { exit_code: read_fields::<ExitedFields>(event, body)?.exit_code },
             _ => return Ok(None),

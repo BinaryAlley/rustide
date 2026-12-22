@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use crate::{AdapterResponse, CallFrame, CallFrameId, DebugAdapterError, DebuggedThread, DebuggedThreadId, SourceFile};
+use crate::{AdapterBreakpointId, AdapterResponse, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterError, DebuggedThread, DebuggedThreadId, SourceFile};
 
 #[test]
 fn decode_when_the_command_is_threads_should_return_the_threads() {
@@ -124,6 +124,51 @@ fn decode_when_the_frames_are_not_as_the_protocol_gives_them_should_return_malfo
     for (case, body) in cases {
         // Act
         let response = AdapterResponse::decode("stackTrace", body);
+
+        // Assert
+        assert!(matches!(response, Err(DebugAdapterError::MalformedMessage { .. })), "case: {case}, unexpected response: {response:?}");
+    }
+}
+
+/// The body is what netcoredbg 3.2.0 answered before the program had started.
+#[test]
+fn decode_when_the_command_is_set_breakpoints_should_return_what_the_debugger_says_about_each() {
+    // Arrange
+    let pending = "The breakpoint is pending and will be resolved when debugging starts.";
+    let body =
+        json!({"breakpoints": [{"id": 1, "line": 37, "message": pending, "verified": false}, {"id": 2, "line": 28, "message": pending, "verified": false}]});
+
+    // Act
+    let response = AdapterResponse::decode("setBreakpoints", Some(body));
+    let none = AdapterResponse::decode("setBreakpoints", Some(json!({"breakpoints": []})));
+
+    // Assert
+    let status = |id: i64, line: u32| BreakpointStatus {
+        id: AdapterBreakpointId::new(id),
+        line,
+        is_bound: false,
+        message: Some(pending.to_owned()),
+        end_line: None,
+        source: None,
+    };
+    assert_eq!(response, Ok(AdapterResponse::Breakpoints(vec![status(1, 37), status(2, 28)])));
+    assert_eq!(none, Ok(AdapterResponse::Breakpoints(Vec::new())));
+}
+
+#[test]
+fn decode_when_the_breakpoints_are_not_as_the_protocol_gives_them_should_return_malformed_message() {
+    // Arrange
+    let cases = [
+        ("no body", None),
+        ("no list", Some(json!({}))),
+        ("a list of numbers", Some(json!({"breakpoints": [1, 2]}))),
+        ("a breakpoint without a line", Some(json!({"breakpoints": [{"id": 1, "verified": true}]}))),
+        ("an unknown field beside the list", Some(json!({"breakpoints": [], "more": 1}))),
+    ];
+
+    for (case, body) in cases {
+        // Act
+        let response = AdapterResponse::decode("setBreakpoints", body);
 
         // Assert
         assert!(matches!(response, Err(DebugAdapterError::MalformedMessage { .. })), "case: {case}, unexpected response: {response:?}");

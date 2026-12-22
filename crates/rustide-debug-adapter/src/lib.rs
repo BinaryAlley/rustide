@@ -1,8 +1,11 @@
 //! The client of the debugger: the Debug Adapter Protocol messages that Rustide uses, how they are framed, and the connection to the debugger's process.
 
+mod adapter_breakpoint_id;
 mod adapter_connection;
 mod adapter_request;
 mod adapter_response;
+mod breakpoint_line;
+mod breakpoint_status;
 mod call_frame;
 mod call_frame_id;
 mod debug_adapter_client;
@@ -22,9 +25,12 @@ mod pause_reason;
 mod pending_adapter_response;
 mod source_file;
 
+pub use adapter_breakpoint_id::AdapterBreakpointId;
 pub use adapter_connection::AdapterConnection;
 pub use adapter_request::AdapterRequest;
 pub use adapter_response::AdapterResponse;
+pub use breakpoint_line::BreakpointLine;
+pub use breakpoint_status::BreakpointStatus;
 pub use call_frame::CallFrame;
 pub use call_frame_id::CallFrameId;
 pub use debug_adapter_client::{ANSWER_TIME_LIMIT, DebugAdapterClient};

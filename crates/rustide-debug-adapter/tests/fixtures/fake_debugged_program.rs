@@ -1,7 +1,7 @@
 //! The [`FakeDebuggedProgram`] type.
 
 use std::{
-    fmt,
+    fmt, mem,
     sync::{Arc, mpsc::Sender},
     time::{Duration, Instant},
 };
@@ -10,7 +10,7 @@ use parking_lot::{Condvar, Mutex};
 use serde_json::{Value, json};
 
 use crate::{
-    AdapterRequest, LaunchRequest,
+    AdapterRequest, BreakpointLine, LaunchRequest, SourceFile,
     fixtures::{FakeAdapterProcess, ReceivedMessage, fake_debug_adapter::FakeBehavior},
 };
 
@@ -124,16 +124,16 @@ impl fmt::Debug for FakeDebuggedProgram {
 /// Plays the debugger `process` by itself until the client closes the connection, disconnects, or the test makes the
 /// debugger end: answers each request as `behavior` says, with the events that belong to it, and records it in `requests`.
 pub(crate) fn serve(mut process: FakeAdapterProcess, behavior: &Mutex<FakeBehavior>, requests: &(Mutex<Vec<AdapterRequest>>, Condvar)) {
-    let mut launch: Option<LaunchRequest> = None;
+    let mut program = ServedProgram::default();
     while let Some(served) = process.next_served() {
         let is_going_on = match served {
             Served::Message(ReceivedMessage::Request { sequence, request }) => {
                 requests.0.lock().push(request.clone());
                 requests.1.notify_all();
                 if let AdapterRequest::Launch(launched) = &request {
-                    launch = Some(launched.clone());
+                    program.launch = Some(launched.clone());
                 }
-                answer(&mut process, behavior, sequence, &request, launch.as_ref())
+                answer(&mut process, behavior, sequence, &request, &mut program)
             }
             Served::Message(ReceivedMessage::Refusal { .. }) => Some(()),
             Served::Directive(directive) => follow(&mut process, directive),
@@ -145,6 +145,24 @@ pub(crate) fn serve(mut process: FakeAdapterProcess, behavior: &Mutex<FakeBehavi
     }
 }
 
+/// What a debugger that answers by itself knows of the program it debugs.
+#[derive(Default)]
+struct ServedProgram {
+    /// The program, once the client handed it over.
+    launch: Option<LaunchRequest>,
+    /// Whether the program was started.
+    has_started: bool,
+    /// The identifier of the breakpoint that the client set last.
+    last_breakpoint_id: i64,
+    /// The breakpoints that were set before the program started, each with its identifier, its line and its file: they wait for their code.
+    waiting_breakpoints: Vec<(i64, u32, SourceFile)>,
+}
+
+/// Returns the breakpoint `id` at `line` of `source` as a debugger writes one whose code is loaded.
+fn bound_breakpoint(id: i64, line: u32, source: &SourceFile) -> Value {
+    json!({"id": id, "line": line, "endLine": line, "verified": true, "source": source})
+}
+
 /// Answers the request `request`, sent as `sequence`, as `behavior` says. Returns `None` when the debugger is done: the
 /// client asked it to disconnect, or no longer reads.
 fn answer(
@@ -152,7 +170,7 @@ fn answer(
     behavior: &Mutex<FakeBehavior>,
     sequence: u64,
     request: &AdapterRequest,
-    launch: Option<&LaunchRequest>,
+    program: &mut ServedProgram,
 ) -> Option<()> {
     let command = request.command();
     let refusal = {
@@ -173,17 +191,7 @@ fn answer(
             process.respond(sequence, command, &json!({"supportsConfigurationDoneRequest": true})).ok()?;
             process.send_event("initialized", &json!({})).ok()
         }
-        AdapterRequest::ConfigurationDone => {
-            let name = launch.map_or("program", |launch| launch.program.as_str());
-            let started = json!({"name": name, "systemProcessId": PROCESS_ID, "isLocalProcess": true, "startMethod": "launch"});
-            process.send_event("process", &started).ok()?;
-            process.respond(sequence, command, &json!({})).ok()?;
-            process.send_event("thread", &json!({"reason": "started", "threadId": MAIN_THREAD})).ok()?;
-            if launch.is_some_and(|launch| launch.should_stop_at_entry) {
-                process.send_event("stopped", &stopped("entry")).ok()?;
-            }
-            Some(())
-        }
+        AdapterRequest::ConfigurationDone => start_program(process, sequence, program),
         AdapterRequest::Threads => process.respond(sequence, command, &json!({"threads": [{"id": MAIN_THREAD, "name": "Main Thread"}]})).ok(),
         AdapterRequest::Resume { .. } => {
             process.send_event("continued", &continued).ok()?;
@@ -198,13 +206,8 @@ fn answer(
             process.respond(sequence, command, &json!({})).ok()?;
             process.send_event("stopped", &stopped("step")).ok()
         }
-        AdapterRequest::StackTrace { first_frame, frame_limit, .. } => {
-            let all = behavior.lock().frames.clone();
-            let first = usize::try_from(*first_frame).unwrap_or(usize::MAX);
-            let limit = if *frame_limit == 0 { usize::MAX } else { usize::try_from(*frame_limit).unwrap_or(usize::MAX) };
-            let listed: Vec<&Value> = all.iter().skip(first).take(limit).collect();
-            process.respond(sequence, command, &json!({"stackFrames": listed, "totalFrames": all.len()})).ok()
-        }
+        AdapterRequest::StackTrace { first_frame, frame_limit, .. } => list_frames(process, behavior, sequence, (*first_frame, *frame_limit)),
+        AdapterRequest::SetBreakpoints { source, breakpoints } => take_breakpoints(process, sequence, (source, breakpoints), program),
         AdapterRequest::Disconnect { .. } => {
             process.respond(sequence, command, &json!({})).ok()?;
             None
@@ -212,6 +215,56 @@ fn answer(
         AdapterRequest::Cancel { .. } => process.refuse(sequence, command, "CancelRequest is not supported for requestId.").ok(),
         AdapterRequest::Launch(_) => process.respond(sequence, command, &json!({})).ok(),
     }
+}
+
+/// Answers the request `sequence`, which says that nothing more is to be set, as a debugger that starts `program` now: the program's process and its
+/// thread are reported, the breakpoints that waited for their code are bound, and the program pauses at once when it was to pause at its first statement.
+fn start_program(process: &mut FakeAdapterProcess, sequence: u64, program: &mut ServedProgram) -> Option<()> {
+    let name = program.launch.as_ref().map_or("program", |launch| launch.program.as_str());
+    let started = json!({"name": name, "systemProcessId": PROCESS_ID, "isLocalProcess": true, "startMethod": "launch"});
+    process.send_event("process", &started).ok()?;
+    process.respond(sequence, "configurationDone", &json!({})).ok()?;
+    process.send_event("thread", &json!({"reason": "started", "threadId": MAIN_THREAD})).ok()?;
+    program.has_started = true;
+    for (id, line, source) in mem::take(&mut program.waiting_breakpoints) {
+        process.send_event("breakpoint", &json!({"reason": "changed", "breakpoint": bound_breakpoint(id, line, &source)})).ok()?;
+    }
+    if program.launch.as_ref().is_some_and(|launch| launch.should_stop_at_entry) {
+        process.send_event("stopped", &json!({"reason": "entry", "threadId": MAIN_THREAD, "allThreadsStopped": true})).ok()?;
+    }
+    Some(())
+}
+
+/// Answers the request `sequence` for the frames from `first_frame` on, at most `frame_limit` of them or all for zero, with those that `behavior` holds.
+fn list_frames(process: &mut FakeAdapterProcess, behavior: &Mutex<FakeBehavior>, sequence: u64, (first_frame, frame_limit): (u32, u32)) -> Option<()> {
+    let all = behavior.lock().frames.clone();
+    let first = usize::try_from(first_frame).unwrap_or(usize::MAX);
+    let limit = if frame_limit == 0 { usize::MAX } else { usize::try_from(frame_limit).unwrap_or(usize::MAX) };
+    let listed: Vec<&Value> = all.iter().skip(first).take(limit).collect();
+    process.respond(sequence, "stackTrace", &json!({"stackFrames": listed, "totalFrames": all.len()})).ok()
+}
+
+/// Answers the request `sequence`, which sets `breakpoints` in `source`: each gets an identifier of its own, and is bound at once when `program` was
+/// started; before that it waits for its code.
+fn take_breakpoints(
+    process: &mut FakeAdapterProcess,
+    sequence: u64,
+    (source, breakpoints): (&SourceFile, &[BreakpointLine]),
+    program: &mut ServedProgram,
+) -> Option<()> {
+    let mut statuses = Vec::new();
+    for breakpoint in breakpoints {
+        program.last_breakpoint_id = program.last_breakpoint_id.saturating_add(1);
+        let id = program.last_breakpoint_id;
+        if program.has_started {
+            statuses.push(bound_breakpoint(id, breakpoint.line, source));
+        } else {
+            program.waiting_breakpoints.push((id, breakpoint.line, source.clone()));
+            let message = "The breakpoint is pending and will be resolved when debugging starts.";
+            statuses.push(json!({"id": id, "line": breakpoint.line, "verified": false, "message": message}));
+        }
+    }
+    process.respond(sequence, "setBreakpoints", &json!({"breakpoints": statuses})).ok()
 }
 
 /// Makes what `directive` says happen. Returns `None` when the debugger is done: it was made to end, or the client no

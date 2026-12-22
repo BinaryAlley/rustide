@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use proptest::prelude::*;
 
-use crate::{AdapterRequest, DebuggedThreadId, LaunchRequest};
+use crate::{AdapterRequest, BreakpointLine, DebuggedThreadId, LaunchRequest, SourceFile};
 
 /// Returns a strategy for the requests that carry a thread or a number, each kind with generated values.
 fn request_with_numbers() -> impl Strategy<Value = AdapterRequest> {
@@ -27,6 +27,7 @@ fn request_with_numbers() -> impl Strategy<Value = AdapterRequest> {
 fn serialize_when_called_should_produce_the_wire_format() {
     // Arrange
     let thread_id = DebuggedThreadId::new(7);
+    let source = SourceFile { name: "Program.cs".to_owned(), path: "C:\\shop\\Program.cs".to_owned() };
     let cases = [
         (
             AdapterRequest::initialize(),
@@ -42,6 +43,14 @@ fn serialize_when_called_should_produce_the_wire_format() {
         (
             AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: 20 },
             r#"{"command":"stackTrace","arguments":{"threadId":7,"startFrame":0,"levels":20}}"#,
+        ),
+        (
+            AdapterRequest::SetBreakpoints { source: source.clone(), breakpoints: vec![BreakpointLine { line: 37 }, BreakpointLine { line: 28 }] },
+            r#"{"command":"setBreakpoints","arguments":{"source":{"name":"Program.cs","path":"C:\\shop\\Program.cs"},"breakpoints":[{"line":37},{"line":28}]}}"#,
+        ),
+        (
+            AdapterRequest::SetBreakpoints { source, breakpoints: Vec::new() },
+            r#"{"command":"setBreakpoints","arguments":{"source":{"name":"Program.cs","path":"C:\\shop\\Program.cs"},"breakpoints":[]}}"#,
         ),
         (AdapterRequest::Disconnect { should_end_program: true }, r#"{"command":"disconnect","arguments":{"terminateDebuggee":true}}"#),
         (AdapterRequest::Cancel { request_id: 12 }, r#"{"command":"cancel","arguments":{"requestId":12}}"#),
@@ -90,6 +99,7 @@ fn command_when_called_should_return_the_name_that_is_written() {
         AdapterRequest::StepInto { thread_id },
         AdapterRequest::StepOut { thread_id },
         AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: 1 },
+        AdapterRequest::SetBreakpoints { source: SourceFile { name: "a.cs".to_owned(), path: "a.cs".to_owned() }, breakpoints: Vec::new() },
         AdapterRequest::Disconnect { should_end_program: false },
         AdapterRequest::Cancel { request_id: 1 },
     ];

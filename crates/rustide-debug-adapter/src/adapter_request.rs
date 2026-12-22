@@ -1,6 +1,6 @@
 //! The [`AdapterRequest`] type.
 
-use crate::{DebuggedThreadId, LaunchRequest};
+use crate::{BreakpointLine, DebuggedThreadId, LaunchRequest, SourceFile};
 
 /// A request of the Debug Adapter Protocol that Rustide sends to the debugger, with its arguments.
 ///
@@ -70,6 +70,13 @@ pub enum AdapterRequest {
         #[serde(rename = "levels")]
         frame_limit: u32,
     },
+    /// Says which breakpoints a source file has. They take the place of all that the debugger was told for the file before.
+    SetBreakpoints {
+        /// The file.
+        source: SourceFile,
+        /// Its breakpoints.
+        breakpoints: Vec<BreakpointLine>,
+    },
     /// Ends the session.
     Disconnect {
         /// Whether the debugged program is ended too, instead of running on without the debugger.
@@ -108,6 +115,7 @@ impl AdapterRequest {
             Self::StepInto { .. } => "stepIn",
             Self::StepOut { .. } => "stepOut",
             Self::StackTrace { .. } => "stackTrace",
+            Self::SetBreakpoints { .. } => "setBreakpoints",
             Self::Disconnect { .. } => "disconnect",
             Self::Cancel { .. } => "cancel",
         }

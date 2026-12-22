@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use crate::{DebugAdapterError, DebugAdapterEvent, DebuggedThreadId, OutputCategory, PauseReason};
+use crate::{AdapterBreakpointId, BreakpointStatus, DebugAdapterError, DebugAdapterEvent, DebuggedThreadId, OutputCategory, PauseReason, SourceFile};
 
 #[test]
 fn decode_when_the_event_is_one_rustide_uses_should_return_it() {
@@ -77,7 +77,7 @@ fn decode_when_the_event_is_one_rustide_uses_should_return_it() {
 fn decode_when_the_event_is_one_rustide_has_no_use_for_should_return_none() {
     // Arrange
     let cases =
-        [("capabilities", Some(json!({"capabilities": {"supportsCancelRequest": true}}))), ("breakpoint", Some(json!({"reason": "changed"}))), ("", None)];
+        [("capabilities", Some(json!({"capabilities": {"supportsCancelRequest": true}}))), ("loadedSource", Some(json!({"reason": "new"}))), ("", None)];
 
     for (event, body) in cases {
         // Act
@@ -108,6 +108,9 @@ fn decode_when_the_body_is_not_as_the_protocol_gives_it_should_return_malformed_
         ("process", Some(json!({"name": "a", "systemProcessId": -1, "isLocalProcess": true, "startMethod": "launch"}))),
         ("initialized", Some(json!({"extra": true}))),
         ("terminated", Some(json!([]))),
+        ("breakpoint", Some(json!({"reason": "changed"}))),
+        ("breakpoint", Some(json!({"reason": "moved", "breakpoint": {"id": 1, "line": 1, "verified": true}}))),
+        ("breakpoint", Some(json!({"reason": "changed", "breakpoint": {"id": 1, "line": 1, "verified": true}, "extra": 1}))),
     ];
 
     for (event, body) in cases {
@@ -117,4 +120,31 @@ fn decode_when_the_body_is_not_as_the_protocol_gives_it_should_return_malformed_
         // Assert
         assert!(matches!(decoded, Err(DebugAdapterError::MalformedMessage { .. })), "case: {event} {body:?}, unexpected result: {decoded:?}");
     }
+}
+
+/// The first body is what netcoredbg 3.2.0 reported when the code of a breakpoint was loaded.
+#[test]
+fn decode_when_the_debugger_says_that_a_breakpoint_changed_should_return_what_it_says_about_it() {
+    // Arrange
+    let source = json!({"name": "Program.cs", "path": "C:\\shop\\Program.cs"});
+    let bound = json!({"endLine": 37, "id": 1, "line": 37, "source": source, "verified": true});
+    let status = BreakpointStatus {
+        id: AdapterBreakpointId::new(1),
+        line: 37,
+        is_bound: true,
+        message: None,
+        end_line: Some(37),
+        source: Some(SourceFile { name: "Program.cs".to_owned(), path: "C:\\shop\\Program.cs".to_owned() }),
+    };
+    let gone = BreakpointStatus { id: AdapterBreakpointId::new(4), line: 9, is_bound: false, message: None, end_line: None, source: None };
+
+    // Act
+    let changed = DebugAdapterEvent::decode("breakpoint", Some(json!({"reason": "changed", "breakpoint": bound})));
+    let added = DebugAdapterEvent::decode("breakpoint", Some(json!({"reason": "new", "breakpoint": bound})));
+    let removed = DebugAdapterEvent::decode("breakpoint", Some(json!({"reason": "removed", "breakpoint": {"id": 4, "line": 9, "verified": false}})));
+
+    // Assert
+    assert_eq!(changed, Ok(Some(DebugAdapterEvent::BreakpointChanged { status: status.clone() })));
+    assert_eq!(added, Ok(Some(DebugAdapterEvent::BreakpointChanged { status })));
+    assert_eq!(removed, Ok(Some(DebugAdapterEvent::BreakpointRemoved { status: gone })));
 }

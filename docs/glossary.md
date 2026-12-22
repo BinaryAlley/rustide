@@ -399,6 +399,10 @@ this list (see `docs/technical/templates/RustConventions.md`).
   lists the newest first. A frame without a source file belongs to code whose source the debugger does not know.
   A debugging session knows the newest frames of the thread that paused, or why the debugger did not list them
   (`PausedFrames`), and forgets them when the program runs on.
+- **Breakpoint line**, **breakpoint status**: a breakpoint of a source file as the debugger is told it (`BreakpointLine`),
+  and what the debugger says about it (`BreakpointStatus`): its own identifier of it (`AdapterBreakpointId`), the line it
+  is at, and whether it is **bound**, which means that code of the program belongs to it so that the program pauses
+  there, or why it is not. The breakpoints of a file are always told together, and take the place of the earlier ones.
 - **Pause reason**: why the debugged program paused (`PauseReason`): a step ended, a breakpoint, an exception, the user
   asked, or the program's first statement.
 - **Answer time limit**: how long a request to the debugger may wait for its answer before the debugger counts as not

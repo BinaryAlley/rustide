@@ -4,8 +4,8 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use rustide_debug_adapter::{
-    AdapterRequest, AdapterResponse, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent, DebuggedThread, DebuggedThreadId,
-    LaunchRequest, OutputCategory, PauseReason, SourceFile, fixtures::FakeDebugAdapter,
+    AdapterBreakpointId, AdapterRequest, AdapterResponse, BreakpointLine, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterError,
+    DebugAdapterEvent, DebuggedThread, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason, SourceFile, fixtures::FakeDebugAdapter,
 };
 use serde_json::json;
 
@@ -279,8 +279,55 @@ fn request_when_the_frames_of_a_thread_are_asked_for_should_return_the_part_that
     assert_eq!(beyond, Some(Ok(AdapterResponse::Frames { frames: Vec::new(), total_count: Some(3) })));
     let listed = all.and_then(Result::ok).map(|response| match response {
         AdapterResponse::Frames { frames, total_count } => (frames.into_iter().map(|frame| frame.name).collect::<Vec<String>>(), total_count),
-        AdapterResponse::Done | AdapterResponse::Threads(_) => (Vec::new(), None),
+        AdapterResponse::Done | AdapterResponse::Threads(_) | AdapterResponse::Breakpoints(_) => (Vec::new(), None),
     });
     let names = ["Shop.App.Cart.Total()", "Shop.App.Program.Main()", "System.Environment.CallEntryPoint()"].map(str::to_owned);
     assert_eq!(listed, Some((names.to_vec(), Some(3))));
+}
+
+/// A breakpoint that is set before the program runs waits for its code, and the debugger says that it is bound once the program has started; one that is
+/// set while the program runs is bound at once. Each has an identifier that no other has.
+#[test]
+fn request_when_breakpoints_are_set_should_bind_them_once_the_program_runs() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    let events = client.events();
+    let source = SourceFile { name: "Cart.cs".to_owned(), path: "shop/Cart.cs".to_owned() };
+    let set = |lines: &[u32]| AdapterRequest::SetBreakpoints {
+        source: source.clone(),
+        breakpoints: lines.iter().map(|line| BreakpointLine { line: *line }).collect(),
+    };
+    let opened = ask(&fake_adapter, &client, AdapterRequest::initialize());
+    let launched = ask(&fake_adapter, &client, launch(false));
+
+    // Act
+    let before = ask(&fake_adapter, &client, set(&[22, 9]));
+    let configured = ask(&fake_adapter, &client, AdapterRequest::ConfigurationDone);
+    let reported: Vec<Option<DebugAdapterEvent>> = (0..5).map(|_| fake_adapter.next_event(&events)).collect();
+    let during = ask(&fake_adapter, &client, set(&[30]));
+
+    // Assert
+    let has_started = [opened, launched, configured].iter().all(|answer| matches!(answer, Some(Ok(AdapterResponse::Done))));
+    assert!(has_started, "the program starts");
+    let waiting = |id: i64, line: u32| BreakpointStatus {
+        id: AdapterBreakpointId::new(id),
+        line,
+        is_bound: false,
+        message: Some("The breakpoint is pending and will be resolved when debugging starts.".to_owned()),
+        end_line: None,
+        source: None,
+    };
+    let bound = |id: i64, line: u32| BreakpointStatus {
+        id: AdapterBreakpointId::new(id),
+        line,
+        is_bound: true,
+        message: None,
+        end_line: Some(line),
+        source: Some(source.clone()),
+    };
+    assert_eq!(before, Some(Ok(AdapterResponse::Breakpoints(vec![waiting(1, 22), waiting(2, 9)]))));
+    let changes: Vec<&DebugAdapterEvent> = reported.iter().flatten().filter(|event| matches!(event, DebugAdapterEvent::BreakpointChanged { .. })).collect();
+    assert_eq!(changes, [&DebugAdapterEvent::BreakpointChanged { status: bound(1, 22) }, &DebugAdapterEvent::BreakpointChanged { status: bound(2, 9) }]);
+    assert_eq!(during, Some(Ok(AdapterResponse::Breakpoints(vec![bound(3, 30)]))));
 }

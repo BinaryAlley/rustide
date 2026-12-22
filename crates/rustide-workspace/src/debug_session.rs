@@ -143,7 +143,7 @@ impl DebugSession {
             DebugAdapterEvent::ModuleLoaded { name, path, symbol_status } => {
                 step.events.push(DebugSessionEvent::ModuleLoaded { name, path, symbol_status });
             }
-            DebugAdapterEvent::ModuleUnloaded { .. } => {}
+            DebugAdapterEvent::ModuleUnloaded { .. } | DebugAdapterEvent::BreakpointChanged { .. } | DebugAdapterEvent::BreakpointRemoved { .. } => {}
             DebugAdapterEvent::Output { category, text } => self.take_output(category, &text, &mut step),
             DebugAdapterEvent::Exited { exit_code } => self.exit_code = Some(exit_code),
             DebugAdapterEvent::Terminated => self.end(DebugSessionEnd::Exited { exit_code: self.exit_code }, &mut step),
@@ -298,7 +298,9 @@ impl DebugSession {
             AnswerPurpose::ListingFrames { pause_count } => {
                 let frames = match response {
                     AdapterResponse::Frames { frames, total_count } => PausedFrames::Listed { frames, total_count },
-                    AdapterResponse::Done | AdapterResponse::Threads(_) => PausedFrames::Refused { reason: "The debugger did not list the frames.".to_owned() },
+                    AdapterResponse::Done | AdapterResponse::Threads(_) | AdapterResponse::Breakpoints(_) => {
+                        PausedFrames::Refused { reason: "The debugger did not list the frames.".to_owned() }
+                    }
                 };
                 self.take_frames(pause_count, frames, step);
             }
@@ -334,7 +336,9 @@ impl DebugSession {
                 }
                 None => "The program could not be paused: it has no thread.",
             },
-            AdapterResponse::Done | AdapterResponse::Frames { .. } => "The program could not be paused: the debugger did not tell its threads.",
+            AdapterResponse::Done | AdapterResponse::Frames { .. } | AdapterResponse::Breakpoints(_) => {
+                "The program could not be paused: the debugger did not tell its threads."
+            }
         };
         step.events.push(DebugSessionEvent::CommandRefused { reason: reason.to_owned() });
     }
