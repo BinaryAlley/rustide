@@ -4,8 +4,8 @@ use gpui::{Pixels, px};
 use rustide_theme::Theme;
 
 use crate::{
-    StatusBarSide,
-    status_bar::{ItemSize, items_without_room, room_of_message, running_room},
+    DebugPhase, StatusBarSide,
+    status_bar::{ItemSize, fill_of, items_without_room, room_of_message, running_room},
 };
 
 /// The space after what runs is for looks, so it gives way before the message gets less than its smallest width, but never below the least space.
@@ -43,4 +43,20 @@ fn items_without_room_when_what_runs_leaves_should_give_its_space_to_the_others(
         // Assert
         assert_eq!(without_room, expected, "{room:?}");
     }
+}
+
+/// Covers DEBUGRUN-002: the status bar has the color of a debugging session from the beginning of the session to its end, and its own otherwise.
+#[test]
+fn fill_of_when_asked_in_each_phase_should_be_the_color_of_a_session_only_during_one() {
+    // Arrange
+    let colors = Theme::dark().colors;
+    let phases = [DebugPhase::Stopped, DebugPhase::Starting, DebugPhase::Running, DebugPhase::Paused];
+
+    // Act
+    let fills = phases.map(|phase| fill_of(&colors, phase));
+
+    // Assert
+    let of_session = colors.status_bar_debugging_fill;
+    assert_eq!(fills, [colors.status_bar_fill, of_session, of_session, of_session]);
+    assert_ne!(of_session, colors.status_bar_fill);
 }

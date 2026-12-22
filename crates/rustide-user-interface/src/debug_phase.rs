@@ -33,6 +33,16 @@ impl DebugPhase {
             Self::Starting | Self::Running | Self::Paused => true,
         }
     }
+
+    /// Returns what the title of the main window says about the session after the solution's name: that the program runs, from the moment the session
+    /// begins, or that it is being debugged, while it is paused; `None` without a session (DEBUGRUN-002).
+    pub(crate) const fn title_words(self) -> Option<&'static str> {
+        match self {
+            Self::Stopped => None,
+            Self::Starting | Self::Running => Some("Running"),
+            Self::Paused => Some("Debugging"),
+        }
+    }
 }
 
 #[cfg(test)]

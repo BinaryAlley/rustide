@@ -9,7 +9,7 @@ use rustide_theme::Theme;
 
 use crate::{
     ActiveTheme, CHOOSE_FROM_NAVIGATION_HISTORY, CLOSE_NAVIGATION_HISTORY_LIST, CLOSE_NEW_PROJECT_LIST, CLOSE_REDO_LIST, CLOSE_UNDO_LIST, CommandDispatcher,
-    DockArea, DockingEvent, DockingService, DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, ModalDialog, NAVIGATE_BACKWARD,
+    DebugService, DockArea,DockingEvent, DockingService, DocumentWell, DotGripOrientation, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, ModalDialog, NAVIGATE_BACKWARD,
     NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT_LIST, NavigationService, QuestionId, QuestionService, REDO_LIST, SolutionService, StatusMessage,
     ToolbarItem, UNDO_LIST, UndoDirection, WindowActivation, dot_grip,
     focus_holder::FocusHolder,
@@ -105,12 +105,8 @@ impl MainWindow {
             .on_window_should_close(context, |_, close_app| CommandDispatcher::run(EXIT, &CommandArguments::default(), close_app) == CommandOutcome::Completed);
         let focus_handle = context.focus_handle();
         let mut subscriptions = vec![
-            context.observe_in(&solution, window, |_, solution, window, context| {
-                let title = solution
-                    .read(context)
-                    .session()
-                    .map_or_else(|| PRODUCT_NAME.to_owned(), |session| format!("{} - {PRODUCT_NAME}", session.solution().name()));
-                window.set_window_title(&title);
+            context.observe_in(&solution, window, |this, _, window, context| {
+                this.show_title(window, context);
                 context.notify();
             }),
             context.observe_global_in::<StatusMessage>(window, |_, _, context| context.notify()),
@@ -147,9 +143,24 @@ impl MainWindow {
         }
     }
 
-    /// Subscribes the window to the services that are there, if they are: the navigation history, saving and undo.
+    /// Shows the title: the name of the open solution, what its debugging session does, and the product's name, or that name alone without a solution
+    /// (DEBUGRUN-002).
+    fn show_title(&self, window: &mut Window, app: &App) {
+        let Some(session) = self.solution.read(app).session() else { return window.set_window_title(PRODUCT_NAME) };
+        let name = session.solution().name();
+        let title = match DebugService::phase(app).title_words() {
+            Some(words) => format!("{name} ({words}) - {PRODUCT_NAME}"),
+            None => format!("{name} - {PRODUCT_NAME}"),
+        };
+        window.set_window_title(&title);
+    }
+
+    /// Subscribes the window to the services that are there, if they are: the navigation history, saving, undo and the debugging session.
     fn watch_services(context: &mut Context<'_, Self>, window: &mut Window) -> Vec<Subscription> {
         let mut subscriptions = Vec::new();
+        if let Some(debug) = DebugService::existing(context) {
+            subscriptions.push(context.observe_in(&debug, window, |this, _, window, context| this.show_title(window, context)));
+        }
         if let Some(navigation) = NavigationService::global(context) {
             subscriptions.push(context.observe_in(&navigation, window, |this, navigation, window, context| {
                 this.sync_history_list(&navigation, window, context);

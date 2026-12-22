@@ -6,11 +6,11 @@ use gpui::{
     TextOverflow, Window, div, px,
 };
 use rustide_commands::CommandId;
-use rustide_theme::{Theme, ThemeMetrics};
+use rustide_theme::{Theme, ThemeColor, ThemeColors, ThemeMetrics};
 use serde_json::{Value, json};
 
 use crate::{
-    CommandDispatcher, StatusBarSide, StatusMessage, TooltipMemory,
+    CommandDispatcher, DebugPhase, DebugService, StatusBarSide, StatusMessage, TooltipMemory,
     running_place::{RunningPlace, RunningRoom},
     single_line,
     single_line::CUT_OFF_MARK,
@@ -81,7 +81,7 @@ pub(crate) fn render_status_bar(theme: &Theme, window: &mut Window, app: &mut Ap
         .relative()
         .h(px(metrics.status_bar_height.get()))
         .flex_none()
-        .bg(to_color(theme.colors.status_bar_fill))
+        .bg(to_color(fill_of(&theme.colors, DebugService::phase(app))))
         .text_color(to_color(theme.colors.status_bar_text))
         .child(part_of_bar().left(px(metrics.status_bar_message_left.get())).gap(gap).children(standing).children(message))
         .children(render_running(running_items, &running))
@@ -91,6 +91,12 @@ pub(crate) fn render_status_bar(theme: &Theme, window: &mut Window, app: &mut Ap
         app.set_global(drawn);
     }
     bar
+}
+
+/// Returns the fill of the status bar while the debugging session is in `phase`: a color of its own from the beginning of a session to its end
+/// (DEBUGRUN-002, THEMEDARK-308).
+const fn fill_of(colors: &ThemeColors, phase: DebugPhase) -> ThemeColor {
+    if phase.is_session() { colors.status_bar_debugging_fill } else { colors.status_bar_fill }
 }
 
 /// Returns the status bar as state: its message with its command, and, while there are any, the items that features added, left to right (NOTDONE-006).

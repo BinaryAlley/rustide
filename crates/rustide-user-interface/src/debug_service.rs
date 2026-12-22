@@ -90,6 +90,11 @@ impl DebugService {
         service
     }
 
+    /// Returns the service of `app` when something has needed it already, for what only follows the session.
+    pub(crate) fn existing(app: &App) -> Option<Entity<Self>> {
+        app.try_global::<MainDebug>().map(|main| main.0.clone())
+    }
+
     /// Returns how far the session is, by which commands are enabled and which the state `debug.session` tells: stopped without a session
     /// (DEBUGRUN-075, DEBUGRUN-076).
     pub fn phase(app: &App) -> DebugPhase {

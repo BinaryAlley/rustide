@@ -509,6 +509,32 @@ fn pause_when_the_debugger_refuses_should_leave_the_state_as_it_was_and_tell_the
     assert_eq!(debugged.session(), before);
 }
 
+/// Covers DEBUGRUN-002: the title of the main window says that the program of the open solution runs, and that it is being debugged while it is
+/// paused, from the beginning of the session to its end.
+#[test]
+fn main_window_when_a_session_runs_pauses_and_ends_should_say_so_in_its_title() {
+    // Arrange
+    let mut debugged = DebuggedShell::new().expect("the shell can be set up");
+    let mut window = debugged.shell.open_window();
+    debugged.shell.open_solution().expect("the solution opens");
+    let mut titles = vec![window.window_title()];
+
+    // Act
+    let program = debugged.begin_running(1).expect("the program runs");
+    titles.push(window.window_title());
+    program.pause("breakpoint");
+    let is_paused = debugged.wait_for_state("paused");
+    titles.push(window.window_title());
+    let stopping = debugged.command(DebugService::stop);
+    let has_ended = debugged.wait_for_state("stopped");
+    titles.push(window.window_title());
+
+    // Assert
+    assert_eq!((is_paused, stopping, has_ended), (true, Ok(()), true));
+    let expected = ["Sample - Rustide", "Sample (Running) - Rustide", "Sample (Debugging) - Rustide", "Sample - Rustide"];
+    assert_eq!(titles, expected.map(|title| Some(title.to_owned())));
+}
+
 /// Covers the contract of the output extension point: when another feature has taken the name of the output, the service runs its sessions all the
 /// same, and writes nothing into the output of that feature.
 #[test]
