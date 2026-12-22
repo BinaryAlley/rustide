@@ -41,10 +41,10 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   its row "Containers" stands in View > Other Windows with the window's glyph, and its shortcut is Ctrl+K, Ctrl+O
   (observed, public documentation). The row has its alphabetical place among the rows of that submenu (decision, as
   MENUBAR-050).
-- **CONTAINERS-002** (stage 1) — At first the window is a tab below the documents, after the windows that are there
-  already (decision; the product docks it at the bottom while the debugger runs, public documentation). It never opens
-  by itself (decision; the product opens it when a project in a container is started, public documentation, which
-  Rustide does not do yet).
+- **CONTAINERS-002** (stage 1) — The window is closed at first. Shown, it is a tab below the documents, after the
+  windows that are there already (decision; the product docks it at the bottom while the debugger runs, public
+  documentation). It never opens by itself (decision; the product opens it when a project in a container is started,
+  public documentation, which Rustide does not do yet).
 - **CONTAINERS-003** (stage 1) — **Layout** (observed). The window has two panes side by side. The left pane is
   THEMEDARK-500 wide and holds, from top to bottom: the list tabs "Containers" and "Images", the toolbar of the selected
   list, and the list, which fills the rest inside a frame. The right pane takes what is left and holds the detail tabs
@@ -335,6 +335,10 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   | Remove Containers and Images | `mcp.allow-remove-containers-and-images` | removing containers and images, pruning both, and giving an image a name that another image had. Nothing brings them back |
   | Read Container Contents | `mcp.allow-read-container-contents` | reading the values of a container's environment, its description, its log and its files, which can hold passwords and lie outside the solution's folder |
 
+  The texts below their check boxes and the words for their risks in the question of Enable All are in MCPOPTIONS-022
+  and MCPOPTIONS-030. No command names Read Container Contents: it is needed for what agents read (CONTAINERS-103), and
+  the feature says so when it registers it, so that the user can switch it on (MCPOPTIONS-025).
+
 - **CONTAINERS-101** (stage 2) — **Every command that changes the engine names its permission when it is registered**,
   also while it is not implemented, so that it cannot become open by being built (ADR 0006, point 8):
 
@@ -434,11 +438,14 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
 
 ### Glyphs
 
-- **CONTAINERS-130** (stage 1) — Our own drawings (AGENTS.md rule 16), in the style of the other toolbar glyphs: the
-  window's glyph (boxes stacked in a frame); a container that runs, one that is stopped, one that is paused; a group
-  of containers; a registry; an image tag; Start (a green triangle), Stop (a red square), Open Terminal Window, Attach
-  to Process, Remove (a red cross), Prune, Run Interactive, Pull (an arrow pointing down), Tag, Copy Full Tag. Refresh
-  and Collapse All use the glyphs Rustide has already.
+- **CONTAINERS-130** (stage 1) — Our own drawings (AGENTS.md rule 16), in the style and the palette of Rustide's other
+  glyphs (THEMEDARK-010, THEMEDARK-029 to THEMEDARK-034). Drawn for this window: the window's glyph (three blue boxes
+  stacked in a light gray frame); a container that runs (a green disc with a triangle cut out), one that is stopped (a
+  red disc with a square cut out) and one that is paused (a gold disc with two bars cut out); a group of containers (a
+  blue box in front of the outline of another); a registry (two light gray units, one above the other, each with a
+  blue light); Attach to Process (a blue arrow into a light gray frame); Prune (scissors); Run Interactive (a green
+  triangle above a cursor line). The others are glyphs Rustide has already: Start, Stop, Remove, Open Terminal Window,
+  Pull, Tag, which is also the glyph of an image's row, Copy Full Tag, Clear, the filter, Refresh and Collapse All.
 
 ## Measurements
 
@@ -510,8 +517,9 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
    environment values, Details, logs and files need Read Container Contents. ADR 0006 says in point 6 that permissions
    do not limit what agents read, and MCPOPTIONS-026 that no feature adds a limit of its own; this is the first state
    that withholds something, as MCPOPTIONS-060 does for the clipboard by having no state at all. Is a permission for
-   reading wanted, or should these be withheld from agents always, or given always? Labels and volume paths can hold
-   private text as well and are given.
+   reading wanted, or should these be withheld from agents always, or given always? Because no command names the
+   permission, the page of the dangerous actions counts it as needed for what agents read (MCPOPTIONS-025), which is a
+   rule this spec added. Labels and volume paths can hold private text as well and are given.
 3. **Solution containers** (CONTAINERS-021, CONTAINERS-050). Built: every container is in a Compose group or in "Other
    Containers", the filter is always "Show All Containers", and "Show Only Solution Containers" is red. What should
    count as a container of the solution before Rustide starts containers itself: those of a Compose project whose file

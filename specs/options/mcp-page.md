@@ -102,6 +102,12 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   | Programs | Run Programs | "Agents may build, run, test and debug, install packages, open a terminal and open web addresses. A program can do everything you can do on this computer, even what the other switches on this page forbid. Switch this on only if you trust the agent and the solution." | `mcp.allow-run-programs` |
   | Rustide | Exit Rustide | "Agents may close Rustide while you are working in it. This also stops what is still running, such as a build." | `mcp.allow-exit-rustide` |
   | Rustide | Read the Clipboard | "Agents may read and paste what you copied, also in other programs. That can be private, such as a password." | `mcp.allow-read-the-clipboard` |
+  | Containers | Run Containers | "Agents may start and stop containers, make new ones from images, and download images. A container runs programs on this computer with whatever its image and its settings give it, such as your files and your network." | `mcp.allow-run-containers` |
+  | Containers | Remove Containers and Images | "Agents may remove containers and images, prune both, and give an image a name that another image had. The files and the log of a removed container are gone, and nothing brings them back." | `mcp.allow-remove-containers-and-images` |
+  | Containers | Read Container Contents | "Agents may read the values of a container's environment variables, its description, its log and its files. These can hold passwords and other private text, and they lie outside the solution's folder." | `mcp.allow-read-container-contents` |
+
+  The group Containers belongs to the Containers window, which registers its permissions itself (CONTAINERS-100); it
+  stands below Rustide's own groups, as the group of any feature does.
 
 - **MCPOPTIONS-023** (stage 1) — **What a permission covers** is decided by the command that names it (ADR 0006); the
   specs of the features say which. A command that needs two permissions runs only with both on (ADR 0006). One
@@ -116,7 +122,9 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
 - **MCPOPTIONS-025** (stage 1) — **Not needed yet.** A permission that no working command of Rustide needs has its name
   in the not-implemented red, its box is disabled and off, and its description ends with "Nothing in Rustide needs this
   yet." Enable All leaves it out. When the first command that needs it arrives, it turns into an ordinary one, off and
-  marked as in MCPOPTIONS-033 (decision, open question 3; AGENTS.md rule 30).
+  marked as in MCPOPTIONS-033 (decision, open question 3; AGENTS.md rule 30). A permission is needed too when something
+  that agents read is kept from them while it is off, although no command names it, as with Read Container Contents
+  (CONTAINERS-103; decision).
 
 ### Enable All and Disable All
 
@@ -138,6 +146,9 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   | Run Programs | "run any program on this computer, with everything you are allowed to do" |
   | Exit Rustide | "close Rustide while you are working" |
   | Read the Clipboard | "read what you copied, also in other programs, such as a password" |
+  | Run Containers | "start and stop containers, which run programs on this computer" |
+  | Remove Containers and Images | "remove containers and images, with everything in them" |
+  | Read Container Contents | "read the environment, logs and files of containers, such as a password" |
   | Below the list | "Nothing is switched on until you choose OK in the Options window." |
   | Buttons | "Enable All" and "Cancel" |
 
