@@ -6,6 +6,7 @@ use gpui::{AppContext as _, TestAppContext};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_containers_window::{CONTAINERS_WINDOW, register_containers_window};
 use rustide_user_interface::{CommandDispatcher, DockingService};
+use serde_json::Value;
 
 use crate::containers_shell::ContainersShell;
 
@@ -118,4 +119,26 @@ fn register_containers_window_when_called_should_leave_the_window_closed_until_i
     assert!(!at_first, "nothing opens the window by itself");
     assert_eq!(outcome, CommandOutcome::Completed);
     assert!(is_shown(), "its command shows it");
+}
+
+/// Covers CONTAINERS-001: the command that shows the window, with its label and its shortcut, and its row in View > Other Windows.
+#[test]
+fn register_containers_window_when_called_should_put_the_row_of_the_window_into_view_other_windows() {
+    // Arrange
+    let shell = ContainersShell::new().expect("the shell can be set up");
+    let rows_below = |rows: &Value, label: &str| -> Value {
+        let row = rows.as_array().into_iter().flatten().find(|row| row["label"] == label);
+        row.map_or(Value::Null, |found| found["rows"].clone())
+    };
+
+    // Act
+    let command = shell.context.read(|app| CommandDispatcher::command(app, CommandId::new("view.containers")));
+    let menus = shell.state("shell.menus");
+
+    // Assert
+    let registered = command.expect("the command is registered");
+    assert_eq!((registered.label, registered.shortcut), ("Containers", Some("Ctrl+K, Ctrl+O")));
+    let other_windows = rows_below(&rows_below(&menus, "View"), "Other Windows");
+    let has_row = other_windows.as_array().into_iter().flatten().any(|row| row["command"] == "view.containers");
+    assert!(has_row, "View > Other Windows: {other_windows}");
 }

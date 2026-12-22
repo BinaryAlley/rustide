@@ -166,7 +166,8 @@ fn refresh_when_the_read_fails_should_replace_the_list_by_the_failure() {
     assert_eq!(after["clientError"], json!("the sample engine went away"));
 }
 
-/// Covers CONTAINERS-060: while a read of the list runs, another Refresh starts a new read, and the list shows what that one answers.
+/// Covers CONTAINERS-015 and CONTAINERS-060: a command returns while the client has not answered, and while that read runs, another Refresh starts a new
+/// read, and the list shows what that one answers.
 #[test]
 fn refresh_when_an_earlier_read_has_not_answered_should_show_what_the_new_read_answers() {
     // Arrange
