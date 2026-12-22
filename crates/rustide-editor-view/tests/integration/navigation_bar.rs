@@ -174,7 +174,8 @@ fn navigation_bar_when_a_cart_file_is_open_should_show_its_type_and_member_at_th
     // Assert
     assert_eq!(at_start.get("isVisible"), Some(&json!(true)), "the bar shows for C#: {at_start}");
     assert_eq!(at_start.get("project"), Some(&Value::Null), "a file of no project shows no project");
-    assert_eq!(at_start.get("type"), Some(&Value::Null), "a caret outside every type shows no type");
+    assert_eq!(at_start.pointer("/type/name"), Some(&json!("Shop.Cart")), "a caret above every type shows the first type: {at_start}");
+    assert_eq!(at_start.pointer("/member/name"), Some(&json!("Total")), "and the first member declared in it: {at_start}");
     assert_eq!(at_member.pointer("/type/name"), Some(&json!("Shop.Cart")));
     assert_eq!(at_member.pointer("/type/kind"), Some(&json!("class")));
     assert_eq!(at_member.pointer("/type/icon"), Some(&json!("completion-class")));
@@ -183,7 +184,7 @@ fn navigation_bar_when_a_cart_file_is_open_should_show_its_type_and_member_at_th
     assert_eq!(at_member.pointer("/member/accessibility"), Some(&json!("private")));
     assert_eq!(at_member.pointer("/member/icon"), Some(&json!("completion-field")));
     assert_eq!(at_type.pointer("/type/name"), Some(&json!("Shop.Cart")));
-    assert_eq!(at_type.get("member"), Some(&Value::Null), "a caret in no member shows no member");
+    assert_eq!(at_type.pointer("/member/name"), Some(&json!("Total")), "a caret in no member shows the next member: {at_type}");
 }
 
 /// Covers DOCWELL-044, DOCWELL-045 and DOCWELL-046: the member list has the sorted rows, and choosing one moves the caret to its name.
@@ -249,26 +250,53 @@ fn navigation_bar_when_a_list_is_open_on_the_same_box_should_toggle_it_closed() 
     assert_eq!(navigation(&fixture).get("list"), Some(&Value::Null));
 }
 
-/// Covers DOCWELL-044 and DOCWELL-048: an empty member box opens no list and nothing can be chosen.
+/// Covers DOCWELL-042, DOCWELL-046 and DOCWELL-048: with the caret above every type, the lists are those of the nearest type and member, whose rows are
+/// highlighted and chosen.
 #[test]
-fn navigation_bar_when_the_caret_is_in_no_type_should_open_no_member_list_and_choose_no_row() {
+fn navigation_bar_when_the_caret_is_in_no_type_should_list_and_choose_the_nearest_type_and_member() {
     // Arrange
     let fixture = fixture_with(cart_outline, "Cart.cs", CART);
     put_caret(&fixture, offset_of(CART, "namespace"));
 
     // Act
     let opened = fixture.run("editor.navigation-bar.open", &[("box", "member")]);
-    let state = navigation(&fixture);
+    let member_list = navigation(&fixture);
     fixture.run("editor.navigation-bar.open", &[("box", "type")]);
+    let type_list = navigation(&fixture);
     let chosen = fixture.run("editor.navigation-bar.choose", &[]);
 
     // Assert
     assert_eq!(opened, CommandOutcome::Completed);
-    assert_eq!(state.get("list"), Some(&Value::Null), "a box with no items opens no list");
-    let type_list = navigation(&fixture);
+    assert_eq!(member_list.pointer("/list/box"), Some(&json!("member")), "the nearest type's members are listed: {member_list}");
+    assert_eq!(member_list.pointer("/list/items/2/text"), Some(&json!("Total")));
+    assert_eq!(member_list.pointer("/list/highlighted"), Some(&json!(2)), "the row of the member the box shows is highlighted");
     assert_eq!(type_list.pointer("/list/box"), Some(&json!("type")));
-    assert_eq!(type_list.pointer("/list/highlighted"), Some(&Value::Null), "no type holds the caret, so no row is highlighted");
-    assert!(matches!(chosen, CommandOutcome::Failed { .. }), "no highlighted row means nothing to choose: {chosen:?}");
+    assert_eq!(type_list.pointer("/list/highlighted"), Some(&json!(0)), "the row of the type the box shows is highlighted");
+    assert_eq!(chosen, CommandOutcome::Completed, "the highlighted row can be chosen");
+    assert_eq!(caret(&fixture), u64::try_from(offset_of(CART, "Cart").get()).unwrap_or(u64::MAX), "choosing the type moves the caret to its name");
+}
+
+/// Covers DOCWELL-042, DOCWELL-044 and DOCWELL-048: a document that declares no type has empty type and member boxes, which open no list, and nothing can
+/// be chosen.
+#[test]
+fn navigation_bar_when_the_document_declares_no_type_should_show_empty_boxes_and_open_no_list() {
+    // Arrange
+    let fixture = fixture_with(|snapshot| NavigationOutline::new(Vec::new(), snapshot), "Empty.cs", "namespace Shop;\n");
+
+    // Act
+    let at_start = navigation(&fixture);
+    let opened_member = fixture.run("editor.navigation-bar.open", &[("box", "member")]);
+    let after_member = navigation(&fixture);
+    let opened_type = fixture.run("editor.navigation-bar.open", &[("box", "type")]);
+    let after_type = navigation(&fixture);
+    let chosen = fixture.run("editor.navigation-bar.choose", &[]);
+
+    // Assert
+    assert_eq!(at_start.get("isVisible"), Some(&json!(true)), "the bar shows for C#: {at_start}");
+    assert_eq!((at_start.get("type"), at_start.get("member")), (Some(&Value::Null), Some(&Value::Null)), "no type means two empty boxes");
+    assert_eq!((opened_member, opened_type), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!((after_member.get("list"), after_type.get("list")), (Some(&Value::Null), Some(&Value::Null)), "a box with no items opens no list");
+    assert!(matches!(chosen, CommandOutcome::Failed { .. }), "no open list means nothing to choose: {chosen:?}");
 }
 
 /// Covers DOCWELL-047: the setting and a language without navigation items hide the bar and make its commands fail.

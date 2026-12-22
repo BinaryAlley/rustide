@@ -30,6 +30,14 @@ impl NavigationOutline {
         self.types.iter().rev().find(|navigation_type| holds(&navigation_type.declaration, offset))
     }
 
+    /// Returns the type the navigation bar shows for a caret at `offset` (DOCWELL-042): the innermost type that holds it, or else the first type that
+    /// begins after it, or else the type that ends last before it. It is `None` only when there is no type.
+    pub fn type_near(&self, offset: ByteOffset) -> Option<&NavigationType> {
+        self.type_at(offset)
+            .or_else(|| self.types.iter().find(|navigation_type| navigation_type.declaration.start > offset))
+            .or_else(|| self.types.iter().max_by_key(|navigation_type| navigation_type.declaration.end))
+    }
+
     /// Returns the version of the text the outline was found in.
     pub(crate) const fn version(&self) -> TextVersion {
         self.version
@@ -101,6 +109,14 @@ impl NavigationType {
             found.get_or_insert(member);
         }
         found
+    }
+
+    /// Returns the member the navigation bar shows for a caret at `offset` (DOCWELL-042): the member [`Self::member_at`] finds, or else the first member
+    /// that begins after it, or else the member that ends last before it. It is `None` only when the type has no member.
+    pub fn member_near(&self, offset: ByteOffset) -> Option<&NavigationMember> {
+        self.member_at(offset)
+            .or_else(|| self.members.iter().find(|member| member.declaration.start > offset))
+            .or_else(|| self.members.iter().max_by_key(|member| member.declaration.end))
     }
 }
 

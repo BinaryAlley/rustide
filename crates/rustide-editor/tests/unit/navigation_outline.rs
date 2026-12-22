@@ -108,6 +108,74 @@ fn member_at_when_several_members_share_a_declaration_should_pick_the_one_whose_
     assert_eq!(outside, None);
 }
 
+/// Covers DOCWELL-042: a caret in no type gets the first type that begins after it, or else the type that ends last before it.
+#[test]
+fn type_near_when_caret_is_in_no_type_should_return_the_next_type_or_else_the_one_that_ends_last() {
+    // Arrange
+    let text = "using A; class Outer { class Inner { } } enum Later { } // end";
+    let snapshot = TextSnapshot::new(text, TextVersion::default());
+    let outer_start = text.find("class Outer").expect("the text has the outer type");
+    let inner_start = text.find("class Inner").expect("the text has the nested type");
+    let inner_end = text.find("{ } }").expect("the text has the nested braces") + "{ }".len();
+    let outer_end = inner_end + " }".len();
+    let later_start = text.find("enum Later").expect("the text has the later type");
+    let later_end = text.find(" // end").expect("the text has the comment");
+    let outer = navigation_type("Outer", range(outer_start, outer_end), range(outer_start + 6, outer_start + 11), Vec::new());
+    let inner = navigation_type("Outer.Inner", range(inner_start, inner_end), range(inner_start + 6, inner_start + 11), Vec::new());
+    let later = navigation_type("Later", range(later_start, later_end), range(later_start + 5, later_start + 10), Vec::new());
+    let outline = NavigationOutline::new(vec![outer.clone(), inner.clone(), later], &snapshot);
+    let nested_last = NavigationOutline::new(vec![outer, inner], &snapshot);
+    let name_near = |found: &NavigationOutline, offset: usize| found.type_near(ByteOffset::new(offset)).map(|near| near.full_name.clone());
+
+    // Act
+    let before_all = name_near(&outline, 0);
+    let inside_nested = name_near(&outline, inner_start + 1);
+    let between = name_near(&outline, outer_end);
+    let after_all = name_near(&outline, text.len());
+    let after_an_outer_type = name_near(&nested_last, text.len());
+    let without_types = NavigationOutline::new(Vec::new(), &snapshot).type_near(ByteOffset::new(0)).cloned();
+
+    // Assert
+    assert_eq!(before_all.as_deref(), Some("Outer"), "the first type that begins after the caret");
+    assert_eq!(inside_nested.as_deref(), Some("Outer.Inner"), "a type that holds the caret comes first");
+    assert_eq!(between.as_deref(), Some("Later"), "the next type, not the one before");
+    assert_eq!(after_all.as_deref(), Some("Later"), "no type begins after the caret, so the one that ends last");
+    assert_eq!(after_an_outer_type.as_deref(), Some("Outer"), "the enclosing type ends after the type inside it");
+    assert_eq!(without_types, None);
+}
+
+/// Covers DOCWELL-042: a caret in no member gets the first member that begins after it, or else the member that ends last before it.
+#[test]
+fn member_near_when_caret_is_in_no_member_should_return_the_next_member_or_else_the_one_that_ends_last() {
+    // Arrange
+    let text = "class C { int first; int second; }";
+    let first_start = text.find("int first").expect("the text has the first field");
+    let first_end = text.find(';').expect("the text has the first terminator") + 1;
+    let second_start = text.find("int second").expect("the text has the second field");
+    let second_end = text.find("second;").expect("the text has the second terminator") + "second;".len();
+    let members = vec![
+        navigation_member("first", range(first_start, first_end), range(first_start + 4, first_end - 1)),
+        navigation_member("second", range(second_start, second_end), range(second_start + 4, second_end - 1)),
+    ];
+    let with_members = navigation_type("C", range(0, text.len()), range(6, 7), members);
+    let without_members = navigation_type("C", range(0, text.len()), range(6, 7), Vec::new());
+    let name_near = |offset: usize| with_members.member_near(ByteOffset::new(offset)).map(|near| near.name.as_str());
+
+    // Act
+    let before_all = name_near(0);
+    let inside_first = name_near(first_start + 1);
+    let between = name_near(first_end);
+    let after_all = name_near(text.len());
+    let of_no_members = without_members.member_near(ByteOffset::new(0));
+
+    // Assert
+    assert_eq!(before_all, Some("first"), "the first member that begins after the caret");
+    assert_eq!(inside_first, Some("first"), "a member that holds the caret comes first");
+    assert_eq!(between, Some("second"), "the next member, not the one before");
+    assert_eq!(after_all, Some("second"), "no member begins after the caret, so the one that ends last");
+    assert_eq!(of_no_members, None);
+}
+
 /// Covers DOCWELL-042 and AGENTS.md rule 25: an outline moves with edits before and inside it.
 #[test]
 fn map_forward_when_text_is_edited_before_and_inside_should_move_the_ranges() {

@@ -292,7 +292,7 @@ drop-downs".
   tall, filled with a lighter gray. Right of the third box, after 2 px of the bar's background, an 18 px wide button
   with a darker fill sits directly above the vertical scroll bar (DOCWELL-022).
 - **DOCWELL-021** — The three boxes show, left to right: the project the document belongs to, the type the caret is in,
-  and the member the caret is in. Each shows a 16 px glyph for the kind of item 4 px from its left edge, then the
+  and the member the caret is in, or the nearest type and member when it is in none (DOCWELL-042). Each shows a 16 px glyph for the kind of item 4 px from its left edge, then the
   item's name in near-white UI text starting 21 px from the box's left edge, and a small downward arrow (6 × 3 px)
   2 px from its right edge. A name too long for its box is cut off at the arrow without an ellipsis. The member box
   shows the member's full signature with parameter types and default values (capture). Opening a box lists the
@@ -311,12 +311,21 @@ drop-downs".
     file that belongs to no project leaves the box empty (inferred).
   - The type box shows the fully qualified name of the type the caret is in, its namespace and any enclosing types
     included (`Nemera.Domain.Core.BoundedContexts.AudioLibraryBoundedContext.MusicLibraryAggregate.Artist` in the
-    type capture), with the glyph of the type's kind and accessibility overlay. A caret in no type leaves the box
-    empty.
-  - The member box shows the member of that type the caret is in, written as the member list writes it (DOCWELL-046):
-    its name for a field, property, event or enum member, its name with its parameter list for a method or
-    constructor. It has the member's kind glyph, with the accessibility overlay over it (a padlock for a private
-    member, as in the field `_contributors`). A caret in no member of a type leaves the box empty. A documentation
+    type capture), with the glyph of the type's kind and accessibility overlay. A caret in no type shows the
+    nearest type instead: the first type that begins after the caret, or, when none does, the type that ends last
+    before it (decision: the last one by its place in the text). So a file that was just opened, with the caret at its start, shows its first type (operator,
+    2026-12-22; capture 2026-12-22-12-04-00.png: the caret on line 1, in the `#region` above the namespace, shows the
+    type declared on line 14). The box is empty only when the document declares no type.
+  - The member box shows the member of the shown type the caret is in, written as the member list writes it
+    (DOCWELL-046): its name for a field, property, event or enum member, its name with its parameter list for a method
+    or constructor. It has the member's kind glyph, with the accessibility overlay over it (a padlock for a private
+    member, as in the field `_contributors`). A caret in no member shows the nearest member of the shown type by the
+    same rule: the first member that begins after the caret, or else the member that ends last before it (the same
+    capture: the caret above the type shows `DurationInSeconds`, the first member declared in it, although the list
+    orders it after others). The box is empty only when the shown type declares no member. The nearest type and
+    member are written in the same text color as one that holds the caret (capture: #FAFAFA in all three boxes). The
+    rule of the first item after the caret, and else the last one, is that of Roslyn's navigation bar (its public
+    source, MIT license), which there marks such an item as dimmed; the capture shows no dimming. A documentation
     comment (`///`) that stands directly above a type or member belongs to that declaration, so a caret in it shows
     that type and member (operator, 2026-12-22; capture 2026-12-22-09-06-00.png: the caret in the documentation
     comment above the constructor shows `EntityId(TId value)`).
@@ -362,7 +371,8 @@ drop-downs".
   - *Type list*: every type declared in the document, nested types included, each named with its namespace and
     enclosing types, with the type's kind glyph and accessibility overlay, ordered by name ignoring case (capture:
     the one row `Nemera.Domain.Core.BoundedContexts.AudioLibraryBoundedContext.MusicLibraryAggregate.Artist`).
-  - *Member list*: every member declared directly in the type the caret is in — fields, constants, events, methods,
+  - *Member list*: every member declared directly in the type the type box shows (DOCWELL-042), whether the caret
+    is in that type or only near it — fields, constants, events, methods,
     constructors, destructors, properties, indexers, operators and enum members — ordered by name ignoring case,
     with punctuation such as `_` before letters, and members of one name in the order of their declarations (capture:
     `_contributors`, `_genres`, `_ipis`, `_isnis`, `_ratings`, `_removedAlbums`, `_tags`, `AddAlbum(Album album)`,

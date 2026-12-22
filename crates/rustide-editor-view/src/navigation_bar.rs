@@ -131,9 +131,9 @@ const SCROLL_PARAMETERS: &[CommandParameter] = &[
 pub(crate) enum NavigationBox {
     /// The project the file belongs to.
     Project,
-    /// The type the caret is in.
+    /// The type the caret is in, or the nearest one when it is in none (DOCWELL-042).
     Type,
-    /// The member the caret is in.
+    /// The member of that type the caret is in, or the nearest one when it is in none (DOCWELL-042).
     Member,
 }
 
@@ -177,8 +177,8 @@ impl NavigationBox {
     const fn tooltip(self) -> &'static str {
         match self {
             Self::Project => "Project (Ctrl+F2): the project the file belongs to.",
-            Self::Type => "Type (Ctrl+F2): the type the caret is in.",
-            Self::Member => "Member (Ctrl+F2): the member the caret is in.",
+            Self::Type => "Type (Ctrl+F2): the type the caret is in, or the nearest one.",
+            Self::Member => "Member (Ctrl+F2): the member the caret is in, or the nearest one.",
         }
     }
 }
@@ -942,13 +942,13 @@ impl EditorView {
             NavigationBox::Type => {
                 let model = self.model()?;
                 let outline = model.navigation_outline()?;
-                outline.type_at(model.selection().head).map(type_entry)
+                outline.type_near(model.selection().head).map(type_entry)
             }
             NavigationBox::Member => {
                 let model = self.model()?;
                 let outline = model.navigation_outline()?;
-                let navigation_type = outline.type_at(model.selection().head)?;
-                navigation_type.member_at(model.selection().head).map(member_entry)
+                let navigation_type = outline.type_near(model.selection().head)?;
+                navigation_type.member_near(model.selection().head).map(member_entry)
             }
         }
     }
@@ -979,17 +979,17 @@ impl EditorView {
                 let Some(outline) = model.navigation_outline() else { return (Vec::new(), None) };
                 let mut entries: Vec<NavigationEntry> = outline.types().iter().map(type_entry).collect();
                 entries.sort_by(|first, second| compare_names(&first.sort_name, &second.sort_name));
-                let current = outline.type_at(model.selection().head).map(|navigation_type| NavigationChoice::Caret(navigation_type.name.start));
+                let current = outline.type_near(model.selection().head).map(|navigation_type| NavigationChoice::Caret(navigation_type.name.start));
                 let index = current.and_then(|choice| entries.iter().position(|entry| entry.choice == choice));
                 (entries, index)
             }
             NavigationBox::Member => {
                 let Some(model) = self.model() else { return (Vec::new(), None) };
                 let Some(outline) = model.navigation_outline() else { return (Vec::new(), None) };
-                let Some(navigation_type) = outline.type_at(model.selection().head) else { return (Vec::new(), None) };
+                let Some(navigation_type) = outline.type_near(model.selection().head) else { return (Vec::new(), None) };
                 let mut entries: Vec<NavigationEntry> = navigation_type.members.iter().map(member_entry).collect();
                 entries.sort_by(|first, second| compare_names(&first.sort_name, &second.sort_name));
-                let current = navigation_type.member_at(model.selection().head).map(|member| NavigationChoice::Caret(member.name_range.start));
+                let current = navigation_type.member_near(model.selection().head).map(|member| NavigationChoice::Caret(member.name_range.start));
                 let index = current.and_then(|choice| entries.iter().position(|entry| entry.choice == choice));
                 (entries, index)
             }
