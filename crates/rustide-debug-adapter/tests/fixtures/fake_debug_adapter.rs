@@ -95,6 +95,9 @@ impl FakeDebugAdapter {
     }
 
     /// Returns a client whose debugger is this fake, and whose requests wait `answer_time_limit` for their answer.
+    ///
+    /// A short limit is for a client none of whose requests is answered. When an answer has to come first, take [`FakeDebugAdapter::client`] and shorten
+    /// the limit with [`DebugAdapterClient::set_answer_time_limit`] once that answer is there: how fast the fake answers depends on the machine.
     pub fn client_with_time_limit(&self, answer_time_limit: Duration) -> DebugAdapterClient {
         DebugAdapterClient::with_connection(self.connector(), answer_time_limit)
     }

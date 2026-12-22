@@ -151,6 +151,24 @@ impl DebugAdapterClient {
         pending
     }
 
+    /// Lets each request wait `answer_time_limit` for its answer from now on. A request that waits already gets that long from this moment.
+    ///
+    /// This is for tests only: in Rustide itself the limit of a client never changes. A test that needs a debugger that is too slow shortens the limit once
+    /// everything that the debugger is to answer has been answered, so that no answer has to be faster than a short limit, which a busy machine does not
+    /// promise.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn set_answer_time_limit(&self, answer_time_limit: Duration) {
+        let mut state = self.state.lock();
+        state.answer_time_limit = answer_time_limit;
+        let deadline = Instant::now() + answer_time_limit;
+        for waiting in state.waiting.values_mut() {
+            waiting.deadline = deadline;
+        }
+        if state.time_limit_watch.send(()).is_err() {
+            tracing::debug!("nothing watches the time limit of the debugger's answers");
+        }
+    }
+
     /// Ends the debugger and everything it started, the debugged program too. Requests that wait fail, and later ones fail at once.
     pub fn stop(&self) {
         stopped(&self.state, "the debugging session was ended");

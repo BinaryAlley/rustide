@@ -11,6 +11,10 @@ use crate::{
     fixtures::{FakeDebugAdapter, ReceivedMessage},
 };
 
+/// A time limit for answers that is over almost at once. A test gives it only to requests that are never answered: no answer has to be faster than it, so
+/// that the tests hold on a slow or busy machine as well.
+const SHORT_TIME_LIMIT: Duration = Duration::from_millis(20);
+
 #[test]
 fn request_when_the_debugger_answers_should_return_the_response() {
     // Arrange
@@ -138,12 +142,12 @@ fn request_when_its_answer_is_dropped_should_cancel_it_and_drop_the_late_answer(
     assert_eq!(events.try_recv(), Err(TryRecvError::Empty));
 }
 
-/// Covers DEBUGRUN-026.
+/// Covers DEBUGRUN-026. The request is the only one and is never answered, so nothing has to be faster than the limit.
 #[test]
 fn request_when_no_answer_comes_in_time_should_stop_the_debugger_and_say_which_request() {
     // Arrange
     let fake_adapter = FakeDebugAdapter::default();
-    let client = fake_adapter.client_with_time_limit(Duration::from_millis(20));
+    let client = fake_adapter.client_with_time_limit(SHORT_TIME_LIMIT);
     let events = client.events();
 
     // Act
@@ -158,17 +162,19 @@ fn request_when_no_answer_comes_in_time_should_stop_the_debugger_and_say_which_r
     assert!(process.wait_until_closed());
 }
 
+/// Covers DEBUGRUN-026. The limit is short only once the first answer is there, so that answer does not have to be faster than it.
 #[test]
 fn request_when_answered_in_time_should_not_stop_the_debugger_later() {
     // Arrange
     let fake_adapter = FakeDebugAdapter::default();
-    let client = fake_adapter.client_with_time_limit(Duration::from_millis(500));
+    let client = fake_adapter.client();
     let events = client.events();
     let first = client.request(AdapterRequest::Threads);
     let mut process = fake_adapter.next_start().expect("the client starts the debugger");
     let (sequence, _) = process.receive_request().expect("the client writes the request");
     process.respond(sequence, "threads", &json!({"threads": []})).expect("the client reads");
     let first_answer = fake_adapter.wait_for(first);
+    client.set_answer_time_limit(SHORT_TIME_LIMIT);
 
     // Act
     let second = client.request(AdapterRequest::ConfigurationDone);
@@ -181,6 +187,30 @@ fn request_when_answered_in_time_should_not_stop_the_debugger_later() {
         "unexpected answer: {answer:?}"
     );
     assert!(matches!(fake_adapter.next_event(&events), Some(DebugAdapterEvent::AdapterStopped { .. })));
+}
+
+/// Covers DEBUGRUN-026: a limit that changes holds for the request that waits already, and the reason tells the limit that was not kept.
+#[test]
+fn set_answer_time_limit_when_a_request_waits_already_should_stop_the_debugger_for_that_request() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    let client = fake_adapter.client();
+    let pending = client.request(AdapterRequest::Threads);
+    let mut process = fake_adapter.next_start().expect("the client starts the debugger");
+    let received = process.receive_request().map(|(_, request)| request);
+
+    // Act
+    client.set_answer_time_limit(SHORT_TIME_LIMIT);
+
+    // Assert
+    let answer = fake_adapter.wait_for(pending);
+    let limit = format!("{SHORT_TIME_LIMIT:?}");
+    assert_eq!(received, Some(AdapterRequest::Threads));
+    assert!(
+        matches!(&answer, Some(Err(DebugAdapterError::AdapterStopped { reason })) if reason.contains("threads") && reason.contains(&limit)),
+        "unexpected answer: {answer:?}"
+    );
+    assert!(process.wait_until_closed());
 }
 
 #[test]

@@ -177,21 +177,28 @@ fn debug_session_when_the_debugger_cannot_be_started_should_end_as_not_started()
     assert_eq!((driven.session.process_id(), driven.session.has_begun()), (None, false));
 }
 
-/// Covers DEBUGRUN-026: a debugger that does not answer in time ends the session as failed.
+/// Covers DEBUGRUN-026: a debugger that does not answer in time ends the session as failed. Only the request that hands it the program stays unanswered,
+/// and the time limit is short only from then on, so that no answer has to be faster than a short limit.
 #[test]
 fn debug_session_when_the_debugger_does_not_answer_should_end_as_failed() {
     // Arrange
     let fake_adapter = FakeDebugAdapter::answering();
     fake_adapter.leave_unanswered("launch");
-    let client = fake_adapter.client_with_time_limit(Duration::from_millis(20));
-    let mut driven = DrivenSession::start(fake_adapter, client, launch(false));
+    let client = fake_adapter.client();
+    let mut driven = DrivenSession::start(fake_adapter, client.clone(), launch(false));
+    let has_begun = driven.drive_until(DebugSession::has_begun);
+    client.set_answer_time_limit(Duration::from_millis(20));
 
     // Act
     let has_ended = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_)));
 
     // Assert
-    assert!(has_ended, "state: {:?}", driven.session.state());
-    assert!(matches!(driven.session.state(), DebugSessionState::Ended(DebugSessionEnd::DebuggerFailed { .. })), "state: {:?}", driven.session.state());
+    assert!(has_begun && has_ended, "state: {:?}", driven.session.state());
+    assert!(
+        matches!(driven.session.state(), DebugSessionState::Ended(DebugSessionEnd::DebuggerFailed { reason }) if reason.contains("launch")),
+        "state: {:?}",
+        driven.session.state()
+    );
 }
 
 /// Covers DEBUGRUN-026: a debugger that breaks down while the program runs ends the session as failed.

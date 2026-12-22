@@ -219,20 +219,22 @@ fn refuse_when_the_command_is_asked_for_should_answer_that_it_failed_and_go_on()
     assert!(matches!(later, Some(Ok(AdapterResponse::Threads(_)))), "answer: {later:?}");
 }
 
+/// The time limit is short only for the request that stays unanswered: the answer before it does not have to be faster than a short limit.
 #[test]
 fn leave_unanswered_when_the_command_is_asked_for_should_let_the_time_limit_stop_the_debugger() {
     // Arrange
     let fake_adapter = FakeDebugAdapter::answering();
     fake_adapter.leave_unanswered("launch");
-    let client = fake_adapter.client_with_time_limit(Duration::from_millis(20));
+    let client = fake_adapter.client();
 
     // Act
     let opened = ask(&fake_adapter, &client, AdapterRequest::initialize());
+    client.set_answer_time_limit(Duration::from_millis(20));
     let unanswered = ask(&fake_adapter, &client, launch(false));
 
     // Assert
     assert_eq!(opened, Some(Ok(AdapterResponse::Done)));
-    assert!(matches!(unanswered, Some(Err(DebugAdapterError::AdapterStopped { .. }))), "answer: {unanswered:?}");
+    assert!(matches!(&unanswered, Some(Err(DebugAdapterError::AdapterStopped { reason })) if reason.contains("launch")), "answer: {unanswered:?}");
 }
 
 #[test]
