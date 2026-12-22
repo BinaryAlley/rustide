@@ -1,19 +1,22 @@
 //! Hostile-input tests for [`rustide_workspace::SolutionFile`], [`rustide_workspace::LanguageHostClient`], [`rustide_workspace::NavigationHistory`],
-//! [`rustide_workspace::SearchQuery`] and [`rustide_workspace::SettingsFile`]: solution files, host output, places, search texts and settings files that no
-//! well-behaved tool, editor or user produces.
+//! [`rustide_workspace::SearchQuery`], [`rustide_workspace::SettingsFile`] and [`rustide_workspace::DebugSession`]: solution files, host output, places,
+//! search texts, settings files and debugger events that no well-behaved tool, editor or user produces.
 
 use std::{
+    collections::BTreeMap,
     fmt::Write,
     fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
+use rustide_debug_adapter::{DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason, fixtures::FakeDebugAdapter};
 use rustide_host_protocol::{ClassifyOutcome, ClassifyRequest, ClassifyResponse, MessageFromHost, MessageToHost, PROTOCOL_VERSION, Utf16Offset};
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_workspace::{
-    EntryPlace, ErrorList, ErrorListEntry, LanguageHostEvent, NavigationHistory, NavigationPlace, OutputEntry, OutputLimits, OutputText, SearchQuery,
-    SearchedTree, SettingsFile, SettingsFileError, Severity, SolutionFile, SourcePosition, WorkspaceError,
+    DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, EntryPlace, ErrorList, ErrorListEntry, LanguageHostEvent, NavigationHistory,
+    NavigationPlace, OutputEntry, OutputLimits, OutputText, SearchQuery, SearchedTree, SettingsFile, SettingsFileError, Severity, SolutionFile, SourcePosition,
+    WorkspaceError,
     fixtures::{FakeLanguageHost, SampleSolutionLoad},
 };
 use serde_json::{Map, Value, json};
@@ -541,4 +544,61 @@ fn write_when_the_settings_file_is_empty_should_start_with_the_changes() {
         assert_eq!(written, Ok(()), "{text:?}");
         assert_eq!(file.read(), Ok(changes), "{text:?}");
     }
+}
+
+/// Covers DEBUGRUN-026 and AGENTS.md rule 30: a debugger that reports what cannot be, in an order that cannot be, leaves the session in a state that the
+/// debugger did report, asks the debugger nothing, and never panics; one megabyte without an end of line is kept until the session ends.
+#[test]
+fn handle_event_when_the_debugger_reports_what_cannot_be_should_stay_in_a_reported_state_without_panicking() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    let launch = LaunchRequest {
+        program: "Shop.App.dll".to_owned(),
+        arguments: Vec::new(),
+        working_directory: "shop".to_owned(),
+        environment: BTreeMap::new(),
+        should_stop_at_entry: false,
+        is_limited_to_user_code: true,
+        should_step_over_properties: true,
+    };
+    let (mut session, first_step) = DebugSession::start(fake_adapter.client(), launch);
+    let thread_id = DebuggedThreadId::new(i64::MIN);
+    let long_line = "x".repeat(1_048_576);
+    let hostile = [
+        DebugAdapterEvent::Resumed { thread_id: None },
+        DebugAdapterEvent::ThreadExited { thread_id },
+        DebugAdapterEvent::Exited { exit_code: i64::MIN },
+        DebugAdapterEvent::Output { category: OutputCategory::StandardOutput, text: long_line.clone() },
+        DebugAdapterEvent::Output { category: OutputCategory::Debugger, text: String::new() },
+        DebugAdapterEvent::ModuleLoaded { name: String::new(), path: "\u{0}".to_owned(), symbol_status: None },
+        DebugAdapterEvent::Paused {
+            reason: PauseReason::Exception,
+            thread_id: Some(thread_id),
+            text: Some("\u{202e}".to_owned()),
+            are_all_threads_paused: false,
+        },
+        DebugAdapterEvent::Paused { reason: PauseReason::Entry, thread_id: None, text: None, are_all_threads_paused: false },
+        DebugAdapterEvent::ProcessStarted { name: String::new(), process_id: None },
+        DebugAdapterEvent::Initialized,
+        DebugAdapterEvent::Initialized,
+    ];
+
+    // Act
+    let mut asked = first_step.pending.len();
+    let mut events = Vec::new();
+    for event in hostile {
+        let step = session.handle_event(event);
+        asked = asked.saturating_add(step.pending.len());
+        events.extend(step.events);
+    }
+    let while_hostile = session.state().clone();
+    let pause_count = session.pause_count();
+    events.extend(session.handle_event(DebugAdapterEvent::Terminated).events);
+
+    // Assert
+    assert_eq!(asked, 1, "only the opening of the conversation was asked");
+    assert_eq!(while_hostile, DebugSessionState::Paused { reason: PauseReason::Entry, thread_id: None, text: None });
+    assert_eq!(pause_count, 2);
+    assert_eq!(session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: Some(i64::MIN) }));
+    assert!(events.contains(&DebugSessionEvent::Output { category: OutputCategory::StandardOutput, text: long_line }), "the long line is handed on at the end");
 }

@@ -401,3 +401,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
   answering and is stopped (`ANSWER_TIME_LIMIT`).
 - **The debugger stopped**: the one end of a debugger: its process ended or could not be started, it broke the protocol,
   it did not answer in time, or Rustide ended the session. Every waiting request fails and the session ends.
+- **Debugging session**: one program under the debugger, from the moment it is handed to the debugger until it has
+  ended (`DebugSession`). It is starting, running or paused, and says running or paused only once the debugger has
+  said so; an ended session counts as stopped, as no session does (`DebugSessionState`).
+- **Session end**: how a debugging session ended (`DebugSessionEnd`): the program ended by itself, the session was
+  stopped, or the debugger failed.
+- **Session step**: what follows from one thing that a debugging session took (`DebugSessionStep`): what happened in
+  the session (`DebugSessionEvent`), and the answers of the debugger it now waits for (`PendingDebugAnswer`), which
+  whoever owns the session brings back to it.

@@ -16,6 +16,7 @@ async-channel.workspace = true
 futures-channel.workspace = true
 parking_lot.workspace = true
 quick-xml.workspace = true
+rustide-debug-adapter.workspace = true
 rustide-editor.workspace = true
 rustide-host-protocol.workspace = true
 rustide-platform.workspace = true
@@ -28,6 +29,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+rustide-debug-adapter = { workspace = true, features = ["fixtures"] }
 rustide-platform = { workspace = true, features = ["fixtures"] }
 rustide-testkit.workspace = true
 rustide-workspace = { path = ".", features = ["fixtures"] }

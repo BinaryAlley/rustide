@@ -1,0 +1,709 @@
+//! Unit tests for [`DebugSession`]: what the session asks of the debugger, and in which state it is after each thing that happens
+//! (specs/debugger/running-and-stepping.md).
+
+use std::collections::{BTreeMap, VecDeque};
+
+use rustide_debug_adapter::{
+    AdapterRequest, DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason,
+    fixtures::{FakeAdapterProcess, FakeDebugAdapter},
+};
+use serde_json::{Value, json};
+
+use crate::{DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, PendingDebugAnswer};
+
+/// The thread that the program of these tests starts with.
+const MAIN_THREAD: DebuggedThreadId = DebuggedThreadId::new(4348);
+
+/// Returns the program that the sessions of these tests debug.
+fn launch() -> LaunchRequest {
+    LaunchRequest {
+        program: "Shop.App.dll".to_owned(),
+        arguments: vec!["--verbose".to_owned()],
+        working_directory: "shop".to_owned(),
+        environment: BTreeMap::new(),
+        should_stop_at_entry: false,
+        is_limited_to_user_code: true,
+        should_step_over_properties: true,
+    }
+}
+
+/// Returns the event of a pause of `thread_id` for `reason`.
+const fn paused(reason: PauseReason, thread_id: Option<DebuggedThreadId>) -> DebugAdapterEvent {
+    DebugAdapterEvent::Paused { reason, thread_id, text: None, are_all_threads_paused: true }
+}
+
+/// Returns the state of a program that paused on `thread_id` for `reason`.
+const fn paused_state(reason: PauseReason, thread_id: Option<DebuggedThreadId>) -> DebugSessionState {
+    DebugSessionState::Paused { reason, thread_id, text: None }
+}
+
+/// A session with the debugger that the test plays: the test reads what the session asks, answers it when it likes, and reports the debugger's events.
+struct PlayedSession {
+    /// The fake debugger.
+    fake_adapter: FakeDebugAdapter,
+    /// The debugger that the session started.
+    process: FakeAdapterProcess,
+    /// The session.
+    session: DebugSession,
+    /// The answers the session waits for, oldest first.
+    pending: VecDeque<PendingDebugAnswer>,
+    /// What happened in the session so far, in order.
+    events: Vec<DebugSessionEvent>,
+}
+
+impl PlayedSession {
+    /// Starts a session, and returns it with its first step taken; `None` when the session started no debugger.
+    fn start() -> Option<Self> {
+        let fake_adapter = FakeDebugAdapter::default();
+        let (session, step) = DebugSession::start(fake_adapter.client(), launch());
+        let process = fake_adapter.next_start()?;
+        let mut played = Self { fake_adapter, process, session, pending: VecDeque::new(), events: Vec::new() };
+        played.take(step);
+        Some(played)
+    }
+
+    /// Starts a session and plays the debugger until the program runs, with the thread [`MAIN_THREAD`].
+    fn start_running() -> Option<Self> {
+        let mut played = Self::start()?;
+        played.answer_next()?;
+        played.report(DebugAdapterEvent::Initialized);
+        played.answer_next()?;
+        played.answer_next()?;
+        played.report(DebugAdapterEvent::ProcessStarted { name: "dotnet".to_owned(), process_id: Some(20976) });
+        played.report(DebugAdapterEvent::ThreadStarted { thread_id: MAIN_THREAD });
+        Some(played)
+    }
+
+    /// Starts a session and plays the debugger until the program is paused at a breakpoint on [`MAIN_THREAD`].
+    fn start_paused() -> Option<Self> {
+        let mut played = Self::start_running()?;
+        played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+        Some(played)
+    }
+
+    /// Keeps what `step` holds: the answers to wait for and what happened.
+    fn take(&mut self, step: DebugSessionStep) {
+        self.pending.extend(step.pending);
+        self.events.extend(step.events);
+    }
+
+    /// Reports `event` to the session as the debugger's.
+    fn report(&mut self, event: DebugAdapterEvent) {
+        let step = self.session.handle_event(event);
+        self.take(step);
+    }
+
+    /// Returns the next request that the session wrote to the debugger, with its sequence number; `None` when it wrote none in time.
+    fn receive(&mut self) -> Option<(u64, AdapterRequest)> {
+        self.process.receive_request()
+    }
+
+    /// Answers the request `request`, sent as `sequence`, with `body` as a debugger that did what was asked, and brings the oldest answer that the session
+    /// waits for to the session.
+    fn answer(&mut self, sequence: u64, request: &AdapterRequest, body: &Value) -> Option<()> {
+        self.process.respond(sequence, request.command(), body).ok()?;
+        self.deliver()
+    }
+
+    /// Brings the oldest answer that the session waits for to the session, once the debugger has given it.
+    fn deliver(&mut self) -> Option<()> {
+        let pending = self.pending.pop_front()?;
+        let answer = self.fake_adapter.wait_for(pending.answer())?;
+        let step = self.session.handle_answer(answer);
+        self.take(step);
+        Some(())
+    }
+
+    /// Answers the session's next request as a debugger that did what was asked, and returns the request.
+    fn answer_next(&mut self) -> Option<AdapterRequest> {
+        let (sequence, request) = self.receive()?;
+        self.answer(sequence, &request, &json!({}))?;
+        Some(request)
+    }
+
+    /// Refuses the session's next request, saying `message`, and returns the request.
+    fn refuse_next(&mut self, message: &str) -> Option<AdapterRequest> {
+        let (sequence, request) = self.receive()?;
+        self.process.refuse(sequence, request.command(), message).ok()?;
+        self.deliver()?;
+        Some(request)
+    }
+
+    /// Runs `command` on the session and keeps what its step holds; returns the command's error.
+    fn run(&mut self, command: impl FnOnce(&mut DebugSession) -> Result<DebugSessionStep, DebugSessionError>) -> Result<(), DebugSessionError> {
+        let step = command(&mut self.session)?;
+        self.take(step);
+        Ok(())
+    }
+}
+
+/// Covers DEBUGRUN-076: a session is starting from the moment its program is handed to the debugger, and the first thing it does is open the conversation.
+#[test]
+fn start_when_called_should_be_starting_and_open_the_conversation_with_the_debugger() {
+    // Arrange
+    let mut played = PlayedSession::start().expect("the session starts its debugger");
+
+    // Act
+    let first = played.receive().map(|(_, request)| request);
+
+    // Assert
+    assert_eq!(first, Some(AdapterRequest::initialize()));
+    assert_eq!(played.session.state(), &DebugSessionState::Starting);
+    assert_eq!((played.pending.len(), played.events.len()), (1, 0));
+    assert_eq!((played.session.process_id(), played.session.process_name(), played.session.pause_count()), (None, None, 0));
+}
+
+/// Covers DEBUGRUN-020: once the conversation is open, the program is handed to the debugger as it was given to the session.
+#[test]
+fn handle_answer_when_the_conversation_is_open_should_hand_the_program_to_the_debugger() {
+    // Arrange
+    let mut played = PlayedSession::start().expect("the session starts its debugger");
+
+    // Act
+    let opened = played.answer_next();
+    let second = played.receive().map(|(_, request)| request);
+
+    // Assert
+    assert_eq!(opened, Some(AdapterRequest::initialize()));
+    assert_eq!(second, Some(AdapterRequest::Launch(launch())));
+    assert_eq!(played.session.state(), &DebugSessionState::Starting);
+}
+
+/// Covers DEBUGRUN-020: the program is let go once the debugger has taken it and has said that it is ready, in whichever order the two come.
+#[test]
+fn handle_answer_when_the_debugger_was_ready_before_it_took_the_program_should_let_the_program_start() {
+    // Arrange
+    let mut played = PlayedSession::start().expect("the session starts its debugger");
+    played.answer_next().expect("the session opens the conversation");
+    played.report(DebugAdapterEvent::Initialized);
+
+    // Act
+    let launched = played.answer_next();
+    let third = played.receive().map(|(_, request)| request);
+
+    // Assert
+    assert_eq!(launched, Some(AdapterRequest::Launch(launch())));
+    assert_eq!(third, Some(AdapterRequest::ConfigurationDone));
+    assert_eq!(played.session.state(), &DebugSessionState::Starting);
+}
+
+/// Covers DEBUGRUN-020, the other order: the debugger says that it is ready after it took the program.
+#[test]
+fn handle_event_when_the_debugger_is_ready_after_it_took_the_program_should_let_the_program_start() {
+    // Arrange
+    let mut played = PlayedSession::start().expect("the session starts its debugger");
+    played.answer_next().expect("the session opens the conversation");
+    played.answer_next().expect("the session hands the program to the debugger");
+    let waiting_before = played.pending.len();
+
+    // Act
+    played.report(DebugAdapterEvent::Initialized);
+    let third = played.receive().map(|(_, request)| request);
+    played.report(DebugAdapterEvent::Initialized);
+
+    // Assert
+    assert_eq!(waiting_before, 0, "nothing is asked before the debugger is ready");
+    assert_eq!(third, Some(AdapterRequest::ConfigurationDone));
+    assert_eq!(played.pending.len(), 1, "the debugger is told once, however often it says that it is ready");
+}
+
+/// Covers DEBUGRUN-076 and AGENTS.md rule 30: the session runs once the debugger has reported the program's process, not when it was asked to start it.
+#[test]
+fn handle_event_when_the_debugger_reports_the_process_should_be_running_with_that_process() {
+    // Arrange
+    let mut played = PlayedSession::start().expect("the session starts its debugger");
+    played.answer_next().expect("the session opens the conversation");
+    played.report(DebugAdapterEvent::Initialized);
+    played.answer_next().expect("the session hands the program to the debugger");
+    played.answer_next().expect("the session lets the program start");
+    let before = played.session.state().clone();
+
+    // Act
+    played.report(DebugAdapterEvent::ProcessStarted { name: "dotnet".to_owned(), process_id: Some(20976) });
+
+    // Assert
+    assert_eq!(before, DebugSessionState::Starting);
+    assert_eq!(played.session.state(), &DebugSessionState::Running);
+    assert_eq!((played.session.process_name(), played.session.process_id()), (Some("dotnet"), Some(20976)));
+    assert_eq!(played.events, [DebugSessionEvent::StateChanged]);
+}
+
+/// Covers DEBUGRUN-026 and DEBUGRUN-077: a debugger that refuses to take the program ends the session as failed, with its own words, and is ended.
+#[test]
+fn handle_answer_when_the_debugger_refuses_the_program_should_end_the_session_as_failed_and_end_the_debugger() {
+    // Arrange
+    let mut played = PlayedSession::start().expect("the session starts its debugger");
+    played.answer_next().expect("the session opens the conversation");
+
+    // Act
+    let refused = played.refuse_next("Shop.App.dll was not found");
+
+    // Assert
+    assert_eq!(refused, Some(AdapterRequest::Launch(launch())));
+    let DebugSessionState::Ended(DebugSessionEnd::DebuggerFailed { reason }) = played.session.state() else {
+        panic!("the session has not ended as failed: {:?}", played.session.state())
+    };
+    assert!(reason.contains("Shop.App.dll was not found"), "reason: {reason}");
+    assert_eq!(played.events, [DebugSessionEvent::StateChanged]);
+    assert!(played.process.wait_until_closed(), "the debugger is ended with the session");
+}
+
+/// Covers DEBUGRUN-001 and DEBUGRUN-076: a pause puts the session into the paused state with the reason, the thread and the debugger's words, and is
+/// counted.
+#[test]
+fn handle_event_when_the_program_pauses_should_be_paused_for_that_reason_and_count_the_pause() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    let events_before = played.events.len();
+    let pause = DebugAdapterEvent::Paused {
+        reason: PauseReason::Exception,
+        thread_id: Some(MAIN_THREAD),
+        text: Some("System.Exception".to_owned()),
+        are_all_threads_paused: true,
+    };
+
+    // Act
+    played.report(pause);
+
+    // Assert
+    let expected = DebugSessionState::Paused { reason: PauseReason::Exception, thread_id: Some(MAIN_THREAD), text: Some("System.Exception".to_owned()) };
+    assert_eq!(played.session.state(), &expected);
+    assert_eq!(played.session.pause_count(), 1);
+    assert_eq!(played.events.get(events_before..), Some([DebugSessionEvent::StateChanged].as_slice()));
+}
+
+/// Covers DEBUGRUN-001: when the debugger says that the program runs on, the session runs again, and the pauses stay counted.
+#[test]
+fn handle_event_when_the_program_runs_on_should_be_running_again() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+
+    // Act
+    played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+    let first_run = played.session.state().clone();
+    played.report(paused(PauseReason::Step, Some(MAIN_THREAD)));
+
+    // Assert
+    assert_eq!(first_run, DebugSessionState::Running);
+    assert_eq!(played.session.state(), &paused_state(PauseReason::Step, Some(MAIN_THREAD)));
+    assert_eq!(played.session.pause_count(), 2);
+}
+
+/// Covers DEBUGRUN-006: what the program writes is handed on in whole lines, in the order it came, each category by itself, and what is left of a line
+/// when the session ends is handed on then.
+#[test]
+fn handle_event_when_the_program_writes_should_hand_on_whole_lines_and_the_rest_when_the_session_ends() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    let events_before = played.events.len();
+    let written = |category, text: &str| DebugAdapterEvent::Output { category, text: text.to_owned() };
+
+    // Act
+    played.report(written(OutputCategory::StandardOutput, "3 it"));
+    played.report(written(OutputCategory::StandardError, "no stock\r\nfor "));
+    played.report(written(OutputCategory::StandardOutput, "ems\ntotal 435\nbye"));
+    played.report(DebugAdapterEvent::Exited { exit_code: 0 });
+    played.report(DebugAdapterEvent::Terminated);
+
+    // Assert
+    let output = |category, text: &str| DebugSessionEvent::Output { category, text: text.to_owned() };
+    let expected = [
+        output(OutputCategory::StandardError, "no stock\r\n"),
+        output(OutputCategory::StandardOutput, "3 items\ntotal 435\n"),
+        output(OutputCategory::StandardOutput, "bye"),
+        output(OutputCategory::StandardError, "for "),
+        DebugSessionEvent::StateChanged,
+    ];
+    assert_eq!(played.events.get(events_before..), Some(expected.as_slice()));
+}
+
+/// Covers DEBUGRUN-025: loaded modules and ended threads are reported, with the debugger's own words about the symbols.
+#[test]
+fn handle_event_when_a_module_is_loaded_or_a_thread_ends_should_report_it() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    let events_before = played.events.len();
+    let path = "C:/dotnet/System.Runtime.dll";
+
+    // Act
+    played.report(DebugAdapterEvent::ModuleLoaded {
+        name: "System.Runtime.dll".to_owned(),
+        path: path.to_owned(),
+        symbol_status: Some("Symbols not found.".to_owned()),
+    });
+    played.report(DebugAdapterEvent::ModuleUnloaded { name: "System.Runtime.dll".to_owned(), path: path.to_owned() });
+    played.report(DebugAdapterEvent::ThreadStarted { thread_id: DebuggedThreadId::new(7) });
+    played.report(DebugAdapterEvent::ThreadExited { thread_id: DebuggedThreadId::new(7) });
+
+    // Assert
+    let expected = [
+        DebugSessionEvent::ModuleLoaded { name: "System.Runtime.dll".to_owned(), path: path.to_owned(), symbol_status: Some("Symbols not found.".to_owned()) },
+        DebugSessionEvent::ThreadEnded { thread_id: DebuggedThreadId::new(7) },
+    ];
+    assert_eq!(played.events.get(events_before..), Some(expected.as_slice()));
+    assert_eq!(played.session.state(), &DebugSessionState::Running);
+}
+
+/// Covers DEBUGRUN-023: when the program ends by itself, the session ends with its exit code, and the debugger is ended.
+#[test]
+fn handle_event_when_the_program_ends_by_itself_should_end_the_session_with_the_exit_code_and_end_the_debugger() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+
+    // Act
+    played.report(DebugAdapterEvent::Exited { exit_code: 3 });
+    let after_exit = played.session.state().clone();
+    played.report(DebugAdapterEvent::Terminated);
+
+    // Assert
+    assert_eq!(after_exit, DebugSessionState::Running, "the session ends when the debugger says that debugging is over");
+    assert_eq!(played.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: Some(3) }));
+    assert_eq!(played.events.last(), Some(&DebugSessionEvent::StateChanged));
+    assert!(played.process.wait_until_closed(), "the debugger is ended with the session");
+}
+
+/// Covers DEBUGRUN-023: a debugger that says debugging is over without an exit code ends the session without one.
+#[test]
+fn handle_event_when_debugging_is_over_without_an_exit_code_should_end_the_session_without_one() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+
+    // Act
+    played.report(DebugAdapterEvent::Terminated);
+
+    // Assert
+    assert_eq!(played.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: None }));
+}
+
+/// Covers DEBUGRUN-026: when the debugger stops by itself, the session ends as failed with the reason; when the program had ended before, it ended by
+/// itself.
+#[test]
+fn handle_event_when_the_debugger_stops_should_end_the_session_as_failed_unless_the_program_had_ended() {
+    // Arrange
+    let mut broken = PlayedSession::start_running().expect("the program runs");
+    let mut ended = PlayedSession::start_running().expect("the program runs");
+    ended.report(DebugAdapterEvent::Exited { exit_code: 1 });
+    let stopped = || DebugAdapterEvent::AdapterStopped { reason: "the debugger exited".to_owned() };
+
+    // Act
+    broken.report(stopped());
+    ended.report(stopped());
+
+    // Assert
+    let failed = DebugSessionState::Ended(DebugSessionEnd::DebuggerFailed { reason: "the debugger exited".to_owned() });
+    assert_eq!(broken.session.state(), &failed);
+    assert_eq!(ended.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: Some(1) }));
+}
+
+/// Covers DEBUGRUN-026: whatever comes after the end, from a debugger that is being ended, changes nothing and asks nothing.
+#[test]
+fn handle_event_when_the_session_has_ended_should_change_nothing() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    let stopped = played.session.stop();
+    played.take(stopped);
+    let events_before = played.events.len();
+    let late = [
+        DebugAdapterEvent::AdapterStopped { reason: "Rustide ended the session".to_owned() },
+        DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) },
+        paused(PauseReason::Step, Some(MAIN_THREAD)),
+        DebugAdapterEvent::Output { category: OutputCategory::StandardOutput, text: "late\n".to_owned() },
+        DebugAdapterEvent::Exited { exit_code: 9 },
+        DebugAdapterEvent::Terminated,
+    ];
+
+    // Act
+    for event in late {
+        played.report(event);
+    }
+
+    // Assert
+    assert_eq!(played.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Stopped));
+    assert_eq!((played.events.len(), played.pending.len(), played.session.pause_count()), (events_before, 0, 1));
+}
+
+/// Covers DEBUGRUN-024 and AGENTS.md rule 30: Break All asks the debugger to pause a thread that it told, and the session keeps running until the debugger
+/// says that the program has paused.
+#[test]
+fn pause_when_the_program_runs_should_ask_the_debugger_and_keep_running_until_it_says_that_the_program_paused() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+
+    // Act
+    let outcome = played.run(DebugSession::pause);
+    let asked = played.answer_next();
+    let after_answer = played.session.state().clone();
+    played.report(paused(PauseReason::Requested, Some(MAIN_THREAD)));
+
+    // Assert
+    assert_eq!(outcome, Ok(()));
+    assert_eq!(asked, Some(AdapterRequest::Pause { thread_id: MAIN_THREAD }));
+    assert_eq!(after_answer, DebugSessionState::Running);
+    assert_eq!(played.session.state(), &paused_state(PauseReason::Requested, Some(MAIN_THREAD)));
+}
+
+/// Covers DEBUGRUN-024: when the debugger has told no thread yet, the session asks for the threads first and pauses the first of them.
+#[test]
+fn pause_when_no_thread_is_known_should_ask_for_the_threads_first() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    played.report(DebugAdapterEvent::ThreadExited { thread_id: MAIN_THREAD });
+
+    // Act
+    let outcome = played.run(DebugSession::pause);
+    let asked_first = played.receive();
+    let answered = asked_first.as_ref().and_then(|(sequence, request)| {
+        played.answer(*sequence, request, &json!({"threads": [{"id": 31540, "name": "Main Thread"}, {"id": 7, "name": "Worker"}]}))
+    });
+    let asked_then = played.receive().map(|(_, request)| request);
+
+    // Assert
+    assert_eq!(outcome, Ok(()));
+    assert_eq!(asked_first.map(|(_, request)| request), Some(AdapterRequest::Threads));
+    assert_eq!(answered, Some(()));
+    assert_eq!(asked_then, Some(AdapterRequest::Pause { thread_id: DebuggedThreadId::new(31540) }));
+}
+
+/// Covers DEBUGRUN-024 and AGENTS.md rule 30: a program without a thread cannot be paused, and the session says so instead of doing nothing silently.
+#[test]
+fn pause_when_the_program_has_no_thread_should_report_that_it_was_not_paused() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    played.report(DebugAdapterEvent::ThreadExited { thread_id: MAIN_THREAD });
+    let events_before = played.events.len();
+
+    // Act
+    let outcome = played.run(DebugSession::pause);
+    let asked = played.receive();
+    let answered = asked.as_ref().and_then(|(sequence, request)| played.answer(*sequence, request, &json!({"threads": []})));
+
+    // Assert
+    assert_eq!((outcome, answered), (Ok(()), Some(())));
+    assert!(matches!(played.events.get(events_before..), Some([DebugSessionEvent::CommandRefused { .. }])), "events: {:?}", played.events);
+    assert_eq!((played.session.state(), played.pending.len()), (&DebugSessionState::Running, 0));
+}
+
+/// Covers DEBUGRUN-075: Break All fails in every state but running, says the state, and asks the debugger nothing.
+#[test]
+fn pause_when_the_program_does_not_run_should_fail_with_the_state_and_change_nothing() {
+    // Arrange
+    let mut starting = PlayedSession::start().expect("the session starts its debugger");
+    let mut paused_session = PlayedSession::start_paused().expect("the program is paused");
+    let mut ended = PlayedSession::start_running().expect("the program runs");
+    let stopped = ended.session.stop();
+    ended.take(stopped);
+
+    for (played, expected) in [(&mut starting, "starting"), (&mut paused_session, "paused"), (&mut ended, "stopped")] {
+        let state_before = played.session.state().clone();
+        let waiting_before = played.pending.len();
+
+        // Act
+        let outcome = played.run(DebugSession::pause);
+
+        // Assert
+        assert_eq!(outcome, Err(DebugSessionError::NotRunning { state: state_before.clone() }), "state: {expected}");
+        assert_eq!(outcome.err().map(|error| error.to_string().contains(expected)), Some(true), "the error names the state {expected}");
+        assert_eq!((played.session.state(), played.pending.len()), (&state_before, waiting_before), "state: {expected}");
+    }
+}
+
+/// Covers DEBUGRUN-075 and AGENTS.md rule 30: Continue asks the debugger to let the thread that paused run on, and the session stays paused until the
+/// debugger has said that the program runs.
+#[test]
+fn resume_when_the_program_is_paused_should_ask_the_debugger_and_stay_paused_until_it_answers() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+
+    // Act
+    let outcome = played.run(DebugSession::resume);
+    let asked = played.receive();
+    let before_answer = played.session.state().clone();
+    let answered = asked.as_ref().and_then(|(sequence, request)| played.answer(*sequence, request, &json!({"allThreadsContinued": true})));
+
+    // Assert
+    assert_eq!((outcome, answered), (Ok(()), Some(())));
+    assert_eq!(asked.map(|(_, request)| request), Some(AdapterRequest::Resume { thread_id: MAIN_THREAD }));
+    assert_eq!(before_answer, paused_state(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    assert_eq!(played.session.state(), &DebugSessionState::Running);
+    assert_eq!(played.events.last(), Some(&DebugSessionEvent::StateChanged));
+}
+
+/// Covers DEBUGRUN-076: an answer that comes after the program has paused again says nothing about that pause, so the session stays paused.
+#[test]
+fn resume_when_the_program_has_paused_again_before_the_answer_came_should_stay_paused() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    played.run(DebugSession::resume).expect("a paused program can run on");
+    let asked = played.receive().expect("the session asks the debugger");
+
+    // Act
+    played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+    played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    let answered = played.answer(asked.0, &asked.1, &json!({}));
+
+    // Assert
+    assert_eq!(answered, Some(()));
+    assert_eq!(played.session.state(), &paused_state(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    assert_eq!(played.session.pause_count(), 2);
+}
+
+/// Covers DEBUGRUN-075: Continue fails in every state but paused, says the state, and asks the debugger nothing.
+#[test]
+fn resume_when_the_program_is_not_paused_should_fail_with_the_state_and_change_nothing() {
+    // Arrange
+    let mut starting = PlayedSession::start().expect("the session starts its debugger");
+    let mut running = PlayedSession::start_running().expect("the program runs");
+    let mut ended = PlayedSession::start_paused().expect("the program is paused");
+    let stopped = ended.session.stop();
+    ended.take(stopped);
+
+    for (played, expected) in [(&mut starting, "starting"), (&mut running, "running"), (&mut ended, "stopped")] {
+        let state_before = played.session.state().clone();
+        let waiting_before = played.pending.len();
+
+        // Act
+        let outcome = played.run(DebugSession::resume);
+
+        // Assert
+        assert_eq!(outcome, Err(DebugSessionError::NotPaused { state: state_before.clone() }), "state: {expected}");
+        assert_eq!(outcome.err().map(|error| error.to_string().contains(expected)), Some(true), "the error names the state {expected}");
+        assert_eq!((played.session.state(), played.pending.len()), (&state_before, waiting_before), "state: {expected}");
+    }
+}
+
+/// Covers DEBUGRUN-075: while the debugger has not answered, a second Continue fails and asks nothing; after a new pause it can be asked again.
+#[test]
+fn resume_when_the_debugger_was_asked_already_should_fail_until_the_program_has_paused_again() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    played.run(DebugSession::resume).expect("a paused program can run on");
+
+    // Act
+    let second = played.run(DebugSession::resume);
+    let waiting_after_second = played.pending.len();
+    played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+    played.report(paused(PauseReason::Step, Some(MAIN_THREAD)));
+    let third = played.run(DebugSession::resume);
+
+    // Assert
+    assert_eq!(second, Err(DebugSessionError::AlreadyResuming));
+    assert_eq!(waiting_after_second, 1);
+    assert_eq!((third, played.pending.len()), (Ok(()), 2));
+}
+
+/// Covers DEBUGRUN-075: a pause whose thread the debugger did not tell runs on by a thread that it told before; with none, Continue fails.
+#[test]
+fn resume_when_the_pause_names_no_thread_should_use_a_known_thread_or_fail_without_one() {
+    // Arrange
+    let mut with_thread = PlayedSession::start_running().expect("the program runs");
+    with_thread.report(paused(PauseReason::Requested, None));
+    let mut without_thread = PlayedSession::start_running().expect("the program runs");
+    without_thread.report(DebugAdapterEvent::ThreadExited { thread_id: MAIN_THREAD });
+    without_thread.report(paused(PauseReason::Requested, None));
+
+    // Act
+    let known = with_thread.run(DebugSession::resume);
+    let asked = with_thread.receive().map(|(_, request)| request);
+    let unknown = without_thread.run(DebugSession::resume);
+
+    // Assert
+    assert_eq!((known, asked), (Ok(()), Some(AdapterRequest::Resume { thread_id: MAIN_THREAD })));
+    assert_eq!((unknown, without_thread.pending.len()), (Err(DebugSessionError::NoThreadKnown), 0));
+}
+
+/// Covers DEBUGRUN-075 and AGENTS.md rule 30: when the debugger refuses to let the program run on or to pause it, the session stays as it was, reports the
+/// refusal with the debugger's words, and takes the command again.
+#[test]
+fn resume_and_pause_when_the_debugger_refuses_should_stay_as_they_were_and_report_the_refusal() {
+    // Arrange
+    let mut paused_session = PlayedSession::start_paused().expect("the program is paused");
+    let mut running = PlayedSession::start_running().expect("the program runs");
+    let (paused_before, running_before) = (paused_session.events.len(), running.events.len());
+
+    // Act
+    let resumed = paused_session.run(DebugSession::resume);
+    let refused_resume = paused_session.refuse_next("the process is busy");
+    let resumed_again = paused_session.run(DebugSession::resume);
+    let paused_outcome = running.run(DebugSession::pause);
+    let refused_pause = running.refuse_next("no managed thread");
+
+    // Assert
+    assert_eq!((resumed, resumed_again, paused_outcome), (Ok(()), Ok(()), Ok(())));
+    assert_eq!(refused_resume, Some(AdapterRequest::Resume { thread_id: MAIN_THREAD }));
+    assert_eq!(refused_pause, Some(AdapterRequest::Pause { thread_id: MAIN_THREAD }));
+    assert_eq!(paused_session.session.state(), &paused_state(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    assert_eq!(running.session.state(), &DebugSessionState::Running);
+    for (events, words) in [(paused_session.events.get(paused_before..), "the process is busy"), (running.events.get(running_before..), "no managed thread")] {
+        let Some([DebugSessionEvent::CommandRefused { reason }]) = events else { panic!("one refusal is reported: {events:?}") };
+        assert!(reason.contains(words), "reason: {reason}");
+    }
+}
+
+/// Covers DEBUGRUN-022: Stop Debugging ends the session at once, in every state, and ends the debugger without asking it.
+#[test]
+fn stop_when_the_session_has_not_ended_should_end_it_at_once_and_end_the_debugger() {
+    // Arrange
+    let starting = PlayedSession::start().expect("the session starts its debugger");
+    let running = PlayedSession::start_running().expect("the program runs");
+    let paused_session = PlayedSession::start_paused().expect("the program is paused");
+
+    for mut played in [starting, running, paused_session] {
+        let events_before = played.events.len();
+
+        // Act
+        let step = played.session.stop();
+        played.take(step);
+
+        // Assert
+        assert_eq!(played.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Stopped));
+        assert_eq!(played.events.get(events_before..), Some([DebugSessionEvent::StateChanged].as_slice()));
+        assert!(played.process.wait_until_closed(), "the debugger is ended with the session");
+    }
+}
+
+/// Covers DEBUGRUN-022: stopping a session that has ended changes nothing, so that the way it ended stays known.
+#[test]
+fn stop_when_the_session_has_ended_should_change_nothing() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    played.report(DebugAdapterEvent::Exited { exit_code: 3 });
+    played.report(DebugAdapterEvent::Terminated);
+    let events_before = played.events.len();
+
+    // Act
+    let step = played.session.stop();
+    played.take(step);
+
+    // Assert
+    assert_eq!(played.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: Some(3) }));
+    assert_eq!(played.events.len(), events_before);
+}
+
+/// Covers DEBUGRUN-026: an answer that says the debugger is gone ends the session as failed, whether or not the event that says so has come.
+#[test]
+fn handle_answer_when_the_debugger_is_gone_should_end_the_session_as_failed() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    played.run(DebugSession::resume).expect("a paused program can run on");
+    played.receive().expect("the session asks the debugger");
+
+    // Act
+    played.process.send_bytes(b"this is no message of the protocol\r\n").expect("the client reads");
+    let delivered = played.deliver();
+
+    // Assert
+    assert_eq!(delivered, Some(()));
+    assert!(matches!(played.session.state(), DebugSessionState::Ended(DebugSessionEnd::DebuggerFailed { .. })), "state: {:?}", played.session.state());
+}
+
+#[test]
+fn fmt_when_called_should_show_the_state_and_not_everything() {
+    // Arrange
+    let played = PlayedSession::start_running().expect("the program runs");
+
+    // Act
+    let shown = format!("{:?}", played.session);
+
+    // Assert
+    assert!(shown.contains("Running") && shown.contains("20976"), "shown: {shown}");
+}

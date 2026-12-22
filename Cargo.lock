@@ -5183,6 +5183,7 @@ dependencies = [
  "parking_lot",
  "proptest",
  "quick-xml",
+ "rustide-debug-adapter",
  "rustide-editor",
  "rustide-host-protocol",
  "rustide-platform",

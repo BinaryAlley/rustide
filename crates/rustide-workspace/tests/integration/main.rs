@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-workspace`.
 
+mod debug_session;
 mod error_list;
 mod fake_host_program;
 mod fake_solution_load;

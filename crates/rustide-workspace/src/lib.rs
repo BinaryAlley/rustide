@@ -1,8 +1,13 @@
-//! The session: the open solution, its projects as MSBuild evaluates them, and the language host that evaluates them and
-//! answers the language services' requests.
+//! The session: the open solution, its projects as MSBuild evaluates them, the language host that evaluates them and
+//! answers the language services' requests, and the debugging session of a program that runs under the debugger.
 
 mod configuration_file;
 mod created_item;
+mod debug_session;
+mod debug_session_end;
+mod debug_session_event;
+mod debug_session_state;
+mod debug_session_step;
 mod document_edit;
 mod earlier_entries;
 mod edit_log;
@@ -39,6 +44,7 @@ mod output_message;
 mod output_snapshot;
 mod output_text;
 mod path_pattern;
+mod pending_debug_answer;
 mod pending_evaluation;
 mod pending_response;
 mod project_change;
@@ -78,6 +84,11 @@ mod window_layout_file;
 pub mod fixtures;
 
 pub use created_item::CreatedItem;
+pub use debug_session::DebugSession;
+pub use debug_session_end::DebugSessionEnd;
+pub use debug_session_event::DebugSessionEvent;
+pub use debug_session_state::DebugSessionState;
+pub use debug_session_step::DebugSessionStep;
 pub use document_edit::DocumentEdit;
 pub use earlier_entries::EarlierEntries;
 pub use edit_log::EditLog;
@@ -85,8 +96,8 @@ pub use entry_place::EntryPlace;
 pub use entry_project::EntryProject;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
-    FileOperationError, HostMessageError, NewItemNameError, RecentSolutionsFileError, RememberedConfigurationsFileError, SettingsFileError, TextFileError,
-    WindowLayoutFileError, WorkspaceError,
+    DebugSessionError, FileOperationError, HostMessageError, NewItemNameError, RecentSolutionsFileError, RememberedConfigurationsFileError, SettingsFileError,
+    TextFileError, WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;
@@ -115,6 +126,7 @@ pub use output_line_kind::OutputLineKind;
 pub use output_message::OutputMessage;
 pub use output_snapshot::{OutputLine, OutputSnapshot};
 pub use output_text::OutputText;
+pub use pending_debug_answer::{DebugAnswer, PendingDebugAnswer};
 pub use pending_evaluation::PendingEvaluation;
 pub use pending_response::PendingResponse;
 pub use project_change::ProjectChange;

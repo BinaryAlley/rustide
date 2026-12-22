@@ -1,5 +1,5 @@
 //! The [`WorkspaceError`], [`HostMessageError`], [`TextFileError`], [`ConfigurationFileError`], [`SettingsFileError`], [`WindowLayoutFileError`],
-//! [`RecentSolutionsFileError`], [`NewItemNameError`] and [`FileOperationError`] types.
+//! [`RecentSolutionsFileError`], [`NewItemNameError`], [`FileOperationError`] and [`DebugSessionError`] types.
 
 use std::{
     io::{self, ErrorKind},
@@ -9,7 +9,7 @@ use std::{
 use rustide_host_protocol::{PROTOCOL_VERSION, ProtocolError};
 use rustide_text::TextError;
 
-use crate::FailureReason;
+use crate::{DebugSessionState, FailureReason};
 
 /// Why opening or loading a solution failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -54,6 +54,29 @@ impl From<HostMessageError> for WorkspaceError {
     fn from(error: HostMessageError) -> Self {
         Self::HostFailed { reason: error.to_string() }
     }
+}
+
+/// Why a command of a debugging session did nothing (DEBUGRUN-075).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DebugSessionError {
+    /// The command needs a paused program.
+    #[error("the program is not paused: the debugging session is {}", .state.name())]
+    NotPaused {
+        /// The state the session is in.
+        state: DebugSessionState,
+    },
+    /// The command needs a running program.
+    #[error("the program does not run: the debugging session is {}", .state.name())]
+    NotRunning {
+        /// The state the session is in.
+        state: DebugSessionState,
+    },
+    /// The debugger was asked to let the program run on and has not answered yet.
+    #[error("the debugger was asked already to let the program run on")]
+    AlreadyResuming,
+    /// The debugger never told a thread of the program, and it lets a program run on only by one of its threads.
+    #[error("the debugger has not told any thread of the program")]
+    NoThreadKnown,
 }
 
 /// Why a host that was started cannot be talked to any more.

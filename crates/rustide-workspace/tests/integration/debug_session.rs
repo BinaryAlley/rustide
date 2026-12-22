@@ -1,0 +1,189 @@
+//! Integration tests for [`DebugSession`] with a debugger that answers by itself: whole sessions, driven as whoever owns one drives it, by bringing the
+//! session each answer it waits for and each event of the debugger (specs/debugger/running-and-stepping.md).
+
+use std::{
+    collections::{BTreeMap, VecDeque},
+    time::Duration,
+};
+
+use async_channel::Receiver;
+use rustide_debug_adapter::{
+    AdapterRequest, DebugAdapterClient, DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason, fixtures::FakeDebugAdapter,
+};
+use rustide_workspace::{DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugSessionStep, PendingDebugAnswer};
+
+/// Returns the program that the sessions of these tests debug, pausing at its first statement when `should_stop_at_entry` says so.
+fn launch(should_stop_at_entry: bool) -> LaunchRequest {
+    LaunchRequest {
+        program: "Shop.App.dll".to_owned(),
+        arguments: Vec::new(),
+        working_directory: "shop".to_owned(),
+        environment: BTreeMap::new(),
+        should_stop_at_entry,
+        is_limited_to_user_code: true,
+        should_step_over_properties: true,
+    }
+}
+
+/// A session with what its owner keeps: the debugger's events, the answers the session waits for, and what happened so far.
+struct DrivenSession {
+    /// The fake debugger.
+    fake_adapter: FakeDebugAdapter,
+    /// The session.
+    session: DebugSession,
+    /// Where the debugger's events arrive.
+    adapter_events: Receiver<DebugAdapterEvent>,
+    /// The answers the session waits for, oldest first.
+    pending: VecDeque<PendingDebugAnswer>,
+    /// What happened in the session so far, in order.
+    events: Vec<DebugSessionEvent>,
+}
+
+impl DrivenSession {
+    /// Starts a session that debugs `launch` with `client`, a client of `fake_adapter`.
+    fn start(fake_adapter: FakeDebugAdapter, client: DebugAdapterClient, launch: LaunchRequest) -> Self {
+        let (session, step) = DebugSession::start(client, launch);
+        let adapter_events = session.adapter_events();
+        let mut driven = Self { fake_adapter, session, adapter_events, pending: VecDeque::new(), events: Vec::new() };
+        driven.take(step);
+        driven
+    }
+
+    /// Keeps what `step` holds.
+    fn take(&mut self, step: DebugSessionStep) {
+        self.pending.extend(step.pending);
+        self.events.extend(step.events);
+    }
+
+    /// Brings the session the answers it waits for and the debugger's events until `is_met` holds, and returns whether it came to hold before the debugger
+    /// had nothing more to say.
+    fn drive_until(&mut self, is_met: impl Fn(&DebugSession) -> bool) -> bool {
+        loop {
+            if is_met(&self.session) {
+                return true;
+            }
+            let step = if let Some(pending) = self.pending.pop_front() {
+                let Some(answer) = self.fake_adapter.wait_for(pending.answer()) else { return false };
+                self.session.handle_answer(answer)
+            } else {
+                let Some(event) = self.fake_adapter.next_event(&self.adapter_events) else { return false };
+                self.session.handle_event(event)
+            };
+            self.take(step);
+        }
+    }
+}
+
+/// Covers DEBUGRUN-001, DEBUGRUN-006, DEBUGRUN-020, DEBUGRUN-023 and DEBUGRUN-024: a program is started, paused, let run on, writes a line and ends by
+/// itself, and the session follows the debugger through each state.
+#[test]
+fn debug_session_when_a_program_is_started_paused_resumed_and_ends_should_follow_the_debugger() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    let program = fake_adapter.next_program().expect("the client starts its debugger");
+    let mut driven = DrivenSession::start(fake_adapter, client, launch(false));
+
+    // Act
+    let has_started = driven.drive_until(|session| session.state() == &DebugSessionState::Running);
+    let paused = driven.session.pause().map(|step| driven.take(step));
+    let has_paused = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Paused { .. }));
+    let while_paused = driven.session.state().clone();
+    let resumed = driven.session.resume().map(|step| driven.take(step));
+    let has_resumed = driven.drive_until(|session| session.state() == &DebugSessionState::Running);
+    program.write("stdout", "3 items\n");
+    program.exit(3);
+    let has_ended = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_)));
+
+    // Assert
+    assert_eq!((has_started, has_paused, has_resumed, has_ended), (true, true, true, true));
+    assert_eq!((paused, resumed), (Ok(()), Ok(())));
+    let thread_id = DebuggedThreadId::new(1);
+    assert_eq!(while_paused, DebugSessionState::Paused { reason: PauseReason::Requested, thread_id: Some(thread_id), text: None });
+    assert_eq!(driven.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: Some(3) }));
+    assert_eq!((driven.session.process_name(), driven.session.process_id(), driven.session.pause_count()), (Some("Shop.App.dll"), Some(4242), 1));
+    let output = DebugSessionEvent::Output { category: OutputCategory::StandardOutput, text: "3 items\n".to_owned() };
+    assert!(driven.events.contains(&output), "events: {:?}", driven.events);
+    let asked = [
+        AdapterRequest::initialize(),
+        AdapterRequest::Launch(launch(false)),
+        AdapterRequest::ConfigurationDone,
+        AdapterRequest::Pause { thread_id },
+        AdapterRequest::Resume { thread_id },
+    ];
+    // The session asks for the threads first when it is told to pause before the debugger named one, which depends on how fast the debugger is.
+    let asked_without_threads: Vec<AdapterRequest> = program.requests().into_iter().filter(|request| request != &AdapterRequest::Threads).collect();
+    assert_eq!(asked_without_threads, asked);
+}
+
+/// Covers DEBUGRUN-021 as far as the session goes: a program that is to stop at its first statement is paused there.
+#[test]
+fn debug_session_when_the_program_is_to_stop_at_its_entry_should_be_paused_there() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    let mut driven = DrivenSession::start(fake_adapter, client, launch(true));
+
+    // Act
+    let has_paused = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Paused { .. }));
+
+    // Assert
+    assert!(has_paused, "state: {:?}", driven.session.state());
+    let expected = DebugSessionState::Paused { reason: PauseReason::Entry, thread_id: Some(DebuggedThreadId::new(1)), text: None };
+    assert_eq!(driven.session.state(), &expected);
+}
+
+/// Covers DEBUGRUN-026: a debugger that cannot be started ends the session as failed, and the session never says that the program ran.
+#[test]
+fn debug_session_when_the_debugger_cannot_be_started_should_end_as_failed() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    fake_adapter.fail_next_start();
+    let client = fake_adapter.client();
+    let mut driven = DrivenSession::start(fake_adapter, client, launch(false));
+
+    // Act
+    let has_ended = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_)));
+
+    // Assert
+    assert!(has_ended, "state: {:?}", driven.session.state());
+    assert!(matches!(driven.session.state(), DebugSessionState::Ended(DebugSessionEnd::DebuggerFailed { .. })), "state: {:?}", driven.session.state());
+    assert_eq!(driven.events, [DebugSessionEvent::StateChanged]);
+    assert_eq!(driven.session.process_id(), None);
+}
+
+/// Covers DEBUGRUN-026: a debugger that does not answer in time ends the session as failed.
+#[test]
+fn debug_session_when_the_debugger_does_not_answer_should_end_as_failed() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    fake_adapter.leave_unanswered("launch");
+    let client = fake_adapter.client_with_time_limit(Duration::from_millis(20));
+    let mut driven = DrivenSession::start(fake_adapter, client, launch(false));
+
+    // Act
+    let has_ended = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_)));
+
+    // Assert
+    assert!(has_ended, "state: {:?}", driven.session.state());
+    assert!(matches!(driven.session.state(), DebugSessionState::Ended(DebugSessionEnd::DebuggerFailed { .. })), "state: {:?}", driven.session.state());
+}
+
+/// Covers DEBUGRUN-026: a debugger that breaks down while the program runs ends the session as failed.
+#[test]
+fn debug_session_when_the_debugger_breaks_down_should_end_as_failed() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    let program = fake_adapter.next_program().expect("the client starts its debugger");
+    let mut driven = DrivenSession::start(fake_adapter, client, launch(false));
+    let has_started = driven.drive_until(|session| session.state() == &DebugSessionState::Running);
+
+    // Act
+    program.crash();
+    let has_ended = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_)));
+
+    // Assert
+    assert_eq!((has_started, has_ended), (true, true));
+    assert!(matches!(driven.session.state(), DebugSessionState::Ended(DebugSessionEnd::DebuggerFailed { .. })), "state: {:?}", driven.session.state());
+}

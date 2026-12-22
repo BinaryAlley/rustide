@@ -1,0 +1,371 @@
+//! The [`DebugSession`] type.
+
+use std::{collections::BTreeSet, fmt, mem};
+
+use async_channel::Receiver;
+use rustide_debug_adapter::{
+    AdapterRequest, AdapterResponse, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory,
+};
+
+use crate::{
+    DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, PendingDebugAnswer,
+    pending_debug_answer::{AnswerPurpose, DebugAnswer},
+};
+
+/// One debugging session: a program under the debugger, from the moment it is handed to the debugger until the session has ended (DEBUGRUN-001).
+///
+/// The session never waits, so it can live on the user interface thread. Whoever owns it brings it what happens: each event of [`Self::adapter_events`]
+/// through [`Self::handle_event`], and the answer to each request the session sent, which a [`DebugSessionStep`] hands out as a pending answer, through
+/// [`Self::handle_answer`]. An answer and an event may come in either order; the events come in the order the debugger sent them.
+///
+/// The session says that the program runs or is paused only once the debugger has said so (AGENTS.md rule 30). When it ends, however it ends, the debugger
+/// is ended with it, and the program if it still runs (DEBUGRUN-022, DEBUGRUN-026).
+pub struct DebugSession {
+    /// The debugger of this session.
+    client: DebugAdapterClient,
+    /// The program to hand to the debugger, until that was done.
+    launch: Option<LaunchRequest>,
+    /// The state.
+    state: DebugSessionState,
+    /// How far handing the program to the debugger has come.
+    handover: Handover,
+    /// The name of the program's process, once the debugger told it.
+    process_name: Option<String>,
+    /// The identifier of the program's process, once the debugger told it.
+    process_id: Option<u32>,
+    /// The threads of the program that have started and not ended, as far as the debugger told.
+    threads: BTreeSet<DebuggedThreadId>,
+    /// How often the program has paused.
+    pause_count: u64,
+    /// The exit code of the program, once the debugger told it.
+    exit_code: Option<i64>,
+    /// Whether the debugger was asked to let the program run on and has neither answered nor said that it runs.
+    is_resuming: bool,
+    /// What each category has written since its last end of line, in the order in which the categories first wrote.
+    unfinished_output: Vec<(OutputCategory, String)>,
+}
+
+impl DebugSession {
+    /// Starts a session that debugs the program of `launch` with the debugger of `client`, which must not have been used before. The returned step holds the
+    /// first answer to wait for.
+    pub fn start(client: DebugAdapterClient, launch: LaunchRequest) -> (Self, DebugSessionStep) {
+        let session = Self {
+            client,
+            launch: Some(launch),
+            state: DebugSessionState::Starting,
+            handover: Handover::Begun,
+            process_name: None,
+            process_id: None,
+            threads: BTreeSet::new(),
+            pause_count: 0,
+            exit_code: None,
+            is_resuming: false,
+            unfinished_output: Vec::new(),
+        };
+        let mut step = DebugSessionStep::default();
+        session.ask(AdapterRequest::initialize(), AnswerPurpose::Opening, &mut step);
+        (session, step)
+    }
+
+    /// Returns where the debugger's events arrive. Whoever owns the session hands each of them to [`Self::handle_event`], in order.
+    pub fn adapter_events(&self) -> Receiver<DebugAdapterEvent> {
+        self.client.events()
+    }
+
+    /// Returns the state.
+    pub const fn state(&self) -> &DebugSessionState {
+        &self.state
+    }
+
+    /// Returns the name of the program's process, once the debugger has told it.
+    pub fn process_name(&self) -> Option<&str> {
+        self.process_name.as_deref()
+    }
+
+    /// Returns the identifier of the program's process, once the debugger has told it.
+    pub const fn process_id(&self) -> Option<u32> {
+        self.process_id
+    }
+
+    /// Returns how often the program has paused so far (DEBUGRUN-076).
+    pub const fn pause_count(&self) -> u64 {
+        self.pause_count
+    }
+
+    /// Takes `event`, which the debugger reported, and returns what follows from it. Nothing follows once the session has ended.
+    pub fn handle_event(&mut self, event: DebugAdapterEvent) -> DebugSessionStep {
+        let mut step = DebugSessionStep::default();
+        if self.has_ended() {
+            return step;
+        }
+        match event {
+            DebugAdapterEvent::Initialized => self.hand_over(self.handover.when_ready(), &mut step),
+            DebugAdapterEvent::ProcessStarted { name, process_id } => {
+                self.process_name = Some(name);
+                self.process_id = process_id;
+                if self.state == DebugSessionState::Starting {
+                    self.state = DebugSessionState::Running;
+                }
+                step.events.push(DebugSessionEvent::StateChanged);
+            }
+            DebugAdapterEvent::Paused { reason, thread_id, text, .. } => {
+                self.threads.extend(thread_id);
+                self.pause_count = self.pause_count.saturating_add(1);
+                self.is_resuming = false;
+                self.state = DebugSessionState::Paused { reason, thread_id, text };
+                step.events.push(DebugSessionEvent::StateChanged);
+            }
+            DebugAdapterEvent::Resumed { .. } => self.run_on(&mut step),
+            DebugAdapterEvent::ThreadStarted { thread_id } => {
+                self.threads.insert(thread_id);
+            }
+            DebugAdapterEvent::ThreadExited { thread_id } => {
+                self.threads.remove(&thread_id);
+                step.events.push(DebugSessionEvent::ThreadEnded { thread_id });
+            }
+            DebugAdapterEvent::ModuleLoaded { name, path, symbol_status } => {
+                step.events.push(DebugSessionEvent::ModuleLoaded { name, path, symbol_status });
+            }
+            DebugAdapterEvent::ModuleUnloaded { .. } => {}
+            DebugAdapterEvent::Output { category, text } => self.take_output(category, &text, &mut step),
+            DebugAdapterEvent::Exited { exit_code } => self.exit_code = Some(exit_code),
+            DebugAdapterEvent::Terminated => self.end(DebugSessionEnd::Exited { exit_code: self.exit_code }, &mut step),
+            DebugAdapterEvent::AdapterStopped { reason } => self.fail(reason, &mut step),
+        }
+        step
+    }
+
+    /// Takes `answer`, the debugger's answer to a request of this session, and returns what follows from it. Nothing follows once the session has ended.
+    pub fn handle_answer(&mut self, answer: DebugAnswer) -> DebugSessionStep {
+        let mut step = DebugSessionStep::default();
+        if self.has_ended() {
+            return step;
+        }
+        let DebugAnswer { purpose, result } = answer;
+        match result {
+            Ok(response) => self.take_response(purpose, response, &mut step),
+            Err(DebugAdapterError::RequestRefused { message, .. }) => self.take_refusal(purpose, &message, &mut step),
+            Err(
+                error @ (DebugAdapterError::StartFailed { .. }
+                | DebugAdapterError::MalformedHeader { .. }
+                | DebugAdapterError::MessageTooLarge { .. }
+                | DebugAdapterError::MalformedMessage { .. }
+                | DebugAdapterError::ConnectionFailed { .. }
+                | DebugAdapterError::AdapterStopped { .. }),
+            ) => self.fail(error.to_string(), &mut step),
+        }
+        step
+    }
+
+    /// Asks the debugger to let the paused program run on (DEBUGRUN-075). The session stays paused until the debugger says that the program runs.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugSessionError::NotPaused`] when the program is not paused, [`DebugSessionError::AlreadyResuming`] when the debugger was asked already
+    /// and has not answered, and [`DebugSessionError::NoThreadKnown`] when the debugger never told a thread of the program. Nothing changes then.
+    pub fn resume(&mut self) -> Result<DebugSessionStep, DebugSessionError> {
+        let DebugSessionState::Paused { thread_id: paused_thread, .. } = &self.state else {
+            return Err(DebugSessionError::NotPaused { state: self.state.clone() });
+        };
+        if self.is_resuming {
+            return Err(DebugSessionError::AlreadyResuming);
+        }
+        let Some(thread_id) = paused_thread.or_else(|| self.threads.first().copied()) else { return Err(DebugSessionError::NoThreadKnown) };
+        let mut step = DebugSessionStep::default();
+        self.ask(AdapterRequest::Resume { thread_id }, AnswerPurpose::Resuming { pause_count: self.pause_count }, &mut step);
+        self.is_resuming = true;
+        Ok(step)
+    }
+
+    /// Asks the debugger to pause the running program (DEBUGRUN-024). The session keeps running until the debugger says that the program has paused.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DebugSessionError::NotRunning`] when the program does not run. Nothing changes then.
+    pub fn pause(&mut self) -> Result<DebugSessionStep, DebugSessionError> {
+        if self.state != DebugSessionState::Running {
+            return Err(DebugSessionError::NotRunning { state: self.state.clone() });
+        }
+        let mut step = DebugSessionStep::default();
+        match self.threads.first() {
+            Some(thread_id) => self.ask(AdapterRequest::Pause { thread_id: *thread_id }, AnswerPurpose::Pausing, &mut step),
+            None => self.ask(AdapterRequest::Threads, AnswerPurpose::FindingThreadToPause, &mut step),
+        }
+        Ok(step)
+    }
+
+    /// Ends the session at once: the debugger and the program are ended by force, without a question (DEBUGRUN-022). Nothing happens when the session has
+    /// ended already.
+    pub fn stop(&mut self) -> DebugSessionStep {
+        let mut step = DebugSessionStep::default();
+        self.end(DebugSessionEnd::Stopped, &mut step);
+        step
+    }
+}
+
+impl DebugSession {
+    /// Returns whether the session is over.
+    const fn has_ended(&self) -> bool {
+        matches!(self.state, DebugSessionState::Ended(_))
+    }
+
+    /// Sends `request` to the debugger, and adds its answer, which is for `purpose`, to what `step` waits for.
+    fn ask(&self, request: AdapterRequest, purpose: AnswerPurpose, step: &mut DebugSessionStep) {
+        step.pending.push(PendingDebugAnswer::new(purpose, self.client.request(request)));
+    }
+
+    /// Takes that handing the program over has come to `next`, and tells the debugger that nothing more is to be set, which lets the program start, when
+    /// it has come there just now.
+    fn hand_over(&mut self, next: Handover, step: &mut DebugSessionStep) {
+        let is_newly_done = next == Handover::Done && self.handover != Handover::Done;
+        self.handover = next;
+        if is_newly_done {
+            self.ask(AdapterRequest::ConfigurationDone, AnswerPurpose::Configuring, step);
+        }
+    }
+
+    /// Takes that the paused program runs again, as the debugger said.
+    fn run_on(&mut self, step: &mut DebugSessionStep) {
+        if matches!(self.state, DebugSessionState::Paused { .. }) {
+            self.is_resuming = false;
+            self.state = DebugSessionState::Running;
+            step.events.push(DebugSessionEvent::StateChanged);
+        }
+    }
+
+    /// Takes `response`, with which the debugger did what was asked for `purpose`.
+    fn take_response(&mut self, purpose: AnswerPurpose, response: AdapterResponse, step: &mut DebugSessionStep) {
+        match (purpose, response) {
+            (AnswerPurpose::Opening, AdapterResponse::Done | AdapterResponse::Threads(_)) => {
+                if let Some(launch) = self.launch.take() {
+                    self.ask(AdapterRequest::Launch(launch), AnswerPurpose::Launching, step);
+                }
+            }
+            (AnswerPurpose::Launching, AdapterResponse::Done | AdapterResponse::Threads(_)) => self.hand_over(self.handover.when_taken(), step),
+            (AnswerPurpose::Configuring | AnswerPurpose::Pausing, AdapterResponse::Done | AdapterResponse::Threads(_)) => {}
+            (AnswerPurpose::Resuming { pause_count }, AdapterResponse::Done | AdapterResponse::Threads(_)) => {
+                if pause_count == self.pause_count {
+                    self.run_on(step);
+                }
+            }
+            (AnswerPurpose::FindingThreadToPause, AdapterResponse::Threads(threads)) => match threads.first() {
+                Some(thread) if self.state == DebugSessionState::Running => {
+                    self.ask(AdapterRequest::Pause { thread_id: thread.id }, AnswerPurpose::Pausing, step);
+                }
+                Some(_) => {}
+                None => step.events.push(DebugSessionEvent::CommandRefused { reason: "The program could not be paused: it has no thread.".to_owned() }),
+            },
+            (AnswerPurpose::FindingThreadToPause, AdapterResponse::Done) => {
+                step.events
+                    .push(DebugSessionEvent::CommandRefused { reason: "The program could not be paused: the debugger did not tell its threads.".to_owned() });
+            }
+        }
+    }
+
+    /// Takes that the debugger refused what was asked for `purpose`, saying `message`. A program that the debugger does not take or start ends the session;
+    /// a refused command leaves it as it was (DEBUGRUN-026, DEBUGRUN-075).
+    fn take_refusal(&mut self, purpose: AnswerPurpose, message: &str, step: &mut DebugSessionStep) {
+        match purpose {
+            AnswerPurpose::Opening | AnswerPurpose::Launching | AnswerPurpose::Configuring => {
+                self.fail(format!("The debugger could not start the program: {message}"), step);
+            }
+            AnswerPurpose::Resuming { pause_count } => {
+                if pause_count == self.pause_count {
+                    self.is_resuming = false;
+                }
+                step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The program could not run on: {message}") });
+            }
+            AnswerPurpose::Pausing | AnswerPurpose::FindingThreadToPause => {
+                step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The program could not be paused: {message}") });
+            }
+        }
+    }
+
+    /// Takes `text`, which was written in `category`, and hands on the whole lines that the category has written by now (DEBUGRUN-006).
+    fn take_output(&mut self, category: OutputCategory, text: &str, step: &mut DebugSessionStep) {
+        let index = self.unfinished_output.iter().position(|(written_in, _)| *written_in == category).unwrap_or_else(|| {
+            self.unfinished_output.push((category, String::new()));
+            self.unfinished_output.len().saturating_sub(1)
+        });
+        let Some((_, unfinished)) = self.unfinished_output.get_mut(index) else { return };
+        unfinished.push_str(text);
+        if let Some(line_end) = unfinished.rfind('\n') {
+            let rest = unfinished.split_off(line_end.saturating_add(1));
+            let lines = mem::replace(unfinished, rest);
+            step.events.push(DebugSessionEvent::Output { category, text: lines });
+        }
+    }
+
+    /// Ends the session because the debugger stopped or refused the program, for `reason`. When the program had ended by then, it ended by itself.
+    fn fail(&mut self, reason: String, step: &mut DebugSessionStep) {
+        let end = match self.exit_code {
+            Some(exit_code) => DebugSessionEnd::Exited { exit_code: Some(exit_code) },
+            None => DebugSessionEnd::DebuggerFailed { reason },
+        };
+        self.end(end, step);
+    }
+
+    /// Ends the session as `end` says, unless it has ended: hands on what was left of the lines that were being written, and ends the debugger with
+    /// everything it started.
+    fn end(&mut self, end: DebugSessionEnd, step: &mut DebugSessionStep) {
+        if self.has_ended() {
+            return;
+        }
+        for (category, text) in mem::take(&mut self.unfinished_output) {
+            if !text.is_empty() {
+                step.events.push(DebugSessionEvent::Output { category, text });
+            }
+        }
+        self.client.stop();
+        self.is_resuming = false;
+        self.state = DebugSessionState::Ended(end);
+        step.events.push(DebugSessionEvent::StateChanged);
+    }
+}
+
+impl fmt::Debug for DebugSession {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DebugSession")
+            .field("state", &self.state)
+            .field("process_id", &self.process_id)
+            .field("pause_count", &self.pause_count)
+            .finish_non_exhaustive()
+    }
+}
+
+/// How far handing the program to the debugger has come. The debugger says that it is ready to be told what to set before the program starts, and it
+/// answers that it has taken the program, in either order; the program starts once the debugger was told after both that nothing more is to be set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Handover {
+    /// The debugger has neither said that it is ready nor taken the program.
+    Begun,
+    /// The debugger has said that it is ready, and has not taken the program yet.
+    Ready,
+    /// The debugger has taken the program, and has not said yet that it is ready.
+    Taken,
+    /// Both, and the debugger was told that nothing more is to be set.
+    Done,
+}
+
+impl Handover {
+    /// Returns how far it has come once the debugger has said that it is ready.
+    const fn when_ready(self) -> Self {
+        match self {
+            Self::Begun | Self::Ready => Self::Ready,
+            Self::Taken | Self::Done => Self::Done,
+        }
+    }
+
+    /// Returns how far it has come once the debugger has taken the program.
+    const fn when_taken(self) -> Self {
+        match self {
+            Self::Begun | Self::Taken => Self::Taken,
+            Self::Ready | Self::Done => Self::Done,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/debug_session.rs"]
+mod tests;
