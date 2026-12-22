@@ -259,13 +259,14 @@ impl DebugSession {
         match result {
             Ok(response) => self.take_response(purpose, response, &mut step),
             Err(DebugAdapterError::RequestRefused { message, .. }) => self.take_refusal(purpose, &message, &mut step),
+            // The reason is the one that the event of the debugger's end gives, whichever of the two comes first.
+            Err(DebugAdapterError::AdapterStopped { reason }) => self.fail(reason, &mut step),
             Err(
                 error @ (DebugAdapterError::StartFailed { .. }
                 | DebugAdapterError::MalformedHeader { .. }
                 | DebugAdapterError::MessageTooLarge { .. }
                 | DebugAdapterError::MalformedMessage { .. }
-                | DebugAdapterError::ConnectionFailed { .. }
-                | DebugAdapterError::AdapterStopped { .. }),
+                | DebugAdapterError::ConnectionFailed { .. }),
             ) => self.fail(error.to_string(), &mut step),
         }
         step

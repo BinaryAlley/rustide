@@ -221,7 +221,10 @@ fn handle_answer_and_handle_event_when_the_debugger_never_took_up_the_conversati
     };
     let reasons = [reason_of(&not_started), reason_of(&gone.session), reason_of(&refused.session)].map(Option::unwrap_or_default);
     let [cannot_start, has_gone, has_refused] = &reasons;
-    assert!(cannot_start.contains("the fake debugger was told to fail this start"), "reasons: {reasons:?}");
+    assert_eq!(
+        cannot_start, "the debugger could not be started: the fake debugger was told to fail this start",
+        "an answer gives the reason as the event does"
+    );
     assert!(has_gone.contains("the debugger's process ended") && has_refused.contains("this debugger opens no conversation"), "reasons: {reasons:?}");
     assert_eq!([not_started.has_begun(), gone.session.has_begun(), refused.session.has_begun()], [false; 3]);
     assert_eq!(gone.events, [DebugSessionEvent::StateChanged]);
