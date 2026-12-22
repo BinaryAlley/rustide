@@ -176,6 +176,14 @@ The stages are shared by the three specs of this folder.
   ends in a way that asks nothing (EXITING-014, EXITING-021), or when the solution of the session is closed in another
   way, such as by opening another one: then the debugger and the program are ended with what closes, as by Stop
   Debugging.
+- **DEBUGRUN-029** (stage 1) — **Nothing is left of an ended session** (decision). However a session ends
+  (DEBUGRUN-022, DEBUGRUN-023, DEBUGRUN-026, DEBUGRUN-028), Rustide ends the debugger's process by force, with
+  everything the debugger started, and then waits until the debugger's process is gone. So no debugger runs on, and
+  the operating system keeps nothing of an ended one for Rustide, as Linux and macOS do for a program that nobody
+  waited for. The wait is not the user interface's, which never waits (AGENTS.md rule 24): the session ends at once,
+  that its debugger is gone comes a moment later, and the session can say when. Rustide waits only for the debugger's
+  own process; the program is ended by force with it and not waited for. A Rustide that exits does not wait either:
+  the processes have been ended by then, and the operating system takes what is left of them.
 
 ### Stepping
 
