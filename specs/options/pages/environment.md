@@ -452,3 +452,22 @@ within 2 px.
 
 - What the settings do beyond the short sentences in the tables; the round of each page decides it.
 - The dialogs that buttons and links of these pages open.
+
+## Open questions
+
+1. Environment > General, "Show status bar": may the user hide the status bar? It holds the mark that says MCP is on
+   (ADR 0006), which must stay visible. Default: the row stays red and the status bar always shows.
+2. Environment > General, "Auto Hide button affects active tool window only": shall the pin button be able to hide one
+   window of a tab group and leave the others docked? Docking hides whole groups (DOCK-041, DOCK-048). Default: the
+   row stays red until the docking spec says how one window of a group hides and comes back.
+3. Environment > General, "On startup, open:": what shall Rustide be able to open when it starts, now that it has no
+   start window (MENUBAR-020)? Default: the row stays red and Rustide starts as it does now.
+4. Environment > General, "Items to show in Window menu:": shall the Window menu list the open documents? Default: the
+   row stays red until a spec of the Window menu says so.
+5. Environment > General, "Color Theme:": which themes shall the list offer while only the Dark theme exists? Default:
+   the row stays red until a second theme and the preview of OPTIONS-053 exist.
+6. Environment > General, "Tooltip colors:": are the place of the row (below "Color Theme:") and the dark colors
+   (THEMEDARK-340, those of the description box) right? Default: yes.
+7. The drop-down box of a page is at least as wide as a button of the window, 86 px (THEMEDARK-341). Please capture a
+   page with a list whose entries are short, at 100% display scaling, so that the least width can be measured.
+   Default: 86 px.
