@@ -1,10 +1,12 @@
 # Test Explorer
 
 Observed in: Visual Studio 2022 (version not recorded), Windows 10, Dark theme, 100% display scaling
-Observer: agent session, 2026-12-19, on a small solution of our own with nine xUnit tests
+Observer: agent session, 2026-12-19, on a small solution of our own with nine xUnit tests; revised 2026-12-22 from
+captures the operator made that day of a solution of the operator's own with 31,641 tests
 Sources: https://learn.microsoft.com/en-us/visualstudio/test/run-unit-tests-with-test-explorer (page dated
 2026-12-11: grouping, columns, search, playlists, sounds); operator-provided captures of the options pages
-([../options/pages/test.md](../options/pages/test.md))
+([../options/pages/test.md](../options/pages/test.md)); the operator's captures of 2026-12-22, named by their file name
+at each requirement they changed (not kept in the repository; no name of the captured solution is used here)
 
 ## Summary
 
@@ -21,10 +23,10 @@ Each stage is useful alone, after the ones before it.
 
 | Stage | Name | What the user can do after it |
 |---|---|---|
-| 1 | Run | see the tests as a tree, run all or some, cancel, read the results and go to the code |
+| 1 | Run | see the tests as a tree, run all or some, run the same again, cancel, read the results and go to the code |
 | 2 | Narrow down | filter by result, search, sort, choose the grouping and the columns |
 | 3 | In the editor | see results above test methods and tested methods, find tests while typing |
-| 4 | Repeat | repeat the last run, run until a failure, playlists, run settings, sounds |
+| 4 | Repeat | run until a failure, playlists, run settings, sounds, results of the last session |
 | D | Debug | debug tests; needs the debugger |
 
 ## Words
@@ -41,16 +43,19 @@ Each stage is useful alone, after the ones before it.
 - **TESTEXP-001** (stage 1) — A tool window titled "Test Explorer", opened with View > Test Explorer, Test > Test
   Explorer and Ctrl+E, T (observed). From top to bottom: the title bar, a toolbar, a status line, and below them two
   parts side by side: the list at the left and the details at the right, with a border between them that can be dragged
-  (observed; dragging inferred). In a window narrower than about 700 px the details are below the list (inferred, open
-  question 1).
+  (observed; dragging inferred). The list takes about half of the width, 52% in a window 1,542 px wide, and has its own
+  scroll bar at its right (observed, operator's capture of 2026-12-22, 2026-12-22-15-28-36.png). In a window narrower
+  than about 700 px the details are below the list (inferred, open question 1).
 - **TESTEXP-002** (stage 1, or the stage in the table) — **Toolbar**, left to right (observed). The tooltip is the
-  name, with the shortcut in parentheses. "|" marks a separator after the row:
+  name, with the shortcut in parentheses (observed, operator's captures of 2026-12-22, 2026-12-22-15-29-01.png to
+  2026-12-22-15-35-30.png; the product's tooltip of Clear All Filters is a sentence, Rustide's is the name like the
+  others, decision). "|" marks a separator after the row:
 
   | Button | Icon | Shortcut | Stage |
   |---|---|---|---|
   | Run All Tests In View | two green triangles, the first an outline | Ctrl+R, V | 1 |
   | Run, with a menu (TESTEXP-030) | green triangle | Ctrl+R, T | 1 |
-  | Repeat Last Run | a round arrow around a triangle | Ctrl+R, L | 4 |
+  | Repeat Last Run | a round arrow around a triangle | Ctrl+R, L | 1 |
   | Run Failed Tests \| | a small green triangle and a gray disc with a cross | Ctrl+R, F | 1 |
   | Clear All Filters \| | a filter list with a red mark | Ctrl+D, Ctrl+F | 2 |
   | the counters \| (TESTEXP-040) | flask, green, red, yellow and blue glyph with a number | | 1, filtering 2 |
@@ -60,7 +65,15 @@ Each stage is useful alone, after the ones before it.
   | Collapse All | two arrows pointing up | | 1 |
   | Options, with a menu (TESTEXP-070) | gear | | 2 |
 
-  At the right end of the toolbar is the search box, 246 px wide, with the hint "Search (Ctrl+I)" (observed).
+  Repeat Last Run was in stage 4; it moved to stage 1 on 2026-12-22, since it needs nothing but the tests of the last
+  run (decision). A button that cannot act now is dimmed: Repeat Last Run before the first run of the session, Clear
+  All Filters while no filter is on (observed, operator's capture of 2026-12-22, 2026-12-22-15-28-36.png). The menu of
+  Open Playlist File has one row, "Open Playlist File...", with the button's icon; it opens the system's dialog for
+  opening a file, titled "Open Playlist File", for the kind "Playlist Files (\*.playlist)" (observed, operator's
+  captures of 2026-12-22, 2026-12-22-15-34-40.png and 2026-12-22-15-34-50.png).
+
+  At the right end of the toolbar is the search box, 246 px wide, with the hint "Search (Ctrl+I)", a magnifier and an
+  arrow that opens its list (TESTEXP-043) at its right end (observed).
 - **TESTEXP-003** (stage 1) — **While tests run**, the first button is a red square, "Cancel", and the other run buttons
   are disabled (observed). It appears when the build is done; while the build runs, the run can be cancelled too
   (decision; the product shows the button only afterwards).
@@ -80,6 +93,9 @@ Each stage is useful alone, after the ones before it.
   In between, the product shows lines the test framework writes; Rustide does not (decision). At the right end stand the
   numbers of warnings and errors of the run, "1 Warning" and "2 Errors", with the glyphs of the Error List; a click
   opens the Output window at the tests' output (observed for the numbers; the target is inferred from the tooltip).
+  Both numbers are always there, also "0 Warnings", and also before the first run of the session, when they count what
+  finding the tests reported (observed for the numbers, operator's capture of 2026-12-22, 2026-12-22-15-28-36.png:
+  "0 Warnings" and "402 Errors" beside "Ready"; what they count then is inferred, open question 7).
 - **TESTEXP-005** (stage 1) — **Progress line**: while building, finding or running, a 2 px line runs along the lower
   edge of the status line. With a known number of tests it grows from the left; before that a piece of it moves from
   left to right (observed; which of the two when is inferred).
@@ -106,9 +122,20 @@ Each stage is useful alone, after the ones before it.
   (observed). A test's name is its method's name; a case adds its arguments (observed).
 - **TESTEXP-021** (stage 1) — **Columns**: Test, Duration, Traits and Error Message, with a heading row (observed).
   A name or message too long for its column ends with "..."; a tooltip shows the whole text (observed for names).
-- **TESTEXP-022** (stage 1) — **Duration** is written as "< 1 ms", "737 ms" or "4.7 sec", at the right of its column
-  (observed). A group shows the sum of its tests (observed). Empty while not run. A test of at least 1 s is shown in the
-  color of a warning (observed for 4 s; the limit is inferred).
+- **TESTEXP-022** (stage 1) — **Duration** is written as "< 1 ms", "737 ms", "4.7 sec" or "6.3 min", at the right of its
+  column (observed; minutes observed, operator's capture of 2026-12-22, 2026-12-22-15-28-36.png, which shows "117 ms",
+  "< 1 ms", "4.1 sec", "46.8 sec", "1.1 min" and "6.3 min"). The form goes by the size (inferred from these values):
+
+  | Duration | Form | Example |
+  |---|---|---|
+  | under 1 ms | "< 1 ms" | "< 1 ms" |
+  | under 1 s | whole milliseconds | "737 ms" |
+  | under 1 min | seconds with one decimal | "46.8 sec" |
+  | 1 min and more | minutes with one decimal, also beyond an hour (open question 8) | "6.3 min" |
+
+  A group shows the sum of its tests (observed). Empty while not run. A test of at least 1 s is shown in the
+  color of a warning (observed for 4 s; the limit is inferred), unless its result is outdated: then the duration is dark
+  gray like the name (observed, same capture, for "26.3 sec").
 - **TESTEXP-023** (stage 1) — **Error Message** shows the first line of the message of a failed test, or the reason of a
   skipped one (observed). Groups show none.
 - **TESTEXP-024** (stage 1) — **Glyphs of the states** (observed):
@@ -123,18 +150,29 @@ Each stage is useful alone, after the ones before it.
   | running | a turning ring of dots | dark gray |
   | outdated | the outline of the state's glyph, without its fill | dark gray |
 
-  A group shows the state of its worst test: failed before not run, skipped and passed (observed for failed; the rest
-  inferred). While one of its tests waits or runs, it shows the clock or the ring (observed).
+  A group shows the state of one of its tests, the first that occurs in this order: failed, skipped, passed, not run.
+  Failed before the others is observed; passed before not run is observed too (operator's capture of 2026-12-22,
+  2026-12-22-15-28-36.png: a group of 7 passed and 6 not run tests shows the glyph of passed), which replaces the
+  order "failed before not run, skipped and passed" that was inferred on 2026-12-19; where skipped stands is inferred
+  (open question 5). A group is drawn as outdated when all results in it are outdated (observed for a group with only
+  outdated results, same capture; for a group with both kinds it is inferred). While one of its tests waits or runs, it
+  shows the clock or the ring (observed).
 - **TESTEXP-025** (stage 1) — **Outdated results.** When a run has built a project again, the results of its tests that
   are not from this run are drawn as outdated, and stay so after the run (observed). Editing alone does not make results
   outdated (observed). They keep their state, and filters treat them like others (inferred).
 - **TESTEXP-026** (stage 1) — Selection, keyboard and folding are as in the Solution Explorer tree
   ([../solution-explorer/tree.md](../solution-explorer/tree.md)) (inferred). Several rows can be selected with Ctrl and
   Shift (inferred). Ctrl+Right Arrow and Ctrl+Left Arrow expand and collapse a group with all groups in it (observed as
-  menu shortcuts). Rows keep being folded or unfolded through a run (observed).
+  menu shortcuts). Rows keep being folded or unfolded through a run (observed). A selected row has the fill of
+  THEMEDARK-307 and near-white text, also when its result is outdated (observed, operator's capture of 2026-12-22,
+  2026-12-22-15-28-36.png).
 - **TESTEXP-027** (stage 1) — A double click on a test, Enter or F12 opens its source with the caret on the method's
   line (observed for the double click; F12 public documentation), in the preview tab (observed). On a group it folds or
   unfolds (inferred).
+- **TESTEXP-028** (stage 4) — **Results of the last session.** When a solution is opened again, its tests show the
+  results they had when it was closed, all as outdated (inferred from the operator's capture of 2026-12-22,
+  2026-12-22-15-28-36.png: states and durations beside "Ready" and a dimmed Repeat Last Run, so no test had run in that
+  session). Where Rustide keeps them is left to the round of stage 4.
 
 ### Running
 
@@ -147,7 +185,7 @@ Each stage is useful alone, after the ones before it.
   | Run Failed Tests | Ctrl+R, F | all shown tests whose state is failed | 1 |
   | Run Not Run Tests | Ctrl+R, N | all shown tests that are not run | 1 |
   | Run Passed Tests | Ctrl+R, P | all shown tests that passed | 1 |
-  | Repeat Last Run | Ctrl+R, L | the same tests as last time | 4 |
+  | Repeat Last Run | Ctrl+R, L | the same tests as last time | 1 |
   | Run Until Failure | Ctrl+R, U | the selected tests again and again until one fails, or as often as the option says | 4 |
   | — | | | |
   | Debug | Ctrl+R, Ctrl+T | as Run, under the debugger | D |
@@ -157,7 +195,10 @@ Each stage is useful alone, after the ones before it.
   | Clear Test Results | Del | makes the selected tests not run | 1 |
   | Clear All Test Results In View | Shift+Del | makes all shown tests not run | 1 |
 
-  The rows of the product's coding assistant are left out (decision).
+  The rows of the product's coding assistant, which stand after Debug, are left out (decision). Run, Run All Tests In
+  View, Run Failed Tests and Debug have the icons of their toolbar buttons and of the editor's Debug Tests row; the
+  other rows have none. Repeat Last Run and Debug Last Run are dimmed before the first run of the session (observed,
+  operator's captures of 2026-12-22, 2026-12-22-15-28-46.png and 2026-12-22-15-30-21.png).
 - **TESTEXP-031** (stage 1) — **Ctrl+R, T in the editor** runs the test at the caret, all tests of the class when the
   caret is in no method, and all of the file outside of a class (public documentation in part; inferred).
 - **TESTEXP-032** (stage 1) — **What a run does**, in this order (observed): changed documents are saved and the chosen
@@ -179,8 +220,13 @@ Each stage is useful alone, after the ones before it.
 ### Filtering, searching, sorting and grouping
 
 - **TESTEXP-040** (stage 1; clicking stage 2) — **Counters** show the number of all, passed, failed, skipped and not run
-  tests (observed). Those for skipped and not run are shown only while there are any; the others always (observed). The
-  tooltip says the number and the state, and "Shift+click to toggle" (observed).
+  tests (observed). Those for skipped and not run are shown only while there are any; the others always (observed; a
+  failed counter of "0" beside the four others is in the operator's capture of 2026-12-22, 2026-12-22-15-28-36.png).
+  The counters stand side by side without a gap, each as wide as its number needs, and the number is written without
+  separators, such as "31641" (observed, same capture). The tooltip says the number and the state, and that Shift and
+  a click takes the state out of the list or puts it back, in our own words: "31641 tests" for the first, and for
+  the others "30504 passed tests. Shift+click hides or shows them." (observed for what the tooltips say, operator's
+  captures of 2026-12-22, 2026-12-22-15-33-41.png to 2026-12-22-15-34-20.png).
 - **TESTEXP-041** (stage 2) — A click on a state's counter shows only its tests; Shift and click takes a state out or
   puts it back; a click on the first counter shows all (observed; the last inferred). The counters of the states shown
   have a frame in the accent color (observed). With a filter each counter shows how many of its tests are in view:
@@ -191,7 +237,9 @@ Each stage is useful alone, after the ones before it.
   its name contains the text, whatever the case (observed). Esc empties the box (observed). While the box has the focus,
   a list below it offers the last searches and, under "Add a search filter", State, Traits, Error Message, Environment,
   Fully Qualified Name, Project, Target Framework, Namespace and Class (observed). Choosing one puts it into the box, as
-  in `State:"Failed"` (public documentation).
+  in `State:"Failed"` (public documentation). The list is as wide as the box: one row for each of the last searches,
+  then the line "Add a search filter" and the names one after the other, wrapped over as many lines as they need,
+  three in the capture (observed, operator's capture of 2026-12-22, 2026-12-22-15-35-40.png).
 - **TESTEXP-044** (stage 2) — **Filters in the text**: several are all required; `-` before one leaves its tests out,
   `=` before a text asks for exactly that text (public documentation).
 - **TESTEXP-045** (stage 2) — **Sorting.** A click on a heading sorts the rows within each group: upwards, downwards,
@@ -204,7 +252,10 @@ Each stage is useful alone, after the ones before it.
   The first list has ready-made ones: Project, Namespace, Class (the default); Project, Class; Project, Class, State;
   Project, Class, Duration; State; Traits. The second list has the single levels: Project, Namespace, Class, State,
   Duration, Target Framework, Traits, Environment. Each is added or removed by a click and shows its place in the order,
-  such as "Class (3)". The groups of Duration are Fast, Medium and Slow (public documentation).
+  such as "Class (3)". The groups of Duration are Fast, Medium and Slow (public documentation). The first line reads
+  "Group By: Project, Namespace, Class"; the ready-made grouping in use has a check mark and the fill of a selected
+  row; a line separates the two lists; the levels in use have a check mark too (observed, operator's capture of
+  2026-12-22, 2026-12-22-15-35-10.png).
 - **TESTEXP-048** (stage 2) — **Choosing columns**: a right click on the headings, and Columns in the menu of Options,
   list all columns with check marks: Project, Namespace, Class, State, Duration, Target Framework, Traits, Error
   Message, Stack Trace, Environment, Fully Qualified Name (observed). Test cannot be hidden. Headings can be dragged to
@@ -213,16 +264,24 @@ Each stage is useful alone, after the ones before it.
 ### Details
 
 - **TESTEXP-050** (stage 1) — The details show the selected row and follow the selection at once. At the top are the
-  buttons Run and Debug for it (observed; Debug is stage D). Text can be selected and copied (inferred).
+  buttons Run and Debug for it (observed; Debug is stage D), each its icon and its name, with a line between them
+  (observed, operator's capture of 2026-12-22, 2026-12-22-15-28-36.png). Text can be selected and copied (inferred).
+  With several rows selected, or none, the details are empty but for the two buttons (inferred).
 - **TESTEXP-051** (stage 1) — **For a test** (observed): the heading "Test Detail Summary"; the state's glyph and the
   full name; "Source:" with the file as a link and the line; "Duration:"; then, only those that exist, each foldable:
   "Message:", "Stack Trace:" and "Standard Output:", in the editor's font. Texts of the test framework are shown
-  unchanged.
+  unchanged. The heading is bold. The source line reads "Source:", the file's name without its folder as a link, and
+  "line 22", after the glyph of a page; a clock stands before "Duration:" (observed, operator's capture of 2026-12-22,
+  2026-12-22-15-29-00.png). A test whose source is not known has no source line (inferred).
 - **TESTEXP-052** (stage 1) — **Stack trace**: entries in files of the solution are red links with the line and open the
   file there; others are plain text (observed; opening inferred). Parts inside the test framework are left out
   (observed).
 - **TESTEXP-053** (stage 1) — **For a group** (observed): the heading "Group Summary", its name, "Tests in group:" with
-  the number, "Total Duration:", and under "Outcomes" one line with glyph and number for each state that occurs.
+  the number, "Total Duration:", and under "Outcomes" one line with glyph and number for each state that occurs. The
+  heading is bold; a clock stands before "Total Duration:"; the numbers, the duration and the outcome lines, such as
+  "6 Not Run" and "7 Passed", are in the editor's font and bold; the outcome lines are in the order of the states'
+  names: Failed, Not Run, Passed, Skipped (observed for the first two statements and for Not Run before Passed,
+  operator's capture of 2026-12-22, 2026-12-22-15-28-36.png; the order of all four is inferred).
 - **TESTEXP-054** (stage 2) — The menu row "Wrap Text in Summary Pane" wraps long lines; off by default (observed for
   the row; the default is inferred, since the operator may have chosen it).
 
@@ -231,7 +290,13 @@ Each stage is useful alone, after the ones before it.
 - **TESTEXP-060** (stage 1, or as in TESTEXP-030) — The context menu of a row (observed): Run, Debug, Run Until Failure,
   Clear Test Results; Add to Playlist ▸ (stage 4; "New Playlist" and the open ones); for a group Expand (Ctrl+Right
   Arrow) and Collapse (Ctrl+Left Arrow); Open Test Log (Ctrl+L, stage 4); Go To Test (F12). The last two are disabled
-  for a group (observed). The product's rows for a work item system and its assistant are left out (decision).
+  for a group (observed). The product's rows for a work item system and its assistant are left out (decision). In a
+  test's menu the first four rows show the shortcuts of TESTEXP-030, and Run and Debug their icons; a line stands after
+  Clear Test Results, after Add to Playlist and after Open Test Log, so that Go To Test is a group of its own; Open
+  Test Log has an icon, a page with a blue arrow that points out of it to the right (observed, operator's capture of
+  2026-12-22, 2026-12-22-15-28-56.png). The product writes that row "Open test log"; Rustide writes it like its other
+  rows (decision). Where Expand and Collapse stand in a group's menu was seen on 2026-12-19 and not captured: after
+  Add to Playlist, as a group of their own (inferred).
 
 ### Options
 
@@ -251,12 +316,34 @@ Each stage is useful alone, after the ones before it.
 
   The product also has Configure Remote Test Environments, which Rustide leaves out until it has such a feature
   (decision). Values seen may be the operator's own choices. The settings of the options window are OPTTEST-001; that
-  page and this menu change the same settings.
-- **TESTEXP-071** (stage 1) — **The Test menu** (observed): Run All Tests (Ctrl+R, A), Repeat Last Run (Ctrl+R, L),
-  Debug All Tests (Ctrl+R, Ctrl+A), Debug Last Run (Ctrl+R, D), Clear All Test Results (Ctrl+R, Del); then Configure Run
-  Settings ▸, Processor Architecture for AnyCPU Projects ▸ and Play a Sound When Tests Finish Running; then Test
-  Explorer; then Options.... Run All Tests runs all tests of the solution, whatever the filters show (inferred from the
-  name).
+  page and this menu change the same settings. In the two submenus the choice in use has a check mark, and Select
+  Solution Wide runsettings File has a gear (observed, operator's captures of 2026-12-22, 2026-12-22-15-26-26.png and
+  2026-12-22-15-26-36.png, of the same submenus in the Test menu).
+- **TESTEXP-071** (stage 1, or the stage in the table) — **The Test menu** (observed, operator's capture of 2026-12-22,
+  2026-12-22-15-25-26.png; separators as "—"):
+
+  | Row | Shortcut | Icon | Stage |
+  |---|---|---|---|
+  | Run All Tests | Ctrl+R, A | as Run All Tests In View | 1 |
+  | Repeat Last Run | Ctrl+R, L | as the toolbar button | 1 |
+  | Debug All Tests | Ctrl+R, Ctrl+A | none | D |
+  | Debug Last Run | Ctrl+R, D | none | D |
+  | Clear All Test Results | Ctrl+R, Del | none | 1 |
+  | — | | | |
+  | Configure Run Settings ▸ | | none | 4 |
+  | Processor Architecture for AnyCPU Projects ▸ | | none | 4 |
+  | Play a Sound When Tests Finish Running | Ctrl+R, S | none | 4 |
+  | — | | | |
+  | Test Explorer | Ctrl+E, T | flask | 1 |
+  | — | | | |
+  | Options... | | gear | with OPTTEST-001 |
+
+  Run All Tests runs all tests of the solution, whatever the filters show (inferred from the name). Clear All Test
+  Results makes all tests not run, whatever the filters show (inferred from the name). Repeat Last Run and Debug Last
+  Run are dimmed before the first run of the session (observed). The two submenus and the sound row are those of
+  TESTEXP-070. Options... opens the page Test > General of the options window, as the row of TESTEXP-070 does. The
+  capture has Configure Remote Test Environments after Configure Run Settings; Rustide leaves it out (TESTEXP-070). The
+  rows for code coverage follow as a group of their own (MENUBAR-050).
 
 ### In the editor
 
@@ -301,11 +388,16 @@ to THEMEDARK-307).
 |---|---|---|
 | Toolbar | buttons 22 px wide, row from y 24 to 48 of the window | capture |
 | Counter | 37 px wide, 24 px tall; 48 px with "0/5" | capture |
-| Status line | 22 px | capture |
-| Heading row | 22 px | capture |
+| Counter by its number | 37 px with one digit, 43 with two, 55 with four, 61 with five: 6 px for each further digit | 2026-12-22-15-28-36.png |
+| Status line | 22 px; 24 px between the toolbar and the line above the headings in 2026-12-22-15-28-36.png | capture |
+| Heading row | 22 px, with a line of 1 px above and below it | capture |
 | Row | 20 px, 10 px further in for each level | row pitch |
+| Row, from the list's left edge at the first level | arrow at 9 px, glyph at 19 px, name at 39 px | 2026-12-22-15-28-36.png |
 | Glyph | 14 px | pixel extents |
 | Columns in a list 524 px wide | Test 306, Duration 75, Traits 50, Error Message 72 px | capture |
+| Columns in a list 802 px wide | Test 557, Duration 75, Traits 50, Error Message the rest, 117 px | 2026-12-22-15-28-36.png |
+| Duration | its text ends 6 px before the column's right edge | 2026-12-22-15-28-36.png |
+| Border between the list and the details | 3 px | 2026-12-22-15-28-36.png |
 | Progress line | 2 px; the moving piece is about 380 px of 1534 | capture |
 | Group By window | 250 × 380 px, rows 24 px | capture |
 | Window above a test method | 700 px wide | capture |
@@ -334,3 +426,10 @@ to THEMEDARK-307).
 2. Does Run in the product run hidden tests of a selected group when a filter is on? Default: no, only those shown.
 3. Please try a playlist: make one, change it, save it and open it again.
 4. What does the product do with a run while a build started by the user is going on?
+5. Which glyph does a group show that has skipped and passed tests but no failed one? Default: skipped (TESTEXP-024).
+6. Which shortcut does Cancel have while tests run? None was captured; Rustide gives it none until then.
+7. What do the numbers of warnings and errors at the right of the status line count before any test has run? Default:
+   what finding the tests reported (TESTEXP-004).
+8. How does the product write a duration of an hour or more? Default: in minutes (TESTEXP-022).
+9. Should results be kept when a solution is closed and shown again as outdated, as the capture of 2026-12-22 suggests
+   (TESTEXP-028)?

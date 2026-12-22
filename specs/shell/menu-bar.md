@@ -347,6 +347,13 @@ The File menu names the active document in some items; this spec writes it as Cu
   cannot run it (OPTIONS-080). All other rows are listed, registered as not implemented and drawn in red (NOTDONE-001,
   NOTDONE-002); what they do is not specified here.
 
+### Test menu
+
+- **MENUBAR-035** — The rows of the Test menu, their groups, shortcuts and icons are TESTEXP-071 of
+  [../test/test-explorer.md](../test/test-explorer.md) (operator's capture of 2026-12-22, 2026-12-22-15-25-26.png). The
+  Test Explorer adds them; without it the menu holds only what other features add, and its title is drawn in red while
+  none of its rows works (NOTDONE-002).
+
 ### Rows for code coverage
 
 - **MENUBAR-050** — Code coverage ([../test/code-coverage.md](../test/code-coverage.md)), which the product gets from an
