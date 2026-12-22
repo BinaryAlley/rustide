@@ -1,22 +1,28 @@
-//! The commands of a debugging session (DEBUGRUN-075).
+//! The commands of a debugging session, and its controls on the toolbar (DEBUGRUN-010, DEBUGRUN-075).
 
 use std::rc::Rc;
 
 use gpui::{App, Context, Entity};
 use rustide_commands::{Command, CommandId};
-use rustide_user_interface::{CommandDispatcher, DebugPhase, DebugService, DebugServiceError, RegistrationError};
+use rustide_user_interface::{
+    CommandDispatcher, DebugPhase, DebugService, DebugServiceError, GroupPlace, RegistrationError, ToolbarButton, ToolbarGroup, ToolbarItem,
+    register_toolbar_group,
+};
 use rustide_workspace::DebugStepKind;
 
 use crate::{
     debug_commands::{
-        BREAK_ALL, CONTINUE, START, STEP_INTO, STEP_OUT, STEP_OVER, STOP_DEBUGGING, break_all_command, continue_command, start_command, step_into_command,
-        step_out_command, step_over_command, stop_debugging_command,
+        BREAK_ALL, CONTINUE, RESTART, SHOW_NEXT_STATEMENT, SHOW_THREADS_IN_SOURCE, START, STEP_INTO, STEP_OUT, STEP_OVER, STOP_DEBUGGING, break_all_command,
+        continue_command, start_command, step_into_command, step_out_command, step_over_command, stop_debugging_command,
     },
     start_service::{StartKind, StartService},
 };
 
 /// What a command asks of the debugging session.
 type SessionRequest = fn(&mut DebugService, &mut Context<'_, DebugService>) -> Result<(), DebugServiceError>;
+
+/// A control of a session on the toolbar: its command, its icon and its tooltip.
+type SessionControl = (CommandId, &'static str, &'static str);
 
 /// Says whether a command has something to do while the session is as far as given.
 type PhaseCheck = fn(DebugPhase) -> bool;
@@ -31,6 +37,31 @@ const PHASES: [(CommandId, PhaseCheck); 7] = [
     (STEP_INTO, starts_or_resumes),
     (STEP_OVER, is_paused),
     (STEP_OUT, is_paused),
+];
+
+/// The controls of a session on the toolbar, left to right, as the groups that separators stand between: each group with its identifier and its place, each
+/// button with its command, its icon and its tooltip (DEBUGRUN-010).
+const TOOLBAR_GROUPS: [(&str, u32, &[SessionControl]); 3] = [
+    (
+        "build.session",
+        410,
+        &[
+            (BREAK_ALL, "break-all", "Break All (Ctrl+Alt+Break)"),
+            (STOP_DEBUGGING, "stop-debugging", "Stop Debugging (Shift+F5)"),
+            (RESTART, "restart-debugging", "Restart (Ctrl+Shift+F5)"),
+        ],
+    ),
+    (
+        "build.session-steps",
+        420,
+        &[
+            (SHOW_NEXT_STATEMENT, "show-next-statement", "Show Next Statement (Alt+Num *)"),
+            (STEP_INTO, "step-into", "Step Into (F11)"),
+            (STEP_OVER, "step-over", "Step Over (F10)"),
+            (STEP_OUT, "step-out", "Step Out (Shift+F11)"),
+        ],
+    ),
+    ("build.session-threads", 430, &[(SHOW_THREADS_IN_SOURCE, "show-threads-in-source", "Show Threads in Source")]),
 ];
 
 /// Returns whether the program is paused in `phase`.
@@ -76,12 +107,20 @@ fn check_phase(app: &App, id: CommandId, has_work: PhaseCheck) -> Result<(), Str
     Err(format!("{} cannot run now: the debugging session is {}.", CommandDispatcher::label(app, id), phase.name()))
 }
 
-/// Adds the commands of a debugging session to `app`, which start the startup item through `starts` and ask the session's service for the rest
-/// (DEBUGRUN-075).
+/// Returns the buttons of a group of a session's controls: `buttons` while there is a session, none otherwise (DEBUGRUN-010).
+fn toolbar_items(buttons: &[SessionControl], app: &App) -> Vec<ToolbarItem> {
+    if !DebugService::phase(app).is_session() {
+        return Vec::new();
+    }
+    buttons.iter().map(|(command, icon, tooltip)| ToolbarItem::Button(ToolbarButton::new(*command, icon, *tooltip).with_row_height())).collect()
+}
+
+/// Adds the commands of a debugging session to `app`, which start the startup item through `starts` and ask the session's service for the rest, and the
+/// session's controls on the toolbar (DEBUGRUN-010, DEBUGRUN-075).
 ///
 /// # Errors
 ///
-/// Returns a [`RegistrationError`] when one of the commands is registered already.
+/// Returns a [`RegistrationError`] when one of the commands or of the toolbar groups is registered already.
 pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartService>) -> Result<(), RegistrationError> {
     let starting: [(Command, bool, SessionRequest); 2] =
         [(start_command(), false, DebugService::resume), (step_into_command(), true, |service, context| service.step(DebugStepKind::Into, context))];
@@ -119,5 +158,15 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
         CommandDispatcher::set_enablement(app, id, Rc::new(is_enabled));
         CommandDispatcher::set_run_check(app, id, Rc::new(move |checked_app| check_phase(checked_app, id, has_work)));
     }
+    for (id, place, buttons) in TOOLBAR_GROUPS {
+        register_toolbar_group(
+            app,
+            ToolbarGroup { id, place: GroupPlace::new(place), items: Rc::new(move |drawn_app: &App| toolbar_items(buttons, drawn_app)) },
+        )?;
+    }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/session_commands.rs"]
+mod tests;

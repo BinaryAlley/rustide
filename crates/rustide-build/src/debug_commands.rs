@@ -142,6 +142,12 @@ pub(crate) const STEP_INTO: CommandId = CommandId::new("debug.step-into");
 pub(crate) const STEP_OVER: CommandId = CommandId::new("debug.step-over");
 /// Steps out of the method (DEBUGRUN-075).
 pub(crate) const STEP_OUT: CommandId = CommandId::new("debug.step-out");
+/// Ends the session and starts the startup item again; it does nothing yet (DEBUGRUN-010).
+pub(crate) const RESTART: CommandId = CommandId::new("debug.restart");
+/// Shows the statement that the paused program runs next; it does nothing yet (DEBUGRUN-010).
+pub(crate) const SHOW_NEXT_STATEMENT: CommandId = CommandId::new("debug.show-next-statement");
+/// Marks in the editor where the threads of the paused program are; it does nothing yet (DEBUGRUN-010).
+pub(crate) const SHOW_THREADS_IN_SOURCE: CommandId = CommandId::new("debug.show-threads-in-source");
 /// The Start Without Debugging button (STARTBAR-001).
 pub(crate) const START_WITHOUT_DEBUGGING: CommandId = CommandId::new("debug.start-without-debugging");
 /// The Hot Reload button (STARTBAR-001).

@@ -450,6 +450,18 @@ fn run_program(starter: &ProgramStarter, program: &ProgramStart, events: &Sender
     }
 }
 
+/// Checks that no program is being debugged, beside which no other is started (STARTBAR-006).
+///
+/// # Errors
+///
+/// Returns a sentence that says so.
+fn check_no_session(app: &App) -> Result<(), String> {
+    if DebugService::phase(app).is_session() {
+        return Err("A program is being debugged, so no other can be started until the debugging session has ended.".to_owned());
+    }
+    Ok(())
+}
+
 /// Adds the starts to `app`: Start Without Debugging, which builds with `build` and starts the startup project of `configuration` with `starter`; the
 /// commands of a debugging session, which start it under the debugger that `debugger` starts; and the state `debug.starts` (STARTBAR-022,
 /// STARTBAR-043, DEBUGRUN-075).
@@ -475,6 +487,7 @@ pub(crate) fn register_starts(
     register_session_commands(app, &service)?;
     let of_enablement = service.clone();
     CommandDispatcher::set_enablement(app, START_WITHOUT_DEBUGGING, Rc::new(move |enabled_app| of_enablement.read(enabled_app).can_start(enabled_app)));
+    CommandDispatcher::set_run_check(app, START_WITHOUT_DEBUGGING, Rc::new(check_no_session));
     StateRegistry::register(
         app,
         "debug.starts",

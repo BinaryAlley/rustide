@@ -17,9 +17,9 @@ use rustide_text::{ByteOffset, TextEdit};
 use rustide_theme::LogicalPixels;
 use rustide_user_interface::{
     ActiveTheme, ChangedFileLister, ChangedFileSaver, ChangedFilesHook, ColumnSorting, CommandDispatcher, CommandEnablement, CommandHandler, DELETE_FILES,
-    GroupPlace, ModalDialog, OpenSolutionSaves, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, RegistrationError, SolutionService,
-    SortValue, StatePart, StateRegistry, ToolbarButton, ToolbarButtonBounds, ToolbarDropDownBox, ToolbarGroup, ToolbarItem, register_changed_files,
-    register_toolbar_group,
+    DebugService, GroupPlace, ModalDialog, OpenSolutionSaves, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, RegistrationError,
+    SolutionService, SortValue, StatePart, StateRegistry, ToolbarButton, ToolbarButtonBounds, ToolbarDropDownBox, ToolbarGroup, ToolbarItem,
+    register_changed_files, register_toolbar_group,
 };
 use rustide_workspace::{
     FileChange, KnownText, ProjectConfigurations, ProjectState, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, SolutionFile, TextFile,
@@ -608,18 +608,28 @@ impl ConfigurationService {
         context.notify();
     }
 
-    /// Returns whether the solution is open and no build runs, which lets the configuration boxes and start controls be used.
+    /// Returns whether the solution is open, no build runs and no program is being debugged, which lets the configuration boxes, the startup item and
+    /// the commands that start it be used (STARTBAR-006, DEBUGRUN-012).
     pub(crate) fn can_use_debug_toolbar(&self, app: &App) -> bool {
+        self.can_open_start_lists(app) && !DebugService::phase(app).is_session()
+    }
+
+    /// Returns whether the solution is open and no build runs, which lets the lists of Start and of the linked browsers open, also during a debugging
+    /// session (STARTBAR-021, STARTBAR-031, DEBUGRUN-012).
+    fn can_open_start_lists(&self, app: &App) -> bool {
         self.model.is_some() && !self.build.read(app).is_running()
     }
 
-    /// Returns a message why a change cannot be made now, if the solution is not open or a build runs.
+    /// Returns a message why a change cannot be made now, if the solution is not open, a build runs or a program is being debugged.
     fn check_may_change(&self, app: &App) -> Result<(), String> {
         if self.model.is_none() {
             return Err("There is no open solution.".to_owned());
         }
         if self.build.read(app).is_running() {
             return Err("A build is running, so the configuration cannot be changed until it has ended.".to_owned());
+        }
+        if DebugService::phase(app).is_session() {
+            return Err("A program is being debugged, so the configuration cannot be changed until the debugging session has ended.".to_owned());
         }
         Ok(())
     }
@@ -739,7 +749,7 @@ impl ConfigurationService {
             self.open_list = None;
         } else {
             if !self.can_use_debug_toolbar(app) {
-                return Err("There is no open solution, or a build is running.".to_owned());
+                return Err("There is no open solution, a build is running, or a program is being debugged.".to_owned());
             }
             if !self.startup_candidates.iter().any(|candidate| candidate.can_be_started) {
                 return Err("No project of the open solution can be started.".to_owned());
@@ -2207,7 +2217,7 @@ fn register_start_commands(app: &mut App, service: &Entity<ConfigurationService>
             if this.open_list == Some(ToolbarListKind::Start) {
                 this.open_list = None;
             } else {
-                if !this.can_use_debug_toolbar(context) {
+                if !this.can_open_start_lists(context) {
                     return Err("There is no open solution, or a build is running.".to_owned());
                 }
                 this.open_list = Some(ToolbarListKind::Start);
@@ -2232,7 +2242,7 @@ fn register_start_commands(app: &mut App, service: &Entity<ConfigurationService>
             if this.open_list == Some(ToolbarListKind::LinkedBrowsers) {
                 this.open_list = None;
             } else {
-                if !this.can_use_debug_toolbar(context) {
+                if !this.can_open_start_lists(context) {
                     return Err("There is no open solution, or a build is running.".to_owned());
                 }
                 this.open_list = Some(ToolbarListKind::LinkedBrowsers);
@@ -2274,8 +2284,13 @@ fn set_enablements(app: &mut App, service: &Entity<ConfigurationService>) {
     ] {
         CommandDispatcher::set_enablement(app, command, Rc::clone(&can_use));
     }
-    for command in [SELECT_STARTUP_ITEM, REFRESH_LINKED_BROWSERS, START_LIST, LINKED_BROWSERS_LIST] {
-        CommandDispatcher::set_enablement(app, command, Rc::clone(&can_use));
+    CommandDispatcher::set_enablement(app, SELECT_STARTUP_ITEM, can_use);
+    let can_list: CommandEnablement = {
+        let service = service.clone();
+        Rc::new(move |enabled_app| service.read(enabled_app).can_open_start_lists(enabled_app))
+    };
+    for command in [REFRESH_LINKED_BROWSERS, START_LIST, LINKED_BROWSERS_LIST] {
+        CommandDispatcher::set_enablement(app, command, Rc::clone(&can_list));
     }
     CommandDispatcher::set_enablement(app, HOT_RELOAD, Rc::new(|_| false));
 }
@@ -2346,8 +2361,9 @@ fn toolbar_items(service: &Entity<ConfigurationService>, app: &App) -> Vec<Toolb
         startup_item = startup_item.with_text(text);
     }
     let start_rows = start_list_menu_rows(state, app);
-    let start = ToolbarButton::new(START, "start", "Start (F5)")
-        .with_text("Start")
+    let start_label = CommandDispatcher::label(app, START);
+    let start = ToolbarButton::new(START, "start", format!("{start_label} (F5)"))
+        .with_text(start_label)
         .with_drop_down_menu(START_LIST, start_rows)
         .drop_down_open(is_start_open)
         .with_row_height()

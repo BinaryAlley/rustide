@@ -8,7 +8,7 @@ use parking_lot::Mutex;
 use rustide_commands::{Command, CommandError};
 use rustide_host_protocol::{BuildSolutionRequest, RequestId};
 use rustide_user_interface::{
-    CommandDispatcher, CommandEnablement, DockingService, DocumentWell, ErrorListService, ExitWork, GroupPlace, OutputService, RegistrationError,
+    CommandDispatcher, CommandEnablement, DebugService, DockingService, DocumentWell, ErrorListService, ExitWork, GroupPlace, OutputService, RegistrationError,
     SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusBarGroup, StatusBarItem, StatusBarSide, StatusMessage, TaskbarButton, WindowActivation,
     drop_in_background, register_exit_work, register_status_bar_group, save_changed_documents,
 };
@@ -189,7 +189,7 @@ impl BuildService {
         CommandDispatcher::register_starting(app, command, Rc::new(move |_, handler_app| built.update(handler_app, Self::build_solution)))?;
         CommandDispatcher::set_enablement(app, BUILD_SOLUTION, Self::build_enablement(service));
         let checked = service.clone();
-        CommandDispatcher::set_run_check(app, BUILD_SOLUTION, Rc::new(move |checked_app| checked.read(checked_app).check_no_build_runs()));
+        CommandDispatcher::set_run_check(app, BUILD_SOLUTION, Rc::new(move |checked_app| checked.read(checked_app).check_may_build(checked_app)));
         let cancelled = service.clone();
         let cancel = Rc::new(move |_: &_, handler_app: &mut App| cancelled.update(handler_app, Self::cancel));
         CommandDispatcher::register(app, Command::new(CANCEL, "Cancel").with_shortcut("Ctrl+Break").with_icon("cancel-build"), Some(cancel))?;
@@ -231,9 +231,19 @@ impl BuildService {
         )
     }
 
-    /// Returns whether a solution is open and no build of it runs (BUILD-004).
+    /// Returns whether a solution is open, no build of it runs and no program is being debugged (BUILD-004).
     fn can_build(&self, app: &App) -> bool {
-        self.solution.read(app).session().is_some() && self.check_no_build_runs().is_ok()
+        self.solution.read(app).session().is_some() && self.check_may_build(app).is_ok()
+    }
+
+    /// Returns what keeps a build from starting: a build that runs (BUILD-030), or a debugging session, during which nothing is built
+    /// (specs/debugger/running-and-stepping.md, edge cases).
+    fn check_may_build(&self, app: &App) -> Result<(), String> {
+        self.check_no_build_runs()?;
+        if DebugService::phase(app).is_session() {
+            return Err("A program is being debugged, so nothing can be built until the debugging session has ended.".to_owned());
+        }
+        Ok(())
     }
 
     /// Returns which build keeps another one from starting, if one runs (BUILD-030). That of a solution that was closed does not.
@@ -269,7 +279,7 @@ impl BuildService {
 
     /// Starts to build the solution, once the changed files are saved, and returns the number of the build (BUILD-010, BUILD-020).
     pub(crate) fn build_solution(&mut self, context: &mut Context<'_, Self>) -> Result<u64, String> {
-        self.check_no_build_runs()?;
+        self.check_may_build(context)?;
         let Some(solution_path) = self.solution.read(context).session().map(|session| session.solution().path().to_path_buf()) else {
             return Err("There is no solution to build.".to_owned());
         };
