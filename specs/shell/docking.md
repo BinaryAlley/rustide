@@ -202,7 +202,10 @@ questions.
   room is in DOCK-042.
 - **DOCK-033** — **Showing an auto-hidden window.** Clicking its tab slides the window into view and gives it the focus
   (public documentation). So does giving it the focus by other means, such as its shortcut or the View menu. When it
-  loses the focus, it slides out of view again (public documentation).
+  loses the focus, it slides out of view again (public documentation). Clicking the tab of the window that is already
+  slid into view slides it back in, collapsing it; a click on another auto-hide tab shows that other window instead
+  (operator, 2026-12-22). A press on an auto-hide tab is not a click outside the slid-out window, so the window stays
+  out until the press is handled.
   - Moving or resting the pointer over the tab shows nothing. This is the setting
     `docking.show-auto-hidden-windows-on-hover` (options page, "Show auto-hidden windows on mouse over"), **off by
     default** (operator, 2026-12-18), which agents may change.

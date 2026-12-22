@@ -72,24 +72,32 @@ fn decode_message_from_host_when_a_symbol_location_answer_is_malformed_should_re
     let cases = [
         (
             "a negative line",
-            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","locations":[{"path":"a","startLine":-1,"startColumn":1,"endLine":1,"endColumn":1}]}}}"#,
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":-1,"startColumn":1,"endLine":1,"endColumn":1,"code":"class Shelf"}]}}}"#,
         ),
         (
             "a line past 32 bits",
-            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":4294967296}]}}}"#,
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":4294967296,"code":"class Shelf"}]}}}"#,
         ),
         (
             "a location without a path",
-            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","locations":[{"startLine":1,"startColumn":1,"endLine":1,"endColumn":1}]}}}"#,
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"startLine":1,"startColumn":1,"endLine":1,"endColumn":1,"code":"class Shelf"}]}}}"#,
         ),
+        (
+            "a location without a code",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","startLine":1,"startColumn":1,"endLine":1,"endColumn":1}]}}}"#,
+        ),
+        ("a completed outcome without a symbol", r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","locations":[]}}}"#),
         (
             "an unknown relation in a request",
             r#"{"type":"symbolLocationRequest","body":{"requestId":1,"path":"a","version":1,"position":0,"relation":"resolve"}}"#,
         ),
-        ("a location list that is not a list", r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","locations":{}}}}"#),
+        (
+            "a location list that is not a list",
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":{}}}}"#,
+        ),
         (
             "a truncated location answer",
-            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","locations":[{"path":"a","sta"#,
+            r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"ValueObject","locations":[{"path":"a","sta"#,
         ),
     ];
 
@@ -106,13 +114,14 @@ fn decode_message_from_host_when_a_symbol_location_answer_is_malformed_should_re
 #[test]
 fn decode_message_from_host_when_a_symbol_location_answer_is_empty_should_decode_no_locations() {
     // Act
-    let result = decode_message_from_host(r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","locations":[]}}}"#);
+    let result =
+        decode_message_from_host(r#"{"type":"symbolLocationResponse","body":{"requestId":1,"outcome":{"kind":"completed","symbol":"","locations":[]}}}"#);
 
     // Assert
     let Ok(MessageFromHost::SymbolLocationResponse(response)) = result else {
         panic!("a well-formed answer decodes: {:?}", result.as_ref().map(|_| ()));
     };
-    assert!(matches!(&response.outcome, SymbolLocationOutcome::Completed { locations } if locations.is_empty()));
+    assert!(matches!(&response.outcome, SymbolLocationOutcome::Completed { symbol, locations } if symbol.is_empty() && locations.is_empty()));
 }
 
 #[test]

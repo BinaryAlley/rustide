@@ -106,7 +106,7 @@ fn answer_request_when_going_to_definition_should_open_the_target_and_select_the
     fs::write(&target, "class Target;\n").expect("the target can be written");
     service.set_symbol_locations(
         SymbolRelation::Definition,
-        vec![SymbolLocation { path: target.clone(), start_line: 1, start_column: 7, end_line: 1, end_column: 13 }],
+        vec![SymbolLocation { path: target.clone(), start_line: 1, start_column: 7, end_line: 1, end_column: 13, code: "class Target".to_owned() }],
     );
     shell.run("editor.set-selection", &[("path", source.as_str()), ("anchor", "6"), ("head", "6")]);
     let mut arguments = BTreeMap::new();

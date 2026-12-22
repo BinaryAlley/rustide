@@ -155,6 +155,8 @@ pub struct DockArea {
     docking: Entity<DockingService>,
     /// Where the parts were drawn in the last frame.
     drawn: Rc<RefCell<DrawnBounds>>,
+    /// Where the auto-hide tabs were drawn in the last frame, by the tool window each stands for.
+    tab_bounds: Rc<RefCell<HashMap<ToolWindowId, Bounds<Pixels>>>>,
     /// The drag in progress.
     drag: Option<Drag>,
     /// The open window position menu and its subscription.
@@ -198,6 +200,7 @@ impl DockArea {
             docking,
             document_well,
             drawn: Rc::default(),
+            tab_bounds: Rc::default(),
             drag: None,
             position_menu: None,
             floating_windows: BTreeMap::new(),
@@ -633,6 +636,8 @@ impl DockArea {
         let bar = metrics.auto_hide_tab_bar.get();
         let font_size = theme.fonts.user_interface_size.get();
         let is_vertical = matches!(side, DockSide::Left | DockSide::Right);
+        let docking = self.docking.clone();
+        let tab_bounds = Rc::clone(&self.tab_bounds);
         let service = self.docking.read(app);
         let titles = windows.iter().filter_map(|id| service.tool_window(*id).map(|registered| (*id, registered.entry.tab_title().clone())));
         let tabs = titles.map(|(id, title): (ToolWindowId, SharedString)| {
@@ -648,7 +653,7 @@ impl DockArea {
             let bar_element = div().flex_none().bg(to_color(colors.auto_hide_bar));
             let name = SharedString::from(format!("auto-hide-tab-{id}"));
             let selector = name.to_string();
-            let tab = div().id(name).debug_selector(move || selector).flex().flex_none().text_color(to_color(colors.text_dim));
+            let tab = div().id(name).debug_selector(move || selector).relative().flex().flex_none().text_color(to_color(colors.text_dim));
             let tab = if is_vertical {
                 let thickness = strip - bar;
                 let turn = if side == DockSide::Right { LabelTurn::Clockwise } else { LabelTurn::Counterclockwise };
@@ -669,11 +674,14 @@ impl DockArea {
                 let bar_element = bar_element.h(px(bar)).w(px(length));
                 if side == DockSide::Bottom { tab.flex_col().child(label).child(bar_element) } else { tab.flex_col().child(bar_element).child(label) }
             };
-            tab.on_click(move |_, _, click_app| run_for(SHOW_TOOL_WINDOW, id, click_app)).on_hover(move |is_hovered, _, hover_app| {
-                if *is_hovered && SettingsRegistry::get(hover_app, &SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER) {
-                    run_for(SHOW_TOOL_WINDOW, id, hover_app);
-                }
-            })
+            let click_docking = docking.clone();
+            tab.child(record_tab_bounds(id, Rc::clone(&tab_bounds)))
+                .on_click(move |_, _, click_app| click_auto_hide_tab(&click_docking, id, click_app))
+                .on_hover(move |is_hovered, _, hover_app| {
+                    if *is_hovered && SettingsRegistry::get(hover_app, &SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER) {
+                        run_for(SHOW_TOOL_WINDOW, id, hover_app);
+                    }
+                })
         });
         let container = div().flex().flex_none().gap(px(metrics.auto_hide_tab_gap.get())).bg(to_color(colors.frame_background)).children(tabs);
         if is_vertical { container.flex_col().w(px(strip)).h_full() } else { container.flex_row().h(px(strip)).w_full() }.into_any_element()
@@ -698,7 +706,11 @@ impl DockArea {
         let margin = theme.metrics.frame_margin.get();
         let offset = |strip_side: DockSide| if strips.contains_key(&strip_side) { strip } else { margin };
         let share = theme.metrics.side_pane_width_fraction;
-        let panel = div().absolute().occlude().on_mouse_down_out(|_, _, out_app| {
+        let tab_bounds = Rc::clone(&self.tab_bounds);
+        let panel = div().absolute().occlude().on_mouse_down_out(move |event: &gpui::MouseDownEvent, _, out_app| {
+            if tab_bounds.borrow().values().any(|bounds| bounds.contains(&event.position)) {
+                return;
+            }
             let outcome = CommandDispatcher::run(SLIDE_IN, &CommandArguments::default(), out_app);
             tracing::trace!(?outcome, "clicked outside the slid-out window");
         });
@@ -729,6 +741,7 @@ impl Render for DockArea {
         let metrics = &theme.metrics;
         let root = self.docking.read(context).layout().root().clone();
         let strips = self.docking.read(context).layout().auto_hidden();
+        self.tab_bounds.borrow_mut().clear();
         let docked = self.render_node(&root, &[], window, context);
         let drawn = Rc::clone(&self.drawn);
         let area_recorder = canvas(move |bounds, _, _| drawn.borrow_mut().area = Some(bounds), |_, (), _, _| {}).absolute().top_0().left_0().size_full();
@@ -766,6 +779,30 @@ impl Render for DockArea {
             .children(slid_out)
             .children(listener)
             .children(menu)
+    }
+}
+
+/// Returns an element that records where the auto-hide tab of `id` was drawn in `bounds`.
+fn record_tab_bounds(id: ToolWindowId, bounds: Rc<RefCell<HashMap<ToolWindowId, Bounds<Pixels>>>>) -> impl IntoElement {
+    canvas(
+        move |drawn_bounds, _, _| {
+            bounds.borrow_mut().insert(id, drawn_bounds);
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// Handles a click on the auto-hide tab of `id`: shows its window, or slides it back in when it is already out (DOCK-033).
+fn click_auto_hide_tab(docking: &Entity<DockingService>, id: ToolWindowId, app: &mut App) {
+    if docking.read(app).slid_out() == Some(id) {
+        let outcome = CommandDispatcher::run(SLIDE_IN, &CommandArguments::default(), app);
+        tracing::trace!(?outcome, %id, "clicked the tab of the slid-out window");
+    } else {
+        run_for(SHOW_TOOL_WINDOW, id, app);
     }
 }
 

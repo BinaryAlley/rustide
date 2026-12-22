@@ -35,7 +35,7 @@ internal sealed class ReferencePlaces(uint limit, CancellationTokenSource enough
     /// <inheritdoc/>
     public void OnReferenceFound(ISymbol symbol, ReferenceLocation location)
     {
-        if (location.IsImplicit || location.Document is SourceGeneratedDocument || location.Document.FilePath is not { } path)
+        if (location.Document is SourceGeneratedDocument || location.Document.FilePath is not { } path)
         {
             return;
         }

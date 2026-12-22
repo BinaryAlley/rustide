@@ -4,7 +4,8 @@
 use std::task::{Context, Poll, Waker};
 
 use rustide_language::{
-    CompletionItemId, CompletionTrigger, GlobalImports, LanguageDocument, LanguageServiceError, SymbolRelation, fixtures::FakeLanguageDocumentWithoutCompletion,
+    CompletionItemId, CompletionTrigger, GlobalImports, LanguageDocument, LanguageServiceError, SymbolLocations, SymbolRelation,
+    fixtures::FakeLanguageDocumentWithoutCompletion,
 };
 use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
 
@@ -118,9 +119,9 @@ fn inheritance_margin_when_the_language_finds_nothing_should_answer_an_empty_lis
     assert!(matches!(&answer, Poll::Ready(Ok(items)) if items.is_empty()), "unexpected answer: {answer:?}");
 }
 
-/// Covers GODEF-002 to GODEF-004: a language that finds no places says so at once.
+/// Covers GODEF-002 to GODEF-004 and GODEF-006: a language that finds no places answers at once with no symbol and no places.
 #[test]
-fn find_symbol_locations_when_the_language_finds_no_places_should_answer_an_empty_list_at_once() {
+fn find_symbol_locations_when_the_language_finds_no_places_should_answer_no_symbol_and_no_places_at_once() {
     // Arrange
     let mut document = FakeLanguageDocumentWithoutCompletion;
     let snapshot = TextSnapshot::new("class Garden\n", TextVersion::new(1));
@@ -131,6 +132,6 @@ fn find_symbol_locations_when_the_language_finds_no_places_should_answer_an_empt
 
         // Assert
         let answer = pending.as_mut().poll(&mut Context::from_waker(Waker::noop()));
-        assert_eq!(answer, Poll::Ready(Ok(Vec::new())), "relation: {relation:?}");
+        assert_eq!(answer, Poll::Ready(Ok(SymbolLocations::default())), "relation: {relation:?}");
     }
 }

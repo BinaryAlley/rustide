@@ -1,0 +1,83 @@
+//! Unit tests for [`SymbolResultsRows`].
+
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
+
+use rustide_user_interface::ListRows;
+
+use crate::symbol_results_rows::{SymbolResultEntry, SymbolResultGroup, SymbolResultKey, SymbolResultRowRef, SymbolResultsRows};
+
+/// Returns an entry with the code label `code`, in the file `file_name` of `project`.
+fn entry(code: &str, file_name: &str, project: &str) -> SymbolResultEntry {
+    let path = PathBuf::from(file_name);
+    SymbolResultEntry {
+        code: code.to_owned(),
+        path,
+        file_name: file_name.to_owned(),
+        path_text: file_name.to_owned(),
+        start_line: 1,
+        start_column: 1,
+        end_line: 1,
+        end_column: 2,
+        project: project.to_owned(),
+    }
+}
+
+/// Returns rows of two groups: `Alpha` with two places and `Miscellaneous Files` with one.
+fn rows(collapsed: &[&str]) -> SymbolResultsRows {
+    let entries =
+        Arc::from([entry("class One", "One.cs", "Alpha"), entry("class Two", "Two.cs", "Alpha"), entry("class Three", "Three.cs", "Miscellaneous Files")]);
+    let groups = Arc::from([
+        SymbolResultGroup { project: "Alpha".to_owned(), first: 0, count: 2 },
+        SymbolResultGroup { project: "Miscellaneous Files".to_owned(), first: 2, count: 1 },
+    ]);
+    let collapsed: HashSet<String> = collapsed.iter().map(|name| (*name).to_owned()).collect();
+    SymbolResultsRows::new(entries, groups, &collapsed)
+}
+
+/// Covers GODEF-004: the rows show each group's heading followed by its places, and every row has a stable key and position.
+#[test]
+fn new_when_no_group_is_collapsed_should_list_the_headings_and_places_in_order() {
+    // Arrange
+    let rows = rows(&[]);
+
+    // Act
+    let keys: Vec<Option<SymbolResultKey>> = (0..rows.row_count()).map(|position| rows.key_at(position)).collect();
+    let positions: Vec<Option<usize>> = keys.iter().flatten().map(|key| rows.position(*key)).collect();
+    let classes: Vec<&str> = (0..rows.row_count())
+        .filter_map(|position| match rows.row_at(position)? {
+            SymbolResultRowRef::Group(group) => Some(group.project.as_str()),
+            SymbolResultRowRef::Location(entry) => Some(entry.code.as_str()),
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(
+        keys,
+        [
+            Some(SymbolResultKey::Group(0)),
+            Some(SymbolResultKey::Location(0)),
+            Some(SymbolResultKey::Location(1)),
+            Some(SymbolResultKey::Group(1)),
+            Some(SymbolResultKey::Location(2)),
+        ]
+    );
+    assert_eq!(positions, [Some(0), Some(1), Some(2), Some(3), Some(4)]);
+    assert_eq!(classes, ["Alpha", "class One", "class Two", "Miscellaneous Files", "class Three"]);
+    assert_eq!(rows.entry_at(0).map(|entry| entry.code.as_str()), None, "a heading is no place");
+}
+
+/// Covers GODEF-004: a collapsed group keeps its heading and hides its places, whose keys no longer have a position.
+#[test]
+fn new_when_a_group_is_collapsed_should_hide_its_places_and_keep_the_heading() {
+    // Arrange and Act
+    let rows = rows(&["Alpha"]);
+
+    // Assert
+    assert_eq!(rows.row_count(), 3);
+    assert_eq!(rows.key_at(0), Some(SymbolResultKey::Group(0)));
+    assert_eq!(rows.key_at(1), Some(SymbolResultKey::Group(1)));
+    assert_eq!(rows.key_at(2), Some(SymbolResultKey::Location(2)));
+    assert_eq!(rows.position(SymbolResultKey::Location(0)), None);
+    assert_eq!(rows.position(SymbolResultKey::Location(2)), Some(2));
+    assert_eq!(rows.entry_at(1).map(|entry| entry.code.as_str()), None);
+}

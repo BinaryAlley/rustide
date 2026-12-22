@@ -30,6 +30,8 @@ public sealed class LanguageWorkspaceReferenceCountTests(CompletionSolution solu
     [InlineData("interface method", "interface IBin { void $$Take(); } class Bin : IBin { public void Take() { } static void Use(IBin bin) { bin.Take(); } }", 1U)]
     [InlineData("method used through its interface", "interface IBin { void Take(); } class Bin : IBin { public void $$Take() { } static void Use(IBin bin) { bin.Take(); } }", 1U)]
     [InlineData("method used through its base class", "class Bin { public virtual void Take() { } } class Box : Bin { public override void $$Take() { } static void Use(Bin bin) { bin.Take(); } }", 1U)]
+    [InlineData("referenced from a documentation comment", "class $$Shelf; /// <summary>See <see cref=\"Shelf\"/>.</summary>\nclass Use { }", 1U)]
+    [InlineData("type, also where it is created with a target-typed new", "class $$Shelf { public Shelf(int size) { } } class Use { Shelf _shelf = new(1); }", 2U)]
     public async Task CountReferencesAsync_WhenASymbolIsDeclaredAtThePosition_ShouldCountItsUsesWithoutItsDeclaration(string symbol, string marked, uint expected)
     {
         // Arrange

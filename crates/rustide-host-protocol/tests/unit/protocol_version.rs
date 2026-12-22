@@ -2,12 +2,12 @@
 
 use crate::PROTOCOL_VERSION;
 
-/// Covers BUILDCONFIG-020: version 12 adds the optional configuration and platform to workspace and evaluation requests.
+/// Covers GODEF-010: version 13 adds the symbol and each location's code to symbol location responses.
 #[test]
-fn protocol_version_when_read_should_be_the_version_that_describes_inheritance_symbol_locations_and_configuration_pairs() {
+fn protocol_version_when_read_should_be_the_version_that_describes_symbol_location_symbols_and_codes() {
     // Act
     let version = PROTOCOL_VERSION;
 
     // Assert
-    assert_eq!(version, 12);
+    assert_eq!(version, 13);
 }

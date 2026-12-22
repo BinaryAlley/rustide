@@ -34,7 +34,7 @@ internal static class LocatedText
                     break;
                 case '»':
                     Assert.NotNull(start);
-                    expected.Add(new SymbolLocation(path, start!.Value.Line, start.Value.Column, line, column));
+                    expected.Add(new SymbolLocation(path, start!.Value.Line, start.Value.Column, line, column, ""));
                     start = null;
                     break;
                 default:
@@ -59,13 +59,19 @@ internal static class LocatedText
     }
 
     /// <summary>Asserts that <paramref name="outcome"/> has exactly the <paramref name="expected"/> places, in their order.</summary>
-    /// <param name="expected">The places.</param>
+    /// <param name="expected">The places, whose code labels are not compared here.</param>
     /// <param name="outcome">The outcome of the request.</param>
     /// <param name="testCase">What the failure message calls the case.</param>
     public static void AssertLocations(IReadOnlyList<SymbolLocation> expected, SymbolLocationOutcome outcome, string testCase)
     {
         Assert.True(outcome is SymbolLocationOutcome.Completed, $"{testCase}: got {outcome}");
         IReadOnlyList<SymbolLocation> actual = ((SymbolLocationOutcome.Completed)outcome).Locations;
-        Assert.True(expected.SequenceEqual(actual), $"{testCase}: expected [{string.Join(", ", expected)}], got [{string.Join(", ", actual)}]");
+        bool samePlaces = expected.Count == actual.Count
+            && expected.Zip(actual).All(pair => pair.First.Path == pair.Second.Path
+                && pair.First.StartLine == pair.Second.StartLine
+                && pair.First.StartColumn == pair.Second.StartColumn
+                && pair.First.EndLine == pair.Second.EndLine
+                && pair.First.EndColumn == pair.Second.EndColumn);
+        Assert.True(samePlaces, $"{testCase}: expected [{string.Join(", ", expected)}], got [{string.Join(", ", actual)}]");
     }
 }

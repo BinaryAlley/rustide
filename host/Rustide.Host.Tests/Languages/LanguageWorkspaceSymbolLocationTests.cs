@@ -114,7 +114,7 @@ public sealed class LanguageWorkspaceSymbolLocationTests(CompletionSolution solu
         const string marked = "using Models;\n\nclass Use { $$Shelf s; }\n";
         (string text, uint position, _) = LocatedText.Parse(solution.DocumentPath, marked);
         OpenedText opened = solution.Open(marked);
-        SymbolLocation expected = new(modelPath, 3, 14, 3, 19);
+        SymbolLocation expected = new(modelPath, 3, 14, 3, 19, "class Shelf");
 
         // Act
         SymbolLocationOutcome outcome =
@@ -122,7 +122,29 @@ public sealed class LanguageWorkspaceSymbolLocationTests(CompletionSolution solu
 
         // Assert
         Assert.Equal(text, opened.Text);
-        LocatedText.AssertLocations([expected], outcome, "a definition in another project");
+        SymbolLocationOutcome.Completed completed = Assert.IsType<SymbolLocationOutcome.Completed>(outcome);
+        Assert.Equal("Shelf", completed.Symbol);
+        Assert.Equal(expected, Assert.Single(completed.Locations));
+    }
+
+    /// <summary>Covers GODEF-011: the answer names the symbol and labels each place with its declaration.</summary>
+    [Fact]
+    public async Task FindSymbolLocationsAsync_WhenTheRelationIsImplementation_ShouldGiveTheSymbolNameAndDeclarationLabels()
+    {
+        // Arrange
+        const string marked = "interface IShape { }\nclass «Circle» : IShape { }\nclass «Ellipse» : IShape { }\nclass Use { $$IShape shape; }";
+        (string text, uint position, _) = LocatedText.Parse(SampleCode.LoosePath, marked);
+        using LanguageWorkspace workspace = new();
+        workspace.OpenDocument(SampleCode.LoosePath, 1, text);
+
+        // Act
+        SymbolLocationOutcome outcome =
+            await workspace.FindSymbolLocationsAsync(SampleCode.LoosePath, 1, position, SymbolRelation.Implementation, TestContext.Current.CancellationToken);
+
+        // Assert
+        SymbolLocationOutcome.Completed completed = Assert.IsType<SymbolLocationOutcome.Completed>(outcome);
+        Assert.Equal("IShape", completed.Symbol);
+        Assert.Equal(["class Circle", "class Ellipse"], completed.Locations.Select(location => location.Code));
     }
 
     /// <summary>Covers GODEF-012: a document not open at the version asked about is cancelled.</summary>

@@ -93,7 +93,15 @@ fn serialize_when_message_is_a_symbol_location_response_should_name_its_type_and
     let message = MessageFromHost::SymbolLocationResponse(SymbolLocationResponse {
         request_id: RequestId::new(2),
         outcome: SymbolLocationOutcome::Completed {
-            locations: vec![SymbolLocation { path: "C:/a.cs".to_owned(), start_line: 1, start_column: 2, end_line: 1, end_column: 7 }],
+            symbol: "Shelf".to_owned(),
+            locations: vec![SymbolLocation {
+                path: "C:/a.cs".to_owned(),
+                start_line: 1,
+                start_column: 2,
+                end_line: 1,
+                end_column: 7,
+                code: "class Shelf".to_owned(),
+            }],
         },
     });
 
@@ -103,7 +111,7 @@ fn serialize_when_message_is_a_symbol_location_response_should_name_its_type_and
     // Assert
     assert_eq!(
         json,
-        r#"{"type":"symbolLocationResponse","body":{"requestId":2,"outcome":{"kind":"completed","locations":[{"path":"C:/a.cs","startLine":1,"startColumn":2,"endLine":1,"endColumn":7}]}}}"#
+        r#"{"type":"symbolLocationResponse","body":{"requestId":2,"outcome":{"kind":"completed","symbol":"Shelf","locations":[{"path":"C:/a.cs","startLine":1,"startColumn":2,"endLine":1,"endColumn":7,"code":"class Shelf"}]}}}"#
     );
     let round_tripped: MessageFromHost = serde_json::from_str(&json).expect("serialized output always deserializes");
     assert_eq!(round_tripped, message);

@@ -46,5 +46,5 @@ pub use new_file_place::NewFilePlace;
 pub use reference_count::ReferenceCount;
 pub use symbol_highlight::{SymbolHighlight, SymbolHighlightKind};
 pub use symbol_information::{InformationSection, InformationSectionKind, SymbolInformation};
-pub use symbol_location::{SymbolLocation, SymbolRelation};
+pub use symbol_location::{SymbolLocation, SymbolLocations, SymbolRelation};
 pub use utf16_column::Utf16Column;

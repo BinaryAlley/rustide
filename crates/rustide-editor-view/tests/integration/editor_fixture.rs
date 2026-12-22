@@ -10,13 +10,13 @@ use std::{
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome};
 use rustide_editor::{BracketPair, IndentationProvider, OpeningBraceStyle, StructureProvider};
-use rustide_editor_view::{LanguageSupport, register_language, register_text_editor};
+use rustide_editor_view::{LanguageSupport, register_language, register_symbol_results_window, register_text_editor};
 use rustide_language::{LanguageService, fixtures::FakeLanguageService};
 use rustide_syntax::{Classifier, fixtures::FakeClassifier};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DocumentWell, DocumentWellView, Setting, SettingsRegistry, SolutionService, StateRegistry, StatusMessage,
-    register_shell_commands, register_shell_states,
+    ActiveTheme, CommandDispatcher, DockArea, DockingService, DocumentWell, DocumentWellView, Setting, SettingsRegistry, SolutionService, StateRegistry,
+    StatusMessage, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::HostLaunchOptions;
 use serde_json::Value;
@@ -50,6 +50,8 @@ pub(crate) struct EditorFixture {
     pub(crate) context: TestAppContext,
     /// The open documents.
     pub(crate) documents: Entity<DocumentWell>,
+    /// The tool windows.
+    pub(crate) docking: Entity<DockingService>,
     /// The folder the test's files are in; removed when the fixture is dropped.
     folder: TempDir,
 }
@@ -71,7 +73,7 @@ impl EditorFixture {
     /// Returns why the shell could not be set up.
     pub(crate) fn with_settings_folder(settings_folder: Option<&Path>) -> Result<Self, String> {
         let context = TestAppContext::single();
-        let (documents, registered) = context.update(|app| {
+        let (documents, docking, registered) = context.update(|app| {
             if let Some(settings_folder) = settings_folder {
                 SettingsRegistry::start(app, Some(settings_folder.to_path_buf()));
             }
@@ -79,19 +81,33 @@ impl EditorFixture {
             app.set_global(StatusMessage::default());
             let solution = app.new(|_| SolutionService::new(HostLaunchOptions::from_environment()));
             let documents = app.new(|_| DocumentWell::new());
-            let registered = register_shell_commands(app, &solution, &documents).and_then(|()| register_text_editor(app)).map_err(|error| error.to_string());
-            (documents, registered.and_then(|()| register_shell_states(app, &solution).map_err(str::to_owned)))
+            let docking = app.new(|_| DockingService::new(0.25));
+            let registered = register_shell_commands(app, &solution, &documents)
+                .and_then(|()| register_text_editor(app))
+                .map_err(|error| error.to_string())
+                .and_then(|()| register_symbol_results_window(app, &docking).map_err(|error| error.to_string()));
+            let registered = registered.and_then(|()| register_shell_states(app, &solution).map_err(str::to_owned));
+            (documents, docking, registered)
         });
         registered?;
         context.run_until_parked();
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
-        Ok(Self { context, documents, folder })
+        Ok(Self { context, documents, docking, folder })
     }
 
     /// Opens a window that shows the documents, and lets it draw. Without it, as most tests use the fixture, no document is ever drawn.
     pub(crate) fn open_window(&mut self) -> VisualTestContext {
         let documents = self.documents.clone();
         let (_view, window) = self.context.add_window_view(move |window, window_context| DocumentWellView::new(documents, window, window_context));
+        window.run_until_parked();
+        window.clone()
+    }
+
+    /// Opens a window that shows the documents inside the dock area with the tool windows, and lets it draw.
+    pub(crate) fn open_dock_window(&mut self) -> VisualTestContext {
+        let docking = self.docking.clone();
+        let documents = self.documents.clone();
+        let (_area, window) = self.context.add_window_view(move |window, window_context| DockArea::new(docking, documents, window, window_context));
         window.run_until_parked();
         window.clone()
     }

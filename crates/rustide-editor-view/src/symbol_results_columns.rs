@@ -1,0 +1,67 @@
+//! The columns of the Find Symbol Results window and what stands in them (GODEF-004).
+
+use gpui::SharedString;
+use rustide_theme::ThemeMetrics;
+use rustide_user_interface::{ColumnListContent, ColumnWidth, ListCell, ListColumn};
+
+use crate::symbol_results_rows::{SymbolResultRowRef, SymbolResultsRows};
+
+/// The column with the declaration's label.
+const CODE: &str = "code";
+/// The column with the file's name.
+const FILE: &str = "file";
+/// The column with the line where the name begins.
+const LINE: &str = "line";
+/// The column with the column where the name begins.
+const COLUMN: &str = "col";
+/// The column with the project's name.
+const PROJECT: &str = "project";
+/// The column with the file's whole path.
+const PATH: &str = "path";
+
+/// Returns the columns of the Find Symbol Results window, as wide as `metrics` say, and what the list shows in them.
+pub(crate) fn symbol_results_content(metrics: &ThemeMetrics) -> ColumnListContent<SymbolResultsRows> {
+    let column = |id: &'static str, heading: &'static str, width: ColumnWidth, has_tooltip: bool| ListColumn { id, heading, width, has_tooltip };
+    ColumnListContent {
+        columns: vec![
+            column(CODE, "Code", ColumnWidth::Rest, true),
+            column(FILE, "File", ColumnWidth::Fixed(metrics.find_results_file_width), true),
+            column(LINE, "Line", ColumnWidth::Fixed(metrics.error_list_line_width), false),
+            column(COLUMN, "Col", ColumnWidth::Fixed(metrics.find_results_number_width), false),
+            column(PROJECT, "Project", ColumnWidth::Fixed(metrics.error_list_project_width), false),
+            column(PATH, "Path", ColumnWidth::Fixed(metrics.find_results_path_width), true),
+        ],
+        cells,
+        full_text,
+    }
+}
+
+/// Returns the cells of the row at `position`, in the order of the columns. A group's heading shows its name and count in the first column.
+fn cells(rows: &SymbolResultsRows, position: usize) -> Vec<ListCell> {
+    let empty = || ListCell::text("");
+    match rows.row_at(position) {
+        Some(SymbolResultRowRef::Group(group)) => {
+            vec![ListCell::text(&format!("{} ({})", group.project, group.count)).bold(), empty(), empty(), empty(), empty(), empty()]
+        }
+        Some(SymbolResultRowRef::Location(entry)) => vec![
+            ListCell::text(&entry.code),
+            ListCell::text(&entry.file_name),
+            ListCell::text(&entry.start_line.to_string()),
+            ListCell::text(&entry.start_column.to_string()),
+            ListCell::text(&entry.project),
+            ListCell::text(&entry.path_text),
+        ],
+        None => Vec::new(),
+    }
+}
+
+/// Returns the whole text behind the cell in the column with an id, of the place at `position`, or `None` when there is none.
+fn full_text(rows: &SymbolResultsRows, position: usize, column: &'static str) -> Option<SharedString> {
+    let entry = rows.entry_at(position)?;
+    match column {
+        CODE => Some(SharedString::from(entry.code.clone())),
+        FILE => Some(SharedString::from(entry.file_name.clone())),
+        PATH => Some(SharedString::from(entry.path_text.clone())),
+        _ => None,
+    }
+}

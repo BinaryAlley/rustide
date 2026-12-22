@@ -316,7 +316,10 @@ drop-downs".
   - The member box shows the member of that type the caret is in, written as the member list writes it (DOCWELL-046):
     its name for a field, property, event or enum member, its name with its parameter list for a method or
     constructor. It has the member's kind glyph, with the accessibility overlay over it (a padlock for a private
-    member, as in the field `_contributors`). A caret in no member of a type leaves the box empty.
+    member, as in the field `_contributors`). A caret in no member of a type leaves the box empty. A documentation
+    comment (`///`) that stands directly above a type or member belongs to that declaration, so a caret in it shows
+    that type and member (operator, 2026-12-22; capture 2026-12-22-09-06-00.png: the caret in the documentation
+    comment above the constructor shows `EntityId(TId value)`).
   The boxes follow the caret as it moves and as the text or the solution changes. Each is 19 px tall, and the open box
   is 21 px tall with its border (DOCWELL-043). The text and the arrow keep their places while the bar is narrow; a
   name too long is cut off at the arrow's left side without an ellipsis (capture: the type box ends in `...Mus`).

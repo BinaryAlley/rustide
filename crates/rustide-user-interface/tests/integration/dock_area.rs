@@ -388,6 +388,48 @@ fn render_when_the_pointer_rests_on_an_auto_hide_tab_should_show_nothing_until_a
     }
 }
 
+/// Covers DOCK-033: clicking the tab of the auto-hidden window that is out collapses it, and clicking it again shows it again.
+#[test]
+fn render_when_the_tab_of_a_slid_out_window_is_clicked_again_should_slide_it_in() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (docking, mut window, tabs) = auto_hidden(&mut context).expect("the commands are new");
+    window.simulate_click(tabs[0], Modifiers::none());
+    window.run_until_parked();
+    let shown = slid_out(&mut window, &docking);
+
+    // Act
+    window.simulate_click(tabs[0], Modifiers::none());
+    window.run_until_parked();
+    let collapsed = slid_out(&mut window, &docking);
+    window.simulate_click(tabs[0], Modifiers::none());
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(shown, Some((EXPLORER, true)));
+    assert_eq!(collapsed, None, "a click on the tab of the window that is out collapses it");
+    assert_eq!(slid_out(&mut window, &docking), Some((EXPLORER, true)), "another click shows it again");
+}
+
+/// Covers DOCK-033: clicking the tab of another auto-hidden window while one is out shows that other window.
+#[test]
+fn render_when_another_auto_hide_tab_is_clicked_while_one_is_out_should_show_the_other() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (docking, mut window, tabs) = auto_hidden(&mut context).expect("the commands are new");
+    window.simulate_click(tabs[0], Modifiers::none());
+    window.run_until_parked();
+    let first = slid_out(&mut window, &docking);
+
+    // Act
+    window.simulate_click(tabs[1], Modifiers::none());
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(first, Some((EXPLORER, true)));
+    assert_eq!(slid_out(&mut window, &docking), Some((OUTPUT, true)));
+}
+
 /// Covers DOCK-033 with the setting on: the pointer on a tab does what a click does, and the setting takes effect at once.
 #[test]
 fn render_when_auto_hidden_windows_show_on_hover_should_slide_out_the_one_under_the_pointer_with_the_focus() {

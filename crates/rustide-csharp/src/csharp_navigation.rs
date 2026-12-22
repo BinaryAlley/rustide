@@ -88,7 +88,7 @@ impl OutlineFinder<'_> {
             full_name,
             kind,
             accessibility: self.accessibility_of(node, if enclosing.is_some() { Accessibility::Private } else { Accessibility::Internal }),
-            declaration: node_range(node),
+            declaration: self.declaration_range(node),
             name: name_range,
             members,
         });
@@ -99,7 +99,10 @@ impl OutlineFinder<'_> {
 
     /// Returns the members that `node`, a direct child of a type's body, declares.
     fn members_of(&self, node: Node<'_>, default: Accessibility) -> Vec<NavigationMember> {
-        let Some(declaration) = non_empty_range(node) else { return Vec::new() };
+        let declaration = self.declaration_range(node);
+        if declaration.start >= declaration.end {
+            return Vec::new();
+        }
         match node.kind() {
             "field_declaration" => self.variable_members(node, CompletionItemKind::Field, default, &declaration),
             "event_field_declaration" => self.variable_members(node, CompletionItemKind::Event, default, &declaration),
@@ -300,6 +303,24 @@ impl OutlineFinder<'_> {
             }
         }
         found.unwrap_or(default)
+    }
+
+    /// Returns the range the declaration of `node` covers, from its leading documentation comments through its end, so that a caret in a documentation comment
+    /// is in the declaration it describes (DOCWELL-042).
+    fn declaration_range(&self, node: Node<'_>) -> Range<ByteOffset> {
+        let mut start = node.start_byte();
+        let mut previous = node.prev_sibling();
+        while let Some(comment) = previous {
+            let Some(text) = self.snapshot.text_in(ByteOffset::new(comment.start_byte())..ByteOffset::new(comment.end_byte())).ok() else { break };
+            let trimmed = text.trim_start();
+            let is_documentation_comment = comment.kind() == "documentation_comment" || (comment.kind() == "comment" && trimmed.starts_with("/**"));
+            if !is_documentation_comment {
+                break;
+            }
+            start = comment.start_byte();
+            previous = comment.prev_sibling();
+        }
+        ByteOffset::new(start)..ByteOffset::new(node.end_byte())
     }
 
     /// Returns the text of `node` with its white space runs collapsed to one space.

@@ -41,8 +41,13 @@ mod symbol_highlights;
 mod symbol_information;
 mod symbol_information_box;
 mod symbol_navigation;
+mod symbol_results;
+mod symbol_results_columns;
+mod symbol_results_rows;
+mod symbol_results_window;
 mod text_editor;
 
 pub use editor_view::EditorView;
 pub use language_support::{LanguageSupport, new_file_contents_for, register_language};
+pub use symbol_results_window::register_symbol_results_window;
 pub use text_editor::{TEXT_EDITOR, register_text_editor};

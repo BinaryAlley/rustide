@@ -122,7 +122,10 @@ the extension point it needs exists ([shared-behavior.md](shared-behavior.md), S
   lines, each result with the version of the text it was computed for (AGENTS.md rule 25), or says that the file has no
   committed version (decision).
 - **GITLINK-032** (L3) — The committed text is read once for each file and commit; the differences are worked out in
-  Rustide after each edit, away from the UI thread, so typing never waits (AGENTS.md rule 24; decision).
+  Rustide after each edit, away from the UI thread, so typing never waits (AGENTS.md rule 24; decision). The committed
+  text is decoded as the editor decodes a file: a UTF-8 byte order mark is removed and UTF-16 is decoded by its mark, so
+  a file saved with a mark compares equal to the editor's text and shows no marks when nothing changed (operator,
+  2026-12-22).
 - **GITLINK-033** (L3) — A click on a mark, or Alt+F8, opens a view in the text under the change, over the width of the
   text (observed). It holds the comparison of GITLINK-010 for the whole file, scrolled to this change; in its upper line
   are the buttons for the previous and the next difference, the number of changes, of deleted and of added lines, and

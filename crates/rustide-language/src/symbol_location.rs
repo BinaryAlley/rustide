@@ -15,6 +15,17 @@ pub struct SymbolLocation {
     pub end_line: u32,
     /// The column behind the last character of the name, counted from 1 in UTF-16 code units.
     pub end_column: u32,
+    /// The declaration's label shown in the results list, such as `class Shelf` (GODEF-011).
+    pub code: String,
+}
+
+/// The answer to a request for symbol locations (GODEF-006).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SymbolLocations {
+    /// The short name of the symbol at the position, empty when there is none.
+    pub symbol: String,
+    /// The places, in order; none where there is no symbol or no destination.
+    pub locations: Vec<SymbolLocation>,
 }
 
 /// Which places to find for the symbol at a position.

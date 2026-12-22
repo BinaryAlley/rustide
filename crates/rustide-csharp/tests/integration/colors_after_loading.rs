@@ -427,7 +427,7 @@ fn reference_hint_when_the_real_host_has_loaded_the_solution_should_have_the_num
     let while_loading: Vec<Value> = shell.reference_hints().as_array().into_iter().flatten().filter_map(|hint| hint.get("text").cloned()).collect();
     assert_eq!(while_loading, ["- references", "- references"]);
     load.release().expect("the host reads");
-    let expected = json!([{ "line": 3, "text": "2 references", "count": 2 }, { "line": 5, "text": "1 reference", "count": 1 }]);
+    let expected = json!([{ "line": 3, "text": "4 references", "count": 4 }, { "line": 5, "text": "1 reference", "count": 1 }]);
     assert!(shell.wait_until(|waiting| waiting.reference_hints() == expected), "{}", shell.reference_hints());
 }
 

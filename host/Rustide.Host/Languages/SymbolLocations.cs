@@ -18,8 +18,11 @@ internal static class SymbolLocations
     /// <param name="relation">Which places to find.</param>
     /// <param name="isLoose">Whether the document is a loose file, searched on its own.</param>
     /// <param name="cancellationToken">Cancels the search.</param>
-    /// <returns>The places, in order and without repeats; none where there is no symbol or no such place in source.</returns>
-    public static async Task<IReadOnlyList<SymbolLocation>> FindAsync(
+    /// <returns>
+    /// The short name of the symbol at the position and the places, in order and without repeats; an empty name and no places where there is no symbol or
+    /// no such place in source.
+    /// </returns>
+    public static async Task<(string Symbol, IReadOnlyList<SymbolLocation> Locations)> FindAsync(
         Document document,
         int position,
         string relation,
@@ -28,7 +31,7 @@ internal static class SymbolLocations
     {
         if (await SymbolPlaces.SymbolAtAsync(document, position, cancellationToken).ConfigureAwait(false) is not { } symbol)
         {
-            return [];
+            return ("", []);
         }
         IReadOnlyList<ISymbol> targets = relation switch
         {
@@ -37,7 +40,35 @@ internal static class SymbolLocations
             SymbolRelation.Implementation => await ImplementationsAsync(symbol, document, isLoose, cancellationToken).ConfigureAwait(false),
             _ => throw new ArgumentException($"unknown relation `{relation}`", nameof(relation)),
         };
-        return PlacesOf(targets, relation == SymbolRelation.Base);
+        return (NameOf(symbol), PlacesOf(targets, relation == SymbolRelation.Base));
+    }
+
+    /// <summary>Returns the short name the results window shows for <paramref name="symbol"/>.</summary>
+    private static string NameOf(ISymbol symbol) => symbol switch
+    {
+        IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } => symbol.ContainingType?.Name ?? symbol.Name,
+        IPropertySymbol { IsIndexer: true } => "this",
+        _ => symbol.Name,
+    };
+
+    /// <summary>Returns the declaration label the results window shows for <paramref name="symbol"/>.</summary>
+    private static string CodeOf(ISymbol symbol)
+    {
+        string display = symbol.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        if (symbol is not INamedTypeSymbol type)
+        {
+            return display;
+        }
+        string keyword = type.TypeKind switch
+        {
+            TypeKind.Class => type.IsRecord ? "record" : "class",
+            TypeKind.Struct => type.IsRecord ? "record struct" : "struct",
+            TypeKind.Interface => "interface",
+            TypeKind.Enum => "enum",
+            TypeKind.Delegate => "delegate",
+            _ => "class",
+        };
+        return $"{keyword} {display}";
     }
 
     /// <summary>Returns the symbols that declare <paramref name="symbol"/> in source, or its source definition when it is from metadata.</summary>
@@ -153,7 +184,8 @@ internal static class SymbolLocations
         List<SymbolLocation> places = [];
         foreach (ISymbol target in targets)
         {
-            List<SymbolLocation> ofSymbol = [.. target.Locations.Where(location => location.IsInSource && !location.SourceSpan.IsEmpty).Select(LocationOf).OfType<SymbolLocation>()];
+            string code = CodeOf(target);
+            List<SymbolLocation> ofSymbol = [.. target.Locations.Where(location => location.IsInSource && !location.SourceSpan.IsEmpty).Select(location => LocationOf(location, code)).OfType<SymbolLocation>()];
             ofSymbol.Sort(Compare);
             places.AddRange(ofSymbol);
         }
@@ -173,7 +205,7 @@ internal static class SymbolLocations
     }
 
     /// <summary>Returns where <paramref name="location"/> is, in lines and columns counted from 1, or <see langword="null"/> when it has no file.</summary>
-    private static SymbolLocation? LocationOf(Location location)
+    private static SymbolLocation? LocationOf(Location location, string code)
     {
         string? path = location.SourceTree?.FilePath;
         if (string.IsNullOrEmpty(path))
@@ -186,7 +218,8 @@ internal static class SymbolLocations
             (uint)span.StartLinePosition.Line + 1,
             (uint)span.StartLinePosition.Character + 1,
             (uint)span.EndLinePosition.Line + 1,
-            (uint)span.EndLinePosition.Character + 1);
+            (uint)span.EndLinePosition.Character + 1,
+            code);
     }
 
     private static int Compare(SymbolLocation first, SymbolLocation second)

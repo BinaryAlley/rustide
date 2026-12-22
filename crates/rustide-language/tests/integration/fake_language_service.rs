@@ -7,7 +7,7 @@ use std::{
 
 use rustide_language::{
     CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart, LanguageService,
-    LanguageServiceError, SymbolLocation, SymbolRelation,
+    LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation,
     fixtures::{CompletionItemFixture, CompletionItemOverrides, FakeLanguageService},
 };
 use rustide_syntax::Classification;
@@ -206,8 +206,16 @@ fn answer_description_with_and_answer_commit_with_when_held_should_give_the_test
 fn find_symbol_locations_when_configured_should_answer_per_relation_and_record_the_call() {
     // Arrange
     let service = FakeLanguageService::default();
-    let base = SymbolLocation { path: "C:/Sample/Base.cs".to_owned().into(), start_line: 1, start_column: 7, end_line: 1, end_column: 11 };
+    let base = SymbolLocation {
+        path: "C:/Sample/Base.cs".to_owned().into(),
+        start_line: 1,
+        start_column: 7,
+        end_line: 1,
+        end_column: 11,
+        code: "class Base".to_owned(),
+    };
     service.set_symbol_locations(SymbolRelation::Base, vec![base.clone()]);
+    service.set_symbol_name("Base");
     let snapshot = TextSnapshot::new(TYPED, TextVersion::new(4));
     let mut document = service.open_document(Path::new("Garden.cs"), &snapshot);
 
@@ -216,8 +224,14 @@ fn find_symbol_locations_when_configured_should_answer_per_relation_and_record_t
     let mut definition_answer = document.find_symbol_locations(&snapshot, ByteOffset::new(13), SymbolRelation::Definition);
 
     // Assert
-    assert_eq!(base_answer.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(vec![base])));
-    assert_eq!(definition_answer.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(Ok(Vec::new())));
+    assert_eq!(
+        base_answer.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Ready(Ok(SymbolLocations { symbol: "Base".to_owned(), locations: vec![base] }))
+    );
+    assert_eq!(
+        definition_answer.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+        Poll::Ready(Ok(SymbolLocations { symbol: "Base".to_owned(), locations: Vec::new() }))
+    );
     let calls: Vec<(usize, u64, ByteOffset, SymbolRelation)> =
         service.symbol_location_calls().into_iter().map(|(called, asked, position, relation)| (called, asked.version().get(), position, relation)).collect();
     assert_eq!(calls, [(0, 4, ByteOffset::new(12), SymbolRelation::Base), (0, 4, ByteOffset::new(13), SymbolRelation::Definition)]);

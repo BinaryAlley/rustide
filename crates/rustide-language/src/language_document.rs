@@ -11,7 +11,7 @@ use rustide_text::{ByteOffset, TextChange, TextSnapshot};
 
 use crate::{
     CompletionCommit, CompletionDescription, CompletionItemId, CompletionList, CompletionTrigger, GlobalImports, InheritanceMarginItem, LanguageServiceError,
-    ReferenceCount, SymbolHighlight, SymbolInformation, SymbolLocation, SymbolRelation,
+    ReferenceCount, SymbolHighlight, SymbolInformation, SymbolLocations, SymbolRelation,
 };
 
 /// The answer to [`LanguageDocument::classify`], which arrives later. Dropping it before it is ready cancels the
@@ -41,9 +41,9 @@ pub type PendingInformation = Pin<Box<dyn Future<Output = Result<Option<SymbolIn
 /// The answer to [`LanguageDocument::inheritance_margin`]. Dropping it before it is ready cancels the request.
 pub type PendingInheritanceMargin = Pin<Box<dyn Future<Output = Result<Vec<InheritanceMarginItem>, LanguageServiceError>> + Send>>;
 
-/// The answer to [`LanguageDocument::find_symbol_locations`]: the places found, in order, none where there is no symbol or destination.
+/// The answer to [`LanguageDocument::find_symbol_locations`]: the symbol and the places found, in order, none where there is no symbol or destination.
 /// Dropping it before it is ready cancels the request.
-pub type PendingSymbolLocations = Pin<Box<dyn Future<Output = Result<Vec<SymbolLocation>, LanguageServiceError>> + Send>>;
+pub type PendingSymbolLocations = Pin<Box<dyn Future<Output = Result<SymbolLocations, LanguageServiceError>> + Send>>;
 
 /// One open document, as a [`crate::LanguageService`] follows it. Dropping it tells the language service that the
 /// document was closed.
@@ -117,14 +117,14 @@ pub trait LanguageDocument: Send {
     }
 
     /// Finds the places that `relation` asks about for the symbol at `position` in `snapshot`, the version last given
-    /// (specs/editor/go-to-definition.md). The position is in a name or directly behind it. The places have lines and
-    /// columns counted from 1, columns in UTF-16 code units; the list is empty where there is no symbol or no such place
-    /// in source.
+    /// (specs/editor/go-to-definition.md). The position is in a name or directly behind it. The answer holds the short
+    /// name of the symbol and its places, which have lines and columns counted from 1, columns in UTF-16 code units and
+    /// the declaration's label; the places are empty where there is no symbol or no such place in source.
     ///
-    /// A language that finds no such places leaves the default, which answers an empty list.
+    /// A language that finds no such places leaves the default, which answers no symbol and no places.
     fn find_symbol_locations(&mut self, snapshot: &TextSnapshot, position: ByteOffset, relation: SymbolRelation) -> PendingSymbolLocations {
         _ = (snapshot, position, relation);
-        Box::pin(ready(Ok(Vec::new())))
+        Box::pin(ready(Ok(SymbolLocations::default())))
     }
 
     /// Asks for the description of the item `item` of the latest completion list (COMPLETION-143 to COMPLETION-147).

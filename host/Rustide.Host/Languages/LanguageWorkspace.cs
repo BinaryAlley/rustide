@@ -712,8 +712,9 @@ internal sealed class LanguageWorkspace : IDisposable
         await Task.Yield();
         try
         {
-            return new SymbolLocationOutcome.Completed(
-                await SymbolLocations.FindAsync(roslynDocument, (int)position, relation, isLoose, cancellationToken).ConfigureAwait(false));
+            (string symbol, IReadOnlyList<SymbolLocation> locations) =
+                await SymbolLocations.FindAsync(roslynDocument, (int)position, relation, isLoose, cancellationToken).ConfigureAwait(false);
+            return new SymbolLocationOutcome.Completed(symbol, locations);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {

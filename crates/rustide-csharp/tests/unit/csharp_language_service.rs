@@ -17,7 +17,7 @@ use rustide_host_protocol::{
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionTrigger,
     DescriptionPart, InformationSection, InformationSectionKind, LanguageService, LanguageServiceError, ReferenceCount, SymbolHighlight, SymbolHighlightKind,
-    SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolRelation,
+    SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolLocations, SymbolRelation,
 };
 use rustide_syntax::{Classification, ClassifiedSpan};
 use rustide_text::{ByteOffset, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion};
@@ -2358,8 +2358,23 @@ fn find_symbol_locations_when_host_answers_should_ask_with_the_relation_and_retu
     let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
     host.send_ready().expect("the client reads the host's messages");
     document.update(&snapshot, Some(TextChange { start: ByteOffset::new(0), old_end: ByteOffset::new(0), new_end: ByteOffset::new(13) }));
-    let sent = SymbolLocation { path: "C:/Sample/Models/Shelf.cs".to_owned(), start_line: 3, start_column: 14, end_line: 3, end_column: 19 };
-    let expected = LanguageSymbolLocation { path: "C:/Sample/Models/Shelf.cs".into(), start_line: 3, start_column: 14, end_line: 3, end_column: 19 };
+    let sent = SymbolLocation {
+        path: "C:/Sample/Models/Shelf.cs".to_owned(),
+        start_line: 3,
+        start_column: 14,
+        end_line: 3,
+        end_column: 19,
+        code: "class Shelf".to_owned(),
+    };
+    let expected = LanguageSymbolLocation {
+        path: "C:/Sample/Models/Shelf.cs".into(),
+        start_line: 3,
+        start_column: 14,
+        end_line: 3,
+        end_column: 19,
+        code: "class Shelf".to_owned(),
+    };
+    let expected_answer = SymbolLocations { symbol: "Shelf".to_owned(), locations: vec![expected] };
     let cases = [
         (SymbolRelation::Definition, ProtocolSymbolRelation::Definition),
         (SymbolRelation::Base, ProtocolSymbolRelation::Base),
@@ -2375,7 +2390,7 @@ fn find_symbol_locations_when_host_answers_should_ask_with_the_relation_and_retu
         };
         host.send(&MessageFromHost::SymbolLocationResponse(SymbolLocationResponse {
             request_id: request.request_id,
-            outcome: SymbolLocationOutcome::Completed { locations: vec![sent.clone()] },
+            outcome: SymbolLocationOutcome::Completed { symbol: "Shelf".to_owned(), locations: vec![sent.clone()] },
         }))
         .expect("the client reads the host's messages");
 
@@ -2385,7 +2400,7 @@ fn find_symbol_locations_when_host_answers_should_ask_with_the_relation_and_retu
         // Assert
         assert_eq!(request.path, path.to_string_lossy(), "relation: {relation:?}");
         assert_eq!((request.version, request.position, request.relation), (4, Utf16Offset::new(18), sent_relation), "relation: {relation:?}");
-        assert_eq!(result, Some(Ok(vec![expected.clone()])), "relation: {relation:?}");
+        assert_eq!(result, Some(Ok(expected_answer.clone())), "relation: {relation:?}");
     }
 }
 

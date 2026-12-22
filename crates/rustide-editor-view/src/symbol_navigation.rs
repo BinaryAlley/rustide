@@ -4,9 +4,9 @@
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Context, Modifiers};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
 use rustide_editor::EditorModel;
-use rustide_language::{LanguageServiceError, SymbolLocation, SymbolRelation};
+use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation};
 use rustide_text::{ByteOffset, TextVersion};
 use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry, StatusMessage, main_document_well, open_at_place};
 use rustide_workspace::SourcePosition;
@@ -16,6 +16,9 @@ use crate::{
     completion_commands::PATH_PARAMETERS,
     editor_commands::{KEY_CONTEXT, target_editor},
     editor_view::report,
+    symbol_results::{
+        GROUP_BY, KEEP_RESULTS, LIST_VIEW, OPEN_RESULT, SCOPE, SEARCH, SELECT_RESULT, TOGGLE_GROUP, open_result, select_result, show_results, toggle_group,
+    },
 };
 
 /// Go To Definition (GODEF-001).
@@ -24,6 +27,39 @@ pub(crate) const GO_TO_DEFINITION: CommandId = CommandId::new("edit.go-to-defini
 pub(crate) const GO_TO_BASE: CommandId = CommandId::new("edit.go-to-base");
 /// Go To Implementation (GODEF-001).
 pub(crate) const GO_TO_IMPLEMENTATION: CommandId = CommandId::new("edit.go-to-implementation");
+
+/// The input of `symbol-results.open`.
+const OPEN_RESULT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "row",
+    description: "The 0-based position of a place among the locations the state symbol-results.window lists; the selected place when left out.",
+    kind: ParameterKind::Text,
+    is_required: false,
+}];
+
+/// The input of `symbol-results.toggle-group`.
+const TOGGLE_GROUP_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "project",
+    description: "The name of a group the state symbol-results.window lists.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
+/// The input of `symbol-results.select`.
+const SELECT_RESULT_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "row",
+        description: "The 0-based position of a place among the locations the state symbol-results.window lists.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter { name: "group", description: "The name of a group, to select its heading.", kind: ParameterKind::Text, is_required: false },
+    CommandParameter {
+        name: "selection",
+        description: "How the row is selected: only, toggle or range. Only when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
 
 /// Whether a click with a modifier key goes to the definition of a name (GODEF-007).
 pub(crate) const ENABLE_GO_TO_DEFINITION_ON_CLICK: Setting<bool> = Setting {
@@ -95,6 +131,22 @@ pub(crate) fn register_symbol_navigation(app: &mut App) -> Result<(), CommandErr
         });
         CommandDispatcher::register(app, command, Some(run))?;
     }
+    let open = Rc::new(|arguments: &CommandArguments, run_app: &mut App| open_result(arguments, run_app));
+    CommandDispatcher::register(app, Command::new(OPEN_RESULT, "Open Symbol Result").with_parameters(OPEN_RESULT_PARAMETERS), Some(open))?;
+    let toggle = Rc::new(|arguments: &CommandArguments, run_app: &mut App| toggle_group(arguments, run_app));
+    CommandDispatcher::register(app, Command::new(TOGGLE_GROUP, "Toggle Symbol Result Group").with_parameters(TOGGLE_GROUP_PARAMETERS), Some(toggle))?;
+    let select = Rc::new(|arguments: &CommandArguments, run_app: &mut App| select_result(arguments, run_app));
+    CommandDispatcher::register(app, Command::new(SELECT_RESULT, "Select Symbol Result").with_parameters(SELECT_RESULT_PARAMETERS), Some(select))?;
+    let placeholders = [
+        (SCOPE, "Scope of the Results"),
+        (KEEP_RESULTS, "Keep Results"),
+        (LIST_VIEW, "List View"),
+        (GROUP_BY, "Group by"),
+        (SEARCH, "Search Find All References"),
+    ];
+    for (id, label) in placeholders {
+        CommandDispatcher::register_placeholder(app, Command::new(id, label))?;
+    }
     Ok(())
 }
 
@@ -136,29 +188,38 @@ impl EditorView {
         Ok(())
     }
 
-    /// Takes `answer` about the text at `version`: an answer for another text is dropped (GODEF-005); the first place is
-    /// gone to, or the status bar says why nothing was found.
+    /// Takes `answer` about the text at `version`: an answer for another text is dropped (GODEF-005); Go To Definition and Go To Base go to the first place,
+    /// Go To Implementation shows every place in the Find Symbol Results window, or the status bar says why nothing was found.
     pub(crate) fn finish_symbol_navigation(
         &mut self,
         relation: SymbolRelation,
         version: TextVersion,
-        answer: Result<Vec<SymbolLocation>, LanguageServiceError>,
+        answer: Result<SymbolLocations, LanguageServiceError>,
         context: &mut Context<'_, Self>,
     ) {
         if self.model().is_none_or(|model| model.version() != version) {
             return;
         }
         match answer {
-            Ok(locations) => match locations.into_iter().next() {
-                Some(location) => Self::go_to_symbol_location(location, context),
-                None => report(context, no_destination_message(relation).to_owned()),
+            Ok(SymbolLocations { symbol, locations }) => match relation {
+                SymbolRelation::Definition | SymbolRelation::Base => match locations.into_iter().next() {
+                    Some(location) => Self::go_to_symbol_location(location, context),
+                    None => report(context, no_destination_message(relation).to_owned()),
+                },
+                SymbolRelation::Implementation => {
+                    if locations.is_empty() {
+                        report(context, no_destination_message(relation).to_owned());
+                    } else {
+                        context.defer(move |app| show_results(app, symbol, &locations));
+                    }
+                }
             },
             Err(LanguageServiceError::Outdated) => {}
             Err(error) => report(context, format!("{} failed: {error}", command_label(relation))),
         }
     }
 
-    /// Goes to `location`: brings its document to the front and selects the name there (GODEF-002 to GODEF-004).
+    /// Goes to `location`: brings its document to the front and selects the name there (GODEF-002, GODEF-003).
     fn go_to_symbol_location(location: SymbolLocation, context: &mut Context<'_, Self>) {
         let place = SourcePosition { line: location.start_line, column: Some(location.start_column) }..SourcePosition {
             line: location.end_line,

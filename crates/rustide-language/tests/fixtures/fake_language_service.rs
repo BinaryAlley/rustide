@@ -15,7 +15,7 @@ use rustide_text::{ByteOffset, TextChange, TextEdit, TextSnapshot};
 use crate::{
     CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart,
     GlobalImports, InheritanceMarginItem, InheritanceRelationship, LanguageDocument, LanguageService, LanguageServiceError, ReferenceCount, SymbolHighlight,
-    SymbolHighlightKind, SymbolInformation, SymbolLocation, SymbolRelation, fixtures::FakeLanguageDocument,
+    SymbolHighlightKind, SymbolInformation, SymbolLocation, SymbolLocations, SymbolRelation, fixtures::FakeLanguageDocument,
 };
 
 /// A [`LanguageService`] that records every document it opened, every version and change each document was given,
@@ -162,6 +162,11 @@ impl FakeLanguageService {
         self.shared.lock().symbol_locations.push((relation, locations));
     }
 
+    /// Makes every later symbol location answer name `name` as the symbol at the position.
+    pub fn set_symbol_name(&self, name: impl Into<String>) {
+        self.shared.lock().symbol_name = name.into();
+    }
+
     /// Makes every later symbol location call wait until the test answers it.
     pub fn hold_symbol_locations(&self) {
         self.shared.lock().held_kinds.push(FakeCallKind::SymbolLocations);
@@ -194,7 +199,7 @@ impl FakeLanguageService {
     }
 
     /// Answers the symbol location call numbered `call` with `answer`. A call whose future was dropped never gives it.
-    pub fn answer_symbol_locations_with(&self, call: usize, answer: Result<Vec<SymbolLocation>, LanguageServiceError>) {
+    pub fn answer_symbol_locations_with(&self, call: usize, answer: Result<SymbolLocations, LanguageServiceError>) {
         let waker = self.shared.lock().symbol_location_calls.get_mut(call).and_then(|found| found.give(answer));
         wake(waker);
     }
@@ -511,10 +516,12 @@ pub(crate) struct FakeLanguageServiceShared {
     pub(crate) information: Vec<SymbolInformation>,
     /// Every describe symbol call, oldest first.
     pub(crate) information_calls: Vec<FakeCall<FakeInformationRequest, Option<SymbolInformation>>>,
+    /// The short name of the symbol that symbol location calls answer with.
+    pub(crate) symbol_name: String,
     /// The places chosen for each relation, oldest first; the last one chosen for a relation wins.
     pub(crate) symbol_locations: Vec<(SymbolRelation, Vec<SymbolLocation>)>,
     /// Every symbol location call, oldest first.
-    pub(crate) symbol_location_calls: Vec<FakeCall<FakeSymbolLocationRequest, Vec<SymbolLocation>>>,
+    pub(crate) symbol_location_calls: Vec<FakeCall<FakeSymbolLocationRequest, SymbolLocations>>,
     /// The items complete calls offer; `None` offers no list.
     pub(crate) offered_items: Option<Vec<CompletionItem>>,
     /// Every complete call, oldest first.
@@ -579,13 +586,14 @@ impl FakeLanguageServiceShared {
     }
 
     /// Returns the symbol location calls, for the future of one of them.
-    pub(crate) const fn symbol_location_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeSymbolLocationRequest, Vec<SymbolLocation>>> {
+    pub(crate) const fn symbol_location_calls_mut(&mut self) -> &mut Vec<FakeCall<FakeSymbolLocationRequest, SymbolLocations>> {
         &mut self.symbol_location_calls
     }
 
-    /// Returns the places chosen for `relation`, or none when none were chosen.
-    pub(crate) fn symbol_locations_for(&self, relation: SymbolRelation) -> Vec<SymbolLocation> {
-        self.symbol_locations.iter().rev().find(|(chosen, _)| *chosen == relation).map_or_default(|(_, locations)| locations.clone())
+    /// Returns the symbol and the places chosen for `relation`, or none when none were chosen.
+    pub(crate) fn symbol_locations_for(&self, relation: SymbolRelation) -> SymbolLocations {
+        let locations = self.symbol_locations.iter().rev().find(|(chosen, _)| *chosen == relation).map_or_default(|(_, locations)| locations.clone());
+        SymbolLocations { symbol: self.symbol_name.clone(), locations }
     }
 
     /// Returns where `snapshot` has the name that `position` is in or directly behind, when it is a symbol.

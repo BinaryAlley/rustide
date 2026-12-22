@@ -37,6 +37,24 @@ fn signatures(text: &str) -> Vec<String> {
     members(text).into_iter().map(|member| member.signature).collect()
 }
 
+/// Covers DOCWELL-042: a documentation comment above a member belongs to that member and the one above a type to that type.
+#[test]
+fn navigation_outline_when_the_caret_is_in_a_documentation_comment_should_include_the_declaration_after_it() {
+    // Arrange
+    let text = "/// <summary>A cart.</summary>\npublic class Cart\n{\n    /// <summary>Adds an item.</summary>\n    public void Add(int count) { }\n}\n";
+    let found = outline(text);
+    let type_comment = ByteOffset::new(text.find("A cart").expect("the text has the type comment"));
+    let member_comment = ByteOffset::new(text.find("Adds an item").expect("the text has the member comment"));
+
+    // Act
+    let at_type_comment = found.type_at(type_comment);
+    let at_member_comment = found.type_at(member_comment).and_then(|navigation_type| navigation_type.member_at(member_comment));
+
+    // Assert
+    assert_eq!(at_type_comment.map(|navigation_type| navigation_type.full_name.as_str()), Some("Cart"));
+    assert_eq!(at_member_comment.map(|member| member.signature.as_str()), Some("Add(int count)"));
+}
+
 /// Covers DOCWELL-042: a type in a block namespace has its fully qualified name.
 #[test]
 fn navigation_outline_when_class_is_in_a_block_namespace_should_name_it_fully() {

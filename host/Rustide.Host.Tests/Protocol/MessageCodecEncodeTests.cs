@@ -207,8 +207,8 @@ public sealed class MessageCodecEncodeTests
 
     /// <summary>Covers GODEF-010.</summary>
     [Theory]
-    [InlineData("completed", """{"requestId":9,"outcome":{"kind":"completed","locations":[{"path":"C:/Sample/Shelf.cs","startLine":3,"startColumn":14,"endLine":3,"endColumn":19}]}}""")]
-    [InlineData("no destination", """{"requestId":9,"outcome":{"kind":"completed","locations":[]}}""")]
+    [InlineData("completed", """{"requestId":9,"outcome":{"kind":"completed","symbol":"Shelf","locations":[{"path":"C:/Sample/Shelf.cs","startLine":3,"startColumn":14,"endLine":3,"endColumn":19,"code":"class Shelf"}]}}""")]
+    [InlineData("no destination", """{"requestId":9,"outcome":{"kind":"completed","symbol":"","locations":[]}}""")]
     [InlineData("cancelled", """{"requestId":9,"outcome":{"kind":"cancelled"}}""")]
     [InlineData("failed", """{"requestId":9,"outcome":{"kind":"failed","message":"the position is after the text"}}""")]
     public void EncodeLine_WhenMessageIsSymbolLocationResponse_ShouldProduceTheWireFormat(string kind, string expectedBody)
@@ -216,8 +216,8 @@ public sealed class MessageCodecEncodeTests
         // Arrange
         SymbolLocationOutcome outcome = kind switch
         {
-            "completed" => new SymbolLocationOutcome.Completed([new SymbolLocation("C:/Sample/Shelf.cs", 3, 14, 3, 19)]),
-            "no destination" => new SymbolLocationOutcome.Completed([]),
+            "completed" => new SymbolLocationOutcome.Completed("Shelf", [new SymbolLocation("C:/Sample/Shelf.cs", 3, 14, 3, 19, "class Shelf")]),
+            "no destination" => new SymbolLocationOutcome.Completed("", []),
             "cancelled" => new SymbolLocationOutcome.Cancelled(),
             _ => new SymbolLocationOutcome.Failed("the position is after the text"),
         };

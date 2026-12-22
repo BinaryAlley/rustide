@@ -98,12 +98,29 @@ fn change_marks_when_the_file_has_no_committed_version_should_say_so() {
     assert_eq!(reading_of(&plain_shell, &plain.path("Empty.txt"), "text\n").expect("the provider answers"), ChangeMarksReading::NoCommittedVersion);
 }
 
+/// Covers GITLINK-032: a file whose text begins with a byte order mark has no marks when the editor's decoded text equals the committed text.
+#[test]
+fn change_marks_when_the_committed_file_has_a_byte_order_mark_should_compare_the_decoded_text() {
+    // Arrange
+    let repository = TestRepository::new().expect("git works");
+    fs::write(repository.path("Bom.cs"), [&[0xEF, 0xBB, 0xBF][..], b"a\nb\n"].concat()).expect("the file is written");
+    repository.git(["add", "--all"]).expect("the file is staged");
+    repository.git(["commit", "--quiet", "--message", "bom"]).expect("the file is committed");
+    let shell = shell_with_repository(&repository).expect("the shell reads the repository");
+
+    // Act
+    let reading = reading_of(&shell, &repository.path("Bom.cs"), "a\nb\n").expect("the provider answers");
+
+    // Assert
+    assert_eq!(reading, ChangeMarksReading::Marks { version: TextVersion::new(1), changes: Vec::new() });
+}
+
 /// Covers GITLINK-034 and EDITOR-134: a file whose committed version Git cannot give as text within the size marks cover has no committed version.
 #[test]
 fn change_marks_when_the_committed_file_is_not_text_or_too_large_should_say_it_has_no_committed_version() {
     // Arrange
     let repository = TestRepository::new().expect("git works");
-    fs::write(repository.path("Binary.bin"), [0xFF, 0xFE, 0x00, 0x80]).expect("the file is written");
+    fs::write(repository.path("Binary.bin"), [0xFF, 0xFE, 0x00, 0xD8]).expect("the file is written");
     repository.write("Large.txt", &"x".repeat(MAXIMUM_CHANGE_MARK_BYTES.saturating_add(1))).expect("the file is written");
     repository.git(["add", "--all"]).expect("the files are staged");
     repository.git(["commit", "--quiet", "--message", "files"]).expect("the files are committed");

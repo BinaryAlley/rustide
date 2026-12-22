@@ -2,6 +2,7 @@
 //! (specs/build/configurations.md, specs/build/start-toolbar.md).
 
 use std::{
+    fmt::Write as _,
     fs,
     path::{Path, PathBuf},
     thread,
@@ -1156,6 +1157,53 @@ fn configuration_lists_when_window_is_open_should_draw_rows_and_choose_by_pointe
     assert_eq!(after_escape.get("activeConfiguration"), Some(&json!("Release")));
     assert_eq!(after_platform.get("activePlatform"), Some(&json!("x64")));
     assert_eq!(after_platform.get("platformListOpen"), Some(&json!(false)));
+}
+
+/// Covers BUILDCONFIG-004 and BUILDCONFIG-005: when the rows fit under the box, the plain list draws no scroll bar over the right edge of its rows.
+#[test]
+fn configuration_lists_when_the_rows_fit_should_draw_no_scroll_bar() {
+    // Arrange
+    let mut shell = standard_shell();
+    let (mut window, _main) = shell.open_window();
+
+    // Act
+    shell.run("build.configuration-list");
+    window.run_until_parked();
+    let row = window.debug_bounds("debug-list-row-0").expect("the first configuration row is drawn");
+    let panel = window.debug_bounds("debug-toolbar-plain-panel").expect("the configuration list is drawn");
+    let configuration_scroll_bar = window.debug_bounds("debug-toolbar-list-scroll");
+    shell.run("build.platform-list");
+    window.run_until_parked();
+    let platform_scroll_bar = window.debug_bounds("debug-toolbar-list-scroll");
+
+    // Assert
+    assert!(row.right() <= panel.right(), "the row stays inside the list: {row:?}, {panel:?}");
+    assert_eq!((configuration_scroll_bar, platform_scroll_bar), (None, None), "the rows fit, so no scroll bar covers them");
+}
+
+/// Covers BUILDCONFIG-004 and BUILDCONFIG-005: when the rows do not fit under the box, the list grows by the scroll bar's width and shows the scroll bar at
+/// its right edge, clear of the rows.
+#[test]
+fn configuration_lists_when_the_rows_do_not_fit_should_show_a_scroll_bar_and_keep_the_rows_clear_of_it() {
+    // Arrange
+    let mut solution = String::from("<Solution>\n  <Configurations>\n    <BuildType Name=\"Debug\" />\n    <BuildType Name=\"Release\" />\n");
+    for index in 0..60 {
+        writeln!(solution, "    <BuildType Name=\"Profile{index:02}\" />").expect("writing to a string cannot fail");
+    }
+    solution.push_str("  </Configurations>\n  <Project Path=\"App/App.csproj\" />\n  <Project Path=\"Lib/Lib.csproj\" />\n</Solution>\n");
+    let mut shell = ConfigShell::new(&solution, &[("App/App.csproj", PROJECT), ("Lib/Lib.csproj", PROJECT)], None);
+    let (mut window, _main) = shell.open_window();
+
+    // Act
+    shell.run("build.configuration-list");
+    window.run_until_parked();
+    let panel = window.debug_bounds("debug-toolbar-plain-panel").expect("the configuration list is drawn");
+    let row = window.debug_bounds("debug-list-row-0").expect("the first configuration row is drawn");
+    let scroll_bar = window.debug_bounds("debug-toolbar-list-scroll").expect("the rows do not fit, so a scroll bar is drawn");
+
+    // Assert
+    assert!(row.right() <= scroll_bar.left(), "the rows end before the scroll bar: {row:?}, {scroll_bar:?}");
+    assert_eq!(panel.right() - scroll_bar.right(), px(1.0), "the scroll bar stands at the right edge of the list, inside its border");
 }
 
 /// Covers STARTBAR-021, STARTBAR-031, STARTBAR-040 and NOTDONE-001: the Start and linked browsers lists draw their rows as menus, hover and choose with the

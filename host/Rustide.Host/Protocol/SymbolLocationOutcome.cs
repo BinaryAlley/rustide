@@ -14,8 +14,9 @@ internal abstract record SymbolLocationOutcome
     }
 
     /// <summary>The places were found.</summary>
+    /// <param name="Symbol">The short name of the symbol at the position, empty when there is none.</param>
     /// <param name="Locations">The places, in order; none where there is no symbol at the position or it has no such place in source.</param>
-    public sealed record Completed(IReadOnlyList<SymbolLocation> Locations) : SymbolLocationOutcome;
+    public sealed record Completed(string Symbol, IReadOnlyList<SymbolLocation> Locations) : SymbolLocationOutcome;
 
     /// <summary>The request was cancelled, or the host no longer has the version it asked about.</summary>
     public sealed record Cancelled : SymbolLocationOutcome;

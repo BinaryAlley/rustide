@@ -57,7 +57,9 @@ Each requirement names its source: **observed**, **operator**, **documentation**
 - **REFHINT-020** (stage 1) — All places in the source files of the open solution where the symbol is used, the declaration itself
   not counted. What is used through an interface or a base class counts as Roslyn relates them (decision). Each place
   counts once, also when a file belongs to several projects or target frameworks. Places in generated code that is in no file
-  do not count.
+  do not count. A place where the symbol is used implicitly, such as a target-typed `new()`, counts too, and so does a
+  reference in an XML documentation comment such as `<see cref="..."/>` (operator, 2026-12-22: the count matches the
+  editor's reference count in Visual Studio).
 - **REFHINT-021** (stage 1) — In a file that belongs to no project the places in that file count (decision).
 - **REFHINT-022** (stage 1) — Text of open documents counts as it is now, saved or not.
 

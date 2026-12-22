@@ -9,7 +9,7 @@ use gpui::{App, AppContext as _, Bounds, Context, Entity, Focusable as _, QuitMo
 use rustide_automation::start_automation;
 use rustide_build::{BuildOptions, register_build};
 use rustide_csharp::register_csharp;
-use rustide_editor_view::register_text_editor;
+use rustide_editor_view::{register_symbol_results_window, register_text_editor};
 use rustide_error_list_window::register_error_list_window;
 use rustide_find_in_files::{FindInFiles, register_find_windows};
 use rustide_git::{GitService, GitServiceOptions, register_git_changes_window, register_git_repository_window};
@@ -75,6 +75,7 @@ impl Workbench {
         SolutionExplorer::register_tool_window(&explorer, &docking, app)?;
         SolutionExplorer::register_options(app)?;
         register_text_editor(app)?;
+        register_symbol_results_window(app, &docking)?;
         register_csharp(app)?;
         register_error_list_window(app, &solution, &docking)?;
         let output_window = OutputWindow::create(app)?;

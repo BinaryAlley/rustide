@@ -29,7 +29,17 @@ const COMMANDS: [(&str, SymbolRelation); 3] = [
 
 /// Returns a place in `path` from `start_line`, `start_column` to `end_line`, `end_column`, all counted from 1.
 fn location(path: &Path, start_line: u32, start_column: u32, end_line: u32, end_column: u32) -> SymbolLocation {
-    SymbolLocation { path: path.to_path_buf(), start_line, start_column, end_line, end_column }
+    location_with_code(path, start_line, start_column, end_line, end_column, "class Target")
+}
+
+/// Returns a place in `path` from `start_line`, `start_column` to `end_line`, `end_column`, with `code` as its declaration label.
+fn location_with_code(path: &Path, start_line: u32, start_column: u32, end_line: u32, end_column: u32, code: &str) -> SymbolLocation {
+    SymbolLocation { path: path.to_path_buf(), start_line, start_column, end_line, end_column, code: code.to_owned() }
+}
+
+/// Returns the state of the Find Symbol Results window, as automation reads it.
+fn results_state(fixture: &EditorFixture) -> Value {
+    fixture.context.read(|app| StateRegistry::read(app, "symbol-results.window")).unwrap_or(Value::Null)
 }
 
 /// Returns the status bar text of `fixture`.
@@ -100,14 +110,12 @@ fn go_to_definition_when_the_definition_is_in_the_same_file_should_select_it() {
     assert_eq!(fixture.selection(), (6, 12));
 }
 
-/// Covers GODEF-001 and GODEF-003 to GODEF-005: each command asks for its relation and goes to what the service returns.
+/// Covers GODEF-001 to GODEF-003 and GODEF-005: Go To Definition and Go To Base ask for their relation and go to what the service returns.
 #[test]
 fn symbol_navigation_commands_when_given_a_destination_should_ask_for_their_relation_and_go_there() {
-    for (command, relation, target_name) in [
-        ("edit.go-to-definition", SymbolRelation::Definition, "Definition.cs"),
-        ("edit.go-to-base", SymbolRelation::Base, "Base.cs"),
-        ("edit.go-to-implementation", SymbolRelation::Implementation, "Implementation.cs"),
-    ] {
+    for (command, relation, target_name) in
+        [("edit.go-to-definition", SymbolRelation::Definition, "Definition.cs"), ("edit.go-to-base", SymbolRelation::Base, "Base.cs")]
+    {
         // Arrange
         let fixture = EditorFixture::new().expect("the shell can be set up");
         let service = Arc::new(FakeLanguageService::default());
@@ -131,19 +139,187 @@ fn symbol_navigation_commands_when_given_a_destination_should_ask_for_their_rela
     }
 }
 
-/// Covers GODEF-001: F12, Alt+Home and Ctrl+F12 run the commands while the editor has the focus.
+/// Covers GODEF-004 and GODEF-014: Go To Implementation shows every place in the Find Symbol Results window, grouped, with its title, columns and
+/// toolbar placeholders, and moves neither the caret nor the active document.
+#[test]
+fn go_to_implementation_when_the_service_finds_places_should_show_them_in_the_results_window() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let service = Arc::new(FakeLanguageService::default());
+    fixture.classify_csharp_semantically_with(&service);
+    let first = fixture.file("First.cs", "class First;\n").expect("the first file can be written");
+    let second = fixture.file("Second.cs", "class Second;\n").expect("the second file can be written");
+    let source = fixture.open("Use.cs", "class Use;\n").expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "0"), ("head", "0")]);
+    service.set_symbol_name("Target");
+    service.set_symbol_locations(
+        SymbolRelation::Implementation,
+        vec![location_with_code(&first, 1, 7, 1, 12, "class First"), location_with_code(&second, 1, 7, 1, 13, "class Second")],
+    );
+
+    // Act
+    let outcome = fixture.run("edit.go-to-implementation", &[]);
+    fixture.settle();
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    let state = results_state(&fixture);
+    assert_eq!(state.get("symbol"), Some(&json!("Target")));
+    assert_eq!(state.get("title"), Some(&json!("'Target' implementations - Entire solution")));
+    assert_eq!(state.get("isShown"), Some(&json!(true)));
+    assert_eq!(state.pointer("/groups/0/project"), Some(&json!("Miscellaneous Files")));
+    assert_eq!(state.pointer("/groups/0/count"), Some(&json!(2)));
+    assert_eq!(state.pointer("/groups/0/isCollapsed"), Some(&json!(false)));
+    assert_eq!(state.pointer("/locations/0/code"), Some(&json!("class First")));
+    assert_eq!(state.pointer("/locations/0/file"), Some(&json!("First.cs")));
+    assert_eq!(state.pointer("/locations/0/line"), Some(&json!(1)));
+    assert_eq!(state.pointer("/locations/0/column"), Some(&json!(7)));
+    assert_eq!(state.pointer("/locations/0/project"), Some(&json!("Miscellaneous Files")));
+    assert_eq!(state.pointer("/locations/0/path"), Some(&json!(first.to_string_lossy().into_owned())));
+    assert_eq!(state.pointer("/locations/1/code"), Some(&json!("class Second")));
+    assert_eq!(state.pointer("/locations/1/file"), Some(&json!("Second.cs")));
+    assert_eq!(state.pointer("/locations/1/line"), Some(&json!(1)));
+    assert_eq!(state.pointer("/locations/1/column"), Some(&json!(7)));
+    let columns: Vec<&str> = state
+        .get("columns")
+        .and_then(Value::as_array)
+        .map_or_default(|columns| columns.iter().filter_map(|column| column.get("heading").and_then(Value::as_str)).collect());
+    assert_eq!(columns, ["Code", "File", "Line", "Col", "Project", "Path"]);
+    let toolbar: Vec<&str> = state
+        .get("toolbar")
+        .and_then(Value::as_array)
+        .map_or_default(|items| items.iter().filter_map(|item| item.get("command").and_then(Value::as_str)).collect());
+    assert_eq!(
+        toolbar,
+        ["symbol-results.scope", "symbol-results.keep-results", "symbol-results.list-view", "symbol-results.group-by", "symbol-results.search"]
+    );
+    assert!(
+        state
+            .get("toolbar")
+            .and_then(Value::as_array)
+            .is_some_and(|items| items.iter().filter(|item| item.get("command").is_some()).all(|item| item.get("isImplemented") == Some(&json!(false)))),
+        "the toolbar controls are placeholders: {state}"
+    );
+    assert_eq!(state.get("selectedRow"), Some(&Value::Null));
+    assert_eq!(fixture.active_path(), Some(source.to_string_lossy().into_owned()), "the command does not move to a file");
+    assert_eq!(fixture.selection(), (0, 0), "the caret stays where it was");
+}
+
+/// Covers GODEF-004 and GODEF-014: opening a row goes to that place, and opening without a row opens the selected place.
+#[test]
+fn symbol_results_open_when_given_a_row_or_a_selection_should_open_that_place() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let service = Arc::new(FakeLanguageService::default());
+    fixture.classify_csharp_semantically_with(&service);
+    let first = fixture.file("First.cs", "class First;\n").expect("the first file can be written");
+    let second = fixture.file("Second.cs", "class Second;\n").expect("the second file can be written");
+    fixture.open("Use.cs", "class Use;\n").expect("the file opens");
+    fixture.run("editor.set-selection", &[("anchor", "0"), ("head", "0")]);
+    service.set_symbol_name("Target");
+    service.set_symbol_locations(
+        SymbolRelation::Implementation,
+        vec![location_with_code(&first, 1, 7, 1, 12, "class First"), location_with_code(&second, 1, 7, 1, 13, "class Second")],
+    );
+    fixture.run("edit.go-to-implementation", &[]);
+    fixture.settle();
+
+    // Act: a row given directly
+    let opened_by_row = fixture.run("symbol-results.open", &[("row", "1")]);
+    fixture.settle();
+    let after_row = (fixture.active_path(), fixture.selection());
+
+    // Act: a row selected first, then opened without a row
+    let selected = fixture.run("symbol-results.select", &[("row", "0")]);
+    fixture.settle();
+    let selected_row = results_state(&fixture).get("selectedRow").cloned().unwrap_or(Value::Null);
+    let opened_selected = fixture.run("symbol-results.open", &[]);
+    fixture.settle();
+
+    // Assert
+    assert_eq!(opened_by_row, CommandOutcome::Completed);
+    assert_eq!(after_row, (Some(second.to_string_lossy().into_owned()), (6, 12)));
+    assert_eq!(selected, CommandOutcome::Completed);
+    assert_eq!(selected_row, json!(0));
+    assert_eq!(opened_selected, CommandOutcome::Completed);
+    assert_eq!(fixture.active_path(), Some(first.to_string_lossy().into_owned()));
+    assert_eq!(fixture.selection(), (6, 11), "the name First is selected");
+}
+
+/// Covers GODEF-014: opening without a row or a selection, or a row that does not exist, fails with a message and moves nothing.
+#[test]
+fn symbol_results_open_when_there_is_no_such_row_should_fail_and_move_nothing() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let service = Arc::new(FakeLanguageService::default());
+    fixture.classify_csharp_semantically_with(&service);
+    let target = fixture.file("Target.cs", "class Target;\n").expect("the target file can be written");
+    let source = fixture.open("Use.cs", "class Use;\n").expect("the file opens");
+    service.set_symbol_name("Target");
+    service.set_symbol_locations(SymbolRelation::Implementation, vec![location(&target, 1, 7, 1, 13)]);
+    fixture.run("edit.go-to-implementation", &[]);
+    fixture.settle();
+    let before = (fixture.active_path(), fixture.selection());
+
+    // Act
+    let without_selection = fixture.run("symbol-results.open", &[]);
+    let absent_row = fixture.run("symbol-results.open", &[("row", "7")]);
+
+    // Assert
+    assert!(matches!(without_selection, CommandOutcome::Failed { .. }), "{without_selection:?}");
+    assert!(matches!(absent_row, CommandOutcome::Failed { .. }), "{absent_row:?}");
+    assert_eq!(fixture.active_path(), before.0);
+    assert_eq!(fixture.active_path(), Some(source.to_string_lossy().into_owned()));
+    assert_eq!(fixture.selection(), before.1);
+}
+
+/// Covers GODEF-004 and GODEF-014: toggling a project collapses and expands its rows, and an unknown group fails.
+#[test]
+fn symbol_results_toggle_group_when_called_should_collapse_and_expand_the_project() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let service = Arc::new(FakeLanguageService::default());
+    fixture.classify_csharp_semantically_with(&service);
+    let target = fixture.file("Target.cs", "class Target;\n").expect("the target file can be written");
+    fixture.open("Use.cs", "class Use;\n").expect("the file opens");
+    service.set_symbol_name("Target");
+    service.set_symbol_locations(SymbolRelation::Implementation, vec![location(&target, 1, 7, 1, 13)]);
+    fixture.run("edit.go-to-implementation", &[]);
+    fixture.settle();
+
+    // Act
+    let collapsed = fixture.run("symbol-results.toggle-group", &[("project", "Miscellaneous Files")]);
+    fixture.settle();
+    let while_collapsed = results_state(&fixture).pointer("/groups/0/isCollapsed").cloned().unwrap_or(Value::Null);
+    let expanded = fixture.run("symbol-results.toggle-group", &[("project", "Miscellaneous Files")]);
+    fixture.settle();
+    let while_expanded = results_state(&fixture).pointer("/groups/0/isCollapsed").cloned().unwrap_or(Value::Null);
+    let unknown = fixture.run("symbol-results.toggle-group", &[("project", "No Such Project")]);
+
+    // Assert
+    assert_eq!(collapsed, CommandOutcome::Completed);
+    assert_eq!(while_collapsed, json!(true));
+    assert_eq!(expanded, CommandOutcome::Completed);
+    assert_eq!(while_expanded, json!(false));
+    assert!(matches!(unknown, CommandOutcome::Failed { .. }), "{unknown:?}");
+}
+
+/// Covers GODEF-001 and GODEF-004: F12, Alt+Home and Ctrl+F12 run the commands while the editor has the focus.
 #[test]
 fn simulate_keystrokes_when_the_navigation_keys_are_pressed_should_run_their_commands() {
-    for (keys, relation) in [("f12", SymbolRelation::Definition), ("alt-home", SymbolRelation::Base), ("ctrl-f12", SymbolRelation::Implementation)] {
+    for (keys, relation, is_panel) in
+        [("f12", SymbolRelation::Definition, false), ("alt-home", SymbolRelation::Base, false), ("ctrl-f12", SymbolRelation::Implementation, true)]
+    {
         // Arrange
         let mut shell = SurfaceShell::new("Other.txt", "x").expect("the document opens");
         let service = Arc::new(FakeLanguageService::default());
         shell.fixture.classify_csharp_semantically_with(&service);
         let target = shell.fixture.file("Target.cs", "class Target;\n").expect("the target file can be written");
-        shell.fixture.open("Use.cs", "class Use;\n").expect("the file opens");
+        let source = shell.fixture.open("Use.cs", "class Use;\n").expect("the file opens");
         shell.draw();
         shell.surface = surface_of(&shell.fixture).expect("the document shows its text");
         shell.run("editor.set-selection", &[("anchor", "0"), ("head", "0")]);
+        service.set_symbol_name("Target");
         service.set_symbol_locations(relation, vec![location(&target, 1, 7, 1, 13)]);
 
         // Act
@@ -154,8 +330,13 @@ fn simulate_keystrokes_when_the_navigation_keys_are_pressed_should_run_their_com
 
         // Assert
         assert_eq!(service.symbol_location_calls().last().map(|call| call.3), Some(relation), "keys: {keys}");
-        assert_eq!(shell.fixture.active_path(), Some(target.to_string_lossy().into_owned()), "keys: {keys}");
-        assert_eq!(shell.fixture.selection(), (6, 12), "keys: {keys}");
+        if is_panel {
+            assert_eq!(shell.fixture.active_path(), Some(source.to_string_lossy().into_owned()), "keys: {keys}: the results open instead of moving");
+            assert_eq!(results_state(&shell.fixture).get("isShown"), Some(&json!(true)), "keys: {keys}");
+        } else {
+            assert_eq!(shell.fixture.active_path(), Some(target.to_string_lossy().into_owned()), "keys: {keys}");
+            assert_eq!(shell.fixture.selection(), (6, 12), "keys: {keys}");
+        }
     }
 }
 
@@ -295,12 +476,12 @@ fn symbol_navigation_when_a_new_request_starts_or_the_document_closes_should_can
     fixture.open("Use.cs", "class Use;\n").expect("the file opens");
     service.hold_symbol_locations();
     service.set_symbol_locations(SymbolRelation::Definition, vec![location(&target, 1, 7, 1, 13)]);
-    service.set_symbol_locations(SymbolRelation::Implementation, vec![location(&target, 1, 7, 1, 13)]);
+    service.set_symbol_locations(SymbolRelation::Base, vec![location(&target, 1, 7, 1, 13)]);
     fixture.run("edit.go-to-definition", &[]);
     let first_started = service.symbol_location_calls().len();
 
     // Act
-    fixture.run("edit.go-to-implementation", &[]);
+    fixture.run("edit.go-to-base", &[]);
     let first_cancelled = service.is_symbol_locations_cancelled(0);
     service.answer_symbol_locations(1);
     fixture.settle();

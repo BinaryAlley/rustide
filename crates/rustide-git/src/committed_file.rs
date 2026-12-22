@@ -9,6 +9,7 @@ use std::{
 };
 
 use rustide_platform::path_from_bytes;
+use rustide_text::TextEncoding;
 use rustide_user_interface::MAXIMUM_CHANGE_MARK_BYTES;
 
 use crate::{GitProgram, RepositoryPath};
@@ -41,7 +42,7 @@ pub(crate) fn read(program: &GitProgram, top_folder: &Path, commit: &str, path: 
     if !status.success() {
         return None;
     }
-    String::from_utf8(bytes).ok()
+    TextEncoding::decode(&bytes).ok().map(|decoded| decoded.text)
 }
 
 /// Returns the path of `path` in `commit` of the repository at `top_folder` with the spelling of the commit's tree, or `None` when there is no such file

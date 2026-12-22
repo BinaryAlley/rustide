@@ -38,7 +38,9 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
 - **BUILDCONFIG-004** (stage 2) — **The lists** (capture). A click anywhere on a box opens its list directly under it,
   left borders in line. The list is not the menu control: its rows are 19 px tall, with no padding above the first and
   below the last, no icon column and no separators, and the text starts 8 px from the list's left border. Both lists are
-  149 px wide, as wide as their longest row needs. Fill, border and shadow are the menus' (THEMEDARK-201).
+  149 px wide, as wide as their longest row needs. Fill, border and shadow are the menus' (THEMEDARK-201). When all
+  rows fit under the box, no scroll bar is drawn. When they do not, the list shows a scroll bar at its right edge and is
+  that 17 px wider, so that no row and no highlight is covered by it (operator, 2026-12-22).
 
   | Configuration list | Platform list |
   |---|---|

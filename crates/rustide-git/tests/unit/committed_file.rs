@@ -1,5 +1,7 @@
 //! Unit tests for the reading of committed files.
 
+use std::fs;
+
 use crate::{
     RepositoryPath, RepositoryReader,
     committed_file::{parse_tree_entry, read, resolve_path},
@@ -76,6 +78,32 @@ fn resolve_path_when_the_letters_differ_in_case_should_return_the_trees_spelling
 
     // Assert
     assert_eq!(resolved, Some(RepositoryPath::from_bytes(b"Folder/Note.txt".to_vec())));
+}
+
+/// Covers GITLINK-032: a committed file with a byte order mark is read as the editor reads it, without the mark and in its encoding.
+#[test]
+fn read_when_the_committed_file_has_a_byte_order_mark_should_return_the_decoded_text_without_it() {
+    // Arrange
+    let cases = [
+        ("UTF-8 with a mark", [&[0xEF, 0xBB, 0xBF][..], b"a\nb\n"].concat()),
+        ("UTF-16 little endian", [&[0xFF, 0xFE][..], b"a\x00\n\x00b\x00\n\x00"].concat()),
+        ("UTF-16 big endian", [&[0xFE, 0xFF][..], b"\x00a\x00\n\x00b\x00\n"].concat()),
+    ];
+
+    for (case, bytes) in cases {
+        let repository = TestRepository::new().expect("git works");
+        fs::write(repository.path("Note.txt"), bytes).expect("the file is written");
+        repository.git(["add", "--all"]).expect("the file is staged");
+        repository.git(["commit", "--quiet", "--message", "bom"]).expect("the file is committed");
+        let commit = repository.git(["rev-parse", "HEAD"]).expect("git works");
+        let path = RepositoryPath::from_bytes(b"Note.txt".to_vec());
+
+        // Act
+        let text = read(&repository.program(), &repository.folder(), &commit, &path).expect("the committed file is read");
+
+        // Assert
+        assert_eq!(text, "a\nb\n", "case: {case}");
+    }
 }
 
 /// Covers GITLINK-032: a committed file named as the tree stores it is read with the conversions of a checkout.

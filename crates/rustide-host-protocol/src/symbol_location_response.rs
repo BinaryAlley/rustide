@@ -18,6 +18,8 @@ pub struct SymbolLocationResponse {
 pub enum SymbolLocationOutcome {
     /// The places were found.
     Completed {
+        /// The short name of the symbol at the position, empty when there is none.
+        symbol: String,
         /// The places, in order; none where there is no symbol at the position or it has no such place in source.
         locations: Vec<SymbolLocation>,
     },
@@ -44,6 +46,8 @@ pub struct SymbolLocation {
     pub end_line: u32,
     /// The column behind the last character of the name, counted from 1 in UTF-16 code units.
     pub end_column: u32,
+    /// The declaration's label shown in the results list, such as `class EntityId<TId>`.
+    pub code: String,
 }
 
 #[cfg(test)]

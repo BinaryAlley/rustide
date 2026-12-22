@@ -20,7 +20,7 @@ use rustide_language::{
     CompletionTrigger, DescriptionPart, GlobalImports, InformationSection, InformationSectionKind, InheritanceMarginItem, InheritancePlace,
     InheritanceRelationship, InheritanceTarget, LanguageDocument, LanguageService, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription,
     PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, ReferenceCount, SemanticClassification,
-    SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolRelation, Utf16Column,
+    SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolLocations, SymbolRelation, Utf16Column,
 };
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot};
@@ -196,7 +196,9 @@ impl LanguageDocument for CSharpLanguageDocument {
         answer(pending, |answered| {
             let MessageFromHost::SymbolLocationResponse(response) = answered else { return None };
             Some(match response.outcome {
-                SymbolLocationOutcome::Completed { locations } => Ok(locations.into_iter().map(location_of).collect()),
+                SymbolLocationOutcome::Completed { symbol, locations } => {
+                    Ok(SymbolLocations { symbol, locations: locations.into_iter().map(location_of).collect() })
+                }
                 SymbolLocationOutcome::Cancelled => Err(LanguageServiceError::Outdated),
                 SymbolLocationOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
             })
@@ -368,6 +370,7 @@ fn location_of(location: SymbolLocation) -> LanguageSymbolLocation {
         start_column: location.start_column,
         end_line: location.end_line,
         end_column: location.end_column,
+        code: location.code,
     }
 }
 

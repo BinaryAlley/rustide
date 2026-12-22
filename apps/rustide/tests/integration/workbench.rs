@@ -140,6 +140,7 @@ fn create_when_called_should_register_the_built_in_features_once() {
             "solution-explorer.file-operations",
             "solution-explorer.new-item",
             "solution-explorer.tree",
+            "symbol-results.window",
             "workspace.solution"
         ]
     );

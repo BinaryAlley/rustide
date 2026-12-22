@@ -217,14 +217,17 @@ impl DebugToolbarOverlay {
         let inset = metrics.toolbar_list_text_inset.get();
         let trailing = metrics.toolbar_list_trailing_space.get();
         let longest = list.rows.iter().map(|row| f32::from(text_width(window, theme, &row.label))).fold(0.0_f32, f32::max);
-        let width = (longest + inset + trailing + 2.0).max(60.0);
         let chrome = 2.0;
+        let width = (longest + inset + trailing).max(60.0 - chrome);
         let room = (f32::from(window.viewport_size().height - list.anchor.map_or(px(0.0), |bounds| bounds.bottom())) - metrics.menu_shadow.get())
             .max(row_height + chrome);
         let height = ((row_height * f32::from(u16::try_from(list.rows.len()).unwrap_or(u16::MAX))) + chrome).min(room);
         let rows = list.rows.clone();
         let row_theme = theme.clone();
         let list_kind = list.kind;
+        let base = self.scroll.0.borrow().base_handle.clone();
+        let has_scroll_bar = self.scroll_bar.is_needed(&base);
+        let panel_width = width + chrome + if has_scroll_bar { ListScrollBar::WIDTH } else { 0.0 };
         let items = uniform_list(
             "debug-toolbar-plain-rows",
             rows.len(),
@@ -252,18 +255,21 @@ impl DebugToolbarOverlay {
             }),
         )
         .track_scroll(&self.scroll)
+        .w(px(width))
         .h(px(height - chrome));
-        let panel = popup_panel(theme)
+        let mut panel = popup_panel(theme)
             .id("debug-toolbar-plain-panel")
+            .debug_selector(|| "debug-toolbar-plain-panel".to_owned())
             .relative()
-            .w(px(width))
+            .w(px(panel_width))
             .h(px(height))
             .pt(px(1.0))
             .text_color(to_color(theme.colors.text_primary))
             .child(items);
-        let base = self.scroll.0.borrow().base_handle.clone();
-        let scroll_bar = self.scroll_bar.render(&base, "debug-toolbar-list-scroll", |overlay: &mut Self| &mut overlay.scroll_bar, theme, context);
-        panel.child(scroll_bar).into_any_element()
+        if has_scroll_bar {
+            panel = panel.child(self.scroll_bar.render(&base, "debug-toolbar-list-scroll", |overlay: &mut Self| &mut overlay.scroll_bar, theme, context));
+        }
+        panel.child(self.scroll_bar.keep_in_step(&base, has_scroll_bar, context)).into_any_element()
     }
 
     /// Renders a menu-style list: Start's list and the linked browsers list (STARTBAR-021, STARTBAR-031).
