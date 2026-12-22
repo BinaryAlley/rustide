@@ -82,6 +82,22 @@ fn resolve_path_when_path_uses_either_slash_should_use_the_platform_separator() 
 }
 
 #[test]
+fn resolve_path_when_the_path_goes_up_should_name_the_place_without_parent_segments() {
+    // Arrange
+    let folder = Path::new("root").join("solutions");
+    let cases =
+        ["../tests/Sample.Tests/Sample.Tests.csproj", "..\\tests\\Sample.Tests\\Sample.Tests.csproj", "./src/../../tests/Sample.Tests/Sample.Tests.csproj"];
+
+    for relative_path in cases {
+        // Act
+        let path = resolve_path(&folder, relative_path);
+
+        // Assert
+        assert_eq!(path, PathBuf::from(["root", "tests", "Sample.Tests", "Sample.Tests.csproj"].join(MAIN_SEPARATOR_STR)), "case: {relative_path}");
+    }
+}
+
+#[test]
 fn file_stem_text_when_called_should_drop_only_the_last_extension() {
     // Arrange
     let cases = [("Sample.App.csproj", "Sample.App"), ("LICENSE", "LICENSE")];

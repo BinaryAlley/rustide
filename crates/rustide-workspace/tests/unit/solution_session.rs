@@ -170,6 +170,29 @@ fn node_called(tree: &SolutionTree, text: &str) -> NodeId {
     NodeId::new(usize::MAX)
 }
 
+/// Covers SETREE-019 and SETREE-029: a project that the solution file names with a path that goes up shows its folders
+/// like any other. The language host reports each file by its full path, which has no parent segments.
+#[test]
+fn build_tree_when_a_project_lies_outside_the_solution_folder_should_show_its_files_in_their_folders() {
+    // Arrange
+    let text = r#"<Solution><Project Path="../tests/Sample.Tests/Sample.Tests.csproj" /></Solution>"#;
+    let solution = SolutionFile::parse(Path::new("/solutions/src/SampleSolution.slnx"), text).expect("the sample is a valid slnx file");
+    let project_path = solution.project_paths().first().cloned().expect("the solution has one project");
+    let reported_path = Path::new("/solutions").join("tests").join("Sample.Tests").join("Sample.Tests.csproj");
+    let mut session = SolutionSession::new(solution);
+
+    // Act
+    let is_known = session.apply_project_outcome(&project_path, project_with_a_linked_file(&reported_path));
+
+    // Assert
+    let tree = session.build_tree();
+    let project_children = child_texts(&tree, node_called(&tree, "Sample.Tests"));
+    assert!(is_known);
+    assert!(project_children.contains(&"Models".to_owned()), "children: {project_children:?}");
+    assert!(!project_children.contains(&"own.cs".to_owned()), "children: {project_children:?}");
+    assert_eq!(child_texts(&tree, node_called(&tree, "Models")), ["own.cs"]);
+}
+
 #[test]
 fn contains_file_when_projects_are_loaded_should_find_a_files_projects_and_solution_but_no_folder() {
     // Arrange

@@ -213,6 +213,9 @@ value.
 - A C# file shows a chevron in the captures, except one that has no code elements to show (see Out of scope and the
   open questions).
 - Long names are cut at the tree's edge (SETREE-013).
+- A project whose project file lies outside the folder of the solution file, so that the solution names it with a path
+  that goes up (`../tests/...`), shows its folders and files like any other project (SETREE-019, SETREE-029; observed,
+  the operator's side-by-side comparison of 2026-12-22).
 
 ## Out of scope
 

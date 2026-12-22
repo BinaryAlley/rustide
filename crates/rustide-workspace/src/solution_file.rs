@@ -5,7 +5,7 @@ use std::{
     path::{MAIN_SEPARATOR_STR, Path, PathBuf},
 };
 
-use rustide_platform::PathDestination;
+use rustide_platform::{PathDestination, normalize_lexically};
 
 use crate::{SolutionConfigurations, SolutionEntry, WorkspaceError, sln_reader, slnx_reader};
 
@@ -98,9 +98,12 @@ impl SolutionFile {
     }
 }
 
-/// Returns `relative_path`, written with either kind of slash, resolved against `folder`.
+/// Returns `relative_path`, written with either kind of slash, resolved against `folder`, without `.` and `..` segments.
+///
+/// A project beside the solution's folder, named as `../tests/App.Tests/App.Tests.csproj`, is so named by where it is, which is
+/// how the language host names the project's files. Paths that are compared part by part need that.
 pub(crate) fn resolve_path(folder: &Path, relative_path: &str) -> PathBuf {
-    folder.join(relative_path.replace(['\\', '/'], MAIN_SEPARATOR_STR))
+    normalize_lexically(&folder.join(relative_path.replace(['\\', '/'], MAIN_SEPARATOR_STR)))
 }
 
 /// Returns the file name of `path` without its extension, or the whole path when it has none.
