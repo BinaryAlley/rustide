@@ -83,7 +83,10 @@ The stages are shared by the three specs of this folder.
   "[32004] Main Thread" (observed).
 - **DEBUGRUN-012** (stage 1) — **The Continue button's list** has (observed): Continue; then the launch profiles,
   dimmed; then the project's debug properties and Configure Startup Projects.... The configuration and platform boxes
-  are dimmed during a session (observed).
+  are dimmed during a session (observed), and so are the startup item and Start Without Debugging (STARTBAR-006).
+  The row of the debug properties is the one of the Debug menu (DEBUGRUN-013) and is in the list only during a
+  session (decision: the list at rest was captured without it, STARTBAR-021). Until Rustide knows launch profiles the
+  list has none (decision).
 - **DEBUGRUN-013** (stage 1, commands of later stages in the not-implemented red) — **The Debug menu** (observed; the
   ids are a decision). "—" before a row marks a separator before it. A session is there from the moment it begins
   until it has ended (DEBUGRUN-076):
@@ -120,6 +123,7 @@ The stages are shared by the three specs of this folder.
 
   The first row of the second group is called as its command is: Start, where the product's row reads "Start
   Debugging" (decision: one command has one label, and the toolbar calls it Start, STARTBAR-001; open question 7).
+  The last row reads "Debug Properties" alone while there is no startup project (decision).
 
 - **DEBUGRUN-014** (stage 1, as above) — **Windows ▸** during a session holds (observed): Breakpoints (Ctrl+D, B),
   Exception Settings (Ctrl+Alt+E), Output, Show Diagnostic Tools (Ctrl+Alt+F2); Tasks (Ctrl+Shift+D, K), Parallel Stacks
@@ -255,9 +259,10 @@ The stages are shared by the three specs of this folder.
 
 - **DEBUGRUN-076** (stage 1) — **State `debug.session`** (decision; part of DEBUGRUN-072, whose threads, frames and
   exception come with the windows that show them). `state` is `stopped`, `starting`, `running` or `paused`. A session
-  begins when its debugger has been started, which then gets the program (open question 6 for a debugger that
-  cannot be started). It is `starting` until the debugger says that the program runs: it tells the program's process,
-  or it has answered that nothing more is to be set before the program starts, whichever comes first. The state has
+  begins when its debugger has been started and has answered for the first time: it gets the program then (open
+  question 6 for a debugger that cannot be started, open question 9 for the time until it has answered). It is
+  `starting` until the debugger says that the program runs: it tells the program's process, or it has answered that
+  nothing more is to be set before the program starts, whichever comes first. The state has
   these fields and no others:
 
   | When | Fields |
@@ -313,7 +318,8 @@ THEMEDARK-308 to THEMEDARK-312.
 - **The source changed after the build**: the product asks for the right file (OPTDEBUG-001). In stage 1 Rustide says
   so and shows the file it has (decision).
 - **Closing Rustide or the solution during a session** asks whether to stop it (inferred).
-- **Building during a session** is not possible; the commands are dimmed (inferred).
+- **Building during a session** is not possible; the commands are dimmed (inferred). One that is run all the same
+  fails, says that a program is being debugged, and builds nothing (decision).
 - **Several threads**: the frames shown are those of the thread that paused; changing it is stage 3.
 
 ## Out of scope
@@ -338,10 +344,17 @@ THEMEDARK-308 to THEMEDARK-312.
    DEBUGRUN-079 says what an agent does until then.
 6. Was there a session when the debugger could not be started? DEBUGRUN-026 counts that as breaking down, which ends
    a session and would leave a `lastEnd` (DEBUGRUN-076), while DEBUGRUN-077 says that the start is `notStarted`.
-   Default, which Rustide follows: there was none. A session begins when its debugger has been started. When it
-   cannot be started, `debug.session` stays as it was, without a new `lastEnd`; the start is `notStarted` with the
-   reason; and the user is told as DEBUGRUN-026 says.
+   Default, which Rustide follows: there was none. A session begins when its debugger has been started and has
+   answered for the first time. When it cannot be started, or goes before it has answered, `debug.session` stays as
+   it was, without a new `lastEnd`; the start is `notStarted` with the reason; and the user is told as DEBUGRUN-026
+   says.
 7. Should the Debug menu's first command row read "Start Debugging", as in the product, while the toolbar's button
    reads "Start"? Default: both read Start, the label of `debug.start` (DEBUGRUN-013).
 8. Should the Debug menu list the rows of what is out of scope here (profiling, dumps, diagnostic tools, memory,
    disassembly, registers)? Default: yes, in the not-implemented red, as DEBUGRUN-013 and DEBUGRUN-014 list them.
+9. Can a start be given up while its debugger is being started and has not answered yet? There is no session
+   then (DEBUGRUN-076), so Stop Debugging is not enabled, and a debugger that starts but never answers holds the
+   start for the 20 seconds of DEBUGRUN-026. Default: it cannot; the start is `starting` meanwhile and no other
+   start begins.
+10. Is the Output source "Debug" emptied when a session begins (DEBUGRUN-025)? Default: no, the sessions follow
+    each other in it.
