@@ -3,20 +3,25 @@
 use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash as _, Hasher as _},
+    mem,
     path::PathBuf,
     sync::Arc,
 };
 
+use rustide_host_protocol::{DiscoveredTest, TestOutcome, TestResult};
 use rustide_user_interface::RowExpansion;
 
 use crate::{
     TestItem, TestReport, TestState,
     result_text::ResultTexts,
+    run_selection::{RunScope, RunSelection, TestName},
+    run_tally::RunTally,
+    test_progress::TestProgress,
     test_rows::{RowKind, TestRow, TestRows},
 };
 
-/// What names a test among all: its project, the framework and its identifier.
-type TestName = (PathBuf, String, String);
+/// What the result of a test says whose test process ended before the test had finished, when the host gives no words of its own (TESTEXP-125).
+const PROCESS_ENDED: &str = "The test process ended before this test had finished.";
 
 /// What names the method of a test among all: its project, the framework, the namespace, the class and the method.
 type MethodName = (PathBuf, String, Option<String>, Option<String>, String);
@@ -45,7 +50,7 @@ struct ShownResult {
     duration_microseconds: u64,
     /// What the test left behind in words.
     texts: Arc<ResultTexts>,
-    /// Whether the result is older than the last build of the project.
+    /// Whether the result is older than the last build of the project, or than the run that covers the test.
     is_outdated: bool,
 }
 
@@ -56,6 +61,8 @@ struct TestEntry {
     item: Arc<TestItem>,
     /// Its result, if it has one.
     result: Option<ShownResult>,
+    /// How far it is in the run that goes on, while it is part of that run and has no result of it.
+    progress: Option<TestProgress>,
 }
 
 /// A row of the whole tree, shown or folded away.
@@ -88,6 +95,10 @@ struct Totals {
     outdated_count: usize,
     /// How long the tests with a result took together.
     duration_microseconds: u64,
+    /// How many tests wait for their turn in the run that goes on.
+    waiting_count: usize,
+    /// How many tests run.
+    running_count: usize,
 }
 
 impl Totals {
@@ -103,6 +114,8 @@ impl Totals {
             totals.outdated_count = usize::from(result.is_outdated);
             totals.duration_microseconds = result.duration_microseconds;
         }
+        totals.waiting_count = usize::from(entry.progress == Some(TestProgress::Waiting));
+        totals.running_count = usize::from(entry.progress == Some(TestProgress::Running));
         totals
     }
 
@@ -114,6 +127,8 @@ impl Totals {
         self.result_count = self.result_count.saturating_add(inner.result_count);
         self.outdated_count = self.outdated_count.saturating_add(inner.outdated_count);
         self.duration_microseconds = self.duration_microseconds.saturating_add(inner.duration_microseconds);
+        self.waiting_count = self.waiting_count.saturating_add(inner.waiting_count);
+        self.running_count = self.running_count.saturating_add(inner.running_count);
     }
 
     /// Returns the state the row shows: of its tests' states the first that occurs in the order of [`TestState::ALL`] (TESTEXP-024).
@@ -121,49 +136,126 @@ impl Totals {
         let occurring = TestState::ALL.into_iter().zip(self.counts).find(|(_, count)| *count > 0);
         occurring.map_or(TestState::NotRun, |(state, _)| state)
     }
+
+    /// Returns how far the row is in the run that goes on: it runs while one of its tests does, and waits while one of them waits (TESTEXP-033).
+    const fn progress(&self) -> Option<TestProgress> {
+        if self.running_count > 0 {
+            Some(TestProgress::Running)
+        } else if self.waiting_count > 0 {
+            Some(TestProgress::Waiting)
+        } else {
+            None
+        }
+    }
 }
 
-/// The tests of the solution with their results, as a tree by project, namespace and class (TESTEXP-020), and which of its groups are folded. A group is
-/// unfolded until it is folded, so that tests that are found are shown.
+/// The tests of the solution with their results, as a tree by project, namespace and class (TESTEXP-020), which of its groups are folded, and how far the
+/// run is that it was last told of. A group is unfolded until it is folded, so that tests that are found are shown.
 ///
 /// It is changed and read off the user interface thread only: what the window shows are the rows of [`Self::snapshot`].
 #[derive(Debug, Default)]
 pub(crate) struct TestModel {
-    /// The tests, in the order of the tree.
+    /// The tests: in the order of the tree, and after them those that came since the rows of the tree were made.
     entries: Vec<TestEntry>,
     /// The position of each test in `entries`.
     places: HashMap<TestName, usize>,
     /// The rows of the whole tree, each group before what is in it.
     nodes: Vec<TreeNode>,
+    /// Whether tests came or went since the rows of the tree were made.
+    is_tree_outdated: bool,
     /// The keys of the groups that are folded.
     folded: HashSet<u64>,
+    /// The identifiers of the tests that were named for each project and framework since tests began to be found (TESTEXP-123).
+    found: HashMap<(PathBuf, String), HashSet<String>>,
+    /// The tests that the run which goes on covers, by the identifier with which the run reports on them.
+    run_tests: HashMap<String, TestName>,
+    /// How far the run is that the model was last told of.
+    tally: RunTally,
     /// How many snapshots were taken.
     sequence: u64,
 }
 
 impl TestModel {
-    /// Takes `tests` as all tests of the solution. A test that was there before keeps its result, and groups stay as they were folded. A test that occurs
-    /// twice counts once.
+    /// Takes `tests` as all tests of the solution. A test that was there before keeps its result, and groups stay as they were folded. Of a test that occurs
+    /// twice the later naming counts.
     pub(crate) fn replace_tests(&mut self, tests: Vec<TestItem>) {
-        let mut results: HashMap<TestName, ShownResult> = self.entries.drain(..).filter_map(|entry| Some((test_name(&entry.item), entry.result?))).collect();
-        let several_frameworks = projects_with_several_frameworks(&tests);
+        let named: HashSet<TestName> = tests.iter().map(test_name).collect();
+        self.add_tests(tests);
+        self.keep_tests(|test| named.contains(&test_name(test)));
+    }
+
+    /// Takes each of `tests` as found: it is one more test, or takes the place of the test with the same project, framework and identifier, which keeps its
+    /// result (TESTEXP-130).
+    fn add_tests(&mut self, tests: Vec<TestItem>) {
+        for test in tests {
+            let name = test_name(&test);
+            let place = self.places.get(&name).copied();
+            if let Some(entry) = place.and_then(|found| self.entries.get_mut(found)) {
+                entry.item = Arc::new(test);
+            } else {
+                self.places.insert(name, self.entries.len());
+                self.entries.push(TestEntry { item: Arc::new(test), result: None, progress: None });
+            }
+            self.is_tree_outdated = true;
+        }
+    }
+
+    /// Forgets the tests that `is_kept` does not keep.
+    fn keep_tests(&mut self, is_kept: impl Fn(&TestItem) -> bool) {
+        let count = self.entries.len();
+        self.entries.retain(|entry| is_kept(&entry.item));
+        if self.entries.len() != count {
+            self.places = self.entries.iter().enumerate().map(|(place, entry)| (test_name(&entry.item), place)).collect();
+            self.is_tree_outdated = true;
+        }
+    }
+
+    /// Forgets which tests were named, because a host begins to find tests.
+    pub(crate) fn begin_finding(&mut self) {
+        self.found.clear();
+    }
+
+    /// Takes the tests that a host named for the project at `project_path` built for `target_framework`. When that `is_last` for this project and framework,
+    /// those of its tests that were not named since the host began are gone (TESTEXP-123).
+    pub(crate) fn add_found(&mut self, project_path: &str, target_framework: &str, tests: Vec<DiscoveredTest>, is_last: bool) {
+        let pair = (PathBuf::from(project_path), target_framework.to_owned());
+        let items: Vec<TestItem> = tests.into_iter().map(|test| found_item(&pair, test)).collect();
+        self.found.entry(pair.clone()).or_default().extend(items.iter().map(|item| item.identifier.clone()));
+        self.add_tests(items);
+        if is_last {
+            let found = mem::take(&mut self.found);
+            let named = found.get(&pair);
+            self.keep_tests(|test| {
+                test.project_path != pair.0 || test.target_framework != pair.1 || named.is_some_and(|identifiers| identifiers.contains(&test.identifier))
+            });
+            self.found = found;
+        }
+    }
+
+    /// Ends finding all tests of the solution: the tests of a project and framework for which none was named are gone, unless the project is among
+    /// `not_built_project_paths`, whose tests could not be looked for (TESTEXP-127).
+    pub(crate) fn end_finding(&mut self, not_built_project_paths: &[String]) {
+        let found = mem::take(&mut self.found);
+        let not_built: HashSet<PathBuf> = not_built_project_paths.iter().map(PathBuf::from).collect();
+        self.keep_tests(|test| not_built.contains(&test.project_path) || found.contains_key(&(test.project_path.clone(), test.target_framework.clone())));
+    }
+
+    /// Makes the rows of the whole tree again, when tests came or went since they were made.
+    fn refresh_tree(&mut self) {
+        if !mem::take(&mut self.is_tree_outdated) {
+            return;
+        }
+        let entries = mem::take(&mut self.entries);
+        let several_frameworks = projects_with_several_frameworks(&entries);
         let mut case_counts: HashMap<MethodName, usize> = HashMap::new();
-        let mut seen: HashSet<TestName> = HashSet::new();
-        let unique: Vec<TestItem> = tests.into_iter().filter(|test| seen.insert(test_name(test))).collect();
-        for test in &unique {
-            if let Some(method) = method_name(test) {
+        for entry in &entries {
+            if let Some(method) = method_name(&entry.item) {
                 let count = case_counts.entry(method).or_default();
                 *count = count.saturating_add(1);
             }
         }
-        let mut placed: Vec<(Vec<GroupStep>, TestEntry)> = unique
-            .into_iter()
-            .map(|test| {
-                let groups = groups_of(&test, &several_frameworks, &case_counts);
-                let result = results.remove(&test_name(&test));
-                (groups, TestEntry { item: Arc::new(test), result })
-            })
-            .collect();
+        let mut placed: Vec<(Vec<GroupStep>, TestEntry)> =
+            entries.into_iter().map(|entry| (groups_of(&entry.item, &several_frameworks, &case_counts), entry)).collect();
         placed.sort_by_cached_key(|(groups, entry)| sort_key(groups, &entry.item));
         self.build_tree(placed);
     }
@@ -222,6 +314,109 @@ impl TestModel {
         }
     }
 
+    /// Returns the tests that `scope` names, as they are now.
+    pub(crate) fn select(&mut self, scope: &RunScope) -> RunSelection {
+        let places: Vec<usize> = match scope {
+            RunScope::All => return RunSelection::All,
+            RunScope::Same(selection) => return selection.clone(),
+            RunScope::State(state) => {
+                let is_in_state = |entry: &TestEntry| entry.result.as_ref().map_or(TestState::NotRun, |result| result.state) == *state;
+                self.entries.iter().enumerate().filter(|(_, entry)| is_in_state(entry)).map(|(place, _)| place).collect()
+            }
+            RunScope::Names(names) => {
+                let wanted: HashSet<&str> = names.iter().map(String::as_str).collect();
+                let is_wanted = |entry: &TestEntry| wanted.contains(entry.item.fully_qualified_name.as_str());
+                self.entries.iter().enumerate().filter(|(_, entry)| is_wanted(entry)).map(|(place, _)| place).collect()
+            }
+            RunScope::Rows(rows) => {
+                let mut chosen: Vec<usize> = Vec::new();
+                for (start, end) in self.spans_of(rows) {
+                    chosen.extend(self.nodes.get(start..end).into_iter().flatten().filter_map(|node| node.entry));
+                }
+                chosen.sort_unstable();
+                chosen.dedup();
+                chosen
+            }
+        };
+        RunSelection::Tests(places.into_iter().filter_map(|place| self.entries.get(place)).map(|entry| test_name(&entry.item)).collect())
+    }
+
+    /// Begins to run the tests of `selection` in the run `number`: each of them waits for its turn, and its result so far is outdated until the run brings
+    /// a new one (TESTEXP-033, TESTEXP-034).
+    pub(crate) fn begin_run(&mut self, number: u64, selection: &RunSelection) {
+        self.run_tests.clear();
+        let places: Vec<usize> = match selection {
+            RunSelection::All => (0..self.entries.len()).collect(),
+            RunSelection::Tests(names) => names.iter().filter_map(|name| self.places.get(name).copied()).collect(),
+        };
+        for place in places {
+            let Some(entry) = self.entries.get_mut(place) else { continue };
+            entry.progress = Some(TestProgress::Waiting);
+            if let Some(result) = &mut entry.result {
+                result.is_outdated = true;
+            }
+            self.run_tests.insert(entry.item.identifier.clone(), test_name(&entry.item));
+        }
+        self.tally = RunTally { number, test_count: self.run_tests.len(), ..RunTally::default() };
+    }
+
+    /// Returns the test that the run knows as `identifier`, while it is part of the run and has no result of it.
+    fn waiting_entry(&mut self, identifier: &str) -> Option<&mut TestEntry> {
+        let place = *self.places.get(self.run_tests.get(identifier)?)?;
+        self.entries.get_mut(place).filter(|entry| entry.progress.is_some())
+    }
+
+    /// Takes note that the tests which the run knows as `identifiers` began to run. One that is not part of the run is left out (TESTEXP-130).
+    pub(crate) fn start_tests(&mut self, identifiers: &[String]) {
+        for identifier in identifiers {
+            if let Some(entry) = self.waiting_entry(identifier) {
+                entry.progress = Some(TestProgress::Running);
+            }
+        }
+    }
+
+    /// Takes the results of the run. One for a test that is not part of the run, or that has a result of it already, is left out (TESTEXP-130).
+    pub(crate) fn finish_tests(&mut self, results: Vec<TestResult>) {
+        for result in results {
+            // A text that the host cut is longer than what is kept here, so it counts as cut whatever the host says about it (TESTEXP-125).
+            let TestResult { test_identifier, outcome, duration_microseconds, message, stack_trace, standard_output, .. } = result;
+            let Some(entry) = self.waiting_entry(&test_identifier) else { continue };
+            let (state, shown_message) = match outcome {
+                TestOutcome::Passed => (TestState::Passed, message),
+                TestOutcome::Failed => (TestState::Failed, message),
+                TestOutcome::Skipped => (TestState::Skipped, message),
+                TestOutcome::ProcessEnded => (TestState::Failed, Some(message.unwrap_or_else(|| PROCESS_ENDED.to_owned()))),
+            };
+            let texts = Arc::new(ResultTexts::new(shown_message.as_deref(), stack_trace.as_deref(), standard_output.as_deref()));
+            entry.result = Some(ShownResult { state, duration_microseconds, texts, is_outdated: false });
+            entry.progress = None;
+            let count = match state {
+                TestState::Passed => &mut self.tally.passed_count,
+                TestState::Skipped => &mut self.tally.skipped_count,
+                TestState::Failed | TestState::NotRun => &mut self.tally.failed_count,
+            };
+            *count = count.saturating_add(1);
+        }
+    }
+
+    /// Ends the run `number`. The tests that have no result of it keep the one they had, as outdated (TESTEXP-034); when the run `is_broken_off`, they
+    /// have failed instead, with a message that says that the test process ended (TESTEXP-036).
+    pub(crate) fn end_run(&mut self, number: u64, is_broken_off: bool) {
+        if self.tally.number != number {
+            // The run ended before it began to run tests.
+            self.tally = RunTally { number, ..RunTally::default() };
+        }
+        for entry in &mut self.entries {
+            if entry.progress.take().is_some() && is_broken_off {
+                let texts = Arc::new(ResultTexts::new(Some(PROCESS_ENDED), None, None));
+                entry.result = Some(ShownResult { state: TestState::Failed, duration_microseconds: 0, texts, is_outdated: false });
+                self.tally.failed_count = self.tally.failed_count.saturating_add(1);
+            }
+        }
+        self.run_tests.clear();
+        self.tally.is_ended = true;
+    }
+
     /// Makes the tests of the rows `rows` not run, a group's with all tests in it; without `rows`, all tests (TESTEXP-030, TESTEXP-071).
     pub(crate) fn clear_results(&mut self, rows: Option<&[u64]>) {
         let Some(rows) = rows else {
@@ -262,11 +457,13 @@ impl TestModel {
 
     /// Folds all groups.
     pub(crate) fn collapse_all(&mut self) {
+        self.refresh_tree();
         self.folded.extend(self.nodes.iter().filter(|node| node.entry.is_none()).map(|node| node.key));
     }
 
     /// Returns where each of the rows `rows` and what is below it stands in the tree: its position and the one after the last row below it.
-    fn spans_of(&self, rows: &[u64]) -> Vec<(usize, usize)> {
+    fn spans_of(&mut self, rows: &[u64]) -> Vec<(usize, usize)> {
+        self.refresh_tree();
         let named: HashSet<u64> = rows.iter().copied().collect();
         let spans = self.nodes.iter().enumerate().filter(|(_, node)| named.contains(&node.key));
         spans.map(|(position, node)| (position, node.end.max(position.saturating_add(1)))).collect()
@@ -274,6 +471,7 @@ impl TestModel {
 
     /// Returns the rows as the list shows them now: those of the tree without what is in folded groups.
     pub(crate) fn snapshot(&mut self) -> TestRows {
+        self.refresh_tree();
         self.sequence = self.sequence.saturating_add(1);
         let mut totals = vec![Totals::default(); self.nodes.len()];
         for (position, node) in self.nodes.iter().enumerate().rev() {
@@ -301,7 +499,7 @@ impl TestModel {
             rows.push(row);
             position = if is_folded { node.end.max(position.saturating_add(1)) } else { position.saturating_add(1) };
         }
-        TestRows::new(self.sequence, rows, all.counts)
+        TestRows::new(self.sequence, rows, all.counts, self.tally)
     }
 
     /// Returns the row of the list for the row `node` of the tree, which knows `totals` of its tests.
@@ -322,6 +520,7 @@ impl TestModel {
             test_count,
             counts: totals.counts,
             state: totals.state(),
+            progress: totals.progress(),
             is_outdated: totals.result_count > 0 && totals.outdated_count == totals.result_count,
             duration_microseconds: (totals.result_count > 0).then_some(totals.duration_microseconds),
             texts: entry.and_then(|found| found.result.as_ref()).map(|result| Arc::clone(&result.texts)),
@@ -335,17 +534,34 @@ fn test_name(test: &TestItem) -> TestName {
     (test.project_path.clone(), test.target_framework.clone(), test.identifier.clone())
 }
 
+/// Returns the test that a host named as `test` for the project and framework `pair`.
+fn found_item(pair: &(PathBuf, String), test: DiscoveredTest) -> TestItem {
+    let DiscoveredTest { identifier, fully_qualified_name, name, namespace_name, class_name, method_name, source_path, source_line, traits } = test;
+    TestItem {
+        project_path: pair.0.clone(),
+        target_framework: pair.1.clone(),
+        identifier,
+        fully_qualified_name,
+        name,
+        namespace_name,
+        class_name,
+        method_name,
+        source: source_path.map(PathBuf::from).zip(source_line),
+        traits: traits.into_iter().map(|found| (found.name, found.value)).collect(),
+    }
+}
+
 /// Returns what names the method of `test` among all methods, if the test is one.
 fn method_name(test: &TestItem) -> Option<MethodName> {
     let method = test.method_name.clone()?;
     Some((test.project_path.clone(), test.target_framework.clone(), test.namespace_name.clone(), test.class_name.clone(), method))
 }
 
-/// Returns the projects of `tests` that were built for more than one framework.
-fn projects_with_several_frameworks(tests: &[TestItem]) -> HashSet<PathBuf> {
+/// Returns the projects of the tests `entries` that were built for more than one framework.
+fn projects_with_several_frameworks(entries: &[TestEntry]) -> HashSet<PathBuf> {
     let mut first_frameworks: HashMap<&PathBuf, &String> = HashMap::new();
     let mut several = HashSet::new();
-    for test in tests {
+    for test in entries.iter().map(|entry| &entry.item) {
         let first = first_frameworks.entry(&test.project_path).or_insert(&test.target_framework);
         if *first != &test.target_framework {
             several.insert(test.project_path.clone());

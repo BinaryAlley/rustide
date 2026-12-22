@@ -52,7 +52,7 @@ fn register_test_explorer_when_called_twice_should_return_an_error() {
     let shell = TestExplorerShell::new().expect("the shell can be set up");
 
     // Act
-    let second = shell.context.update(|app| register_test_explorer(app, &shell.solution, &shell.docking));
+    let second = shell.context.update(|app| register_test_explorer(app, &shell.solution, &shell.docking, shell.options()));
 
     // Assert
     assert!(second.is_err(), "{second:?}");
@@ -103,17 +103,17 @@ fn window_state_when_read_should_give_each_button_its_name_and_its_shortcut_as_t
     assert_eq!(tooltips, expected.map(|(command, tooltip)| (command, json!(tooltip))));
 }
 
-/// Covers AGENTS.md rule 30, NOTDONE-005 and NOTDONE-006: what does nothing yet says so, also a button whose menu has no row that works, and the two buttons
-/// that fold the groups work.
+/// Covers AGENTS.md rule 30, NOTDONE-005 and NOTDONE-006: what does nothing yet says so, also a button whose menu has no row that works. The buttons that
+/// run tests and the two that fold the groups work.
 #[test]
 fn window_state_when_a_command_is_not_built_should_mark_its_button() {
     // Arrange
     let shell = TestExplorerShell::new().expect("the shell can be set up");
     let expected = [
-        ("test.run-all-in-view", false),
-        ("test.run", false),
-        ("test.repeat-last-run", false),
-        ("test.run-failed", false),
+        ("test.run-all-in-view", true),
+        ("test.run", true),
+        ("test.repeat-last-run", true),
+        ("test.run-failed", true),
         ("test.clear-all-filters", false),
         ("test.open-playlist-menu", false),
         ("test.group-by", false),

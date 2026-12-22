@@ -5118,9 +5118,12 @@ dependencies = [
 name = "rustide-test-explorer"
 version = "0.0.0"
 dependencies = [
+ "async-channel",
  "gpui",
  "parking_lot",
  "rustide-commands",
+ "rustide-host-protocol",
+ "rustide-platform",
  "rustide-test-explorer",
  "rustide-testkit",
  "rustide-text",

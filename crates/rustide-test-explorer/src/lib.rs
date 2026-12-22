@@ -5,22 +5,30 @@
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 
+mod ended_run;
 mod open_menu;
 mod result_text;
+mod run_selection;
+mod run_tally;
 mod test_columns;
 mod test_commands;
 mod test_counter;
 mod test_details;
 mod test_duration;
+mod test_explorer_options;
 mod test_explorer_service;
 mod test_explorer_window;
+mod test_host_run;
 mod test_item;
 mod test_model;
+mod test_progress;
 mod test_report;
 mod test_rows;
+mod test_run_service;
 mod test_state;
 mod test_toolbar;
 
+pub use test_explorer_options::TestExplorerOptions;
 pub use test_explorer_service::TestExplorerService;
 pub use test_explorer_window::{TEST_EXPLORER_WINDOW, register_test_explorer};
 pub use test_item::TestItem;

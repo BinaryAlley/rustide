@@ -1,0 +1,773 @@
+//! The [`TestRunService`] and [`RunProgress`] types.
+
+use std::{
+    mem,
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use async_channel::Receiver;
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Subscription, Task, WeakEntity};
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_host_protocol::{DiscoverTestsRequest, RequestId, RunTestsRequest, TestRequestOutcome, TestResultsNotification, TestsDiscoveredNotification};
+use rustide_user_interface::{
+    CommandDispatcher, OutputService, RegistrationError, SolutionBuildEvent, SolutionBuilds, SolutionService, StateRegistry, StatusMessage, drop_in_background,
+};
+use rustide_workspace::{OutputEntry, OutputLineKind, OutputText, ProjectState};
+use serde_json::{Value, json};
+
+use crate::{
+    TestExplorerOptions, TestExplorerService, TestState,
+    ended_run::{EndedRun, RunEnding},
+    run_selection::{RunScope, RunSelection},
+    run_tally::RunTally,
+    test_commands::{CANCEL, REPEAT_LAST_RUN, RUN, RUN_FAILED, RUN_NOT_RUN, RUN_PASSED, RUNNING},
+    test_host_run::{EndOnDrop, TestHostEnding, TestHostEvent, TestHostOutput, TestHostRequest, TestHostRun},
+    test_model::TestModel,
+};
+
+/// The name of the output that finding and running tests write to (TESTEXP-037).
+const OUTPUT_NAME: &str = "Tests";
+
+/// The state of the run.
+const RUN_STATE: &str = "test-explorer.run";
+
+/// What the status line says while nothing was found or run yet (TESTEXP-004).
+const READY: &str = "Ready";
+
+/// The name under which this feature holds builds off while tests use the built files (TESTEXP-035).
+const HOLDER: &str = "tests";
+
+/// What somebody who asks for a build is told while tests use the built files.
+const HOLD_REASON: &str = "Tests are running. A build would replace the files that they run from.";
+
+/// The number of the one request that each process gets.
+const REQUEST_ID: RequestId = RequestId::new(1);
+
+/// The command that builds the solution, which the feature that builds registers.
+const BUILD_SOLUTION: CommandId = CommandId::new("build.build-solution");
+
+/// The command that cancels the build that runs.
+const CANCEL_BUILD: CommandId = CommandId::new("build.cancel");
+
+/// The solution file with the configuration and the platform that a host is asked about.
+type SolutionTarget = (String, Option<String>, Option<String>);
+
+/// What a run, or finding tests, is doing (TESTEXP-112).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunPhase {
+    /// The build before the run goes on.
+    Building,
+    /// A host finds tests.
+    Finding,
+    /// A host runs tests.
+    Running,
+}
+
+impl RunPhase {
+    /// Returns the name of the phase in the state that agents read.
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Building => "building",
+            Self::Finding => "finding",
+            Self::Running => "running",
+        }
+    }
+}
+
+/// How far what goes on is, for the progress line of the status line (TESTEXP-005).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum RunProgress {
+    /// Nobody knows how far: the build goes on, or tests are being found.
+    Unknown,
+    /// This share of the tests of the run has finished, from 0 to 1.
+    Share(f32),
+}
+
+impl RunProgress {
+    /// Returns how the progress line shows this, for the state of the window.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Unknown => "moving",
+            Self::Share(_) => "growing",
+        }
+    }
+}
+
+/// A run, or finding tests by itself, that goes on.
+#[derive(Debug)]
+struct ActiveWork {
+    /// What tells this work from all others, so that nothing a process of earlier work says is taken for it.
+    serial: u64,
+    /// The number of the run, or `None` when tests are only found.
+    run_number: Option<u64>,
+    /// What it is doing.
+    phase: RunPhase,
+    /// The number of the build that the run waits for.
+    build_number: Option<u64>,
+    /// Receives the tests that the run covers, until they are known.
+    asked: Option<Receiver<RunSelection>>,
+    /// The tests that the run covers.
+    selection: Option<RunSelection>,
+    /// The process. Dropping it ends the process.
+    host: Option<EndOnDrop>,
+    /// Takes over what the process says.
+    following: Option<Task<()>>,
+    /// Ends the process by force when it was asked to stop and has not said in time that it has (TESTEXP-039).
+    limit: Option<Task<()>>,
+    /// Whether it was cancelled.
+    is_cancelling: bool,
+    /// How many tests the host named so far.
+    found_count: usize,
+    /// How many tests the host said it runs.
+    test_count: Option<u32>,
+    /// When the host was started.
+    hosting_started: Option<Instant>,
+    /// How the run ended, while the rows of the list do not show that yet.
+    ending: Option<RunEnding>,
+}
+
+impl ActiveWork {
+    /// Creates the work `serial`, which begins with `phase`: the run `run_number`, or finding tests.
+    const fn new(serial: u64, run_number: Option<u64>, phase: RunPhase) -> Self {
+        Self {
+            serial,
+            run_number,
+            phase,
+            build_number: None,
+            asked: None,
+            selection: None,
+            host: None,
+            following: None,
+            limit: None,
+            is_cancelling: false,
+            found_count: 0,
+            test_count: None,
+            hosting_started: None,
+            ending: None,
+        }
+    }
+}
+
+/// Finds and runs the tests of the open solution, each time in a host process of its own (TESTEXP-038), and hands what the hosts say to the
+/// [`TestExplorerService`]. One run goes on at a time (TESTEXP-035).
+///
+/// A run builds the solution first, with the command of whatever feature builds, and follows that build through [`SolutionBuilds`]; while its tests use the
+/// built files it holds builds off there. Tests are found by itself after a person opened a solution and after each build (TESTEXP-010, TESTEXP-114).
+/// Nothing here waits for a process: what a host says arrives in batches, and each change of the tests is made off the user interface thread.
+#[derive(Debug)]
+pub(crate) struct TestRunService {
+    /// The open solution.
+    solution: Entity<SolutionService>,
+    /// The tests.
+    tests: Entity<TestExplorerService>,
+    /// How tests are found and run.
+    options: TestExplorerOptions,
+    /// The output named "Tests".
+    output: OutputText,
+    /// The file of the open solution, as far as this service has taken note of it.
+    solution_path: Option<PathBuf>,
+    /// Whether it was decided, once the open solution had loaded, whether its tests are looked for.
+    has_looked: bool,
+    /// The serial of the last work.
+    last_serial: u64,
+    /// The number of the last run.
+    last_number: u64,
+    /// What goes on.
+    active: Option<ActiveWork>,
+    /// The processes that were given up and may still write their last text to the output.
+    retired: Vec<Arc<TestHostRun>>,
+    /// The last run that ended.
+    last: Option<EndedRun>,
+    /// The tests of the last run, for Repeat Last Run.
+    last_selection: Option<RunSelection>,
+    /// Why the tests could not be looked for the last time, until something else begins.
+    finding_problem: Option<String>,
+    /// How many warnings the host of the last or current work wrote (TESTEXP-004).
+    warning_count: usize,
+    /// How many errors it wrote.
+    error_count: usize,
+    /// The subscriptions to the solution, the builds, the tests and the end of Rustide.
+    _subscriptions: Vec<Subscription>,
+}
+
+impl TestRunService {
+    /// Adds what finds and runs the tests of `solution` to `app`, as `options` say: the commands that run tests and the one that cancels, the output
+    /// "Tests" and the state `test-explorer.run`. The tests go to `tests`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RegistrationError`] when something with the same name is registered already.
+    pub(crate) fn register(
+        app: &mut App,
+        solution: &Entity<SolutionService>,
+        tests: &Entity<TestExplorerService>,
+        options: TestExplorerOptions,
+    ) -> Result<Entity<Self>, RegistrationError> {
+        let output = OutputService::register(app, OUTPUT_NAME).map_err(|name| RegistrationError::DuplicateOutput { name })?;
+        let service = app.new(|context| Self::new(solution, tests, options, output, context));
+        Self::register_commands(&service, app)?;
+        let shown = service.clone();
+        StateRegistry::register(
+            app,
+            RUN_STATE,
+            "Finding and running tests: isRunning, whether a run goes on, from its command to the moment when the list shows how it ended; isFinding, whether tests are being found without a run; of what goes on its number (a run's), its phase (building, finding or running), whether it is being cancelled, foundCount, the tests named so far, testCount, the tests that the run covers, and finishedCount, those that have a result of it; last, the last run that ended, with its number, its ending (finished, cancelled, buildFailed, failed, brokenOff or noTests), a message, the numbers of its tests by result and its time; warningCount and errorCount, what the host of the last or current work wrote; and statusLine, the sentence of the window's status line.",
+            Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
+        )
+        .map_err(|id| RegistrationError::DuplicateState { id })?;
+        Ok(service)
+    }
+
+    /// Creates the service for the tests of `solution`, which go to `tests`. Hosts are started as `options` say and write to `output`.
+    fn new(
+        solution: &Entity<SolutionService>,
+        tests: &Entity<TestExplorerService>,
+        options: TestExplorerOptions,
+        output: OutputText,
+        context: &mut Context<'_, Self>,
+    ) -> Self {
+        let builds = SolutionBuilds::global(context);
+        let subscriptions = vec![
+            context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
+            context.subscribe(&builds, |this, _, event: &SolutionBuildEvent, subscriber_context| this.follow_build(*event, subscriber_context)),
+            context.observe(tests, |this, _, observer_context| this.follow_rows(observer_context)),
+            // No process of tests stays behind when Rustide ends (TESTEXP-039). gpui waits only a moment here, so they are ended by force.
+            context.on_app_quit(|this, _| {
+                this.active = None;
+                async {}
+            }),
+        ];
+        Self {
+            solution: solution.clone(),
+            tests: tests.clone(),
+            options,
+            output,
+            solution_path: None,
+            has_looked: false,
+            last_serial: 0,
+            last_number: 0,
+            active: None,
+            retired: Vec::new(),
+            last: None,
+            last_selection: None,
+            finding_problem: None,
+            warning_count: 0,
+            error_count: 0,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// Registers the commands of runs, which keep `service` alive, and says when each can run.
+    fn register_commands(service: &Entity<Self>, app: &mut App) -> Result<(), RegistrationError> {
+        for command in RUNNING {
+            let id = command.id;
+            if id == CANCEL {
+                let cancelled = service.clone();
+                let cancel = Rc::new(move |_: &CommandArguments, handler_app: &mut App| cancelled.update(handler_app, Self::cancel));
+                CommandDispatcher::register(app, command, Some(cancel))?;
+                let cancellable = service.clone();
+                CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app: &App| cancellable.read(enabled_app).can_cancel()));
+                continue;
+            }
+            let started = service.clone();
+            let start = Rc::new(move |arguments: &CommandArguments, handler_app: &mut App| {
+                started.update(handler_app, |this, context| this.start_run(id, arguments, context))
+            });
+            CommandDispatcher::register_starting(app, command, start)?;
+            let asked = service.clone();
+            CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app: &App| asked.read(enabled_app).can_run(id, enabled_app)));
+        }
+        Ok(())
+    }
+
+    /// Returns whether a run goes on. Finding tests by itself is none.
+    fn is_running(&self) -> bool {
+        self.active.as_ref().is_some_and(|work| work.run_number.is_some())
+    }
+
+    /// Returns whether the first button of the window's toolbar is Cancel: while the tests of a run are found and run (TESTEXP-003).
+    pub(crate) fn is_cancel_shown(&self) -> bool {
+        self.active.as_ref().is_some_and(|work| work.run_number.is_some() && work.phase != RunPhase::Building)
+    }
+
+    /// Returns whether something goes on that is not being cancelled or ending already.
+    fn can_cancel(&self) -> bool {
+        self.active.as_ref().is_some_and(|work| !work.is_cancelling && work.ending.is_none())
+    }
+
+    /// Returns whether the command `id` could start a run: a solution is open and no run goes on (TESTEXP-014, TESTEXP-035), and Repeat Last Run has a run
+    /// to repeat (TESTEXP-002).
+    fn can_run(&self, id: CommandId, app: &App) -> bool {
+        let has_what_it_needs = id != REPEAT_LAST_RUN || self.last_selection.is_some();
+        has_what_it_needs && self.solution.read(app).session().is_some() && !self.is_running()
+    }
+
+    /// Returns which tests the command `id` with `arguments` is to run (TESTEXP-030, TESTEXP-110).
+    fn scope_of(&self, id: CommandId, arguments: &CommandArguments, app: &App) -> Result<RunScope, String> {
+        let tests = self.tests.read(app);
+        let in_state = |state: TestState, nothing: &str| if tests.rows().count(state) > 0 { Ok(RunScope::State(state)) } else { Err(nothing.to_owned()) };
+        if id == RUN {
+            if let Some(names) = arguments.get("fullNames") {
+                let wanted: Vec<String> = names.lines().map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned).collect();
+                if wanted.is_empty() {
+                    return Err("fullNames must hold the fully qualified name of a test, or several, one in a line.".to_owned());
+                }
+                return Ok(RunScope::Names(wanted));
+            }
+            let keys = tests.keys_of(arguments)?;
+            if keys.is_empty() {
+                return Err("No test is selected.".to_owned());
+            }
+            Ok(RunScope::Rows(keys))
+        } else if id == RUN_FAILED {
+            in_state(TestState::Failed, "No test has failed.")
+        } else if id == RUN_NOT_RUN {
+            in_state(TestState::NotRun, "There is no test that was not run.")
+        } else if id == RUN_PASSED {
+            in_state(TestState::Passed, "No test has passed.")
+        } else if id == REPEAT_LAST_RUN {
+            self.last_selection.clone().map(RunScope::Same).ok_or_else(|| "No tests were run yet.".to_owned())
+        } else {
+            Ok(RunScope::All)
+        }
+    }
+
+    /// Returns the next serial of work.
+    const fn next_serial(&mut self) -> u64 {
+        self.last_serial = self.last_serial.saturating_add(1);
+        self.last_serial
+    }
+
+    /// Returns what a host is asked about: the open solution with its active configuration and platform.
+    fn solution_target(&self, app: &App) -> Option<SolutionTarget> {
+        let solution = self.solution.read(app);
+        let path = solution.session()?.solution().path().to_string_lossy().into_owned();
+        let pair = solution.configuration_pair().map(|(configuration, platform)| (configuration.to_owned(), platform.to_owned()));
+        let (configuration, platform) = pair.unzip();
+        Some((path, configuration, platform))
+    }
+
+    /// Returns whether a project of the open solution says that it is a test project.
+    fn has_test_project(&self, app: &App) -> bool {
+        let Some(session) = self.solution.read(app).session() else { return false };
+        let is_test_project = |path: &PathBuf| matches!(session.project_state(path), Some(ProjectState::Loaded(project)) if project.is_test_project);
+        session.solution().project_paths().iter().any(is_test_project)
+    }
+
+    /// Handles a command that runs tests: starts the run of the tests that the command `id` with `arguments` names, and returns its number. The changed
+    /// documents are saved and the solution is built first, then the tests are found again and run (TESTEXP-032).
+    fn start_run(&mut self, id: CommandId, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        if self.solution.read(context).session().is_none() {
+            return Err("No solution is open whose tests could be run.".to_owned());
+        }
+        if self.is_running() {
+            return Err("Tests are running already.".to_owned());
+        }
+        let scope = self.scope_of(id, arguments, context)?;
+        let build_number = match CommandDispatcher::run(BUILD_SOLUTION, &CommandArguments::default(), context) {
+            CommandOutcome::Started { operation } => Some(operation),
+            CommandOutcome::Failed { message } => return Err(message),
+            CommandOutcome::Asked { .. } => return Err("The build asks something first. Run the tests again when that is answered.".to_owned()),
+            // Without a feature that builds, the tests run from the files as they are.
+            CommandOutcome::Completed | CommandOutcome::NotImplemented { .. } | CommandOutcome::Unknown => None,
+        };
+        // Tests that are only being found give way: the build replaces the files that they are found in.
+        self.give_up_active(context);
+        let asked = self.tests.read(context).ask(move |model| model.select(&scope));
+        self.last_number = self.last_number.saturating_add(1);
+        let mut work = ActiveWork::new(self.next_serial(), Some(self.last_number), RunPhase::Building);
+        work.build_number = build_number;
+        work.asked = Some(asked);
+        self.active = Some(work);
+        self.finding_problem = None;
+        if build_number.is_none() {
+            self.begin_hosting(context);
+        }
+        context.notify();
+        Ok(self.last_number)
+    }
+
+    /// Goes on with the run after its build: holds builds off, and starts the host as soon as it is known which tests the run covers.
+    fn begin_hosting(&mut self, context: &mut Context<'_, Self>) {
+        let Some(work) = &mut self.active else { return };
+        let Some(asked) = work.asked.take() else { return };
+        work.phase = RunPhase::Finding;
+        let serial = work.serial;
+        work.following = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let Ok(selection) = asked.recv().await else { return };
+            let started = service.update(task_context, |this, update_context| this.start_run_host(serial, selection, update_context));
+            if let Ok(Some(events)) = started {
+                Self::take_events(&service, serial, &events, task_context).await;
+            }
+        }));
+        // From now on the tests use the files that a build would replace (TESTEXP-035).
+        SolutionBuilds::hold(context, HOLDER, HOLD_REASON);
+        context.notify();
+    }
+
+    /// Starts the host of the run `serial`, which covers the tests of `selection`, and returns what receives everything the host says. Without tests to
+    /// run, or when the run was cancelled meanwhile, the run ends instead.
+    fn start_run_host(&mut self, serial: u64, selection: RunSelection, context: &mut Context<'_, Self>) -> Option<Receiver<TestHostEvent>> {
+        let work = self.active.as_ref().filter(|active| active.serial == serial)?;
+        let (number, is_cancelling) = (work.run_number?, work.is_cancelling);
+        self.last_selection = Some(selection.clone());
+        let target = self.solution_target(context);
+        let ending = if is_cancelling || target.is_none() {
+            Some(RunEnding::Cancelled)
+        } else if selection.is_empty() {
+            Some(RunEnding::NoTests)
+        } else {
+            None
+        };
+        if let Some(early) = ending {
+            self.end_run(early, context);
+            return None;
+        }
+        let (solution_path, configuration, platform) = target?;
+        let request = RunTestsRequest { request_id: REQUEST_ID, solution_path, configuration, platform, projects: selection.to_projects() };
+        let heading = Some(format!("Test run {number} started."));
+        let events = self.start_host(TestHostRequest::Run(request), heading, context)?;
+        let started = self.active.as_mut()?;
+        started.selection = Some(selection);
+        Some(events)
+    }
+
+    /// Starts a host for `request` as the process of what goes on, and returns what receives everything it says. The output is emptied first and begins
+    /// with `heading`, if there is one.
+    fn start_host(&mut self, request: TestHostRequest, heading: Option<String>, context: &mut Context<'_, Self>) -> Option<Receiver<TestHostEvent>> {
+        let work = self.active.as_mut()?;
+        self.warning_count = 0;
+        self.error_count = 0;
+        self.tests.read(context).change(TestModel::begin_finding);
+        let output = TestHostOutput { text: self.output.clone(), heading, predecessors: mem::take(&mut self.retired) };
+        let (run, events) = TestHostRun::start(request, Arc::clone(&self.options.connect), output);
+        work.host = Some(EndOnDrop::new(run));
+        work.hosting_started = Some(Instant::now());
+        context.notify();
+        Some(events)
+    }
+
+    /// Finds the tests of the open solution without a run, unless none of its projects is a test project (TESTEXP-010). Nothing is built for it
+    /// (TESTEXP-114).
+    fn start_finding(&mut self, context: &mut Context<'_, Self>) {
+        if self.active.is_some() || !self.has_test_project(context) {
+            return;
+        }
+        let Some((solution_path, configuration, platform)) = self.solution_target(context) else { return };
+        let request = DiscoverTestsRequest { request_id: REQUEST_ID, solution_path, configuration, platform, project_paths: None };
+        let serial = self.next_serial();
+        self.active = Some(ActiveWork::new(serial, None, RunPhase::Finding));
+        self.finding_problem = None;
+        let Some(events) = self.start_host(TestHostRequest::Discover(request), None, context) else { return };
+        let following = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            Self::take_events(&service, serial, &events, task_context).await;
+        });
+        if let Some(work) = &mut self.active {
+            work.following = Some(following);
+        }
+    }
+
+    /// Hands each of `events`, which the host of the work `serial` says, to `service`, up to the one that says that the host has ended.
+    async fn take_events(service: &WeakEntity<Self>, serial: u64, events: &Receiver<TestHostEvent>, task_context: &mut AsyncApp) {
+        while let Ok(event) = events.recv().await {
+            let is_last = matches!(event, TestHostEvent::Ended(_));
+            let taken = service.update(task_context, |this, update_context| this.take(serial, event, update_context));
+            if taken.is_err() || is_last {
+                return;
+            }
+        }
+    }
+
+    /// Takes over `event`, which the host of the work `serial` said, unless other work goes on by now or the work is ending already.
+    fn take(&mut self, serial: u64, event: TestHostEvent, context: &mut Context<'_, Self>) {
+        let Some(work) = self.active.as_mut().filter(|active| active.serial == serial && active.ending.is_none()) else { return };
+        match event {
+            TestHostEvent::Discovered(found) => {
+                let TestsDiscoveredNotification { project_path, target_framework, tests, is_last, .. } = found;
+                work.found_count = work.found_count.saturating_add(tests.len());
+                self.tests.read(context).change(move |model| model.add_found(&project_path, &target_framework, tests, is_last));
+            }
+            TestHostEvent::RunStarted(test_count) => {
+                // A host says once that the run begins (TESTEXP-124).
+                let (Some(number), Some(selection), RunPhase::Finding) = (work.run_number, work.selection.clone(), work.phase) else { return };
+                work.phase = RunPhase::Running;
+                work.test_count = Some(test_count);
+                self.tests.read(context).change(move |model| model.begin_run(number, &selection));
+            }
+            TestHostEvent::Results(reported) => {
+                if work.phase != RunPhase::Running {
+                    return;
+                }
+                let TestResultsNotification { started_test_identifiers, results, .. } = reported;
+                self.tests.read(context).change(move |model| {
+                    model.start_tests(&started_test_identifiers);
+                    model.finish_tests(results);
+                });
+            }
+            TestHostEvent::Outputs { warning_count, error_count } => {
+                self.warning_count = self.warning_count.saturating_add(warning_count);
+                self.error_count = self.error_count.saturating_add(error_count);
+            }
+            TestHostEvent::Ended(ending) => self.host_ended(ending, context),
+        }
+        context.notify();
+    }
+
+    /// Takes note that the host of what goes on has ended as `ending` says, and its process is gone.
+    fn host_ended(&mut self, ending: TestHostEnding, context: &mut Context<'_, Self>) {
+        let Some(work) = &self.active else { return };
+        let is_cancelling = work.is_cancelling;
+        if work.run_number.is_some() {
+            let run_ending = match ending {
+                TestHostEnding::Ran(response) => match response.outcome {
+                    TestRequestOutcome::Completed => RunEnding::Finished,
+                    TestRequestOutcome::Cancelled => RunEnding::Cancelled,
+                    TestRequestOutcome::Failed => RunEnding::Failed,
+                },
+                TestHostEnding::Cancelled | TestHostEnding::Discovered(_) => RunEnding::Cancelled,
+                // A process that was asked to stop may end without another word.
+                TestHostEnding::Broken(_) if is_cancelling => RunEnding::Cancelled,
+                TestHostEnding::Broken(reason) => RunEnding::BrokenOff(reason),
+            };
+            self.end_run(run_ending, context);
+            return;
+        }
+        // The process of a host that has found the tests is ended only now, which is work for the operating system that the user interface does not
+        // wait for.
+        if let Some(mut found) = self.active.take() {
+            drop_in_background(found.host.take(), context);
+        }
+        let problem = match ending {
+            TestHostEnding::Discovered(response) => match response.outcome {
+                TestRequestOutcome::Completed => {
+                    self.tests.read(context).change(move |model| model.end_finding(&response.not_built_project_paths));
+                    None
+                }
+                TestRequestOutcome::Cancelled => None,
+                TestRequestOutcome::Failed => Some("The tests could not be looked for. The Tests output says why.".to_owned()),
+            },
+            TestHostEnding::Cancelled | TestHostEnding::Ran(_) => None,
+            TestHostEnding::Broken(_) if is_cancelling => None,
+            TestHostEnding::Broken(reason) => {
+                self.output.append_as(OutputLineKind::Error, [OutputEntry { text: reason.clone(), project_number: None, message: None }]);
+                Some(reason)
+            }
+        };
+        self.finding_problem = problem;
+        context.notify();
+    }
+
+    /// Decides that the run that goes on ends as `ending`. It counts as ended when the rows of the list show that, so that no state says more than they
+    /// do (TESTEXP-110).
+    fn end_run(&mut self, ending: RunEnding, context: &mut Context<'_, Self>) {
+        let Some(work) = &mut self.active else { return };
+        let Some(number) = work.run_number else { return };
+        let is_broken_off = matches!(ending, RunEnding::BrokenOff(_));
+        work.ending = Some(ending);
+        work.limit = None;
+        self.tests.read(context).change(move |model| model.end_run(number, is_broken_off));
+        context.notify();
+    }
+
+    /// Ends the run for good once the rows of the list show how it ended: says so in the status line and in the output, and lets builds go on.
+    fn follow_rows(&mut self, context: &mut Context<'_, Self>) {
+        let tally = self.tests.read(context).rows().tally();
+        let is_shown = |work: &ActiveWork| work.ending.is_some() && work.run_number == Some(tally.number) && tally.is_ended;
+        let Some(work) = self.active.take_if(|work| is_shown(work)) else { return };
+        let (Some(number), Some(ending)) = (work.run_number, work.ending.clone()) else { return };
+        SolutionBuilds::release(context, HOLDER);
+        let duration = work.hosting_started.map_or(Duration::ZERO, |started| started.elapsed());
+        let ended = EndedRun { number, ending, tally, test_count: work.test_count, duration };
+        self.say_how_it_ended(&ended, context);
+        self.last = Some(ended);
+        context.notify();
+    }
+
+    /// Writes how the run `ended` to the output, and when its build did not succeed also to the status bar (TESTEXP-032, TESTEXP-039).
+    fn say_how_it_ended(&self, ended: &EndedRun, context: &mut Context<'_, Self>) {
+        let text = ended.text();
+        let kind = match ended.ending {
+            RunEnding::Finished | RunEnding::Cancelled | RunEnding::NoTests => OutputLineKind::BuildMessage,
+            RunEnding::BuildFailed | RunEnding::Failed | RunEnding::BrokenOff(_) => OutputLineKind::Error,
+        };
+        self.output.append_as(kind, [OutputEntry { text: text.clone(), project_number: None, message: None }]);
+        if ended.ending == RunEnding::BuildFailed {
+            StatusMessage::set(context, text);
+        }
+    }
+
+    /// Handles `test.cancel`: asks the host to stop, and ends it by force when it has not said in time that it has (TESTEXP-034, TESTEXP-039). While the
+    /// build before a run goes on, that build is cancelled, and the run ends with it (TESTEXP-003).
+    fn cancel(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let cancel_limit = self.options.cancel_limit;
+        let Some(work) = self.active.as_mut().filter(|active| !active.is_cancelling && active.ending.is_none()) else {
+            return Err("No tests are running.".to_owned());
+        };
+        work.is_cancelling = true;
+        match (&work.host, work.phase) {
+            (Some(handle), _) => {
+                let run = Arc::clone(handle.run());
+                run.cancel();
+                let limit = context.background_executor().timer(cancel_limit);
+                work.limit = Some(context.background_spawn(async move {
+                    limit.await;
+                    run.end_by_force();
+                }));
+            }
+            (None, RunPhase::Building) => {
+                let outcome = CommandDispatcher::run(CANCEL_BUILD, &CommandArguments::default(), context);
+                tracing::debug!(?outcome, "cancelled the build before a run of tests");
+            }
+            // The tests of the run are being looked up: the run ends when they are known.
+            (None, RunPhase::Finding | RunPhase::Running) => {}
+        }
+        context.notify();
+        Ok(())
+    }
+
+    /// Gives up what goes on without a word about how it ended: its process is ended, and nothing it still says is taken over.
+    fn give_up_active(&mut self, context: &mut Context<'_, Self>) {
+        let Some(work) = self.active.take() else { return };
+        if let Some(handle) = &work.host {
+            self.retired.push(Arc::clone(handle.run()));
+        }
+        // Ending a process is work for the operating system, which the user interface does not wait for.
+        drop_in_background(work.host, context);
+    }
+
+    /// Follows the builds of the solution: a run goes on when its build has ended, and tests are found again after any other build (TESTEXP-010).
+    fn follow_build(&mut self, event: SolutionBuildEvent, context: &mut Context<'_, Self>) {
+        match event {
+            SolutionBuildEvent::Started { .. } => {
+                // The build replaces the files in which tests are being found.
+                if self.active.as_ref().is_some_and(|work| work.run_number.is_none()) {
+                    self.give_up_active(context);
+                    context.notify();
+                }
+            }
+            SolutionBuildEvent::Ended { number, has_succeeded } => {
+                let Some(work) = &self.active else {
+                    self.start_finding(context);
+                    return;
+                };
+                if work.phase != RunPhase::Building || work.build_number != Some(number) {
+                    return;
+                }
+                if work.is_cancelling {
+                    self.end_run(RunEnding::Cancelled, context);
+                } else if has_succeeded {
+                    self.begin_hosting(context);
+                } else {
+                    self.end_run(RunEnding::BuildFailed, context);
+                }
+            }
+        }
+    }
+
+    /// Follows the solution: when another one is open, or none, nothing of the one before stays; and once a solution that a person opened has loaded, its
+    /// tests are found (TESTEXP-010). After an agent opened one they are not looked for by itself (TESTEXP-114).
+    fn follow_solution(&mut self, context: &mut Context<'_, Self>) {
+        let solution = self.solution.read(context);
+        let open_path = solution.session().map(|session| session.solution().path());
+        let (is_loaded, is_opened_by_agent) = (open_path.is_some() && !solution.is_loading(), solution.is_opened_by_agent());
+        if open_path != self.solution_path.as_deref() {
+            self.solution_path = open_path.map(ToOwned::to_owned);
+            self.forget_solution(context);
+        }
+        if is_loaded && !self.has_looked {
+            self.has_looked = true;
+            if !is_opened_by_agent {
+                self.start_finding(context);
+            }
+        }
+    }
+
+    /// Forgets everything of the solution that was open: what went on is given up, and its tests, its last run and its output are gone.
+    fn forget_solution(&mut self, context: &mut Context<'_, Self>) {
+        self.give_up_active(context);
+        SolutionBuilds::release(context, HOLDER);
+        let (retired, output) = (mem::take(&mut self.retired), self.output.clone());
+        context
+            .background_spawn(async move {
+                for run in retired {
+                    run.withdraw();
+                }
+                // The shell emptied the outputs before this was told, so a text may have been written in between.
+                drop(output.clear());
+            })
+            .detach();
+        self.has_looked = false;
+        self.last = None;
+        self.last_selection = None;
+        self.finding_problem = None;
+        self.warning_count = 0;
+        self.error_count = 0;
+        self.tests.read(context).replace_tests(Vec::new());
+        context.notify();
+    }
+
+    /// Returns how far the run that goes on is, as the rows of the list show it; nothing of another run.
+    fn shown_tally(&self, app: &App) -> RunTally {
+        let tally = self.tests.read(app).rows().tally();
+        let is_of_active = self.active.as_ref().is_some_and(|work| work.run_number == Some(tally.number));
+        if is_of_active { tally } else { RunTally::default() }
+    }
+
+    /// Returns what the status line of the window says (TESTEXP-004).
+    pub(crate) fn status_line(&self, app: &App) -> String {
+        let Some(work) = &self.active else {
+            let idle = self.finding_problem.clone().or_else(|| self.last.as_ref().map(EndedRun::text));
+            return idle.unwrap_or_else(|| READY.to_owned());
+        };
+        match work.phase {
+            RunPhase::Building => "Waiting for the build to finish".to_owned(),
+            RunPhase::Finding => format!("Looking for tests: {} found", work.found_count),
+            RunPhase::Running => {
+                let tally = self.shown_tally(app);
+                let test_count = work.test_count.map_or(tally.test_count, |count| usize::try_from(count).unwrap_or(usize::MAX));
+                format!("Running tests: {} of {test_count} finished", tally.finished_count())
+            }
+        }
+    }
+
+    /// Returns how far what goes on is, or `None` while nothing goes on (TESTEXP-005).
+    pub(crate) fn progress(&self, app: &App) -> Option<RunProgress> {
+        let work = self.active.as_ref()?;
+        let Some(test_count) = work.test_count.filter(|count| *count > 0 && work.phase == RunPhase::Running) else {
+            return Some(RunProgress::Unknown);
+        };
+        let finished = u64::try_from(self.shown_tally(app).finished_count()).unwrap_or(u64::MAX);
+        let thousandths = finished.saturating_mul(1_000).checked_div(u64::from(test_count)).unwrap_or(0).min(1_000);
+        Some(RunProgress::Share(f32::from(u16::try_from(thousandths).unwrap_or(1_000)) / 1_000.0))
+    }
+
+    /// Returns the numbers at the right end of the status line: the warnings and the errors that the host of the last or current work wrote
+    /// (TESTEXP-004).
+    pub(crate) fn count_texts(&self) -> [String; 2] {
+        let counted = |count: usize, one: &str, several: &str| if count == 1 { format!("1 {one}") } else { format!("{count} {several}") };
+        [counted(self.warning_count, "Warning", "Warnings"), counted(self.error_count, "Error", "Errors")]
+    }
+
+    /// Returns the state `test-explorer.run` (TESTEXP-112).
+    fn state(&self, app: &App) -> Value {
+        let work = self.active.as_ref();
+        let run = work.filter(|active| active.run_number.is_some());
+        let tally = self.shown_tally(app);
+        json!({
+            "isRunning": run.is_some(),
+            "isFinding": work.is_some_and(|active| active.run_number.is_none()),
+            "number": run.and_then(|active| active.run_number),
+            "phase": work.map(|active| active.phase.name()),
+            "isCancelling": work.is_some_and(|active| active.is_cancelling),
+            "foundCount": work.map(|active| active.found_count),
+            "testCount": run.and_then(|active| active.test_count),
+            "finishedCount": run.map(|_| tally.finished_count()),
+            "last": self.last.as_ref().map(EndedRun::state),
+            "warningCount": self.warning_count,
+            "errorCount": self.error_count,
+            "statusLine": self.status_line(app),
+        })
+    }
+}

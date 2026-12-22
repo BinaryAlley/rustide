@@ -39,8 +39,8 @@ const ARCHITECTURES: [Row; 4] = [
 
 /// The Test menu (TESTEXP-071).
 const TEST_MENU: [Row; 13] = [
-    Row::Red("test.run-all", "Run All Tests", Some("Ctrl+R, A"), Some("run-all-tests-in-view")),
-    Row::Red("test.repeat-last-run", "Repeat Last Run", Some("Ctrl+R, L"), Some("repeat-last-run")),
+    Row::Runs("test.run-all", "Run All Tests", Some("Ctrl+R, A"), Some("run-all-tests-in-view")),
+    Row::Runs("test.repeat-last-run", "Repeat Last Run", Some("Ctrl+R, L"), Some("repeat-last-run")),
     Row::Red("test.debug-all", "Debug All Tests", Some("Ctrl+R, Ctrl+A"), None),
     Row::Red("test.debug-last-run", "Debug Last Run", Some("Ctrl+R, D"), None),
     Row::Runs("test.clear-all-results", "Clear All Test Results", Some("Ctrl+R, Del"), None),
@@ -56,12 +56,12 @@ const TEST_MENU: [Row; 13] = [
 
 /// The menu of the Run button (TESTEXP-030).
 const RUN_MENU: [Row; 14] = [
-    Row::Red("test.run", "Run", Some("Ctrl+R, T"), Some("run-tests")),
-    Row::Red("test.run-all-in-view", "Run All Tests In View", Some("Ctrl+R, V"), Some("run-all-tests-in-view")),
-    Row::Red("test.run-failed", "Run Failed Tests", Some("Ctrl+R, F"), Some("run-failed-tests")),
-    Row::Red("test.run-not-run", "Run Not Run Tests", Some("Ctrl+R, N"), None),
-    Row::Red("test.run-passed", "Run Passed Tests", Some("Ctrl+R, P"), None),
-    Row::Red("test.repeat-last-run", "Repeat Last Run", Some("Ctrl+R, L"), Some("repeat-last-run")),
+    Row::Runs("test.run", "Run", Some("Ctrl+R, T"), Some("run-tests")),
+    Row::Runs("test.run-all-in-view", "Run All Tests In View", Some("Ctrl+R, V"), Some("run-all-tests-in-view")),
+    Row::Runs("test.run-failed", "Run Failed Tests", Some("Ctrl+R, F"), Some("run-failed-tests")),
+    Row::Runs("test.run-not-run", "Run Not Run Tests", Some("Ctrl+R, N"), None),
+    Row::Runs("test.run-passed", "Run Passed Tests", Some("Ctrl+R, P"), None),
+    Row::Runs("test.repeat-last-run", "Repeat Last Run", Some("Ctrl+R, L"), Some("repeat-last-run")),
     Row::Red("test.run-until-failure", "Run Until Failure", Some("Ctrl+R, U"), None),
     Row::Line,
     Row::Red("test.debug", "Debug", Some("Ctrl+R, Ctrl+T"), Some("debug-tests")),
@@ -92,7 +92,7 @@ const ADD_TO_PLAYLIST: [Row; 1] = [Row::Red("test.add-to-playlist", "New Playlis
 
 /// The context menu of a test (TESTEXP-060).
 const TEST_CONTEXT_MENU: [Row; 10] = [
-    Row::Red("test.run", "Run", Some("Ctrl+R, T"), Some("run-tests")),
+    Row::Runs("test.run", "Run", Some("Ctrl+R, T"), Some("run-tests")),
     Row::Red("test.debug", "Debug", Some("Ctrl+R, Ctrl+T"), Some("debug-tests")),
     Row::Red("test.run-until-failure", "Run Until Failure", Some("Ctrl+R, U"), None),
     Row::Runs("test.clear-results", "Clear Test Results", Some("Del"), None),
@@ -106,7 +106,7 @@ const TEST_CONTEXT_MENU: [Row; 10] = [
 
 /// The context menu of a group (TESTEXP-060).
 const GROUP_CONTEXT_MENU: [Row; 13] = [
-    Row::Red("test.run", "Run", Some("Ctrl+R, T"), Some("run-tests")),
+    Row::Runs("test.run", "Run", Some("Ctrl+R, T"), Some("run-tests")),
     Row::Red("test.debug", "Debug", Some("Ctrl+R, Ctrl+T"), Some("debug-tests")),
     Row::Red("test.run-until-failure", "Run Until Failure", Some("Ctrl+R, U"), None),
     Row::Runs("test.clear-results", "Clear Test Results", Some("Del"), None),

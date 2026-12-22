@@ -12,9 +12,12 @@ autotests = false
 fixtures = ["dep:rustide-testkit"]
 
 [dependencies]
+async-channel.workspace = true
 gpui.workspace = true
 parking_lot.workspace = true
 rustide-commands.workspace = true
+rustide-host-protocol.workspace = true
+rustide-platform.workspace = true
 rustide-testkit = { workspace = true, optional = true }
 rustide-theme.workspace = true
 rustide-user-interface.workspace = true

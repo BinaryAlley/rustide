@@ -2,12 +2,15 @@
 
 mod clearing_results;
 mod details;
+mod finding_tests;
 mod folding_groups;
 mod hostile_input;
 mod listing_tests;
 mod many_tests;
 mod menus;
+mod running_tests;
 mod sample_document;
 mod selecting_rows;
 mod test_explorer_shell;
 mod test_explorer_window;
+mod test_host;

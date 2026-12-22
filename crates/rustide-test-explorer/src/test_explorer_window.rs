@@ -3,19 +3,20 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
+    App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
     Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, point, px, relative,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockingService, GroupPlace, ListRows as _, MenuPopup,
     MenuPopupEvent, NavigationService, RegistrationError, RowExpansion, SelectionChange, SolutionService, StateRegistry, ToolWindowEntry, ToolWindowId,
-    ToolWindowNavigation, menu_rows_state, register_tool_window, to_color, tool_window, tool_window_toolbar, toolbar_state,
+    ToolWindowNavigation, menu_rows_state, moving_line, register_tool_window, to_color, to_pixels, tool_window, tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
 use crate::{
-    TestExplorerService,
+    TestExplorerOptions, TestExplorerService,
     open_menu::OpenMenu,
     test_columns::test_content,
     test_commands::{
@@ -25,7 +26,8 @@ use crate::{
     test_counter::TestCounter,
     test_details::TestDetails,
     test_rows::{TestRow, TestRows},
-    test_toolbar::{MenuButtons, READY, details_items, run_items, view_items},
+    test_run_service::{RunProgress, TestRunService},
+    test_toolbar::{MenuButtons, details_items, run_items, view_items},
 };
 
 /// The Test Explorer's tool window identifier.
@@ -43,16 +45,23 @@ const LIST_SHARE: f32 = 0.52;
 /// What stands in place of the rows while the open solution has no tests (TESTEXP-013).
 const NO_TESTS: &str = "No tests were found: add a test project to the solution, or build the solution.";
 
-/// Adds the Test Explorer to `app`: its commands, the rows of the Test menu, the tool window in `docking`, which View > Test Explorer shows, and the states
-/// `test-explorer.window` and `test-explorer.tests`. What the window shows without tests depends on whether a solution is open in `solution`.
+/// Adds the Test Explorer to `app`: its commands, the rows of the Test menu, the tool window in `docking`, which View > Test Explorer shows, the output
+/// "Tests", and the states `test-explorer.window`, `test-explorer.tests` and `test-explorer.run`. The tests of the solution that is open in `solution` are
+/// found and run as `options` say.
 ///
 /// # Errors
 ///
 /// Returns a [`RegistrationError`] when something with the same name is registered already, so also when this is called twice.
-pub fn register_test_explorer(app: &mut App, solution: &Entity<SolutionService>, docking: &Entity<DockingService>) -> Result<(), RegistrationError> {
+pub fn register_test_explorer(
+    app: &mut App,
+    solution: &Entity<SolutionService>,
+    docking: &Entity<DockingService>,
+    options: TestExplorerOptions,
+) -> Result<(), RegistrationError> {
     register_test_menu(app)?;
     let service = TestExplorerService::global(app);
-    let window = app.new(|context| TestExplorerWindow::new(service.clone(), solution, docking, context));
+    let run = TestRunService::register(app, solution, &service, options)?;
+    let window = app.new(|context| TestExplorerWindow::new((service.clone(), run), solution, docking, context));
     let mut handlers = TestExplorerService::handlers(&service);
     handlers.extend(TestExplorerWindow::handlers(&window));
     register_implemented(app, &handlers)?;
@@ -61,7 +70,7 @@ pub fn register_test_explorer(app: &mut App, solution: &Entity<SolutionService>,
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Test Explorer's window: its toolbar with each control's command, tooltip, whether it is enabled and whether it is implemented; the status line; the counters, each with its name (all, passed, failed, skipped or notRun), its number and its tooltip; the columns; the rows on the screen with the text of each column; the text in place of rows; how many rows are selected; the details of the one selected row, where a text is given as far as it is kept and a field beside it says whether it was cut; and the open menu with its rows. The state test-explorer.tests holds all rows.",
+        "The Test Explorer's window: its toolbar with each control's command, tooltip, whether it is enabled and whether it is implemented; the status line with the numbers of warnings and errors at its right end, and its progress line (moving, growing or null); the counters, each with its name (all, passed, failed, skipped or notRun), its number and its tooltip; the columns; the rows on the screen with the text of each column; the text in place of rows; how many rows are selected; the details of the one selected row, where a text is given as far as it is kept and a field beside it says whether it was cut; and the open menu with its rows. The state test-explorer.tests holds all rows.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -91,6 +100,8 @@ fn navigation(window: &Entity<TestExplorerWindow>) -> ToolWindowNavigation {
 struct TestExplorerWindow {
     /// The tests.
     service: Entity<TestExplorerService>,
+    /// What finds and runs the tests.
+    run: Entity<TestRunService>,
     /// The open solution.
     solution: Entity<SolutionService>,
     /// The tool windows, which know whether this one can be seen.
@@ -114,9 +125,9 @@ struct TestExplorerWindow {
 }
 
 impl TestExplorerWindow {
-    /// Creates the window that shows the tests of `service`.
+    /// Creates the window that shows the tests of `service` and how far `run` is with finding and running them.
     fn new(
-        service: Entity<TestExplorerService>,
+        (service, run): (Entity<TestExplorerService>, Entity<TestRunService>),
         solution: &Entity<SolutionService>,
         docking: &Entity<DockingService>,
         context: &mut Context<'_, Self>,
@@ -129,10 +140,12 @@ impl TestExplorerWindow {
         let subscriptions = vec![
             context.observe(&service, |this, _, context| this.refresh(context)),
             context.observe(solution, |this, _, context| this.refresh(context)),
+            context.observe(&run, |_, _, context| context.notify()),
             context.subscribe(&list, |this, _, event: &ColumnListEvent<u64>, context| this.handle_list_event(*event, context)),
         ];
         let window = Self {
             service,
+            run,
             solution: solution.clone(),
             docking: docking.clone(),
             list,
@@ -326,15 +339,18 @@ impl TestExplorerWindow {
         let service = self.service.read(app);
         let list = self.list.read(app);
         let rows = if self.docking.read(app).is_shown(TEST_EXPLORER_WINDOW) { list.rows_state(app) } else { json!([]) };
+        let run = self.run.read(app);
         let controls = |items: Value| items.as_array().cloned().unwrap_or_default();
-        let mut toolbar = controls(toolbar_state(&run_items(self.open_menu, &self.buttons, app), app));
+        let mut toolbar = controls(toolbar_state(&run_items((self.open_menu, run.is_cancel_shown()), &self.buttons, app), app));
         toolbar.push(json!({ "kind": "counters" }));
         toolbar.extend(controls(toolbar_state(&view_items(self.open_menu, &self.buttons, &ActiveTheme::of(app).metrics, app), app)));
         let counters: Vec<Value> = TestCounter::all(service.rows()).into_iter().map(TestCounter::state).collect();
         let open_menu = self.open_menu.map(|menu| json!({ "kind": menu.name(), "rows": menu_rows_state(&menu.rows(), app) }));
         json!({
             "toolbar": toolbar,
-            "statusLine": READY,
+            "statusLine": run.status_line(app),
+            "statusCounts": run.count_texts(),
+            "progressLine": run.progress(app).map(RunProgress::name),
             "counters": counters,
             "columns": list.columns_state(),
             "rows": rows,
@@ -343,6 +359,42 @@ impl TestExplorerWindow {
             "details": TestDetails::of(service).state(&toolbar_state(&details_items(app), app)),
             "openMenu": open_menu,
         })
+    }
+}
+
+impl TestExplorerWindow {
+    /// Returns the status line: what goes on or how the last run ended, at its right end the warnings and the errors (TESTEXP-004), and along its lower
+    /// edge the progress line, of which a part moves until the number of tests is known and which grows from then on (TESTEXP-005).
+    fn render_status_line(&self, theme: &Theme, app: &App) -> Div {
+        let metrics = &theme.metrics;
+        let run = self.run.read(app);
+        let progress_line = run.progress(app).map(|progress| {
+            let line = match progress {
+                RunProgress::Unknown => moving_line("test-explorer-progress", app),
+                RunProgress::Share(share) => div()
+                    .debug_selector(|| "test-explorer-progress".to_owned())
+                    .w(relative(share))
+                    .h(to_pixels(metrics.search_progress_height))
+                    .bg(to_color(theme.colors.accent))
+                    .into_any_element(),
+            };
+            div().absolute().bottom_0().left_0().right_0().child(line)
+        });
+        let status_counts = div().flex().flex_row().flex_none().gap(px(metrics.list_cell_inset.get())).children(run.count_texts());
+        div()
+            .debug_selector(|| "test-explorer-status-line".to_owned())
+            .relative()
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .gap(px(metrics.list_cell_inset.get()))
+            .h(px(metrics.test_explorer_status_height.get()))
+            .px(px(metrics.list_cell_inset.get()))
+            .text_color(to_color(theme.colors.text_primary))
+            .child(div().flex_1().min_w_0().truncate().child(run.status_line(app)))
+            .child(status_counts)
+            .children(progress_line)
     }
 }
 
@@ -359,19 +411,11 @@ impl Render for TestExplorerWindow {
         let metrics = &theme.metrics;
         let counters = TestCounter::all(self.service.read(context).rows());
         let details = TestDetails::of(self.service.read(context));
-        let toolbar = tool_window_toolbar(run_items(self.open_menu, &self.buttons, context), context)
+        let is_cancel_shown = self.run.read(context).is_cancel_shown();
+        let toolbar = tool_window_toolbar(run_items((self.open_menu, is_cancel_shown), &self.buttons, context), context)
             .child(TestCounter::render_all(&counters, &theme, window))
             .children(view_items(self.open_menu, &self.buttons, metrics, context));
-        let status_line = div()
-            .debug_selector(|| "test-explorer-status-line".to_owned())
-            .flex()
-            .flex_row()
-            .flex_none()
-            .items_center()
-            .h(px(metrics.test_explorer_status_height.get()))
-            .px(px(metrics.list_cell_inset.get()))
-            .text_color(to_color(theme.colors.text_primary))
-            .child(READY);
+        let status_line = self.render_status_line(&theme, context);
         let details_pane = div()
             .id("test-explorer-details")
             .flex()

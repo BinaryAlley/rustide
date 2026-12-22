@@ -7,6 +7,7 @@ use rustide_user_interface::{CellTone, ColumnListContent, ColumnWidth, ListCell,
 use crate::{
     TestItem, TestState,
     test_duration::{duration_text, is_slow},
+    test_progress::TestProgress,
     test_rows::TestRows,
 };
 
@@ -39,8 +40,10 @@ fn cells(rows: &TestRows, position: usize) -> Vec<ListCell> {
     let is_slow_test = row.test.is_some() && !row.is_outdated && row.duration_microseconds.is_some_and(is_slow);
     let duration = row.duration_microseconds.map_or_else(String::new, duration_text);
     let traits = row.test.as_deref().map_or_else(String::new, traits_text);
+    // While the row waits or runs in the run that goes on, the clock or the ring stands in place of its state (TESTEXP-024).
+    let icon = row.progress.map_or_else(|| row.state.icon(row.is_outdated), TestProgress::icon);
     vec![
-        ListCell::text(&row.name).at_level(row.level).in_tree(row.expansion).with_leading_icon(row.state.icon(row.is_outdated)).with_tone(tone),
+        ListCell::text(&row.name).at_level(row.level).in_tree(row.expansion).with_leading_icon(icon).with_tone(tone),
         ListCell::text(&duration).aligned_right().with_tone(if is_slow_test { CellTone::Warning } else { tone }),
         ListCell::text(&traits).with_tone(tone),
         ListCell::text(row.message().unwrap_or_default()).with_tone(tone),

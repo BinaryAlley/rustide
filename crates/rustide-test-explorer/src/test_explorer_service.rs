@@ -1,9 +1,9 @@
 //! The [`TestExplorerService`] type.
 
-use std::{mem, path::PathBuf, rc::Rc, sync::Arc};
+use std::{mem, path::PathBuf, rc::Rc};
 
-use gpui::{App, AppContext as _, Context, Entity, Global};
-use parking_lot::Mutex;
+use async_channel::{Receiver, Sender};
+use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
     CommandDispatcher, CommandEnablement, CommandHandler, FileAccess, ListSelection, RegistrationError, RowExpansion, SelectionChange, SolutionService,
@@ -20,6 +20,7 @@ use crate::{
     },
     test_duration::duration_text,
     test_model::TestModel,
+    test_progress::TestProgress,
     test_rows::{TestRow, TestRows},
 };
 
@@ -28,19 +29,24 @@ struct MainTestExplorer(Entity<TestExplorerService>);
 
 impl Global for MainTestExplorer {}
 
+/// Something that is done to the tests on a background thread.
+type ModelChange = Box<dyn FnOnce(&mut TestModel) + Send>;
+
 /// The tests of the open solution with their results, and what of them the Test Explorer shows: which groups are unfolded and which rows are selected.
 ///
 /// Whatever finds or runs tests hands them over here, with [`Self::replace_tests`] and [`Self::report`]; that need not be a .NET test project. The tests can
-/// be tens of thousands, so nothing here works through them on the user interface thread: each change is made on a background thread, which also makes the
-/// rows that the list shows afterwards.
+/// be tens of thousands, so nothing here works through them on the user interface thread: the changes are made on a background thread, in the order in which
+/// they were asked for, and that thread also makes the rows that the list shows afterwards. Changes that wait together are shown together.
 #[derive(Debug)]
 pub struct TestExplorerService {
-    /// The tests and their tree. Only background threads lock it.
-    model: Arc<Mutex<TestModel>>,
+    /// Takes the changes, in their order.
+    changes: Sender<ModelChange>,
     /// The rows that the list shows.
     rows: TestRows,
     /// Which of the rows are selected.
     selection: ListSelection<TestRows>,
+    /// Makes the changes and shows the rows. It owns the tests and their tree.
+    _changing: Task<()>,
 }
 
 impl TestExplorerService {
@@ -49,19 +55,48 @@ impl TestExplorerService {
         if let Some(main) = app.try_global::<MainTestExplorer>() {
             return main.0.clone();
         }
-        let service = app.new(|_| Self { model: Arc::default(), rows: TestRows::default(), selection: ListSelection::default() });
+        let service = app.new(|context| {
+            let (changes, waiting) = async_channel::unbounded();
+            Self { changes, rows: TestRows::default(), selection: ListSelection::default(), _changing: Self::make_changes(waiting, context) }
+        });
         app.set_global(MainTestExplorer(service.clone()));
         service
     }
 
+    /// Returns what makes each of the changes `waiting` to the tests, all that wait at once on a background thread, and then shows the rows.
+    fn make_changes(waiting: Receiver<ModelChange>, context: &Context<'_, Self>) -> Task<()> {
+        context.spawn(async move |service, task_context| {
+            let mut model = TestModel::default();
+            while let Ok(first) = waiting.recv().await {
+                let mut together = vec![first];
+                while let Ok(next) = waiting.try_recv() {
+                    together.push(next);
+                }
+                let changed = task_context.background_executor().spawn(async move {
+                    for change in together {
+                        change(&mut model);
+                    }
+                    let rows = model.snapshot();
+                    (model, rows)
+                });
+                let (returned, rows) = changed.await;
+                model = returned;
+                if service.update(task_context, |this, update_context| this.show(rows, update_context)).is_err() {
+                    tracing::debug!("the Test Explorer's service was dropped before its rows were made");
+                    return;
+                }
+            }
+        })
+    }
+
     /// Takes `tests` as all tests of the solution. A test that was there before keeps its result, and groups stay as they were folded.
-    pub fn replace_tests(&mut self, tests: Vec<TestItem>, context: &mut Context<'_, Self>) {
-        self.change(context, move |model| model.replace_tests(tests));
+    pub fn replace_tests(&self, tests: Vec<TestItem>) {
+        self.change(move |model| model.replace_tests(tests));
     }
 
     /// Takes the results `reports`. One for a test that is not there is left out.
-    pub fn report(&mut self, reports: Vec<TestReport>, context: &mut Context<'_, Self>) {
-        self.change(context, move |model| model.report(reports));
+    pub fn report(&self, reports: Vec<TestReport>) {
+        self.change(move |model| model.report(reports));
     }
 
     /// Returns the rows that the list shows.
@@ -81,23 +116,22 @@ impl TestExplorerService {
         selected.into_iter().map(|(_, row)| row).collect()
     }
 
-    /// Makes `change` to the tests on a background thread, and shows the rows as they are afterwards.
-    fn change(&self, context: &mut Context<'_, Self>, change: impl FnOnce(&mut TestModel) + Send + 'static) {
-        let model = Arc::clone(&self.model);
-        let changed = context.background_spawn(async move {
-            let mut locked = model.lock();
-            change(&mut locked);
-            locked.snapshot()
+    /// Makes `change` to the tests on a background thread, after the changes asked for before, and shows the rows as they are afterwards.
+    pub(crate) fn change(&self, change: impl FnOnce(&mut TestModel) + Send + 'static) {
+        if self.changes.try_send(Box::new(change)).is_err() {
+            tracing::debug!("a change of the tests was dropped because nothing makes changes any more");
+        }
+    }
+
+    /// Asks `question` of the tests as they are after the changes asked for before, and returns what receives the answer.
+    pub(crate) fn ask<Answer: Send + 'static>(&self, question: impl FnOnce(&mut TestModel) -> Answer + Send + 'static) -> Receiver<Answer> {
+        let (answering, answer) = async_channel::bounded(1);
+        self.change(move |model| {
+            if answering.try_send(question(model)).is_err() {
+                tracing::debug!("nobody waits for an answer about the tests any more");
+            }
         });
-        context
-            .spawn(async move |service, task_context| {
-                let rows = changed.await;
-                let shown = service.update(task_context, |this, update_context| this.show(rows, update_context));
-                if shown.is_err() {
-                    tracing::debug!("the Test Explorer's service was dropped before its rows were made");
-                }
-            })
-            .detach();
+        answer
     }
 
     /// Shows `rows`, unless later ones are shown already (AGENTS.md rule 25).
@@ -124,6 +158,15 @@ impl TestExplorerService {
         self.rows.row(key).map(|row| vec![row]).ok_or_else(|| format!("The list shows no row with the key {key}."))
     }
 
+    /// Returns the keys of the rows that a command with `arguments` acts on: the one its argument `row` names, or else the selected ones.
+    ///
+    /// # Errors
+    ///
+    /// Returns what to tell whoever ran the command when `row` names no row that the list shows.
+    pub(crate) fn keys_of(&self, arguments: &CommandArguments) -> Result<Vec<u64>, String> {
+        Ok(self.rows_of(arguments)?.into_iter().map(|row| row.key).collect())
+    }
+
     /// Handles `test.select`: selects the row that `row` names, or the tests whose fully qualified names `fullNames` lists, one in a line.
     fn run_select(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let change = match arguments.get("selection") {
@@ -140,8 +183,7 @@ impl TestExplorerService {
         if arguments.get("row").is_none() {
             return Err("The command needs row, the key of a row, or fullNames, the fully qualified names of tests.".to_owned());
         }
-        let keys: Vec<u64> = self.rows_of(arguments)?.into_iter().map(|row| row.key).collect();
-        for key in keys {
+        for key in self.keys_of(arguments)? {
             self.select(key, change, context);
         }
         Ok(())
@@ -163,7 +205,7 @@ impl TestExplorerService {
 
     /// Handles `test.expand` and `test.collapse`: unfolds or folds the groups among the rows the command acts on, with all groups in them unless the argument
     /// `deep` is `false`.
-    fn run_set_expanded(&self, arguments: &CommandArguments, is_expanded: bool, context: &mut Context<'_, Self>) -> Result<(), String> {
+    fn run_set_expanded(&self, arguments: &CommandArguments, is_expanded: bool) -> Result<(), String> {
         let is_deep = match arguments.get("deep") {
             None | Some("true") => true,
             Some("false") => false,
@@ -173,17 +215,17 @@ impl TestExplorerService {
         if groups.is_empty() {
             return Err("No group is selected.".to_owned());
         }
-        self.change(context, move |model| model.set_expanded(&groups, is_expanded, is_deep));
+        self.change(move |model| model.set_expanded(&groups, is_expanded, is_deep));
         Ok(())
     }
 
     /// Handles `test.clear-results`: makes the tests of the rows the command acts on not run.
-    fn run_clear_results(&self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let rows: Vec<u64> = self.rows_of(arguments)?.into_iter().map(|row| row.key).collect();
+    fn run_clear_results(&self, arguments: &CommandArguments) -> Result<(), String> {
+        let rows = self.keys_of(arguments)?;
         if rows.is_empty() {
             return Err("No test is selected.".to_owned());
         }
-        self.change(context, move |model| model.clear_results(Some(&rows)));
+        self.change(move |model| model.clear_results(Some(&rows)));
         Ok(())
     }
 
@@ -219,6 +261,7 @@ impl TestExplorerService {
             "kind": row.kind.name(),
             "testCount": row.test_count,
             "state": row.state.name(),
+            "progress": row.progress.map(TestProgress::name),
             "isOutdated": row.is_outdated,
             "duration": row.duration_microseconds.map(duration_text),
             "durationMicroseconds": row.duration_microseconds,
@@ -246,8 +289,8 @@ impl TestExplorerService {
             let handling = service.clone();
             Rc::new(move |arguments, handler_app| handling.update(handler_app, |this, context| handle(this, arguments, context)))
         };
-        let clear_all: fn(&mut Self, &CommandArguments, &mut Context<'_, Self>) -> Result<(), String> = |this, _, context| {
-            this.change(context, |model| model.clear_results(None));
+        let clear_all: fn(&mut Self, &CommandArguments, &mut Context<'_, Self>) -> Result<(), String> = |this, _, _| {
+            this.change(|model| model.clear_results(None));
             Ok(())
         };
         let going = service.clone();
@@ -258,32 +301,33 @@ impl TestExplorerService {
         });
         vec![
             (SELECT, handler(Self::run_select)),
-            (EXPAND, handler(|this, arguments, context| this.run_set_expanded(arguments, true, context))),
-            (COLLAPSE, handler(|this, arguments, context| this.run_set_expanded(arguments, false, context))),
+            (EXPAND, handler(|this, arguments, _| this.run_set_expanded(arguments, true))),
+            (COLLAPSE, handler(|this, arguments, _| this.run_set_expanded(arguments, false))),
             (
                 EXPAND_ALL,
-                handler(|this, _, context| {
-                    this.change(context, TestModel::expand_all);
+                handler(|this, _, _| {
+                    this.change(TestModel::expand_all);
                     Ok(())
                 }),
             ),
             (
                 COLLAPSE_ALL,
-                handler(|this, _, context| {
-                    this.change(context, TestModel::collapse_all);
+                handler(|this, _, _| {
+                    this.change(TestModel::collapse_all);
                     Ok(())
                 }),
             ),
-            (CLEAR_RESULTS, handler(|this, arguments, context| this.run_clear_results(arguments, context))),
+            (CLEAR_RESULTS, handler(|this, arguments, _| this.run_clear_results(arguments))),
             (CLEAR_ALL_RESULTS_IN_VIEW, handler(clear_all)),
             (CLEAR_ALL_RESULTS, handler(clear_all)),
             (GO_TO_TEST, go_to_test),
         ]
     }
 
-    /// Registers the state `test-explorer.tests`, and says when the commands of the Test Explorer can run: those that act on all tests while there are
-    /// tests, those that act on one test while one is selected, and those that run tests while a solution is open in `solution`. Nothing can be repeated
-    /// and no filter is on yet, so Repeat Last Run, Debug Last Run and Clear All Filters cannot run (TESTEXP-002, TESTEXP-030).
+    /// Registers the state `test-explorer.tests`, and says when the commands of the Test Explorer that do not start or cancel a run can run: those that act
+    /// on all tests while there are tests, those that act on one test while one is selected, and those that will run tests in another way while a solution
+    /// is open in `solution`. No run can be repeated under the debugger and no filter is on yet, so Debug Last Run and Clear All Filters cannot run
+    /// (TESTEXP-002, TESTEXP-030).
     ///
     /// # Errors
     ///
@@ -313,7 +357,7 @@ impl TestExplorerService {
         StateRegistry::register_long(
             app,
             "test-explorer.tests",
-            "The rows of the Test Explorer's list, top to bottom, groups and tests alike, without what is in folded groups: those from firstRow on out of rowCount, each with its key, level, name, kind (project, namespace, class, method or test), number of tests, state (failed, skipped, passed or notRun), whether its results are outdated, duration, first line of the message as far as it is kept and whether the message was cut, whether it is folded and whether it is selected, and for a test its fully qualified name, project, target framework, file and line; and testCount, the number of all tests.",
+            "The rows of the Test Explorer's list, top to bottom, groups and tests alike, without what is in folded groups: those from firstRow on out of rowCount, each with its key, level, name, kind (project, namespace, class, method or test), number of tests, state (failed, skipped, passed or notRun), progress in the run that goes on (waiting or running, otherwise null), whether its results are outdated, duration, first line of the message as far as it is kept and whether the message was cut, whether it is folded and whether it is selected, and for a test its fully qualified name, project, target framework, file and line; and testCount, the number of all tests.",
             Rc::new(move |reader_app, part| listed.read(reader_app).tests_state(part)),
         )
         .map_err(|id| RegistrationError::DuplicateState { id })

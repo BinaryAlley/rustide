@@ -4,7 +4,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use rustide_user_interface::{ListRows, RowExpansion};
 
-use crate::{TestItem, TestState, result_text::ResultTexts};
+use crate::{TestItem, TestState, result_text::ResultTexts, run_tally::RunTally, test_progress::TestProgress};
 
 /// What a row of the list stands for (TESTEXP-020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -53,6 +53,8 @@ pub(crate) struct TestRow {
     pub(crate) counts: [usize; 4],
     /// The state of the test, or the one a group takes from its tests (TESTEXP-024).
     pub(crate) state: TestState,
+    /// How far the test is in the run that goes on, or the one a group takes from its tests; `None` for a row that the run does not wait for.
+    pub(crate) progress: Option<TestProgress>,
     /// Whether every result the row stands for is outdated.
     pub(crate) is_outdated: bool,
     /// How long the test took, or all tests of a group that have a result together; `None` while none has one.
@@ -94,13 +96,21 @@ struct SharedRows {
     positions: HashMap<u64, usize>,
     /// How many tests are in each state, folded away or not, in the order of [`TestState::ALL`].
     counts: [usize; 4],
+    /// How far the run is that these rows show.
+    tally: RunTally,
 }
 
 impl TestRows {
-    /// Creates the rows `rows` of the change number `sequence` of the model, whose tests are in the states `counts` says.
-    pub(crate) fn new(sequence: u64, rows: Vec<TestRow>, counts: [usize; 4]) -> Self {
+    /// Creates the rows `rows` of the change number `sequence` of the model, whose tests are in the states `counts` says, and which show the run as far as
+    /// `tally` says.
+    pub(crate) fn new(sequence: u64, rows: Vec<TestRow>, counts: [usize; 4], tally: RunTally) -> Self {
         let positions = rows.iter().enumerate().map(|(position, row)| (row.key, position)).collect();
-        Self { shared: Arc::new(SharedRows { sequence, rows, positions, counts }) }
+        Self { shared: Arc::new(SharedRows { sequence, rows, positions, counts, tally }) }
+    }
+
+    /// Returns how far the run is that these rows show.
+    pub(crate) fn tally(&self) -> RunTally {
+        self.shared.tally
     }
 
     /// Returns which of the model's changes these rows show.

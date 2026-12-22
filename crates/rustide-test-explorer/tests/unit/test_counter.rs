@@ -3,11 +3,11 @@
 use serde_json::json;
 
 use super::TestCounter;
-use crate::{TestState, test_rows::TestRows};
+use crate::{TestState, run_tally::RunTally, test_rows::TestRows};
 
 /// Returns rows that only know how many tests are in each state: `failed`, `skipped`, `passed` and `not_run`.
 fn rows_with(failed: usize, skipped: usize, passed: usize, not_run: usize) -> TestRows {
-    TestRows::new(1, Vec::new(), [failed, skipped, passed, not_run])
+    TestRows::new(1, Vec::new(), [failed, skipped, passed, not_run], RunTally::default())
 }
 
 /// Covers TESTEXP-040: all tests, the passed and the failed ones are always counted, the skipped ones and those that did not run only while there are any.

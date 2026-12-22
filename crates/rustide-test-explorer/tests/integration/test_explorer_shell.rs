@@ -3,28 +3,59 @@
 //! The commands are those of TESTEXP-113 and the states those of TESTEXP-112, whose fields are named here: see [`WINDOW_STATE`] and [`TESTS_STATE`]. The debug
 //! selectors are fixed here as well; only tests use them.
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    rc::Rc,
+    thread,
+    time::{Duration, Instant},
+};
 
-use gpui::{AppContext as _, Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, TestAppContext, VisualTestContext, px, size};
-use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use gpui::{App, AppContext as _, Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, TestAppContext, VisualTestContext, px, size};
+use rustide_commands::{Command, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_host_protocol::MessageToHost;
 use rustide_test_explorer::{
-    TestExplorerService, TestItem, TestReport, TestState,
+    TestExplorerOptions, TestExplorerService, TestItem, TestReport, TestState,
     fixtures::{TestItemFixture, TestItemOverrides},
     register_test_explorer,
 };
 use rustide_testkit::Override;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, MainWindow, SolutionService, StatePart, StateRegistry,
-    StatusMessage, install_key_bindings, register_docking_commands, register_document_editor, register_shell_commands, register_shell_states,
+    ActiveTheme, CommandDispatcher, CommandHandler, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, MainWindow, OutputService,
+    SolutionBuildEvent, SolutionBuilds, SolutionService, StartingCommandHandler, StatePart, StateRegistry, StatusMessage, install_key_bindings,
+    register_docking_commands, register_document_editor, register_shell_commands, register_shell_states,
 };
-use rustide_workspace::{HostLaunchOptions, fixtures::SampleSolutionLoad};
+use rustide_workspace::{
+    HostLaunchOptions,
+    fixtures::{FakeHostProcess, FakeLanguageHost, SampleSolutionLoad},
+};
 use serde_json::{Value, json};
 
-use crate::sample_document::SampleDocument;
+use crate::{
+    sample_document::SampleDocument,
+    test_host::{discovered, finding_ended},
+};
 
-/// The state of the window. It has the fields `toolbar`, `statusLine`, `counters`, `columns`, `rows`, `message`, `selectedCount`, `details` and `openMenu`.
+/// The state of the window. It has the fields `toolbar`, `statusLine`, `statusCounts`, `progressLine`, `counters`, `columns`, `rows`, `message`,
+/// `selectedCount`, `details` and `openMenu`.
 pub(crate) const WINDOW_STATE: &str = "test-explorer.window";
+
+/// The state of finding and running tests (TESTEXP-112). It has the fields `isRunning`, `isFinding`, `number`, `phase`, `isCancelling`, `foundCount`,
+/// `testCount`, `finishedCount`, `last`, `warningCount`, `errorCount` and `statusLine`.
+pub(crate) const RUN_STATE: &str = "test-explorer.run";
+
+/// The command of the feature that builds, which a run of tests uses when there is one.
+pub(crate) const BUILD_SOLUTION: &str = "build.build-solution";
+
+/// The command that cancels a build.
+pub(crate) const CANCEL_BUILD: &str = "build.cancel";
+
+/// How long a host that was asked to stop gets in these tests before it is ended by force.
+pub(crate) const CANCEL_LIMIT: Duration = Duration::from_millis(40);
+
+/// How long to wait for what a host brings. It only guards against a test hanging.
+const WAIT_LIMIT: Duration = Duration::from_secs(20);
 
 /// The long state with the rows of the list (TESTEXP-112).
 pub(crate) const TESTS_STATE: &str = "test-explorer.tests";
@@ -74,6 +105,15 @@ pub(crate) const SAMPLE_ROWS: [(usize, &str); 10] = [
 /// The size of the main window: high enough for the part below the documents to show all rows of [`SAMPLE_ROWS`].
 const WINDOW_SIZE: (f32, f32) = (1600.0, 1600.0);
 
+/// What the commands that stand for the feature that builds did ([`TestExplorerShell::add_build_commands`]).
+#[derive(Debug, Default)]
+pub(crate) struct FakeBuilds {
+    /// The numbers of the builds that Build Solution started.
+    pub(crate) started: Rc<RefCell<Vec<u64>>>,
+    /// How often Cancel ran.
+    pub(crate) cancel_count: Rc<Cell<usize>>,
+}
+
 /// The shell with the Test Explorer and an editor for any file that only has a caret.
 pub(crate) struct TestExplorerShell {
     /// The application.
@@ -86,6 +126,8 @@ pub(crate) struct TestExplorerShell {
     documents: Entity<DocumentWell>,
     /// The views of the documents opened so far.
     opened: Rc<RefCell<Vec<Entity<SampleDocument>>>>,
+    /// Plays every host that finds or runs tests. A host that no test takes is never ready, so that nothing happens by itself.
+    pub(crate) host: FakeLanguageHost,
 }
 
 impl TestExplorerShell {
@@ -99,6 +141,8 @@ impl TestExplorerShell {
         let opened: Rc<RefCell<Vec<Entity<SampleDocument>>>> = Rc::default();
         let editor_opened = Rc::clone(&opened);
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+        let host = FakeLanguageHost::default();
+        let test_options = TestExplorerOptions::with_connection(host.connector()).with_cancel_limit(CANCEL_LIMIT);
         let (solution, documents, docking) = context.update(|app| {
             app.set_global(ActiveTheme(Theme::dark()));
             app.set_global(StatusMessage::default());
@@ -120,10 +164,15 @@ impl TestExplorerShell {
                     }),
                 },
             );
-            register_test_explorer(app, &solution, &docking).map_err(|error| error.to_string())?;
+            register_test_explorer(app, &solution, &docking, test_options).map_err(|error| error.to_string())?;
             Ok::<_, String>((solution, documents, docking))
         })?;
-        Ok(Self { context, solution, docking, documents, opened })
+        Ok(Self { context, solution, docking, documents, opened, host })
+    }
+
+    /// Returns options that start the hosts of this shell.
+    pub(crate) fn options(&self) -> TestExplorerOptions {
+        TestExplorerOptions::with_connection(self.host.connector()).with_cancel_limit(CANCEL_LIMIT)
     }
 
     /// Sets up the shell with a solution open and `tests` found in it.
@@ -147,25 +196,152 @@ impl TestExplorerShell {
         Self::with_tests(sample_tests())
     }
 
-    /// Opens a solution. Nothing is read from disk.
+    /// Opens a solution as a person does. Nothing is read from disk. One of its projects is a test project, so a host is started to find its tests.
     pub(crate) fn open_solution(&mut self) {
+        self.open_solution_as(CommandOrigin::User);
+    }
+
+    /// Opens a solution as `origin` does. Nothing is read from disk.
+    pub(crate) fn open_solution_as(&mut self, origin: CommandOrigin) {
         let load = SampleSolutionLoad::new();
         let events = load.load();
-        self.solution.update(&mut self.context, |service, service_context| service.open_load(events, service_context));
+        let solution = self.solution.clone();
+        self.context.update(|app| {
+            CommandDispatcher::run_for(app, origin, |origin_app| {
+                solution.update(origin_app, |service, service_context| service.open_load(events, service_context));
+            });
+        });
         load.finish_everything();
         self.context.run_until_parked();
     }
 
+    /// Closes the solution.
+    pub(crate) fn close_solution(&mut self) {
+        self.solution.update(&mut self.context, SolutionService::close);
+        self.context.run_until_parked();
+    }
+
+    /// Returns the file of the open solution as a host is told of it.
+    pub(crate) fn solution_path(&self) -> Option<String> {
+        self.context.read(|app| self.solution.read(app).session().map(|session| session.solution().path().to_string_lossy().into_owned()))
+    }
+
     /// Takes `tests` as all tests of the solution, as whatever finds them does, and lets the window show them.
     pub(crate) fn find(&self, tests: Vec<TestItem>) {
-        self.context.update(|app| TestExplorerService::global(app).update(app, |service, context| service.replace_tests(tests, context)));
+        self.context.update(|app| TestExplorerService::global(app).read(app).replace_tests(tests));
         self.context.run_until_parked();
     }
 
     /// Takes the results `reports`, as a run does, and lets the window show them.
     pub(crate) fn report(&self, reports: Vec<TestReport>) {
-        self.context.update(|app| TestExplorerService::global(app).update(app, |service, context| service.report(reports, context)));
+        self.context.update(|app| TestExplorerService::global(app).read(app).report(reports));
         self.context.run_until_parked();
+    }
+
+    /// Takes the host that was started next, says that it is ready, and returns it with what it was asked for.
+    ///
+    /// # Panics
+    ///
+    /// Panics when no host is started or asked for anything in time, which makes the test fail.
+    #[expect(clippy::expect_used, reason = "a host that is not started or not asked must fail the test that plays it")]
+    pub(crate) fn next_host(&self) -> (FakeHostProcess, MessageToHost) {
+        let mut process = self.host.next_start().expect("a host for tests is started");
+        process.send_ready().expect("the host is listened to");
+        let request = process.receive().expect("the host is asked for something");
+        (process, request)
+    }
+
+    /// Lets the application work until `is_met` holds, and returns whether that happened in time. What a host says arrives from another thread, and timers
+    /// run on as real time passes.
+    pub(crate) fn wait_until(&self, is_met: impl Fn(&Self) -> bool) -> bool {
+        let deadline = Instant::now() + WAIT_LIMIT;
+        while Instant::now() < deadline {
+            self.context.run_until_parked();
+            if is_met(self) {
+                return true;
+            }
+            thread::park_timeout(Duration::from_millis(2));
+            self.context.executor().advance_clock(Duration::from_millis(2));
+        }
+        false
+    }
+
+    /// Adds commands that stand for the feature that builds: Build Solution starts a build whose number it returns, and Cancel does nothing but count.
+    /// Returns what the commands did so far.
+    ///
+    /// # Errors
+    ///
+    /// Returns why a command could not be registered.
+    pub(crate) fn add_build_commands(&self) -> Result<FakeBuilds, String> {
+        let builds = FakeBuilds::default();
+        let (starting, cancelling) = (Rc::clone(&builds.started), Rc::clone(&builds.cancel_count));
+        self.context.update(|app| {
+            let build: StartingCommandHandler = Rc::new(move |_: &CommandArguments, build_app: &mut App| {
+                let number = u64::try_from(starting.borrow().len()).unwrap_or(u64::MAX).saturating_add(1);
+                starting.borrow_mut().push(number);
+                SolutionBuilds::report(build_app, SolutionBuildEvent::Started { number });
+                Ok(number)
+            });
+            CommandDispatcher::register_starting(app, Command::new(CommandId::new(BUILD_SOLUTION), "Build Solution"), build)
+                .map_err(|error| error.to_string())?;
+            let cancel: CommandHandler = Rc::new(move |_: &CommandArguments, _: &mut App| {
+                cancelling.set(cancelling.get().saturating_add(1));
+                Ok(())
+            });
+            CommandDispatcher::register(app, Command::new(CommandId::new(CANCEL_BUILD), "Cancel"), Some(cancel)).map_err(|error| error.to_string())
+        })?;
+        Ok(builds)
+    }
+
+    /// Tells the features what a build of the solution did, as the feature that builds does.
+    pub(crate) fn report_build(&self, event: SolutionBuildEvent) {
+        self.context.update(|app| SolutionBuilds::report(app, event));
+        self.context.run_until_parked();
+    }
+
+    /// Returns why nobody can build now, if tests hold builds off.
+    pub(crate) fn build_hold(&self) -> Option<&'static str> {
+        self.context.read(SolutionBuilds::held_for)
+    }
+
+    /// Returns the field `field` of the state of finding and running tests, or `null`.
+    pub(crate) fn run_state(&self, field: &str) -> Value {
+        self.state(RUN_STATE).get(field).cloned().unwrap_or_default()
+    }
+
+    /// Returns the field `field` of the last run that ended, or `null`.
+    pub(crate) fn last_run(&self, field: &str) -> Value {
+        self.run_state("last").get(field).cloned().unwrap_or_default()
+    }
+
+    /// Returns the command of the first control of the window's toolbar.
+    pub(crate) fn first_button(&self) -> String {
+        self.window_state("toolbar").get(0).map_or_default(|control| text_in(control, "command"))
+    }
+
+    /// Opens a solution as a person does and plays the host that finds its tests, which names `tests`. Returns when they are listed.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the host is not listened to or the tests are not listed in time, which makes the test fail.
+    #[expect(clippy::expect_used, reason = "a host that is not listened to must fail the test that plays it")]
+    pub(crate) fn open_solution_with(&mut self, tests: &[TestItem]) {
+        self.open_solution();
+        let (mut process, _) = self.next_host();
+        process.send(&discovered(tests, true)).expect("the host is listened to");
+        process.send(&finding_ended()).expect("the host is listened to");
+        assert!(self.wait_until(|shell| shell.run_state("isFinding") == json!(false)), "{}", self.state(RUN_STATE));
+    }
+
+    /// Returns the lines of the output named "Tests", which is chosen for it. An output that nothing was written to cannot be chosen and has no lines.
+    pub(crate) fn output_lines(&self) -> Vec<String> {
+        self.context.update(|app| {
+            if !OutputService::choose(app, "Tests") {
+                return Vec::new();
+            }
+            let (snapshot, _) = OutputService::global(app).read(app).chosen_text();
+            (0..snapshot.line_count()).filter_map(|index| snapshot.line(index).map(|line| line.text.to_owned())).collect()
+        })
     }
 
     /// Opens the main window, with every command's shortcut bound, goes to the Test Explorer in it, and lets it draw.

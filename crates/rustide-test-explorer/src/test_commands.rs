@@ -41,7 +41,9 @@ pub(crate) const CLOSE_MENU: CommandId = CommandId::new("test.close-menu");
 /// Opens the menu of the Open Playlist File button.
 pub(crate) const OPEN_PLAYLIST_MENU: CommandId = CommandId::new("test.open-playlist-menu");
 
-/// Runs all tests that the filters show. Not built yet, like every command below.
+/// Runs all tests of the solution.
+pub(crate) const RUN_ALL: CommandId = CommandId::new("test.run-all");
+/// Runs all tests that the filters show.
 pub(crate) const RUN_ALL_IN_VIEW: CommandId = CommandId::new("test.run-all-in-view");
 /// Runs the selected tests.
 pub(crate) const RUN: CommandId = CommandId::new("test.run");
@@ -49,7 +51,14 @@ pub(crate) const RUN: CommandId = CommandId::new("test.run");
 pub(crate) const REPEAT_LAST_RUN: CommandId = CommandId::new("test.repeat-last-run");
 /// Runs the failed tests.
 pub(crate) const RUN_FAILED: CommandId = CommandId::new("test.run-failed");
-/// Runs the selected tests under the debugger.
+/// Runs the tests that were not run.
+pub(crate) const RUN_NOT_RUN: CommandId = CommandId::new("test.run-not-run");
+/// Runs the tests that passed.
+pub(crate) const RUN_PASSED: CommandId = CommandId::new("test.run-passed");
+/// Cancels the run, or finding tests.
+pub(crate) const CANCEL: CommandId = CommandId::new("test.cancel");
+
+/// Runs the selected tests under the debugger. Not built yet, like every command below.
 pub(crate) const DEBUG: CommandId = CommandId::new("test.debug");
 /// Removes all filters.
 pub(crate) const CLEAR_ALL_FILTERS: CommandId = CommandId::new("test.clear-all-filters");
@@ -62,22 +71,12 @@ pub(crate) const SEARCH: CommandId = CommandId::new("test.search");
 /// Opens the options window at the page of the tests.
 pub(crate) const OPTIONS: CommandId = CommandId::new("test.options");
 
-/// The commands that run tests, which need an open solution.
-pub(crate) const RUNS_TESTS: [CommandId; 10] = [
-    CommandId::new("test.run-all"),
-    RUN_ALL_IN_VIEW,
-    RUN,
-    RUN_FAILED,
-    CommandId::new("test.run-not-run"),
-    CommandId::new("test.run-passed"),
-    CommandId::new("test.run-until-failure"),
-    DEBUG,
-    CommandId::new("test.debug-all"),
-    CommandId::new("test.debug-all-in-view"),
-];
+/// The commands that will run tests and are not built yet, which need an open solution.
+pub(crate) const RUNS_TESTS: [CommandId; 4] =
+    [CommandId::new("test.run-until-failure"), DEBUG, CommandId::new("test.debug-all"), CommandId::new("test.debug-all-in-view")];
 
-/// The commands that have nothing to act on yet: no run to repeat and no filter to remove.
-pub(crate) const NOTHING_TO_ACT_ON: [CommandId; 3] = [REPEAT_LAST_RUN, CommandId::new("test.debug-last-run"), CLEAR_ALL_FILTERS];
+/// The commands that have nothing to act on yet: no run to repeat under the debugger and no filter to remove.
+pub(crate) const NOTHING_TO_ACT_ON: [CommandId; 2] = [CommandId::new("test.debug-last-run"), CLEAR_ALL_FILTERS];
 
 /// What an agent needs for whatever builds or runs tests (TESTEXP-111).
 const RUNS_PROGRAMS: AgentAccess = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
@@ -142,13 +141,21 @@ const IMPLEMENTED: [Command; 14] = [
     Command::new(CLOSE_MENU, "Close Menu"),
 ];
 
-/// The commands that do nothing yet, each with what an agent will need for it (TESTEXP-113). Those of stage 4 that are not decided yet need nothing, and
-/// must not be built before they are decided.
-const LATER: [Command; 30] = [
-    Command::new(CommandId::new("test.run-all"), "Run All Tests")
-        .with_shortcut("Ctrl+R, A")
-        .with_icon("run-all-tests-in-view")
-        .with_agent_access(RUNS_PROGRAMS),
+/// The arguments of [`RUN`].
+const RUN_PARAMETERS: &[CommandParameter] = &[
+    ROW,
+    CommandParameter {
+        name: "fullNames",
+        description: "The fully qualified names of the tests to run, one in a line, instead of row. Each runs every test and case that has it, shown or in a folded group.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
+/// The commands that start a run, each with what an agent needs for it (TESTEXP-113), and the one that cancels, which is harmless. A run goes on after
+/// its command has returned (TESTEXP-110).
+pub(crate) const RUNNING: [Command; 8] = [
+    Command::new(RUN_ALL, "Run All Tests").with_shortcut("Ctrl+R, A").with_icon("run-all-tests-in-view").with_agent_access(RUNS_PROGRAMS),
     Command::new(RUN_ALL_IN_VIEW, "Run All Tests In View")
         .with_shortcut("Ctrl+R, V")
         .with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT)
@@ -158,21 +165,22 @@ const LATER: [Command; 30] = [
         .with_shortcut("Ctrl+R, T")
         .with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT)
         .with_icon("run-tests")
+        .with_parameters(RUN_PARAMETERS)
         .with_agent_access(RUNS_PROGRAMS),
     Command::new(RUN_FAILED, "Run Failed Tests")
         .with_shortcut("Ctrl+R, F")
         .with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT)
         .with_icon("run-failed-tests")
         .with_agent_access(RUNS_PROGRAMS),
-    Command::new(CommandId::new("test.run-not-run"), "Run Not Run Tests")
-        .with_shortcut("Ctrl+R, N")
-        .with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT)
-        .with_agent_access(RUNS_PROGRAMS),
-    Command::new(CommandId::new("test.run-passed"), "Run Passed Tests")
-        .with_shortcut("Ctrl+R, P")
-        .with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT)
-        .with_agent_access(RUNS_PROGRAMS),
+    Command::new(RUN_NOT_RUN, "Run Not Run Tests").with_shortcut("Ctrl+R, N").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_agent_access(RUNS_PROGRAMS),
+    Command::new(RUN_PASSED, "Run Passed Tests").with_shortcut("Ctrl+R, P").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_agent_access(RUNS_PROGRAMS),
     Command::new(REPEAT_LAST_RUN, "Repeat Last Run").with_shortcut("Ctrl+R, L").with_icon("repeat-last-run").with_agent_access(RUNS_PROGRAMS),
+    Command::new(CANCEL, "Cancel").with_icon("cancel-build"),
+];
+
+/// The commands that do nothing yet, each with what an agent will need for it (TESTEXP-113). Those of stage 4 that are not decided yet need nothing, and
+/// must not be built before they are decided.
+const LATER: [Command; 22] = [
     Command::new(CommandId::new("test.run-until-failure"), "Run Until Failure")
         .with_shortcut("Ctrl+R, U")
         .with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT)
@@ -188,7 +196,6 @@ const LATER: [Command; 30] = [
         .with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT)
         .with_agent_access(RUNS_PROGRAMS),
     Command::new(CommandId::new("test.debug-last-run"), "Debug Last Run").with_shortcut("Ctrl+R, D").with_agent_access(RUNS_PROGRAMS),
-    Command::new(CommandId::new("test.cancel"), "Cancel").with_icon("cancel-build"),
     Command::new(CLEAR_ALL_FILTERS, "Clear All Filters")
         .with_shortcut("Ctrl+D, Ctrl+F")
         .with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT)

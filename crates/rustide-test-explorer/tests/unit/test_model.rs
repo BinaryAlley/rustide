@@ -1,15 +1,19 @@
 //! Unit tests for [`TestModel`].
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{collections::HashSet, path::PathBuf, slice};
 
+use rustide_host_protocol::{DiscoveredTest, TestOutcome, TestResult};
 use rustide_testkit::Override;
 use rustide_user_interface::RowExpansion;
 
 use crate::{
     TestItem, TestReport, TestState,
     fixtures::{TestItemFixture, TestItemOverrides},
+    run_selection::{RunScope, RunSelection, TestName},
+    run_tally::RunTally,
     test_model::TestModel,
-    test_rows::{RowKind, TestRows},
+    test_progress::TestProgress,
+    test_rows::{RowKind, TestRow, TestRows},
 };
 
 /// The project of most tests here.
@@ -328,4 +332,268 @@ fn report_when_a_result_or_a_row_names_nothing_that_is_there_should_change_nothi
     assert_eq!(still_empty.rows().len(), 0);
     assert_eq!(twice.test_count(), 1, "a test found twice is one test");
     assert_eq!(twice.count(TestState::NotRun), 1);
+}
+
+/// Returns a test of the project at `project`, which has neither namespace nor class and which the list names `name`.
+fn test_in(fixture: &mut TestItemFixture, project: &str, name: &str) -> TestItem {
+    fixture.create_with(TestItemOverrides {
+        project_path: Override::Fixed(PathBuf::from(project)),
+        target_framework: Override::Fixed("net11.0".to_owned()),
+        namespace_name: Override::Fixed(None),
+        class_name: Override::Fixed(None),
+        method_name: Override::Fixed(None),
+        name: Override::Fixed(name.to_owned()),
+        ..TestItemOverrides::default()
+    })
+}
+
+/// Returns `test` as a host names it when it finds it.
+fn found(test: &TestItem) -> DiscoveredTest {
+    DiscoveredTest {
+        identifier: test.identifier.clone(),
+        fully_qualified_name: test.fully_qualified_name.clone(),
+        name: test.name.clone(),
+        namespace_name: test.namespace_name.clone(),
+        class_name: test.class_name.clone(),
+        method_name: test.method_name.clone(),
+        source_path: None,
+        source_line: None,
+        traits: Vec::new(),
+    }
+}
+
+/// Returns the result that a run brings for `test`: `outcome` after 1.5 ms, with `message`.
+fn result_of(test: &TestItem, outcome: TestOutcome, message: Option<&str>) -> TestResult {
+    TestResult {
+        test_identifier: test.identifier.clone(),
+        outcome,
+        duration_microseconds: 1_500,
+        message: message.map(str::to_owned),
+        stack_trace: None,
+        standard_output: None,
+        is_text_cut: false,
+    }
+}
+
+/// Returns what names `test` among all tests.
+fn name_of(test: &TestItem) -> TestName {
+    (test.project_path.clone(), test.target_framework.clone(), test.identifier.clone())
+}
+
+/// Returns the tests that `selection` names, sorted, or `None` when it names all tests.
+fn named(selection: RunSelection) -> Option<Vec<TestName>> {
+    match selection {
+        RunSelection::All => None,
+        RunSelection::Tests(mut names) => {
+            names.sort();
+            Some(names)
+        }
+    }
+}
+
+/// Returns the row of `rows` whose name is `name`.
+fn row_named<'rows>(rows: &'rows TestRows, name: &str) -> &'rows TestRow {
+    rows.rows().iter().find(|row| row.name == name).expect("a row has this name")
+}
+
+/// Returns a model with the tests of [`sample_tests`], which have all passed, and these tests: the second case, `removes_an_item`, the first case and
+/// `Adds_the_price`.
+fn model_with_passed_tests() -> (TestModel, [TestItem; 4]) {
+    let mut fixture = TestItemFixture::default();
+    let tests = sample_tests(&mut fixture);
+    let mut model = TestModel::default();
+    model.replace_tests(tests.clone());
+    model.report(tests.iter().map(|test| report_of(test, TestState::Passed, 1_000)).collect());
+    (model, tests.try_into().expect("there are four tests"))
+}
+
+/// Covers TESTEXP-123 and TESTEXP-130: the tests that a host names are added as they come, a later naming replaces an earlier one, and with the last list
+/// of a project and framework the tests that were not named for it are gone. A test that is still there keeps its result.
+#[test]
+fn add_found_when_the_last_list_of_a_project_leaves_a_test_out_should_drop_it_and_keep_the_results_of_the_others() {
+    // Arrange
+    let (mut model, [_case_two, removes, case_one, adds]) = model_with_passed_tests();
+    let renamed = DiscoveredTest { name: "Adds_the_tax".to_owned(), ..found(&adds) };
+
+    // Act
+    model.begin_finding();
+    model.add_found(PROJECT, "net11.0", vec![found(&adds), found(&removes)], false);
+    let while_finding = model.snapshot();
+    model.add_found(PROJECT, "net11.0", vec![renamed, found(&case_one)], true);
+    let found_again = model.snapshot();
+
+    // Assert
+    assert_eq!(while_finding.test_count(), 4, "nothing is gone before the last list");
+    assert_eq!(
+        shown(&found_again),
+        [
+            (0, "Shop.Tests (3)"),
+            (1, "Shop.Tests.Orders (3)"),
+            (2, "CartTests (2)"),
+            (3, "Adds_the_tax"),
+            (3, "removes_an_item"),
+            (2, "ScoreTests (1)"),
+            (3, "Counts(points: 1)"),
+        ]
+    );
+    assert_eq!(found_again.count(TestState::Passed), 3);
+}
+
+/// Covers TESTEXP-127: when all tests of the solution were looked for, the tests of a project for which none was named are gone, unless the host says that
+/// the project is not built, so that it could not look in it.
+#[test]
+fn end_finding_when_no_test_of_a_project_was_named_should_drop_its_tests_unless_the_project_is_not_built() {
+    // Arrange
+    let (removed_project, not_built_project) = ("/shop/Removed.Tests/Removed.Tests.csproj", "/shop/Unbuilt.Tests/Unbuilt.Tests.csproj");
+    let mut fixture = TestItemFixture::default();
+    let kept = test_in(&mut fixture, PROJECT, "Stays");
+    let tests = vec![kept.clone(), test_in(&mut fixture, removed_project, "Goes"), test_in(&mut fixture, not_built_project, "Waits")];
+    let mut model = TestModel::default();
+    model.replace_tests(tests);
+
+    // Act
+    model.begin_finding();
+    model.add_found(PROJECT, "net11.0", vec![found(&kept)], true);
+    let before_the_end = model.snapshot();
+    model.end_finding(&[not_built_project.to_owned()]);
+    let after_the_end = model.snapshot();
+
+    // Assert
+    assert_eq!(before_the_end.test_count(), 3);
+    assert_eq!(shown(&after_the_end), [(0, "Shop.Tests (1)"), (1, "Stays"), (0, "Unbuilt.Tests (1)"), (1, "Waits")]);
+}
+
+/// Covers TESTEXP-030 and TESTEXP-110: each command that runs tests names them in its way: all, those of rows with what is in them, those in a state, those
+/// with a fully qualified name, or those of the run before.
+#[test]
+fn select_when_a_scope_names_tests_should_return_those_tests() {
+    // Arrange
+    let (mut model, [case_two, removes, case_one, adds]) = model_with_passed_tests();
+    model.clear_results(None);
+    model.report(vec![report_of(&removes, TestState::Failed, 1_000), report_of(&adds, TestState::Passed, 1_000)]);
+    let class = key_of(&model.snapshot(), "ScoreTests (2)");
+    let mut both_cases = vec![name_of(&case_one), name_of(&case_two)];
+    both_cases.sort();
+    let earlier = RunSelection::Tests(vec![name_of(&adds)]);
+
+    // Act
+    let all = model.select(&RunScope::All);
+    let failed = model.select(&RunScope::State(TestState::Failed));
+    let not_run = model.select(&RunScope::State(TestState::NotRun));
+    let of_the_class = model.select(&RunScope::Rows(vec![class, class]));
+    let by_name = model.select(&RunScope::Names(vec![adds.fully_qualified_name.clone(), "No.Such.Test".to_owned()]));
+    let by_no_name = model.select(&RunScope::Names(vec!["No.Such.Test".to_owned()]));
+    let same = model.select(&RunScope::Same(earlier.clone()));
+
+    // Assert
+    assert_eq!(all, RunSelection::All);
+    assert_eq!(named(failed), Some(vec![name_of(&removes)]));
+    assert_eq!(named(not_run), Some(both_cases.clone()));
+    assert_eq!(named(of_the_class), Some(both_cases), "a group names the tests in it, each once");
+    assert_eq!(named(by_name), Some(vec![name_of(&adds)]));
+    assert!(by_no_name.is_empty());
+    assert_eq!(same, earlier);
+}
+
+/// Covers TESTEXP-033, TESTEXP-024 and TESTEXP-130: the tests of a run wait, then run, then have their result, and the groups above them show that; the
+/// result a test had is outdated until the run brings a new one. What the host says of a test that is not part of the run, and a second result of a test,
+/// is left out.
+#[test]
+fn begin_run_when_tests_run_should_show_them_waiting_then_running_then_with_their_results() {
+    // Arrange
+    let (mut model, [_case_two, removes, case_one, adds]) = model_with_passed_tests();
+    let selection = RunSelection::Tests(vec![name_of(&adds), name_of(&removes)]);
+
+    // Act
+    model.begin_run(3, &selection);
+    let waiting = model.snapshot();
+    model.start_tests(&[adds.identifier.clone(), "no such test".to_owned(), case_one.identifier.clone()]);
+    let running = model.snapshot();
+    model.finish_tests(vec![
+        result_of(&adds, TestOutcome::Failed, Some("Expected 3 but was 4.")),
+        result_of(&case_one, TestOutcome::Failed, Some("not part of the run")),
+        result_of(&adds, TestOutcome::Passed, None),
+    ]);
+    let one_finished = model.snapshot();
+
+    // Assert
+    let progress_of = |rows: &TestRows, name: &str| row_named(rows, name).progress;
+    let progress_names = ["Shop.Tests (4)", "CartTests (2)", "Adds_the_price", "removes_an_item", "ScoreTests (2)", "Counts(points: 1)"];
+    let (wait, run) = (Some(TestProgress::Waiting), Some(TestProgress::Running));
+    assert_eq!(progress_names.map(|name| progress_of(&waiting, name)), [wait, wait, wait, wait, None, None]);
+    assert_eq!(progress_names.map(|name| progress_of(&running, name)), [run, run, run, wait, None, None]);
+    assert_eq!(progress_names.map(|name| progress_of(&one_finished, name)), [wait, wait, None, wait, None, None]);
+    let shown_before = row_named(&waiting, "Adds_the_price");
+    assert_eq!((shown_before.state, shown_before.is_outdated), (TestState::Passed, true));
+    assert!(!row_named(&waiting, "Counts(points: 1)").is_outdated, "a test outside the run keeps its result as it is");
+    let finished = row_named(&one_finished, "Adds_the_price");
+    assert_eq!((finished.state, finished.is_outdated, finished.message()), (TestState::Failed, false, Some("Expected 3 but was 4.")));
+    assert_eq!(row_named(&one_finished, "Counts(points: 1)").state, TestState::Passed);
+    let expected = RunTally { number: 3, is_ended: false, test_count: 2, passed_count: 0, failed_count: 1, skipped_count: 0 };
+    assert_eq!(one_finished.tally(), expected);
+    assert_eq!(waiting.tally(), RunTally { failed_count: 0, ..expected });
+}
+
+/// Covers TESTEXP-034, TESTEXP-036 and TESTEXP-039: when a run ends, the tests without a result of it keep the one they had, as outdated; when the run was
+/// broken off, they have failed with a message instead. A run can also end before it began to run tests.
+#[test]
+fn end_run_when_tests_have_no_result_of_the_run_should_leave_them_outdated_or_fail_them_when_it_was_broken_off() {
+    for is_broken_off in [false, true] {
+        // Arrange
+        let (mut model, [_case_two, removes, _case_one, adds]) = model_with_passed_tests();
+        model.begin_run(1, &RunSelection::All);
+        model.start_tests(slice::from_ref(&removes.identifier));
+        model.finish_tests(vec![result_of(&adds, TestOutcome::Passed, None)]);
+
+        // Act
+        model.end_run(1, is_broken_off);
+        let ended = model.snapshot();
+        model.end_run(9, false);
+        let ended_before_it_began = model.snapshot();
+
+        // Assert
+        assert!(ended.rows().iter().all(|row| row.progress.is_none()), "case: {is_broken_off}: a test still waits or runs");
+        let unfinished = row_named(&ended, "removes_an_item");
+        let finished = row_named(&ended, "Adds_the_price");
+        assert_eq!((finished.state, finished.is_outdated), (TestState::Passed, false), "case: {is_broken_off}");
+        let tally = ended.tally();
+        assert_eq!((tally.number, tally.is_ended, tally.test_count, tally.passed_count), (1, true, 4, 1), "case: {is_broken_off}");
+        if is_broken_off {
+            assert_eq!((unfinished.state, unfinished.is_outdated), (TestState::Failed, false));
+            assert!(unfinished.message().is_some_and(|message| !message.is_empty()), "a test that the run left unfinished says why it failed");
+            assert_eq!(tally.failed_count, 3);
+        } else {
+            assert_eq!((unfinished.state, unfinished.is_outdated, unfinished.message()), (TestState::Passed, true, None));
+            assert_eq!(tally.failed_count, 0);
+        }
+        assert_eq!(ended_before_it_began.tally(), RunTally { number: 9, is_ended: true, ..RunTally::default() });
+    }
+}
+
+/// Covers TESTEXP-125 and TESTEXP-036: a test during which the test process ended has failed, with the words of the host or else with ours, and a skipped
+/// test shows why it was skipped.
+#[test]
+fn finish_tests_when_the_test_process_ended_during_a_test_should_show_the_test_as_failed_with_a_message() {
+    // Arrange
+    let (mut model, [_case_two, removes, case_one, adds]) = model_with_passed_tests();
+    model.begin_run(1, &RunSelection::All);
+
+    // Act
+    model.finish_tests(vec![
+        result_of(&adds, TestOutcome::ProcessEnded, None),
+        result_of(&removes, TestOutcome::ProcessEnded, Some("The process was ended by a signal.")),
+        result_of(&case_one, TestOutcome::Skipped, Some("Not on this system")),
+    ]);
+    let rows = model.snapshot();
+
+    // Assert
+    let without_words = row_named(&rows, "Adds_the_price");
+    assert_eq!(without_words.state, TestState::Failed);
+    assert!(without_words.message().is_some_and(|message| !message.is_empty()));
+    let with_words = row_named(&rows, "removes_an_item");
+    assert_eq!((with_words.state, with_words.message()), (TestState::Failed, Some("The process was ended by a signal.")));
+    let skipped = row_named(&rows, "Counts(points: 1)");
+    assert_eq!((skipped.state, skipped.message()), (TestState::Skipped, Some("Not on this system")));
+    let tally = rows.tally();
+    assert_eq!((tally.failed_count, tally.skipped_count, tally.passed_count, tally.finished_count()), (2, 1, 0, 3));
 }

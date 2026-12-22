@@ -38,7 +38,7 @@ fn at_counts() -> (PathBuf, usize) {
     (PathBuf::from(SCORE_TESTS), 21)
 }
 
-/// Covers TESTEXP-050: with no row selected, or several, the details are empty but for the buttons Run and Debug, which do nothing yet.
+/// Covers TESTEXP-050: with no row selected, or several, the details are empty but for the buttons Run and Debug, of which Debug does nothing yet.
 #[test]
 fn window_state_when_no_row_or_several_rows_are_selected_should_have_empty_details_with_run_and_debug() {
     // Arrange
@@ -61,7 +61,8 @@ fn window_state_when_no_row_or_several_rows_are_selected_should_have_empty_detai
             .filter(|control| control.get("command").is_some())
             .map(|control| (text_in(control, "command"), text_in(control, "text"), control.get("isImplemented").cloned().unwrap_or_default()))
             .collect();
-        let expected = [("test.run", "Run"), ("test.debug", "Debug")].map(|(command, text)| (command.to_owned(), text.to_owned(), json!(false)));
+        let expected =
+            [("test.run", "Run", true), ("test.debug", "Debug", false)].map(|(command, text, is_built)| (command.to_owned(), text.to_owned(), json!(is_built)));
         assert_eq!(buttons, expected, "{case}");
     }
 }

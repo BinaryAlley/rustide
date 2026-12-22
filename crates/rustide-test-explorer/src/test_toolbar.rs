@@ -10,13 +10,10 @@ use rustide_user_interface::{ToolbarButton, ToolbarButtonBounds, ToolbarItem, To
 use crate::{
     open_menu::OpenMenu,
     test_commands::{
-        CLEAR_ALL_FILTERS, COLLAPSE_ALL, DEBUG, EXPAND_ALL, GROUP_BY, OPEN_OPTIONS_MENU, OPEN_PLAYLIST_MENU, OPEN_RUN_MENU, REPEAT_LAST_RUN, RUN,
+        CANCEL, CLEAR_ALL_FILTERS, COLLAPSE_ALL, DEBUG, EXPAND_ALL, GROUP_BY, OPEN_OPTIONS_MENU, OPEN_PLAYLIST_MENU, OPEN_RUN_MENU, REPEAT_LAST_RUN, RUN,
         RUN_ALL_IN_VIEW, RUN_FAILED, SEARCH,
     },
 };
-
-/// What the status line says while nothing runs (TESTEXP-004).
-pub(crate) const READY: &str = "Ready";
 
 /// Where the buttons that menus hang from were drawn in the last frame.
 #[derive(Debug, Clone, Default)]
@@ -48,14 +45,16 @@ fn button(command: CommandId, icon: &'static str, app: &App) -> ToolbarButton {
     ToolbarButton::new(command, icon, command_tooltip(command, app))
 }
 
-/// Returns the controls that stand before the counters, left to right. `open` is the open menu, whose button is drawn as open.
-pub(crate) fn run_items(open: Option<OpenMenu>, buttons: &MenuButtons, app: &App) -> Vec<ToolbarItem> {
+/// Returns the controls that stand before the counters, left to right. `open` is the open menu, whose button is drawn as open. While the tests of a run
+/// are found and run, `is_cancel_shown` says so, and the first button is Cancel (TESTEXP-003).
+pub(crate) fn run_items((open, is_cancel_shown): (Option<OpenMenu>, bool), buttons: &MenuButtons, app: &App) -> Vec<ToolbarItem> {
     let run = button(RUN, "run-tests", app)
         .with_drop_down_menu(OPEN_RUN_MENU, OpenMenu::Run.rows())
         .drop_down_open(open == Some(OpenMenu::Run))
         .recording_bounds(Rc::clone(&buttons.run));
+    let first = if is_cancel_shown { button(CANCEL, "cancel-build", app) } else { button(RUN_ALL_IN_VIEW, "run-all-tests-in-view", app) };
     vec![
-        ToolbarItem::Button(button(RUN_ALL_IN_VIEW, "run-all-tests-in-view", app)),
+        ToolbarItem::Button(first),
         ToolbarItem::Button(run),
         ToolbarItem::Button(button(REPEAT_LAST_RUN, "repeat-last-run", app)),
         ToolbarItem::Button(button(RUN_FAILED, "run-failed-tests", app)),

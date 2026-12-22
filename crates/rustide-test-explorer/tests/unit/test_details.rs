@@ -22,6 +22,7 @@ fn group_row(name: &str, counts: [usize; 4]) -> TestRow {
         test_count,
         counts,
         state: TestState::NotRun,
+        progress: None,
         is_outdated: false,
         duration_microseconds: None,
         texts: None,
