@@ -9,7 +9,7 @@ use rustide_debug_adapter::{
 };
 use serde_json::{Value, json};
 
-use crate::{DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, PendingDebugAnswer};
+use crate::{DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PendingDebugAnswer};
 
 /// The thread that the program of these tests starts with.
 const MAIN_THREAD: DebuggedThreadId = DebuggedThreadId::new(4348);
@@ -694,6 +694,106 @@ fn handle_answer_when_the_debugger_is_gone_should_end_the_session_as_failed() {
     // Assert
     assert_eq!(delivered, Some(()));
     assert!(matches!(played.session.state(), DebugSessionState::Ended(DebugSessionEnd::DebuggerFailed { .. })), "state: {:?}", played.session.state());
+}
+
+/// Covers DEBUGRUN-030 and AGENTS.md rule 30: each step asks the debugger for exactly that step on the thread that paused, and the session stays paused
+/// until the debugger has said that the program runs; the pause that ends the step is counted like every other.
+#[test]
+fn step_when_the_program_is_paused_should_ask_the_debugger_for_that_step_and_follow_what_it_says() {
+    // Arrange
+    let cases = [
+        (DebugStepKind::Into, AdapterRequest::StepInto { thread_id: MAIN_THREAD }),
+        (DebugStepKind::Over, AdapterRequest::StepOver { thread_id: MAIN_THREAD }),
+        (DebugStepKind::Out, AdapterRequest::StepOut { thread_id: MAIN_THREAD }),
+    ];
+
+    for (kind, expected) in cases {
+        let mut played = PlayedSession::start_paused().expect("the program is paused");
+
+        // Act
+        let outcome = played.run(|session| session.step(kind));
+        let asked = played.receive();
+        let before_answer = played.session.state().clone();
+        played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+        let while_stepping = played.session.state().clone();
+        let answered = asked.as_ref().and_then(|(sequence, request)| played.answer(*sequence, request, &json!({})));
+        played.report(paused(PauseReason::Step, Some(MAIN_THREAD)));
+
+        // Assert
+        assert_eq!((outcome, answered), (Ok(()), Some(())), "case: {kind:?}");
+        assert_eq!(asked.map(|(_, request)| request), Some(expected), "case: {kind:?}");
+        assert_eq!(before_answer, paused_state(PauseReason::Breakpoint, Some(MAIN_THREAD)), "case: {kind:?}");
+        assert_eq!(while_stepping, DebugSessionState::Running, "case: {kind:?}");
+        assert_eq!(played.session.state(), &paused_state(PauseReason::Step, Some(MAIN_THREAD)), "case: {kind:?}");
+        assert_eq!(played.session.pause_count(), 2, "case: {kind:?}");
+    }
+}
+
+/// Covers DEBUGRUN-075: a step fails in every state but paused, says the state, and asks the debugger nothing.
+#[test]
+fn step_when_the_program_is_not_paused_should_fail_with_the_state_and_change_nothing() {
+    // Arrange
+    let mut starting = PlayedSession::start().expect("the session starts its debugger");
+    let mut running = PlayedSession::start_running().expect("the program runs");
+    let mut ended = PlayedSession::start_paused().expect("the program is paused");
+    let stopped = ended.session.stop();
+    ended.take(stopped);
+
+    for (played, expected) in [(&mut starting, "starting"), (&mut running, "running"), (&mut ended, "stopped")] {
+        let state_before = played.session.state().clone();
+        let waiting_before = played.pending.len();
+
+        // Act
+        let outcome = played.run(|session| session.step(DebugStepKind::Over));
+
+        // Assert
+        assert_eq!(outcome, Err(DebugSessionError::NotPaused { state: state_before.clone() }), "state: {expected}");
+        assert_eq!(outcome.err().map(|error| error.to_string().contains(expected)), Some(true), "the error names the state {expected}");
+        assert_eq!((played.session.state(), played.pending.len()), (&state_before, waiting_before), "state: {expected}");
+    }
+}
+
+/// Covers DEBUGRUN-075: while the debugger has not answered a step or Continue, neither of them can be asked again.
+#[test]
+fn step_when_the_debugger_was_asked_to_let_the_program_run_should_fail_until_the_program_has_paused_again() {
+    // Arrange
+    let mut stepped = PlayedSession::start_paused().expect("the program is paused");
+    stepped.run(|session| session.step(DebugStepKind::Into)).expect("a paused program can take a step");
+    let mut resumed = PlayedSession::start_paused().expect("the program is paused");
+    resumed.run(DebugSession::resume).expect("a paused program can run on");
+
+    // Act
+    let resume_after_step = stepped.run(DebugSession::resume);
+    let step_after_step = stepped.run(|session| session.step(DebugStepKind::Out));
+    let step_after_resume = resumed.run(|session| session.step(DebugStepKind::Over));
+
+    // Assert
+    assert_eq!(resume_after_step, Err(DebugSessionError::AlreadyResuming));
+    assert_eq!(step_after_step, Err(DebugSessionError::AlreadyResuming));
+    assert_eq!(step_after_resume, Err(DebugSessionError::AlreadyResuming));
+    assert_eq!((stepped.pending.len(), resumed.pending.len()), (1, 1));
+}
+
+/// Covers DEBUGRUN-075 and AGENTS.md rule 30: when the debugger refuses a step, the session stays paused, reports the refusal with the debugger's words,
+/// and a step can be asked again.
+#[test]
+fn step_when_the_debugger_refuses_should_stay_paused_and_report_the_refusal() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    played.run(|session| session.step(DebugStepKind::Out)).expect("a paused program can take a step");
+
+    // Act
+    let refused = played.refuse_next("the thread is not in managed code");
+    let again = played.run(|session| session.step(DebugStepKind::Over));
+
+    // Assert
+    assert_eq!(refused, Some(AdapterRequest::StepOut { thread_id: MAIN_THREAD }));
+    assert_eq!(played.session.state(), &paused_state(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    let reported = played.events.iter().any(
+        |event| matches!(event, DebugSessionEvent::CommandRefused { reason } if reason.contains("step") && reason.contains("the thread is not in managed code")),
+    );
+    assert!(reported, "events: {:?}", played.events);
+    assert_eq!(again, Ok(()));
 }
 
 #[test]

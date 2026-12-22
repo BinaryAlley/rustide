@@ -409,3 +409,5 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Session step**: what follows from one thing that a debugging session took (`DebugSessionStep`): what happened in
   the session (`DebugSessionEvent`), and the answers of the debugger it now waits for (`PendingDebugAnswer`), which
   whoever owns the session brings back to it.
+- **Step**: letting the paused program run to the next statement (`DebugStepKind`): into a method that the statement
+  calls, over it, or out of the current method. A step ends in a pause. It is not a session step.

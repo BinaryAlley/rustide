@@ -16,6 +16,11 @@ pub(crate) enum AnswerPurpose {
         /// How often the session had paused when it asked: an answer to an earlier pause says nothing about the present one.
         pause_count: u64,
     },
+    /// Letting the paused program take a step.
+    Stepping {
+        /// How often the session had paused when it asked.
+        pause_count: u64,
+    },
     /// Pausing the running program.
     Pausing,
     /// Asking which threads the program has, to pause one of them.

@@ -71,7 +71,7 @@ pub enum DebugSessionError {
         /// The state the session is in.
         state: DebugSessionState,
     },
-    /// The debugger was asked to let the program run on and has not answered yet.
+    /// The debugger was asked to let the program run on or take a step, and has not answered yet.
     #[error("the debugger was asked already to let the program run on")]
     AlreadyResuming,
     /// The debugger never told a thread of the program, and it lets a program run on only by one of its threads.

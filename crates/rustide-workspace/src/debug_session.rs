@@ -8,7 +8,7 @@ use rustide_debug_adapter::{
 };
 
 use crate::{
-    DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, PendingDebugAnswer,
+    DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PendingDebugAnswer,
     pending_debug_answer::{AnswerPurpose, DebugAnswer},
 };
 
@@ -39,7 +39,7 @@ pub struct DebugSession {
     pause_count: u64,
     /// The exit code of the program, once the debugger told it.
     exit_code: Option<i64>,
-    /// Whether the debugger was asked to let the program run on and has neither answered nor said that it runs.
+    /// Whether the debugger was asked to let the program run on or take a step, and has neither answered nor said that the program runs.
     is_resuming: bool,
     /// What each category has written since its last end of line, in the order in which the categories first wrote.
     unfinished_output: Vec<(OutputCategory, String)>,
@@ -164,15 +164,28 @@ impl DebugSession {
     /// Returns [`DebugSessionError::NotPaused`] when the program is not paused, [`DebugSessionError::AlreadyResuming`] when the debugger was asked already
     /// and has not answered, and [`DebugSessionError::NoThreadKnown`] when the debugger never told a thread of the program. Nothing changes then.
     pub fn resume(&mut self) -> Result<DebugSessionStep, DebugSessionError> {
-        let DebugSessionState::Paused { thread_id: paused_thread, .. } = &self.state else {
-            return Err(DebugSessionError::NotPaused { state: self.state.clone() });
-        };
-        if self.is_resuming {
-            return Err(DebugSessionError::AlreadyResuming);
-        }
-        let Some(thread_id) = paused_thread.or_else(|| self.threads.first().copied()) else { return Err(DebugSessionError::NoThreadKnown) };
+        let thread_id = self.thread_to_run_by()?;
         let mut step = DebugSessionStep::default();
         self.ask(AdapterRequest::Resume { thread_id }, AnswerPurpose::Resuming { pause_count: self.pause_count }, &mut step);
+        self.is_resuming = true;
+        Ok(step)
+    }
+
+    /// Asks the debugger to let the paused program take a step of `kind` (DEBUGRUN-030, DEBUGRUN-075). The session stays paused until the debugger says
+    /// that the program runs, and is paused again once the debugger says that the step has ended, or that something else paused the program before.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Self::resume`] returns in the same cases. Nothing changes then.
+    pub fn step(&mut self, kind: DebugStepKind) -> Result<DebugSessionStep, DebugSessionError> {
+        let thread_id = self.thread_to_run_by()?;
+        let request = match kind {
+            DebugStepKind::Into => AdapterRequest::StepInto { thread_id },
+            DebugStepKind::Over => AdapterRequest::StepOver { thread_id },
+            DebugStepKind::Out => AdapterRequest::StepOut { thread_id },
+        };
+        let mut step = DebugSessionStep::default();
+        self.ask(request, AnswerPurpose::Stepping { pause_count: self.pause_count }, &mut step);
         self.is_resuming = true;
         Ok(step)
     }
@@ -209,6 +222,21 @@ impl DebugSession {
         matches!(self.state, DebugSessionState::Ended(_))
     }
 
+    /// Returns the thread by which the paused program is let run: the one that paused, or one that the debugger told before.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the program cannot be let run now.
+    fn thread_to_run_by(&self) -> Result<DebuggedThreadId, DebugSessionError> {
+        let DebugSessionState::Paused { thread_id: paused_thread, .. } = &self.state else {
+            return Err(DebugSessionError::NotPaused { state: self.state.clone() });
+        };
+        if self.is_resuming {
+            return Err(DebugSessionError::AlreadyResuming);
+        }
+        paused_thread.or_else(|| self.threads.first().copied()).ok_or(DebugSessionError::NoThreadKnown)
+    }
+
     /// Sends `request` to the debugger, and adds its answer, which is for `purpose`, to what `step` waits for.
     fn ask(&self, request: AdapterRequest, purpose: AnswerPurpose, step: &mut DebugSessionStep) {
         step.pending.push(PendingDebugAnswer::new(purpose, self.client.request(request)));
@@ -243,7 +271,7 @@ impl DebugSession {
             }
             (AnswerPurpose::Launching, AdapterResponse::Done | AdapterResponse::Threads(_)) => self.hand_over(self.handover.when_taken(), step),
             (AnswerPurpose::Configuring | AnswerPurpose::Pausing, AdapterResponse::Done | AdapterResponse::Threads(_)) => {}
-            (AnswerPurpose::Resuming { pause_count }, AdapterResponse::Done | AdapterResponse::Threads(_)) => {
+            (AnswerPurpose::Resuming { pause_count } | AnswerPurpose::Stepping { pause_count }, AdapterResponse::Done | AdapterResponse::Threads(_)) => {
                 if pause_count == self.pause_count {
                     self.run_on(step);
                 }
@@ -274,6 +302,12 @@ impl DebugSession {
                     self.is_resuming = false;
                 }
                 step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The program could not run on: {message}") });
+            }
+            AnswerPurpose::Stepping { pause_count } => {
+                if pause_count == self.pause_count {
+                    self.is_resuming = false;
+                }
+                step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The step could not be taken: {message}") });
             }
             AnswerPurpose::Pausing | AnswerPurpose::FindingThreadToPause => {
                 step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The program could not be paused: {message}") });

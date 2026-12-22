@@ -10,7 +10,7 @@ use async_channel::Receiver;
 use rustide_debug_adapter::{
     AdapterRequest, DebugAdapterClient, DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason, fixtures::FakeDebugAdapter,
 };
-use rustide_workspace::{DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugSessionStep, PendingDebugAnswer};
+use rustide_workspace::{DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PendingDebugAnswer};
 
 /// Returns the program that the sessions of these tests debug, pausing at its first statement when `should_stop_at_entry` says so.
 fn launch(should_stop_at_entry: bool) -> LaunchRequest {
@@ -186,4 +186,28 @@ fn debug_session_when_the_debugger_breaks_down_should_end_as_failed() {
     // Assert
     assert_eq!((has_started, has_ended), (true, true));
     assert!(matches!(driven.session.state(), DebugSessionState::Ended(DebugSessionEnd::DebuggerFailed { .. })), "state: {:?}", driven.session.state());
+}
+
+/// Covers DEBUGRUN-021 and DEBUGRUN-030: a program that is started to pause at its first statement pauses there, and a step from there ends in the next
+/// pause, which the session counts.
+#[test]
+fn debug_session_when_the_program_pauses_at_its_first_statement_and_takes_a_step_should_pause_again_after_the_step() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    let program = fake_adapter.next_program().expect("the client starts its debugger");
+    let mut driven = DrivenSession::start(fake_adapter, client, launch(true));
+
+    // Act
+    let has_paused_at_entry = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Paused { .. }));
+    let at_entry = driven.session.state().clone();
+    let stepped = driven.session.step(DebugStepKind::Over).map(|step| driven.take(step));
+    let has_paused_after_step = driven.drive_until(|session| session.pause_count() == 2 && matches!(session.state(), DebugSessionState::Paused { .. }));
+
+    // Assert
+    assert_eq!((has_paused_at_entry, stepped, has_paused_after_step), (true, Ok(()), true));
+    let thread_id = DebuggedThreadId::new(1);
+    assert_eq!(at_entry, DebugSessionState::Paused { reason: PauseReason::Entry, thread_id: Some(thread_id), text: None });
+    assert_eq!(driven.session.state(), &DebugSessionState::Paused { reason: PauseReason::Step, thread_id: Some(thread_id), text: None });
+    assert!(program.requests().contains(&AdapterRequest::StepOver { thread_id }), "requests: {:?}", program.requests());
 }
