@@ -5,8 +5,8 @@ use std::{cell::Cell, fs, path::PathBuf, rc::Rc, time::Duration};
 use gpui::{App, Bounds, Modifiers, Pixels, SharedString, VisualTestContext};
 use rustide_commands::{Command, CommandId, CommandOutcome};
 use rustide_user_interface::{
-    CommandDispatcher, GroupPlace, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, OptionsText, RegistrationError, Setting,
-    SettingsRegistry, register_options_entry, register_options_page,
+    CommandDispatcher, GroupPlace, OptionsChoice, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, OptionsText, RegistrationError,
+    Setting, SettingsRegistry, register_options_entry, register_options_page,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -42,6 +42,65 @@ pub(crate) const IS_LATE: Setting<bool> = Setting { name: "test.is-late", defaul
 
 /// A registered setting that is on no page.
 pub(crate) const IS_HIDDEN: Setting<bool> = Setting { name: "test.is-hidden", default: true, description: "Whether it is hidden." };
+
+/// A number from 2 to 40, as the test feature's settings with a number box hold it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub(crate) struct TestLevel(pub(crate) u8);
+
+impl From<TestLevel> for u8 {
+    fn from(level: TestLevel) -> Self {
+        level.0
+    }
+}
+
+impl TryFrom<u8> for TestLevel {
+    type Error = String;
+
+    fn try_from(level: u8) -> Result<Self, Self::Error> {
+        if (2..=40).contains(&level) { Ok(Self(level)) } else { Err(format!("{level} is not from 2 to 40")) }
+    }
+}
+
+/// How the test feature sounds, as its setting with a list holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum TestTone {
+    /// Soft.
+    Soft,
+    /// Hard.
+    Hard,
+    /// Harder than hard.
+    VeryHard,
+}
+
+/// A setting with a number box, on the page Boxes.
+pub(crate) const LEVEL: Setting<TestLevel> = Setting { name: "test.level", default: TestLevel(10), description: "How high it is, from 2 to 40." };
+
+/// A setting with a number box that depends on [`IS_LATE`].
+pub(crate) const REACH: Setting<TestLevel> = Setting { name: "test.reach", default: TestLevel(5), description: "How far it reaches, from 2 to 40." };
+
+/// A setting with a number box that stands below what fits in the window, on the page Sunk.
+pub(crate) const DEPTH: Setting<TestLevel> = Setting { name: "test.depth", default: TestLevel(8), description: "How deep it is, from 2 to 40." };
+
+/// A setting with a list, on the page Boxes.
+pub(crate) const TONE: Setting<TestTone> = Setting { name: "test.tone", default: TestTone::Soft, description: "How it sounds." };
+
+/// What the list of [`TONE`] shows for each value.
+pub(crate) const TONES: &[OptionsChoice] = &[
+    OptionsChoice { value: "soft", name: "Soft" },
+    OptionsChoice { value: "hard", name: "Hard" },
+    OptionsChoice { value: "very-hard", name: "Harder than anything else" },
+];
+
+/// The label of the number box of [`LEVEL`].
+pub(crate) const LEVEL_LABEL: &str = "Level of the whole thing:";
+
+/// The label of a number box that is not implemented.
+pub(crate) const PLANNED_NUMBER_LABEL: &str = "Rounds:";
+
+/// The label of a list that is not implemented.
+pub(crate) const PLANNED_CHOICE_LABEL: &str = "Pick a shape:";
 
 /// A description that needs several lines at any width the page has in the tests.
 pub(crate) const LONG_DESCRIPTION: &str = "\
@@ -89,6 +148,38 @@ impl OptionsShell {
     ///
     /// Returns why the shell could not be set up.
     pub(crate) fn unread(settings: &Value) -> Result<Self, String> {
+        Self::set_up(settings, false)
+    }
+
+    /// Sets up the shell with the test feature's pages and one more, Beta > Boxes, with number boxes and lists, and no settings file.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up.
+    pub(crate) fn with_boxes() -> Result<Self, String> {
+        let shell = Self::set_up(&Value::Null, true)?;
+        shell.settle();
+        Ok(shell)
+    }
+
+    /// Sets up the shell as [`Self::with_boxes`] does, with one more page behind that one, Beta > Sunk, whose number box stands below what fits in the window.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up.
+    pub(crate) fn with_a_sunk_box() -> Result<Self, String> {
+        let shell = Self::set_up(&Value::Null, true)?;
+        shell.shell.context.update(register_sunk_page).map_err(|error| error.to_string())?;
+        shell.settle();
+        Ok(shell)
+    }
+
+    /// Sets up the shell as [`Self::unread`] does, with the page Boxes when it `has_boxes`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up.
+    fn set_up(settings: &Value, has_boxes: bool) -> Result<Self, String> {
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
         let settings_folder = folder.path().join("Rustide");
         fs::create_dir_all(&settings_folder).map_err(|error| error.to_string())?;
@@ -108,6 +199,9 @@ impl OptionsShell {
                 SettingsRegistry::register(app, setting).map_err(str::to_owned)?;
             }
             register_test_pages(app).map_err(|error| error.to_string())?;
+            if has_boxes {
+                register_boxes_page(app).map_err(|error| error.to_string())?;
+            }
             SettingsRegistry::start(app, Some(settings_folder));
             Ok::<_, String>(())
         })?;
@@ -144,6 +238,21 @@ impl OptionsShell {
     /// Gives `setting` the value `is_on` in the window.
     pub(crate) fn choose(&self, setting: &Setting<bool>, is_on: bool) -> CommandOutcome {
         self.run("options.set-value", &[("setting", setting.name), ("value", if is_on { "true" } else { "false" })])
+    }
+
+    /// Gives the control of the setting `name` on the page that is shown the value `value`: the text of a number box, or the value of a list.
+    pub(crate) fn set(&self, name: &str, value: &str) -> CommandOutcome {
+        self.run("options.set-value", &[("setting", name), ("value", value)])
+    }
+
+    /// Returns the field `field` of the control of the setting `name` on the page that is shown, or null.
+    pub(crate) fn control_field(&self, name: &str, field: &str) -> Value {
+        find(&Value::Array(flattened(&self.window_field("contents"))), "setting", name).get(field).cloned().unwrap_or_default()
+    }
+
+    /// Returns the number of `setting` that is in force.
+    pub(crate) fn level_in_force(&self, setting: &Setting<TestLevel>) -> u8 {
+        self.shell.context.read(|app| SettingsRegistry::get(app, setting)).0
     }
 
     /// Returns the state of the window, or null while it is closed.
@@ -312,4 +421,36 @@ fn register_test_pages(app: &mut App) -> Result<(), RegistrationError> {
         register_options_page(app, OptionsPage { entry, contents })?;
     }
     Ok(())
+}
+
+/// Registers the settings with number boxes and lists and their page Beta > Boxes, behind the page Last: two lists, a check box, and three number boxes.
+///
+/// # Errors
+///
+/// Returns why the settings or the page could not be registered.
+fn register_boxes_page(app: &mut App) -> Result<(), RegistrationError> {
+    SettingsRegistry::register(app, &LEVEL).map_err(|name| RegistrationError::DuplicateSetting { name })?;
+    SettingsRegistry::register(app, &REACH).map_err(|name| RegistrationError::DuplicateSetting { name })?;
+    SettingsRegistry::register(app, &TONE).map_err(|name| RegistrationError::DuplicateSetting { name })?;
+    let boxes = vec![
+        OptionsItem::Setting(OptionsSetting::choice(&TONE, "Tone:", TONES)),
+        OptionsItem::Setting(OptionsSetting::planned_choice(PLANNED_CHOICE_LABEL)),
+        OptionsItem::Setting(OptionsSetting::planned("Keep it").indented()),
+        OptionsItem::Setting(OptionsSetting::number(&LEVEL, LEVEL_LABEL)),
+        OptionsItem::Setting(OptionsSetting::number(&REACH, "Reach:").depends_on(&IS_LATE)),
+        OptionsItem::Setting(OptionsSetting::planned_number(PLANNED_NUMBER_LABEL)),
+    ];
+    register_options_page(app, OptionsPage { entry: entry_of("beta.boxes", "Boxes", Some("beta"), Some(300)), contents: boxes })
+}
+
+/// Registers the setting [`DEPTH`] and its page Beta > Sunk, behind the page Boxes: more lines than fit in the window, and below them a number box.
+///
+/// # Errors
+///
+/// Returns why the setting or the page could not be registered.
+fn register_sunk_page(app: &mut App) -> Result<(), RegistrationError> {
+    SettingsRegistry::register(app, &DEPTH).map_err(|name| RegistrationError::DuplicateSetting { name })?;
+    let filler = (0..FILLER_COUNT).map(|_| OptionsItem::Text(OptionsText::Fixed("One more line.")));
+    let sunk = filler.chain([OptionsItem::Setting(OptionsSetting::number(&DEPTH, "Depth:"))]).collect();
+    register_options_page(app, OptionsPage { entry: entry_of("beta.sunk", "Sunk", Some("beta"), Some(400)), contents: sunk })
 }

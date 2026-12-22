@@ -95,6 +95,8 @@ pub struct ThemeColors {
     pub status_bar_progress_border: ThemeColor,
     /// The word New after a setting that the user has not seen yet (THEMEDARK-244).
     pub options_new_mark: ThemeColor,
+    /// The border of a box on a page of the options window whose input is wrong (THEMEDARK-244).
+    pub options_wrong_input_border: ThemeColor,
     /// The warning dot on the icon of a status bar item (THEMEDARK-247).
     pub status_bar_warning_dot: ThemeColor,
     /// The surface of the document area when it shows a document.
@@ -378,6 +380,12 @@ pub struct ThemeColors {
     pub tooltip_border: ThemeColor,
     /// The text of a tooltip (THEMEDARK-105).
     pub tooltip_text: ThemeColor,
+    /// The fill of a tooltip when the user has chosen dark tooltips (THEMEDARK-340).
+    pub tooltip_dark_fill: ThemeColor,
+    /// The 1 px border of such a tooltip (THEMEDARK-340).
+    pub tooltip_dark_border: ThemeColor,
+    /// The text of such a tooltip (THEMEDARK-340).
+    pub tooltip_dark_text: ThemeColor,
     /// The headings of a list with columns (THEMEDARK-215).
     pub column_heading_text: ThemeColor,
     /// The 1 px lines between and below those headings (THEMEDARK-215).

@@ -12,7 +12,8 @@ use rustide_theme::Theme;
 
 use crate::{
     AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DockingService, DotGripOrientation, FLOAT, GO_TO_ACTIVE_DOCUMENT, NavigationService, POSITION_MENU,
-    SHOW_TOOL_WINDOW, ToolWindowGroup, ToolWindowId, TooltipMemory, active_document, dot_grip, icon, pin::Pin, to_color,
+    SHOW_TOOL_WINDOW, SettingsRegistry, ToolWindowGroup, ToolWindowId, TooltipMemory, active_document,
+    docking_commands::CLOSE_BUTTON_AFFECTS_ACTIVE_TOOL_WINDOW_ONLY, dot_grip, icon, pin::Pin, to_color,
 };
 
 /// The width of the title bar buttons of a tool window.
@@ -36,6 +37,15 @@ pub(crate) enum FramePlace {
 pub(crate) fn run_for(command: CommandId, id: ToolWindowId, app: &mut App) {
     let outcome = CommandDispatcher::run(command, &CommandArguments::default().with("toolWindow", id.as_str()), app);
     tracing::debug!(%command, %id, ?outcome, "tool window control used");
+}
+
+/// Closes what the close button of the title bar of `id` closes at `place`: the window alone, or every open window of its tab group when the user has
+/// chosen that (OPTENV-022). A window that is slid into view is alone in its pane, so it closes alone.
+fn press_close_button(id: ToolWindowId, place: FramePlace, app: &mut App) {
+    let is_alone = place == FramePlace::SlidOut || SettingsRegistry::get(app, &CLOSE_BUTTON_AFFECTS_ACTIVE_TOOL_WINDOW_ONLY);
+    let arguments = CommandArguments::default().with("toolWindow", id.as_str()).with("wholeGroup", (!is_alone).to_string());
+    let outcome = CommandDispatcher::run(CLOSE_TOOL_WINDOW, &arguments, app);
+    tracing::debug!(%id, ?outcome, "close button of a tool window used");
 }
 
 /// Returns the window position menu of `id` (DOCK-021): what does not apply where the window is, is disabled.
@@ -138,12 +148,18 @@ fn render_title_bar(bar: TitleBar, on_press: Option<TitlePress>, theme: &Theme, 
     let colors = &theme.colors;
     let metrics = &theme.metrics;
     let title_color = if is_active { colors.text_primary } else { colors.text_dim };
-    let mut button = |name, icon_name, tooltip, command| render_title_button(&TitleButton { id, name, icon_name, tooltip, command }, window, app);
+    let mut button = |name, icon_name, tooltip, command| {
+        let press: Rc<dyn Fn(&mut App)> = Rc::new(move |press_app| run_for(command, id, press_app));
+        render_title_button(TitleButton { id, name, icon_name, tooltip, press }, window, app)
+    };
     let middle_button = match place {
         FramePlace::Docked => button("title-pin", Pin::Upright.icon_name(), "Auto Hide", AUTO_HIDE),
         FramePlace::SlidOut => button("title-pin", Pin::Lying.icon_name(), "Dock", AUTO_HIDE),
         FramePlace::Floating => button("title-maximize", "maximize", "Maximize", FLOAT),
     };
+    let position_button = button("title-position-menu", "dropdown-arrow", "Window Position", POSITION_MENU);
+    let press_close: Rc<dyn Fn(&mut App)> = Rc::new(move |press_app| press_close_button(id, place, press_app));
+    let close_button = render_title_button(TitleButton { id, name: "title-close", icon_name: "close", tooltip: "Close", press: press_close }, window, app);
     let grip = div().flex_1().h_full().mx(px(4.0)).when(is_active, |grip| grip.child(dot_grip(DotGripOrientation::Horizontal, to_color(colors.grip_dots))));
     let row = div()
         .id("tool-window-title")
@@ -171,9 +187,9 @@ fn render_title_bar(bar: TitleBar, on_press: Option<TitlePress>, theme: &Theme, 
         // A title that does not fit is cut off before the buttons.
         .child(div().debug_selector(|| "tool-window-title-text".to_owned()).min_w_0().truncate().child(title))
         .child(grip)
-        .child(button("title-position-menu", "dropdown-arrow", "Window Position", POSITION_MENU))
+        .child(position_button)
         .child(middle_button)
-        .child(button("title-close", "close", "Close", CLOSE_TOOL_WINDOW));
+        .child(close_button);
     div()
         .flex()
         .flex_col()
@@ -194,13 +210,13 @@ struct TitleButton {
     icon_name: &'static str,
     /// Its tooltip.
     tooltip: &'static str,
-    /// The command it runs for the window.
-    command: CommandId,
+    /// What a click on it does.
+    press: Rc<dyn Fn(&mut App)>,
 }
 
 /// Returns `title_button`.
-fn render_title_button(title_button: &TitleButton, window: &mut Window, app: &mut App) -> impl IntoElement + use<> {
-    let TitleButton { id, name, icon_name, tooltip, command } = *title_button;
+fn render_title_button(title_button: TitleButton, window: &mut Window, app: &mut App) -> impl IntoElement + use<> {
+    let TitleButton { id, name, icon_name, tooltip, press } = title_button;
     let button = div()
         .id(name)
         .relative()
@@ -213,7 +229,7 @@ fn render_title_button(title_button: &TitleButton, window: &mut Window, app: &mu
         .overflow_hidden()
         .child(icon(icon_name, window))
         .on_mouse_down(MouseButton::Left, |_, _, press_app| press_app.stop_propagation())
-        .on_click(move |_, _, click_app| run_for(command, id, click_app));
+        .on_click(move |_, _, click_app| press(click_app));
     TooltipMemory::attach(button, &format!("{name}-{id}"), move |_| tooltip.into(), false, window, app)
 }
 

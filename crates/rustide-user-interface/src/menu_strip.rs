@@ -4,12 +4,15 @@
 use std::fmt;
 
 use gpui::{
-    AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, point, px, transparent_black,
+    App, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, point, px, transparent_black,
 };
 use rustide_commands::MenuItem;
 
-use crate::{ActiveTheme, CommandDispatcher, MenuPopup, MenuPopupEvent, StatusMessage, text_measure::text_width, to_color};
+use crate::{
+    ActiveTheme, CommandDispatcher, MenuPopup, MenuPopupEvent, SettingsRegistry, StatusMessage, environment_settings::TITLE_CASE_MENU_BAR,
+    text_measure::text_width, to_color,
+};
 
 /// One top-level menu of the menu strip.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +23,14 @@ pub struct TopLevelMenu {
     pub items: Vec<MenuItem>,
 }
 
+impl TopLevelMenu {
+    /// Returns the title of the menu as the strip draws it: its label, or its label in capitals when the user has switched the title case of the menu bar
+    /// off (OPTENV-021).
+    pub(crate) fn title(&self, app: &App) -> SharedString {
+        if SettingsRegistry::get(app, &TITLE_CASE_MENU_BAR) { SharedString::new_static(self.label) } else { self.label.to_uppercase().into() }
+    }
+}
+
 /// The menu strip with the drop-down that is open, if any. A press on it leaves the focus where it is until a drop-down
 /// opens, so that the drop-down gives the focus back to what the user was working in.
 pub struct MenuStrip {
@@ -27,18 +38,25 @@ pub struct MenuStrip {
     menus: Vec<TopLevelMenu>,
     /// The index of the open menu, its drop-down and the subscription to its events.
     open_menu: Option<(usize, Entity<MenuPopup>, Subscription)>,
+    /// The subscription that draws the titles anew when a setting changes.
+    _settings_subscription: Subscription,
 }
 
 impl fmt::Debug for MenuStrip {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("MenuStrip").field("menus", &self.menus).field("open_menu", &self.open_menu.as_ref().map(|(index, ..)| index)).finish()
+        formatter
+            .debug_struct("MenuStrip")
+            .field("menus", &self.menus)
+            .field("open_menu", &self.open_menu.as_ref().map(|(index, ..)| index))
+            .finish_non_exhaustive()
     }
 }
 
 impl MenuStrip {
-    /// Creates a strip showing `menus`.
-    pub const fn new(menus: Vec<TopLevelMenu>) -> Self {
-        Self { menus, open_menu: None }
+    /// Creates a strip showing `menus`. It writes their titles as the settings say, from now on (OPTENV-021).
+    pub fn new(menus: Vec<TopLevelMenu>, context: &mut Context<'_, Self>) -> Self {
+        let settings_subscription = context.observe_global::<SettingsRegistry>(|_, settings_context| settings_context.notify());
+        Self { menus, open_menu: None, _settings_subscription: settings_subscription }
     }
 
     /// Opens the menu at `index` below its item, whose left edge is at `left`, or closes it when it is already open.
@@ -86,7 +104,8 @@ impl Render for MenuStrip {
         let mut left = metrics.frame_margin.get();
         for (index, menu) in self.menus.iter().enumerate() {
             let item_left = left;
-            let width = f32::from(text_width(window, &theme, menu.label)) + 2.0 * padding;
+            let title = menu.title(context);
+            let width = f32::from(text_width(window, &theme, &title)) + 2.0 * padding;
             left += width;
             let is_implemented = CommandDispatcher::is_menu_implemented(context, &menu.items);
             let (resting_text, highlighted_text) =
@@ -103,7 +122,7 @@ impl Render for MenuStrip {
                 .border_1()
                 .border_color(transparent_black())
                 .text_color(to_color(resting_text))
-                .child(menu.label)
+                .child(div().debug_selector(|| format!("menu-strip-title-{title}")).child(title))
                 .on_click(context.listener(move |this, _, click_window, click_context| this.toggle_menu(index, item_left, click_window, click_context)));
             item = if open_index == Some(index) {
                 item.bg(to_color(colors.menu_fill)).border_color(to_color(colors.menu_border)).border_b_0()

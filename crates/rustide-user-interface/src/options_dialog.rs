@@ -4,14 +4,14 @@ use std::{collections::BTreeSet, rc::Rc};
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
-    Render, Size, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px, size,
+    Render, Size, Styled as _, Subscription, Window, div, point, prelude::FluentBuilder as _, px, size,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{LogicalPixels, Theme};
 
 use crate::{
-    ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogGiveUp, DialogKey, ModalDialog, RowExpansion, SettingsRegistry, TreeRow, TreeView,
-    TreeViewEvent, corner_grip, dialog_frame, icon, move_focus,
+    ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogGiveUp, DialogKey, MenuChoice, MenuPopup, MenuPopupEvent, ModalDialog, RowExpansion,
+    SettingsRegistry, TreeRow, TreeView, TreeViewEvent, corner_grip, dialog_frame, icon, move_focus,
     options_commands::{ACCEPT_OPTIONS, CANCEL_OPTIONS, COLLAPSE_SECTION, EXPAND_SECTION, SEARCH_OPTIONS, SELECT_PAGE, SET_VALUE},
     options_contents::{ShownControl, ShownItem},
     options_page_view::OptionsPageView,
@@ -23,6 +23,9 @@ use crate::{
 
 /// The title of the window.
 const TITLE: &str = "Options";
+
+/// What the entries of an open list are found by, with the number of the entry behind it.
+const LIST_ENTRY_NAME: &str = "options-choice";
 
 /// What the search box says while it is empty (OPTIONS-060).
 const SEARCH_PLACEHOLDER: &str = "Search Options (Ctrl+E)";
@@ -45,6 +48,10 @@ pub(crate) struct OptionsDialog {
     accept_focus: FocusHandle,
     /// The focus of Cancel.
     cancel_focus: FocusHandle,
+    /// The list of a drop-down box that is open, and the subscription to its events.
+    open_list: Option<(Entity<MenuPopup>, Subscription)>,
+    /// How often OK had been refused because of wrong input when the window last went to the box with it.
+    seen_refusals: usize,
     /// The subscriptions that keep the window up to date.
     _subscriptions: Vec<Subscription>,
 }
@@ -67,9 +74,9 @@ impl OptionsDialog {
         let tree_view = context.new(|_| TreeView::new().with_names_only().with_focus_handle(view_focus));
         let subscriptions = vec![
             context.subscribe(&tree_view, |this, _, event, context| this.handle_tree_event(*event, context)),
-            context.observe_global::<OptionsWindow>(Self::sync),
+            context.observe_global_in::<OptionsWindow>(window, Self::follow_window),
             context.observe_global::<OptionsRegistry>(Self::sync),
-            context.observe_global::<SettingsRegistry>(|_, context| context.notify()),
+            context.observe_global::<SettingsRegistry>(Self::sync),
             context.observe_global::<ActiveTheme>(|_, context| context.notify()),
             context.observe_window_bounds(window, |_, window, context| {
                 let current_size = window.viewport_size();
@@ -85,6 +92,8 @@ impl OptionsDialog {
             tree_focus,
             accept_focus,
             cancel_focus,
+            open_list: None,
+            seen_refusals: 0,
             _subscriptions: subscriptions,
         };
         dialog.sync(context);
@@ -114,9 +123,49 @@ impl OptionsDialog {
             }
         });
         self.selected = selected;
+        if is_moved {
+            self.open_list = None;
+        }
         let page = OptionsWindow::page(context, &tree).map(|node| node.id);
-        let control_count = ShownItem::controls(&OptionsWindow::shown_items(context)).len();
-        self.page.show(page, control_count, context);
+        self.page.show(page, &OptionsWindow::shown_items(context), context);
+        context.notify();
+    }
+
+    /// Shows what [`OptionsWindow`] holds now. When OK was just refused because of wrong input, the focus goes to the box with it, and the page scrolls to
+    /// that box (OPTIONS-054).
+    fn follow_window(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        self.sync(context);
+        if let Some((count, setting)) = OptionsWindow::refusal(context).filter(|(count, _)| *count != self.seen_refusals) {
+            self.seen_refusals = count;
+            self.page.focus_number(setting, window, context);
+        }
+    }
+
+    /// Opens the list of the drop-down box of `setting` below the box, with a check mark before the entry that is chosen (OPTENV-024). Choosing an entry
+    /// changes the setting in the window; opening the list changes nothing.
+    pub(crate) fn open_list(&mut self, setting: &'static str, window: &mut Window, context: &mut Context<'_, Self>) {
+        let items = OptionsWindow::shown_items(context);
+        let shown = ShownItem::controls(&items).into_iter().enumerate().find_map(|(index, control)| match control {
+            ShownControl::Choice(choice) if choice.is_enabled && choice.declared.setting() == Some(setting) => Some((self.page.bounds_of(index)?, choice)),
+            ShownControl::CheckBox(_) | ShownControl::Number(_) | ShownControl::Choice(_) | ShownControl::Button(_) => None,
+        });
+        let Some((bounds, choice)) = shown else { return };
+        let entries = choice.choices.iter().map(|entry| MenuChoice {
+            label: entry.name.into(),
+            is_checked: choice.chosen == Some(*entry),
+            command: SET_VALUE,
+            arguments: CommandArguments::default().with("setting", setting).with("value", entry.value),
+        });
+        let entries: Vec<MenuChoice> = entries.collect();
+        let origin = point(bounds.left(), bounds.bottom() - px(1.0));
+        let popup = context.new(|popup_context| MenuPopup::with_choices(entries, origin, window, popup_context).of_box(bounds.size.width, LIST_ENTRY_NAME));
+        let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
+            MenuPopupEvent::Dismissed => {
+                this.open_list = None;
+                popup_context.notify();
+            }
+        });
+        self.open_list = Some((popup, subscription));
         context.notify();
     }
 
@@ -140,6 +189,8 @@ impl OptionsDialog {
     fn press_key(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
         match DialogKey::of(event) {
             Some(DialogKey::Confirm) => self.press_control(true, window, context),
+            // A box for a number takes the space as a character, like every other one.
+            Some(DialogKey::Press) if self.is_number_focused(window, context) => return,
             Some(DialogKey::Press) => self.press_control(false, window, context),
             Some(DialogKey::GiveUp) => run(CANCEL_OPTIONS, &CommandArguments::default(), context),
             Some(key @ (DialogKey::NextControl | DialogKey::PreviousControl)) => {
@@ -159,9 +210,14 @@ impl OptionsDialog {
         context.notify();
     }
 
+    /// Returns whether a box for a number has the focus.
+    fn is_number_focused(&self, window: &Window, app: &App) -> bool {
+        matches!(self.page.focused_control(&OptionsWindow::shown_items(app), window), Some(ShownControl::Number(_)))
+    }
+
     /// Presses the control that has the focus, with Enter when it `is_enter` and with Space otherwise. Enter presses OK unless another button or a link has the
-    /// focus, and Space switches a check box.
-    fn press_control(&self, is_enter: bool, window: &Window, context: &mut Context<'_, Self>) {
+    /// focus, and Space switches a check box and opens a list.
+    fn press_control(&mut self, is_enter: bool, window: &mut Window, context: &mut Context<'_, Self>) {
         let no_arguments = CommandArguments::default();
         if self.cancel_focus.is_focused(window) {
             run(CANCEL_OPTIONS, &no_arguments, context);
@@ -179,7 +235,12 @@ impl OptionsDialog {
                     switch(setting, !is_on, context);
                 }
             }
-            Some(ShownControl::CheckBox(_)) | None => {
+            Some(ShownControl::Choice(choice)) if !is_enter => {
+                if let Some(setting) = choice.declared.setting() {
+                    self.open_list(setting, window, context);
+                }
+            }
+            Some(ShownControl::CheckBox(_) | ShownControl::Number(_) | ShownControl::Choice(_)) | None => {
                 if is_enter || self.accept_focus.is_focused(window) {
                     run(ACCEPT_OPTIONS, &no_arguments, context);
                 }
@@ -281,7 +342,8 @@ impl Render for OptionsDialog {
             .pb(edge)
             .child(contents)
             .child(self.render_buttons(&theme))
-            .child(render_grip(&theme));
+            .child(render_grip(&theme))
+            .children(self.open_list.as_ref().map(|(popup, _)| popup.clone()));
         dialog_frame(TITLE.into(), &give_up(), body, window, context).on_key_down(context.listener(Self::press_key))
     }
 }
@@ -294,7 +356,12 @@ pub(crate) fn run(command: CommandId, arguments: &CommandArguments, app: &mut Ap
 
 /// Switches the check box of `setting` on, or off unless `is_on`.
 pub(crate) fn switch(setting: &'static str, is_on: bool, app: &mut App) {
-    run(SET_VALUE, &CommandArguments::default().with("setting", setting).with("value", is_on.to_string()), app);
+    set(setting, is_on.to_string(), app);
+}
+
+/// Gives the control of `setting` the value `value`: what stands in a box for a number, or the value of an entry of a list.
+pub(crate) fn set(setting: &'static str, value: String, app: &mut App) {
+    run(SET_VALUE, &CommandArguments::default().with("setting", setting).with("value", value), app);
 }
 
 /// Returns what closes the window without keeping anything.

@@ -1,15 +1,17 @@
 //! The [`OptionsSetting`] type.
 
-use crate::{Setting, SettingsRegistry};
+use crate::{OptionsChoice, Setting, SettingsRegistry, options_control::OptionsControl};
 
 /// A setting on a page of the options window: the registered setting it shows, and how (OPTIONS-070). Its stored name, its default and what it allows come from
 /// the [`Setting`] itself.
 ///
-/// So far there is one kind of control, the check box (OPTIONS-041).
+/// There are three kinds of controls: the check box, the box for a number and the list (OPTIONS-041, OPTENV-024).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OptionsSetting {
     /// The name of the setting it shows, or `None` while there is none yet.
     setting: Option<&'static str>,
+    /// The kind of control that shows it.
+    control: OptionsControl,
     /// The text beside the control.
     label: &'static str,
     /// The sentences below the label.
@@ -24,6 +26,8 @@ pub struct OptionsSetting {
     unneeded_note: Option<&'static str>,
     /// Whether the user has not seen it yet.
     is_new: bool,
+    /// Whether it stands further in although it depends on nothing yet (OPTENV-025).
+    is_indented: bool,
 }
 
 /// What keeps AI agents from a setting.
@@ -55,6 +59,7 @@ impl OptionsSetting {
     pub const fn planned(label: &'static str) -> Self {
         Self {
             setting: None,
+            control: OptionsControl::CheckBox,
             label,
             description: None,
             depends_on: None,
@@ -62,7 +67,38 @@ impl OptionsSetting {
             protection: Protection::UserOnly,
             unneeded_note: None,
             is_new: false,
+            is_indented: false,
         }
+    }
+
+    /// Creates a box labelled `label` for the whole number of `setting`, whose type says which numbers it takes (OPTENV-024). The page is refused when the
+    /// values of the setting are no whole numbers.
+    pub const fn number<T>(setting: &Setting<T>, label: &'static str) -> Self {
+        Self { setting: Some(setting.name), ..Self::planned_number(label) }
+    }
+
+    /// Creates a box for a number labelled `label` for a setting that Rustide does not have yet, as [`Self::planned`] does for a check box.
+    pub const fn planned_number(label: &'static str) -> Self {
+        Self { control: OptionsControl::Number, ..Self::planned(label) }
+    }
+
+    /// Creates a list labelled `label` that chooses one of the values of `setting`. `choices` has the name that the list shows for each value, in the order of
+    /// the list (OPTENV-024). The page is refused unless these are exactly the values that the type of the setting takes.
+    pub const fn choice<T>(setting: &Setting<T>, label: &'static str, choices: &'static [OptionsChoice]) -> Self {
+        Self { setting: Some(setting.name), control: OptionsControl::Choice(choices), ..Self::planned(label) }
+    }
+
+    /// Creates a list labelled `label` for a setting that Rustide does not have yet, as [`Self::planned`] does for a check box.
+    pub const fn planned_choice(label: &'static str) -> Self {
+        Self { control: OptionsControl::Choice(&[]), ..Self::planned(label) }
+    }
+
+    /// Returns it standing as far in as a setting that depends on the one above it, for one that Rustide does not have yet and that will depend on that one
+    /// (OPTENV-025).
+    #[must_use]
+    pub const fn indented(mut self) -> Self {
+        self.is_indented = true;
+        self
     }
 
     /// Returns it with `description` below the label, one to three sentences. Without it, agents read that of the setting.
@@ -128,6 +164,11 @@ impl OptionsSetting {
         self.setting
     }
 
+    /// Returns the kind of control that shows it.
+    pub(crate) const fn control(&self) -> OptionsControl {
+        self.control
+    }
+
     /// Returns the label.
     pub(crate) const fn label(&self) -> &'static str {
         self.label
@@ -155,7 +196,7 @@ impl OptionsSetting {
 
     /// Returns whether it stands further in than the setting it depends on.
     pub(crate) const fn is_indented(&self) -> bool {
-        self.depends_on.is_some() && !matches!(self.protection, Protection::McpSection)
+        self.is_indented || (self.depends_on.is_some() && !matches!(self.protection, Protection::McpSection))
     }
 
     /// Returns whether it may be on a page: a setting that decides what AI agents may do belongs to Rustide's own section only.
@@ -165,7 +206,7 @@ impl OptionsSetting {
 
     /// Returns it as it may be shown: without its setting when [`Self::is_allowed`] says no, so that it is red and does nothing.
     pub(crate) fn or_planned(self) -> Self {
-        if self.is_allowed() { self } else { Self::planned(self.label) }
+        if self.is_allowed() { self } else { Self { control: self.control, ..Self::planned(self.label) } }
     }
 
     /// Returns whether the user has not seen it yet.

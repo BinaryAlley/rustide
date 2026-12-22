@@ -10,7 +10,7 @@ use crate::{
     AgentPermissionEntry, AgentPermissions, ModalDialog, SettingsRegistry, StatusMessage,
     agent_permissions::MCP_ENABLED,
     mcp_pages::DANGEROUS_ACTIONS_PAGE,
-    options_contents::{ShownControl, ShownItem},
+    options_contents::{ShownControl, ShownItem, ShownNumber},
     options_dialog::OptionsDialog,
     options_registry::OptionsRegistry,
     options_tree::{OptionsNode, OptionsTree},
@@ -24,6 +24,12 @@ const OPEN_MESSAGE: &str = "The Options window is open. Close it first.";
 
 /// What the status bar says when OK changed a setting that takes effect after a restart (OPTIONS-042).
 const RESTART_MESSAGE: &str = "Some changes take effect after Rustide is restarted.";
+
+/// What is said when a check box gets a value that is neither on nor off.
+const NOT_ON_OR_OFF_MESSAGE: &str = "The value must be true or false.";
+
+/// The most characters of a wrong input that a box for a number keeps, which is more than any number has.
+const MOST_TYPED_CHARACTERS: usize = 32;
 
 /// What is shown in place of the contents of a red entry (OPTIONS-032).
 const NOT_AVAILABLE_NOTICE: &str = "These settings are not available in Rustide yet.";
@@ -51,6 +57,13 @@ struct OpenOptions {
     /// The values that the user has chosen and not confirmed, by the settings' names. A setting that was touched stays in here, also when it has its earlier
     /// value again, so that changes from elsewhere do not show (OPTIONS-043).
     chosen: BTreeMap<&'static str, Value>,
+    /// What stands in the boxes for numbers and is no number that their settings take, as the user typed it, by the settings' names. OK saves nothing while
+    /// there is one (OPTIONS-054).
+    wrong_texts: BTreeMap<&'static str, String>,
+    /// The setting whose box OK went to when it was refused last, until that box changes.
+    refused: Option<&'static str>,
+    /// How often OK was refused because of wrong input.
+    refusal_count: usize,
     /// The dialog that draws it, if there is a main window that it could open over.
     dialog: Option<ModalDialog>,
     /// Whether the user has seen the permissions for agents in it (MCPOPTIONS-034).
@@ -136,40 +149,70 @@ impl OptionsWindow {
         Ok(())
     }
 
-    /// Switches the check box of the setting `name` on the page that is shown on, or off unless `is_on`. Nothing but the window changes before OK
-    /// (OPTIONS-052).
+    /// Gives the control of the setting `name` on the page that is shown the value `value`: `true` or `false` for a check box, the text of a box for a
+    /// number, or the value of an entry of a list. Nothing but the window changes before OK (OPTIONS-052). A text that is no number of the setting stays in
+    /// its box as wrong input (OPTIONS-054).
     ///
     /// # Errors
     ///
-    /// Returns that the window is closed, that the page does not have the setting, or that its check box is disabled.
-    pub(crate) fn set_value(app: &mut App, name: &str, is_on: bool) -> Result<(), String> {
+    /// Returns that the window is closed, that the page does not have the setting, that its control is disabled, or that `value` is none that a check box or
+    /// a list can have.
+    pub(crate) fn set_value(app: &mut App, name: &str, value: &str) -> Result<(), String> {
         Self::check_open(app)?;
         let items = Self::shown_items(app);
-        let check_box = ShownItem::controls(&items).into_iter().find_map(|control| match control {
-            ShownControl::CheckBox(check_box) => Some(check_box).filter(|shown| shown.declared.setting() == Some(name)),
-            ShownControl::Button(_) => None,
+        let control = ShownItem::controls(&items).into_iter().find_map(|shown| {
+            let declared = shown.declared()?;
+            Some((shown, declared, declared.setting().filter(|setting| *setting == name)?))
         });
-        let Some((check_box, setting)) = check_box.and_then(|shown| Some((shown, shown.declared.setting()?))) else {
+        let Some((control, declared, setting)) = control else {
             return Err(format!("The page that is shown has no setting named \"{}\".", shortened(name)));
         };
-        if let Some(note) = check_box.declared.unneeded_note() {
-            return Err(format!("\"{}\" cannot be changed. {note}", check_box.declared.label()));
+        if let Some(note) = declared.unneeded_note() {
+            return Err(format!("\"{}\" cannot be changed. {note}", declared.label()));
         }
-        if !check_box.is_enabled {
-            return Err(format!("\"{}\" cannot be changed while the setting it depends on is off.", check_box.declared.label()));
+        if !control.is_usable() {
+            return Err(format!("\"{}\" cannot be changed while the setting it depends on is off.", declared.label()));
         }
-        if setting == MCP_ENABLED.name && check_box.value != Some(is_on) {
-            // Each time MCP is switched on it starts without any dangerous action (MCPOPTIONS-015). What nobody has seen yet stays new when it is switched on.
-            if is_on {
-                Self::untick_leftover_permissions(app);
-            } else {
-                Self::tick_permissions(app, false);
+        let chosen = match control {
+            ShownControl::CheckBox(check_box) => {
+                let is_on = value.parse::<bool>().map_err(|_| NOT_ON_OR_OFF_MESSAGE.to_owned())?;
+                if setting == MCP_ENABLED.name && check_box.value != Some(is_on) {
+                    // Each time MCP is switched on it starts without any dangerous action (MCPOPTIONS-015). What nobody has seen yet stays new when it is
+                    // switched on.
+                    if is_on {
+                        Self::untick_leftover_permissions(app);
+                    } else {
+                        Self::tick_permissions(app, false);
+                    }
+                }
+                Some(Value::Bool(is_on))
             }
-        }
+            ShownControl::Number(number) => number.limits.and_then(|limits| ShownNumber::number_of(value, limits)).map(Value::from),
+            ShownControl::Choice(choice) => {
+                let entry = choice.choices.iter().find(|entry| entry.value == value);
+                Some(Value::from(entry.ok_or_else(|| format!("\"{}\" is none of the values of \"{}\".", shortened(value), declared.label()))?.value))
+            }
+            ShownControl::Button(_) => None,
+        };
         if let Some(open) = &mut app.default_global::<Self>().open {
-            open.chosen.insert(setting, Value::Bool(is_on));
+            match chosen {
+                Some(right) => {
+                    open.wrong_texts.remove(setting);
+                    open.chosen.insert(setting, right);
+                }
+                None => {
+                    open.wrong_texts.insert(setting, value.chars().take(MOST_TYPED_CHARACTERS).collect());
+                }
+            }
+            open.refused = open.refused.filter(|refused| *refused != setting);
         }
         Ok(())
+    }
+
+    /// Returns the setting whose box OK went to when it was refused last because of wrong input, and how often OK was refused, until that box changes.
+    pub(crate) fn refusal(app: &App) -> Option<(usize, &'static str)> {
+        let open = app.try_global::<Self>()?.open.as_ref()?;
+        Some((open.refusal_count, open.refused?))
     }
 
     /// Ticks the boxes of all permissions for agents that something needs, or unticks them unless `is_on` (MCPOPTIONS-015, MCPOPTIONS-032). Like any other
@@ -202,12 +245,17 @@ impl OptionsWindow {
         chosen.or_else(|| SettingsRegistry::value_in_force(app, name)) == Some(Value::Bool(true))
     }
 
-    /// Closes the window and puts everything in force that the user has changed in it, all at once (OPTIONS-050).
+    /// Closes the window and puts everything in force that the user has changed in it, all at once (OPTIONS-050). While a box has wrong input, it saves
+    /// nothing, keeps the window open and goes to the first page with such a box (OPTIONS-054).
     ///
     /// # Errors
     ///
-    /// Returns that the window is closed.
+    /// Returns that the window is closed, or which input is wrong.
     pub(crate) fn accept(app: &mut App) -> Result<(), String> {
+        Self::check_open(app)?;
+        if let Some(refusal) = Self::refuse_wrong_input(app) {
+            return Err(refusal);
+        }
         let seen = Self::seen_permissions(app);
         let mut changed = Self::close(app)?;
         for (setting, value) in seen {
@@ -299,7 +347,33 @@ impl OptionsWindow {
         let Some(open) = app.try_global::<Self>().and_then(|window| window.open.as_ref()) else { return Vec::new() };
         let tree = OptionsTree::of(app);
         let page = Self::page(app, &tree).filter(|page| page.is_implemented);
-        page.and_then(|page| OptionsRegistry::contents(app, page.id)).map_or_else(Vec::new, |contents| ShownItem::of(&contents, &open.chosen, app))
+        let contents = page.and_then(|page| OptionsRegistry::contents(app, page.id));
+        contents.map_or_else(Vec::new, |contents| ShownItem::of(&contents, &open.chosen, &open.wrong_texts, app))
+    }
+
+    /// Goes to the first page, in the order of the tree, that has a box with wrong input, and returns what is said about it (OPTIONS-054); `None` when no
+    /// box has any.
+    fn refuse_wrong_input(app: &mut App) -> Option<String> {
+        let tree = OptionsTree::of(app);
+        let (page, setting, label, message) = {
+            let open = app.try_global::<Self>()?.open.as_ref().filter(|open| !open.wrong_texts.is_empty())?;
+            tree.nodes().iter().filter(|node| node.is_implemented).find_map(|node| {
+                let items = ShownItem::of(&OptionsRegistry::contents(app, node.id)?, &open.chosen, &open.wrong_texts, app);
+                ShownItem::controls(&items).into_iter().find_map(|control| match control {
+                    ShownControl::Number(number) => Some((node.id, number.declared.setting()?, number.declared.label(), number.message()?)),
+                    ShownControl::CheckBox(_) | ShownControl::Choice(_) | ShownControl::Button(_) => None,
+                })
+            })?
+        };
+        let window = app.default_global::<Self>();
+        window.selected = Some(page);
+        window.expanded.extend(tree.ancestors(page));
+        if let Some(open) = &mut window.open {
+            open.refused = Some(setting);
+            open.refusal_count += 1;
+        }
+        Self::note_shown_permissions(app);
+        Some(format!("Nothing was saved, because the input of \"{label}\" is wrong. {message}"))
     }
 
     /// Returns the value of the state `options.window` (OPTIONS-083).

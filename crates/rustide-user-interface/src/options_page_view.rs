@@ -1,49 +1,150 @@
 //! The [`OptionsPageView`] type: the page in the options window, which draws all pages the same way (OPTIONS-040, OPTIONS-041).
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, ElementId, FocusHandle, FontWeight, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Window, canvas, div, point, prelude::FluentBuilder as _, px, transparent_black,
+    AnyElement, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, FocusHandle, Focusable as _, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, canvas, div,
+    point, prelude::FluentBuilder as _, px, transparent_black,
 };
 use rustide_commands::CommandArguments;
 use rustide_theme::Theme;
 
 use crate::{
-    DialogButton, DialogButtonRole,
+    DialogButton, DialogButtonRole, OptionsChoice, OptionsSetting, TextField, TextFieldEvent, dialog_drop_down_box,
+    dialog_text_box::{dialog_number_box, dialog_text_box_frame},
+    dialog_text_field_style, icon,
     list_scroll_bar::ListScrollBar,
-    options_contents::{ShownButton, ShownCheckBox, ShownControl, ShownHeading, ShownItem},
-    options_dialog::{OptionsDialog, run, switch},
+    options_commands::{ACCEPT_OPTIONS, CANCEL_OPTIONS},
+    options_contents::{ShownButton, ShownCheckBox, ShownChoice, ShownControl, ShownHeading, ShownItem, ShownNumber, description_of},
+    options_dialog::{OptionsDialog, run, set, switch},
     options_tree::OptionsNode,
     options_window::OptionsWindow,
-    outlined_check_box, to_color,
+    outlined_check_box,
+    text_measure::text_width,
+    to_color, to_pixels,
 };
+
+/// The icon before what is said about wrong input, which is the one of a warning in the Error List (THEMEDARK-341).
+const WRONG_INPUT_ICON: &str = "warning";
 
 /// The page that is shown, with where it is scrolled to and the focus of its controls.
 #[derive(Debug, Default)]
 pub(crate) struct OptionsPageView {
     /// The entry that is shown.
     page: Option<&'static str>,
-    /// The focus of each control, from top to bottom, also of those that nobody can use now, so that each keeps its own.
+    /// The focus of each control, from top to bottom, also of those that nobody can use now, so that each keeps its own. That of a box for a number is the
+    /// focus of the field in it.
     focus_handles: Vec<FocusHandle>,
+    /// The fields in the boxes for numbers, by the names of their settings.
+    number_fields: BTreeMap<&'static str, NumberField>,
     /// Where each control was drawn last.
     control_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    /// Whether the page still has to scroll to the control that has the focus. It does so when that control is drawn, because nobody knows before where a
+    /// control stands on a page that was not shown yet.
+    is_revealing_focus: Rc<Cell<bool>>,
     /// Where the page is scrolled to.
     scroll: ScrollHandle,
     /// Its scroll bar.
     scroll_bar: ListScrollBar,
 }
 
+/// The field in a box for a number, which tells the window what is typed into it.
+#[derive(Debug)]
+struct NumberField {
+    /// The field.
+    field: Entity<TextField>,
+    /// Its focus.
+    focus_handle: FocusHandle,
+    /// The subscription to what the user does in it.
+    _subscription: Subscription,
+}
+
+impl NumberField {
+    /// Creates the field for the number of `setting`, which shows `text`. What is typed changes the setting in the window at once; Enter presses OK and Esc
+    /// closes the window, as everywhere in it (OPTENV-024).
+    fn new(setting: &'static str, text: &str, context: &mut Context<'_, OptionsDialog>) -> Self {
+        let style = dialog_text_field_style(context);
+        let field = context.new(|field_context| TextField::new(text, style, field_context).keeping_focus());
+        let subscription = context.subscribe(&field, move |_, changed, event: &TextFieldEvent, dialog_context| match event {
+            TextFieldEvent::Changed => {
+                let typed = changed.read(dialog_context).text().to_owned();
+                set(setting, typed, dialog_context);
+            }
+            TextFieldEvent::Submitted(_) => run(ACCEPT_OPTIONS, &CommandArguments::default(), dialog_context),
+            TextFieldEvent::Cancelled => run(CANCEL_OPTIONS, &CommandArguments::default(), dialog_context),
+        });
+        let focus_handle = field.focus_handle(context);
+        Self { field, focus_handle, _subscription: subscription }
+    }
+
+    /// Shows `text`, what stands in the box of `number`, in the field, and lets the user change it only while the box is enabled. What the user typed
+    /// stays as it was typed while it means the same number, so that "07" does not become "7" below the caret (OPTENV-024).
+    fn show(&self, number: &ShownNumber, text: &str, app: &mut App) {
+        let number_of = |digits: &str| number.limits.and_then(|limits| ShownNumber::number_of(digits, limits));
+        self.field.update(app, |field, field_context| {
+            let is_shown = field.text() == text || number_of(field.text()).is_some_and(|typed| Some(typed) == number_of(text));
+            if !is_shown {
+                field.set_text(text, field_context);
+            }
+            if field.is_enabled() != number.is_enabled {
+                field.set_enabled(number.is_enabled, field_context);
+            }
+        });
+    }
+}
+
 impl OptionsPageView {
-    /// Shows the entry `page`, which has `control_count` controls. Another page starts at its top, with controls of its own.
-    pub(crate) fn show(&mut self, page: Option<&'static str>, control_count: usize, app: &App) {
+    /// Shows the entry `page`, on which `items` are. Another page starts at its top, with controls of its own.
+    pub(crate) fn show(&mut self, page: Option<&'static str>, items: &[ShownItem], context: &mut Context<'_, OptionsDialog>) {
         if page != self.page {
             self.page = page;
             self.focus_handles.clear();
+            self.number_fields.clear();
+            self.control_bounds.borrow_mut().clear();
+            self.is_revealing_focus.set(false);
             self.scroll = ScrollHandle::new();
         }
-        self.focus_handles.resize_with(control_count, || app.focus_handle());
-        self.control_bounds.borrow_mut().resize(control_count, Bounds::default());
+        let controls = ShownItem::controls(items);
+        self.focus_handles.resize_with(controls.len(), || context.focus_handle());
+        self.control_bounds.borrow_mut().resize(controls.len(), Bounds::default());
+        let focus_of_fields: Vec<FocusHandle> = self.number_fields.values().map(|number| number.focus_handle.clone()).collect();
+        let mut shown_numbers = BTreeSet::new();
+        for (control, focus_handle) in controls.iter().zip(&mut self.focus_handles) {
+            let number = match control {
+                ShownControl::Number(number) => number.declared.setting().zip(number.text.as_ref()).map(|(setting, text)| (setting, text, *number)),
+                ShownControl::CheckBox(_) | ShownControl::Choice(_) | ShownControl::Button(_) => None,
+            };
+            match number {
+                Some((setting, text, shown)) => {
+                    let field = self.number_fields.entry(setting).or_insert_with(|| NumberField::new(setting, text, context));
+                    field.show(shown, text, context);
+                    *focus_handle = field.focus_handle.clone();
+                    shown_numbers.insert(setting);
+                }
+                // A control that stands where a box for a number stood before gets a focus of its own.
+                None if focus_of_fields.contains(focus_handle) => *focus_handle = context.focus_handle(),
+                None => {}
+            }
+        }
+        self.number_fields.retain(|setting, _| shown_numbers.contains(setting));
+    }
+
+    /// Returns where the control number `index`, counted from the top, was drawn last.
+    pub(crate) fn bounds_of(&self, index: usize) -> Option<Bounds<Pixels>> {
+        self.control_bounds.borrow().get(index).copied()
+    }
+
+    /// Gives the focus to the box for the number of `setting`, if the page has one. The page scrolls to the box when it is drawn next (OPTIONS-054).
+    pub(crate) fn focus_number(&self, setting: &str, window: &mut Window, app: &mut App) {
+        if let Some(number) = self.number_fields.get(setting) {
+            window.focus(&number.focus_handle, app);
+            self.is_revealing_focus.set(true);
+        }
     }
 
     /// Returns the focus of every control in `items`, what the page shows, that does something now (OPTIONS-065).
@@ -61,10 +162,9 @@ impl OptionsPageView {
     /// Scrolls just as far as it takes to show the control that has the focus, if one has.
     pub(crate) fn scroll_to_focus(&self, window: &Window) {
         let focused = self.focus_handles.iter().position(|focus_handle| focus_handle.is_focused(window));
-        let Some(control) = focused.and_then(|index| self.control_bounds.borrow().get(index).copied()) else { return };
-        let (view, offset) = (self.scroll.bounds(), self.scroll.offset());
-        let hidden = if control.top() < view.top() { control.top() - view.top() } else { (control.bottom() - view.bottom()).max(px(0.0)) };
-        self.scroll.set_offset(point(offset.x, offset.y - hidden));
+        if let Some(control) = focused.and_then(|index| self.control_bounds.borrow().get(index).copied()) {
+            scroll_into_view(&self.scroll, control);
+        }
     }
 
     /// Returns the area with the page `page` and its scroll bar. `items` is what is on the page.
@@ -81,7 +181,7 @@ impl OptionsPageView {
         let right = if is_scrolling { ListScrollBar::WIDTH + theme.metrics.options_item_gap.get() } else { 0.0 };
         let contents = match page.and_then(|shown| Some((shown.name, OptionsWindow::notice(shown)?))) {
             Some((name, notice)) => render_notice(name, notice, theme),
-            None => PageRenderer { view: self, theme, window, next_control: 0 }.items(items),
+            None => PageRenderer { view: self, theme, window, context, next_control: 0 }.items(items),
         };
         let scrolled = div().id("options-page-contents").size_full().overflow_y_scroll().track_scroll(&self.scroll).pr(px(right)).child(contents);
         div()
@@ -96,6 +196,14 @@ impl OptionsPageView {
     }
 }
 
+/// Scrolls `scroll` just as far as it takes to show `control`, and returns whether that moved anything.
+fn scroll_into_view(scroll: &ScrollHandle, control: Bounds<Pixels>) -> bool {
+    let (view, offset) = (scroll.bounds(), scroll.offset());
+    let hidden = if control.top() < view.top() { control.top() - view.top() } else { (control.bottom() - view.bottom()).max(px(0.0)) };
+    scroll.set_offset(point(offset.x, offset.y - hidden));
+    hidden != px(0.0)
+}
+
 /// Draws the items of a page.
 struct PageRenderer<'page> {
     /// The page, with the focus of its controls.
@@ -104,29 +212,38 @@ struct PageRenderer<'page> {
     theme: &'page Theme,
     /// The window.
     window: &'page Window,
+    /// The dialog that the page is in.
+    context: &'page Context<'page, OptionsDialog>,
     /// The number of the next control, counted from the top as in [`ShownItem::controls`].
     next_control: usize,
 }
 
 impl PageRenderer<'_> {
     /// Returns `items` below each other. Buttons that follow each other stand side by side, so does a text after a link, and check boxes are as close as the
-    /// lines of a list.
+    /// lines of a list. Rows with a label and a box that follow each other have their boxes in one line (OPTENV-024).
     fn items(&mut self, items: &[ShownItem]) -> Div {
         let metrics = &self.theme.metrics;
         let mut column = div().w_full().flex().flex_col();
         let is_one_row = |first: &ShownItem, second: &ShownItem| {
             matches!((first, second), (ShownItem::Button(_), ShownItem::Button(_)) | (ShownItem::Link(_), ShownItem::Text(_)))
         };
+        let box_starts = self.box_starts(items);
+        let mut box_start = box_starts.iter().copied();
         for (index, row_items) in items.chunk_by(is_one_row).enumerate() {
-            let is_line = matches!(row_items, [ShownItem::CheckBox(_)]);
+            let is_line = matches!(row_items, [ShownItem::CheckBox(_) | ShownItem::Number(_) | ShownItem::Choice(_)]);
             let gap = if index == 0 || is_line { 0.0 } else { metrics.options_item_gap.get() };
             let mut row = div().w_full().flex_none().mt(px(gap)).flex().flex_row().flex_wrap().gap(px(metrics.options_button_gap.get()));
             for item in row_items {
+                let start = box_start.next().unwrap_or_default();
                 row = match item {
                     ShownItem::Text(text) if row_items.len() > 1 => row.child(div().text_color(to_color(self.theme.colors.text_secondary)).child(text.clone())),
-                    ShownItem::Text(_) | ShownItem::CheckBox(_) | ShownItem::Group { .. } | ShownItem::Button(_) | ShownItem::Link(_) => {
-                        row.child(self.item(item))
-                    }
+                    ShownItem::Text(_)
+                    | ShownItem::CheckBox(_)
+                    | ShownItem::Number(_)
+                    | ShownItem::Choice(_)
+                    | ShownItem::Group { .. }
+                    | ShownItem::Button(_)
+                    | ShownItem::Link(_) => row.child(self.item(item, start)),
                 };
             }
             column = column.child(row);
@@ -134,14 +251,37 @@ impl PageRenderer<'_> {
         column
     }
 
-    /// Returns `item`, drawn.
-    fn item(&mut self, item: &ShownItem) -> AnyElement {
+    /// Returns for each of `items` how far from the left side of the page its box starts: the widest label of the rows with a box that follow each other,
+    /// with the indent of its row, and the space after a label. It means nothing for an item without a box.
+    fn box_starts(&self, items: &[ShownItem]) -> Vec<Pixels> {
+        let metrics = &self.theme.metrics;
+        let label_end = |item: &ShownItem| {
+            let declared = match item {
+                ShownItem::Number(number) => &number.declared,
+                ShownItem::Choice(choice) => &choice.declared,
+                ShownItem::Text(_) | ShownItem::CheckBox(_) | ShownItem::Group { .. } | ShownItem::Button(_) | ShownItem::Link(_) => return None,
+            };
+            Some(self.indent_of(declared) + text_width(self.window, self.theme, &label_of(declared)).ceil())
+        };
+        let ends: Vec<Option<Pixels>> = items.iter().map(label_end).collect();
+        let mut starts = Vec::with_capacity(ends.len());
+        for rows in ends.chunk_by(|first, second| first.is_some() == second.is_some()) {
+            let widest = rows.iter().flatten().fold(px(0.0), |widest, end| widest.max(*end));
+            starts.extend(rows.iter().map(|_| widest + to_pixels(metrics.options_box_label_gap)));
+        }
+        starts
+    }
+
+    /// Returns `item`, drawn, with its box `box_start` from the left side of the page if it has one.
+    fn item(&mut self, item: &ShownItem, box_start: Pixels) -> AnyElement {
         match item {
             ShownItem::Text(text) => {
                 let below = px(self.theme.metrics.options_item_gap.get());
                 div().w_full().pb(below).text_color(to_color(self.theme.colors.text_secondary)).child(text.clone()).into_any_element()
             }
             ShownItem::CheckBox(check_box) => self.setting(check_box),
+            ShownItem::Number(number) => self.number(number, box_start),
+            ShownItem::Choice(choice) => self.choice(choice, box_start),
             ShownItem::Group { heading, items } => self.group(heading.as_ref(), items),
             ShownItem::Button(button) => self.button(button),
             ShownItem::Link(link) => self.link(link),
@@ -150,18 +290,132 @@ impl PageRenderer<'_> {
 
     /// Returns the check box `shown` with its description below it, further in when it depends on the one above.
     fn setting(&mut self, shown: &ShownCheckBox) -> AnyElement {
-        let (colors, metrics) = (&self.theme.colors, &self.theme.metrics);
+        let metrics = &self.theme.metrics;
         let label_start = metrics.options_check_box_size.get() + metrics.options_check_box_label_gap.get();
-        let is_dimmed = shown.declared.is_implemented() && !shown.is_enabled;
-        let description = shown.description().map(|text| {
-            let color = if is_dimmed { colors.text_disabled } else { colors.text_secondary };
-            let selector = format!("options-description-{}", name_of(shown));
-            let below = px(metrics.options_item_gap.get());
-            let lines = div().debug_selector(move || selector).w_full().text_color(to_color(color)).child(text);
-            div().w_full().pl(px(label_start)).pb(below).child(lines)
+        let description = self.description(&shown.declared, shown.is_enabled, label_start);
+        let indent = self.indent_of(&shown.declared);
+        div().w_full().pl(indent).flex().flex_col().items_start().child(self.check_box(shown)).children(description).into_any_element()
+    }
+
+    /// Returns how much further in the row of `declared` stands than the rows around it.
+    fn indent_of(&self, declared: &OptionsSetting) -> Pixels {
+        if declared.is_indented() { to_pixels(self.theme.metrics.options_dependent_indent) } else { px(0.0) }
+    }
+
+    /// Returns the description of `declared`, if it has one, `label_start` further in than its row starts. It is dimmed while the setting cannot be changed.
+    fn description(&self, declared: &OptionsSetting, is_enabled: bool, label_start: f32) -> Option<Div> {
+        let (colors, metrics) = (&self.theme.colors, &self.theme.metrics);
+        let text = description_of(declared)?;
+        let is_dimmed = declared.is_implemented() && !is_enabled;
+        let color = if is_dimmed { colors.text_disabled } else { colors.text_secondary };
+        let selector = format!("options-description-{}", name_of(declared));
+        let lines = div().debug_selector(move || selector).w_full().text_color(to_color(color)).child(text);
+        Some(div().w_full().pl(px(label_start)).pb(px(metrics.options_item_gap.get())).child(lines))
+    }
+
+    /// Returns the color of the label of `declared` and of what stands in its box: red while it is not implemented, dimmed while it cannot be changed.
+    fn text_color_of(&self, declared: &OptionsSetting, is_enabled: bool) -> Hsla {
+        let colors = &self.theme.colors;
+        to_color(match (declared.is_implemented(), is_enabled) {
+            (false, _) => colors.not_implemented_text,
+            (true, false) => colors.text_disabled,
+            (true, true) => colors.text_primary,
+        })
+    }
+
+    /// Returns a row with the label of `declared` and `control`, its box, which starts `box_start` from the left side of the page, and below them
+    /// `message`, what is wrong with its input, and its description.
+    fn boxed_setting(&self, declared: &OptionsSetting, is_enabled: bool, box_start: Pixels, control: Div, message: Option<Div>) -> AnyElement {
+        let metrics = &self.theme.metrics;
+        let name = name_of(declared);
+        let indent = self.indent_of(declared);
+        let label = div()
+            .debug_selector(move || format!("options-label-{name}"))
+            .flex_none()
+            .w(box_start - indent - to_pixels(metrics.options_box_label_gap))
+            .mr(to_pixels(metrics.options_box_label_gap))
+            .text_color(self.text_color_of(declared, is_enabled))
+            .child(label_of(declared));
+        let row = div().debug_selector(move || format!("options-setting-{name}")).flex().flex_row().items_center().child(label).child(control);
+        div()
+            .w_full()
+            .pl(indent)
+            .py(px(metrics.options_box_row_gap.get() / 2.0))
+            .flex()
+            .flex_col()
+            .items_start()
+            .child(row)
+            .children(message)
+            .children(self.description(declared, is_enabled, 0.0).map(|description| description.pt(px(metrics.options_box_row_gap.get()))))
+            .into_any_element()
+    }
+
+    /// Returns the box for a number `shown` right of its label, with its digits at its right side. Once the focus has left it, or OK was refused because of
+    /// it, wrong input has the warning border and a line below the box that says what is wrong (OPTIONS-054).
+    fn number(&mut self, shown: &ShownNumber, box_start: Pixels) -> AnyElement {
+        let (colors, metrics) = (&self.theme.colors, &self.theme.metrics);
+        let name = name_of(&shown.declared);
+        let (focus_handle, _, bounds) = self.next_control();
+        let field = shown.declared.setting().and_then(|setting| self.view.number_fields.get(setting));
+        let is_focused = focus_handle.is_some_and(|handle| handle.is_focused(self.window));
+        let is_refused = OptionsWindow::refusal(self.context).is_some_and(|(_, refused)| shown.declared.setting() == Some(refused));
+        let message = shown.message().filter(|_| !is_focused || is_refused);
+        let frame = match field {
+            Some(number) => dialog_number_box(&number.field, self.window, self.context),
+            None => dialog_text_box_frame(false, self.theme),
+        };
+        let frame = frame
+            .debug_selector(move || format!("options-box-{name}"))
+            .w(to_pixels(metrics.options_number_box_width))
+            .h(to_pixels(metrics.options_box_height))
+            .text_color(self.text_color_of(&shown.declared, shown.is_enabled))
+            .when(message.is_some(), |wrong| wrong.border_color(to_color(colors.options_wrong_input_border)));
+        let line = message.map(|text| {
+            div()
+                .debug_selector(move || format!("options-message-{name}"))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(metrics.options_check_box_label_gap.get()))
+                .pt(px(metrics.options_box_row_gap.get()))
+                .text_color(to_color(colors.text_primary))
+                .child(icon(WRONG_INPUT_ICON, self.window))
+                .child(text)
         });
-        let indent = if shown.declared.is_indented() { metrics.options_dependent_indent.get() } else { 0.0 };
-        div().w_full().pl(px(indent)).flex().flex_col().items_start().child(self.check_box(shown)).children(description).into_any_element()
+        let control = div().relative().flex_none().child(frame).child(bounds);
+        self.boxed_setting(&shown.declared, shown.is_enabled, box_start, control, line)
+    }
+
+    /// Returns the list `shown` right of its label: a drop-down box with the name of the chosen entry, as wide as the longest entry needs. A click on it
+    /// opens the list below it (OPTENV-024).
+    fn choice(&mut self, shown: &ShownChoice, box_start: Pixels) -> AnyElement {
+        let (colors, metrics) = (&self.theme.colors, &self.theme.metrics);
+        let name = name_of(&shown.declared);
+        let (focus_handle, _, bounds) = self.next_control();
+        let is_focused = focus_handle.as_ref().is_some_and(|handle| handle.is_focused(self.window));
+        let chosen: SharedString = shown.chosen.map_or_else(SharedString::default, |entry| entry.name.into());
+        let opened = shown.declared.setting().filter(|_| shown.is_enabled);
+        let frame = dialog_drop_down_box(chosen, shown.declared.is_implemented(), self.window, self.context)
+            .id(ElementId::Name(format!("options-box-{name}").into()))
+            .debug_selector(move || format!("options-box-{name}"))
+            .w(self.choice_box_width(shown.choices))
+            .h(to_pixels(metrics.options_box_height))
+            .when(shown.declared.is_implemented(), |implemented| implemented.text_color(self.text_color_of(&shown.declared, shown.is_enabled)))
+            .when(is_focused, |focused| focused.border_color(to_color(colors.focus_outline)))
+            .when_some(opened, |enabled, setting| {
+                enabled.on_click(self.context.listener(move |dialog, _, click_window, click_context| dialog.open_list(setting, click_window, click_context)))
+            });
+        let control = focusable(focus_handle.filter(|_| opened.is_some())).flex_none().child(frame).child(bounds);
+        self.boxed_setting(&shown.declared, shown.is_enabled, box_start, control, None)
+    }
+
+    /// Returns how wide the box of a list with the entries `choices` is: what its longest entry needs, and not less than the smallest width of such a box.
+    fn choice_box_width(&self, choices: &[OptionsChoice]) -> Pixels {
+        let metrics = &self.theme.metrics;
+        let longest = choices.iter().map(|entry| text_width(self.window, self.theme, entry.name).ceil()).fold(px(0.0), Pixels::max);
+        // The inset before the text, the same again between the text and the arrow, which also holds the border, and the arrow.
+        let around = to_pixels(metrics.dialog_text_box_text_inset) * 2.0 + to_pixels(metrics.icon_size);
+        (longest + around).max(to_pixels(metrics.options_choice_box_minimum_width))
     }
 
     /// Returns the check box `shown` with its label. A click on either switches it (OPTIONS-041).
@@ -172,9 +426,8 @@ impl PageRenderer<'_> {
             (true, false) => (colors.text_disabled, colors.text_disabled, colors.text_disabled),
             (true, true) => (colors.text_primary, colors.dialog_check_box_outline, colors.dialog_check_box_mark),
         };
-        let label = shown.declared.label();
-        let name = name_of(shown);
-        let label = if shown.declared.is_restart_required() { format!("{label} (requires restart)").into() } else { SharedString::new_static(label) };
+        let name = name_of(&shown.declared);
+        let label = label_of(&shown.declared);
         let (box_size, line_height) = (metrics.options_check_box_size, metrics.options_row_height.get() - 2.0);
         let box_name = format!("options-check-box-{name}");
         let square = outlined_check_box(shown.value == Some(true), box_name.clone(), (box_size, box_size), box_outline, box_mark)
@@ -274,18 +527,30 @@ impl PageRenderer<'_> {
         let is_focused = focus_handle.as_ref().is_some_and(|handle| handle.is_focused(self.window));
         let outline = if is_focused { to_color(self.theme.colors.focus_outline) } else { transparent_black() };
         let control_bounds = Rc::clone(&self.view.control_bounds);
-        let note = move |drawn: Bounds<Pixels>, _: &mut Window, _: &mut App| {
+        let revealed = is_focused.then(|| (Rc::clone(&self.view.is_revealing_focus), self.view.scroll.clone(), self.context.entity_id()));
+        let note = move |drawn: Bounds<Pixels>, _: &mut Window, app: &mut App| {
             if let Some(bounds) = control_bounds.borrow_mut().get_mut(index) {
                 *bounds = drawn;
+            }
+            let Some((is_revealing_focus, scroll, dialog)) = revealed else { return };
+            // The page was laid out before anybody knew where the control stands, so it is drawn once more where it is scrolled to now.
+            if is_revealing_focus.take() && scroll_into_view(&scroll, drawn) {
+                app.defer(move |after_drawing| after_drawing.notify(dialog));
             }
         };
         (focus_handle, outline, canvas(note, |_, (), _, _| {}).absolute().inset_0().into_any_element())
     }
 }
 
-/// Returns what the elements of the check box `shown` are named after: its setting, or its label while it has none.
-fn name_of(shown: &ShownCheckBox) -> &'static str {
-    shown.declared.setting().unwrap_or_else(|| shown.declared.label())
+/// Returns what the elements of the control of `declared` are named after: its setting, or its label while it has none.
+fn name_of(declared: &OptionsSetting) -> &'static str {
+    declared.setting().unwrap_or_else(|| declared.label())
+}
+
+/// Returns the label of `declared` as it is drawn, which says when a change needs a restart (OPTIONS-042).
+fn label_of(declared: &OptionsSetting) -> SharedString {
+    let label = declared.label();
+    if declared.is_restart_required() { format!("{label} (requires restart)").into() } else { SharedString::new_static(label) }
 }
 
 /// Returns the scroll bar of the page in `dialog`.

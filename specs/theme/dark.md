@@ -662,6 +662,16 @@ are there.
   (THEMEDARK-048) with a 1 px #808080 border and #FAFAFA text (THEMEDARK-005); an open box is filled #3D3D3D with a
   1 px #707070 border (THEMEDARK-048). Scroll bar track THEMEDARK-020, thumb and arrow glyphs THEMEDARK-017 (#4D4D4D
   and #999999).
+- **THEMEDARK-340** — Dark tooltip (OPTENV-023): fill #424242, 1 px border #3D3D3D, text #F1F1F1, the values of the
+  description box (THEMEDARK-099 to THEMEDARK-101), which is the theme's own dark box with a few lines of text
+  (decision; not measured).
+- **THEMEDARK-341** — Number box and drop-down box on a page of the options window (OPTENV-024): the text box of
+  THEMEDARK-185 and the drop-down box of THEMEDARK-205, both 21 px tall; the number box 30 px wide, the drop-down box
+  as wide as its longest entry needs and at least 86 px, the width of a button of the window (decision). Focused, the
+  border of THEMEDARK-245. Disabled, the label and what is in the box are in the disabled text color. Not implemented,
+  the label is in the not-implemented red (THEMEDARK-108), the number box is empty, and the drop-down box is the one
+  that is not implemented (NOTDONE-003). Wrong input as THEMEDARK-244, with the warning glyph of the Error List before
+  the message.
 - **THEMEDARK-380** — Split editor (SPLIT-008, SPLIT-009, observed in the operator's capture of 2026-12-22): the divider
   between the two panes is 6 px of the frame background, #1F1F1F (THEMEDARK-036), like the splitter between docked
   panes. While the editor is split, the place of the split button in the navigation bar's row is 1 px of the bar's
@@ -695,6 +705,7 @@ are there.
 | Marks of a symbol and of a selected text, THEMEDARK-329 to THEMEDARK-332 | as listed | pixel runs, operator's captures; the borders are approximate; the opacity of THEMEDARK-331 calculated from its look on two backgrounds |
 | Box about a symbol, THEMEDARK-333 | as listed | pixel runs, operator's captures; the space above and below the lines calculated from the height of a box |
 | Code coverage, THEMEDARK-260 to THEMEDARK-262 | as listed | #108718 and #FFA500: pixels of the margin bars in a published picture; the others not measured |
+| Dark tooltip and the boxes of the options pages, THEMEDARK-340 and THEMEDARK-341 | as listed | not measured; taken from the controls they name |
 
 ## Edge cases
 

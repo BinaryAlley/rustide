@@ -330,6 +330,13 @@ pub enum RegistrationError {
         /// The name.
         name: &'static str,
     },
+    /// A page of the options window shows a setting with a control that does not fit its values, such as a box for a number for one that is on or off, or a
+    /// list that does not name exactly the values of the setting (OPTENV-024).
+    #[error("the control of the setting {name} on a page of the options window does not fit its values")]
+    UnfitControl {
+        /// The name.
+        name: &'static str,
+    },
     /// A page of the options window shows a setting that decides what AI agents may do (MCPOPTIONS-051).
     #[error("only Rustide's own section MCP can show the setting {name}")]
     ProtectedSetting {

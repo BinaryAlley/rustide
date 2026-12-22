@@ -2,9 +2,10 @@
 //! windows, which wait for it. What the window holds is in `options_window.rs`.
 
 use gpui::{
-    App, Bounds, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollEvent, VisualTestContext, point, px,
-    size,
+    App, Bounds, Hsla, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Quad, ScaledPixels, ScrollDelta, ScrollEvent,
+    VisualTestContext, point, px, size,
 };
+use rustide_commands::CommandOutcome;
 use rustide_theme::{Theme, ThemeColor};
 use rustide_user_interface::{ActiveTheme, ExitProgress, FLOAT, RegistrationError, SettingsRegistry, exit_progress, register_options_entry, to_color};
 use serde_json::{Value, json};
@@ -12,7 +13,8 @@ use serde_json::{Value, json};
 use crate::{
     file_command_shell::EXPLORER,
     options_shell::{
-        IS_DEEP, IS_LARGE, IS_LATE, IS_LOUD, IS_ON, IS_PRECISE, IS_TRACKING, OptionsShell, PLANNED_LABEL, bounds_of, click, drawn, entry_of, press,
+        DEPTH, IS_DEEP, IS_LARGE, IS_LATE, IS_LOUD, IS_ON, IS_PRECISE, IS_TRACKING, LEVEL, OptionsShell, PLANNED_CHOICE_LABEL, PLANNED_LABEL,
+        PLANNED_NUMBER_LABEL, REACH, TONE, TestLevel, bounds_of, click, drawn, entry_of, press,
     },
 };
 
@@ -85,6 +87,23 @@ fn double_click(shell: &OptionsShell, window: &mut VisualTestContext, id: &str) 
 /// Returns the selector of the whole control of `name`, its box and its label.
 fn control(name: &str) -> String {
     format!("options-setting-{name}")
+}
+
+/// Returns the selector of the box of the number or the list of `name`, without its label.
+fn box_of(name: &str) -> String {
+    format!("options-box-{name}")
+}
+
+/// Returns the color of the border of the box with the debug selector `selector`, if a box of that size is painted there. gpui paints a border as four
+/// strips: quads of the whole box in the border's color, each cut to one edge by its content mask.
+fn border_of(window: &mut VisualTestContext, selector: &str) -> Option<Hsla> {
+    let (quads, scale_factor) = window.update(|drawn_window, _| (drawn_window.painted_quads(), drawn_window.scale_factor()));
+    let bounds = drawn(window, selector).scale(scale_factor);
+    let is_the_box = |quad: &Bounds<ScaledPixels>| {
+        (quad.size.width.0 - bounds.size.width.0).abs() < 1.5 && (quad.size.height.0 - bounds.size.height.0).abs() < 1.5 && quad.contains(&bounds.center())
+    };
+    let is_strip = |quad: &Quad| quad.content_mask.bounds.size.height.0 * 2.0 < quad.bounds.size.height.0;
+    quads.iter().find(|quad| is_the_box(&quad.bounds) && is_strip(quad)).and_then(|quad| quad.background.as_solid())
 }
 
 /// Covers OPTIONS-005, OPTIONS-010, OPTIONS-011 and OPTIONS-012.
@@ -678,7 +697,7 @@ fn open_when_the_theme_is_dark_should_paint_no_light_surface_and_follow_another_
     let (_main_window, mut window) = shell.open_windows("alpha.general");
     let surfaces = |painted_window: &mut VisualTestContext| {
         let (quads, scale_factor) = painted_window.update(|drawn_window, _| (drawn_window.painted_quads(), drawn_window.scale_factor()));
-        let is_large = |bounds: Bounds<gpui::ScaledPixels>| bounds.size.width.0 / scale_factor > 20.0 && bounds.size.height.0 / scale_factor > 10.0;
+        let is_large = |bounds: Bounds<ScaledPixels>| bounds.size.width.0 / scale_factor > 20.0 && bounds.size.height.0 / scale_factor > 10.0;
         quads
             .into_iter()
             .filter(|quad| is_large(quad.bounds.intersect(&quad.content_mask.bounds)))
@@ -782,4 +801,224 @@ fn set_when_a_setting_changes_elsewhere_should_leave_the_focus_in_the_window() {
 
     // Assert
     assert_eq!((shell.shown(&IS_LARGE), shell.shown(&IS_ON)), ((Some(false), Some(false)), (Some(true), Some(true))));
+}
+
+/// Covers OPTENV-024, OPTIONS-041 and THEMEDARK-341: a number box and a list stand right of their labels, in one line with the boxes of the rows that follow
+/// them, and have their sizes.
+#[test]
+fn open_when_a_page_has_boxes_should_draw_them_right_of_their_labels_in_one_line() {
+    // Arrange
+    let mut shell = OptionsShell::with_boxes().expect("the shell can be set up");
+
+    // Act
+    let (_main_window, mut window) = shell.open_windows("beta.boxes");
+
+    // Assert
+    let page = drawn(&mut window, "options-page");
+    let lists = [TONE.name, PLANNED_CHOICE_LABEL].map(|name| drawn(&mut window, &box_of(name)));
+    let numbers = [LEVEL.name, REACH.name, PLANNED_NUMBER_LABEL].map(|name| drawn(&mut window, &box_of(name)));
+    let labels = [TONE.name, LEVEL.name, REACH.name].map(|name| drawn(&mut window, &format!("options-label-{name}")));
+    let is_close = |first: Pixels, second: Pixels| (first - second).abs() <= px(TOLERANCE);
+    for number in numbers {
+        assert!(is_close(number.size.width, px(30.0)) && is_close(number.size.height, px(21.0)), "a number box is 30 px by 21 px: {number:?}");
+    }
+    let [tone, shape] = lists;
+    let [level, reach, rounds] = numbers;
+    assert!(is_close(tone.size.height, px(21.0)) && is_close(shape.size.height, px(21.0)), "{lists:?}");
+    assert!(tone.size.width > level.size.width * 3.0, "a list is as wide as its longest entry needs: {tone:?}");
+    assert!(is_close(tone.left(), shape.left()), "the lists start in one line: {lists:?}");
+    assert!(is_close(level.left(), reach.left()) && is_close(reach.left(), rounds.left()), "the number boxes start in one line: {numbers:?}");
+    assert!(is_close(reach.top() - level.top(), px(25.0)) && is_close(rounds.top() - reach.top(), px(25.0)), "the rows are 25 px apart: {numbers:?}");
+    for (label, its_box) in labels.into_iter().zip([tone, level, reach]) {
+        assert!(label.right() <= its_box.left() && label.center().y > its_box.top() && label.center().y < its_box.bottom(), "{label:?} before {its_box:?}");
+        assert!(label.left() >= page.left() && its_box.right() <= page.right(), "{label:?} and {its_box:?} in {page:?}");
+    }
+    assert!(labels[2].left() > labels[1].left(), "a box that depends on a setting stands further in, and its box in line all the same: {labels:?}");
+}
+
+/// Covers OPTENV-024, OPTIONS-054 and THEMEDARK-244: typing changes the number at once, wrong input is marked once the focus has left the box, and Enter
+/// with wrong input keeps the window open, with the focus in the box and the line that says what is wrong.
+#[test]
+fn simulate_keystrokes_when_a_number_is_typed_should_take_it_and_mark_wrong_input_after_the_focus_left() {
+    // Arrange
+    let mut shell = OptionsShell::with_boxes().expect("the shell can be set up");
+    let (_main_window, mut window) = shell.open_windows("beta.boxes");
+    let (level_box, message) = (box_of(LEVEL.name), format!("options-message-{}", LEVEL.name));
+    let colors = Theme::dark().colors;
+    let retype = |shown: &mut VisualTestContext, text: &str| {
+        press(shown, "ctrl-a");
+        shown.simulate_input(text);
+        shown.run_until_parked();
+    };
+
+    // Act
+    click(&mut window, &level_box);
+    retype(&mut window, "12");
+    let typed = (shell.control_field(LEVEL.name, "value"), border_of(&mut window, &level_box));
+    retype(&mut window, "99");
+    let while_focused = (shell.control_field(LEVEL.name, "value"), bounds_of(&mut window, &message).is_some());
+    press(&mut window, "tab");
+    let after_tab = (bounds_of(&mut window, &message).is_some(), border_of(&mut window, &level_box));
+    press(&mut window, "shift-tab enter");
+    let after_enter = (shell.window_state().is_null(), bounds_of(&mut window, &message).is_some(), shell.level_in_force(&LEVEL));
+    press(&mut window, "backspace");
+    let corrected = (shell.control_field(LEVEL.name, "value"), bounds_of(&mut window, &message).is_some());
+    press(&mut window, "enter");
+
+    // Assert
+    assert_eq!(typed, (json!(12), Some(to_color(colors.focus_outline))), "THEMEDARK-245");
+    assert_eq!(while_focused, (json!("99"), false), "nothing is marked while the user types");
+    assert_eq!(after_tab, (true, Some(to_color(colors.options_wrong_input_border))));
+    assert_eq!(after_enter, (false, true, 10), "the window stays open, says what is wrong, and saves nothing");
+    assert_eq!(corrected, (json!(9), false), "the focus is in the box again");
+    assert!(shell.window_state().is_null(), "Enter in the box presses OK");
+    assert_eq!(shell.level_in_force(&LEVEL), 9);
+}
+
+/// Covers OPTIONS-054 and OPTENV-024: OK with wrong input on a page that is not shown goes to that page, gives its box the focus and scrolls until the box can
+/// be seen, also when the box stands below what fits in the window.
+#[test]
+fn simulate_keystrokes_when_enter_meets_wrong_input_far_down_another_page_should_show_its_box_with_the_focus() {
+    // Arrange
+    let mut shell = OptionsShell::with_a_sunk_box().expect("the shell can be set up");
+    let (_main_window, mut window) = shell.open_windows("beta.sunk");
+    let depth_box = box_of(DEPTH.name);
+    let is_in_view = |drawn_window: &mut VisualTestContext| {
+        let page = drawn(drawn_window, "options-page");
+        bounds_of(drawn_window, &depth_box).is_some_and(|shown| shown.top() >= page.top() && shown.bottom() <= page.bottom())
+    };
+    let at_first = is_in_view(&mut window);
+    let typed = shell.set(DEPTH.name, "deep");
+    shell.run("options.select-page", &[("page", "beta.boxes")]);
+    window.run_until_parked();
+
+    // Act
+    press(&mut window, "enter");
+
+    // Assert
+    assert!(!at_first, "the box starts out of view");
+    assert_eq!(typed, CommandOutcome::Completed);
+    assert_eq!(shell.window_field("page"), json!("beta.sunk"), "the window stays open at the page with the wrong input");
+    assert!(is_in_view(&mut window), "the page has not scrolled to the box");
+    press(&mut window, "ctrl-a");
+    window.simulate_input("7");
+    window.run_until_parked();
+    assert_eq!(shell.control_field(DEPTH.name, "value"), json!(7), "the focus is in the box");
+}
+
+/// Covers OPTENV-024: what the user types into a number box stays as it was typed, also when it means a number that is written in another way.
+#[test]
+fn simulate_input_when_a_number_is_typed_with_a_zero_before_it_should_leave_it_as_typed() {
+    // Arrange
+    let mut shell = OptionsShell::with_boxes().expect("the shell can be set up");
+    let (_main_window, mut window) = shell.open_windows("beta.boxes");
+    click(&mut window, &box_of(LEVEL.name));
+    press(&mut window, "ctrl-a");
+
+    // Act
+    window.simulate_input("07");
+    window.run_until_parked();
+    let taken = shell.control_field(LEVEL.name, "value");
+    window.simulate_input("1");
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(taken, json!(7));
+    assert_eq!(shell.control_field(LEVEL.name, "value"), json!("071"), "the box still held 07 when the next digit came");
+}
+
+/// Covers OPTIONS-043 and OPTENV-024: a number that changes elsewhere while the window is open stands in its box, and the user types on behind it.
+#[test]
+fn set_when_a_number_changes_elsewhere_should_put_it_in_its_box() {
+    // Arrange
+    let mut shell = OptionsShell::with_boxes().expect("the shell can be set up");
+    let (_main_window, mut window) = shell.open_windows("beta.boxes");
+
+    // Act
+    shell.shell.context.update(|app| SettingsRegistry::set(app, &LEVEL, TestLevel(20)));
+    window.run_until_parked();
+    click(&mut window, &box_of(LEVEL.name));
+    press(&mut window, "end");
+    window.simulate_input("0");
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(shell.control_field(LEVEL.name, "value"), json!("200"), "the box held 20 when the user typed behind it");
+}
+
+/// Covers OPTENV-024 and OPTIONS-066: Esc in a number box closes the window as Cancel does, and Space is a character of the box like any other.
+#[test]
+fn simulate_keystrokes_when_esc_is_pressed_in_a_number_box_should_close_the_window_without_keeping_anything() {
+    // Arrange
+    let mut shell = OptionsShell::with_boxes().expect("the shell can be set up");
+    let (_main_window, mut window) = shell.open_windows("beta.boxes");
+    click(&mut window, &box_of(LEVEL.name));
+    press(&mut window, "ctrl-a");
+    window.simulate_input("7");
+    window.run_until_parked();
+
+    // Act
+    press(&mut window, "space");
+    let with_a_space = shell.control_field(LEVEL.name, "value");
+    press(&mut window, "escape");
+
+    // Assert
+    assert_eq!(with_a_space, json!("7 "), "the box takes the space, which makes its input wrong");
+    assert!(shell.window_state().is_null());
+    assert_eq!(shell.level_in_force(&LEVEL), 10);
+}
+
+/// Covers OPTENV-024 and OPTIONS-041: a click on a list opens its entries below it, a click on an entry chooses it, and so do the keys. Opening changes
+/// nothing, and a list that is not implemented does not open.
+#[test]
+fn simulate_click_when_a_list_is_clicked_should_open_it_and_take_the_chosen_entry() {
+    // Arrange
+    let mut shell = OptionsShell::with_boxes().expect("the shell can be set up");
+    let (_main_window, mut window) = shell.open_windows("beta.boxes");
+    let entry = |index: usize| format!("options-choice-{index}");
+    let tone_box = drawn(&mut window, &box_of(TONE.name));
+
+    // Act
+    click(&mut window, &box_of(PLANNED_CHOICE_LABEL));
+    let is_planned_list_open = bounds_of(&mut window, &entry(0)).is_some();
+    click(&mut window, &box_of(TONE.name));
+    let entries = [0, 1, 2].map(|index| drawn(&mut window, &entry(index)));
+    let while_open = (shell.control_field(TONE.name, "value"), shell.control_field(TONE.name, "isChanged"));
+    click(&mut window, &entry(1));
+    let after_the_click = (shell.control_field(TONE.name, "value"), bounds_of(&mut window, &entry(0)).is_some());
+    press(&mut window, "space down enter");
+    let after_the_keys = (shell.control_field(TONE.name, "value"), bounds_of(&mut window, &entry(0)).is_some());
+    press(&mut window, "space escape");
+
+    // Assert
+    assert!(!is_planned_list_open, "a red list opens nothing");
+    assert_eq!(while_open, (json!("soft"), json!(false)), "opening the list changes nothing");
+    assert!(entries[0].top() >= tone_box.bottom() - px(2.0) && entries[0].top() < entries[1].top() && entries[1].top() < entries[2].top(), "{entries:?}");
+    assert!((entries[0].left() - tone_box.left()).abs() < px(30.0), "the list hangs below its box: {entries:?}, {tone_box:?}");
+    assert_eq!(after_the_click, (json!("hard"), false));
+    assert_eq!(after_the_keys, (json!("very-hard"), false));
+    assert_eq!((shell.window_field("page"), bounds_of(&mut window, &entry(0)).is_some()), (json!("beta.boxes"), false), "Esc closes the list only");
+    assert_eq!(shell.control_field(TONE.name, "isChanged"), json!(true), "OPTIONS-052: the choice waits for OK");
+}
+
+/// Covers OPTIONS-065: Tab stops at a list and at a number box that can be used, and leaves out those that are red or disabled.
+#[test]
+fn simulate_keystrokes_when_tab_goes_through_a_page_with_boxes_should_stop_at_those_that_can_be_used() {
+    // Arrange
+    let mut shell = OptionsShell::with_boxes().expect("the shell can be set up");
+    let (_main_window, mut window) = shell.open_windows("beta.boxes");
+
+    // Act
+    press(&mut window, "tab");
+    let at_the_list = border_of(&mut window, &box_of(TONE.name));
+    press(&mut window, "tab");
+    let at_the_number = [TONE.name, LEVEL.name, REACH.name].map(|name| border_of(&mut window, &box_of(name)));
+    press(&mut window, "tab enter");
+
+    // Assert
+    let colors = Theme::dark().colors;
+    let [focused, at_rest] = [colors.focus_outline, colors.dialog_text_box_border].map(|color| Some(to_color(color)));
+    assert_eq!(at_the_list, focused);
+    assert_eq!(at_the_number, [at_rest, focused, at_rest], "the box that depends on a setting that is off is left out");
+    assert!(shell.window_state().is_null(), "after the last box comes OK");
 }

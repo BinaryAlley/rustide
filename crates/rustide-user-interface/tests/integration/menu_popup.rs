@@ -83,7 +83,7 @@ fn render_when_strip_menus_are_clicked_should_open_close_or_report_an_empty_menu
     let mut context = TestAppContext::single();
     context.update(register_commands).expect("the ids are new");
     let menus = vec![TopLevelMenu { label: "File", items: items() }, TopLevelMenu { label: "Edit", items: Vec::new() }];
-    let (strip, window) = context.add_window_view(|_, _| MenuStrip::new(menus));
+    let (strip, window) = context.add_window_view(|_, strip_context| MenuStrip::new(menus, strip_context));
     window.run_until_parked();
     let middle = window.update(|window, _| window.viewport_size().height / 2.0);
     let file = point(px(20.0), middle);

@@ -71,6 +71,7 @@ const fn dark_colors() -> ThemeColors {
         status_bar_progress_rest: ThemeColor::rgb(0xE6, 0xE6, 0xE6),   // THEMEDARK-219
         status_bar_progress_border: ThemeColor::rgb(0xBC, 0xBC, 0xBC), // THEMEDARK-219
         options_new_mark: ThemeColor::rgb(0xFF, 0xE3, 0x9E),           // THEMEDARK-244
+        options_wrong_input_border: ThemeColor::rgb(0xFF, 0xE3, 0x9E), // THEMEDARK-244
         status_bar_warning_dot: ThemeColor::rgb(0xFF, 0xE3, 0x9E),     // THEMEDARK-247
         editor_surface: ThemeColor::rgb(0x1E, 0x1E, 0x1E),
         auto_hide_bar: ThemeColor::rgb(0x38, 0x38, 0x38),
@@ -212,6 +213,9 @@ const fn dark_colors() -> ThemeColors {
         tooltip_fill: ThemeColor::rgb(0xF1, 0xF2, 0xF7),                        // THEMEDARK-105
         tooltip_border: ThemeColor::rgb(0x76, 0x76, 0x76),                      // THEMEDARK-105
         tooltip_text: ThemeColor::rgb(0x57, 0x57, 0x57),                        // THEMEDARK-105
+        tooltip_dark_fill: ThemeColor::rgb(0x42, 0x42, 0x42),                   // THEMEDARK-340
+        tooltip_dark_border: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                 // THEMEDARK-340
+        tooltip_dark_text: ThemeColor::rgb(0xF1, 0xF1, 0xF1),                   // THEMEDARK-340
         column_heading_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),                 // THEMEDARK-215
         column_heading_line: ThemeColor::rgb(0x3D, 0x3D, 0x3D),                 // THEMEDARK-215
         find_results_progress_rest: ThemeColor::rgb(0x70, 0x70, 0x70),          // FINDFILES-031
@@ -635,6 +639,11 @@ const fn dark_metrics() -> ThemeMetrics {
         options_group_inset: LogicalPixels::new(10.0),
         options_group_heading_start: LogicalPixels::new(8.0),
         options_grip_size: LogicalPixels::new(12.0),
+        options_box_height: LogicalPixels::new(21.0),
+        options_number_box_width: LogicalPixels::new(30.0),
+        options_choice_box_minimum_width: LogicalPixels::new(86.0),
+        options_box_label_gap: LogicalPixels::new(12.0),
+        options_box_row_gap: LogicalPixels::new(4.0),
         find_window_left_inset: LogicalPixels::new(13.0),
         find_text_box_gap: LogicalPixels::new(4.0),
         find_window_right_inset: LogicalPixels::new(21.0),

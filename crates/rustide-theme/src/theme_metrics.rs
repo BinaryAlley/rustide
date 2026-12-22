@@ -599,6 +599,16 @@ pub struct ThemeMetrics {
     pub options_group_heading_start: LogicalPixels,
     /// The grip in the lower right corner of the options window.
     pub options_grip_size: LogicalPixels,
+    /// How tall a number box and a drop-down box on a page of the options window are (THEMEDARK-341).
+    pub options_box_height: LogicalPixels,
+    /// How wide a number box on a page is (THEMEDARK-341).
+    pub options_number_box_width: LogicalPixels,
+    /// The smallest width of a drop-down box on a page, which is wider when its longest entry needs more (THEMEDARK-341).
+    pub options_choice_box_minimum_width: LogicalPixels,
+    /// The space between the label of such a box, or the longest label of the rows around it, and the box (OPTENV-024).
+    pub options_box_label_gap: LogicalPixels,
+    /// The space between a row with such a box and the next row (OPTENV-024).
+    pub options_box_row_gap: LogicalPixels,
     /// The space between the left border of the window "Find and Replace" and its controls (specs/search/find-in-files.md, as the ones below).
     pub find_window_left_inset: LogicalPixels,
     /// The space between the box with the search text and that with the new text in the window "Find and Replace".

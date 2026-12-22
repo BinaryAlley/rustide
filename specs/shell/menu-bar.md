@@ -29,7 +29,8 @@ The File menu names the active document in some items; this spec writes it as Cu
 ### Strip
 
 - **MENUBAR-001** — The strip shows these top-level menus, left to right: "File", "Edit", "View", "Git", "Project",
-  "Build", "Debug", "Test", "Analyze", "Tools", "Extensions", "Window", "Help".
+  "Build", "Debug", "Test", "Analyze", "Tools", "Extensions", "Window", "Help". Whether the strip writes them like this
+  or in capitals is a setting: OPTENV-021.
 - **MENUBAR-002** — Each top-level item is its label with 10 px of space on each side; items sit directly next to each
   other with no gap or separator. The first item starts 34 px from the window's left edge in the capture, after the
   product logo. Rustide omits the logo from this row (MAINWIN-006), so its first item starts 6 px from the row's left

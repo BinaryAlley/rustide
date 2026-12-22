@@ -6,7 +6,7 @@ use gpui::{
 };
 use rustide_theme::Theme;
 
-use crate::{ActiveTheme, ToolbarButtonBounds, to_color};
+use crate::{ActiveTheme, SettingsRegistry, ToolbarButtonBounds, environment_settings::TOOLTIP_COLORS, to_color, tooltip_colors::TooltipColors};
 
 /// The most characters of a cut-off text that its tooltip shows, which is more than fits a screen.
 const MOST_CHARACTERS: usize = 10_000;
@@ -79,16 +79,17 @@ impl TooltipView {
         }
     }
 
-    /// Returns the box, without the text.
-    fn render_box(theme: &Theme) -> Div {
+    /// Returns the box in `colors`, without the text.
+    fn render_box(theme: &Theme, colors: TooltipColors) -> Div {
+        let (fill, border, text) = colors.of(&theme.colors);
         div()
             .debug_selector(|| "tooltip".to_owned())
             .font_family(theme.fonts.user_interface_family)
             .text_size(px(theme.fonts.user_interface_size.get()))
-            .bg(to_color(theme.colors.tooltip_fill))
+            .bg(to_color(fill))
             .border_1()
-            .border_color(to_color(theme.colors.tooltip_border))
-            .text_color(to_color(theme.colors.tooltip_text))
+            .border_color(to_color(border))
+            .text_color(to_color(text))
             .px(px(theme.metrics.tooltip_text_inset.get()))
     }
 }
@@ -97,14 +98,16 @@ impl Render for TooltipView {
     fn render(&mut self, _window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context).over_text_at(self.shape.zoom_factor);
         let metrics = &theme.metrics;
+        // The colors are the user's choice (OPTENV-023), read for each tooltip, so a change shows with the next one.
+        let colors = SettingsRegistry::get(context, &TOOLTIP_COLORS);
         let tooltip = if self.shape.is_wrapped {
             let text = div().max_w(px(metrics.tooltip_wrap_width.get())).whitespace_normal().child(self.text.clone());
-            Self::render_box(&theme).py(px(metrics.tooltip_text_inset.get())).child(text)
+            Self::render_box(&theme, colors).py(px(metrics.tooltip_text_inset.get())).child(text)
         } else {
             let lines: Vec<Div> = self.text.split('\n').map(|line| div().flex_1().flex().items_center().child(line.to_owned())).collect();
             let line_count = f32::from(u16::try_from(lines.len()).unwrap_or(u16::MAX));
             let line_height = self.shape.line_height.map_or_else(|| metrics.tooltip_height.get(), rustide_theme::LogicalPixels::get);
-            Self::render_box(&theme).flex().flex_col().h(px(line_height * line_count)).whitespace_nowrap().children(lines)
+            Self::render_box(&theme, colors).flex().flex_col().h(px(line_height * line_count)).whitespace_nowrap().children(lines)
         };
         match self.target {
             Some(target) => {

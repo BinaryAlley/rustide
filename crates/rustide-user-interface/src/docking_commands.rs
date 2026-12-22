@@ -50,6 +50,22 @@ const TOOL_WINDOW_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     is_required: false,
 }];
 
+/// The arguments of Close: the tool window, and whether the other windows of its tab group close with it.
+const CLOSE_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: "toolWindow",
+        description: "The identifier of the tool window, as the state shell.docking lists it; the active tool window when left out.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+    CommandParameter {
+        name: "wholeGroup",
+        description: "true to close every open window of the tab group that the tool window is in, as its close button does when the user has chosen that; false, as without it, to close only the tool window.",
+        kind: ParameterKind::Text,
+        is_required: false,
+    },
+];
+
 /// The arguments of Float: the tool window, and where and how big its window is; what is left out takes the default.
 const FLOAT_PARAMETERS: &[CommandParameter] = &[
     CommandParameter {
@@ -129,13 +145,23 @@ pub(crate) const SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER: Setting<bool> = Setting {
     description: "Whether moving the pointer onto the tab of an auto-hidden tool window shows the window, as a click does.",
 };
 
-/// Registers the docking commands acting on `docking`, the setting of the auto-hidden tool windows, and the `shell.docking` state.
+/// Whether the close button of a tool window's title bar closes the window in front only, rather than every open window of its tab group (OPTENV-022).
+pub(crate) const CLOSE_BUTTON_AFFECTS_ACTIVE_TOOL_WINDOW_ONLY: Setting<bool> = Setting {
+    name: "docking.close-button-affects-active-tool-window-only",
+    default: true,
+    description: "Whether the close button in the title bar of a tool window closes only the window in front. When this is off it closes every open window of the tab group.",
+};
+
+/// Registers the docking commands acting on `docking`, the settings of the auto-hidden tool windows and of the close button, and the `shell.docking`
+/// state.
 ///
 /// # Errors
 ///
-/// Returns [`CommandError::DuplicateId`] when a command is already registered, and the same error for the setting and the state.
+/// Returns [`CommandError::DuplicateId`] when a command is already registered, and the same error for a setting and the state.
 pub fn register_docking_commands(app: &mut App, docking: &Entity<DockingService>) -> Result<(), CommandError> {
-    SettingsRegistry::register(app, &SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
+    let duplicate = |name| CommandError::DuplicateId { id: CommandId::new(name) };
+    SettingsRegistry::register(app, &SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER).map_err(duplicate)?;
+    SettingsRegistry::register(app, &CLOSE_BUTTON_AFFECTS_ACTIVE_TOOL_WINDOW_ONLY).map_err(duplicate)?;
     let on_window = |action: fn(&mut DockingService, ToolWindowId, &mut gpui::Context<'_, DockingService>) -> Result<(), crate::DockingError>| {
         let docking = docking.clone();
         let handler: CommandHandler = Rc::new(move |arguments, handler_app| {
@@ -164,10 +190,18 @@ pub fn register_docking_commands(app: &mut App, docking: &Entity<DockingService>
         Command::new(AUTO_HIDE, "Auto Hide").with_icon("pin").with_parameters(TOOL_WINDOW_PARAMETERS),
         Some(on_window(DockingService::toggle_auto_hide)),
     )?;
+    let close_docking = docking.clone();
+    let close: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let id = resolve_tool_window(&close_docking, arguments, handler_app)?;
+        let is_whole_group = is_whole_group(arguments)?;
+        let closed =
+            close_docking.update(handler_app, |service, context| if is_whole_group { service.close_group_of(id, context) } else { service.close(id, context) });
+        closed.map_err(|error| error.to_string())
+    });
     CommandDispatcher::register(
         app,
-        Command::new(CLOSE_TOOL_WINDOW, "Close").with_shortcut("Shift+Esc").with_icon("close").with_parameters(TOOL_WINDOW_PARAMETERS),
-        Some(on_window(DockingService::close)),
+        Command::new(CLOSE_TOOL_WINDOW, "Close").with_shortcut("Shift+Esc").with_icon("close").with_parameters(CLOSE_PARAMETERS),
+        Some(close),
     )?;
     CommandDispatcher::register(
         app,
@@ -181,6 +215,18 @@ pub fn register_docking_commands(app: &mut App, docking: &Entity<DockingService>
     });
     CommandDispatcher::register(app, Command::new(SHOW_TOOL_WINDOW, "Show Tool Window").with_parameters(SHOW_PARAMETERS), Some(show))?;
     register_layout_commands(app, docking)
+}
+
+/// Returns whether `arguments` ask for all windows of a tab group, with `wholeGroup`, which they do not when they leave it out.
+///
+/// # Errors
+///
+/// Returns what is wrong when `wholeGroup` is neither `true` nor `false`.
+fn is_whole_group(arguments: &CommandArguments) -> Result<bool, String> {
+    match arguments.get("wholeGroup") {
+        Some(text) => text.parse::<bool>().map_err(|_| "wholeGroup must be true or false".to_owned()),
+        None => Ok(false),
+    }
 }
 
 /// Registers the docking commands that change the layout as a whole, and the `shell.docking` state.
@@ -204,10 +250,7 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
     let dock_to: CommandHandler = Rc::new(move |arguments, handler_app| {
         let id = resolve_tool_window(&dock_docking, arguments, handler_app)?;
         let target = DockTarget::parse(arguments.get("target").unwrap_or_default()).map_err(|error| error.to_string())?;
-        let is_whole_group = match arguments.get("wholeGroup") {
-            Some(text) => text.parse::<bool>().map_err(|_| "wholeGroup must be true or false".to_owned())?,
-            None => false,
-        };
+        let is_whole_group = is_whole_group(arguments)?;
         let docked =
             dock_docking.update(
                 handler_app,

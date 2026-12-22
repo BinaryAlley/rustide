@@ -93,6 +93,9 @@ pub fn register_options_entry(app: &mut App, entry: OptionsEntry) -> Result<(), 
 ///   and gives all choices to the settings at once. The feature follows its settings as always, with `observe_global::<SettingsRegistry>`, and needs to know
 ///   nothing about the window.
 /// - An entry that was announced keeps its name and place when a page fills it in, whichever comes first.
+/// - A setting is shown by the control that fits its values: a check box for one that is on or off, a box for a whole number, whose limits are those of the
+///   setting's type, and a list for one with a few values, each with the name that the feature gives it ([`OptionsSetting`]). What is typed into a box and is
+///   no number of the setting never reaches the setting: the window keeps it and does not close with OK (OPTIONS-054).
 /// - What works follows from what is there: a check box of a registered setting, a button or link whose command is implemented, or a page of texts only. A page
 ///   on which nothing works is drawn in the not-implemented red and shows none of its contents, and so is every entry that holds only such pages (OPTIONS-031,
 ///   OPTIONS-032). The feature marks nothing itself.
@@ -106,9 +109,9 @@ pub fn register_options_entry(app: &mut App, entry: OptionsEntry) -> Result<(), 
 ///
 /// # Errors
 ///
-/// Returns [`RegistrationError::UnknownSetting`] when the page names a setting that is not registered, [`RegistrationError::ProtectedSetting`] when it shows
-/// one that decides what AI agents may do, which only Rustide's own section MCP does, and [`RegistrationError::DuplicateOptionsPage`] when the
-/// entry has a page already. Nothing of the page is kept then.
+/// Returns [`RegistrationError::UnknownSetting`] when the page names a setting that is not registered, [`RegistrationError::UnfitControl`] when it shows one
+/// with a control that does not fit its values, [`RegistrationError::ProtectedSetting`] when it shows one that decides what AI agents may do, which only
+/// Rustide's own section MCP does, and [`RegistrationError::DuplicateOptionsPage`] when the entry has a page already. Nothing of the page is kept then.
 ///
 /// # Examples
 ///
@@ -164,6 +167,12 @@ pub fn register_options_page(app: &mut App, page: OptionsPage) -> Result<(), Reg
     for name in named {
         if !SettingsRegistry::is_registered(app, name) {
             return Err(RegistrationError::UnknownSetting { name });
+        }
+    }
+    for setting in OptionsItem::settings(&contents) {
+        let allowed = setting.setting().and_then(|name| Some((name, SettingsRegistry::allowed(app, name)?)));
+        if let Some((name, _)) = allowed.filter(|(_, allowed)| !setting.control().fits(allowed)) {
+            return Err(RegistrationError::UnfitControl { name });
         }
     }
     let id = page.entry.id;

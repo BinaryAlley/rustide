@@ -51,7 +51,7 @@ const SEARCH_PARAMETERS: &[CommandParameter] = &[text_parameter("text", "The wor
 /// The inputs of [`SET_VALUE`].
 const VALUE_PARAMETERS: &[CommandParameter] = &[
     text_parameter("setting", "The name of a setting on the page that is shown, as the state options.window shows them.", true),
-    text_parameter("value", "The new value: true or false.", true),
+    text_parameter("value", "The new value: true or false for a check box, the text of a box for a number, or the value of an entry of a list.", true),
 ];
 
 /// Registers the commands of the options window and the states `options.window` and `options.settings`. The shell does this with its other commands, before any
@@ -67,8 +67,7 @@ pub(crate) fn register_options_commands(app: &mut App) -> Result<(), CommandErro
         Rc::new(move |arguments, handler_app| OptionsWindow::set_expanded(handler_app, arguments.get("section").unwrap_or_default(), is_expanded))
     };
     let set_value: CommandHandler = Rc::new(|arguments, handler_app| {
-        let is_on = arguments.get("value").unwrap_or_default().parse::<bool>().map_err(|_| "The value must be true or false.".to_owned())?;
-        OptionsWindow::set_value(handler_app, arguments.get("setting").unwrap_or_default(), is_on)
+        OptionsWindow::set_value(handler_app, arguments.get("setting").unwrap_or_default(), arguments.get("value").unwrap_or_default())
     });
     let accept: CommandHandler = Rc::new(|_, handler_app| OptionsWindow::accept(handler_app));
     let cancel: CommandHandler = Rc::new(|_, handler_app| OptionsWindow::cancel(handler_app));

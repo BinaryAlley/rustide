@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 use crate::{
     ClosedFolder, ClosedFolders, ExitWork, Setting,
     agent_permissions::{AgentPermissions, MCP_ENABLED},
+    allowed_values::AllowedValues,
     any_setting::AnySetting,
     register_exit_work,
     settings_store::SettingsStore,
@@ -151,6 +152,11 @@ impl SettingsRegistry {
     /// Returns whether a setting named `name` is registered.
     pub(crate) fn is_registered(app: &App, name: &str) -> bool {
         Self::value_in_force(app, name).is_some()
+    }
+
+    /// Returns what the registered setting `name` allows.
+    pub(crate) fn allowed(app: &App, name: &str) -> Option<AllowedValues> {
+        app.try_global::<Self>()?.store.read(app).settings().find(|setting| setting.name() == name).map(AnySetting::allowed)
     }
 
     /// Returns whether the settings file was not read yet, so that only the defaults are known.

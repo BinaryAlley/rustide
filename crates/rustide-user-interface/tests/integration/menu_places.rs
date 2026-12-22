@@ -181,7 +181,7 @@ fn render_when_a_menu_of_the_menu_bar_had_to_move_should_open_its_submenu_beside
     let mut context = TestAppContext::single();
     context.update(register_row).expect("the command is new");
     let menus = ["File", "Edit", "View"].map(|label| TopLevelMenu { label, items: tall_menu(3) });
-    let (_strip, window) = context.add_window_view(|_, _| MenuStrip::new(menus.into()));
+    let (_strip, window) = context.add_window_view(|_, strip_context| MenuStrip::new(menus.into(), strip_context));
     window.run_until_parked();
     let mut menu = OpenMenu { window: window.clone() };
     let item = bounds_of(&mut menu.window, "menu-strip-View".to_owned()).expect("the strip shows the menu").center();

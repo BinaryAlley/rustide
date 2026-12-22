@@ -24,14 +24,14 @@ const PIN: &str = "icon-pin";
 const PIN_LYING: &str = "icon-pin-lying";
 
 /// The tool windows, in the order of their tabs, with their titles and the commands that show them.
-const TOOL_WINDOWS: [(ToolWindowId, &str, CommandId); 3] = [
+pub(crate) const TOOL_WINDOWS: [(ToolWindowId, &str, CommandId); 3] = [
     (ToolWindowId::new("explorer"), "Explorer", CommandId::new("test.show-explorer")),
     (ToolWindowId::new("changes"), "Changes", CommandId::new("test.show-changes")),
     (ToolWindowId::new("notes"), "Notes", CommandId::new("test.show-notes")),
 ];
 
 /// The first of the [`TOOL_WINDOWS`].
-const FIRST: ToolWindowId = TOOL_WINDOWS[0].0;
+pub(crate) const FIRST: ToolWindowId = TOOL_WINDOWS[0].0;
 
 /// A tool window whose content fills the room it gets, which is found by the window's identifier.
 struct FillingToolWindow {
@@ -55,11 +55,11 @@ impl Render for FillingToolWindow {
 }
 
 /// The main window with one tab group of tool windows.
-struct GroupShell {
+pub(crate) struct GroupShell {
     /// The service that holds the group.
-    docking: Entity<DockingService>,
+    pub(crate) docking: Entity<DockingService>,
     /// The window that shows it.
-    window: VisualTestContext,
+    pub(crate) window: VisualTestContext,
 }
 
 impl GroupShell {
@@ -68,7 +68,7 @@ impl GroupShell {
     /// # Errors
     ///
     /// Returns why they could not be registered or docked.
-    fn new(context: &mut TestAppContext, side: DockSide, count: usize) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn new(context: &mut TestAppContext, side: DockSide, count: usize) -> Result<Self, Box<dyn Error>> {
         let docking = context.update(|app| {
             app.set_global(ActiveTheme(Theme::dark()));
             app.set_global(StatusMessage::default());
@@ -96,14 +96,14 @@ impl GroupShell {
     }
 
     /// Runs `command` for the window `id` and lets the window draw what comes of it.
-    fn run(&self, command: CommandId, id: ToolWindowId) -> CommandOutcome {
+    pub(crate) fn run(&self, command: CommandId, id: ToolWindowId) -> CommandOutcome {
         let outcome = run_for(&self.window, command, id);
         self.window.run_until_parked();
         outcome
     }
 
     /// Clicks at `position`.
-    fn click(&mut self, position: Point<Pixels>) {
+    pub(crate) fn click(&mut self, position: Point<Pixels>) {
         self.window.simulate_click(position, Modifiers::none());
         self.window.run_until_parked();
     }
@@ -129,7 +129,7 @@ impl GroupShell {
     }
 
     /// Returns the window that is slid into view.
-    fn slid_out(&self) -> Option<ToolWindowId> {
+    pub(crate) fn slid_out(&self) -> Option<ToolWindowId> {
         self.window.read(|app| self.docking.read(app).slid_out())
     }
 

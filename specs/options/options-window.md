@@ -242,8 +242,8 @@ choice of this project).
   | Dependent setting | 1 | indented below the one it depends on, and disabled, label included, while that one does not allow it; its value still shows (capture) |
   | Check box as a heading | 1 | a check box in the top line of a frame, in the heading's place; the settings in the frame depend on it (capture: "Track changes" with its tracking mode; that they are disabled while it is off is inferred) |
   | Text | 1 | one or more lines of information that cannot be changed (capture) |
-  | Choice from a list | 2 | label at the left, a drop-down box at the right, or label above and the box below it (capture); wide enough for its longest entry (public documentation), also where the captured one is as wide as the page (decision) |
-  | Number | 2 | label at the left, a narrow box at the right (capture); the digits right-aligned (capture on one page; on another they are left-aligned, and Rustide has one kind, decision) |
+  | Choice from a list | 2 | label at the left, a drop-down box at the right, or label above and the box below it (capture); wide enough for its longest entry (public documentation), also where the captured one is as wide as the page (decision). Built with the label at the left: OPTENV-024 |
+  | Number | 2 | label at the left, a narrow box at the right (capture); the digits right-aligned (capture on one page; on another they are left-aligned, and Rustide has one kind, decision). Built: OPTENV-024 |
   | Text box | 2 | label at the left or above, a box for one line; for a folder or file with a "Browse..." button that opens the operating system's picker (public documentation) |
   | Button | 1 | changes settings of its page or opens a question; what it changes waits for OK like any other change (decision) |
   | Link | 1 | opens something to read, such as a part of the manual (public documentation) |
@@ -333,7 +333,7 @@ choice of this project).
   in its box. When the box loses the focus, it gets the warning border and a line under it says what is expected, for
   example "Enter a whole number from 1 to 24." (decision). OK with a wrong input anywhere saves nothing and keeps the
   window open: it goes to the first page with one, in the tree's order, focuses the box and shows the line. Cancel works
-  as always.
+  as always. Built for numbers with the first page that has one (OPTENV-024).
 - **OPTIONS-055** (stage 1) — When the settings file cannot be written, the choices still hold until Rustide exits (ADR
   0004), and the status bar says "The settings could not be saved. They are lost when Rustide closes." (decision).
 
@@ -433,7 +433,7 @@ The contract for pages, an extension point (AGENTS.md rules 57 to 60). All of it
   | Commit All includes new files: `git.commit-all-includes-new-files` | GITCHANGES-036 | Source Control > Git Global Settings (decision) |
   | Ask before staging or committing unsaved files: `git.ask-before-using-unsaved-files`, for the user only | GITBASE-053 | Source Control > Git Global Settings (decision) |
   | Show the Output window when a build starts; show the Error List when a build fails. Both are on by default | BUILD-050, BUILD-051 | Projects and Solutions > General (capture) |
-  | Light or dark tooltips | GITBASE-064 | Environment > General (decision) |
+  | Light or dark tooltips: `environment.tooltip-colors` | GITBASE-064, OPTENV-023 | Environment > General (decision) |
   | Modifier key for mouse-click navigation: `editor.go-to-definition-click-modifier` | GODEF-007 | Text Editor > General (capture: "Use modifier key:") |
 
   Choices made with a button of their own window, such as the severities of the Error List (ERRORLIST-012) and word wrap

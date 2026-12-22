@@ -57,7 +57,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Show guides for comments and preprocessor regions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-020 | off | off | fixed in the spec | — |
 | Editor | Show selection matches | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | SYMHIGH-021 | on | on | setting exists | `editor.show-selection-matches` |
 | Editor | Enable mouse click to perform Go to Definition | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | GODEF-007 | on | on | setting exists | `editor.enable-go-to-definition-on-click` |
-| Editor | Use modifier key for mouse-click navigation | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | GODEF-007 | Ctrl | Ctrl | setting exists | `editor.go-to-definition-click-modifier`; the window has no list control yet (OPTIONS-041, OPTIONS-079) |
+| Editor | Use modifier key for mouse-click navigation | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | GODEF-007 | Ctrl | Ctrl | setting exists | `editor.go-to-definition-click-modifier`; not on its page yet, which can use the list control now (OPTENV-024, OPTIONS-079) |
 | Editor | Open definition in peek view | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | off | behavior missing | left out: peek view is not implemented |
 | Editor | Show file health indicator | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-045 | on | on | fixed in the spec | shown only once there are diagnostics |
 | Editor | Line spacing | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-026 | 1.0 | 1.0 | fixed in the spec | other values are out of scope in text-editor.md |
@@ -147,19 +147,19 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Tabs | Show pinned tabs in a separate row | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-027 | off | off | fixed in the spec | `document-well.pinned-tabs-have-their-own-row` |
 | Tabs | Show Pin button on unpinned tabs | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-011 | on | on | fixed in the spec | — |
 | Tabs | Allow new files to be opened in the preview tab | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-023 | not given | on | fixed in the spec | not built yet |
-| Docking | Close button affects active tool window only | [Environment > General](pages/environment.md), OPTENV-001 | DOCK-025 | on | on | fixed in the spec | — |
+| Docking | Close button affects active tool window only | [Environment > General](pages/environment.md), OPTENV-022 | DOCK-025 | on | on | setting exists | `docking.close-button-affects-active-tool-window-only` |
 | Docking | Auto Hide button affects active tool window only | [Environment > General](pages/environment.md), OPTENV-001 | DOCK-041 | off | off | fixed in the spec | — |
 | Docking | Show auto-hidden windows on mouse over | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCK-033 | off | off | fixed in the spec | `docking.show-auto-hidden-windows-on-hover` |
 | Docking | Keep the auto-hide flyout open when it loses focus | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCK-033 | off | off | fixed in the spec | — |
 | Docking | Floating tool windows always stay on top of the main window | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCK-031 | on | on | fixed in the spec | — |
 | Docking | Floating tab wells always stay on top of the main window | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-014 | not given | off | behavior missing | documents can float, but no spec says what stays in front |
-| Main window | Apply title case styling to menu bar | [Environment > General](pages/environment.md), OPTENV-001 | MENUBAR-001 | on | on | fixed in the spec | — |
+| Main window | Apply title case styling to menu bar | [Environment > General](pages/environment.md), OPTENV-021 | MENUBAR-001 | on | on | setting exists | `environment.title-case-menu-bar` |
 | Main window | Use compact menu and search bar | [Environment > General](pages/environment.md), OPTENV-001 | MAINWIN-005, MAINWIN-009 | on | on | fixed in the spec | after a restart |
 | Main window | Show status bar | [Environment > General](pages/environment.md), OPTENV-001 | MAINWIN-033 | on | on | fixed in the spec | after a restart in the product |
 | Main window | Items to show in Window menu | [Environment > General](pages/environment.md), OPTENV-001 | — | — | 10 | behavior missing | — |
-| Main window | Items to show in recently used files list | [Environment > General](pages/environment.md), OPTENV-001 | RECENTSLN-003 | 10 | 10 | setting exists | `environment.recent-item-count`, for the recent solutions; not in the options window yet, which has no control for a number; Recent Files is missing |
+| Main window | Items to show in recently used files list | [Environment > General](pages/environment.md), OPTENV-020 | RECENTSLN-003 | 10 | 10 | setting exists | `environment.recent-item-count`, for the recent solutions; Recent Files is missing |
 | Main window | On startup, open | [Environment > General](pages/environment.md), OPTENV-001 | — | — | Start window | behavior missing | — |
-| Main window | Light or dark tooltips | [Environment > General](pages/environment.md), OPTENV-001 | GITBASE-064 | light | not on the page | fixed in the spec | added by us (OPTIONS-079) |
+| Main window | Light or dark tooltips | [Environment > General](pages/environment.md), OPTENV-023 | GITBASE-064 | light | not on the page | setting exists | added by us (OPTIONS-079); `environment.tooltip-colors` |
 | Navigation history | none found | — | NAVHIST-001 | — | — | — | the captured pages have no setting for it |
 | Undo | Display warning when global undo will modify edited files | [Environment > Documents](pages/environment.md), OPTENV-004 | UNDOREDO-050 | on | on | fixed in the spec | switches off a question, so for the user only (OPTIONS-081) |
 | Documents and changes from outside | Detect when file is changed outside the environment | [Environment > Documents](pages/environment.md), OPTENV-004 | OUTSIDE-090 | on | on | fixed in the spec | the spec asks for the setting |

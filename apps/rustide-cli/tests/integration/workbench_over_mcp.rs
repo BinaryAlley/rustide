@@ -890,7 +890,7 @@ fn serve_mcp_when_a_feature_contributes_to_the_shell_should_let_an_agent_read_an
     let (menus, _) = tool_result(responses.get(3));
     let analyze = menus.as_array().and_then(|all| all.iter().find(|menu| menu.get("label") == Some(&json!("Analyze")))).cloned().unwrap_or_default();
     let row = json!({ "kind": "command", "command": GREET, "label": "Greet", "shortcut": "Ctrl+Alt+Shift+G", "isEnabled": true, "isImplemented": true });
-    assert_eq!(analyze, json!({ "label": "Analyze", "isImplemented": true, "rows": [row] }), "menus: {menus}");
+    assert_eq!(analyze, json!({ "label": "Analyze", "title": "Analyze", "isImplemented": true, "rows": [row] }), "menus: {menus}");
     let (toolbar, _) = tool_result(responses.get(4));
     let button = json!({ "kind": "button", "command": GREET, "label": "Greet", "tooltip": "Greet", "isImplemented": true, "isEnabled": true });
     assert_eq!(entry_of(&toolbar, GREET), button, "toolbar: {toolbar}");

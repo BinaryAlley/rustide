@@ -43,6 +43,35 @@ fn dark_when_called_should_color_tooltips_light_with_dark_text() {
     assert!(colors.tooltip_border.brightness() > colors.tooltip_text.brightness());
 }
 
+/// Covers THEMEDARK-340: the dark tooltip is the description box, a dark box with light text.
+#[test]
+fn dark_when_called_should_color_dark_tooltips_as_the_description_box() {
+    // Act
+    let theme = Theme::dark();
+
+    // Assert
+    let colors = &theme.colors;
+    let dark_tooltip = [colors.tooltip_dark_fill, colors.tooltip_dark_border, colors.tooltip_dark_text];
+    assert_eq!(dark_tooltip, [colors.completion_description_fill, colors.completion_description_border, colors.completion_description_text]);
+    assert!(colors.tooltip_dark_text.brightness() > colors.tooltip_dark_fill.brightness());
+    assert!(colors.tooltip_dark_fill.brightness() < colors.tooltip_fill.brightness());
+}
+
+/// Covers THEMEDARK-341, THEMEDARK-244 and OPTENV-024: the boxes of the options pages, and the border of one with wrong input.
+#[test]
+fn dark_when_called_should_size_the_boxes_of_the_options_pages() {
+    // Act
+    let theme = Theme::dark();
+
+    // Assert
+    let metrics = &theme.metrics;
+    assert_eq!((metrics.options_number_box_width, metrics.options_box_height), (LogicalPixels::new(30.0), LogicalPixels::new(21.0)));
+    assert_eq!(metrics.options_box_height.get() + metrics.options_box_row_gap.get(), 25.0, "rows with a box are 25 px apart");
+    assert_eq!(metrics.options_box_label_gap, LogicalPixels::new(12.0));
+    assert_eq!(metrics.options_choice_box_minimum_width, metrics.options_button_width, "a list is at least as wide as a button");
+    assert_eq!(theme.colors.options_wrong_input_border, theme.colors.options_new_mark, "THEMEDARK-244 is one color");
+}
+
 /// Covers QUICKFIND-039: what a box over a text is drawn with grows and shrinks with the text, but its kept width and everything else stay as they are.
 #[test]
 fn over_text_at_when_given_a_factor_should_scale_only_what_the_box_is_drawn_with() {

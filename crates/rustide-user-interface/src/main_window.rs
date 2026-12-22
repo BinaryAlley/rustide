@@ -98,7 +98,7 @@ impl MainWindow {
         context: &mut Context<'_, Self>,
     ) -> Self {
         let menus = menus_with_groups(context);
-        let menu_strip = context.new(|_| MenuStrip::new(menus));
+        let menu_strip = context.new(|strip_context| MenuStrip::new(menus, strip_context));
         let focus_subscriptions = Self::watch_focus(&docking, window, context);
         let dock_area = context.new(|area_context| DockArea::new(docking, documents.clone(), window, area_context));
         window

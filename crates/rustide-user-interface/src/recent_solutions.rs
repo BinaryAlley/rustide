@@ -35,8 +35,8 @@ const PLACE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     is_required: true,
 }];
 
-/// How many solutions are shown (RECENTSLN-003, OPTENV-001).
-const ITEM_COUNT: Setting<RecentSolutionCount> = Setting {
+/// How many solutions are shown (RECENTSLN-003, OPTENV-020).
+pub(crate) const ITEM_COUNT: Setting<RecentSolutionCount> = Setting {
     name: "environment.recent-item-count",
     default: RecentSolutionCount::DEFAULT,
     description: "How many solutions the File menu lists under Recent Projects and Solutions, from 1 to 24.",

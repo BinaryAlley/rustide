@@ -205,6 +205,10 @@ this list (see `docs/technical/templates/RustConventions.md`).
   (`register_options_entry`).
 - **Options page**: what a feature puts into the options window (`OptionsPage`): its settings, texts, buttons and links,
   some of them in groups (`OptionsItem`). A **dependent** setting is disabled while the one it depends on is off.
+- **Control of a setting**: how a page shows a setting: a check box, a box for a number, or a choice from a list
+  (`OptionsSetting::check_box`, `number`, `choice`), which must fit what the setting allows. A list names each value
+  of its setting (`OptionsChoice`). **Wrong input** is what stands in a box for a number and is no number that the
+  setting takes: it stays in the box, never reaches the setting, and OK saves nothing while there is one.
 - **Harmless for agents**: a setting that AI agents may change by themselves, because it protects nobody from anything
   (`OptionsSetting::harmless_for_agents`). All others are for the user only.
 - **Configuration folder**: the folder of the user's account that holds the settings file and the window layout

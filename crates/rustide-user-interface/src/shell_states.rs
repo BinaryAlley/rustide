@@ -31,7 +31,7 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
     StateRegistry::register(
         app,
         "shell.menus",
-        "The menus of the menu strip, with whether each is implemented and the label, shortcut and state of every row.",
+        "The menus of the menu strip, each with its label, its title as the strip draws it, whether it is implemented, and the label, shortcut and state of every row.",
         Rc::new(|reader_app| {
             Value::Array(
                 menus_with_groups(reader_app)
@@ -39,6 +39,7 @@ pub fn register_shell_states(app: &mut App, solution: &Entity<SolutionService>) 
                     .map(|menu| {
                         json!({
                             "label": menu.label,
+                            "title": menu.title(reader_app).to_string(),
                             "isImplemented": CommandDispatcher::is_menu_implemented(reader_app, &menu.items),
                             "rows": menu_rows_state(&menu.items, reader_app),
                         })

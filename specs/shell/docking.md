@@ -151,7 +151,8 @@ questions.
   chooses it in the View menu or presses its shortcut (public documentation; MENUBAR-026). A tool window of which
   there is only ever one, such as Solution Explorer, is hidden rather than destroyed (public documentation: single
   instance tool windows are hidden and shown). Choosing a View menu row for a tool window that is already shown makes
-  it the active window (inferred).
+  it the active window (inferred). Whether the close button closes the other open windows of the tab group too is a
+  setting: OPTENV-022.
 
 ### Dragging, double-click and floating
 

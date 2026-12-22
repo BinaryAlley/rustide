@@ -374,6 +374,7 @@ fn options_window_when_opened_should_show_everything_in_red_that_does_not_work()
     let working: Vec<&str> = named.iter().filter(is_working).map(|(path, _)| path.as_str()).collect();
     let expected = [
         "Environment",
+        "Environment > General",
         "Environment > Documents",
         "Environment > Find and Replace",
         "Projects and Solutions",
@@ -526,6 +527,62 @@ fn options_window_when_find_and_replace_is_selected_should_show_what_works_and_w
     assert_eq!((text(&kept, "setting"), is_on(&kept, "value")), (KEEP_RESULTS, Some(false)), "{kept}");
 }
 
+/// Covers OPTENV-017, OPTENV-019 and OPTENV-020 to OPTENV-023: the page Environment > General is the first of its section and has its rows in the order
+/// of the specification. Four of them work and show what is in force at first; the others are there in red, without a value.
+#[test]
+fn options_window_when_environment_general_is_selected_should_show_what_works_and_what_does_not_yet() {
+    // Arrange
+    let shell = EditShell::new().expect("the workbench opens");
+
+    // Act
+    let opened = open_page(&shell, "Environment > General");
+
+    // Assert
+    let window = shell.state("options.window");
+    let contents = window.get("contents").and_then(Value::as_array).cloned().unwrap_or_default();
+    let rows = items_in(&contents);
+    let working: Vec<(&str, &str, &str, Option<&Value>)> = rows
+        .iter()
+        .filter(|row| row.get("isImplemented") == Some(&json!(true)))
+        .map(|row| (text(row, "label"), text(row, "kind"), text(row, "setting"), row.get("value")))
+        .collect();
+    let expected = [
+        ("Tooltip colors:", "choice", "environment.tooltip-colors", Some(json!("light"))),
+        ("Apply title case styling to menu bar", "check-box", "environment.title-case-menu-bar", Some(json!(true))),
+        ("Items to show in recently used files list:", "number", "environment.recent-item-count", Some(json!(10))),
+        ("Close button affects active tool window only", "check-box", "docking.close-button-affects-active-tool-window-only", Some(json!(true))),
+    ];
+    assert_eq!(opened, CommandOutcome::Completed);
+    assert_eq!(text(&window, "selected"), "environment.general", "{window}");
+    assert_eq!(working, expected.iter().map(|(label, kind, setting, value)| (*label, *kind, *setting, value.as_ref())).collect::<Vec<_>>());
+    let red: Vec<&&Value> = rows.iter().filter(|row| row.get("isImplemented") == Some(&json!(false))).collect();
+    assert_eq!(red.len(), 12, "{red:?}");
+    assert!(red.iter().all(|row| row.get("value") == Some(&Value::Null) && row.get("isEnabled") == Some(&json!(false))), "{red:?}");
+    let first_of_environment = name_paths(&tree(&shell)).into_iter().find(|path| path.starts_with("Environment > "));
+    assert_eq!(first_of_environment.as_deref(), Some("Environment > General"));
+}
+
+/// Covers OPTENV-021 and OPTIONS-052 in the whole of Rustide: the menu strip writes its titles as named until OK, and in capitals from then on.
+#[test]
+fn options_window_when_environment_general_is_accepted_should_change_the_menu_strip_at_once() {
+    // Arrange
+    let shell = EditShell::new().expect("the workbench opens");
+    let titles = || -> Vec<String> { shell.state("shell.menus").as_array().into_iter().flatten().map(|menu| text(menu, "title").to_owned()).collect() };
+    let labels: Vec<String> = shell.state("shell.menus").as_array().into_iter().flatten().map(|menu| text(menu, "label").to_owned()).collect();
+    let at_first = titles();
+    open_page(&shell, "Environment > General");
+
+    // Act
+    let chosen = shell.run("options.set-value", &[("setting", "environment.title-case-menu-bar"), ("value", "false")]);
+    let before_ok = titles();
+    let accepted = shell.run("options.accept", &[]);
+
+    // Assert
+    assert_eq!((chosen, accepted), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert!(labels.contains(&"File".to_owned()) && at_first == labels && before_ok == labels, "nothing changes before OK: {before_ok:?}");
+    assert_eq!(titles(), labels.iter().map(|label| label.to_uppercase()).collect::<Vec<_>>());
+}
+
 /// Covers QUICKFIND-040 and FINDFILES-037: with the check box ticked and OK, the searches from then on keep their results; with Cancel nothing changes.
 #[test]
 fn options_window_when_keeping_results_is_switched_on_should_keep_those_of_the_next_searches() {
@@ -585,6 +642,7 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
     assert_eq!(listed.len(), registered.len());
     let on_a_page = listed.iter().filter(|setting| !text(setting, "name").starts_with("mcp.") && setting.get("page") != Some(&Value::Null));
     let expected: Vec<&str> = [
+        "docking.close-button-affects-active-tool-window-only",
         ASK_BEFORE_GLOBAL_UNDO,
         "editor.combine-inheritance-margin-with-indicator-margin",
         "editor.enable-go-to-definition-on-click",
@@ -596,7 +654,8 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
         "editor.show-remarks-in-symbol-information",
     ]
     .into_iter()
-    .chain(["editor.show-selection-matches", "editor.show-symbol-information-on-hover", KEEP_RESULTS])
+    .chain(["editor.show-selection-matches", "editor.show-symbol-information-on-hover"])
+    .chain(["environment.recent-item-count", "environment.title-case-menu-bar", "environment.tooltip-colors", KEEP_RESULTS])
     .chain(QUICK_FIND_SETTINGS)
     .chain([EXTERNAL_ITEMS])
     .collect();

@@ -19,8 +19,8 @@ use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, DockingService, DocumentWell, ExitProgress, LanguageHost, MainWindow, SolutionService, StatusMessage, WindowLayout, exit_progress,
-    exit_rustide, install_key_bindings, register_docking_commands, register_documents_page, register_mcp, register_shell_commands, register_shell_states,
-    register_unfinished_saves,
+    exit_rustide, install_key_bindings, register_docking_commands, register_documents_page, register_environment_general_page, register_mcp,
+    register_shell_commands, register_shell_states, register_unfinished_saves,
 };
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient};
 
@@ -71,6 +71,7 @@ impl Workbench {
         let edge_share = ActiveTheme::of(app).metrics.side_pane_width_fraction;
         let docking = app.new(|_| DockingService::new(edge_share));
         register_docking_commands(app, &docking)?;
+        register_environment_general_page(app)?;
         let explorer = SolutionExplorer::create(&solution, app)?;
         SolutionExplorer::register_tool_window(&explorer, &docking, app)?;
         SolutionExplorer::register_options(app)?;

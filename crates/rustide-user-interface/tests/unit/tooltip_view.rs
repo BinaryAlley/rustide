@@ -2,11 +2,11 @@
 
 use std::time::Duration;
 
-use gpui::{AppContext as _, Context, IntoElement, Modifiers, ParentElement as _, Render, Styled as _, TestAppContext, Window, div, px};
+use gpui::{AppContext as _, Context, IntoElement, Modifiers, ParentElement as _, Quad, Render, Styled as _, TestAppContext, Window, div, px};
 use rustide_commands::CommandId;
 use rustide_theme::Theme;
 
-use crate::{ActiveTheme, ToolbarButton, TooltipView};
+use crate::{ActiveTheme, SettingsRegistry, ToolbarButton, TooltipView, environment_settings::TOOLTIP_COLORS, to_color, tooltip_colors::TooltipColors};
 
 /// A view with one toolbar button in its bottom right corner.
 struct CornerButton;
@@ -75,4 +75,42 @@ fn builder_below_when_the_button_is_in_the_windows_corner_should_keep_the_toolti
     assert!(tooltip.size.width > button.size.width);
     assert!(tooltip.right() <= size.width && tooltip.left() >= px(0.0), "{tooltip:?} in {size:?}");
     assert!(tooltip.bottom() < button.top() && tooltip.top() >= px(0.0), "{tooltip:?} above {button:?}");
+}
+
+/// Covers OPTENV-023, THEMEDARK-105 and THEMEDARK-340: a tooltip is the light box with dark text until the user chooses dark tooltips, and the dark box
+/// with light text then. Its size stays.
+#[test]
+fn render_when_the_user_has_chosen_the_colors_of_tooltips_should_paint_the_box_in_them() {
+    let mut sizes = Vec::new();
+    for (colors, is_dark) in [(None, false), (Some(TooltipColors::Light), false), (Some(TooltipColors::Dark), true)] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let tooltip = context.update(|app| {
+            app.set_global(ActiveTheme(Theme::dark()));
+            SettingsRegistry::register(app, &TOOLTIP_COLORS).expect("the setting is registered once");
+            if let Some(chosen) = colors {
+                SettingsRegistry::set(app, &TOOLTIP_COLORS, chosen);
+            }
+            app.new(|_| TooltipView { text: "Save".into(), target: None, shape: false.into() })
+        });
+
+        // Act
+        let (_view, window) = context.add_window_view(|_, _| TwoLineTooltip { tooltip });
+        window.run_until_parked();
+
+        // Assert
+        let theme = Theme::dark().colors;
+        let (fill, border) = if is_dark { (theme.tooltip_dark_fill, theme.tooltip_dark_border) } else { (theme.tooltip_fill, theme.tooltip_border) };
+        let bounds = window.debug_bounds("tooltip").expect("the tooltip is drawn");
+        let (quads, scale_factor) = window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));
+        // gpui paints the fill of an element as one quad and its border as four strips: quads of the whole box in the border's color, each cut to one edge
+        // by its content mask.
+        let of_the_box = || quads.iter().filter(|quad| quad.bounds == bounds.scale(scale_factor));
+        let is_strip = |quad: &Quad| quad.content_mask.bounds.size.height.0 * 2.0 < quad.bounds.size.height.0;
+        let painted_fill = of_the_box().find(|quad| !is_strip(quad)).and_then(|quad| quad.background.as_solid());
+        let painted_border = of_the_box().find(|quad| is_strip(quad)).and_then(|quad| quad.background.as_solid());
+        assert_eq!((painted_fill, painted_border), (Some(to_color(fill)), Some(to_color(border))), "{colors:?}");
+        sizes.push(bounds.size);
+    }
+    assert!(sizes.windows(2).all(|pair| pair[0] == pair[1]), "{sizes:?}");
 }

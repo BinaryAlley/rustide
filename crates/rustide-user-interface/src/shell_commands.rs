@@ -13,6 +13,7 @@ use crate::{
     document_commands::register_document_commands,
     document_well_settings::register_document_well_settings,
     edit_menu::{edit_menu, register_edit_menu_commands},
+    environment_settings::register_environment_settings,
     message_place::register_message_commands,
     navigation_commands::register_navigation_commands,
     new_project_commands::{NewProjectList, register_new_project_commands},
@@ -94,7 +95,8 @@ const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 25] = [
 const VIEW_SOLUTION_EXPLORER: CommandId = CommandId::new("view.solution-explorer");
 
 /// Registers the shell's commands, whose handlers act on `solution` and on the open `documents`, the permissions that agents need for
-/// dangerous commands, and the settings of the document well, whose tabs take their colors from now on as the settings say.
+/// dangerous commands, the settings of the document well, whose tabs take their colors from now on as the settings say, and the settings of the menu strip
+/// and the tooltips.
 ///
 /// # Errors
 ///
@@ -106,6 +108,7 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     register_new_project_commands(app)?;
     register_document_commands(app, documents, solution)?;
     register_document_well_settings(app)?;
+    register_environment_settings(app)?;
     documents.update(app, |well, context| well.color_tabs(solution, context));
     register_navigation_commands(app, documents)?;
     register_message_commands(app, documents)?;

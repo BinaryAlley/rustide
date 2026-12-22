@@ -37,7 +37,7 @@ sentences or held a product name are in our own words. "↳" marks a setting tha
   | Visual Experience | Color Theme: | list | Dark | documentation: Blue, Blue (Extra Contrast), Dark, Light, the system's setting | — | OPTIONS-075; only Dark exists ([../../theme/dark.md](../../theme/dark.md)) |
   | Visual Experience | Separate font settings from color theme selection | check box | on | — | choosing a theme leaves the fonts as they are | not decided |
   | Visual Experience | Use Windows High Contrast settings (requires restart) | check box | on | — | follows the system's high contrast mode | not decided; the label should say "the system's", since Rustide runs on three systems |
-  | Visual Experience | Apply title case styling to menu bar | check box | on | — | off shows the menu titles in capitals | as on (MENUBAR-001) |
+  | Visual Experience | Apply title case styling to menu bar | check box | on | — | off shows the menu titles in capitals | setting `environment.title-case-menu-bar` (OPTENV-021) |
   | Visual Experience | Use compact menu and search bar (requires restart) | check box | on | — | menu strip and search share one row | as on (MAINWIN-005, MAINWIN-009) |
   | Visual Experience | left out: about the product's coding assistant | check box | off | — | — | — |
   | Visual Experience | Optimize rendering for screens with different pixel densities (requires restart) | check box | on | — | sharp on every screen, also with several screens of different scaling | not decided |
@@ -46,13 +46,103 @@ sentences or held a product name are in our own words. "↳" marks a setting tha
   | Visual Experience | ↳ Use hardware graphics acceleration if available | check box | off, disabled | disabled while the one above is on | — | not decided |
   | Visual Experience | a line that says how the program is drawing at the moment, and that this follows the computer | text | — | changes with the state | — | — |
   | none | Items to show in Window menu: | number | 10 | 1 to 24 (documentation) | how many open windows the Window menu lists | not decided |
-  | none | Items to show in recently used files list: | number | 10 | 1 to 24 (documentation) | length of the lists of recent projects and files in the File menu | setting `environment.recent-item-count` for the recent solutions (RECENTSLN-003); no control for a number yet, so not on a page; Recent Files does not exist yet |
+  | none | Items to show in recently used files list: | number | 10 | 1 to 24 (documentation) | length of the lists of recent projects and files in the File menu | setting `environment.recent-item-count` for the recent solutions (RECENTSLN-003, OPTENV-020); Recent Files does not exist yet |
   | none | Show status bar (requires restart) | check box | on | — | — | always shown (MAINWIN-033) |
-  | none | Close button affects active tool window only | check box | on | — | off closes the whole tab group | as on (DOCK-025) |
+  | none | Close button affects active tool window only | check box | on | — | off closes the whole tab group | setting `docking.close-button-affects-active-tool-window-only` (OPTENV-022) |
   | none | Auto Hide button affects active tool window only | check box | off | — | off hides the whole tab group | as off (DOCK-041) |
   | none | On startup, open: | list | Start window | documentation: start window, most recent solution, empty environment | — | not decided; the start window is only a row of the File menu (MENUBAR-020) |
 
-  The choice of light or dark tooltips is to be added here (OPTIONS-079).
+  The choice of light or dark tooltips is added here (OPTIONS-079): OPTENV-023.
+
+The page was built on 2026-12-22, from the entry above and the operator's two captures of the page. These are its
+requirements. What a row does beyond its label is from the public documentation of the page (Sources) or a decision,
+as marked.
+
+- **OPTENV-017** (stage 1) — **The page.** Environment > General is the first page of the section Environment and has
+  the id `environment.general` (OPTIONS-076). From top to bottom it holds (capture for the order):
+  1. a group with the heading "Visual Experience" (OPTIONS-040) that holds, in this order: "Color Theme:" (choice),
+     "Tooltip colors:" (choice, OPTENV-023), "Separate font settings from color theme selection", "Use the system's
+     high contrast settings" (requires restart; the captured label names one operating system, Rustide runs on three),
+     "Apply title case styling to menu bar" (OPTENV-021), "Use compact menu and search bar" (requires restart),
+     "Optimize rendering for screens with different pixel densities" (requires restart), "Automatically adjust visual
+     experience based on client performance", and indented below that one "Enable rich client visual experience" and
+     "Use hardware graphics acceleration if available". Those without a kind are check boxes;
+  2. outside any group: "Items to show in Window menu:" (number), "Items to show in recently used files list:"
+     (number, OPTENV-020), "Show status bar" (check box, requires restart), "Close button affects active tool window
+     only" (check box, OPTENV-022), "Auto Hide button affects active tool window only" (check box) and "On startup,
+     open:" (choice).
+- **OPTENV-018** (stage 1) — **Left out** (OPTIONS-019; AGENTS.md rule 19): the check box about the badge of the
+  product's coding assistant, because Rustide has no such assistant and agents work through MCP; and the line of text
+  below the group, which says how the product is drawing at the moment, because it describes a state Rustide does not
+  have. Nothing on the page is about an account, a cloud or another outside service.
+- **OPTENV-019** (stage 1) — **Not implemented yet.** These rows are on the page in the not-implemented red, show no
+  value and cannot be changed (AGENTS.md rule 30; OPTIONS-033), because no spec has their behavior yet. The red goes
+  by itself when a feature brings the setting:
+
+  | Row | What is missing |
+  |---|---|
+  | Color Theme: | only the Dark theme exists; choosing a theme needs the themes of extensions and the preview of OPTIONS-053 (OPTIONS-075) |
+  | Separate font settings from color theme selection | follows the choice of a theme |
+  | Use the system's high contrast settings | no spec for a high contrast look |
+  | Use compact menu and search bar | no spec for the look with two rows (MAINWIN-005, MAINWIN-009 describe the compact one) |
+  | Optimize rendering for screens with different pixel densities | Rustide always draws sharp on every screen; there is nothing to switch off |
+  | Automatically adjust visual experience based on client performance, and the two rows below it | Rustide has no reduced effects |
+  | Items to show in Window menu: | no spec says that the Window menu lists the open windows |
+  | Show status bar | the status bar holds the mark that says MCP is on (ADR 0006); whether it may be hidden is the operator's decision (question 1 of this page) |
+  | Auto Hide button affects active tool window only | docking hides whole tab groups (DOCK-041, DOCK-048); hiding one window of a group has no spec |
+  | On startup, open: | Rustide has no start window (MENUBAR-020), and no spec says what it opens at the start |
+
+- **OPTENV-020** (stage 1) — **Items to show in recently used files list:** is the number of the setting
+  `environment.recent-item-count` (RECENTSLN-003): a whole number from 1 to 24 (public documentation), 10 at first.
+  After OK the File menu's "Recent Projects and Solutions" lists that many solutions at once. Agents may change it
+  (OPTIONS-081). The label is the captured one, also while Rustide has no list of recent files.
+- **OPTENV-021** (stage 1) — **Apply title case styling to menu bar** is the setting
+  `environment.title-case-menu-bar`, on at first (MENUBAR-001). Off, the titles of the menu strip are drawn in capitals,
+  "FILE" for "File" (public documentation); the rows of the menus, the shortcuts and the access keys stay as they are.
+  The change shows at once after OK. In the state `shell.menus` each menu has its `title` as the strip draws it beside
+  its `label`, which never changes (decision). Agents may change it.
+- **OPTENV-022** (stage 1) — **Close button affects active tool window only** is the setting
+  `docking.close-button-affects-active-tool-window-only`, on at first (DOCK-025). Off, the close button of the title
+  bar of a tab group closes every open tool window of that group, docked or floating (public documentation: all of the
+  tool windows in the docked set). **Close** in the window position menu and Shift+Esc close one window in either case,
+  because the setting is about the button (decision). An auto-hidden window that is slid into view is alone in its
+  pane (DOCK-048), so there the button closes that window only (decision). The command `window.close-tool-window` takes
+  `wholeGroup`, as `window.dock-tool-window` does, so that an agent can do what the button does (AGENTS.md rule 61).
+  Agents may change the setting.
+- **OPTENV-023** (stage 1) — **Tooltip colors:** is a choice of "Light" and "Dark", the setting
+  `environment.tooltip-colors` with the values `light` and `dark`, light at first (GITBASE-064, OPTIONS-079). It stands
+  in the group "Visual Experience", below "Color Theme:" (decision). Dark, every tooltip of Rustide is drawn in the
+  colors of THEMEDARK-340 instead of THEMEDARK-105; sizes and places stay. The change shows with the next tooltip after
+  OK. Agents may change it.
+- **OPTENV-024** (stage 1) — **The two kinds of controls that come with this page** (OPTIONS-041, there at stage 2)
+  are the window's, for all pages (AGENTS.md rule 58):
+  - **Number.** The label at the left, the box at its right: 30 px wide and 21 px tall, the digits right-aligned
+    (OPTIONS-041; sizes from the Measurements of [../options-window.md](../options-window.md)). The limits are those of
+    the setting's own type. What is typed stays in the box as it was typed, "07" for 7 too; a text that is no whole
+    number within the limits is wrong input (OPTIONS-054): once the box has lost the focus it has the warning border
+    (THEMEDARK-244) and a line below it says "Enter a whole number from 1 to 24.", with the setting's limits. OK then
+    saves nothing, keeps the window open, goes to the first page with wrong input, focuses the box, scrolls the page
+    until the box can be seen, and shows the line. A number that changes elsewhere while the window is open stands in
+    the box at once, unless the user has changed it there (OPTIONS-043). Enter in the box presses OK, Esc closes the
+    window as Cancel does.
+  - **Choice from a list.** The label at the left, a drop-down box at its right, 21 px tall and as wide as its longest
+    entry needs (OPTIONS-041), but never narrower than a button of the window (THEMEDARK-341; decision). A click on
+    the box, or Space while it has the focus, opens its list below it; the list
+    is the one of the other drop-down boxes of Rustide (THEMEDARK-205), with a check mark before the present choice.
+    Opening the list changes nothing; choosing an entry does, and waits for OK like every other change (OPTIONS-052).
+    The page gives the name that the list shows for each value of the setting.
+  - **Rows that follow each other** with a label and a box have their boxes in one line below each other: the labels
+    take the width of the longest of them, and the box follows after 12 px (decision). Such rows are 25 px apart
+    (Measurements).
+  - A page that gives a setting a control that does not fit its values, such as a number box for an on/off setting or
+    a list without a name for one of the values, is refused when it is registered, with the setting's name
+    (OPTIONS-071).
+  - `options.set-value` takes the text of a number box, or the value of a choice. In the state `options.window` a
+    number has the kind `number`, its `minimum` and `maximum`, and as `value` the number, or the text as typed while it
+    is wrong input, with the `message`; a choice has the kind `choice`, its `value` and its `choices`, each with
+    `value` and `name` (OPTIONS-083).
+- **OPTENV-025** (stage 1) — **A row that is not implemented and stands below another one** is indented like a
+  dependent setting (OPTIONS-041), so that the page has its final shape before the settings exist (decision).
 
 ### Environment > Accounts
 

@@ -319,6 +319,19 @@ impl DockingService {
         Ok(())
     }
 
+    /// Closes every open window of the tab group that `id` is in (OPTENV-022). Each keeps its place, as when it is closed alone.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] when `id` is in no group.
+    pub fn close_group_of(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        let group = self.layout.group_of(id).ok_or_else(|| DockingError::UnknownToolWindow { id: id.to_string() })?;
+        for open in self.layout.open_windows(group) {
+            self.close(open, context)?;
+        }
+        Ok(())
+    }
+
     /// Auto-hides the group of `id`, or pins it back (DOCK-002).
     ///
     /// # Errors

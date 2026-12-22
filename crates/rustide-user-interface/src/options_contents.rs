@@ -6,7 +6,10 @@ use gpui::{App, SharedString};
 use rustide_commands::CommandId;
 use serde_json::{Value, json};
 
-use crate::{CommandDispatcher, OptionsHeading, OptionsItem, OptionsSetting, SettingsRegistry};
+use crate::{
+    CommandDispatcher, OptionsChoice, OptionsHeading, OptionsItem, OptionsSetting, SettingsRegistry, allowed_values::AllowedValues,
+    options_control::OptionsControl,
+};
 
 /// Something on the page that is shown. The window draws these and automation reads them, so that the two never disagree (OPTIONS-083).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +18,10 @@ pub(crate) enum ShownItem {
     Text(SharedString),
     /// A check box.
     CheckBox(ShownCheckBox),
+    /// A box for a number.
+    Number(ShownNumber),
+    /// A drop-down box with a list.
+    Choice(ShownChoice),
     /// A frame around other items.
     Group {
         /// What stands in its top line.
@@ -50,6 +57,38 @@ pub(crate) struct ShownCheckBox {
     pub(crate) is_enabled: bool,
 }
 
+/// A box for a number that is shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ShownNumber {
+    /// What the page says about it.
+    pub(crate) declared: OptionsSetting,
+    /// What stands in the box; `None` while its setting does not exist yet.
+    pub(crate) text: Option<SharedString>,
+    /// The smallest and the largest number that the setting takes; `None` while it does not exist yet.
+    pub(crate) limits: Option<(i64, i64)>,
+    /// Whether what stands in the box is no number that the setting takes (OPTIONS-054).
+    pub(crate) is_wrong: bool,
+    /// Whether OK would change the setting, or would if the input were right.
+    pub(crate) is_changed: bool,
+    /// Whether it can be changed now.
+    pub(crate) is_enabled: bool,
+}
+
+/// A drop-down box with a list that is shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ShownChoice {
+    /// What the page says about it.
+    pub(crate) declared: OptionsSetting,
+    /// The entries of the list.
+    pub(crate) choices: &'static [OptionsChoice],
+    /// The entry that is chosen; `None` while its setting does not exist yet.
+    pub(crate) chosen: Option<OptionsChoice>,
+    /// Whether OK would change the setting.
+    pub(crate) is_changed: bool,
+    /// Whether another entry can be chosen now.
+    pub(crate) is_enabled: bool,
+}
+
 /// A button or link that is shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShownButton {
@@ -68,14 +107,19 @@ pub(crate) struct ShownButton {
 pub(crate) enum ShownControl<'item> {
     /// A check box.
     CheckBox(&'item ShownCheckBox),
+    /// A box for a number.
+    Number(&'item ShownNumber),
+    /// A drop-down box with a list.
+    Choice(&'item ShownChoice),
     /// A button or a link.
     Button(&'item ShownButton),
 }
 
 impl ShownItem {
-    /// Returns `contents` as they are now, with the values that the user has `chosen` in the window, by the settings' names.
-    pub(crate) fn of(contents: &[OptionsItem], chosen: &BTreeMap<&'static str, Value>, app: &App) -> Vec<Self> {
-        ItemReader { chosen, app, switches: BTreeMap::new() }.items(contents, true)
+    /// Returns `contents` as they are now, with the values that the user has `chosen` in the window and the `wrong_texts` that stand in its boxes for numbers,
+    /// both by the settings' names.
+    pub(crate) fn of(contents: &[OptionsItem], chosen: &BTreeMap<&'static str, Value>, wrong_texts: &BTreeMap<&'static str, String>, app: &App) -> Vec<Self> {
+        ItemReader { chosen, wrong_texts, app, switches: BTreeMap::new() }.items(contents, true)
     }
 
     /// Returns every control in `items`, from top to bottom.
@@ -85,6 +129,8 @@ impl ShownItem {
             match item {
                 Self::Text(_) => {}
                 Self::CheckBox(check_box) => controls.push(ShownControl::CheckBox(check_box)),
+                Self::Number(number) => controls.push(ShownControl::Number(number)),
+                Self::Choice(choice) => controls.push(ShownControl::Choice(choice)),
                 Self::Group { heading, items: inside } => {
                     if let Some(ShownHeading::CheckBox(check_box)) = heading {
                         controls.push(ShownControl::CheckBox(check_box));
@@ -102,6 +148,8 @@ impl ShownItem {
         match self {
             Self::Text(text) => json!({ "kind": "text", "text": text.as_ref() }),
             Self::CheckBox(check_box) => check_box.to_json(),
+            Self::Number(number) => number.to_json(),
+            Self::Choice(choice) => choice.to_json(),
             Self::Group { heading, items } => {
                 let heading = match heading {
                     None => Value::Null,
@@ -119,29 +167,72 @@ impl ShownItem {
 impl ShownCheckBox {
     /// Returns it as agents read it. No check box has wrong input, so there is never a message about that.
     fn to_json(&self) -> Value {
-        let mut state = json!({
-            "kind": "check-box",
-            "setting": self.declared.setting(),
-            "label": self.declared.label(),
-            "description": self.description(),
-            "value": self.value,
-            "isChanged": self.is_changed,
-            "isEnabled": self.is_enabled,
-            "isImplemented": self.declared.is_implemented(),
-            "requiresRestart": self.declared.is_restart_required(),
-            "message": null,
-        });
+        let mut state = setting_state(&self.declared, &json!(self.value), (self.is_changed, self.is_enabled), None);
         if let Some(fields) = state.as_object_mut().filter(|_| self.declared.is_new()) {
             fields.insert("isNew".to_owned(), Value::Bool(true));
         }
         state
     }
+}
 
-    /// Returns the text below the label, if there is one.
-    pub(crate) fn description(&self) -> Option<SharedString> {
-        let description = self.declared.description()?;
-        Some(self.declared.unneeded_note().map_or_else(|| SharedString::new_static(description), |note| format!("{description} {note}").into()))
+impl ShownNumber {
+    /// Returns the number that `text` stands for, if it is one that a setting with the `limits` takes.
+    pub(crate) fn number_of(text: &str, (minimum, maximum): (i64, i64)) -> Option<i64> {
+        text.parse::<i64>().ok().filter(|number| (minimum..=maximum).contains(number))
     }
+
+    /// Returns what is said below the box while its input is wrong (OPTIONS-054).
+    pub(crate) fn message(&self) -> Option<String> {
+        let (minimum, maximum) = self.limits.filter(|_| self.is_wrong)?;
+        Some(format!("Enter a whole number from {minimum} to {maximum}."))
+    }
+
+    /// Returns it as agents read it: with its limits, and as its value the number, or the text as it was typed while that is wrong.
+    fn to_json(&self) -> Value {
+        let number = self.text.as_deref().zip(self.limits).and_then(|(text, limits)| Self::number_of(text, limits));
+        let value = number.map_or_else(|| json!(self.text.as_deref()), |right| json!(right));
+        let mut state = setting_state(&self.declared, &value, (self.is_changed, self.is_enabled), self.message().as_deref());
+        if let Some(fields) = state.as_object_mut() {
+            fields.insert("minimum".to_owned(), json!(self.limits.map(|(minimum, _)| minimum)));
+            fields.insert("maximum".to_owned(), json!(self.limits.map(|(_, maximum)| maximum)));
+        }
+        state
+    }
+}
+
+impl ShownChoice {
+    /// Returns it as agents read it: with the value that is chosen, and every entry of its list with its value and its name.
+    fn to_json(&self) -> Value {
+        let mut state = setting_state(&self.declared, &json!(self.chosen.map(|choice| choice.value)), (self.is_changed, self.is_enabled), None);
+        if let Some(fields) = state.as_object_mut() {
+            let entries: Vec<Value> = self.choices.iter().map(|choice| json!({ "value": choice.value, "name": choice.name })).collect();
+            fields.insert("choices".to_owned(), Value::Array(entries));
+        }
+        state
+    }
+}
+
+/// Returns the text below the label of `declared`, if there is one.
+pub(crate) fn description_of(declared: &OptionsSetting) -> Option<SharedString> {
+    let description = declared.description()?;
+    Some(declared.unneeded_note().map_or_else(|| SharedString::new_static(description), |note| format!("{description} {note}").into()))
+}
+
+/// Returns what agents read about every control of a setting: what `declared` says, its `value`, whether it is changed and enabled, and the `message`
+/// about wrong input, if there is one.
+fn setting_state(declared: &OptionsSetting, value: &Value, (is_changed, is_enabled): (bool, bool), message: Option<&str>) -> Value {
+    json!({
+        "kind": declared.control().kind(),
+        "setting": declared.setting(),
+        "label": declared.label(),
+        "description": description_of(declared),
+        "value": value,
+        "isChanged": is_changed,
+        "isEnabled": is_enabled,
+        "isImplemented": declared.is_implemented(),
+        "requiresRestart": declared.is_restart_required(),
+        "message": message,
+    })
 }
 
 impl ShownButton {
@@ -157,12 +248,24 @@ impl ShownButton {
     }
 }
 
-impl ShownControl<'_> {
+impl<'item> ShownControl<'item> {
     /// Returns whether it does something now, so that the focus stops at it (OPTIONS-065).
     pub(crate) const fn is_usable(self) -> bool {
         match self {
             Self::CheckBox(check_box) => check_box.is_enabled,
+            Self::Number(number) => number.is_enabled,
+            Self::Choice(choice) => choice.is_enabled,
             Self::Button(button) => button.is_enabled && button.is_implemented,
+        }
+    }
+
+    /// Returns what the page says about the setting that it shows; `None` for a button or a link.
+    pub(crate) const fn declared(self) -> Option<&'item OptionsSetting> {
+        match self {
+            Self::CheckBox(check_box) => Some(&check_box.declared),
+            Self::Number(number) => Some(&number.declared),
+            Self::Choice(choice) => Some(&choice.declared),
+            Self::Button(_) => None,
         }
     }
 }
@@ -171,6 +274,8 @@ impl ShownControl<'_> {
 struct ItemReader<'page> {
     /// What the user has chosen in the window, by the settings' names.
     chosen: &'page BTreeMap<&'static str, Value>,
+    /// What stands in the boxes for numbers and is no number of their settings, by the settings' names.
+    wrong_texts: &'page BTreeMap<&'static str, String>,
     /// The application.
     app: &'page App,
     /// Whether each check box read so far is enabled and ticked, by its setting's name.
@@ -188,7 +293,11 @@ impl ItemReader<'_> {
         let shown = match item {
             OptionsItem::Text(text) => ShownItem::Text(text.now(self.app)),
             OptionsItem::Following(items) => return self.items(&items(self.app), is_allowed),
-            OptionsItem::Setting(setting) => ShownItem::CheckBox(self.check_box(*setting, is_allowed)),
+            OptionsItem::Setting(setting) => match setting.control() {
+                OptionsControl::CheckBox => ShownItem::CheckBox(self.check_box(*setting, is_allowed)),
+                OptionsControl::Number => ShownItem::Number(self.number(*setting, is_allowed)),
+                OptionsControl::Choice(choices) => ShownItem::Choice(self.choice(*setting, choices, is_allowed)),
+            },
             OptionsItem::Group { heading: None, items } => ShownItem::Group { heading: None, items: self.items(items, is_allowed) },
             OptionsItem::Group { heading: Some(OptionsHeading::Text(name)), items } => {
                 ShownItem::Group { heading: Some(ShownHeading::Text(name)), items: self.items(items, is_allowed) }
@@ -206,18 +315,49 @@ impl ItemReader<'_> {
 
     /// Returns what is shown for `declared`.
     fn check_box(&mut self, declared: OptionsSetting, is_allowed: bool) -> ShownCheckBox {
-        let value = declared.setting().and_then(|name| self.value(name));
-        let is_on = declared.dependency().is_none_or(|name| self.switches.get(name).copied().unwrap_or_else(|| self.value(name) == Some(true)));
-        let is_changed = declared.setting().is_some_and(|name| {
-            let chosen = self.chosen.get(name);
-            chosen.is_some() && chosen != SettingsRegistry::value_in_force(self.app, name).as_ref()
-        });
+        let value = declared.setting().and_then(|name| self.is_on(name));
         let value = value.map(|is_ticked| is_ticked && declared.is_implemented());
-        let is_enabled = declared.is_implemented() && value.is_some() && is_allowed && is_on;
+        let is_enabled = declared.is_implemented() && value.is_some() && is_allowed && self.is_dependency_on(&declared);
         if let Some(name) = declared.setting() {
             self.switches.insert(name, is_enabled && value == Some(true));
         }
-        ShownCheckBox { declared, value, is_changed, is_enabled }
+        ShownCheckBox { declared, value, is_changed: self.is_changed(&declared), is_enabled }
+    }
+
+    /// Returns what is shown for the box for a number `declared`: what the user typed while that is wrong, or else the number of the setting.
+    fn number(&self, declared: OptionsSetting, is_allowed: bool) -> ShownNumber {
+        let name = declared.setting();
+        let limits = name.and_then(|name| match SettingsRegistry::allowed(self.app, name)? {
+            AllowedValues::Number { minimum, maximum } => Some((minimum, maximum)),
+            AllowedValues::Boolean | AllowedValues::Choice(_) | AllowedValues::Text => None,
+        });
+        let wrong_text = name.and_then(|name| self.wrong_texts.get(name));
+        let number = name.and_then(|name| self.value(name)).and_then(|value| value.as_i64());
+        let typed = wrong_text.map(|text| SharedString::from(text.clone()));
+        let text = typed.or_else(|| number.map(|right| right.to_string().into())).filter(|_| limits.is_some());
+        let is_enabled = declared.is_implemented() && text.is_some() && is_allowed && self.is_dependency_on(&declared);
+        ShownNumber { declared, text, limits, is_wrong: wrong_text.is_some(), is_changed: wrong_text.is_some() || self.is_changed(&declared), is_enabled }
+    }
+
+    /// Returns what is shown for the list `declared` with the entries `choices`.
+    fn choice(&self, declared: OptionsSetting, choices: &'static [OptionsChoice], is_allowed: bool) -> ShownChoice {
+        let value = declared.setting().and_then(|name| self.value(name));
+        let chosen = value.as_ref().and_then(Value::as_str).and_then(|value| choices.iter().find(|choice| choice.value == value)).copied();
+        let is_enabled = declared.is_implemented() && chosen.is_some() && is_allowed && self.is_dependency_on(&declared);
+        ShownChoice { declared, choices, chosen, is_changed: self.is_changed(&declared), is_enabled }
+    }
+
+    /// Returns whether the setting that `declared` depends on is on; it is when there is none.
+    fn is_dependency_on(&self, declared: &OptionsSetting) -> bool {
+        declared.dependency().is_none_or(|name| self.switches.get(name).copied().unwrap_or_else(|| self.is_on(name) == Some(true)))
+    }
+
+    /// Returns whether OK would change the setting of `declared`.
+    fn is_changed(&self, declared: &OptionsSetting) -> bool {
+        declared.setting().is_some_and(|name| {
+            let chosen = self.chosen.get(name);
+            chosen.is_some() && chosen != SettingsRegistry::value_in_force(self.app, name).as_ref()
+        })
     }
 
     /// Returns what is shown for the button or link labelled `label` that runs `command`.
@@ -226,8 +366,13 @@ impl ItemReader<'_> {
         ShownButton { label, command, is_enabled, is_implemented: CommandDispatcher::is_implemented(self.app, command) }
     }
 
-    /// Returns whether the setting `name` is shown as on: what the user has chosen, or else what is in force (OPTIONS-043).
-    fn value(&self, name: &str) -> Option<bool> {
-        self.chosen.get(name).cloned().or_else(|| SettingsRegistry::value_in_force(self.app, name))?.as_bool()
+    /// Returns whether the setting `name` is shown as on.
+    fn is_on(&self, name: &str) -> Option<bool> {
+        self.value(name)?.as_bool()
+    }
+
+    /// Returns the value of the setting `name` that is shown: what the user has chosen, or else what is in force (OPTIONS-043).
+    fn value(&self, name: &str) -> Option<Value> {
+        self.chosen.get(name).cloned().or_else(|| SettingsRegistry::value_in_force(self.app, name))
     }
 }
