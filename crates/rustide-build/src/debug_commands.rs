@@ -148,6 +148,8 @@ pub(crate) const RESTART: CommandId = CommandId::new("debug.restart");
 pub(crate) const SHOW_NEXT_STATEMENT: CommandId = CommandId::new("debug.show-next-statement");
 /// Marks in the editor where the threads of the paused program are; it does nothing yet (DEBUGRUN-010).
 pub(crate) const SHOW_THREADS_IN_SOURCE: CommandId = CommandId::new("debug.show-threads-in-source");
+/// Opens the debug properties of the startup project; it does nothing yet (DEBUGRUN-012, DEBUGRUN-013).
+pub(crate) const DEBUG_PROPERTIES: CommandId = CommandId::new("debug.debug-properties");
 /// The Start Without Debugging button (STARTBAR-001).
 pub(crate) const START_WITHOUT_DEBUGGING: CommandId = CommandId::new("debug.start-without-debugging");
 /// The Hot Reload button (STARTBAR-001).

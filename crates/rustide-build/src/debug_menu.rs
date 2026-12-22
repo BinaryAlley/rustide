@@ -1,0 +1,165 @@
+//! The Debug menu and its Windows submenu (DEBUGRUN-013, DEBUGRUN-014), most of whose rows do nothing yet.
+
+use std::rc::Rc;
+
+use gpui::{App, SharedString};
+use rustide_commands::{CommandId, MenuCommandRow, MenuItem};
+use rustide_user_interface::{CommandDispatcher, DebugService, GroupPlace, MenuGroup, RegistrationError, register_menu_group};
+
+use crate::{
+    build_windows::VIEW_OUTPUT,
+    configuration_service::ConfigurationService,
+    debug_commands::{BREAK_ALL, DEBUG_PROPERTIES, HOT_RELOAD, RESTART, START, START_WITHOUT_DEBUGGING, STEP_INTO, STEP_OUT, STEP_OVER, STOP_DEBUGGING},
+};
+
+/// Where the rows go.
+const DEBUG_MENU: &[&str] = &["Debug"];
+
+/// Lets the program run on without the debugger; it does nothing yet (DEBUGRUN-013).
+const DETACH_ALL: CommandId = CommandId::new("debug.detach-all");
+/// Ends every debugged program; it does nothing yet (DEBUGRUN-013).
+const TERMINATE_ALL: CommandId = CommandId::new("debug.terminate-all");
+/// Debugs again the program that was debugged last by attaching to it; it does nothing yet (DEBUGRUN-013).
+const REATTACH_TO_PROCESS: CommandId = CommandId::new("debug.reattach-to-process");
+/// Opens the dialog that shows the value of an expression; it does nothing yet (DEBUGRUN-013).
+const QUICK_WATCH: CommandId = CommandId::new("debug.quick-watch");
+/// Writes the memory of the debugged program to a file; it does nothing yet (DEBUGRUN-013).
+const SAVE_DUMP_AS: CommandId = CommandId::new("debug.save-dump-as");
+
+/// The commands whose rows are in the menu only during a session (DEBUGRUN-013).
+const ONLY_DURING_A_SESSION: [CommandId; 8] = [BREAK_ALL, STOP_DEBUGGING, DETACH_ALL, TERMINATE_ALL, RESTART, STEP_OUT, QUICK_WATCH, SAVE_DUMP_AS];
+
+/// The commands whose rows are in the menu only while there is no session (DEBUGRUN-013).
+const ONLY_WITHOUT_A_SESSION: [CommandId; 2] = [START_WITHOUT_DEBUGGING, REATTACH_TO_PROCESS];
+
+/// A row of the menu.
+#[derive(Debug, Clone, Copy)]
+enum Row {
+    /// The row of a command, called as the command is.
+    Command(CommandId),
+    /// The row of a command under a label of its own: one that the menu calls differently, or one that does nothing yet and is not registered, so that
+    /// only its row can say what it is called.
+    Labelled(CommandId, &'static str),
+    /// A row that opens a submenu whose rows are not known yet.
+    Submenu(&'static str),
+    /// A separator line inside a submenu.
+    Line,
+}
+
+impl Row {
+    /// Returns the row of the command `id`, which does nothing yet, under `label`.
+    const fn later(id: &'static str, label: &'static str) -> Self {
+        Self::Labelled(CommandId::new(id), label)
+    }
+
+    /// Returns the row as a menu takes it.
+    fn to_item(self) -> MenuItem {
+        match self {
+            Self::Command(id) => MenuItem::Command(id),
+            Self::Labelled(id, label) => MenuItem::CommandRow(MenuCommandRow::new(id).with_label(label)),
+            Self::Submenu(label) => MenuItem::Submenu { label, items: Vec::new() },
+            Self::Line => MenuItem::Separator,
+        }
+    }
+}
+
+/// The rows of the Windows submenu, which are the same with and without a session (DEBUGRUN-014).
+const WINDOWS: [Row; 22] = [
+    Row::later("view.breakpoints", "Breakpoints"),
+    Row::later("view.exception-settings", "Exception Settings"),
+    Row::Command(VIEW_OUTPUT),
+    Row::later("view.diagnostic-tools", "Show Diagnostic Tools"),
+    Row::Line,
+    Row::later("view.tasks", "Tasks"),
+    Row::later("view.parallel-stacks", "Parallel Stacks"),
+    Row::Submenu("Parallel Watch"),
+    Row::Line,
+    Row::Submenu("Watch"),
+    Row::later("view.autos", "Autos"),
+    Row::later("view.locals", "Locals"),
+    Row::later("view.immediate", "Immediate"),
+    Row::Line,
+    Row::later("view.call-stack", "Call Stack"),
+    Row::later("view.threads", "Threads"),
+    Row::later("view.modules", "Modules"),
+    Row::later("view.processes", "Processes"),
+    Row::Line,
+    Row::Submenu("Memory"),
+    Row::later("view.disassembly", "Disassembly"),
+    Row::later("view.registers", "Registers"),
+];
+
+/// The groups of rows between two separators below the Windows submenu, top to bottom, each with its identifier (DEBUGRUN-013). Disable All Breakpoints is
+/// left out until there can be breakpoints, since its row is there only with some.
+const GROUPS: [(&str, &[Row]); 7] = [
+    (
+        "debug.menu-start",
+        &[
+            Row::Command(START),
+            Row::Command(START_WITHOUT_DEBUGGING),
+            Row::Command(BREAK_ALL),
+            Row::Command(STOP_DEBUGGING),
+            Row::Labelled(DETACH_ALL, "Detach All"),
+            Row::Labelled(TERMINATE_ALL, "Terminate All"),
+            Row::Labelled(RESTART, "Restart"),
+            Row::Labelled(HOT_RELOAD, "Apply Code Changes"),
+            Row::later("debug.performance-profiler", "Performance Profiler..."),
+            Row::later("debug.relaunch-performance-profiler", "Relaunch Performance Profiler"),
+            Row::later("debug.attach-to-process", "Attach to Process..."),
+            Row::Labelled(REATTACH_TO_PROCESS, "Reattach to Process"),
+            Row::later("debug.debug-dump-file", "Debug Dump File"),
+            Row::Submenu("Other Debug Targets"),
+        ],
+    ),
+    ("debug.menu-steps", &[Row::Command(STEP_INTO), Row::Command(STEP_OVER), Row::Command(STEP_OUT)]),
+    ("debug.menu-watch", &[Row::Labelled(QUICK_WATCH, "Quick Watch...")]),
+    (
+        "debug.menu-breakpoints",
+        &[
+            Row::later("debug.toggle-breakpoint", "Toggle Breakpoint"),
+            Row::Submenu("New Breakpoint"),
+            Row::later("debug.delete-all-breakpoints", "Delete All Breakpoints"),
+        ],
+    ),
+    (
+        "debug.menu-data-tips",
+        &[
+            Row::later("debug.clear-all-data-tips", "Clear All Data Tips"),
+            Row::later("debug.export-data-tips", "Export Data Tips..."),
+            Row::later("debug.import-data-tips", "Import Data Tips..."),
+        ],
+    ),
+    ("debug.menu-dump", &[Row::Labelled(SAVE_DUMP_AS, "Save Dump As...")]),
+    ("debug.menu-options", &[Row::later("debug.options", "Options..."), Row::Command(DEBUG_PROPERTIES)]),
+];
+
+/// Returns what the row of the startup project's debug properties is called: after the project, or Debug Properties alone while there is no startup
+/// project (DEBUGRUN-013).
+fn debug_properties_label(app: &App) -> SharedString {
+    let configuration = ConfigurationService::main(app);
+    let startup_name = configuration.as_ref().and_then(|service| service.read(app).startup_project().map(|startup| startup.name.clone()));
+    startup_name.map_or_else(|| "Debug Properties".into(), |name| format!("{name} Debug Properties").into())
+}
+
+/// Adds the Windows submenu and the rows below it to the Debug menu. The rows that the table of DEBUGRUN-013 names for a session only, or for no session
+/// only, are in the menu then.
+///
+/// # Errors
+///
+/// Returns a [`RegistrationError`] when a group with the same identifier is registered already.
+pub(crate) fn register_debug_menu(app: &mut App) -> Result<(), RegistrationError> {
+    let windows = MenuItem::Submenu { label: "Windows", items: WINDOWS.into_iter().map(Row::to_item).collect() };
+    register_menu_group(app, MenuGroup { id: "debug.menu-windows", menu: DEBUG_MENU, place: GroupPlace::new(100), items: vec![windows] })?;
+    for (place, (id, rows)) in (2_u32..).zip(GROUPS) {
+        let items = rows.iter().copied().map(Row::to_item).collect();
+        register_menu_group(app, MenuGroup { id, menu: DEBUG_MENU, place: GroupPlace::new(place.saturating_mul(100)), items })?;
+    }
+    for id in ONLY_DURING_A_SESSION {
+        CommandDispatcher::set_visibility(app, id, Rc::new(|listed_app| DebugService::phase(listed_app).is_session()));
+    }
+    for id in ONLY_WITHOUT_A_SESSION {
+        CommandDispatcher::set_visibility(app, id, Rc::new(|listed_app| !DebugService::phase(listed_app).is_session()));
+    }
+    CommandDispatcher::set_label(app, DEBUG_PROPERTIES, Rc::new(debug_properties_label));
+    Ok(())
+}

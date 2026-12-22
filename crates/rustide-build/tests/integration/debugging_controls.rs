@@ -209,7 +209,8 @@ fn configuration_boxes_and_start_controls_when_a_program_is_being_debugged_shoul
 }
 
 /// Covers DEBUGRUN-012 and STARTBAR-021: the list of Start opens during a session too. Its first row is the command of Start, which reads Continue and is
-/// enabled while the program is paused, and reads Start and is dimmed while it runs.
+/// enabled while the program is paused, and reads Start and is dimmed while it runs. During a session the list has the row of the startup project's debug
+/// properties too, which does nothing yet.
 #[test]
 fn start_list_when_there_is_a_session_should_open_and_call_its_first_row_as_start_is_called() {
     for (state, label, is_enabled) in [("paused", "Continue", true), ("running", "Start", false)] {
@@ -229,7 +230,9 @@ fn start_list_when_there_is_a_session_should_open_and_call_its_first_row_as_star
         assert_eq!(entry.pointer("/dropDown/isOpen"), Some(&json!(true)), "{state}");
         let rows = entry.pointer("/dropDown/rows").and_then(Value::as_array).cloned().unwrap_or_default();
         let commands: Vec<&str> = rows.iter().filter_map(|row| row.get("command").and_then(Value::as_str)).collect();
-        assert_eq!(commands, [START, "solution-explorer.configure-startup-projects"], "{state}");
+        assert_eq!(commands, [START, "debug.debug-properties", "solution-explorer.configure-startup-projects"], "{state}");
+        let properties = rows.iter().find(|row| row.get("command") == Some(&json!("debug.debug-properties"))).cloned().unwrap_or_default();
+        assert_eq!((properties.get("label"), properties.get("isImplemented")), (Some(&json!("Zeta Debug Properties")), Some(&json!(false))), "{state}");
         let first = rows.first().cloned().unwrap_or_default();
         assert_eq!((first.get("label"), first.get("isEnabled")), (Some(&json!(label)), Some(&json!(is_enabled))), "{state}");
     }

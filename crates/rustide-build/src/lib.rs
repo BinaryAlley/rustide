@@ -27,6 +27,7 @@ mod configuration_files;
 mod configuration_model;
 mod configuration_service;
 mod debug_commands;
+mod debug_menu;
 mod debug_toolbar_overlay;
 mod ended_build;
 mod maximum_parallel_projects;

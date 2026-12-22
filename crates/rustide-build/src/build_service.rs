@@ -28,6 +28,7 @@ use crate::{
     build_taskbar::taskbar_progress,
     build_windows::{SHOW_ERROR_LIST_ON_FAILURE, SHOW_OUTPUT_WINDOW_ON_START, show_error_list, show_output_window},
     configuration_service::{self, ConfigurationService},
+    debug_menu::register_debug_menu,
     maximum_parallel_projects::MAXIMUM_PARALLEL_PROJECTS,
     start_service::register_starts,
 };
@@ -557,6 +558,7 @@ pub fn register_build(
     };
     let configuration = configuration_service::register_configuration(app, solution, &service, folder)?;
     register_starts(app, solution, &service, &configuration, starter, debugger)?;
+    register_debug_menu(app)?;
     let finish = Rc::new(move |finish_app: &mut App| service.update(finish_app, BuildService::finish_builds));
     register_exit_work(app, ExitWork { name: SOURCE_NAME, limit: EXIT_PATIENCE, finish })
 }
