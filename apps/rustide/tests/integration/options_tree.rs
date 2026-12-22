@@ -386,6 +386,8 @@ fn options_window_when_opened_should_show_everything_in_red_that_does_not_work()
         "Text Editor > All Languages > General",
         "Text Editor > C#",
         "Text Editor > C# > Advanced",
+        "Container Tools",
+        "Container Tools > Containers Window",
     ];
     assert_eq!(working, expected);
 }
@@ -642,6 +644,11 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
     assert_eq!(listed.len(), registered.len());
     let on_a_page = listed.iter().filter(|setting| !text(setting, "name").starts_with("mcp.") && setting.get("page") != Some(&Value::Null));
     let expected: Vec<&str> = [
+        "containers.confirm-before-pruning-containers",
+        "containers.confirm-before-pruning-images",
+        "containers.confirm-before-removing-a-container",
+        "containers.confirm-before-removing-an-image",
+        "containers.group-by-compose-project",
         "docking.close-button-affects-active-tool-window-only",
         ASK_BEFORE_GLOBAL_UNDO,
         "editor.combine-inheritance-margin-with-indicator-margin",

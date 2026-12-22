@@ -13,6 +13,7 @@ use std::{env, path::PathBuf};
 use gpui::App;
 use rustide::{assets_folder, main_window_bounds, start_desktop_or_exit};
 use rustide_automation::AutomationEndpoint;
+use rustide_containers_window::{ContainerEngineClient, EngineLimits, use_container_engine_clients};
 use rustide_git::GitServiceOptions;
 use rustide_platform::configuration_folder;
 use rustide_user_interface::{AssetFolderSource, RecentSolutions, SettingsRegistry, WindowLayout};
@@ -25,6 +26,7 @@ fn main() {
         RecentSolutions::start(app, configuration_folder());
         let bounds = main_window_bounds(app, true);
         let git_options = GitServiceOptions::for_installed_git(configuration_folder());
+        use_container_engine_clients(app, ContainerEngineClient::installed(), EngineLimits::default());
         start_desktop_or_exit(app, solution_path, &AutomationEndpoint::default_file(), bounds, git_options);
     });
 }

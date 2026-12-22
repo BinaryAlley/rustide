@@ -23,6 +23,7 @@ gpui.workspace = true
 gpui_platform.workspace = true
 rustide-automation.workspace = true
 rustide-build.workspace = true
+rustide-containers-window.workspace = true
 rustide-csharp.workspace = true
 rustide-debug-adapter.workspace = true
 rustide-editor-view.workspace = true

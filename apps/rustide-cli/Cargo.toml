@@ -26,6 +26,7 @@ gpui.workspace = true
 gpui_platform.workspace = true
 rustide.workspace = true
 rustide-automation.workspace = true
+rustide-containers-window.workspace = true
 rustide-git.workspace = true
 rustide-platform.workspace = true
 rustide-user-interface.workspace = true
@@ -38,6 +39,7 @@ tracing.workspace = true
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 rustide-commands.workspace = true
+rustide-containers-window = { workspace = true, features = ["fixtures"] }
 rustide-debug-adapter = { workspace = true, features = ["fixtures"] }
 rustide-editor-view.workspace = true
 rustide-git = { workspace = true, features = ["fixtures"] }

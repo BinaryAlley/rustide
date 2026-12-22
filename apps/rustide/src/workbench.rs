@@ -8,6 +8,7 @@ use std::{
 use gpui::{App, AppContext as _, Bounds, Context, Entity, Focusable as _, QuitMode, WindowBounds, WindowOptions, px, size};
 use rustide_automation::start_automation;
 use rustide_build::{BuildOptions, register_build};
+use rustide_containers_window::register_containers_window;
 use rustide_csharp::register_csharp;
 use rustide_debug_adapter::{AdapterConnection, DebugAdapterError};
 use rustide_editor_view::{register_symbol_results_window, register_text_editor};
@@ -124,6 +125,7 @@ impl Workbench {
         let git = GitService::create(git_options, &solution, &documents, app)?;
         register_git_changes_window(app, &git, &docking)?;
         register_git_repository_window(app, &git)?;
+        register_containers_window(app, &docking)?;
         let bound = install_key_bindings(app);
         tracing::debug!(bound, "key bindings installed");
         Ok(Self { solution, explorer, docking, documents, git })

@@ -39,6 +39,8 @@ const STATES: &[&str] = &[
     "build.configurations",
     "build.projects",
     "build.status",
+    "containers.details",
+    "containers.window",
     "debug.next-statement",
     "debug.session",
     "debug.starts",
