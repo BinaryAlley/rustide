@@ -3,11 +3,11 @@
 use std::ops::Range;
 
 use rustide_language::ReferenceCount;
-use rustide_text::{ByteOffset, LineIndex, TextBuffer, TextSnapshot, TextVersion};
+use rustide_text::{Bias, ByteOffset, LineIndex, TextBuffer, TextSnapshot, TextVersion};
 
 use crate::{DisplayMap, ReferenceHint, ReferenceHints, RegionIndex, StructureKind, StructureRegion};
 
-/// The collapsible regions of a document, which of them are collapsed, the rows that leaves, and the hints between them.
+/// The collapsible regions of a document, which of them are collapsed, the rows that leaves, and the hints and the gap between them.
 #[derive(Debug, Clone, Default)]
 pub struct Outlining {
     /// The regions, valid for the buffer's current version, and which of them are collapsed.
@@ -18,6 +18,8 @@ pub struct Outlining {
     hints: ReferenceHints,
     /// Whether the hints are shown.
     are_hints_shown: bool,
+    /// The gap below a line: where that line starts in the buffer's current version, and how many heights of a row the gap takes.
+    gap: Option<(ByteOffset, usize)>,
 }
 
 impl Outlining {
@@ -111,12 +113,35 @@ impl Outlining {
         self.rebuild(snapshot);
     }
 
-    /// Takes over the hints of `other`, whose text at `version` became that of `buffer`.
+    /// Takes over the hints and the gap of `other`, whose text at `version` became that of `buffer`.
     pub(crate) fn take_reference_hints(&mut self, other: &Self, version: TextVersion, buffer: &TextBuffer) {
         self.hints = other.hints.clone();
         self.are_hints_shown = other.are_hints_shown;
         self.hints.map_forward(buffer, version);
+        self.gap = other.gap;
+        self.map_gap_forward(buffer, version);
         self.rebuild(&buffer.snapshot());
+    }
+
+    /// Returns the gap between the rows: the line it stands below and how many heights of a row it takes.
+    pub fn gap(&self, snapshot: &TextSnapshot) -> Option<(LineIndex, usize)> {
+        self.gap.map(|(line_start, rows)| (snapshot.line_of(line_start), rows))
+    }
+
+    /// Puts a gap of some heights of a row below a line of `snapshot`, in place of the one that was there, or takes the gap away. It stays below that line
+    /// when text is edited above it.
+    pub(crate) fn set_gap(&mut self, gap: Option<(LineIndex, usize)>, snapshot: &TextSnapshot) {
+        self.gap = gap.map(|(line, rows)| (snapshot.line_start(line).unwrap_or_else(|| snapshot.length()), rows));
+        self.rebuild(snapshot);
+    }
+
+    /// Moves the gap from version `from` to the buffer's current version. Text put in at the start of its line goes before the line.
+    fn map_gap_forward(&mut self, buffer: &TextBuffer, from: TextVersion) {
+        if let Some((line_start, _)) = self.gap.as_mut() {
+            let snapshot = buffer.snapshot();
+            let moved = buffer.map_offset(*line_start, from, Bias::Right).unwrap_or(*line_start).min(snapshot.length());
+            *line_start = snapshot.line_start(snapshot.line_of(moved)).unwrap_or(moved);
+        }
     }
 
     /// Notes that the declaration with the name at `name` was counted, as [`ReferenceHints::set_count`] does.
@@ -172,6 +197,7 @@ impl Outlining {
     pub(crate) fn map_forward_collapsed(&mut self, buffer: &TextBuffer, from: TextVersion, edited: &[Range<ByteOffset>]) {
         self.regions.map_forward(buffer, from, edited);
         self.hints.map_forward(buffer, from);
+        self.map_gap_forward(buffer, from);
         self.rebuild(&buffer.snapshot());
     }
 
@@ -182,6 +208,7 @@ impl Outlining {
         let snapshot = buffer.snapshot();
         self.regions.map_forward(buffer, from, edited);
         self.hints.map_forward(buffer, from);
+        self.map_gap_forward(buffer, from);
         if self.regions.has_collapsed() {
             let reached: Vec<ByteOffset> = edited
                 .iter()
@@ -231,7 +258,11 @@ impl Outlining {
     pub(crate) fn rebuild(&mut self, snapshot: &TextSnapshot) {
         let display = DisplayMap::new(snapshot.line_count(), self.regions.hidden_lines(snapshot));
         let hints = if self.are_hints_shown { self.hints.all() } else { &[] };
-        self.display = display.with_hints(hints.iter().map(|hint: &ReferenceHint| hint.line));
+        let display = display.with_hints(hints.iter().map(|hint: &ReferenceHint| hint.line));
+        self.display = match self.gap {
+            Some((line_start, rows)) => display.with_gap(snapshot.line_of(line_start.min(snapshot.length())), rows),
+            None => display,
+        };
     }
 
     /// Collapses the region with `header` when it is expanded, and expands it otherwise.

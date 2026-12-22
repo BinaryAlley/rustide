@@ -3,7 +3,7 @@
 use proptest::prelude::*;
 use rustide_text::LineIndex;
 
-use crate::{DisplayMap, DisplayRow};
+use crate::{DisplayMap, DisplayRow, RowGap, to_float};
 
 /// Returns a map of ten lines with lines 2 to 4 and 7 to 8 hidden.
 fn map() -> DisplayMap {
@@ -170,5 +170,99 @@ proptest! {
         prop_assert_eq!(above.is_in_hint, display.has_hint(row));
         let expected = if above.is_in_hint { row.get() } else { row.get().saturating_sub(1) };
         prop_assert_eq!(above.row.get(), expected);
+    }
+}
+
+/// Returns a map of ten lines, all shown, with a gap of five rows below row 3.
+fn map_with_gap() -> DisplayMap {
+    DisplayMap::new(10, []).with_gap(LineIndex::new(3), 5)
+}
+
+/// Covers PEEK-004.
+#[test]
+fn with_gap_when_a_gap_stands_below_a_row_should_move_only_the_rows_below_it_down() {
+    // Arrange
+    let display = map_with_gap();
+
+    // Act
+    let offsets = [0, 3, 4, 9].map(|row| display.offset_of_row(DisplayRow::new(row), HINT));
+
+    // Assert
+    assert_eq!(offsets.map(f32::to_bits), [0.0, 3.0, 9.0, 14.0].map(f32::to_bits));
+    assert_eq!(display.gap(), Some(RowGap { row: DisplayRow::new(3), rows: 5 }));
+    assert_eq!([3, 4, 9].map(|row| display.gap_rows_above(DisplayRow::new(row))), [0, 5, 5]);
+    assert_eq!(display.row_count(), 10, "a gap is no row");
+    assert_eq!(DisplayMap::new(10, []).gap(), None);
+    assert_eq!(DisplayMap::new(10, []).gap_rows_above(DisplayRow::new(9)), 0);
+}
+
+/// Covers PEEK-004.
+#[test]
+fn with_gap_when_its_line_is_hidden_should_stand_below_the_row_that_shows_it() {
+    // Act
+    let display = map().with_gap(LineIndex::new(3), 2);
+
+    // Assert
+    assert_eq!(display.gap(), Some(RowGap { row: DisplayRow::new(1), rows: 2 }), "lines 2 to 4 show as the row of line 1");
+    assert_eq!(map().with_gap(LineIndex::new(99), 2).gap().map(|gap| gap.row), Some(DisplayRow::new(4)), "a line past the end is the last one");
+    assert_eq!(map().with_gap(LineIndex::new(3), 0).gap(), None, "a gap without rows is none");
+}
+
+/// Covers PEEK-004.
+#[test]
+fn place_at_when_the_offset_is_in_a_gap_should_give_the_row_above_it() {
+    // Arrange
+    let display = map_with_gap();
+    let cases = [(2.5, 2), (3.0, 3), (3.9, 3), (4.0, 3), (6.5, 3), (8.99, 3), (9.0, 4), (9.5, 4), (14.2, 9)];
+
+    for (offset, row) in cases {
+        // Act
+        let place = display.place_at(offset, HINT);
+
+        // Assert
+        assert_eq!((place.row.get(), place.is_in_hint), (row, false), "{offset}");
+    }
+}
+
+/// Covers PEEK-004 and REFHINT-004: the hint of the row below a gap stands between the gap and that row.
+#[test]
+fn place_at_when_a_hint_follows_a_gap_should_find_the_hint_below_the_gap() {
+    // Arrange
+    let display = DisplayMap::new(10, []).with_hints([4].map(LineIndex::new)).with_gap(LineIndex::new(3), 5);
+
+    // Act
+    let (in_gap, in_hint, in_row) = (display.place_at(8.9, HINT), display.place_at(9.5, HINT), display.place_at(9.75, HINT));
+
+    // Assert
+    assert_eq!((in_gap.row.get(), in_gap.is_in_hint), (3, false));
+    assert_eq!((in_hint.row.get(), in_hint.is_in_hint), (4, true));
+    assert_eq!((in_row.row.get(), in_row.is_in_hint), (4, false));
+    assert_eq!(display.offset_of_row(DisplayRow::new(4), HINT).to_bits(), 9.75_f32.to_bits());
+}
+
+proptest! {
+    /// Covers PEEK-004.
+    #[test]
+    fn place_at_when_a_gap_is_there_should_still_return_the_row_of_an_offset(
+        display in map_strategy(),
+        (seed, gap_line, gap_rows) in (0_usize..5_000, 0_usize..5_000, 1_usize..60),
+        hint_height in 0.5_f32..1.0,
+    ) {
+        // Arrange
+        let display = display.with_gap(LineIndex::new(gap_line), gap_rows);
+        let row = DisplayRow::new(seed % display.row_count());
+        let top = display.offset_of_row(row, hint_height);
+
+        // Act
+        let place = display.place_at(top, hint_height);
+
+        // Assert
+        prop_assert_eq!((place.row, place.is_in_hint), (row, false));
+        prop_assert_eq!(display.place_at(top + 0.9, hint_height).row, row);
+        let gap = display.gap().expect("the gap has rows");
+        let below_gap = DisplayRow::new(gap.row.get().saturating_add(1));
+        let room = display.offset_of_row(below_gap, hint_height) - display.offset_of_row(gap.row, hint_height);
+        prop_assert!(room > 0.99 + to_float(gap.rows), "the gap makes room for its rows: {room}");
+        prop_assert_eq!(display.place_at(display.offset_of_row(gap.row, hint_height) + 1.5, hint_height).row, gap.row);
     }
 }

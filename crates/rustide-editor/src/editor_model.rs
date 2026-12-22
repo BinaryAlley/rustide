@@ -79,7 +79,17 @@ pub struct EditorModel {
 impl EditorModel {
     /// Creates a model of `text`, whose new lines get `line_ending`, with the caret at its start.
     pub fn new(text: &str, line_ending: LineEnding, settings: EditorSettings) -> Self {
-        let buffer = TextBuffer::new(text);
+        Self::of_buffer(TextBuffer::new(text), line_ending, settings)
+    }
+
+    /// Creates a model of the text `snapshot`, at its version, without copying it: for an editor that shows the text of another. New lines get
+    /// `line_ending`, and the caret is at the start. The model knows no version before that one.
+    pub fn of_snapshot(snapshot: TextSnapshot, line_ending: LineEnding, settings: EditorSettings) -> Self {
+        Self::of_buffer(TextBuffer::from_snapshot(snapshot), line_ending, settings)
+    }
+
+    /// Creates a model of the text in `buffer`.
+    fn of_buffer(buffer: TextBuffer, line_ending: LineEnding, settings: EditorSettings) -> Self {
         let followers = TextFollowers::new(&buffer.snapshot(), settings.tab_size);
         Self {
             buffer,
@@ -1126,6 +1136,18 @@ impl EditorModel {
         if let Ok(now) = self.buffer.map_offset(name.0, name.1, Bias::Right) {
             self.followers.outlining.set_reference_count(now, count, counted_at);
         }
+    }
+
+    /// Returns the gap between the rows: the line it stands below and how many heights of a row it takes.
+    pub fn row_gap(&self) -> Option<(LineIndex, usize)> {
+        self.followers.outlining.gap(&self.buffer.snapshot())
+    }
+
+    /// Puts a gap of some heights of a row below a line, in place of the one that was there, or takes the gap away with `None`. The rows below it move down
+    /// by its height, and it stays below its line when text is edited (PEEK-004).
+    pub fn set_row_gap(&mut self, gap: Option<(LineIndex, usize)>) {
+        self.followers.outlining.set_gap(gap, &self.buffer.snapshot());
+        self.rows_changed();
     }
 
     /// Shows the hints above declarations, which a new editor does not.

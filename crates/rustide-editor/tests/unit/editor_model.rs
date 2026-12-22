@@ -3066,3 +3066,59 @@ fn end_typing_run_when_typing_goes_on_should_undo_the_later_typing_alone() {
     // Assert
     assert_eq!(text_of(&editor), "ab");
 }
+
+/// Covers PEEK-004.
+#[test]
+fn set_row_gap_when_text_changes_above_should_keep_the_gap_below_its_line() {
+    // Arrange
+    let mut editor = model("one\ntwo\nthree\nfour\n");
+    editor.set_row_gap(Some((LineIndex::new(2), 4)));
+    editor.set_selection(caret(0));
+
+    // Act
+    editor.insert_text("zero\n").expect("the insertion is valid");
+
+    // Assert
+    assert_eq!(editor.row_gap(), Some((LineIndex::new(3), 4)));
+    assert_eq!(editor.outlining().display_map().gap_rows_above(DisplayRow::new(4)), 4);
+    editor.undo().expect("the step can be undone");
+    assert_eq!(editor.row_gap(), Some((LineIndex::new(2), 4)), "undoing the edit moves the gap back");
+    editor.set_row_gap(None);
+    assert_eq!(editor.row_gap(), None);
+}
+
+/// Covers PEEK-004: a change worked out in the background before the gap came would bring the rows without it.
+#[test]
+fn set_row_gap_when_a_change_was_prepared_before_should_not_let_the_model_take_it() {
+    // Arrange
+    let mut editor = model("one\ntwo\nthree\n");
+    let prepared = editor.text_to_change().change(vec![TextEdit::insert(ByteOffset::new(0), "x")]).expect("the edit is valid");
+
+    // Act
+    editor.set_row_gap(Some((LineIndex::new(1), 3)));
+
+    // Assert
+    assert!(!editor.takes(&prepared));
+}
+
+/// Covers PEEK-006 and PEEK-017: an editor on the text of another shares the snapshot.
+#[test]
+fn of_snapshot_when_given_the_text_of_another_model_should_hold_that_text_at_its_version() {
+    // Arrange
+    let mut source = model("class A\n{\n}\n");
+    source.set_selection(caret(7));
+    source.insert_text(" // edited").expect("the insertion is valid");
+    let snapshot = source.snapshot();
+
+    // Act
+    let mut copy = EditorModel::of_snapshot(snapshot.clone(), LineEnding::CarriageReturnLineFeed, EditorSettings::default());
+
+    // Assert
+    assert_eq!(text_of(&copy), text_of(&source));
+    assert_eq!(copy.version(), snapshot.version());
+    assert_eq!(copy.line_ending(), LineEnding::CarriageReturnLineFeed);
+    assert_eq!(copy.selection(), caret(0));
+    assert_eq!(copy.outlining().display_map().row_count(), snapshot.line_count());
+    copy.insert_text("x").expect("the copy can be edited by itself");
+    assert_ne!(text_of(&copy), text_of(&source), "the two texts are independent from then on");
+}

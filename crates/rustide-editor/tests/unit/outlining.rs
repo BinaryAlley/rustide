@@ -353,3 +353,41 @@ proptest! {
         }
     }
 }
+
+/// Covers PEEK-004.
+#[test]
+fn set_gap_when_text_is_inserted_above_should_keep_the_gap_below_its_line() {
+    // Arrange
+    let mut buffer = TextBuffer::new(TEXT);
+    let mut outlining = outlined(&buffer.snapshot());
+    outlining.set_gap(Some((LineIndex::new(4), 6)), &buffer.snapshot());
+    let from = buffer.version();
+
+    // Act
+    buffer.apply(&[TextEdit::insert(ByteOffset::new(0), "// one\n// two\n")]).expect("the edit applies");
+    outlining.map_forward(&buffer, from, &[ByteOffset::new(0)..ByteOffset::new(14)]);
+
+    // Assert
+    assert_eq!(outlining.gap(&buffer.snapshot()), Some((LineIndex::new(6), 6)));
+    assert_eq!(outlining.display_map().gap().map(|gap| (gap.row, gap.rows)), Some((DisplayRow::new(6), 6)));
+}
+
+/// Covers PEEK-004.
+#[test]
+fn set_gap_when_its_line_is_collapsed_away_should_stand_below_the_header_and_go_when_cleared() {
+    // Arrange
+    let buffer = TextBuffer::new(TEXT);
+    let snapshot = buffer.snapshot();
+    let mut outlining = outlined(&snapshot);
+    outlining.set_gap(Some((LineIndex::new(4), 6)), &snapshot);
+
+    // Act
+    outlining.toggle_at_header(LineIndex::new(2), &snapshot);
+    let collapsed = outlining.display_map().gap();
+    outlining.set_gap(None, &snapshot);
+
+    // Assert
+    assert_eq!(collapsed.map(|gap| gap.row), Some(DisplayRow::new(2)), "the header of the collapsed region stands for line 4");
+    assert_eq!(outlining.gap(&snapshot), None);
+    assert_eq!(outlining.display_map().gap(), None);
+}
