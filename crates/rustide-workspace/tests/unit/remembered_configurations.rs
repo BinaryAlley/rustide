@@ -108,3 +108,85 @@ fn remember_when_solution_paths_differ_only_in_case_should_replace_the_entry() {
     assert_eq!(remembered.len(), 1);
     assert_eq!(remembered[0].configuration, "Release");
 }
+
+/// Covers STARTBAR-013: the startup project is remembered with the solution.
+#[test]
+fn remember_startup_project_when_called_should_keep_the_project_with_the_pair() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let file = RememberedConfigurationsFile::new(folder.path());
+    let solution = folder.path().join("Shop.sln");
+    let project = folder.path().join("App").join("App.csproj");
+
+    // Act
+    let result = file.remember_startup_project(&solution, "Debug", "Any CPU", &project);
+
+    // Assert
+    assert_eq!(result, Ok(()));
+    let remembered = file.read().expect("the file reads");
+    assert_eq!(remembered.len(), 1);
+    assert_eq!(remembered[0].startup_project.as_deref(), Some(project.as_path()));
+    assert_eq!((remembered[0].configuration.as_str(), remembered[0].platform.as_str()), ("Debug", "Any CPU"));
+}
+
+/// Covers STARTBAR-013 and BUILDCONFIG-022: choosing another pair leaves the remembered startup project alone.
+#[test]
+fn remember_when_a_startup_project_is_remembered_should_keep_it() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let file = RememberedConfigurationsFile::new(folder.path());
+    let solution = folder.path().join("Shop.sln");
+    let project = folder.path().join("App").join("App.csproj");
+    file.remember_startup_project(&solution, "Debug", "Any CPU", &project).expect("the file can be written");
+
+    // Act
+    let result = file.remember(&solution, "Release", "x64");
+
+    // Assert
+    assert_eq!(result, Ok(()));
+    let remembered = file.read().expect("the file reads");
+    assert_eq!(remembered.len(), 1);
+    assert_eq!(remembered[0].startup_project.as_deref(), Some(project.as_path()));
+    assert_eq!((remembered[0].configuration.as_str(), remembered[0].platform.as_str()), ("Release", "x64"));
+}
+
+#[test]
+fn read_when_no_startup_project_was_chosen_should_return_none_for_it() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let file = RememberedConfigurationsFile::new(folder.path());
+    let solution = folder.path().join("Shop.sln");
+    file.remember(&solution, "Debug", "Any CPU").expect("the file can be written");
+
+    // Act
+    let remembered = file.read().expect("the file reads");
+
+    // Assert
+    assert_eq!(remembered.len(), 1);
+    assert_eq!(remembered[0].startup_project, None);
+}
+
+#[test]
+fn read_when_the_startup_project_is_not_an_absolute_path_should_leave_it_out_and_keep_the_pair() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let file = RememberedConfigurationsFile::new(folder.path());
+    let solution = folder.path().join("Shop.sln");
+    let cases = [("a relative path", serde_json::json!("App/App.csproj")), ("a number", serde_json::json!(7)), ("an empty text", serde_json::json!(""))];
+
+    for (case, startup_project) in cases {
+        let written = serde_json::json!({
+            "format": 1,
+            "solutions": [{ "path": solution.to_string_lossy(), "configuration": "Debug", "platform": "Any CPU", "startupProject": startup_project }],
+        });
+        fs::write(file.path(), written.to_string()).expect("the file can be written");
+
+        // Act
+        let remembered = file.read().expect("the file reads");
+
+        // Assert
+        assert_eq!(remembered.len(), 1, "case: {case}");
+        assert_eq!(remembered[0].startup_project, None, "case: {case}");
+        assert_eq!(remembered[0].configuration, "Debug", "case: {case}");
+    }
+}

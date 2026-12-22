@@ -1,0 +1,382 @@
+//! The [`StartService`] type: starting the startup project without the debugger (STARTBAR-020, STARTBAR-022, STARTBAR-023, STARTBAR-043).
+
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+    thread,
+};
+
+use async_channel::Sender;
+use gpui::{App, AppContext as _, Context, Entity, Subscription};
+use rustide_host_protocol::StartTarget;
+use rustide_user_interface::{CommandDispatcher, RegistrationError, SolutionService, StateRegistry, StatusMessage, refresh_main_window_overlays};
+use rustide_workspace::ProjectState;
+use serde_json::{Value, json};
+
+use crate::{
+    BuildService,
+    build_state::BuildState,
+    configuration_service::ConfigurationService,
+    debug_commands::{START_WITHOUT_DEBUGGING, start_without_debugging_command},
+    program_start::{ProgramStart, ProgramStarter},
+};
+
+/// How many of the last starts the state lists (STARTBAR-043).
+const RECENT_START_COUNT: usize = 20;
+
+/// The starts of the startup project: each builds the solution first and then starts the project's program as a process of its own, which Rustide does
+/// not follow as a debugging session (STARTBAR-006, STARTBAR-022).
+pub(crate) struct StartService {
+    /// The open solution.
+    solution: Entity<SolutionService>,
+    /// The builds, of which each start runs one.
+    build: Entity<BuildService>,
+    /// What knows the startup project.
+    configuration: Entity<ConfigurationService>,
+    /// What starts programs.
+    starter: ProgramStarter,
+    /// The number of the last start.
+    last_number: u64,
+    /// The last starts, the newest first.
+    starts: VecDeque<StartRecord>,
+    /// The subscriptions to the builds and to the solution.
+    _subscriptions: Vec<Subscription>,
+}
+
+impl StartService {
+    /// Creates the service that starts the startup project of `configuration` with `starter`, after a build of `build`.
+    fn new(
+        solution: &Entity<SolutionService>,
+        build: &Entity<BuildService>,
+        configuration: &Entity<ConfigurationService>,
+        starter: ProgramStarter,
+        context: &mut Context<'_, Self>,
+    ) -> Self {
+        let subscriptions = vec![
+            context.observe(build, |this, _, observer_context| this.follow_build(observer_context)),
+            context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
+        ];
+        Self {
+            solution: solution.clone(),
+            build: build.clone(),
+            configuration: configuration.clone(),
+            starter,
+            last_number: 0,
+            starts: VecDeque::new(),
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// Returns whether Start Without Debugging can run: the start controls can be used, there is a startup item, and no start waits (STARTBAR-006).
+    fn can_start(&self, app: &App) -> bool {
+        let configuration = self.configuration.read(app);
+        configuration.can_use_debug_toolbar(app) && configuration.startup_project().is_some() && !self.is_starting()
+    }
+
+    /// Returns whether a start still waits for its build or for its program to start.
+    fn is_starting(&self) -> bool {
+        self.starts.iter().any(|start| start.state.is_waiting())
+    }
+
+    /// Returns how the program of the project at `project`, called `name`, is started, as it is known now (STARTBAR-015).
+    ///
+    /// # Errors
+    ///
+    /// Returns why the project cannot be started (STARTBAR-014).
+    fn start_target_of(&self, project: &Path, name: &str, app: &App) -> Result<StartTarget, String> {
+        let Some(session) = self.solution.read(app).session() else { return Err("There is no open solution.".to_owned()) };
+        match session.project_state(project) {
+            Some(ProjectState::Loaded(loaded)) => {
+                loaded.start_target.clone().ok_or_else(|| format!("{name} cannot be started: it builds no program that runs by itself."))
+            }
+            Some(ProjectState::Loading) => Err(format!("{name} cannot be started yet: the project is still being loaded.")),
+            Some(ProjectState::Failed { .. }) => Err(format!("{name} cannot be started: the project could not be loaded.")),
+            None => Err(format!("{name} is not a project of the open solution.")),
+        }
+    }
+
+    /// Builds the solution and starts the startup project without the debugger when the build has succeeded, and returns the number of the start
+    /// (STARTBAR-022).
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing is built and nothing starts: there is no startup item, it cannot be started, a start still waits, or the build cannot start.
+    fn start_without_debugging(&mut self, context: &mut Context<'_, Self>) -> Result<u64, String> {
+        if let Some(waiting) = self.starts.iter().find(|start| start.state.is_waiting()) {
+            return Err(format!("Start {} has not started its program yet.", waiting.number));
+        }
+        let (project, name, solution_path) = {
+            let configuration = self.configuration.read(context);
+            let Some(model) = &configuration.model else { return Err("There is no open solution.".to_owned()) };
+            let Some(startup) = configuration.startup_project() else {
+                return Err("There is no startup item: no project of the solution can be started.".to_owned());
+            };
+            (startup.path.clone(), startup.name.clone(), model.solution_path.clone())
+        };
+        self.start_target_of(&project, &name, context)?;
+        let build_number = self.build.update(context, BuildService::build_solution)?;
+        self.last_number = self.last_number.saturating_add(1);
+        self.starts.push_front(StartRecord { number: self.last_number, project, name, solution_path, build_number, state: StartState::Building });
+        self.starts.truncate(RECENT_START_COUNT);
+        Self::tell(context);
+        Ok(self.last_number)
+    }
+
+    /// Tells the observers and the toolbar that a start changed.
+    fn tell(context: &mut Context<'_, Self>) {
+        refresh_main_window_overlays(context);
+        context.notify();
+    }
+
+    /// Goes on with the start that waits for its build, once that build has ended: starts the program when it succeeded (STARTBAR-022).
+    fn follow_build(&mut self, context: &mut Context<'_, Self>) {
+        let Some(waiting) = self.starts.iter().find(|start| start.state == StartState::Building) else { return };
+        let number = waiting.number;
+        match self.build.read(context).state_of(waiting.build_number) {
+            Some(BuildState::Running | BuildState::Cancelling) => {}
+            Some(BuildState::Succeeded) => self.start_program(number, context),
+            Some(BuildState::Failed) => self.refuse(number, "the build failed", context),
+            Some(BuildState::Cancelled) => self.refuse(number, "the build was cancelled", context),
+            Some(BuildState::NotStarted) | None => self.refuse(number, "the build did not start", context),
+        }
+    }
+
+    /// Drops the start that waits for the build of a solution that is not open any more (STARTBAR-022).
+    fn follow_solution(&mut self, context: &mut Context<'_, Self>) {
+        let open_path = self.solution.read(context).session().map(|session| session.solution().path().to_path_buf());
+        let dropped: Vec<u64> = self
+            .starts
+            .iter()
+            .filter(|start| start.state == StartState::Building && open_path.as_deref() != Some(start.solution_path.as_path()))
+            .map(|start| start.number)
+            .collect();
+        for number in dropped {
+            self.refuse(number, "its solution was closed before the build had ended", context);
+        }
+    }
+
+    /// Gives up the start `number`, whose program is not started because of `cause`, and says so in the status bar (STARTBAR-022).
+    fn refuse(&mut self, number: u64, cause: &str, context: &mut Context<'_, Self>) {
+        let Some(start) = self.starts.iter().find(|start| start.number == number) else { return };
+        let reason = format!("{} was not started, because {cause}.", start.name);
+        self.give_up(number, reason, context);
+    }
+
+    /// Gives up the start `number` for `reason`, which the status bar says.
+    fn give_up(&mut self, number: u64, reason: String, context: &mut Context<'_, Self>) {
+        let Some(start) = self.starts.iter_mut().find(|start| start.number == number) else { return };
+        StatusMessage::set(context, reason.clone());
+        start.state = StartState::NotStarted { reason };
+        Self::tell(context);
+    }
+
+    /// Starts the program of the start `number` on a thread of its own, with the start target that is known now (STARTBAR-022, STARTBAR-023).
+    fn start_program(&mut self, number: u64, context: &mut Context<'_, Self>) {
+        let Some((project, name)) = self.starts.iter().find(|start| start.number == number).map(|start| (start.project.clone(), start.name.clone())) else {
+            return;
+        };
+        let target = match self.start_target_of(&project, &name, context) {
+            Ok(target) => target,
+            Err(reason) => return self.give_up(number, reason, context),
+        };
+        let program = ProgramStart {
+            command: target.command,
+            arguments: target.arguments,
+            working_directory: PathBuf::from(target.working_directory),
+            is_console_program: target.is_console_program,
+        };
+        let (events, received) = async_channel::unbounded();
+        let starter = Arc::clone(&self.starter);
+        let thread = thread::Builder::new().name(format!("start-{number}")).spawn(move || run_program(&starter, &program, &events));
+        if let Err(error) = thread {
+            return self.give_up(number, format!("{name} could not be started: {error}"), context);
+        }
+        if let Some(start) = self.starts.iter_mut().find(|start| start.number == number) {
+            start.state = StartState::Starting;
+        }
+        context
+            .spawn(async move |service, task_context| {
+                while let Ok(event) = received.recv().await {
+                    if service.update(task_context, |this, update_context| this.take_program_event(number, event, update_context)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        Self::tell(context);
+    }
+
+    /// Takes what the thread of the start `number` tells about its program (STARTBAR-043).
+    fn take_program_event(&mut self, number: u64, event: ProgramEvent, context: &mut Context<'_, Self>) {
+        let Some(start) = self.starts.iter_mut().find(|start| start.number == number) else { return };
+        match event {
+            ProgramEvent::Started(Ok(process_id)) => {
+                start.state = StartState::Running { process_id };
+                StatusMessage::set(context, format!("{} was started.", start.name));
+            }
+            ProgramEvent::Started(Err(reason)) => {
+                let reason = format!("{} could not be started: {reason}", start.name);
+                return self.give_up(number, reason, context);
+            }
+            ProgramEvent::Ended(exit_code) => {
+                if let StartState::Running { process_id } = start.state {
+                    start.state = StartState::Ended { process_id, exit_code };
+                }
+            }
+        }
+        Self::tell(context);
+    }
+
+    /// Returns the state `debug.starts` (STARTBAR-043).
+    fn state(&self) -> Value {
+        json!({
+            "isStarting": self.is_starting(),
+            "starts": self.starts.iter().map(StartRecord::to_json).collect::<Vec<Value>>(),
+        })
+    }
+}
+
+/// How far a start has come (STARTBAR-043).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum StartState {
+    /// The solution is being built for it.
+    Building,
+    /// The build has succeeded, and the program is being started.
+    Starting,
+    /// The program was started and has not ended, as far as it is known.
+    Running {
+        /// The process that was started.
+        process_id: u32,
+    },
+    /// The program has ended.
+    Ended {
+        /// The process that was started.
+        process_id: u32,
+        /// Its exit code, when the system told one.
+        exit_code: Option<i32>,
+    },
+    /// The program was not started.
+    NotStarted {
+        /// Why, as a sentence.
+        reason: String,
+    },
+}
+
+impl StartState {
+    /// Returns what automation calls the state.
+    const fn name(&self) -> &'static str {
+        match self {
+            Self::Building => "building",
+            Self::Starting => "starting",
+            Self::Running { .. } => "running",
+            Self::Ended { .. } => "ended",
+            Self::NotStarted { .. } => "notStarted",
+        }
+    }
+
+    /// Returns whether the start still waits for its build or for its program to start.
+    const fn is_waiting(&self) -> bool {
+        matches!(self, Self::Building | Self::Starting)
+    }
+}
+
+/// One start of the startup project.
+#[derive(Debug)]
+struct StartRecord {
+    /// Its number, which grows with each start.
+    number: u64,
+    /// The project file of the project that is started.
+    project: PathBuf,
+    /// The project's name.
+    name: String,
+    /// The solution that the project belongs to.
+    solution_path: PathBuf,
+    /// The number of the build that the start waits for or has waited for.
+    build_number: u64,
+    /// How far it has come.
+    state: StartState,
+}
+
+impl StartRecord {
+    /// Returns the start as the state `debug.starts` lists it.
+    fn to_json(&self) -> Value {
+        let (reason, process_id, exit_code) = match &self.state {
+            StartState::Building | StartState::Starting => (None, None, None),
+            StartState::Running { process_id } => (None, Some(*process_id), None),
+            StartState::Ended { process_id, exit_code } => (None, Some(*process_id), *exit_code),
+            StartState::NotStarted { reason } => (Some(reason.as_str()), None, None),
+        };
+        let mut start = json!({
+            "number": self.number,
+            "project": self.project.to_string_lossy(),
+            "name": self.name,
+            "withDebugger": false,
+            "buildNumber": self.build_number,
+            "state": self.state.name(),
+        });
+        if let Some(fields) = start.as_object_mut() {
+            fields.extend(reason.map(|reason| ("reason".to_owned(), json!(reason))));
+            fields.extend(process_id.map(|process_id| ("processId".to_owned(), json!(process_id))));
+            fields.extend(exit_code.map(|exit_code| ("exitCode".to_owned(), json!(exit_code))));
+        }
+        start
+    }
+}
+
+/// What the thread of a start tells about its program.
+#[derive(Debug)]
+enum ProgramEvent {
+    /// The program was started as the process with this identifier, or could not be.
+    Started(Result<u32, String>),
+    /// The program has ended, with this exit code when the system told one.
+    Ended(Option<i32>),
+}
+
+/// Starts `program` with `starter`, tells `events` how that went, waits until the program has ended, and tells that too. It runs on the thread of a start.
+fn run_program(starter: &ProgramStarter, program: &ProgramStart, events: &Sender<ProgramEvent>) {
+    let (outcome, wait) = match starter(program) {
+        Ok(running) => (ProgramEvent::Started(Ok(running.process_id)), Some(running.wait)),
+        Err(reason) => (ProgramEvent::Started(Err(reason)), None),
+    };
+    if events.send_blocking(outcome).is_err() {
+        return;
+    }
+    if let Some(wait) = wait
+        && events.send_blocking(ProgramEvent::Ended(wait())).is_err()
+    {
+        tracing::debug!("a started program ended after Rustide had stopped following its start");
+    }
+}
+
+/// Adds Start Without Debugging to `app`: the command, which builds with `build` and starts the startup project of `configuration` with `starter`, and the
+/// state `debug.starts` (STARTBAR-022, STARTBAR-043).
+///
+/// # Errors
+///
+/// Returns a [`RegistrationError`] when the command or the state is registered already.
+pub(crate) fn register_starts(
+    app: &mut App,
+    solution: &Entity<SolutionService>,
+    build: &Entity<BuildService>,
+    configuration: &Entity<ConfigurationService>,
+    starter: ProgramStarter,
+) -> Result<(), RegistrationError> {
+    let service = app.new(|context| StartService::new(solution, build, configuration, starter, context));
+    let of_command = service.clone();
+    CommandDispatcher::register_starting(
+        app,
+        start_without_debugging_command(),
+        Rc::new(move |_, handler_app| of_command.update(handler_app, StartService::start_without_debugging)),
+    )?;
+    let of_enablement = service.clone();
+    CommandDispatcher::set_enablement(app, START_WITHOUT_DEBUGGING, Rc::new(move |enabled_app| of_enablement.read(enabled_app).can_start(enabled_app)));
+    StateRegistry::register(
+        app,
+        "debug.starts",
+        "Whether a start still waits for its build or for its program to start; and the last 20 starts of the startup project, the newest first, each with its number, the project's path and name, whether it runs with the debugger, the number of its build, its state (building, starting, running, ended or notStarted), the reason when it was not started, the process id of what was started, and the exit code when it has ended and the code is known.",
+        Rc::new(move |reader_app| service.read(reader_app).state()),
+    )
+    .map_err(|id| RegistrationError::DuplicateState { id })
+}

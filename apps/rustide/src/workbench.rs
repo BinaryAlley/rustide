@@ -81,7 +81,8 @@ impl Workbench {
         let output_window = OutputWindow::create(app)?;
         OutputWindow::register_tool_window(&output_window, &docking, app)?;
         let configuration_folder = rustide_user_interface::configuration_folder(app);
-        register_build(app, &solution, &documents, &docking, BuildOptions::new(host_options).with_configuration_folder(configuration_folder))?;
+        let build_options = BuildOptions::new(host_options).with_configuration_folder(configuration_folder).with_console_host(console_host());
+        register_build(app, &solution, &documents, &docking, build_options)?;
         let find_in_files = FindInFiles::create(&solution, &documents, app)?;
         register_find_windows(&find_in_files, &docking, app)?;
         register_quick_find(app, &documents)?;
@@ -93,6 +94,13 @@ impl Workbench {
         tracing::debug!(bound, "key bindings installed");
         Ok(Self { solution, explorer, docking, documents, git })
     }
+}
+
+/// Returns where Rustide's console host stands, under which the console programs that it starts run: `rustide-cli` beside this executable, which may be
+/// this executable itself (STARTBAR-023). `None` when the system does not tell where this executable is.
+fn console_host() -> Option<PathBuf> {
+    let executable = env::current_exe().ok()?;
+    Some(executable.with_file_name(format!("rustide-cli{}", env::consts::EXE_SUFFIX)))
 }
 
 /// Starts the desktop Rustide in `app`: creates the workbench, listens for agents attaching while the user has MCP on (publishing where in `endpoint_file`),

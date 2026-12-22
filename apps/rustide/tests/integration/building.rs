@@ -76,6 +76,35 @@ fn answer_request_when_an_agent_may_not_run_programs_should_start_no_build() {
     assert_eq!((&value["isRunning"], &value["current"]), (&json!(false), &json!(null)));
 }
 
+/// Covers STARTBAR-041, STARTBAR-043 and BUILDBASE-054: an agent that starts the program without the debugger is told which permission is missing, before
+/// anything else is looked at, and nothing has happened: no start is listed, none waits for its build, and no build ran.
+#[test]
+fn answer_request_when_an_agent_may_not_run_programs_should_start_no_program() {
+    // Arrange
+    let context = TestAppContext::single();
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let _workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
+    let read = |state: &str| {
+        let request = AutomationRequest::ReadState { state: state.to_owned(), start: None, count: None };
+        let response = context.update(|app| answer_request(request, app));
+        let AutomationResponse::State { value, .. } = response else { panic!("unexpected response: {response:?}") };
+        value
+    };
+    let request = AutomationRequest::RunCommand { command: "debug.start-without-debugging".to_owned(), arguments: BTreeMap::new() };
+
+    // Act
+    let response = context.update(|app| answer_request(request, app));
+
+    // Assert
+    let AutomationResponse::CommandRun { outcome: RunOutcome::Failed { message } } = response else { panic!("unexpected response: {response:?}") };
+    assert!(message.contains("Run Programs"), "the missing permission is not named: {message}");
+    context.run_until_parked();
+    let starts = read("debug.starts");
+    assert_eq!((&starts["isStarting"], &starts["starts"]), (&json!(false), &json!([])), "a start is listed or waiting: {starts}");
+    let status = read("build.status");
+    assert_eq!((&status["isRunning"], &status["current"]), (&json!(false), &json!(null)), "a build ran: {status}");
+}
+
 /// Covers BUILD-002: both shortcuts build, wherever the focus is. No other command may take them, such as the row of the solution's context menu (BUILD-005).
 #[test]
 fn simulate_keystrokes_when_a_shortcut_of_build_solution_is_pressed_should_start_a_build() {

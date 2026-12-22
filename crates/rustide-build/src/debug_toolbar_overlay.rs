@@ -1,5 +1,5 @@
 //! The overlay that draws the lists under the debug toolbar's boxes and buttons, and handles their pointer and keys (BUILDCONFIG-004 to BUILDCONFIG-006,
-//! STARTBAR-021, STARTBAR-031).
+//! STARTBAR-011, STARTBAR-012, STARTBAR-021, STARTBAR-031).
 
 use std::{ops::Range, ptr, rc::Rc};
 
@@ -11,13 +11,13 @@ use gpui::{
 use rustide_commands::CommandArguments;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, GroupPlace, ListScrollBar, MainWindowOverlay, MenuGeometry, MenuRowShape, RegistrationError, icon, popup_backdrop,
-    popup_panel, refresh_main_window_overlays, register_main_window_overlay, text_width, to_color, to_pixels,
+    ActiveTheme, CommandDispatcher, GroupPlace, ListScrollBar, MainWindowOverlay, MenuChoice, MenuGeometry, MenuPopup, MenuPopupEvent, MenuRowShape,
+    RegistrationError, icon, popup_backdrop, popup_panel, refresh_main_window_overlays, register_main_window_overlay, text_width, to_color, to_pixels,
 };
 
 use crate::{
     configuration_service::{ActiveToolbarList, ConfigurationService, ToolbarListKind, ToolbarListRow},
-    debug_commands::{CLOSE_CONFIGURATION_LIST, CLOSE_LINKED_BROWSERS_LIST, CLOSE_PLATFORM_LIST, CLOSE_START_LIST},
+    debug_commands::{CLOSE_CONFIGURATION_LIST, CLOSE_LINKED_BROWSERS_LIST, CLOSE_PLATFORM_LIST, CLOSE_START_LIST, CLOSE_STARTUP_ITEM_LIST},
 };
 
 /// The overlay's identifier among the main window's overlays.
@@ -42,6 +42,18 @@ pub(crate) fn register(app: &mut App, service: &Entity<ConfigurationService>) ->
     register_main_window_overlay(app, MainWindowOverlay { id: OVERLAY_ID, place: OVERLAY_PLACE, draw })
 }
 
+/// The startup item's list while it is open: a list of choices, which scrolls when it is long and draws only the rows in view (STARTBAR-012).
+struct StartupItemList {
+    /// The list.
+    popup: Entity<MenuPopup>,
+    /// The focus that the list took when it opened.
+    focus: Option<FocusHandle>,
+    /// What held the focus before the list opened.
+    previous_focus: Option<FocusHandle>,
+    /// Closes the list in the service when the list was dismissed.
+    _subscription: Subscription,
+}
+
 /// The overlay view that draws the open toolbar list.
 pub(crate) struct DebugToolbarOverlay {
     /// The configuration service whose list is drawn.
@@ -62,6 +74,8 @@ pub(crate) struct DebugToolbarOverlay {
     scroll: UniformListScrollHandle,
     /// The scroll bar of a plain list.
     scroll_bar: ListScrollBar,
+    /// The startup item's list, while it is open.
+    startup_item_list: Option<StartupItemList>,
     /// The subscription to the service.
     _subscription: Subscription,
 }
@@ -81,6 +95,7 @@ impl DebugToolbarOverlay {
             last_kind: None,
             scroll: UniformListScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
+            startup_item_list: None,
             _subscription: subscription,
         }
     }
@@ -90,6 +105,7 @@ impl DebugToolbarOverlay {
         match kind {
             ToolbarListKind::Configuration => CLOSE_CONFIGURATION_LIST,
             ToolbarListKind::Platform => CLOSE_PLATFORM_LIST,
+            ToolbarListKind::StartupItem => CLOSE_STARTUP_ITEM_LIST,
             ToolbarListKind::Start => CLOSE_START_LIST,
             ToolbarListKind::LinkedBrowsers => CLOSE_LINKED_BROWSERS_LIST,
         }
@@ -190,6 +206,51 @@ impl DebugToolbarOverlay {
             .filter_map(|offset| rows.get((from.saturating_add(offset)).rem_euclid(count.max(1))))
             .find(|row| !row.is_separator && row.is_enabled && row.label.to_lowercase().starts_with(typed))
             .and_then(|row| rows.iter().position(|candidate| ptr::eq(candidate, row)))
+    }
+
+    /// Returns the startup item's list, which this opens under the item when it is not open yet (STARTBAR-011). Its rows are read when it opens. Choosing a
+    /// row runs the row's command; dismissing the list closes it in the service.
+    fn render_startup_item_list(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> AnyElement {
+        if self.startup_item_list.is_none() {
+            let Some(list) = self.service.read(context).active_toolbar_list(context) else { return div().into_any_element() };
+            let origin = list.anchor.map_or_else(|| point(px(0.0), px(0.0)), |bounds| point(bounds.left() + px(1.0), bounds.bottom() - px(1.0)));
+            let choices: Vec<MenuChoice> = list
+                .rows
+                .into_iter()
+                .map(|row| MenuChoice { label: row.label, is_checked: row.is_checked, command: row.command, arguments: row.arguments })
+                .collect();
+            let previous_focus = window.focused(context);
+            let popup = context.new(|popup_context| MenuPopup::with_choices(choices, origin, window, popup_context));
+            let subscription = context.subscribe(&popup, |_, _, event: &MenuPopupEvent, subscriber_context| match event {
+                MenuPopupEvent::Dismissed => Self::close(ToolbarListKind::StartupItem, subscriber_context),
+            });
+            self.startup_item_list = Some(StartupItemList { popup, focus: window.focused(context), previous_focus, _subscription: subscription });
+        }
+        self.startup_item_list.as_ref().map_or_else(|| div().into_any_element(), |list| div().child(list.popup.clone()).into_any_element())
+    }
+
+    /// Lets go of the startup item's list when the service closed it. A list that was dismissed has given the focus back by itself; one that a command
+    /// closed still holds it, and gives it back here.
+    fn close_startup_item_list(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some(list) = self.startup_item_list.take() else { return };
+        if list.focus.is_some_and(|focus| focus.is_focused(window))
+            && let Some(previous_focus) = list.previous_focus
+        {
+            window.focus(&previous_focus, context);
+        }
+    }
+
+    /// Forgets the list that the overlay drew itself, and gives the focus back that the overlay held for it.
+    fn leave_drawn_list(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        if self.has_focus {
+            if let Some(previous) = self.previous_focus.take() {
+                window.focus(&previous, context);
+            }
+            self.has_focus = false;
+        }
+        self.last_kind = None;
+        self.highlight = None;
+        self.typed.clear();
     }
 
     /// Returns the rendered list at the list's place, with its backdrop.
@@ -439,17 +500,14 @@ impl Focusable for DebugToolbarOverlay {
 impl Render for DebugToolbarOverlay {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context);
+        if self.service.read(context).open_list == Some(ToolbarListKind::StartupItem) {
+            self.leave_drawn_list(window, context);
+            return self.render_startup_item_list(window, context);
+        }
+        self.close_startup_item_list(window, context);
         let list = self.service.read(context).active_toolbar_list(context);
         let Some(list) = list else {
-            if self.has_focus {
-                if let Some(previous) = self.previous_focus.take() {
-                    window.focus(&previous, context);
-                }
-                self.has_focus = false;
-            }
-            self.last_kind = None;
-            self.highlight = None;
-            self.typed.clear();
+            self.leave_drawn_list(window, context);
             return div().into_any_element();
         };
         if self.last_kind != Some(list.kind) {

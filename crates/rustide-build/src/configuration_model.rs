@@ -829,7 +829,7 @@ fn unknown_project_name(project: &str, kind: &str, name: &str, known: &[String])
 }
 
 /// Returns how `path` is named in the solution, with its folder in parentheses when two projects share a name.
-fn project_name(path: &Path, names: &HashMap<PathBuf, String>) -> String {
+pub(crate) fn project_name(path: &Path, names: &HashMap<PathBuf, String>) -> String {
     let base = names.get(path).cloned().unwrap_or_else(|| path.file_stem().map_or_default(|stem| stem.to_string_lossy().into_owned()));
     let count = names.values().filter(|name| name.eq_ignore_ascii_case(&base)).count();
     if count <= 1 {

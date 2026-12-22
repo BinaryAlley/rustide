@@ -77,6 +77,10 @@ const TREE_CONTEXT: &str = "SolutionExplorer && !TextField";
 
 /// Builds the solution (BUILD-005). The build feature brings it; while there is none, the solution's context menu shows its [`build_solution_placeholder`].
 pub(crate) const BUILD_SOLUTION: CommandId = CommandId::new("build.build-solution");
+/// A project's context menu: Set as Startup Project, which chooses the project as the startup item does (STARTBAR-013).
+pub(crate) const SET_AS_STARTUP_PROJECT: CommandId = CommandId::new("solution-explorer.set-as-startup-project");
+/// Chooses the startup project (STARTBAR-044). The feature that starts projects brings it; [`SET_AS_STARTUP_PROJECT`] runs it with the project of its node.
+pub(crate) const SELECT_STARTUP_ITEM: CommandId = CommandId::new("debug.select-startup-item");
 
 /// The input of the commands that act on one node.
 const NODE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
@@ -163,7 +167,7 @@ const FOCUSED_SHORTCUTS: [&str; 9] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 70] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 69] = [
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
     ("solution-explorer.show-all-files", "Show All Files", None, Some("show-all-files")),
@@ -207,7 +211,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 70] = [
     ("solution-explorer.manage-packages", "Manage NuGet Packages...", None, Some("packages")),
     ("solution-explorer.manage-user-secrets", "Manage User Secrets", None, None),
     ("solution-explorer.remove-unused-references", "Remove Unused References...", None, None),
-    ("solution-explorer.set-as-startup-project", "Set as Startup Project", None, None),
     ("solution-explorer.load-direct-dependencies", "Load Direct Dependencies", None, None),
     ("solution-explorer.load-entire-dependency-tree", "Load Entire Dependency Tree", None, None),
     ("solution-explorer.overview", "Overview", None, None),
@@ -261,6 +264,7 @@ pub(crate) fn command_id(suffix: &str) -> CommandId {
         COLLAPSE_NODE,
         ADD_NEW_ITEM,
         ADD_NEW_FOLDER,
+        SET_AS_STARTUP_PROJECT,
     ]
     .into_iter()
     .chain(NOT_IMPLEMENTED.iter().map(|(id, ..)| CommandId::new(id)));
@@ -276,6 +280,7 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(COPY_FULL_PATH, "Copy Full Path").with_icon("copy"),
         Command::new(OPEN, "Open").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(EDIT_PROJECT_FILE, "Edit Project File").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
+        Command::new(SET_AS_STARTUP_PROJECT, "Set as Startup Project").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(SELECT_NODE, "Select Node").with_parameters(NODE_PARAMETERS),
         Command::new(EXPAND_NODE, "Expand Node").with_parameters(NODE_PARAMETERS),
         Command::new(COLLAPSE_NODE, "Collapse Node").with_parameters(NODE_PARAMETERS),

@@ -25,8 +25,10 @@ const PATH: &str = "path";
 const CONFIGURATION: &str = "configuration";
 /// The field of the platform chosen last for a solution.
 const PLATFORM: &str = "platform";
+/// The field of the startup project chosen last for a solution.
+const STARTUP_PROJECT: &str = "startupProject";
 
-/// The configuration and platform chosen last for one solution.
+/// The configuration, platform and startup project chosen last for one solution.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RememberedConfiguration {
     /// The absolute path of the solution file.
@@ -35,9 +37,12 @@ pub struct RememberedConfiguration {
     pub configuration: String,
     /// The solution platform chosen last.
     pub platform: String,
+    /// The absolute path of the startup project chosen last, when one was chosen (STARTBAR-013).
+    pub startup_project: Option<PathBuf>,
 }
 
-/// The file beside the settings that keeps the active configuration and platform of each solution (BUILDCONFIG-022). Several Rustides can use it at once.
+/// The file beside the settings that keeps the active configuration and platform of each solution (BUILDCONFIG-022), and its startup project
+/// (STARTBAR-013). Several Rustides can use it at once.
 ///
 /// Reading and writing block, so they run on a background thread, never on the user interface thread (AGENTS.md rule 24).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,24 +74,57 @@ impl RememberedConfigurationsFile {
         Ok(remembered_in(&kept))
     }
 
-    /// Remembers `configuration` and `platform` for the solution at `solution_path`, replacing what it had, and keeping the newest first. Everything else in
-    /// the file stays. A new file takes the place of the old one in one step.
+    /// Remembers `configuration` and `platform` for the solution at `solution_path`, replacing the pair it had, and keeping the newest first. The startup
+    /// project remembered for the solution and everything else in the file stay. A new file takes the place of the old one in one step.
     ///
     /// # Errors
     ///
     /// Returns [`RememberedConfigurationsFileError::Unusable`] when the file cannot be read or written, and [`RememberedConfigurationsFileError::Newer`]
     /// when a newer Rustide wrote it. Either way the file is as it was.
     pub fn remember(&self, solution_path: &Path, configuration: &str, platform: &str) -> Result<(), RememberedConfigurationsFileError> {
+        self.remember_entry(solution_path, configuration, platform, None)
+    }
+
+    /// Remembers `startup_project` as the startup project of the solution at `solution_path`, together with `configuration` and `platform`, its active pair,
+    /// replacing what the solution had, and keeping the newest first. Everything else in the file stays. A new file takes the place of the old one in one
+    /// step.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RememberedConfigurationsFileError::Unusable`] when the file cannot be read or written, and [`RememberedConfigurationsFileError::Newer`]
+    /// when a newer Rustide wrote it. Either way the file is as it was.
+    pub fn remember_startup_project(
+        &self,
+        solution_path: &Path,
+        configuration: &str,
+        platform: &str,
+        startup_project: &Path,
+    ) -> Result<(), RememberedConfigurationsFileError> {
+        self.remember_entry(solution_path, configuration, platform, Some(startup_project))
+    }
+
+    /// Writes the entry of the solution at `solution_path` with `configuration`, `platform` and `startup_project`, or with the startup project it had when
+    /// that is `None`.
+    fn remember_entry(
+        &self,
+        solution_path: &Path,
+        configuration: &str,
+        platform: &str,
+        startup_project: Option<&Path>,
+    ) -> Result<(), RememberedConfigurationsFileError> {
         let path = PathBuf::from(solution_path);
-        let entry = Value::Object(Map::from_iter([
-            (PATH.to_owned(), Value::from(path.to_string_lossy().into_owned())),
-            (CONFIGURATION.to_owned(), Value::from(configuration)),
-            (PLATFORM.to_owned(), Value::from(platform)),
-        ]));
         self.file.change(|kept| {
             self.check_format(kept)?;
-            let mut entries: Vec<Value> = remembered_values_in(kept).into_iter().filter(|value| !is_for_solution(value, &path)).collect();
-            entries.insert(0, entry.clone());
+            let (same, mut entries): (Vec<Value>, Vec<Value>) = remembered_values_in(kept).into_iter().partition(|value| is_for_solution(value, &path));
+            let kept_project = same.first().and_then(|value| value.get(STARTUP_PROJECT)).cloned();
+            let project = startup_project.map(|project| Value::from(project.to_string_lossy().into_owned())).or(kept_project);
+            let mut entry = Map::from_iter([
+                (PATH.to_owned(), Value::from(path.to_string_lossy().into_owned())),
+                (CONFIGURATION.to_owned(), Value::from(configuration)),
+                (PLATFORM.to_owned(), Value::from(platform)),
+            ]);
+            entry.extend(project.map(|project| (STARTUP_PROJECT.to_owned(), project)));
+            entries.insert(0, Value::Object(entry));
             entries.truncate(CAPACITY);
             kept.insert(FORMAT.to_owned(), CURRENT_FORMAT.into());
             kept.insert(SOLUTIONS.to_owned(), Value::Array(entries));
@@ -128,7 +166,8 @@ fn entry_of(value: &Value) -> Option<RememberedConfiguration> {
     if !solution_path.is_absolute() || configuration.trim().is_empty() || platform.trim().is_empty() {
         return None;
     }
-    Some(RememberedConfiguration { solution_path, configuration, platform })
+    let startup_project = value.get(STARTUP_PROJECT).and_then(Value::as_str).map(PathBuf::from).filter(|project| project.is_absolute());
+    Some(RememberedConfiguration { solution_path, configuration, platform, startup_project })
 }
 
 #[cfg(test)]

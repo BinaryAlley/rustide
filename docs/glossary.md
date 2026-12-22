@@ -274,6 +274,14 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Build text**: what the status bar says of the running or last build. While one runs it comes back within a second after a
   message of another feature; after the end the next message replaces it.
 - **Cancel limit**: how long a cancelled build gets to end by itself before it is ended by force.
+- **Startup item**: what Start and Start Without Debugging start, shown by the button of that name in the debug toolbar.
+  Until launch profiles exist it is always one project, the **startup project** (`StartupCandidate`).
+- **Start target**: how the program of a project is started once it is built (`StartTarget`): the command, its arguments,
+  the working directory, and whether it is a **console program**, which wants a console window. A library has none.
+- **Start**: one time that Rustide builds the solution and then starts the startup project, with a number that no other
+  start has while Rustide runs (`StartService`). It **waits** until its program was started or was not.
+- **Console host**: `rustide-cli console`, under which a console program runs in a console window of its own, so that
+  the window stays open when the program has ended and says how it ended.
 
 ## Solution Explorer
 

@@ -29,6 +29,7 @@ use crate::{
     build_windows::{SHOW_ERROR_LIST_ON_FAILURE, SHOW_OUTPUT_WINDOW_ON_START, show_error_list, show_output_window},
     configuration_service::{self, ConfigurationService},
     maximum_parallel_projects::MAXIMUM_PARALLEL_PROJECTS,
+    start_service::register_starts,
 };
 
 /// The name of the output and of the source of entries that builds write to.
@@ -260,8 +261,14 @@ impl BuildService {
         self.current.as_ref().is_some_and(|build| build.record.state() == BuildState::Running)
     }
 
+    /// Returns the state of the build `number`, while that is the running or last build or one of those kept before it.
+    pub(crate) fn state_of(&self, number: u64) -> Option<BuildState> {
+        let current = self.current.as_ref().map(|build| &build.record);
+        current.into_iter().chain(&self.earlier).find(|record| record.number() == number).map(|record| record.state())
+    }
+
     /// Starts to build the solution, once the changed files are saved, and returns the number of the build (BUILD-010, BUILD-020).
-    fn build_solution(&mut self, context: &mut Context<'_, Self>) -> Result<u64, String> {
+    pub(crate) fn build_solution(&mut self, context: &mut Context<'_, Self>) -> Result<u64, String> {
         self.check_no_build_runs()?;
         let Some(solution_path) = self.solution.read(context).session().map(|session| session.solution().path().to_path_buf()) else {
             return Err("There is no solution to build.".to_owned());
@@ -504,6 +511,9 @@ struct Writers {
 /// goes, what the status bar shows of it, the output and the source of entries named "Build", and the settings. The changed ones of `documents` are saved
 /// before each build. Builds run as `options` say, each in a process of its own, of which none is left when the build or Rustide ends.
 ///
+/// It also adds the debug toolbar: the configuration and platform of the solution, its startup item, and Start Without Debugging, which builds the
+/// solution and then starts the startup project as `options` say, as a process that runs on by itself.
+///
 /// A build brings the tool windows `output` and `error-list` of `docking` forward, and its text in the status bar runs `view.output` or `view.error-list`.
 /// Other features bring those; without them everything else works.
 ///
@@ -531,7 +541,9 @@ pub fn register_build(
     register_build_menu(app, &BuildService::build_enablement(&service))?;
     BuildService::register_status_bar(&service, app)?;
     BuildService::register_states(&service, app).map_err(|id| RegistrationError::DuplicateState { id })?;
-    configuration_service::register_configuration(app, solution, &service, folder)?;
+    let starter = service.read(app).options.program_starter();
+    let configuration = configuration_service::register_configuration(app, solution, &service, folder)?;
+    register_starts(app, solution, &service, &configuration, starter)?;
     let finish = Rc::new(move |finish_app: &mut App| service.update(finish_app, BuildService::finish_builds));
     register_exit_work(app, ExitWork { name: SOURCE_NAME, limit: EXIT_PATIENCE, finish })
 }

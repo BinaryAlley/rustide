@@ -19,7 +19,7 @@ use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_host_protocol::{
     BuildDiagnostic, BuildOutcome, BuildOutput, BuildOutputNotification, BuildProject, BuildSeverity, BuildSolutionRequest, BuildSolutionResponse,
     BuildStartedNotification, MessageFromHost, MessageToHost, ProjectBuildFinishedNotification, ProjectBuildOutcome, ProjectBuildStartedNotification,
-    ProjectNumber, RequestId,
+    ProjectNumber, RequestId, StartTarget,
 };
 use rustide_theme::Theme;
 use rustide_user_interface::{
@@ -28,7 +28,7 @@ use rustide_user_interface::{
 };
 use rustide_workspace::{
     HostLaunchOptions,
-    fixtures::{FakeHostProcess, FakeLanguageHost},
+    fixtures::{FakeHostProcess, FakeHostProgram, FakeLanguageHost},
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -117,6 +117,8 @@ pub(crate) struct BuildShell {
     opened: Rc<RefCell<Vec<Entity<FakeDocument>>>>,
     /// The folder of the solution; removed when the shell is dropped.
     folder: TempDir,
+    /// The program that reports the solution's projects as loaded, when the shell has one; it lives as long as the shell.
+    _program: Option<FakeHostProgram>,
 }
 
 impl BuildShell {
@@ -141,15 +143,77 @@ impl BuildShell {
     pub(crate) fn with_options(host: FakeLanguageHost, options: BuildOptions, solution_text: &str) -> Result<Self, String> {
         let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
         fs::write(folder.path().join("Shop.slnx"), solution_text).map_err(|error| error.to_string())?;
+        let no_host = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+        Self::set_up(folder, host, options, no_host, None)
+    }
+
+    /// Sets up the shell with `solution_text` as the solution file and the project files `projects`, paths in the solution's folder, and opens the solution.
+    /// Its language host reports each project as loaded, with the start target that stands beside it: a program, or with `None` a library. The test plays
+    /// the builds; `configure` adds to how they and the programs are started.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up, or that the projects did not load.
+    pub(crate) fn with_programs(
+        solution_text: &str,
+        projects: &[(&str, Option<StartTarget>)],
+        configure: impl FnOnce(BuildOptions) -> BuildOptions,
+    ) -> Result<Self, String> {
+        let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
+        Self::with_programs_in(folder, solution_text, projects, configure)
+    }
+
+    /// Sets up the shell as [`BuildShell::with_programs`] does, with the solution in `folder`, whose path the test knows before.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the shell could not be set up, or that the projects did not load.
+    pub(crate) fn with_programs_in(
+        folder: TempDir,
+        solution_text: &str,
+        projects: &[(&str, Option<StartTarget>)],
+        configure: impl FnOnce(BuildOptions) -> BuildOptions,
+    ) -> Result<Self, String> {
+        fs::write(folder.path().join("Shop.slnx"), solution_text).map_err(|error| error.to_string())?;
+        let mut reported: Vec<(PathBuf, Option<StartTarget>)> = Vec::new();
+        for (relative, start_target) in projects {
+            let path = folder.path().join(relative);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+            }
+            fs::write(&path, "<Project Sdk=\"Microsoft.NET.Sdk\" />\n").map_err(|error| error.to_string())?;
+            reported.push((path, start_target.clone()));
+        }
+        let described: Vec<(&Path, Option<StartTarget>)> = reported.iter().map(|(path, start_target)| (path.as_path(), start_target.clone())).collect();
+        let program = FakeHostProgram::reporting_programs(&described).map_err(|error| error.to_string())?;
+        let host = FakeLanguageHost::default();
+        let options = configure(BuildOptions::with_connection(host.connector()).with_cancel_limit(CANCEL_LIMIT));
+        let shell = Self::set_up(folder, host, options, program.launch_options(), Some(program))?;
+        shell.open_solution()?;
+        let are_loaded = |waiting: &Self| {
+            let loading = list(&waiting.state("workspace.solution"), "projects");
+            !loading.is_empty() && loading.iter().all(|project| field(project, "state") == json!("loaded"))
+        };
+        if projects.is_empty() || shell.wait_until(are_loaded) { Ok(shell) } else { Err("the projects did not load".to_owned()) }
+    }
+
+    /// Sets up the shell in `folder`, which holds the solution file, with builds started as `options` say and a language host started as `solution_launch`
+    /// says, without opening the solution. It keeps `program` alive.
+    fn set_up(
+        folder: TempDir,
+        host: FakeLanguageHost,
+        options: BuildOptions,
+        solution_launch: HostLaunchOptions,
+        program: Option<FakeHostProgram>,
+    ) -> Result<Self, String> {
         let context = TestAppContext::single();
         context.executor().allow_parking();
         let opened: Rc<RefCell<Vec<Entity<FakeDocument>>>> = Rc::default();
         let factory_opened = Rc::clone(&opened);
-        let no_host = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let (solution, documents, docking) = context.update(|app| {
             app.set_global(ActiveTheme(Theme::dark()));
             app.set_global(StatusMessage::default());
-            let solution = app.new(|_| SolutionService::new(no_host));
+            let solution = app.new(|_| SolutionService::new(solution_launch));
             let documents = app.new(|_| DocumentWell::new());
             let docking = app.new(|_| DockingService::new(0.25));
             register_shell_commands(app, &solution, &documents).map_err(|error| error.to_string())?;
@@ -171,7 +235,7 @@ impl BuildShell {
             );
             Ok::<_, String>((solution, documents, docking))
         })?;
-        Ok(Self { context, host, docking, solution, documents, opened, folder })
+        Ok(Self { context, host, docking, solution, documents, opened, folder, _program: program })
     }
 
     /// Opens the main window, with every command's shortcut bound, and lets it draw.

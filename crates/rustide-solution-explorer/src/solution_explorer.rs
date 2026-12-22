@@ -23,8 +23,9 @@ use crate::{
     explorer_commands::{
         ADD_NEW_FOLDER, ADD_NEW_ITEM, BACK, CANCEL_NEW_ITEM, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE,
         CONFIRM_NEW_ITEM, COPY_FULL_PATH, EDIT_PROJECT_FILE, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER,
-        PREVIEW_SELECTED_ITEMS, PROPERTIES, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SET_NEW_ITEM_NAME, SHOW_ALL_FILES,
-        STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, build_solution_placeholder, explorer_commands,
+        PREVIEW_SELECTED_ITEMS, PROPERTIES, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SELECT_STARTUP_ITEM,
+        SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, build_solution_placeholder,
+        explorer_commands,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
     explorer_tree::{ArrowStep, ExplorerTree},
@@ -190,7 +191,8 @@ impl SolutionExplorer {
         }
     }
 
-    /// Says when Back, Forward and Home can run and have something to do (SETOOL-017, SETOOL-020), and when something can be added (FILEOP-004, FILEOP-011).
+    /// Says when Back, Forward and Home can run and have something to do (SETOOL-017, SETOOL-020), when something can be added (FILEOP-004, FILEOP-011), and
+    /// when a startup project can be chosen (STARTBAR-013).
     fn limit_commands(explorer: &Entity<Self>, app: &mut App) {
         for (id, direction) in [(BACK, SearchHistoryDirection::Back), (FORWARD, SearchHistoryDirection::Forward)] {
             let enabled = explorer.clone();
@@ -204,7 +206,9 @@ impl SolutionExplorer {
             let asked = explorer.clone();
             CommandDispatcher::set_run_check(app, id, Rc::new(move |asked_app| check(asked.read(asked_app), asked_app)));
         }
-        let enablements: [(CommandId, ExplorerEnablement); 4] = [
+        let enablements: [(CommandId, ExplorerEnablement); 5] = [
+            // Without the feature that starts projects there is nothing that a startup project could be chosen for.
+            (SET_AS_STARTUP_PROJECT, |_this, enabled_app| CommandDispatcher::is_implemented(enabled_app, SELECT_STARTUP_ITEM)),
             (ADD_NEW_ITEM, Self::can_add_item_here),
             (ADD_NEW_FOLDER, Self::can_add_folder_here),
             (CONFIRM_NEW_ITEM, |this, enabled_app| this.check_can_confirm(enabled_app).is_ok()),
@@ -819,6 +823,17 @@ fn open_node(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, 
     }
 }
 
+/// Chooses the project of the node that `arguments` name, or of the selected one, in `explorer`, as the startup project (STARTBAR-013). The feature that
+/// starts projects keeps the choice: this runs its command with the project's file.
+fn set_as_startup_project(explorer: &Entity<SolutionExplorer>, arguments: &CommandArguments, app: &mut App) -> Result<(), String> {
+    let path = explorer.read(app).path_to_open(arguments.get("node"), OpenedNode::Project)?;
+    match CommandDispatcher::run(SELECT_STARTUP_ITEM, &CommandArguments::default().with("project", path.to_string_lossy()), app) {
+        CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } => Ok(()),
+        CommandOutcome::NotImplemented { message } | CommandOutcome::Failed { message } => Err(message),
+        CommandOutcome::Unknown => Err("nothing is installed that starts projects".to_owned()),
+    }
+}
+
 /// Returns the toolbar's buttons and separators that are always there, in the order they are drawn (SETOOL-001 to SETOOL-005, GITLINK-024).
 fn usual_toolbar_items(is_pending_changes_filter_on: bool) -> [ToolbarItem; 11] {
     [
@@ -880,6 +895,7 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         COPY_FULL_PATH => Rc::new(move |_, app| explorer.update(app, |this, context| this.copy_selected_path(context))),
         OPEN => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::File, app)),
         EDIT_PROJECT_FILE => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::Project, app)),
+        SET_AS_STARTUP_PROJECT => Rc::new(move |arguments, app| set_as_startup_project(&explorer, arguments, app)),
         SELECT_NODE => {
             Rc::new(move |arguments, app| explorer.update(app, |this, context| this.select_node(arguments.get("node").unwrap_or_default(), context)))
         }

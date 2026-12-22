@@ -13,6 +13,7 @@ mod search_shell;
 mod solution_explorer;
 mod source_control;
 mod source_control_shell;
+mod startup_project;
 mod state_parts;
 mod tree_keys;
 mod undo_redo;

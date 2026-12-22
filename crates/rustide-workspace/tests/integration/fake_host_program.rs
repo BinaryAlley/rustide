@@ -54,7 +54,8 @@ fn reporting_programs_when_a_solution_is_loaded_should_tell_the_programs_from_th
     fs::write(&path, "<Solution><Project Path=\"A/A.csproj\" /><Project Path=\"B/B.csproj\" /></Solution>").expect("the solution file can be written");
     let solution = SolutionFile::read(&path).expect("the solution file is valid");
     let project_paths = solution.project_paths();
-    let target = StartTarget { command: "dotnet".to_owned(), arguments: vec!["A.dll".to_owned()], working_directory: "bin".to_owned(), is_console_program: true };
+    let target =
+        StartTarget { command: "dotnet".to_owned(), arguments: vec!["A.dll".to_owned()], working_directory: "bin".to_owned(), is_console_program: true };
     let projects = [(project_paths[0].as_path(), Some(target.clone())), (project_paths[1].as_path(), None)];
     let mut session = SolutionSession::new(solution);
 

@@ -124,8 +124,10 @@ pub(crate) const CLOSE_START_LIST: CommandId = CommandId::new("debug.close-start
 pub(crate) const LINKED_BROWSERS_LIST: CommandId = CommandId::new("debug.linked-browsers-list");
 /// Closes the linked browsers button's list without a choice (STARTBAR-040).
 pub(crate) const CLOSE_LINKED_BROWSERS_LIST: CommandId = CommandId::new("debug.close-linked-browsers-list");
-/// The startup item button (STARTBAR-001).
+/// The startup item button: opens its list, or chooses the startup project (STARTBAR-001, STARTBAR-044).
 pub(crate) const SELECT_STARTUP_ITEM: CommandId = CommandId::new("debug.select-startup-item");
+/// Closes the startup item's list without a choice (STARTBAR-044).
+pub(crate) const CLOSE_STARTUP_ITEM_LIST: CommandId = CommandId::new("debug.close-startup-item-list");
 /// The Start button (STARTBAR-001).
 pub(crate) const START: CommandId = CommandId::new("debug.start");
 /// The Start Without Debugging button (STARTBAR-001).
@@ -221,9 +223,17 @@ pub(crate) const SET_COLUMN_WIDTH_PARAMETERS: &[CommandParameter] = &[
     CommandParameter { name: "width", description: "The new width in logical pixels.", kind: ParameterKind::Text, is_required: true },
 ];
 
-/// Returns the command for the startup item, which is not implemented yet (STARTBAR-002).
+/// The parameter of `debug.select-startup-item`.
+const STARTUP_ITEM_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "project",
+    description: "The absolute path of the project file to choose as the startup project; left out to open the list, or to close it when it is open.",
+    kind: ParameterKind::Path,
+    is_required: false,
+}];
+
+/// Returns the command for the startup item (STARTBAR-001, STARTBAR-044).
 pub(crate) fn startup_item_command() -> Command {
-    Command::new(SELECT_STARTUP_ITEM, "Startup Item")
+    Command::new(SELECT_STARTUP_ITEM, "Startup Item").with_parameters(STARTUP_ITEM_PARAMETERS)
 }
 
 /// Returns the command for Start, which is not implemented yet (STARTBAR-001, STARTBAR-002).
@@ -231,7 +241,7 @@ pub(crate) fn start_command() -> Command {
     Command::new(START, "Start").with_shortcut("F5").with_icon("start").with_agent_access(RUNS_PROGRAMS)
 }
 
-/// Returns the command for Start Without Debugging, which is not implemented yet (STARTBAR-001).
+/// Returns the command for Start Without Debugging (STARTBAR-001, STARTBAR-022).
 pub(crate) fn start_without_debugging_command() -> Command {
     Command::new(START_WITHOUT_DEBUGGING, "Start Without Debugging")
         .with_shortcut("Ctrl+F5")

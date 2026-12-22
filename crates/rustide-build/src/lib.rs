@@ -30,9 +30,15 @@ mod debug_commands;
 mod debug_toolbar_overlay;
 mod ended_build;
 mod maximum_parallel_projects;
+mod program_start;
 mod project_record;
 mod shown_build;
+mod start_service;
+mod started_program;
+mod startup_candidate;
 
 pub use build_options::BuildOptions;
 pub(crate) use build_service::BuildService;
 pub use build_service::register_build;
+pub use program_start::ProgramStart;
+pub use started_program::StartedProgram;

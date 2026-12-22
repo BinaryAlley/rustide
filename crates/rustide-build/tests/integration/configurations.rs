@@ -295,8 +295,10 @@ fn manager_field(shell: &impl ShellState, field: &str) -> Value {
     manager(shell).get(field).cloned().unwrap_or_default()
 }
 
-/// Covers BUILDCONFIG-001, BUILDCONFIG-002, BUILDCONFIG-007, STARTBAR-001, STARTBAR-002, STARTBAR-004, STARTBAR-005 and STARTBAR-041: the toolbar shows the
-/// two answer boxes after the undo and redo group, then the five start controls marked as not implemented, with their labels, tooltips and enablement.
+/// Covers BUILDCONFIG-001, BUILDCONFIG-002, BUILDCONFIG-007, STARTBAR-001, STARTBAR-002, STARTBAR-004, STARTBAR-005, STARTBAR-006 and STARTBAR-041: the
+/// toolbar shows the two answer boxes after the undo and redo group, then the five start controls with their labels, tooltips and enablement. The startup
+/// item and Start Without Debugging work; the others are marked as not implemented. The solution of this shell has no project, so there is no startup
+/// item, and Start Without Debugging is disabled.
 #[test]
 fn debug_toolbar_when_solution_is_open_should_show_boxes_and_start_controls_in_order() {
     // Arrange
@@ -323,25 +325,27 @@ fn debug_toolbar_when_solution_is_open_should_show_boxes_and_start_controls_in_o
     assert_eq!(platform.get("tooltip"), Some(&json!("Solution Platforms")));
     let controls: Vec<Value> = entries.iter().skip(configuration_index.saturating_add(2)).take(5).cloned().collect();
     let expected = [
-        ("debug.select-startup-item", "Startup Item", "Startup Item", true),
-        ("debug.start", "Start", "Start (F5)", true),
-        ("debug.start-without-debugging", "Start Without Debugging", "Start Without Debugging (Ctrl+F5)", true),
-        ("debug.hot-reload", "Hot Reload", "Hot Reload (Alt+F10)", false),
+        ("debug.select-startup-item", "Startup Item", "Startup Item", true, true),
+        ("debug.start", "Start", "Start (F5)", true, false),
+        ("debug.start-without-debugging", "Start Without Debugging", "Start Without Debugging (Ctrl+F5)", false, true),
+        ("debug.hot-reload", "Hot Reload", "Hot Reload (Alt+F10)", false, false),
         (
             "debug.refresh-linked-browsers",
             "Linked Browsers",
             "Linked Browsers - Disabled\nTurn Linked Browsers on, then open or refresh your project in a browser to connect.",
             true,
+            false,
         ),
     ];
-    for (index, (command, label, tooltip, is_enabled)) in expected.into_iter().enumerate() {
+    for (index, (command, label, tooltip, is_enabled, is_implemented)) in expected.into_iter().enumerate() {
         let entry = controls.get(index).cloned().unwrap_or_default();
         assert_eq!(entry.get("command"), Some(&json!(command)), "control {command}");
         assert_eq!(entry.get("label"), Some(&json!(label)), "control {command}");
         assert_eq!(entry.get("tooltip"), Some(&json!(tooltip)), "control {command}");
-        assert_eq!(entry.get("isImplemented"), Some(&json!(false)), "control {command} is not implemented yet");
+        assert_eq!(entry.get("isImplemented"), Some(&json!(is_implemented)), "control {command}");
         assert_eq!(entry.get("isEnabled"), Some(&json!(is_enabled)), "control {command}");
     }
+    assert_eq!(controls.first().and_then(|entry| entry.get("text")), Some(&json!("No Startup Item")));
     assert_eq!(entries.get(configuration_index.saturating_add(7)).and_then(|entry| entry.get("kind")), Some(&json!("separator")));
     for (command, permission) in
         [("debug.start", true), ("debug.start-without-debugging", true), ("debug.hot-reload", true), ("debug.refresh-linked-browsers", true)]
@@ -1094,7 +1098,7 @@ fn start_and_linked_browsers_lists_when_opened_should_list_their_rows() {
         "the rows are red until their controls work: {linked_rows:?}"
     );
     assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{outcome:?}");
-    assert!(matches!(startup, CommandOutcome::NotImplemented { .. }), "{startup:?}");
+    assert!(matches!(&startup, CommandOutcome::Failed { message } if message.contains("can be started")), "the solution has no project: {startup:?}");
 }
 
 /// Covers BUILDCONFIG-004, BUILDCONFIG-005 and BUILDCONFIG-006: the configuration and platform lists draw their rows under the boxes, choose with the pointer

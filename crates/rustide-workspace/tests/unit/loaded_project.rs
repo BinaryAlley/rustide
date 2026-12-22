@@ -98,7 +98,12 @@ fn with_items_when_the_project_has_the_file_in_another_spelling_should_follow_th
 #[test]
 fn can_be_started_when_projects_are_of_each_kind_should_tell_programs_web_and_test_projects_from_libraries() {
     // Arrange
-    let target = StartTarget { command: "dotnet".to_owned(), arguments: vec!["App.dll".to_owned()], working_directory: "/solutions/App".to_owned(), is_console_program: true };
+    let target = StartTarget {
+        command: "dotnet".to_owned(),
+        arguments: vec!["App.dll".to_owned()],
+        working_directory: "/solutions/App".to_owned(),
+        is_console_program: true,
+    };
     let cases = [
         ("a library", EvaluatedProject { ..evaluation_of(&[]) }, false),
         ("a program", EvaluatedProject { start_target: Some(target), ..evaluation_of(&[]) }, true),

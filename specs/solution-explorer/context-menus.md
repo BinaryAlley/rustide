@@ -355,7 +355,8 @@ them. From the menus above, those are:
 - Package management: Manage NuGet Packages for Solution..., Restore NuGet Packages, Manage NuGet Packages...,
   Update..., Manage Client-Side Libraries....
 - Testing: Run Tests, Debug Tests, Show in Test Explorer.
-- Debugging: Configure Startup Projects..., Set as Startup Project, Debug ▸.
+- Debugging: Configure Startup Projects..., Debug ▸. Set as Startup Project works: it chooses the startup item
+  (`specs/build/start-toolbar.md`, STARTBAR-013), and is disabled while no feature is installed that keeps one.
 - Source control: Git ▸.
 - Document editor: Open, Open With..., Compare With..., Edit Project File, View ▸, View in Browser, Browse With....
 - Properties window and project property pages: Properties.

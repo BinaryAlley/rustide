@@ -21,29 +21,32 @@ use rustide_user_interface::{
     SortValue, StatePart, StateRegistry, ToolbarButton, ToolbarButtonBounds, ToolbarDropDownBox, ToolbarGroup, ToolbarItem, register_changed_files,
     register_toolbar_group,
 };
-use rustide_workspace::{FileChange, KnownText, ProjectConfigurations, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, TextFile};
+use rustide_workspace::{
+    FileChange, KnownText, ProjectConfigurations, ProjectState, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, SolutionFile, TextFile,
+};
 use serde_json::{Value, json};
 
 use crate::{
     BuildService, configuration_dialogs,
     configuration_files::{edit_project_file, edit_solution_file},
-    configuration_model::{ConfigurationModel, ModelProject, NameProblem},
+    configuration_model::{ConfigurationModel, ModelProject, NameProblem, project_name},
     debug_commands::{
         CHOOSE_PROJECT_PARAMETERS, CLOSE_CONFIGURATION_LIST, CLOSE_CONFIGURATION_MANAGER, CLOSE_LINKED_BROWSERS_LIST, CLOSE_PLATFORM_LIST, CLOSE_START_LIST,
-        CONFIGURATION_LIST, CONFIGURATION_MANAGER, CONFIGURE_STARTUP_PROJECTS, CREATE_CONFIGURATION, CREATE_PARAMETERS, CREATE_PLATFORM, EDIT_APPLY_RENAME,
-        EDIT_CANCEL_RENAME, EDIT_CLOSE, EDIT_REMOVE, EDIT_SELECT, EDIT_SET_NAME, EDIT_SET_REMOVE_FROM_PROJECTS, EDIT_START_RENAME, HOT_RELOAD,
-        LINKED_BROWSERS_LIST, MANAGER_CHOOSE_PROJECT_CONFIGURATION, MANAGER_CHOOSE_PROJECT_PLATFORM, MANAGER_CHOOSE_SOLUTION_CONFIGURATION,
-        MANAGER_CHOOSE_SOLUTION_PLATFORM, MANAGER_CLOSE_LIST, MANAGER_OPEN_PROJECT_CONFIGURATION_LIST, MANAGER_OPEN_PROJECT_PLATFORM_LIST,
-        MANAGER_OPEN_SOLUTION_CONFIGURATION_LIST, MANAGER_OPEN_SOLUTION_PLATFORM_LIST, MANAGER_SELECT_PROJECT, MANAGER_SET_COLUMN_WIDTH, MANAGER_SORT_COLUMN,
-        MANAGER_TOGGLE_BUILD, NEW_CONFIGURATION_CANCEL, NEW_CONFIGURATION_CONFIRM, NEW_CONFIGURATION_SET_COPY_FROM, NEW_CONFIGURATION_SET_CREATE,
-        NEW_CONFIGURATION_SET_NAME, NEW_PLATFORM_CANCEL, NEW_PLATFORM_CONFIRM, NEW_PLATFORM_SET_COPY_FROM, NEW_PLATFORM_SET_CREATE, NEW_PLATFORM_SET_NAME,
-        OPEN_LINKED_BROWSERS_DASHBOARD, PLATFORM_LIST, REFRESH_LINKED_BROWSERS, REMOVE_CONFIGURATION, REMOVE_PARAMETERS, REMOVE_PLATFORM, RENAME_CONFIGURATION,
-        RENAME_PARAMETERS, RENAME_PLATFORM, SELECT_STARTUP_ITEM, SELECT_WEB_BROWSER, SET_COLUMN_WIDTH_PARAMETERS, SET_CONFIGURATION, SET_PAIR_PARAMETERS,
-        SET_PLATFORM, SET_PROJECT_CONTEXT, SET_PROJECT_CONTEXT_PARAMETERS, SORT_COLUMN_PARAMETERS, START, START_LIST, START_WITHOUT_DEBUGGING,
-        TOGGLE_CSS_HOT_RELOAD, TOGGLE_LINKED_BROWSERS, TOGGLE_SCRIPT_DEBUGGING, VALUE_PARAMETERS, hot_reload_command, linked_browsers_command, start_command,
-        start_without_debugging_command, startup_item_command,
+        CLOSE_STARTUP_ITEM_LIST, CONFIGURATION_LIST, CONFIGURATION_MANAGER, CONFIGURE_STARTUP_PROJECTS, CREATE_CONFIGURATION, CREATE_PARAMETERS,
+        CREATE_PLATFORM, EDIT_APPLY_RENAME, EDIT_CANCEL_RENAME, EDIT_CLOSE, EDIT_REMOVE, EDIT_SELECT, EDIT_SET_NAME, EDIT_SET_REMOVE_FROM_PROJECTS,
+        EDIT_START_RENAME, HOT_RELOAD, LINKED_BROWSERS_LIST, MANAGER_CHOOSE_PROJECT_CONFIGURATION, MANAGER_CHOOSE_PROJECT_PLATFORM,
+        MANAGER_CHOOSE_SOLUTION_CONFIGURATION, MANAGER_CHOOSE_SOLUTION_PLATFORM, MANAGER_CLOSE_LIST, MANAGER_OPEN_PROJECT_CONFIGURATION_LIST,
+        MANAGER_OPEN_PROJECT_PLATFORM_LIST, MANAGER_OPEN_SOLUTION_CONFIGURATION_LIST, MANAGER_OPEN_SOLUTION_PLATFORM_LIST, MANAGER_SELECT_PROJECT,
+        MANAGER_SET_COLUMN_WIDTH, MANAGER_SORT_COLUMN, MANAGER_TOGGLE_BUILD, NEW_CONFIGURATION_CANCEL, NEW_CONFIGURATION_CONFIRM,
+        NEW_CONFIGURATION_SET_COPY_FROM, NEW_CONFIGURATION_SET_CREATE, NEW_CONFIGURATION_SET_NAME, NEW_PLATFORM_CANCEL, NEW_PLATFORM_CONFIRM,
+        NEW_PLATFORM_SET_COPY_FROM, NEW_PLATFORM_SET_CREATE, NEW_PLATFORM_SET_NAME, OPEN_LINKED_BROWSERS_DASHBOARD, PLATFORM_LIST, REFRESH_LINKED_BROWSERS,
+        REMOVE_CONFIGURATION, REMOVE_PARAMETERS, REMOVE_PLATFORM, RENAME_CONFIGURATION, RENAME_PARAMETERS, RENAME_PLATFORM, SELECT_STARTUP_ITEM,
+        SELECT_WEB_BROWSER, SET_COLUMN_WIDTH_PARAMETERS, SET_CONFIGURATION, SET_PAIR_PARAMETERS, SET_PLATFORM, SET_PROJECT_CONTEXT,
+        SET_PROJECT_CONTEXT_PARAMETERS, SORT_COLUMN_PARAMETERS, START, START_LIST, START_WITHOUT_DEBUGGING, TOGGLE_CSS_HOT_RELOAD, TOGGLE_LINKED_BROWSERS,
+        TOGGLE_SCRIPT_DEBUGGING, VALUE_PARAMETERS, hot_reload_command, linked_browsers_command, start_command, startup_item_command,
     },
     debug_toolbar_overlay,
+    startup_candidate::{StartupCandidate, startup_items, startup_project},
 };
 
 /// The label that a copy-from list shows when nothing is copied.
@@ -70,6 +73,10 @@ pub(crate) const GRID_COLUMNS: [&str; 5] = [COLUMN_PROJECT, COLUMN_CONFIGURATION
 pub(crate) const MANAGER_TITLE: &str = "Configuration Manager";
 /// The question kind that asks before a configuration or platform is removed (BUILDCONFIG-046).
 const REMOVE_NAME_KIND: &str = "build.remove-name";
+/// What the startup item shows when no project of the solution can be started (STARTBAR-044).
+const NO_STARTUP_ITEM: &str = "No Startup Item";
+/// The argument of `debug.select-startup-item` that names the project to choose.
+const STARTUP_PROJECT_ARGUMENT: &str = "project";
 /// What the agent explanation of a removal says.
 const REMOVE_EXPLANATION: &str =
     "Removing a configuration or platform asks a question first and loses settings that used to belong to it, so an agent needs Delete Files.";
@@ -195,6 +202,8 @@ pub(crate) enum ToolbarListKind {
     Configuration,
     /// The solution platform list.
     Platform,
+    /// The startup item's list.
+    StartupItem,
     /// The Start button's list.
     Start,
     /// The linked browsers button's list.
@@ -288,6 +297,18 @@ struct RemovalRequest {
     remove_from_projects: bool,
 }
 
+/// What the background writer remembers for a solution.
+struct RememberedWrite {
+    /// The solution file.
+    solution_path: PathBuf,
+    /// The active configuration.
+    configuration: String,
+    /// The active platform.
+    platform: String,
+    /// The startup project when it was chosen just now, or `None` to keep the one that is remembered.
+    startup_project: Option<PathBuf>,
+}
+
 /// The configuration service: the active pair of the open solution, the Configuration Manager and its dialogs, and the start controls.
 #[derive(Debug)]
 pub(crate) struct ConfigurationService {
@@ -299,10 +320,16 @@ pub(crate) struct ConfigurationService {
     remembered_file: Option<RememberedConfigurationsFile>,
     /// The remembered pairs, by solution path.
     remembered_pairs: Vec<RememberedConfiguration>,
-    /// Sends each chosen pair to the background writer, which writes them in order so that the newest pair wins.
-    remembered_writer: Option<async_channel::Sender<(PathBuf, String, String)>>,
+    /// Sends each choice to the background writer, which writes them in order so that the newest choice wins.
+    remembered_writer: Option<async_channel::Sender<RememberedWrite>>,
     /// Whether the user chose the active pair of the open solution, so that a remembered pair that arrives later does not replace it.
     has_chosen_pair: bool,
+    /// The projects of the open solution in the order of the solution file, as the startup item knows them.
+    startup_candidates: Vec<StartupCandidate>,
+    /// The startup project that was chosen for the open solution, by the user or as it was remembered. The solution may no longer have it.
+    chosen_startup_project: Option<PathBuf>,
+    /// Whether the user chose the startup project of the open solution, so that a remembered one that arrives later does not replace it.
+    has_chosen_startup_project: bool,
     /// The configuration model of the open solution, or `None` while none is open.
     pub(crate) model: Option<ConfigurationModel>,
     /// The task that reads the project configurations of the open solution.
@@ -338,16 +365,20 @@ impl ConfigurationService {
     /// Creates the service for `solution`, `build` and the remembered pairs in `folder`.
     pub(crate) fn create(app: &mut App, solution: &Entity<SolutionService>, build: &Entity<BuildService>, folder: Option<PathBuf>) -> Entity<Self> {
         let remembered_file = folder.map(RememberedConfigurationsFile::new);
-        let (remembered_writer, writes) = async_channel::unbounded::<(PathBuf, String, String)>();
+        let (remembered_writer, writes) = async_channel::unbounded::<RememberedWrite>();
         let file_writer = remembered_file.clone().map(|file| (file, writes));
         let has_writer = file_writer.is_some();
         let service = app.new(|context: &mut Context<'_, Self>| {
             if let Some((file, receiver)) = file_writer {
                 context
                     .background_spawn(async move {
-                        while let Ok((path, configuration, platform)) = receiver.recv().await {
-                            if let Err(error) = file.remember(&path, &configuration, &platform) {
-                                tracing::warn!(%error, "the chosen configuration and platform could not be remembered");
+                        while let Ok(write) = receiver.recv().await {
+                            let written = match &write.startup_project {
+                                Some(project) => file.remember_startup_project(&write.solution_path, &write.configuration, &write.platform, project),
+                                None => file.remember(&write.solution_path, &write.configuration, &write.platform),
+                            };
+                            if let Err(error) = written {
+                                tracing::warn!(%error, "what was chosen for the solution could not be remembered");
                             }
                         }
                     })
@@ -364,6 +395,9 @@ impl ConfigurationService {
                 remembered_pairs: Vec::new(),
                 remembered_writer: has_writer.then_some(remembered_writer),
                 has_chosen_pair: false,
+                startup_candidates: Vec::new(),
+                chosen_startup_project: None,
+                has_chosen_startup_project: false,
                 model: None,
                 project_configurations_task: None,
                 remembered_load_task: None,
@@ -404,15 +438,19 @@ impl ConfigurationService {
             Ok(pairs) => self.remembered_pairs = pairs,
             Err(reason) => tracing::warn!(reason, "the remembered configurations could not be read"),
         }
-        if !self.has_chosen_pair {
-            let path = self.model.as_ref().map(|model| model.solution_path.clone());
-            let remembered = path.as_deref().and_then(|path| self.remembered_for(path));
-            if let (Some(model), Some(remembered)) = (&mut self.model, remembered)
-                && model.set_active(&remembered.configuration, &remembered.platform).is_ok()
-            {
-                let (configuration, platform) = (model.active_configuration.clone(), model.active_platform.clone());
-                self.apply_pair_to_solution(&configuration, &platform, context);
-            }
+        let path = self.model.as_ref().map(|model| model.solution_path.clone());
+        let remembered = path.as_deref().and_then(|path| self.remembered_for(path));
+        if !self.has_chosen_startup_project
+            && let Some(project) = remembered.as_ref().and_then(|known| known.startup_project.clone())
+        {
+            self.chosen_startup_project = Some(project);
+        }
+        if !self.has_chosen_pair
+            && let (Some(model), Some(remembered)) = (&mut self.model, remembered)
+            && model.set_active(&remembered.configuration, &remembered.platform).is_ok()
+        {
+            let (configuration, platform) = (model.active_configuration.clone(), model.active_platform.clone());
+            self.apply_pair_to_solution(&configuration, &platform, context);
         }
         refresh_window_overlays(context);
         context.notify();
@@ -435,16 +473,24 @@ impl ConfigurationService {
     fn follow_solution(&mut self, context: &mut Context<'_, Self>) {
         let session_info = self.solution.read(context).session().map(|session| {
             let solution = session.solution().clone();
-            let states: Vec<(PathBuf, bool)> = solution
-                .project_paths()
+            let paths = solution.project_paths();
+            let startable: Vec<bool> =
+                paths.iter().map(|project| matches!(session.project_state(project), Some(ProjectState::Loaded(loaded)) if loaded.can_be_started())).collect();
+            let states: Vec<(PathBuf, bool)> = paths
                 .into_iter()
-                .map(|project| (project.clone(), !matches!(session.project_state(&project), Some(rustide_workspace::ProjectState::Failed { .. }))))
+                .map(|project| {
+                    let is_usable = !matches!(session.project_state(&project), Some(ProjectState::Failed { .. }));
+                    (project, is_usable)
+                })
                 .collect();
-            (solution.path().to_path_buf(), solution, states)
+            (solution.path().to_path_buf(), solution, states, startable)
         });
-        let Some((path, solution, states)) = session_info else {
+        let Some((path, solution, states, startable)) = session_info else {
             if self.model.take().is_some() || self.manager.is_some() {
                 self.has_chosen_pair = false;
+                self.startup_candidates = Vec::new();
+                self.chosen_startup_project = None;
+                self.has_chosen_startup_project = false;
                 self.open_list = None;
                 self.manager = None;
                 self.new_configuration = None;
@@ -458,7 +504,9 @@ impl ConfigurationService {
             return;
         };
         if self.model.as_ref().is_some_and(|model| model.solution_path == path) {
-            if self.update_project_usability(&states) {
+            let is_usability_changed = self.update_project_usability(&states);
+            let are_candidates_changed = self.update_startup_candidates(&solution, &startable);
+            if is_usability_changed || are_candidates_changed {
                 refresh_window_overlays(context);
                 context.notify();
             }
@@ -466,7 +514,11 @@ impl ConfigurationService {
         }
         let names = project_names(solution.entries());
         let usable: HashMap<PathBuf, bool> = states.into_iter().collect();
-        let pair = self.remembered_for(&path).map(|pair| (pair.configuration, pair.platform));
+        let known = self.remembered_for(&path);
+        self.startup_candidates = startup_candidates_of(&solution, &names, &startable);
+        self.chosen_startup_project = known.as_ref().and_then(|remembered| remembered.startup_project.clone());
+        self.has_chosen_startup_project = false;
+        let pair = known.map(|pair| (pair.configuration, pair.platform));
         let remembered = pair.as_ref().map(|(configuration, platform)| (configuration.as_str(), platform.as_str()));
         let model = ConfigurationModel::from_solution(&solution, &names, &HashMap::new(), &usable, remembered);
         let (configuration, platform) = (model.active_configuration.clone(), model.active_platform.clone());
@@ -488,9 +540,10 @@ impl ConfigurationService {
         }
     }
 
-    /// Clears a configuration list when a build starts, since the boxes are disabled while one runs (BUILD-031).
+    /// Closes the list of a box or of the startup item when a build starts, since they are disabled while one runs (BUILD-031, STARTBAR-006).
     fn follow_build(&mut self, context: &mut Context<'_, Self>) {
-        if self.build.read(context).is_running() && matches!(self.open_list, Some(ToolbarListKind::Configuration | ToolbarListKind::Platform)) {
+        let is_of_disabled_control = matches!(self.open_list, Some(ToolbarListKind::Configuration | ToolbarListKind::Platform | ToolbarListKind::StartupItem));
+        if self.build.read(context).is_running() && is_of_disabled_control {
             self.open_list = None;
         }
         refresh_window_overlays(context);
@@ -506,6 +559,23 @@ impl ConfigurationService {
                 && project.is_usable != *is_usable
             {
                 project.is_usable = *is_usable;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Brings the startup item's projects up to date with `startable`, which says of each project of `solution`, in the order of the solution file, whether
+    /// it can be started now, and returns whether that changed anything.
+    fn update_startup_candidates(&mut self, solution: &SolutionFile, startable: &[bool]) -> bool {
+        if self.startup_candidates.len() != startable.len() {
+            self.startup_candidates = startup_candidates_of(solution, &project_names(solution.entries()), startable);
+            return true;
+        }
+        let mut changed = false;
+        for (candidate, can_be_started) in self.startup_candidates.iter_mut().zip(startable) {
+            if candidate.can_be_started != *can_be_started {
+                candidate.can_be_started = *can_be_started;
                 changed = true;
             }
         }
@@ -561,7 +631,7 @@ impl ConfigurationService {
             .solution()
             .project_paths()
             .into_iter()
-            .any(|path| matches!(session.project_state(&path), Some(rustide_workspace::ProjectState::Loaded(project)) if project.is_web_project))
+            .any(|path| matches!(session.project_state(&path), Some(ProjectState::Loaded(project)) if project.is_web_project))
     }
 
     /// Chooses the solution configuration `name` (BUILDCONFIG-060).
@@ -603,16 +673,126 @@ impl ConfigurationService {
         refresh_window_overlays(context);
     }
 
-    /// Keeps the pair in memory and sends it to the background writer.
+    /// Keeps the pair in memory and sends it to the background writer. The startup project that is remembered for the solution stays.
     fn remember_pair(&mut self, solution_path: &Path, configuration: &str, platform: &str) {
-        let pair =
-            RememberedConfiguration { solution_path: solution_path.to_path_buf(), configuration: configuration.to_owned(), platform: platform.to_owned() };
+        self.remember(solution_path, configuration, platform, None);
+    }
+
+    /// Keeps the pair of the solution at `solution_path` in memory, with `startup_project` when one was chosen just now and with the remembered one
+    /// otherwise, and sends it to the background writer (BUILDCONFIG-022, STARTBAR-013).
+    fn remember(&mut self, solution_path: &Path, configuration: &str, platform: &str, startup_project: Option<&Path>) {
+        let kept = self.remembered_for(solution_path).and_then(|known| known.startup_project);
+        let remembered = RememberedConfiguration {
+            solution_path: solution_path.to_path_buf(),
+            configuration: configuration.to_owned(),
+            platform: platform.to_owned(),
+            startup_project: startup_project.map(Path::to_path_buf).or(kept),
+        };
         self.remembered_pairs.retain(|known| !is_same_path(&known.solution_path, solution_path));
-        self.remembered_pairs.insert(0, pair);
+        self.remembered_pairs.insert(0, remembered);
         let Some(writer) = &self.remembered_writer else { return };
-        if writer.try_send((solution_path.to_path_buf(), configuration.to_owned(), platform.to_owned())).is_err() {
-            tracing::warn!("the chosen configuration and platform could not be sent to be remembered");
+        let write = RememberedWrite {
+            solution_path: solution_path.to_path_buf(),
+            configuration: configuration.to_owned(),
+            platform: platform.to_owned(),
+            startup_project: startup_project.map(Path::to_path_buf),
+        };
+        if writer.try_send(write).is_err() {
+            tracing::warn!("what was chosen for the solution could not be sent to be remembered");
         }
+    }
+
+    /// Returns the startup project: the chosen one while the solution has it, otherwise the first project that can be started (STARTBAR-014).
+    pub(crate) fn startup_project(&self) -> Option<&StartupCandidate> {
+        startup_project(self.chosen_startup_project.as_deref(), &self.startup_candidates)
+    }
+
+    /// Returns what the startup item shows: the name of the startup project, that there is none, or nothing without a solution (STARTBAR-044).
+    fn startup_item_text(&self) -> Option<SharedString> {
+        self.model.as_ref()?;
+        Some(self.startup_project().map_or_else(|| NO_STARTUP_ITEM.into(), |project| project.name.clone().into()))
+    }
+
+    /// Chooses the project at `path` as the startup project and remembers it for the solution (STARTBAR-013, STARTBAR-014).
+    fn choose_startup_project(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let Some(model) = &self.model else { return Err("There is no open solution.".to_owned()) };
+        if self.build.read(context).is_running() {
+            return Err("A build is running, so the startup item cannot be changed until it has ended.".to_owned());
+        }
+        let Some(chosen) = self.startup_candidates.iter().find(|candidate| is_same_path(&candidate.path, Path::new(path))) else {
+            return Err(format!("The open solution has no project at {path}."));
+        };
+        let (project, solution_path) = (chosen.path.clone(), model.solution_path.clone());
+        let (configuration, platform) = (model.active_configuration.clone(), model.active_platform.clone());
+        self.remember(&solution_path, &configuration, &platform, Some(&project));
+        self.chosen_startup_project = Some(project);
+        self.has_chosen_startup_project = true;
+        if self.open_list == Some(ToolbarListKind::StartupItem) {
+            self.open_list = None;
+        }
+        Ok(())
+    }
+
+    /// Opens the startup item's list, or closes it when it is open (STARTBAR-013).
+    fn toggle_startup_item_list(&mut self, app: &App) -> Result<(), String> {
+        if self.open_list == Some(ToolbarListKind::StartupItem) {
+            self.open_list = None;
+        } else {
+            if !self.can_use_debug_toolbar(app) {
+                return Err("There is no open solution, or a build is running.".to_owned());
+            }
+            if !self.startup_candidates.iter().any(|candidate| candidate.can_be_started) {
+                return Err("No project of the open solution can be started.".to_owned());
+            }
+            self.open_list = Some(ToolbarListKind::StartupItem);
+        }
+        Ok(())
+    }
+
+    /// Returns the state `debug.startup-items` with the part `part` of its items (STARTBAR-044).
+    fn startup_items_state(&self, part: StatePart) -> Value {
+        let startup = self.startup_project();
+        let items = startup_items(&self.startup_candidates);
+        let listed: Vec<Value> = items
+            .iter()
+            .skip(part.start())
+            .take(part.count())
+            .map(|item| {
+                json!({
+                    "project": item.path.to_string_lossy(),
+                    "name": item.name,
+                    "label": item.label,
+                    "isChosen": startup.is_some_and(|project| project.path == item.path),
+                })
+            })
+            .collect();
+        json!({
+            "startupProject": startup.map(|project| project.path.to_string_lossy()),
+            "isListOpen": self.open_list == Some(ToolbarListKind::StartupItem),
+            "itemCount": items.len(),
+            "firstItem": part.start(),
+            "items": listed,
+        })
+    }
+
+    /// Returns the rows of the startup item's list, with the check mark at the startup project (STARTBAR-011).
+    fn startup_item_rows(&self) -> Vec<ToolbarListRow> {
+        let startup = self.startup_project();
+        startup_items(&self.startup_candidates)
+            .into_iter()
+            .map(|item| ToolbarListRow {
+                label: item.label.clone().into(),
+                icon: None,
+                shortcut: None,
+                is_checked: startup.is_some_and(|project| project.path == item.path),
+                is_separator: false,
+                is_enabled: true,
+                is_implemented: true,
+                has_submenu_arrow: false,
+                command: SELECT_STARTUP_ITEM,
+                arguments: CommandArguments::default().with(STARTUP_PROJECT_ARGUMENT, item.path.to_string_lossy()),
+            })
+            .collect()
     }
 
     /// Returns the names of the solution's configurations, with the last two rows.
@@ -917,6 +1097,11 @@ impl ConfigurationService {
                 let rows = self.plain_list_rows(&model.platforms, SET_PLATFORM, app);
                 let initial_row = model.platforms.iter().position(|name| name == &model.active_platform).or(Some(0));
                 Some(ActiveToolbarList { kind, rows, anchor: self.bounds.platform.get(), initial_row })
+            }
+            ToolbarListKind::StartupItem => {
+                let rows = self.startup_item_rows();
+                let initial_row = rows.iter().position(|row| row.is_checked);
+                Some(ActiveToolbarList { kind, rows, anchor: self.bounds.startup.get(), initial_row })
             }
             ToolbarListKind::Start => Some(ActiveToolbarList { kind, rows: start_list_rows(self, app), anchor: self.bounds.start.get(), initial_row: Some(0) }),
             ToolbarListKind::LinkedBrowsers => {
@@ -1334,6 +1519,21 @@ fn collect_project_names(entries: &[SolutionEntry], names: &mut HashMap<PathBuf,
             SolutionEntry::File { .. } => {}
         }
     }
+}
+
+/// Returns the projects of `solution` in the order of the solution file, as the startup item knows them: with their `names`, and whether each can be
+/// started as `startable` says in the same order.
+fn startup_candidates_of(solution: &SolutionFile, names: &HashMap<PathBuf, String>, startable: &[bool]) -> Vec<StartupCandidate> {
+    let paths = solution.project_paths();
+    paths
+        .into_iter()
+        .zip(startable.iter().copied().chain(iter::repeat(false)))
+        .map(|(path, can_be_started)| {
+            let name = names.get(&path).cloned().unwrap_or_else(|| path.file_stem().map_or_default(|stem| stem.to_string_lossy().into_owned()));
+            let label = project_name(&path, names);
+            StartupCandidate { path, name, label, can_be_started }
+        })
+        .collect()
 }
 
 /// Returns the rows of Start's list (STARTBAR-021).
@@ -1969,10 +2169,26 @@ const NAME_PARAMETERS_ONLY: &[CommandParameter] =
 /// Registers the start controls' commands and lists.
 #[expect(clippy::too_many_lines, reason = "the start controls, their placeholders and their lists are registered together, which reads best in order")]
 fn register_start_commands(app: &mut App, service: &Entity<ConfigurationService>) -> Result<(), RegistrationError> {
-    for command in [
+    CommandDispatcher::register(
+        app,
         startup_item_command(),
+        Some(handler(service, |this, arguments, context| match arguments.get(STARTUP_PROJECT_ARGUMENT) {
+            Some(project) => this.choose_startup_project(project, context),
+            None => this.toggle_startup_item_list(context),
+        })),
+    )?;
+    CommandDispatcher::register(
+        app,
+        Command::new(CLOSE_STARTUP_ITEM_LIST, "Close Startup Item List"),
+        Some(handler(service, |this, _, _| {
+            if this.open_list == Some(ToolbarListKind::StartupItem) {
+                this.open_list = None;
+            }
+            Ok(())
+        })),
+    )?;
+    for command in [
         start_command(),
-        start_without_debugging_command(),
         hot_reload_command(),
         linked_browsers_command(),
         Command::new(SELECT_WEB_BROWSER, "Web Browser"),
@@ -2059,13 +2275,13 @@ fn set_enablements(app: &mut App, service: &Entity<ConfigurationService>) {
     ] {
         CommandDispatcher::set_enablement(app, command, Rc::clone(&can_use));
     }
-    for command in [SELECT_STARTUP_ITEM, START, START_WITHOUT_DEBUGGING, REFRESH_LINKED_BROWSERS, START_LIST, LINKED_BROWSERS_LIST] {
+    for command in [SELECT_STARTUP_ITEM, START, REFRESH_LINKED_BROWSERS, START_LIST, LINKED_BROWSERS_LIST] {
         CommandDispatcher::set_enablement(app, command, Rc::clone(&can_use));
     }
     CommandDispatcher::set_enablement(app, HOT_RELOAD, Rc::new(|_| false));
 }
 
-/// Registers the states `build.configurations` and `build.configuration-manager`.
+/// Registers the states `build.configurations`, `build.configuration-manager` and `debug.startup-items`.
 fn register_states(app: &mut App, service: &Entity<ConfigurationService>) -> Result<(), RegistrationError> {
     let shown = service.clone();
     StateRegistry::register(
@@ -2081,6 +2297,14 @@ fn register_states(app: &mut App, service: &Entity<ConfigurationService>) -> Res
         "build.configuration-manager",
         "The Configuration Manager: whether it is open; its grid rows in alphabetical order (those from firstRow on), each with the project's path, name, configuration, platform, Build check, Deploy check, and own names; the two active solution boxes with their choices; the selected project; any open dialog over it with its fields, lists, check boxes, messages and whether its buttons are enabled; and the open drop-down list of the dialog.",
         Rc::new(move |reader_app, part| listed.read(reader_app).manager_state(part, reader_app)),
+    )
+    .map_err(|id| RegistrationError::DuplicateState { id })?;
+    let started = service.clone();
+    StateRegistry::register_long(
+        app,
+        "debug.startup-items",
+        "The startup item of the open solution: startupProject, the path of the project that Start starts, or null when none can be started; whether the item's list is open; and the projects that can be started in alphabetical order (those from firstItem on out of itemCount), each with its project path, name, label as the list shows it and whether it is the chosen one.",
+        Rc::new(move |reader_app, part| started.read(reader_app).startup_items_state(part)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })
 }
@@ -2112,13 +2336,16 @@ fn toolbar_items(service: &Entity<ConfigurationService>, app: &App) -> Vec<Toolb
         .open_when(is_platform_open)
         .with_left_margin(metrics.debug_toolbar_box_gap)
         .opening(Rc::clone(&state.bounds.platform), open_list_command(PLATFORM_LIST));
-    let startup_item = ToolbarButton::new(SELECT_STARTUP_ITEM, "gear", "Startup Item")
-        .with_text("Startup Item")
+    let mut startup_item = ToolbarButton::new(SELECT_STARTUP_ITEM, "gear", "Startup Item")
         .with_text_maximum_width(metrics.startup_item_label_maximum_width)
         .with_drop_down_command(SELECT_STARTUP_ITEM)
+        .drop_down_open(state.open_list == Some(ToolbarListKind::StartupItem))
         .with_row_height()
         .with_left_margin(metrics.debug_toolbar_box_gap)
         .recording_bounds(Rc::clone(&state.bounds.startup));
+    if let Some(text) = state.startup_item_text() {
+        startup_item = startup_item.with_text(text);
+    }
     let start_rows = start_list_menu_rows(state, app);
     let start = ToolbarButton::new(START, "start", "Start (F5)")
         .with_text("Start")

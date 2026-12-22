@@ -4826,6 +4826,7 @@ dependencies = [
  "rustide-commands",
  "rustide-editor-view",
  "rustide-git",
+ "rustide-host-protocol",
  "rustide-language",
  "rustide-platform",
  "rustide-testkit",

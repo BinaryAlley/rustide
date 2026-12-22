@@ -4,13 +4,18 @@ use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
 
 use rustide_workspace::{HostConnection, HostLaunchOptions, WorkspaceError};
 
+use crate::{
+    program_start::{ProgramStart, ProgramStarter, start_program},
+    started_program::StartedProgram,
+};
+
 /// How long a cancelled build gets to end by itself (BUILD-041).
 const DEFAULT_CANCEL_LIMIT: Duration = Duration::from_secs(5);
 
 /// Starts the process of one build and returns the connection to it. It is called on a thread of the build.
 pub(crate) type BuildConnector = Arc<dyn Fn() -> Result<HostConnection, WorkspaceError> + Send + Sync>;
 
-/// How builds are run.
+/// How builds are run, and how the programs that they build are started.
 #[derive(Clone)]
 pub struct BuildOptions {
     /// What starts the process of a build.
@@ -19,6 +24,10 @@ pub struct BuildOptions {
     pub(crate) cancel_limit: Duration,
     /// Where the configurations chosen last for each solution are kept, or `None` to keep them in memory only.
     pub(crate) configuration_folder: Option<PathBuf>,
+    /// The console host under which console programs are started, or `None` when there is none (STARTBAR-023).
+    console_host: Option<PathBuf>,
+    /// What starts programs instead of the operating system, or `None` to start them really.
+    program_starter: Option<ProgramStarter>,
 }
 
 impl BuildOptions {
@@ -30,7 +39,7 @@ impl BuildOptions {
 
     /// Creates options that get the connection to the process of each build from `connect`, which is called on a background thread.
     pub fn with_connection(connect: impl Fn() -> Result<HostConnection, WorkspaceError> + Send + Sync + 'static) -> Self {
-        Self { connect: Arc::new(connect), cancel_limit: DEFAULT_CANCEL_LIMIT, configuration_folder: None }
+        Self { connect: Arc::new(connect), cancel_limit: DEFAULT_CANCEL_LIMIT, configuration_folder: None, console_host: None, program_starter: None }
     }
 
     /// Returns the options with `limit` as the time that a cancelled build gets to end by itself, before it is ended by force. It is five seconds otherwise.
@@ -45,6 +54,31 @@ impl BuildOptions {
     pub fn with_configuration_folder(mut self, folder: Option<PathBuf>) -> Self {
         self.configuration_folder = folder;
         self
+    }
+}
+
+impl BuildOptions {
+    /// Returns the options that start console programs under the console host at `console_host`, which keeps their console window open when they have
+    /// ended (STARTBAR-023). It is run as `<console_host> console --window -- <program> <arguments>`. With `None`, or while no such file exists, a console
+    /// program is started by itself.
+    #[must_use]
+    pub fn with_console_host(mut self, console_host: Option<PathBuf>) -> Self {
+        self.console_host = console_host;
+        self
+    }
+
+    /// Returns the options that hand each program to `starter` instead of starting it, for tests that start nothing real. `starter` is called on a
+    /// thread of its own.
+    #[must_use]
+    pub fn with_program_starter(mut self, starter: impl Fn(&ProgramStart) -> Result<StartedProgram, String> + Send + Sync + 'static) -> Self {
+        self.program_starter = Some(Arc::new(starter));
+        self
+    }
+
+    /// Returns what starts programs as these options say.
+    pub(crate) fn program_starter(&self) -> ProgramStarter {
+        let console_host = self.console_host.clone();
+        self.program_starter.clone().unwrap_or_else(|| Arc::new(move |start| start_program(start, console_host.as_deref())))
     }
 }
 

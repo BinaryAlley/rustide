@@ -73,7 +73,10 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
   the screen, it scrolls as a long menu does (NAVHIST-035), and only its visible rows are drawn (decision).
 - **STARTBAR-013** (stage R1) — Clicking the main part of the button opens the list too, since choosing is all it does
   (inferred). The choice is remembered for the solution, stored as BUILDCONFIG-022 says (inferred). Choosing a project
-  is the same as Set as Startup Project in its context menu (inferred).
+  is the same as Set as Startup Project in its context menu (inferred): that command,
+  `solution-explorer.set-as-startup-project`, takes the project of the row it is run on, or of the given `node`, and
+  runs `debug.select-startup-item` with it. It is disabled while nothing is installed that keeps a startup item, since
+  the two belong to different features (decision; AGENTS.md rule 60).
 - **STARTBAR-014** (stage R1) — **Which projects can be started** (decision, from STARTBAR-011): a project that builds
   a program (STARTBAR-015), a web project and a test project. **The item at first**: the startup project remembered for
   the solution, if the solution still has it; otherwise the first project that can be started, in the order of the
@@ -86,8 +89,10 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
   wants a console window and is not one with windows of its own. It is `null` for a project that builds no program,
   such as a library. The host takes them from what MSBuild evaluates for the project: its output type, and the run
   command, run arguments and run working directory of the .NET SDK (public documentation and the SDK's source:
-  the properties `OutputType`, `RunCommand`, `RunArguments` and `RunWorkingDirectory`). This is version 14 of the
-  language host protocol.
+  the properties `OutputType`, `RunCommand`, `RunArguments` and `RunWorkingDirectory`). A project that names no
+  working directory starts in the folder of the built program, and a web project in its own folder, from where it finds
+  its files; a project without a run command starts the file it builds, through the .NET host when that is a library
+  file (decision). This is version 14 of the language host protocol.
 
 ### Start
 
@@ -111,11 +116,17 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
   outside Rustide as a process of its own, in the working directory of its start target. It is not ended when Rustide
   exits or the solution is closed. A console program gets a console window of its own. When the program has ended, the
   window stays open, says with which exit code it ended, and closes on Enter. For that the program runs under Rustide's
-  console host, `rustide-cli console`, which stands beside the Rustide executable; without it the program is started in
-  a console window that closes with the program, and the status bar says so. A program with windows of its own gets no
-  console. The option that closes the console when debugging stops (OPTDEBUG-001) belongs to sessions with the debugger
-  and is not followed here (open question 6). **Windows only so far**: Linux and macOS have no one way to open a
-  console window, so there a console program is not started, and the command says so (open question 5).
+  console host, `rustide-cli console`, which stands beside the Rustide executable; without it a console program is not
+  started, and the start says that the console host is missing (STARTBAR-043). A program with windows of its own gets
+  no console. Rustide runs the console host as `rustide-cli console --window -- <program> <arguments>`: with
+  `--window` it reads and writes the console of its own window and gives that console to the program, whatever its
+  standard streams are. Neither the console host nor a program with windows gets the standard streams of Rustide,
+  which may be those over which an agent talks to it. Without `--window` the console host works with its standard
+  streams, for use from a terminal. It ends with the exit code of the program where that is between 0 and 254, with
+  255 for every other one, and with 2 when the program could not be run. The option that closes the console when
+  debugging stops (OPTDEBUG-001) belongs to sessions with the debugger and is not followed here (open question 6).
+  **Windows only so far**: Linux and macOS have no one way to open a console window, so there a console program is
+  not started, and the start says so (open question 5).
 - **STARTBAR-021** (stage 2) — **Start's list** (capture) is a menu with these rows:
 
   | Row | Label | Icon | In Rustide |
@@ -175,15 +186,20 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
   build, and its `state`: `building`, `starting`, `running`, `ended` or `notStarted`. A start that is `notStarted` has
   the `reason` as a sentence; one that is `running` or `ended` has the `processId` of what was started; one that is
   `ended` has the `exitCode` when it is known. No start is `running` before its program has really been started
-  (AGENTS.md rule 30).
+  (AGENTS.md rule 30). The state is read whole, since it never has more than 20 starts; without a solution, and before
+  anything was started, it is `isStarting: false` with no starts. For a console program that runs under the console
+  host, the process and the exit code are the console host's, which ends when its window is closed
+  (STARTBAR-023).
 - **STARTBAR-044** (stage R1) — **The startup item for agents** (decision). `debug.select-startup-item` with a `project`,
   the path of a project file of the solution, chooses that project; without one it opens the list, or closes it when
-  it is open, as a click on the button does. `debug.close-startup-item-list` closes the list without a choice. The
+  it is open, as a click on the button does. `debug.close-startup-item-list` closes the list without a choice. A
+  project is not chosen while a build runs, or when the solution has no project file at that path; the list does not
+  open when no project can be started; each time the command fails and says why. The
   long state `debug.startup-items` has `startupProject` (the path of the chosen project, or null), `isListOpen`,
   `itemCount`, `firstItem` and `items`: the projects that can be started in the order of the list, those from
   `firstItem` on, each with its `project`, `name`, `label` (the name, with the folder in parentheses where STARTBAR-011
-  says so) and `isChosen`. The button's label in the toolbar's state is the name of the startup project, "No Startup
-  Item" when no project can be started, and empty without a solution (edge cases).
+  says so) and `isChosen`. The button's `text` in the toolbar's state is what the button shows: the name of the startup
+  project, "No Startup Item" when no project can be started, and nothing without a solution (edge cases).
 
 ## Icons
 
