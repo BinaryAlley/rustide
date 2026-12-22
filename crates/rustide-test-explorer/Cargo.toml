@@ -1,0 +1,37 @@
+[package]
+name = "rustide-test-explorer"
+description = "The Test Explorer tool window and the Test menu: the tests of the solution as a tree, with their states, durations and messages."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[features]
+fixtures = ["dep:rustide-testkit"]
+
+[dependencies]
+gpui.workspace = true
+parking_lot.workspace = true
+rustide-commands.workspace = true
+rustide-testkit = { workspace = true, optional = true }
+rustide-theme.workspace = true
+rustide-user-interface.workspace = true
+rustide-workspace.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+rustide-test-explorer = { path = ".", features = ["fixtures"] }
+rustide-testkit.workspace = true
+rustide-text.workspace = true
+rustide-workspace = { workspace = true, features = ["fixtures"] }
+
+[[test]]
+name = "integration"
+path = "tests/integration/main.rs"
+
+[lints]
+workspace = true

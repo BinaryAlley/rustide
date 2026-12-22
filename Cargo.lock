@@ -5115,6 +5115,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustide-test-explorer"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "parking_lot",
+ "rustide-commands",
+ "rustide-test-explorer",
+ "rustide-testkit",
+ "rustide-text",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "rustide-testkit"
 version = "0.0.0"
 dependencies = [

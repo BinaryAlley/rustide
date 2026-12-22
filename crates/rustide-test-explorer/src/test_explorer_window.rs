@@ -1,0 +1,413 @@
+//! The [`TestExplorerWindow`] type and the registration of the Test Explorer (specs/test/test-explorer.md).
+
+use std::rc::Rc;
+
+use gpui::{
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, point, px, relative,
+};
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_user_interface::{
+    ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockingService, GroupPlace, ListRows as _, MenuPopup,
+    MenuPopupEvent, NavigationService, RegistrationError, RowExpansion, SelectionChange, SolutionService, StateRegistry, ToolWindowEntry, ToolWindowId,
+    ToolWindowNavigation, menu_rows_state, register_tool_window, to_color, tool_window, tool_window_toolbar, toolbar_state,
+};
+use serde_json::{Value, json};
+
+use crate::{
+    TestExplorerService,
+    open_menu::OpenMenu,
+    test_columns::test_content,
+    test_commands::{
+        CLOSE_MENU, COLLAPSE, EXPAND, GO_TO_TEST, OPEN_CONTEXT_MENU, OPEN_OPTIONS_MENU, OPEN_PLAYLIST_MENU, OPEN_RUN_MENU, SELECT, TEST_EXPLORER_KEY_CONTEXT,
+        register_implemented, register_test_menu, show_command,
+    },
+    test_counter::TestCounter,
+    test_details::TestDetails,
+    test_rows::{TestRow, TestRows},
+    test_toolbar::{MenuButtons, READY, details_items, run_items, view_items},
+};
+
+/// The Test Explorer's tool window identifier.
+pub const TEST_EXPLORER_WINDOW: ToolWindowId = ToolWindowId::new("test-explorer");
+
+/// Where the Test Explorer's tab stands below the documents: after the windows that are there already (TESTEXP-001).
+const PLACE: DefaultPlace = DefaultPlace::BelowDocuments(GroupPlace::new(500));
+
+/// The state of the window.
+const WINDOW_STATE: &str = "test-explorer.window";
+
+/// The part of the window's width that the list takes; the details take the rest (TESTEXP-001).
+const LIST_SHARE: f32 = 0.52;
+
+/// What stands in place of the rows while the open solution has no tests (TESTEXP-013).
+const NO_TESTS: &str = "No tests were found: add a test project to the solution, or build the solution.";
+
+/// Adds the Test Explorer to `app`: its commands, the rows of the Test menu, the tool window in `docking`, which View > Test Explorer shows, and the states
+/// `test-explorer.window` and `test-explorer.tests`. What the window shows without tests depends on whether a solution is open in `solution`.
+///
+/// # Errors
+///
+/// Returns a [`RegistrationError`] when something with the same name is registered already, so also when this is called twice.
+pub fn register_test_explorer(app: &mut App, solution: &Entity<SolutionService>, docking: &Entity<DockingService>) -> Result<(), RegistrationError> {
+    register_test_menu(app)?;
+    let service = TestExplorerService::global(app);
+    let window = app.new(|context| TestExplorerWindow::new(service.clone(), solution, docking, context));
+    let mut handlers = TestExplorerService::handlers(&service);
+    handlers.extend(TestExplorerWindow::handlers(&window));
+    register_implemented(app, &handlers)?;
+    TestExplorerService::register_state(app, &service, solution)?;
+    let shown = window.clone();
+    StateRegistry::register(
+        app,
+        WINDOW_STATE,
+        "The Test Explorer's window: its toolbar with each control's command, tooltip, whether it is enabled and whether it is implemented; the status line; the counters, each with its name (all, passed, failed, skipped or notRun), its number and its tooltip; the columns; the rows on the screen with the text of each column; the text in place of rows; how many rows are selected; the details of the one selected row, where a text is given as far as it is kept and a field beside it says whether it was cut; and the open menu with its rows. The state test-explorer.tests holds all rows.",
+        Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
+    )
+    .map_err(|id| RegistrationError::DuplicateState { id })?;
+    let entry = ToolWindowEntry::new("Test Explorer", &window, app);
+    let registered = tool_window(entry, PLACE).with_navigation(navigation(&window)).closed_at_first();
+    register_tool_window(app, docking, TEST_EXPLORER_WINDOW, registered, show_command())?;
+    Ok(())
+}
+
+/// Returns how `window` takes part in the navigation history: with the row selected last, by its key (TESTEXP-027).
+fn navigation(window: &Entity<TestExplorerWindow>) -> ToolWindowNavigation {
+    let (selected, selecting) = (window.clone(), window.clone());
+    ToolWindowNavigation {
+        selected_item: Rc::new(move |reader_app| selected.read(reader_app).current_row(reader_app).map(|(_, row)| row.key.to_string())),
+        select_item: Rc::new(move |item, select_app| {
+            let key = item.parse::<u64>().map_err(|_| format!("{item} is not the key of a row"))?;
+            run_on_row(SELECT, key, &[("selection", SelectionChange::Only.name())], select_app);
+            let list = selecting.read(select_app).list.clone();
+            list.update(select_app, |shown, context| shown.scroll_to(key, context));
+            Ok(())
+        }),
+    }
+}
+
+/// The window of the Test Explorer: the toolbar with the counters, the status line, the list and the details of the selected row. The tests, what is
+/// selected and what is folded belong to the [`TestExplorerService`].
+struct TestExplorerWindow {
+    /// The tests.
+    service: Entity<TestExplorerService>,
+    /// The open solution.
+    solution: Entity<SolutionService>,
+    /// The tool windows, which know whether this one can be seen.
+    docking: Entity<DockingService>,
+    /// The list control.
+    list: Entity<ColumnList<TestRows>>,
+    /// The menu that is open, as the commands left it. It is open also while the window is not drawn.
+    open_menu: Option<OpenMenu>,
+    /// The open menu as it is drawn, with the subscription to its events. It follows `open_menu` when the window is drawn.
+    popup: Option<(OpenMenu, Entity<MenuPopup>, Subscription)>,
+    /// Where a right click asked for the context menu.
+    context_menu_position: Option<Point<Pixels>>,
+    /// Whether one more frame was asked for because the button of the open menu had not been drawn yet.
+    has_asked_for_frame: bool,
+    /// Where the buttons that menus hang from were drawn.
+    buttons: MenuButtons,
+    /// The focus handle of the whole window.
+    focus_handle: FocusHandle,
+    /// The subscriptions to the tests, the solution and the list control.
+    _subscriptions: Vec<Subscription>,
+}
+
+impl TestExplorerWindow {
+    /// Creates the window that shows the tests of `service`.
+    fn new(
+        service: Entity<TestExplorerService>,
+        solution: &Entity<SolutionService>,
+        docking: &Entity<DockingService>,
+        context: &mut Context<'_, Self>,
+    ) -> Self {
+        let focus_handle = context.focus_handle();
+        let columns = test_content(&ActiveTheme::of(context).metrics);
+        let rows = service.read(context).rows().clone();
+        let (selecting, list_focus) = (service.clone(), focus_handle.clone());
+        let list = context.new(|_| ColumnList::new("test-explorer", columns, rows, move |app| selecting.read(app).selection(), list_focus));
+        let subscriptions = vec![
+            context.observe(&service, |this, _, context| this.refresh(context)),
+            context.observe(solution, |this, _, context| this.refresh(context)),
+            context.subscribe(&list, |this, _, event: &ColumnListEvent<u64>, context| this.handle_list_event(*event, context)),
+        ];
+        let window = Self {
+            service,
+            solution: solution.clone(),
+            docking: docking.clone(),
+            list,
+            open_menu: None,
+            popup: None,
+            context_menu_position: None,
+            has_asked_for_frame: false,
+            buttons: MenuButtons::default(),
+            focus_handle,
+            _subscriptions: subscriptions,
+        };
+        window.refresh(context);
+        window
+    }
+
+    /// Returns the handlers of the commands that open and close the menus of `window` (TESTEXP-113).
+    fn handlers(window: &Entity<Self>) -> Vec<(CommandId, CommandHandler)> {
+        let opening = |menu: Option<OpenMenu>| -> CommandHandler {
+            let opened = window.clone();
+            Rc::new(move |_, handler_app| opened.update(handler_app, |this, context| this.set_open_menu(menu, context)))
+        };
+        let with_context_menu = window.clone();
+        let open_context_menu: CommandHandler = Rc::new(move |_, handler_app| {
+            with_context_menu.update(handler_app, |this, context| {
+                let (_, row) = this.current_row(context).ok_or("No row is selected.")?;
+                let menu = OpenMenu::Context { is_for_group: row.test.is_none() };
+                this.set_open_menu(Some(menu), context)
+            })
+        });
+        vec![
+            (OPEN_RUN_MENU, opening(Some(OpenMenu::Run))),
+            (OPEN_PLAYLIST_MENU, opening(Some(OpenMenu::Playlist))),
+            (OPEN_OPTIONS_MENU, opening(Some(OpenMenu::Options))),
+            (OPEN_CONTEXT_MENU, open_context_menu),
+            (CLOSE_MENU, opening(None)),
+        ]
+    }
+
+    /// Opens `menu` in place of the open one, or closes the open one. The menu is drawn when the window is.
+    #[expect(clippy::unnecessary_wraps, reason = "it is the last step of the handlers of commands, which return a result")]
+    fn set_open_menu(&mut self, menu: Option<OpenMenu>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if menu.is_none_or(|opened| !matches!(opened, OpenMenu::Context { .. })) {
+            self.context_menu_position = None;
+        }
+        self.open_menu = menu;
+        self.has_asked_for_frame = false;
+        context.notify();
+        Ok(())
+    }
+
+    /// Shows the tests as they are now.
+    fn refresh(&self, context: &mut Context<'_, Self>) {
+        let rows = self.service.read(context).rows().clone();
+        let message = self.message(&rows, context).map(SharedString::from);
+        self.list.update(context, |list, list_context| list.set_rows(rows, message, list_context));
+        context.notify();
+    }
+
+    /// Returns the text that stands in place of `rows` when the open solution has no tests (TESTEXP-013), or `None` without a solution (TESTEXP-014).
+    fn message(&self, rows: &TestRows, app: &App) -> Option<&'static str> {
+        self.solution.read(app).session()?;
+        (rows.test_count() == 0).then_some(NO_TESTS)
+    }
+
+    /// Returns the row that was selected last, when it still is and is shown, with its position from the top.
+    fn current_row<'app>(&self, app: &'app App) -> Option<(usize, &'app TestRow)> {
+        let service = self.service.read(app);
+        service.rows().position_and_row(service.selection().current_selected(service.rows())?)
+    }
+
+    /// Reacts to the mouse and the keys in the list by running the commands that these stand for (AGENTS.md rule 22). They run after the current update.
+    fn handle_list_event(&mut self, event: ColumnListEvent<u64>, context: &mut Context<'_, Self>) {
+        match event {
+            ColumnListEvent::Selected { key, change } => context.defer(move |app| run_on_row(SELECT, key, &[("selection", change.name())], app)),
+            ColumnListEvent::Activated(key) => {
+                let Some(expansion) = self.service.read(context).rows().row(key).map(|row| row.expansion) else { return };
+                context.defer(move |app| match expansion {
+                    // A group folds or unfolds alone, and nothing is selected (TESTEXP-027).
+                    RowExpansion::Collapsed => run_on_row(EXPAND, key, &[("deep", "false")], app),
+                    RowExpansion::Expanded => run_on_row(COLLAPSE, key, &[("deep", "false")], app),
+                    RowExpansion::None => {
+                        // The place that the user leaves is the window with this test selected.
+                        run_on_row(SELECT, key, &[("selection", SelectionChange::Only.name())], app);
+                        NavigationService::record_tool_window_activation(app, TEST_EXPLORER_WINDOW);
+                        run_on_row(GO_TO_TEST, key, &[], app);
+                    }
+                });
+            }
+            ColumnListEvent::ContextMenuRequested { key, position } => {
+                let unselected = key.filter(|row| !self.service.read(context).selection().contains(*row));
+                self.context_menu_position = Some(position);
+                let window = context.entity();
+                context.defer(move |app| {
+                    if let Some(row) = unselected {
+                        run_on_row(SELECT, row, &[("selection", SelectionChange::Only.name())], app);
+                    }
+                    if CommandDispatcher::run(OPEN_CONTEXT_MENU, &CommandArguments::default(), app) != CommandOutcome::Completed {
+                        window.update(app, |this, _| this.context_menu_position = None);
+                    }
+                });
+            }
+            // Its headings cannot be clicked yet, and its columns have no filters and cannot be dragged (TESTEXP-045, TESTEXP-046).
+            ColumnListEvent::HeadingClicked(_) | ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged => {}
+        }
+    }
+
+    /// Handles the arrow keys to the sides as a tree does (TESTEXP-026): Right unfolds a folded group, and goes to the first row in an unfolded one; Left
+    /// folds an unfolded group, and goes from any other row to the group it is in. Returns whether the key has done its work.
+    fn side_arrow(&self, event: &KeyDownEvent, context: &mut Context<'_, Self>) -> bool {
+        let keystroke = &event.keystroke;
+        let is_right = match keystroke.key.as_str() {
+            "right" => true,
+            "left" => false,
+            _ => return false,
+        };
+        if keystroke.modifiers.modified() {
+            return false;
+        }
+        let Some((position, row)) = self.current_row(context) else { return false };
+        let rows = self.service.read(context).rows();
+        let target = match (is_right, row.expansion) {
+            (true, RowExpansion::Collapsed) => Some((EXPAND, row.key, &[("deep", "false")][..])),
+            (false, RowExpansion::Expanded) => Some((COLLAPSE, row.key, &[("deep", "false")][..])),
+            (true, RowExpansion::Expanded) => rows.key_at(position.saturating_add(1)).map(|next| (SELECT, next, &[][..])),
+            (true, RowExpansion::None) => None,
+            (false, RowExpansion::Collapsed | RowExpansion::None) => {
+                let above = rows.rows().get(..position).into_iter().flatten().rev().find(|candidate| candidate.level < row.level);
+                above.map(|group| (SELECT, group.key, &[][..]))
+            }
+        };
+        if let Some((command, key, arguments)) = target {
+            context.defer(move |app| run_on_row(command, key, arguments, app));
+        }
+        true
+    }
+
+    /// Passes a key pressed in the window, but not in a control of its toolbar, on to the list, after the keys that only a tree has.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        if !self.focus_handle.is_focused(window) {
+            return;
+        }
+        if self.side_arrow(event, context) || self.list.update(context, |list, list_context| list.key_down(event, list_context)) {
+            context.stop_propagation();
+        }
+    }
+
+    /// Draws the open menu when it is not drawn yet, and takes away the drawn one when it is not the open menu any more.
+    fn show_open_menu(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        if self.popup.as_ref().map(|(shown, _, _)| *shown) == self.open_menu {
+            return;
+        }
+        if let Some((_, popup, _)) = self.popup.take() {
+            // The subscription is gone, so that the menu that takes its place stays open.
+            popup.update(context, |menu, menu_context| menu.dismiss(window, menu_context));
+            self.list.update(context, |list, list_context| list.set_context_menu_open(false, list_context));
+        }
+        let Some(menu) = self.open_menu else { return };
+        let origin = match menu {
+            OpenMenu::Context { .. } => self.context_menu_position.or_else(|| {
+                let heading = self.list.read(context).heading_bounds("test")?;
+                Some(point(heading.left(), heading.bottom()))
+            }),
+            OpenMenu::Run | OpenMenu::Playlist | OpenMenu::Options => self.buttons.origin(menu),
+        };
+        let Some(origin) = origin else {
+            // The button is drawn in this frame for the first time: the menu is drawn in the next one.
+            if !self.has_asked_for_frame {
+                self.has_asked_for_frame = true;
+                context.notify();
+            }
+            return;
+        };
+        let popup = context.new(|popup_context| MenuPopup::new(menu.rows(), origin, window, popup_context));
+        let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, context| match event {
+            MenuPopupEvent::Dismissed => {
+                this.popup = None;
+                this.open_menu = None;
+                this.context_menu_position = None;
+                this.list.update(context, |list, list_context| list.set_context_menu_open(false, list_context));
+                context.notify();
+            }
+        });
+        if matches!(menu, OpenMenu::Context { .. }) {
+            self.list.update(context, |list, list_context| list.set_context_menu_open(true, list_context));
+        }
+        self.popup = Some((menu, popup, subscription));
+    }
+
+    /// Returns what a person sees of the window (TESTEXP-112). Rows are on the screen only while the window is.
+    fn state(&self, app: &App) -> Value {
+        let service = self.service.read(app);
+        let list = self.list.read(app);
+        let rows = if self.docking.read(app).is_shown(TEST_EXPLORER_WINDOW) { list.rows_state(app) } else { json!([]) };
+        let controls = |items: Value| items.as_array().cloned().unwrap_or_default();
+        let mut toolbar = controls(toolbar_state(&run_items(self.open_menu, &self.buttons, app), app));
+        toolbar.push(json!({ "kind": "counters" }));
+        toolbar.extend(controls(toolbar_state(&view_items(self.open_menu, &self.buttons, &ActiveTheme::of(app).metrics, app), app)));
+        let counters: Vec<Value> = TestCounter::all(service.rows()).into_iter().map(TestCounter::state).collect();
+        let open_menu = self.open_menu.map(|menu| json!({ "kind": menu.name(), "rows": menu_rows_state(&menu.rows(), app) }));
+        json!({
+            "toolbar": toolbar,
+            "statusLine": READY,
+            "counters": counters,
+            "columns": list.columns_state(),
+            "rows": rows,
+            "message": list.message().map(SharedString::as_ref),
+            "selectedCount": service.selection().count(),
+            "details": TestDetails::of(service).state(&toolbar_state(&details_items(app), app)),
+            "openMenu": open_menu,
+        })
+    }
+}
+
+impl Focusable for TestExplorerWindow {
+    fn focus_handle(&self, _app: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for TestExplorerWindow {
+    fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        self.show_open_menu(window, context);
+        let theme = ActiveTheme::of(context);
+        let metrics = &theme.metrics;
+        let counters = TestCounter::all(self.service.read(context).rows());
+        let details = TestDetails::of(self.service.read(context));
+        let toolbar = tool_window_toolbar(run_items(self.open_menu, &self.buttons, context), context)
+            .child(TestCounter::render_all(&counters, &theme, window))
+            .children(view_items(self.open_menu, &self.buttons, metrics, context));
+        let status_line = div()
+            .debug_selector(|| "test-explorer-status-line".to_owned())
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center()
+            .h(px(metrics.test_explorer_status_height.get()))
+            .px(px(metrics.list_cell_inset.get()))
+            .text_color(to_color(theme.colors.text_primary))
+            .child(READY);
+        let details_pane = div()
+            .id("test-explorer-details")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(div().id("test-explorer-details-toolbar").flex_none().child(tool_window_toolbar(details_items(context), context)))
+            .child(div().id("test-explorer-details-text").flex_1().min_h_0().overflow_y_scroll().child(details.render(&theme, window, context)));
+        div()
+            .id("test-explorer-window")
+            .key_context(TEST_EXPLORER_KEY_CONTEXT)
+            .track_focus(&self.focus_handle)
+            .flex()
+            .flex_col()
+            .size_full()
+            .on_key_down(context.listener(Self::key_down))
+            .child(toolbar)
+            .child(status_line)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h_0()
+                    .child(div().w(relative(LIST_SHARE)).h_full().flex_none().child(self.list.clone()))
+                    .child(div().w(px(metrics.test_explorer_details_border.get())).h_full().flex_none().bg(to_color(theme.colors.pane_border)))
+                    .child(details_pane),
+            )
+            .children(self.popup.as_ref().map(|(_, popup, _)| popup.clone()))
+    }
+}
+
+/// Runs `command` on the row `key`, with `arguments` beside it.
+fn run_on_row(command: CommandId, key: u64, arguments: &[(&'static str, &'static str)], app: &mut App) {
+    let named = arguments.iter().fold(CommandArguments::default().with("row", key.to_string()), |all, (name, value)| all.with(*name, *value));
+    let outcome = CommandDispatcher::run(command, &named, app);
+    tracing::debug!(%command, key, ?outcome, "Test Explorer");
+}
