@@ -9,7 +9,8 @@ use std::{
 use async_channel::Receiver;
 use rustide_debug_adapter::{
     AdapterRequest, BreakpointLine, CallFrameId, DebugAdapterClient, DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason,
-    SourceFile, VariableScope, VariableSetId, fixtures::FakeDebugAdapter,
+    SourceFile, VariableScope, VariableSetId,
+    fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
 };
 use rustide_workspace::{
     BreakpointBinding, DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PausedFrames, PendingDebugAnswer,
@@ -89,6 +90,11 @@ impl DrivenSession {
             };
             self.take(step);
         }
+    }
+
+    /// Waits until nothing is left of the session's debugger, and returns whether the session came to say so in time.
+    pub(crate) fn wait_until_debugger_is_gone(&self) -> bool {
+        self.fake_adapter.wait_until(|| self.session.is_debugger_gone())
     }
 }
 
@@ -218,6 +224,67 @@ fn debug_session_when_the_debugger_breaks_down_should_end_as_failed() {
     // Assert
     assert_eq!((has_started, has_ended), (true, true));
     assert!(matches!(driven.session.state(), DebugSessionState::Ended(DebugSessionEnd::DebuggerFailed { .. })), "state: {:?}", driven.session.state());
+}
+
+/// Starts a session whose program runs, ends it with `end`, and returns three things: whether the session said that its debugger was gone while the
+/// program ran, how the session ended, and whether it came to say that its debugger was gone after that; `None` when no debugger is started.
+fn gone_around_the_end(end: impl FnOnce(&mut DrivenSession, &FakeDebuggedProgram)) -> Option<(bool, Option<DebugSessionEnd>, bool)> {
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    let program = fake_adapter.next_program()?;
+    let mut driven = DrivenSession::start(fake_adapter, client, launch(false));
+    let has_started = driven.drive_until(|session| session.state() == &DebugSessionState::Running);
+    let was_gone_while_running = !has_started || driven.session.is_debugger_gone();
+    end(&mut driven, &program);
+    let has_ended = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_)));
+    let how = match driven.session.state() {
+        DebugSessionState::Ended(how) => Some(how.clone()),
+        DebugSessionState::Starting | DebugSessionState::Running | DebugSessionState::Paused { .. } => None,
+    };
+    Some((was_gone_while_running, how, has_ended && driven.wait_until_debugger_is_gone()))
+}
+
+/// Covers DEBUGRUN-029 and DEBUGRUN-022: the session that Stop Debugging ended says that nothing is left of its debugger, and did not say so while the
+/// program ran.
+#[test]
+fn is_debugger_gone_when_the_session_was_stopped_should_say_gone_then_and_not_before() {
+    // Act
+    let outcome = gone_around_the_end(|driven, _| {
+        let stopped = driven.session.stop();
+        driven.take(stopped);
+    });
+
+    // Assert
+    let (was_gone_while_running, how, is_gone) = outcome.expect("the client starts its debugger");
+    assert!(!was_gone_while_running, "the debugger of a running program is not gone");
+    assert_eq!(how, Some(DebugSessionEnd::Stopped));
+    assert!(is_gone, "nothing is left of the debugger of an ended session");
+}
+
+/// Covers DEBUGRUN-029 and DEBUGRUN-023: the session whose program ended by itself says that nothing is left of its debugger.
+#[test]
+fn is_debugger_gone_when_the_program_ended_by_itself_should_say_gone() {
+    // Act
+    let outcome = gone_around_the_end(|_, program| program.exit(3));
+
+    // Assert
+    let (was_gone_while_running, how, is_gone) = outcome.expect("the client starts its debugger");
+    assert!(!was_gone_while_running, "the debugger of a running program is not gone");
+    assert_eq!(how, Some(DebugSessionEnd::Exited { exit_code: Some(3) }));
+    assert!(is_gone, "nothing is left of the debugger of an ended session");
+}
+
+/// Covers DEBUGRUN-029 and DEBUGRUN-026: the session whose debugger broke down says that nothing is left of that debugger.
+#[test]
+fn is_debugger_gone_when_the_debugger_broke_down_should_say_gone() {
+    // Act
+    let outcome = gone_around_the_end(|_, program| program.crash());
+
+    // Assert
+    let (was_gone_while_running, how, is_gone) = outcome.expect("the client starts its debugger");
+    assert!(!was_gone_while_running, "the debugger of a running program is not gone");
+    assert!(matches!(how, Some(DebugSessionEnd::DebuggerFailed { .. })), "unexpected end: {how:?}");
+    assert!(is_gone, "nothing is left of the debugger of an ended session");
 }
 
 /// Covers DEBUGRUN-021 and DEBUGRUN-030: a program that is started to pause at its first statement pauses there, and a step from there ends in the next

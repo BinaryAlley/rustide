@@ -34,6 +34,9 @@ use crate::{
 /// anything takes.
 const DEFAULT_WAIT_LIMIT: Duration = Duration::from_secs(10);
 
+/// How long [`FakeDebugAdapter::wait_until`] lets pass before it looks again.
+const LOOK_INTERVAL: Duration = Duration::from_millis(5);
+
 /// A debugger for tests. Each [`DebugAdapterClient`] made by [`FakeDebugAdapter::client`] connects to it over in-memory
 /// pipes.
 ///
@@ -183,6 +186,21 @@ impl FakeDebugAdapter {
                 return None;
             }
             thread::park_timeout(remaining);
+        }
+    }
+
+    /// Looks every few milliseconds whether `is_met` holds, and returns whether it came to hold in time. This is for what a client tells only when it is
+    /// asked, such as that its debugger is gone.
+    pub fn wait_until(&self, is_met: impl Fn() -> bool) -> bool {
+        let deadline = Instant::now() + self.wait_limit;
+        loop {
+            if is_met() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::park_timeout(LOOK_INTERVAL);
         }
     }
 }

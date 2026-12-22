@@ -33,9 +33,10 @@ pub const ANSWER_TIME_LIMIT: Duration = Duration::from_secs(20);
 /// The debugger stops once, and is never started again (DEBUGRUN-026): when it cannot be started, when its process
 /// ends or its streams break, when it sends something that is not a message of the protocol as this crate knows it,
 /// when a request waits longer than the time limit for its answer, when [`DebugAdapterClient::stop`] is called, or
-/// when the last clone is dropped. Its process is ended then with everything it started, every waiting request fails
+/// when the last clone is dropped. Its process is ended by force then with everything it started, every waiting request fails
 /// with [`DebugAdapterError::AdapterStopped`], one [`DebugAdapterEvent::AdapterStopped`] is sent, and later requests
-/// fail at once.
+/// fail at once. The client's writer thread then waits until the debugger's process is gone, so that nothing is left of it
+/// (DEBUGRUN-029); [`DebugAdapterClient::is_debugger_gone`] tells when.
 #[derive(Debug, Clone)]
 pub struct DebugAdapterClient {
     /// The queue of messages to write, which the writer thread empties; the thread ends when every clone is dropped.
@@ -53,8 +54,10 @@ struct ClientState {
     next_sequence: u64,
     /// The requests waiting for their answer, by their sequence numbers.
     waiting: HashMap<u64, WaitingRequest>,
-    /// The debugger's process, while it runs.
+    /// The debugger's process, from its start until the writer thread takes it to wait until it is gone.
     process: Option<ProcessTree>,
+    /// Whether nothing is left of the debugger: it stopped, and its process, if it is one, is gone.
+    is_gone: bool,
     /// Why the debugger stopped, once it did.
     stop_reason: Option<String>,
     /// How long a request may wait for its answer.
@@ -105,6 +108,7 @@ impl DebugAdapterClient {
             next_sequence: 1,
             waiting: HashMap::new(),
             process: None,
+            is_gone: false,
             stop_reason: None,
             answer_time_limit,
             events: event_sender,
@@ -115,6 +119,8 @@ impl DebugAdapterClient {
         let written = thread::Builder::new().name("debug adapter writer".to_owned()).spawn(move || write_messages(&queue, &writer_state, connect));
         if let Err(error) = written {
             stopped(&state, &format!("cannot start the debugger's writer thread: {error}"));
+            // The writer thread is what starts the debugger, so there is none.
+            state.lock().is_gone = true;
         }
         let watched_state = Arc::downgrade(&state);
         let watched = thread::Builder::new().name("debug adapter time limit".to_owned()).spawn(move || watch_time_limit(&watched_state, &woken));
@@ -169,9 +175,19 @@ impl DebugAdapterClient {
         }
     }
 
-    /// Ends the debugger and everything it started, the debugged program too. Requests that wait fail, and later ones fail at once.
+    /// Ends the debugger and everything it started, the debugged program too, by force and without waiting until they are gone. Requests that wait fail,
+    /// and later ones fail at once.
     pub fn stop(&self) {
         stopped(&self.state, "the debugging session was ended");
+    }
+
+    /// Returns whether nothing is left of the debugger: it stopped, and its process, if it is one, is gone (DEBUGRUN-029).
+    ///
+    /// This comes a moment after the stop, not with it: the client's writer thread waits for the process that was ended, so that the operating system
+    /// keeps nothing of it for Rustide, and no caller has to wait. What the debugger started, such as the debugged program, is ended by force with the
+    /// debugger, but only the debugger's own process is waited for. This stays `false` when the operating system cannot tell how the process ended.
+    pub fn is_debugger_gone(&self) -> bool {
+        self.state.lock().is_gone
     }
 
     /// Returns what cancels the request that was sent as `sequence`, if it still waits then: it waits no longer, and the debugger is told.
@@ -203,26 +219,38 @@ const fn take_sequence(state: &mut ClientState) -> u64 {
 }
 
 /// The writer thread: starts the debugger with `connect`, then writes each queued message to it, until the debugger
-/// stops or every clone of the client is dropped; then stops the debugger.
+/// stops or every clone of the client is dropped; then stops the debugger and waits until its process is gone.
 fn write_messages(queue: &Receiver<Outgoing>, state: &Arc<Mutex<ClientState>>, connect: impl FnOnce() -> Result<AdapterConnection, DebugAdapterError>) {
-    let Some(mut writer) = start_adapter(state, connect) else { return };
-    while let Ok(outgoing) = queue.recv_blocking() {
-        let body = match &outgoing {
-            Outgoing::Request(sequence, request) => encode_request(*sequence, request),
-            Outgoing::Refusal(sequence, request_sequence, command) => encode_refusal(*sequence, *request_sequence, command),
-            Outgoing::Close => break,
-        };
-        if let Err(error) = body.and_then(|body| write_adapter_message(&mut writer, &body)) {
-            stopped(state, &error.to_string());
-            break;
+    if let Some(mut writer) = start_adapter(state, connect) {
+        while let Ok(outgoing) = queue.recv_blocking() {
+            let body = match &outgoing {
+                Outgoing::Request(sequence, request) => encode_request(*sequence, request),
+                Outgoing::Refusal(sequence, request_sequence, command) => encode_refusal(*sequence, *request_sequence, command),
+                Outgoing::Close => break,
+            };
+            if let Err(error) = body.and_then(|body| write_adapter_message(&mut writer, &body)) {
+                stopped(state, &error.to_string());
+                break;
+            }
         }
     }
-    drop(writer);
     stopped(state, "the debugging session was ended");
+    wait_until_gone(state);
+}
+
+/// The last step of the writer thread, once the debugger stopped: waits until the debugger's process, which was ended, is gone, so that the operating
+/// system keeps nothing of it for Rustide, and notes that it is (DEBUGRUN-029). Nothing is to wait for when the debugger is no process or never came.
+fn wait_until_gone(state: &Mutex<ClientState>) {
+    let process = state.lock().process.take();
+    if let Some(Err(error)) = process.as_ref().map(ProcessTree::wait) {
+        tracing::warn!(%error, "cannot tell whether the debugger's process is gone");
+        return;
+    }
+    state.lock().is_gone = true;
 }
 
 /// Starts the debugger with `connect` and its reader thread; returns where to write, or `None` when the debugger stopped
-/// before it could be used.
+/// before it could be used. The debugger's process is in `state` either way, for the writer thread to wait for.
 fn start_adapter(state: &Arc<Mutex<ClientState>>, connect: impl FnOnce() -> Result<AdapterConnection, DebugAdapterError>) -> Option<Box<dyn Write + Send>> {
     let connection = match connect() {
         Ok(connection) => connection,
@@ -233,11 +261,12 @@ fn start_adapter(state: &Arc<Mutex<ClientState>>, connect: impl FnOnce() -> Resu
     };
     {
         let mut current = state.lock();
+        current.process = connection.process;
         if current.stop_reason.is_some() {
-            end_adapter(connection.process.as_ref());
+            // The debugger was stopped while it was being started, so nothing ended this process yet.
+            end_adapter(current.process.as_ref());
             return None;
         }
-        current.process = connection.process;
     }
     let reader_state = Arc::clone(state);
     let reader = connection.reader;
@@ -340,15 +369,15 @@ fn watch_time_limit(state: &Weak<Mutex<ClientState>>, woken: &mpsc::Receiver<()>
     }
 }
 
-/// Marks the debugger stopped for `reason`, unless it was already: ends its process, fails every waiting request and
-/// tells the listeners and the client's threads.
+/// Marks the debugger stopped for `reason`, unless it was already: ends its process by force, fails every waiting request and
+/// tells the listeners and the client's threads. The process stays in `state` for the writer thread, which waits until it is gone.
 fn stopped(state: &Mutex<ClientState>, reason: &str) {
     let mut current = state.lock();
     if current.stop_reason.is_some() {
         return;
     }
     current.stop_reason = Some(reason.to_owned());
-    end_adapter(current.process.take().as_ref());
+    end_adapter(current.process.as_ref());
     tracing::info!(reason, "the debugger stopped");
     // The event goes first, so that whoever sees a request fail can already see why.
     if current.events.try_send(DebugAdapterEvent::AdapterStopped { reason: reason.to_owned() }).is_err() {

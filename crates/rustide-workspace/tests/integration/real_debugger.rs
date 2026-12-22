@@ -106,7 +106,7 @@ fn newest_frame(session: &DebugSession) -> Option<(String, u32, Option<String>)>
 
 /// Covers DEBUGRUN-001, DEBUGRUN-006, DEBUGRUN-020, DEBUGRUN-023, DEBUGRUN-030, DEBUGRUN-050, BREAKPOINT-004 and BREAKPOINT-013 with the debugger that
 /// Rustide ships: a program is started under it, pauses at a breakpoint that was set before it ran, steps into a method, runs on, writes a line and ends
-/// with its exit code. Every message of the debugger on the way is one that the client reads.
+/// with its exit code. Every message of the debugger on the way is one that the client reads. Nothing is left of the debugger afterwards (DEBUGRUN-029).
 #[test]
 fn debug_session_when_a_real_program_runs_to_a_breakpoint_steps_and_ends_should_follow_the_debugger() {
     // Arrange
@@ -130,6 +130,7 @@ fn debug_session_when_a_real_program_runs_to_a_breakpoint_steps_and_ends_should_
     let after_the_step = (driven.session.state().clone(), newest_frame(&driven.session));
     let resumed = driven.session.resume().map(|step| driven.take(step));
     let has_ended = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_)));
+    let is_debugger_gone = driven.wait_until_debugger_is_gone();
 
     // Assert
     assert_eq!((has_paused, has_stepped, has_ended), (true, true, true), "state: {:?}, events: {:?}", driven.session.state(), driven.events);
@@ -148,10 +149,12 @@ fn debug_session_when_a_real_program_runs_to_a_breakpoint_steps_and_ends_should_
         .any(|event| matches!(event, DebugSessionEvent::Output { category: OutputCategory::StandardOutput, text } if text.contains("total 42")));
     assert!(has_written, "events: {:?}", driven.events);
     assert!(driven.session.process_id().is_some(), "the debugger tells the program's process");
+    assert!(is_debugger_gone, "the test does not end before the debugger's process is gone (DEBUGRUN-029)");
 }
 
 /// Covers DEBUGRUN-060 and DEBUGRUN-072 with the debugger that Rustide ships: an exception that nothing handles pauses the program at the statement that
-/// threw it, without the debugger having been told anything about exceptions, and the debugger tells its type and its message. Stop Debugging ends it.
+/// threw it, without the debugger having been told anything about exceptions, and the debugger tells its type and its message. Stop Debugging ends it,
+/// and nothing is left of the debugger afterwards (DEBUGRUN-029).
 #[test]
 fn debug_session_when_a_real_program_throws_an_exception_that_nothing_handles_should_pause_there_and_know_the_exception() {
     // Arrange
@@ -168,6 +171,7 @@ fn debug_session_when_a_real_program_throws_an_exception_that_nothing_handles_sh
     let frame = newest_frame(&driven.session);
     let stopped = driven.session.stop();
     driven.take(stopped);
+    let is_debugger_gone = driven.wait_until_debugger_is_gone();
 
     // Assert
     assert!(has_paused, "state: {:?}, events: {:?}", driven.session.state(), driven.events);
@@ -177,4 +181,5 @@ fn debug_session_when_a_real_program_throws_an_exception_that_nothing_handles_sh
     assert!(matches!(&frame, Some((name, THROW_LINE, Some(file))) if name.contains("Main") && file == "Program.cs"), "frame: {frame:?}");
     assert_eq!(driven.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Stopped));
     assert_eq!(driven.session.exception(), None);
+    assert!(is_debugger_gone, "the test does not end before the debugger's process is gone (DEBUGRUN-029)");
 }

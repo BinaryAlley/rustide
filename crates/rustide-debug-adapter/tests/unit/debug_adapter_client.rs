@@ -1,19 +1,68 @@
 //! Unit tests for [`DebugAdapterClient`].
 
-use std::{path::Path, time::Duration};
+use std::{
+    io::{BufReader, Read},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
 
 use async_channel::TryRecvError;
+use rustide_platform::ProcessTree;
 use serde_json::json;
 
 use crate::{
-    AdapterRequest, AdapterResponse, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent, DebugAdapterLaunchOptions, DebuggedThread, DebuggedThreadId,
-    PauseReason,
+    ANSWER_TIME_LIMIT, AdapterConnection, AdapterRequest, AdapterResponse, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent, DebugAdapterLaunchOptions,
+    DebuggedThread, DebuggedThreadId, PauseReason,
+    adapter_connection::end_adapter,
     fixtures::{FakeDebugAdapter, ReceivedMessage},
 };
 
 /// A time limit for answers that is over almost at once. A test gives it only to requests that are never answered: no answer has to be faster than it, so
 /// that the tests hold on a slow or busy machine as well.
 const SHORT_TIME_LIMIT: Duration = Duration::from_millis(20);
+
+/// What a test sees of the program that [`waiting_program`] starts.
+#[derive(Debug, Default)]
+struct ProgramSigns {
+    /// Whether the program was started.
+    is_started: AtomicBool,
+    /// Whether the program's error stream has ended, which it does when the program is gone and not before.
+    has_ended: AtomicBool,
+}
+
+/// Starts the program `sort` as a debugger, with nothing to sort: it waits for the end of its input, which the client keeps open, so it never answers and
+/// lives until the client ends it. Every system these tests run on has such a program. What happens to it, `signs` tell.
+fn waiting_program(signs: &Arc<ProgramSigns>) -> Result<AdapterConnection, DebugAdapterError> {
+    let start_failed = |reason: &dyn ToString| DebugAdapterError::StartFailed { reason: reason.to_string() };
+    let mut command = Command::new("sort");
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let (process, streams) = ProcessTree::spawn(&mut command).map_err(|error| start_failed(&error))?;
+    signs.is_started.store(true, Ordering::SeqCst);
+    let (Some(stdin), Some(stdout), Some(mut stderr)) = (streams.stdin, streams.stdout, streams.stderr) else {
+        end_adapter(Some(&process));
+        return Err(start_failed(&"the program's streams are not piped"));
+    };
+    let watched_signs = Arc::clone(signs);
+    let watched = thread::Builder::new().name("waiting program's end".to_owned()).spawn(move || {
+        // The read ends, with an error or without one, when nobody can write to the stream any more.
+        if let Err(error) = stderr.read_to_end(&mut Vec::new()) {
+            tracing::debug!(%error, "the program's error stream broke");
+        }
+        watched_signs.has_ended.store(true, Ordering::SeqCst);
+    });
+    if let Err(error) = watched {
+        end_adapter(Some(&process));
+        return Err(start_failed(&error));
+    }
+    Ok(AdapterConnection { reader: Box::new(BufReader::new(stdout)), writer: Box::new(stdin), process: Some(process) })
+}
 
 #[test]
 fn request_when_the_debugger_answers_should_return_the_response() {
@@ -310,4 +359,106 @@ fn start_when_the_debugger_is_not_installed_should_fail_requests_and_report_the_
     let answer = fake_adapter.wait_for(client.request(AdapterRequest::initialize()));
     assert!(matches!(&answer, Some(Err(DebugAdapterError::AdapterStopped { reason })) if reason.contains("no-such-folder-for-a-debugger")), "{answer:?}");
     assert!(matches!(fake_adapter.next_event(&events), Some(DebugAdapterEvent::AdapterStopped { .. })));
+}
+
+/// Covers DEBUGRUN-029 with a debugger that is a real process: the client does not say that the debugger is gone while it runs. Once the debugger is
+/// stopped, the client waits for the process that it ended and says so then, and by then the process has closed its streams.
+#[test]
+fn stop_when_the_debugger_is_a_process_should_wait_until_it_is_gone_and_say_so_then() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    let signs = Arc::new(ProgramSigns::default());
+    let started_signs = Arc::clone(&signs);
+    let client = DebugAdapterClient::with_connection(move || waiting_program(&started_signs), ANSWER_TIME_LIMIT);
+    let is_started = fake_adapter.wait_until(|| signs.is_started.load(Ordering::SeqCst));
+    let is_gone_while_it_runs = client.is_debugger_gone();
+
+    // Act
+    client.stop();
+    let is_gone = fake_adapter.wait_until(|| client.is_debugger_gone());
+
+    // Assert
+    assert!(is_started, "the program is started");
+    assert!(!is_gone_while_it_runs, "a debugger that runs is not gone");
+    assert!(is_gone, "the client waits for the process that it ended");
+    assert!(fake_adapter.wait_until(|| signs.has_ended.load(Ordering::SeqCst)), "a process that is gone has closed its streams");
+}
+
+/// Covers DEBUGRUN-029: a debugger that is stopped while it is still being started is ended when it comes, and the client says that it is gone only
+/// then, not while a process may still come.
+#[test]
+fn stop_when_the_debugger_is_still_being_started_should_end_it_when_it_comes_and_wait_until_it_is_gone() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    let signs = Arc::new(ProgramSigns::default());
+    let started_signs = Arc::clone(&signs);
+    let (let_start, may_start) = mpsc::channel::<()>();
+    let connect = move || {
+        may_start.recv().map_err(|error| DebugAdapterError::StartFailed { reason: error.to_string() })?;
+        waiting_program(&started_signs)
+    };
+    let client = DebugAdapterClient::with_connection(connect, ANSWER_TIME_LIMIT);
+
+    // Act
+    client.stop();
+    let is_gone_before_it_came = client.is_debugger_gone();
+    let is_let_start = let_start.send(()).is_ok();
+    let is_gone = fake_adapter.wait_until(|| client.is_debugger_gone());
+
+    // Assert
+    assert!(!is_gone_before_it_came, "the debugger's process may still come");
+    assert!(is_let_start && signs.is_started.load(Ordering::SeqCst), "the program was started after the stop");
+    assert!(is_gone, "the client waits for the process that it ended");
+    assert!(fake_adapter.wait_until(|| signs.has_ended.load(Ordering::SeqCst)), "a process that is gone has closed its streams");
+}
+
+/// Covers DEBUGRUN-029: a debugger whose process ends by itself is waited for as well. The program here ends at once, as one that is no debugger.
+#[test]
+fn is_debugger_gone_when_the_debuggers_process_ended_by_itself_should_say_gone() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::new(PathBuf::from("whoami")));
+    let events = client.events();
+
+    // Act
+    let stopped = fake_adapter.next_event(&events);
+    let is_gone = fake_adapter.wait_until(|| client.is_debugger_gone());
+
+    // Assert
+    assert!(matches!(stopped, Some(DebugAdapterEvent::AdapterStopped { .. })), "unexpected event: {stopped:?}");
+    assert!(is_gone, "the client waits for the process that ended");
+}
+
+/// Covers DEBUGRUN-029 for a debugger that is no process, as that of most tests: nothing is left of it once it stopped, and it is not gone before.
+#[test]
+fn is_debugger_gone_when_the_debugger_is_no_process_should_say_gone_once_it_stopped() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    let client = fake_adapter.client();
+    let process = fake_adapter.next_start();
+    let is_gone_while_it_runs = client.is_debugger_gone();
+
+    // Act
+    client.stop();
+    let is_gone = fake_adapter.wait_until(|| client.is_debugger_gone());
+
+    // Assert
+    assert!(process.is_some(), "the client starts the debugger");
+    assert!(!is_gone_while_it_runs, "a debugger that runs is not gone");
+    assert!(is_gone);
+}
+
+/// Covers DEBUGRUN-029: nothing is left of a debugger that could not be started.
+#[test]
+fn is_debugger_gone_when_the_debugger_cannot_be_started_should_say_gone() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    fake_adapter.fail_next_start();
+    let client = fake_adapter.client();
+
+    // Act
+    let is_gone = fake_adapter.wait_until(|| client.is_debugger_gone());
+
+    // Assert
+    assert!(is_gone);
 }

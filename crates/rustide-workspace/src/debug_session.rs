@@ -110,6 +110,14 @@ impl DebugSession {
         self.launch.is_none()
     }
 
+    /// Returns whether nothing is left of the session's debugger: the session has ended, and the debugger's process is gone (DEBUGRUN-029).
+    ///
+    /// This comes a moment after the end, not with it: the session's end ends the debugger by force and returns at once, and the debugger's client waits
+    /// for the process away from the caller's thread.
+    pub fn is_debugger_gone(&self) -> bool {
+        self.client.is_debugger_gone()
+    }
+
     /// Returns the name of the program's process, once the debugger has told it.
     pub fn process_name(&self) -> Option<&str> {
         self.process_name.as_deref()
