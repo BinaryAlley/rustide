@@ -278,9 +278,10 @@ fn request_when_the_frames_of_a_thread_are_asked_for_should_return_the_part_that
     };
     assert_eq!(second, Some(Ok(AdapterResponse::Frames { frames: vec![main], total_count: Some(3) })));
     assert_eq!(beyond, Some(Ok(AdapterResponse::Frames { frames: Vec::new(), total_count: Some(3) })));
-    let listed = all.and_then(Result::ok).map(|response| match response {
-        AdapterResponse::Frames { frames, total_count } => (frames.into_iter().map(|frame| frame.name).collect::<Vec<String>>(), total_count),
-        AdapterResponse::Done | AdapterResponse::Threads(_) | AdapterResponse::Breakpoints(_) | AdapterResponse::Scopes(_) | AdapterResponse::Variables(_) => {
+    let listed = all.and_then(Result::ok).map(|response| {
+        if let AdapterResponse::Frames { frames, total_count } = response {
+            (frames.into_iter().map(|frame| frame.name).collect::<Vec<String>>(), total_count)
+        } else {
             (Vec::new(), None)
         }
     });
@@ -366,4 +367,33 @@ fn request_when_scopes_and_variables_are_asked_for_should_list_what_the_test_gav
     assert_eq!(all, Some(Ok(AdapterResponse::Variables(vec![listed("price", 0), listed("cart", 2), listed("total", 0)]))));
     assert_eq!(part, Some(Ok(AdapterResponse::Variables(vec![listed("cart", 2)]))));
     assert_eq!(none, Some(Ok(AdapterResponse::Variables(Vec::new()))));
+}
+
+/// A debugger that answers by itself tells of the exception that the test gave it, and refuses to tell of one until then.
+#[test]
+fn request_when_the_exception_is_asked_for_should_tell_what_the_test_gave_or_refuse() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    let thread_id = DebuggedThreadId::new(1);
+    let details = json!({
+        "evaluateName": "$exception", "formattedDescription": "**System.InvalidOperationException**", "fullTypeName": "System.InvalidOperationException",
+        "message": "the cart is empty", "source": "Shop.App", "stackTrace": "   at Shop.App.Program.Main()", "typeName": "InvalidOperationException"
+    });
+    let exception =
+        json!({"breakMode": "unhandled", "description": "An unhandled exception", "details": details, "exceptionId": "CLR/System.InvalidOperationException"});
+
+    // Act
+    let before = ask(&fake_adapter, &client, AdapterRequest::ExceptionInfo { thread_id });
+    fake_adapter.set_exception(exception);
+    let after = ask(&fake_adapter, &client, AdapterRequest::ExceptionInfo { thread_id });
+
+    // Assert
+    assert!(matches!(before, Some(Err(DebugAdapterError::RequestRefused { .. }))), "unexpected answer: {before:?}");
+    let is_told = matches!(
+        &after,
+        Some(Ok(AdapterResponse::Exception(thrown)))
+            if thrown.details.full_type_name == "System.InvalidOperationException" && thrown.details.message.as_deref() == Some("the cart is empty")
+    );
+    assert!(is_told, "unexpected answer: {after:?}");
 }

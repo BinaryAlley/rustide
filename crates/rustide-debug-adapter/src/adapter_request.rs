@@ -70,6 +70,11 @@ pub enum AdapterRequest {
         #[serde(rename = "levels")]
         frame_limit: u32,
     },
+    /// Asks for the exception that a thread is paused at.
+    ExceptionInfo {
+        /// The thread.
+        thread_id: DebuggedThreadId,
+    },
     /// Asks for the scopes of a frame of a paused thread: the groups of variables that the frame can see.
     Scopes {
         /// The frame.
@@ -132,6 +137,7 @@ impl AdapterRequest {
             Self::StepInto { .. } => "stepIn",
             Self::StepOut { .. } => "stepOut",
             Self::StackTrace { .. } => "stackTrace",
+            Self::ExceptionInfo { .. } => "exceptionInfo",
             Self::Scopes { .. } => "scopes",
             Self::Variables { .. } => "variables",
             Self::SetBreakpoints { .. } => "setBreakpoints",

@@ -4,7 +4,7 @@ use serde_json::json;
 
 use crate::{
     AdapterBreakpointId, AdapterResponse, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterError, DebuggedThread, DebuggedThreadId, DebuggedVariable,
-    SourceFile, VariableScope, VariableSetId,
+    ExceptionBreakMode, ExceptionDetails, SourceFile, ThrownException, VariableScope, VariableSetId,
 };
 
 #[test]
@@ -246,4 +246,49 @@ fn decode_when_scopes_or_variables_are_not_as_the_protocol_gives_them_should_ret
         // Assert
         assert!(matches!(response, Err(DebugAdapterError::MalformedMessage { .. })), "case: {command} {body:?}, unexpected response: {response:?}");
     }
+}
+
+/// The body is what netcoredbg 3.2.0 answered for a small program of our own that had thrown an exception which nothing handled.
+#[test]
+fn decode_when_the_command_is_exception_info_should_return_the_exception() {
+    // Arrange
+    let body = json!({
+        "breakMode": "unhandled",
+        "description": "An unhandled exception of type 'System.NullReferenceException' occurred in Shop.App.dll: 'Object reference not set to an instance of an object.'",
+        "details": {
+            "evaluateName": "$exception",
+            "formattedDescription": "**System.NullReferenceException** 'Object reference not set to an instance of an object.'",
+            "fullTypeName": "System.NullReferenceException",
+            "message": "Object reference not set to an instance of an object.",
+            "source": "Shop.App",
+            "stackTrace": "   at Shop.App.Program.Main(String[] arguments) in C:\\shop\\Program.cs:line 42",
+            "typeName": "NullReferenceException"
+        },
+        "exceptionId": "CLR/System.NullReferenceException"
+    });
+
+    // Act
+    let response = AdapterResponse::decode("exceptionInfo", Some(body));
+    let malformed = AdapterResponse::decode("exceptionInfo", Some(json!({"exceptionId": "CLR/System.NullReferenceException"})));
+
+    // Assert
+    let expected = ThrownException {
+        id: "CLR/System.NullReferenceException".to_owned(),
+        description:
+            "An unhandled exception of type 'System.NullReferenceException' occurred in Shop.App.dll: 'Object reference not set to an instance of an object.'"
+                .to_owned(),
+        break_mode: ExceptionBreakMode::Unhandled,
+        details: ExceptionDetails {
+            type_name: "NullReferenceException".to_owned(),
+            full_type_name: "System.NullReferenceException".to_owned(),
+            message: Some("Object reference not set to an instance of an object.".to_owned()),
+            stack_trace: "   at Shop.App.Program.Main(String[] arguments) in C:\\shop\\Program.cs:line 42".to_owned(),
+            source: "Shop.App".to_owned(),
+            formatted_description: "**System.NullReferenceException** 'Object reference not set to an instance of an object.'".to_owned(),
+            evaluate_name: "$exception".to_owned(),
+            inner: Vec::new(),
+        },
+    };
+    assert_eq!(response, Ok(AdapterResponse::Exception(Box::new(expected))));
+    assert!(matches!(malformed, Err(DebugAdapterError::MalformedMessage { .. })), "unexpected response: {malformed:?}");
 }

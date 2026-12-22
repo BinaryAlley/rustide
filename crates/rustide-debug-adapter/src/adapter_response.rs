@@ -3,7 +3,7 @@
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::Value;
 
-use crate::{BreakpointStatus, CallFrame, DebugAdapterError, DebuggedThread, DebuggedVariable, VariableScope, VariableSetId};
+use crate::{BreakpointStatus, CallFrame, DebugAdapterError, DebuggedThread, DebuggedVariable, ThrownException, VariableScope, VariableSetId};
 
 /// What the debugger answered to a request that it did not refuse.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +25,8 @@ pub enum AdapterResponse {
     Scopes(Vec<VariableScope>),
     /// Variables of a set, in the debugger's order.
     Variables(Vec<DebuggedVariable>),
+    /// The exception that a thread is paused at.
+    Exception(Box<ThrownException>),
 }
 
 /// The body of the answer to the scopes of a frame.
@@ -124,6 +126,7 @@ impl AdapterResponse {
                 let listed: BreakpointsBody = read_body(command, body)?;
                 Ok(Self::Breakpoints(listed.breakpoints))
             }
+            "exceptionInfo" => Ok(Self::Exception(Box::new(read_body(command, body)?))),
             "scopes" => {
                 let listed: ScopesBody = read_body(command, body)?;
                 let scopes = listed.scopes.into_iter().map(|scope| VariableScope {

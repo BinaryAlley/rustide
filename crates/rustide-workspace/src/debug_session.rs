@@ -450,13 +450,10 @@ impl DebugSession {
             }
             AnswerPurpose::FindingThreadToPause => self.pause_one_of(response, step),
             AnswerPurpose::ListingFrames { pause_count } => {
-                let frames = match response {
-                    AdapterResponse::Frames { frames, total_count } => PausedFrames::Listed { frames, total_count },
-                    AdapterResponse::Done
-                    | AdapterResponse::Threads(_)
-                    | AdapterResponse::Breakpoints(_)
-                    | AdapterResponse::Scopes(_)
-                    | AdapterResponse::Variables(_) => PausedFrames::Refused { reason: "The debugger did not list the frames.".to_owned() },
+                let frames = if let AdapterResponse::Frames { frames, total_count } = response {
+                    PausedFrames::Listed { frames, total_count }
+                } else {
+                    PausedFrames::Refused { reason: "The debugger did not list the frames.".to_owned() }
                 };
                 self.take_frames(pause_count, frames, step);
             }
@@ -478,14 +475,7 @@ impl DebugSession {
                 }
             }
             AnswerPurpose::SettingBreakpoints { revision } => {
-                let statuses = match response {
-                    AdapterResponse::Breakpoints(statuses) => statuses,
-                    AdapterResponse::Done
-                    | AdapterResponse::Threads(_)
-                    | AdapterResponse::Frames { .. }
-                    | AdapterResponse::Scopes(_)
-                    | AdapterResponse::Variables(_) => Vec::new(),
-                };
+                let statuses = if let AdapterResponse::Breakpoints(statuses) = response { statuses } else { Vec::new() };
                 self.take_breakpoint_statuses(revision, statuses, step);
             }
         }
@@ -510,21 +500,17 @@ impl DebugSession {
 
     /// Pauses the running program by the first of the threads that `response` lists, and says that it could not be paused when there is none.
     fn pause_one_of(&self, response: AdapterResponse, step: &mut DebugSessionStep) {
-        let reason = match response {
-            AdapterResponse::Threads(threads) => match threads.first() {
-                Some(thread) => {
-                    if self.state == DebugSessionState::Running {
-                        self.ask(AdapterRequest::Pause { thread_id: thread.id }, AnswerPurpose::Pausing, step);
-                    }
-                    return;
-                }
-                None => "The program could not be paused: it has no thread.",
-            },
-            AdapterResponse::Done
-            | AdapterResponse::Frames { .. }
-            | AdapterResponse::Breakpoints(_)
-            | AdapterResponse::Scopes(_)
-            | AdapterResponse::Variables(_) => "The program could not be paused: the debugger did not tell its threads.",
+        let reason = if let AdapterResponse::Threads(threads) = response {
+            let Some(thread) = threads.first() else {
+                step.events.push(DebugSessionEvent::CommandRefused { reason: "The program could not be paused: it has no thread.".to_owned() });
+                return;
+            };
+            if self.state == DebugSessionState::Running {
+                self.ask(AdapterRequest::Pause { thread_id: thread.id }, AnswerPurpose::Pausing, step);
+            }
+            return;
+        } else {
+            "The program could not be paused: the debugger did not tell its threads."
         };
         step.events.push(DebugSessionEvent::CommandRefused { reason: reason.to_owned() });
     }

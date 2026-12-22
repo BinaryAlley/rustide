@@ -53,6 +53,7 @@ fn serialize_when_called_should_produce_the_wire_format() {
             AdapterRequest::SetBreakpoints { source, breakpoints: Vec::new() },
             r#"{"command":"setBreakpoints","arguments":{"source":{"name":"Program.cs","path":"C:\\shop\\Program.cs"},"breakpoints":[]}}"#,
         ),
+        (AdapterRequest::ExceptionInfo { thread_id }, r#"{"command":"exceptionInfo","arguments":{"threadId":7}}"#),
         (AdapterRequest::Scopes { frame_id: CallFrameId::new(3) }, r#"{"command":"scopes","arguments":{"frameId":3}}"#),
         (AdapterRequest::Variables { set, first: 100, count: 50 }, r#"{"command":"variables","arguments":{"variablesReference":8,"start":100,"count":50}}"#),
         (AdapterRequest::Disconnect { should_end_program: true }, r#"{"command":"disconnect","arguments":{"terminateDebuggee":true}}"#),
@@ -104,6 +105,8 @@ fn command_when_called_should_return_the_name_that_is_written() {
         AdapterRequest::StackTrace { thread_id, first_frame: 0, frame_limit: 1 },
         AdapterRequest::SetBreakpoints { source: SourceFile { name: "a.cs".to_owned(), path: "a.cs".to_owned() }, breakpoints: Vec::new() },
         AdapterRequest::Scopes { frame_id: CallFrameId::new(0) },
+        AdapterRequest::ExceptionInfo { thread_id },
+        AdapterRequest::Variables { set: VariableSetId::from_reference(1).expect("a reference that is not zero names a set"), first: 0, count: 0 },
         AdapterRequest::Disconnect { should_end_program: false },
         AdapterRequest::Cancel { request_id: 1 },
     ];

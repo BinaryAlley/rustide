@@ -74,6 +74,8 @@ pub(crate) struct FakeBehavior {
     pub(crate) frames: Vec<Value>,
     /// The variables that a debugger which answers by itself lists for each set, by the set's number, each as the protocol writes it.
     pub(crate) variables: BTreeMap<u32, Vec<Value>>,
+    /// The exception that a debugger which answers by itself says its thread is paused at, as the protocol writes it; `None` when it is at none.
+    pub(crate) exception: Option<Value>,
 }
 
 impl FakeDebugAdapter {
@@ -125,6 +127,12 @@ impl FakeDebugAdapter {
     /// set with the number one is that of the local variables, the one scope such a debugger has. Until a test says so every set is empty.
     pub fn set_variables(&self, set: u32, variables: Vec<Value>) {
         self.behavior.lock().variables.insert(set, variables);
+    }
+
+    /// Makes the debuggers that answer by themselves say that their thread is paused at `exception`, as the protocol writes the answer about an
+    /// exception. Until a test says so they refuse to tell of one, because there is none.
+    pub fn set_exception(&self, exception: Value) {
+        self.behavior.lock().exception = Some(exception);
     }
 
     /// Makes the debuggers that answer by themselves leave every request with the command `command` without an answer.

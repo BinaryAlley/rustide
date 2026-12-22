@@ -412,6 +412,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
   of a value (`VariableSetId`), by which they are asked for, in parts if there are many. A variable or member as the
   debugger shows it is a `DebuggedVariable`: name, value as text, type, and the set of its members if it has any. The
   names of sets hold only until the program runs on.
+- **Thrown exception**: the exception that a thread of the debugged program is paused at, as the debugger describes it
+  (`ThrownException`): a sentence about what happened, why the debugger paused for it (`ExceptionBreakMode`), and the
+  exception object with its type, message, stack trace and the exception inside it (`ExceptionDetails`).
 - **Pause reason**: why the debugged program paused (`PauseReason`): a step ended, a breakpoint, an exception, the user
   asked, or the program's first statement.
 - **Answer time limit**: how long a request to the debugger may wait for its answer before the debugger counts as not

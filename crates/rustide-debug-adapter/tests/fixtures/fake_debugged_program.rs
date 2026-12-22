@@ -210,6 +210,13 @@ fn answer(
             process.send_event("stopped", &stopped("step")).ok()
         }
         AdapterRequest::StackTrace { first_frame, frame_limit, .. } => list_frames(process, behavior, sequence, (*first_frame, *frame_limit)),
+        AdapterRequest::ExceptionInfo { .. } => {
+            let exception = behavior.lock().exception.clone();
+            match exception {
+                Some(exception) => process.respond(sequence, command, &exception).ok(),
+                None => process.refuse(sequence, command, "the thread is not paused at an exception").ok(),
+            }
+        }
         AdapterRequest::Scopes { .. } => {
             let count = behavior.lock().variables.get(&LOCALS_SET).map_or(0, Vec::len);
             let locals = json!({"name": "Locals", "variablesReference": LOCALS_SET, "namedVariables": count, "expensive": false});
