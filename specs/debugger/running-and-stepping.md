@@ -165,15 +165,17 @@ The stages are shared by the three specs of this folder.
   comes all the same is dropped (decision; AGENTS.md rule 26 asks the same of the language host).
 - **DEBUGRUN-028** (stage 1) — **Closing during a session** (inferred that the product asks; the words and the answers
   are a decision). File > Exit, closing the main window and File > Close Solution do not go on while there is a
-  session. They ask first, with a question of the kind `debug.stop-before-closing` (QUESTION-050): its title is
-  "Rustide", it says that the program, which it names, is being debugged and that closing ends the session and the
-  program, and its answers are Stop Debugging, the default, and Cancel, the way out. Stop Debugging ends the session as
-  DEBUGRUN-022 does and then goes on with what was asked for, which may ask about unsaved changes next (EDITOR-121).
-  Cancel leaves everything as it is. An agent may answer Stop Debugging only with Run Programs (DEBUGRUN-078), and
-  before an exit only with Exit Rustide as well (EXITING-020). Nothing is asked while a debugger is still being started
-  and there is no session yet (DEBUGRUN-076), or when Rustide ends in a way that asks nothing (EXITING-014,
-  EXITING-021), or when the solution of the session is closed in another way, such as by opening another one: then the
-  debugger and the program are ended with what closes, as by Stop Debugging.
+  session. They ask first, with a question (QUESTION-050) of the kind `debug.stop-before-closing` before the solution
+  closes and `debug.stop-before-exit` before Rustide exits: two kinds, as for unsaved changes (QUESTION-062), because
+  an agent needs more for the second. Its title is "Rustide", it says that the program, which it names, is being
+  debugged and that going on ends the session and the program, and its answers are Stop Debugging, the default, and
+  Cancel, the way out. Stop Debugging ends the session as DEBUGRUN-022 does and then goes on with what was asked for,
+  which may ask about unsaved changes next (EDITOR-121). Cancel leaves everything as it is. An agent may answer Stop
+  Debugging only with Run Programs (DEBUGRUN-078), and before an exit only with Exit Rustide as well (EXITING-020).
+  Nothing is asked while a debugger is still being started and there is no session yet (DEBUGRUN-076), or when Rustide
+  ends in a way that asks nothing (EXITING-014, EXITING-021), or when the solution of the session is closed in another
+  way, such as by opening another one: then the debugger and the program are ended with what closes, as by Stop
+  Debugging.
 
 ### Stepping
 
