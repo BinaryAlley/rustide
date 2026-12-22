@@ -6,7 +6,7 @@ use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use rustide_debug_adapter::{ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, PauseReason};
 use rustide_workspace::{
     DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, OutputEntry,
-    OutputLimits, OutputLineKind, OutputText,
+    OutputLimits, OutputLineKind, OutputText, PausedFrames,
 };
 use serde_json::{Map, Value, json};
 
@@ -96,6 +96,14 @@ impl DebugService {
     /// (DEBUGRUN-075, DEBUGRUN-076).
     pub fn phase(app: &App) -> DebugPhase {
         app.try_global::<MainDebug>().and_then(|main| main.0.read(app).session()).map_or(DebugPhase::Stopped, phase_of)
+    }
+
+    /// Returns the number of the pause that the program is in, counted from one within the session, with what the debugger has told of the calls of
+    /// the paused thread so far, the newest first; `None` while the program is not paused. The observers of the service are told when the debugger
+    /// has listed the calls, so a feature that shows where the program is needs to ask the debugger nothing (DEBUGRUN-044, DEBUGRUN-050).
+    pub fn paused_frames(&self) -> Option<(u64, &PausedFrames)> {
+        let session = self.session()?;
+        matches!(session.state(), DebugSessionState::Paused { .. }).then(|| (session.pause_count(), session.frames()))
     }
 
     /// Returns how far the session of the start `number` has come; `None` when that start has no session and is not the one whose session ended last.
@@ -273,10 +281,11 @@ impl DebugService {
         }
     }
 
-    /// Takes `event` of the session: writes to the output what it reports, and returns whether what the state shows may have changed.
+    /// Takes `event` of the session: writes to the output what it reports, and returns whether what the service tells its observers may have changed.
     fn take_session_event(&self, event: DebugSessionEvent, context: &mut Context<'_, Self>) -> bool {
         match event {
-            DebugSessionEvent::StateChanged => return true,
+            // The frames of a pause are part of what the service tells its observers (DEBUGRUN-044).
+            DebugSessionEvent::StateChanged | DebugSessionEvent::FramesChanged => return true,
             DebugSessionEvent::Output { text, .. } => self.write(None, text),
             DebugSessionEvent::ModuleLoaded { path, symbol_status, .. } => {
                 let status = symbol_status.map_or_else(String::new, |status| format!(" {status}"));
@@ -285,10 +294,7 @@ impl DebugService {
             DebugSessionEvent::ThreadEnded { thread_id } => self.write(Some(OutputLineKind::BuildMessage), format!("Thread {thread_id} has ended.")),
             DebugSessionEvent::ExceptionChanged => self.write_exception(),
             DebugSessionEvent::CommandRefused { reason } => StatusMessage::set(context, reason),
-            DebugSessionEvent::FramesChanged
-            | DebugSessionEvent::BreakpointsChanged
-            | DebugSessionEvent::ScopesListed { .. }
-            | DebugSessionEvent::VariablesListed { .. } => {}
+            DebugSessionEvent::BreakpointsChanged | DebugSessionEvent::ScopesListed { .. } | DebugSessionEvent::VariablesListed { .. } => {}
         }
         false
     }

@@ -2,8 +2,10 @@
 //! does when it is told to, the state `debug.session` and the output "Debug".
 
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     path::PathBuf,
+    rc::Rc,
     thread,
     time::{Duration, Instant},
 };
@@ -15,7 +17,7 @@ use rustide_debug_adapter::{
 };
 use rustide_theme::Theme;
 use rustide_user_interface::{DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, OutputService, StatusMessage, to_color};
-use rustide_workspace::DebugStepKind;
+use rustide_workspace::{DebugStepKind, PausedFrames};
 use serde_json::{Value, json};
 
 use crate::file_command_shell::{FileCommandShell, UNTOUCHED};
@@ -654,4 +656,47 @@ fn begin_when_it_is_the_first_session_should_bring_the_output_debug_for_all_sess
     let lines = debugged.output().1;
     let position_of = |text: &str| lines.iter().position(|(line, _)| line.contains(text));
     assert!(position_of("the first session") < position_of("the second session") && position_of("the first session").is_some(), "{lines:?}");
+}
+
+/// The pauses that an observer of the service heard of: the number of each, with the line of its newest frame.
+type HeardPauses = Rc<RefCell<Vec<(u64, Option<u32>)>>>;
+
+/// Returns a frame in line `line` of `Cart.cs`, as the protocol writes it.
+fn frame_in(line: u32) -> Value {
+    let source = json!({"name": "Cart.cs", "path": "shop/Cart.cs"});
+    json!({"id": 10, "name": "Shop.App.Cart.Total()", "line": line, "column": 9, "endLine": line, "endColumn": 30, "moduleId": "m", "source": source})
+}
+
+/// Covers DEBUGRUN-044 and DEBUGRUN-050: while the program is paused, the service tells the frames that the debugger listed with the number of the pause,
+/// and its observers hear of it when they come; while the program runs, and without a session, it tells none.
+#[test]
+fn paused_frames_when_the_program_pauses_should_tell_the_observers_the_frames_of_each_pause() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    debugged.fake_adapter.set_frames(vec![frame_in(22)]);
+    let heard = HeardPauses::default();
+    let heard_by_observer = Rc::clone(&heard);
+    let _subscription = debugged.shell.context.update(|app| {
+        app.observe(&debugged.service, move |service, observer_app| {
+            if let Some((pause, PausedFrames::Listed { frames, .. })) = service.read(observer_app).paused_frames() {
+                heard_by_observer.borrow_mut().push((pause, frames.first().map(|frame| frame.line)));
+            }
+        })
+    });
+    let is_told = || debugged.shell.context.read(|app| debugged.service.read(app).paused_frames().is_some());
+    let told_without_session = is_told();
+
+    // Act
+    let program = debugged.begin_paused(1);
+    let has_heard = debugged.wait_until(|_| heard.borrow().last() == Some(&(1, Some(22))));
+    debugged.fake_adapter.set_frames(vec![frame_in(23)]);
+    let stepping = debugged.command(|service, context| service.step(DebugStepKind::Over, context));
+    let has_heard_again = debugged.wait_until(|_| heard.borrow().last() == Some(&(2, Some(23))));
+    let resuming = debugged.command(DebugService::resume);
+    let has_run_on = debugged.wait_for_state("running");
+
+    // Assert
+    assert!(program.is_some() && !told_without_session, "session: {}", debugged.session());
+    assert_eq!((has_heard, stepping, has_heard_again), (true, Ok(()), true), "heard: {:?}", heard.borrow());
+    assert_eq!((resuming, has_run_on, is_told()), (Ok(()), true, false));
 }
