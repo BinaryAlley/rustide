@@ -1,0 +1,239 @@
+//! The behavior tests of AGENTS.md rule 62 for a debugging session that an agent may drive: once the user has turned MCP and Run Programs on by hand, an agent
+//! starts the startup project under the debugger, follows the session, steps, pauses and ends it, through MCP alone, against a real workbench whose debugger
+//! is a fake. What an agent may not do while the permission is off is tested beside this file (`debugging_over_mcp.rs`).
+
+use std::{
+    fs,
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
+
+use gpui::TestAppContext;
+use rustide::Workbench;
+use rustide_automation::{ChannelAutomationClient, start_automation};
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_debug_adapter::{
+    AdapterRequest,
+    fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
+};
+use rustide_host_protocol::StartTarget;
+use rustide_user_interface::CommandDispatcher;
+use rustide_workspace::fixtures::FakeHostProgram;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+use crate::workbench_over_mcp::{git_that_reads_nothing, mcp_session, open_solution_as_a_person, tool_call, tool_result};
+
+/// How long a test waits for what other threads and programs do: the language host, the process of the build and the debugger.
+const WAIT_LIMIT: Duration = Duration::from_secs(20);
+
+/// The options pages of MCP with the setting that the user ticks on each, so that agents may run programs: the main switch and the permission.
+const SWITCHES: [(&str, &str); 2] = [("mcp.general", "mcp.enabled"), ("mcp.dangerous-actions", "mcp.allow-run-programs")];
+
+/// A real workbench with the solution of the program Zeta open, whose builds succeed and whose debugger is a fake, and an agent that reaches it through MCP
+/// after the user has turned MCP and Run Programs on by hand.
+struct DebuggingAgent {
+    /// The folder of the solution, which lives as long as this value.
+    _folder: TempDir,
+    /// The program that stands for the language host and for the process of a build.
+    _host: FakeHostProgram,
+    /// The project file of Zeta.
+    project: PathBuf,
+    /// The app.
+    context: TestAppContext,
+    /// The workbench.
+    _workbench: Workbench,
+    /// The way of the agent into the app.
+    client: ChannelAutomationClient,
+    /// The debugger of every session.
+    fake_adapter: FakeDebugAdapter,
+}
+
+impl DebuggingAgent {
+    /// Sets everything up, and turns MCP and Run Programs on as the user does: in the options window, on the page of each, and with OK.
+    ///
+    /// # Errors
+    ///
+    /// Returns what could not be set up, or that the user could not turn the permission on.
+    fn with_run_programs_on() -> Result<Self, String> {
+        let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let (solution, project) = (folder.path().join("Shop.slnx"), folder.path().join("Zeta").join("Zeta.csproj"));
+        fs::create_dir_all(folder.path().join("Zeta")).map_err(|error| error.to_string())?;
+        fs::write(&project, "<Project />").map_err(|error| error.to_string())?;
+        fs::write(&solution, r#"<Solution><Project Path="Zeta/Zeta.csproj" /></Solution>"#).map_err(|error| error.to_string())?;
+        let zeta = StartTarget { command: "Zeta.exe".to_owned(), arguments: Vec::new(), working_directory: "bin/Zeta".to_owned(), is_console_program: true };
+        let host = FakeHostProgram::reporting_programs(&[(&project, Some(zeta))])
+            .and_then(FakeHostProgram::succeeding_at_builds)
+            .map_err(|error| error.to_string())?;
+        let fake_adapter = FakeDebugAdapter::answering();
+        let context = TestAppContext::single();
+        let workbench = context
+            .update(|app| Workbench::create_with_debugger(app, host.launch_options(), git_that_reads_nothing(), fake_adapter.connector()))
+            .map_err(|error| error.to_string())?;
+        open_solution_as_a_person(&context, &workbench, &solution).map_err(|outcome| format!("the solution does not open: {outcome:?}"))?;
+        let (client, answering) = context.update(start_automation);
+        answering.detach();
+        let agent = Self { _folder: folder, _host: host, project, context, _workbench: workbench, client, fake_adapter };
+        if !agent.wait_until(|waiting| waiting.call("state_debug_startup-items").0.get("itemCount") == Some(&json!(1))) {
+            return Err("the solution has no program that can be started".to_owned());
+        }
+        for (page, setting) in SWITCHES {
+            let steps =
+                [("tools.options", vec![("page", page)]), ("options.set-value", vec![("setting", setting), ("value", "true")]), ("options.accept", vec![])];
+            for (id, pairs) in steps {
+                let outcome = agent.run_as_a_person(id, &pairs);
+                if outcome != CommandOutcome::Completed {
+                    return Err(format!("the user cannot turn {setting} on with {id}: {outcome:?}"));
+                }
+            }
+        }
+        Ok(agent)
+    }
+
+    /// Runs the command `id` with the arguments `pairs` of names and values as a person does, and lets what it started settle.
+    fn run_as_a_person(&self, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+        let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
+        let outcome = self.context.update(|app| CommandDispatcher::run(CommandId::new(id), &arguments, app));
+        self.context.run_until_parked();
+        outcome
+    }
+
+    /// Calls the MCP tool `name` as the agent, and returns its result and whether it is an error.
+    fn call(&self, name: &str) -> (Value, bool) {
+        let responses = mcp_session(&self.context, &self.client, Vec::new(), &[tool_call(1, name, &json!({}))]);
+        self.context.run_until_parked();
+        tool_result(responses.first())
+    }
+
+    /// Returns the state `debug.session` as the agent reads it.
+    fn session(&self) -> Value {
+        self.call("state_debug_session").0
+    }
+
+    /// Returns the newest start of the state `debug.starts` as the agent reads it.
+    fn newest_start(&self) -> Value {
+        self.call("state_debug_starts").0.pointer("/starts/0").cloned().unwrap_or_default()
+    }
+
+    /// Lets what waits happen and time pass until `is_done` holds, which depends on other threads and programs, and returns whether it ever does.
+    fn wait_until(&self, is_done: impl Fn(&Self) -> bool) -> bool {
+        let deadline = Instant::now() + WAIT_LIMIT;
+        loop {
+            self.context.run_until_parked();
+            if is_done(self) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::park_timeout(Duration::from_millis(5));
+            self.context.executor().advance_clock(Duration::from_millis(5));
+        }
+    }
+
+    /// Waits until the agent reads that the session is in `state` after `pause_count` pauses, and returns whether it got there in time.
+    fn wait_for_session(&self, state: &str, pause_count: u64) -> bool {
+        self.wait_until(|waiting| {
+            let read = waiting.session();
+            read.get("state") == Some(&json!(state)) && read.get("pauseCount") == Some(&json!(pause_count))
+        })
+    }
+
+    /// Starts the startup project under the debugger as the agent, with the tool of Start, and waits until the program runs and the debugger has told its
+    /// process. Returns what the tool returned and the program that the debugger got.
+    ///
+    /// # Errors
+    ///
+    /// Returns what did not happen.
+    fn start_debugging(&self) -> Result<((Value, bool), FakeDebuggedProgram), String> {
+        let starting = self.call("command_debug_start");
+        if !self.wait_until(|waiting| waiting.fake_adapter.start_count() > 0) {
+            return Err(format!("no debugger was started: {starting:?}, {}", self.newest_start()));
+        }
+        let program = self.fake_adapter.next_program().ok_or_else(|| "the debugger that was started has no program".to_owned())?;
+        if !self.wait_until(|waiting| waiting.session().get("processId").is_some()) || !self.wait_for_session("running", 0) {
+            return Err(format!("the program does not run: {}", self.session()));
+        }
+        Ok((starting, program))
+    }
+}
+
+/// Returns the fields `names` of `state`, null for one that is not there.
+fn fields(state: &Value, names: &[&str]) -> Vec<Value> {
+    names.iter().map(|name| state.get(*name).cloned().unwrap_or_default()).collect()
+}
+
+/// Returns how often the debugger of `program` was asked to step over a call.
+fn step_over_count(program: &FakeDebuggedProgram) -> usize {
+    program.requests().iter().filter(|request| matches!(request, AdapterRequest::StepOver { .. })).count()
+}
+
+/// Covers DEBUGRUN-071, DEBUGRUN-073 and DEBUGRUN-075 to DEBUGRUN-078 through MCP (AGENTS.md rules 61 and 62): once the user has turned MCP and Run Programs
+/// on by hand, an agent starts the startup project under the debugger with the tool of Start, reads in `debug.session` and `debug.starts` how far it is, and
+/// ends the session with the tool of Stop Debugging. Continue fails before there is a session, and says that the session is stopped.
+#[test]
+fn serve_mcp_when_the_user_has_turned_run_programs_on_should_let_an_agent_start_and_end_a_debugging_session() {
+    // Arrange
+    let agent = DebuggingAgent::with_run_programs_on().expect("the agent can be set up");
+
+    // Act
+    let too_early = agent.call("command_debug_continue");
+    let started = agent.start_debugging();
+    let (running, start_while_running) = (agent.session(), agent.newest_start());
+    let stopping = agent.call("command_debug_stop-debugging");
+    let has_ended = agent.wait_until(|waiting| waiting.session().get("state") == Some(&json!("stopped")));
+    let (ended, start_afterwards) = (agent.session(), agent.newest_start());
+
+    // Assert
+    assert!(too_early.1 && too_early.0.to_string().contains("stopped"), "continuing without a session: {too_early:?}");
+    let (starting, _program) = started.expect("the session starts");
+    assert_eq!((starting.0.get("kind"), starting.0.get("operation"), starting.1), (Some(&json!("started")), Some(&json!(1)), false), "{starting:?}");
+    let project_text = json!(agent.project.to_string_lossy());
+    assert_eq!(fields(&running, &["state", "startNumber", "project", "name"]), [json!("running"), json!(1), project_text, json!("Zeta")], "{running}");
+    assert_eq!(fields(&start_while_running, &["number", "state", "withDebugger"]), [json!(1), json!("running"), json!(true)], "{start_while_running}");
+    assert_eq!(start_while_running.get("processId"), running.get("processId"), "the start tells the process of the debugged program");
+    assert_eq!((stopping.0.get("kind"), stopping.1), (Some(&json!("completed")), false), "{stopping:?}");
+    assert!(has_ended, "the session ends: {ended}");
+    assert_eq!((ended.pointer("/lastEnd/startNumber"), ended.pointer("/lastEnd/how")), (Some(&json!(1)), Some(&json!("stopped"))), "{ended}");
+    assert_eq!(fields(&start_afterwards, &["number", "state"]), [json!(1), json!("ended")], "{start_afterwards}");
+    assert_eq!(agent.fake_adapter.start_count(), 1, "one debugger was started");
+}
+
+/// Covers DEBUGRUN-030, DEBUGRUN-071 and DEBUGRUN-075 to DEBUGRUN-077 through MCP (AGENTS.md rules 61 and 62): an agent reads why and how often the session
+/// has paused, steps over a call, lets the program run on and pauses it, and the debugger is asked each time. The fake debugger pauses by itself after a step
+/// and when it is asked to. A step while the program runs fails, says that the session is running, and asks the debugger nothing.
+#[test]
+fn serve_mcp_when_a_session_pauses_should_let_an_agent_read_why_and_step_continue_and_break() {
+    // Arrange
+    let agent = DebuggingAgent::with_run_programs_on().expect("the agent can be set up");
+    let (_, program) = agent.start_debugging().expect("the session starts");
+
+    // Act
+    let too_early = agent.call("command_debug_step-over");
+    let step_count_before = step_over_count(&program);
+    program.pause("breakpoint");
+    let at_breakpoint = (agent.wait_for_session("paused", 1), agent.session());
+    let stepping = agent.call("command_debug_step-over");
+    let after_step = (agent.wait_for_session("paused", 2), agent.session());
+    let continuing = agent.call("command_debug_continue");
+    let is_running_on = agent.wait_for_session("running", 2);
+    let breaking = agent.call("command_debug_break-all");
+    let after_break = (agent.wait_for_session("paused", 3), agent.session());
+
+    // Assert
+    assert!(too_early.1 && too_early.0.to_string().contains("running"), "stepping while the program runs: {too_early:?}");
+    assert_eq!(step_count_before, 0, "the step that failed asked the debugger nothing");
+    for (reason, (is_paused, read)) in [("breakpoint", &at_breakpoint), ("step", &after_step), ("break", &after_break)] {
+        assert!(is_paused, "{reason}: {read}");
+        assert_eq!(fields(read, &["pauseReason", "pausedThread"]), [json!(reason), json!(1)], "{read}");
+    }
+    for (name, result) in [("Step Over", &stepping), ("Continue", &continuing), ("Break All", &breaking)] {
+        assert_eq!((result.0.get("kind"), result.1), (Some(&json!("completed")), false), "{name}: {result:?}");
+    }
+    assert!(is_running_on, "the program runs on after Continue: {}", agent.session());
+    let requests = program.requests();
+    assert_eq!(step_over_count(&program), 1, "the debugger was asked to step once");
+    assert!(requests.iter().any(|request| matches!(request, AdapterRequest::Resume { .. })), "the debugger was asked to let the program run on: {requests:?}");
+    assert!(requests.iter().any(|request| matches!(request, AdapterRequest::Pause { .. })), "the debugger was asked to pause the program: {requests:?}");
+}
