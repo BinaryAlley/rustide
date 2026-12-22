@@ -154,6 +154,29 @@ fn find_layer_violations_when_feature_crate_depends_on_a_feature_crate_should_re
     );
 }
 
+/// Covers AGENTS.md rule 21 with the fixtures of a crate (docs/technical/templates/RustTestConventions.md): a feature crate's integration tests use its own
+/// fixtures through a dev-dependency on itself, which is no dependency on another feature crate.
+#[test]
+fn find_layer_violations_when_a_feature_crate_uses_its_own_fixtures_in_its_tests_should_return_none() {
+    // Arrange
+    let metadata = WorkspaceMetadata::from_json(
+        br#"{"packages":[
+            {"name":"rustide-user-interface","id":"interface","dependencies":[],"features":{}},
+            {"name":"rustide-solution-explorer","id":"explorer","dependencies":[
+                {"name":"rustide-user-interface","kind":null,"optional":false},
+                {"name":"rustide-solution-explorer","kind":"dev","optional":false}
+            ],"features":{"fixtures":[]}}
+        ],"workspace_members":["interface","explorer"]}"#,
+    )
+    .expect("the metadata is valid");
+
+    // Act
+    let violations = find_layer_violations(&metadata);
+
+    // Assert
+    assert_eq!(violations, []);
+}
+
 #[test]
 fn find_layer_violations_when_dependency_is_outside_the_workspace_should_ignore_it() {
     // Arrange

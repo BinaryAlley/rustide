@@ -69,8 +69,9 @@ impl fmt::Display for LayerViolation {
 
 /// Returns every way in which the crates in `metadata` break the layer table, in the order the crates and their dependencies are listed.
 ///
-/// Dependencies on crates outside the workspace are not checked. A dependency on a workspace crate missing from the table is reported once, as that crate
-/// being unlisted.
+/// Dependencies on crates outside the workspace are not checked, and neither is a crate's dev-dependency on itself, with which its integration tests use its
+/// own fixtures: it is no dependency on another crate. A dependency on a workspace crate missing from the table is reported once, as that crate being
+/// unlisted.
 pub fn find_layer_violations(metadata: &WorkspaceMetadata) -> Vec<LayerViolation> {
     let mut violations = Vec::new();
     for package in metadata.packages() {
@@ -78,7 +79,11 @@ pub fn find_layer_violations(metadata: &WorkspaceMetadata) -> Vec<LayerViolation
             violations.push(LayerViolation::UnlistedCrate { crate_name: package.name().to_owned() });
             continue;
         };
-        for dependency in package.dependencies().iter().filter(|dependency| metadata.contains_package(dependency.name())) {
+        let is_checked = |dependency: &&PackageDependency| {
+            let is_on_itself_for_tests = dependency.is_development() && dependency.name() == package.name();
+            metadata.contains_package(dependency.name()) && !is_on_itself_for_tests
+        };
+        for dependency in package.dependencies().iter().filter(is_checked) {
             if let Some(dependency_role) = CrateRole::of_crate(dependency.name())
                 && let Some(violation) = check_dependency(package, crate_role, dependency, dependency_role)
             {
