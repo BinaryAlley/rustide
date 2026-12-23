@@ -163,6 +163,18 @@ The stages are shared by the three specs of this folder.
   message is at most 16 MiB long; a longer one counts as breaking down, and is not read.
 - **DEBUGRUN-027** (stage 1) — **A request that is no longer wanted** is cancelled at the debugger, and an answer that
   comes all the same is dropped (decision; AGENTS.md rule 26 asks the same of the language host).
+  - **What is no longer wanted** (decision): what Rustide asked about a pause that is over, which is the frames of the
+    thread that paused, the exception, and the scopes and variables of a frame. The debugger's names for them hold only
+    while the program stands still, so a late answer says nothing about the program as it is. A pause is over when the
+    debugger says that the program runs on, or that it has paused anew.
+  - **What stays wanted** (decision): what a command asked for (running on, a step, pausing) and the breakpoints that
+    the debugger was told. Their answers say what the session shows, so Rustide waits for them. When a session ends,
+    nothing is cancelled: its debugger is ended with it (DEBUGRUN-029).
+  - **How** (decision): Rustide sends the protocol's `cancel` with the number of the request, and waits for nothing. A
+    cancelled request no longer waits, so the 20 seconds of DEBUGRUN-026 do not run for it any more, and they never run
+    for the `cancel` itself. Rustide does not ask first whether the debugger can cancel: one that cannot refuses the
+    `cancel`, or answers the request all the same, and either is dropped and changes nothing. A late answer is dropped
+    by the number of its request, without a look at what it holds.
 - **DEBUGRUN-028** (stage 1) — **Closing during a session** (inferred that the product asks; the words and the answers
   are a decision). File > Exit, closing the main window and File > Close Solution do not go on while there is a
   session. They ask first, with a question (QUESTION-050) of the kind `debug.stop-before-closing` before the solution
