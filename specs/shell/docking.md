@@ -220,6 +220,23 @@ questions.
   the bottom, also when it was hidden together with the others of its tab group. Their names are on the edge of the main
   window already (DOCK-041), right beside it, and the user changes between them there (operator, 2026-12-19). When the
   group is docked again, its tabs are back, with the window that was in view selected.
+- **DOCK-060** — **Resizing a window slid into view** (operator, 2026-12-23: the resize pointer showed at the edge of a
+  docked window at the bottom, and not at that of one that is not pinned). A window slid into view is resized like a
+  docked one (DOCK-019). Beside its inner edge, the one toward the documents, lies a splitter as wide as the one beside a
+  docked pane, with the same pointer over it: the one for resizing up and down where the window is at the bottom or top
+  edge of the main window, and the one for resizing left and right where it is at the left or right edge. Dragging the
+  splitter moves the inner edge with the pointer, so that the window grows or shrinks; its other edges stay.
+  - The splitter is not drawn, and the documents show through it (decision, until open question 21 is answered). A
+    press on it is not a click outside the window: the window stays in view and keeps the focus.
+  - The size is a share of the width or height of the area that holds the panes, at least 5% and at most 95% of it, as
+    for a splitter between panes. It belongs to the hidden tab group: each of its windows slides into view at that size
+    from then on (DOCK-048). Until the user resizes it, a window slides into view at the size it had so far.
+  - The size is not kept with the layout (DOCK-049): it lasts until Rustide exits, and Reset Window Layout (DOCK-036)
+    forgets it. Whether it is to be kept is open question 22.
+  - Esc during the drag ends it, and the window keeps the size it has by then, like a splitter (DOCK-059).
+  - The command is `window.resize-slid-out-window` with the share. Without a window slid into view it refuses and says
+    so. Agents can run it too, as it changes nothing but a size on the screen. The state `shell.docking` gives the share
+    as `slidOutShare`, which is empty while no window is slid into view or the one that is has not been resized.
 
 ### First place and title
 
@@ -432,4 +449,8 @@ scale (100%, MAINWIN measurements; inferred).
 20. When an edge has no auto-hidden windows, does its strip disappear and give its 31 px to the dock area? When the
     tabs are longer than the edge, what happens (clipping, scrolling, an overflow button)?
 21. Does the slid-out window cover the document well from the edge of the strip, and how wide or tall is it (its
-    docked size)? Please capture an auto-hidden window slid into view.
+    docked size)? Please capture an auto-hidden window slid into view. Is there a gap of frame background at its inner
+    edge, as beside a docked pane (DOCK-019)? DOCK-060 has a splitter there that is not drawn.
+22. Is the size that the user gives a window slid into view (DOCK-060) kept across restarts, like the sizes of docked
+    windows (DOCK-049)? Is it a size of its own, as DOCK-060 has it, or the size that the window has when it is docked
+    again?
