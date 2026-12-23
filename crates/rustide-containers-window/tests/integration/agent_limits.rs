@@ -593,8 +593,9 @@ fn answer_question_when_an_agent_with_the_permission_answers_remove_should_remov
     assert!(matches!(changing_calls(&shell).as_slice(), [removal] if allowed.contains(removal)), "{:?}", changing_calls(&shell));
 }
 
-/// Covers CONTAINERS-102 and CONTAINERS-104 (edge case "A question is open and the list is read again"): the answer `remove` acts on the container that
-/// the question was asked about, not on the one that has its name by now.
+/// Covers CONTAINERS-102, CONTAINERS-104 and CONTAINERS-121 (edge case "A question is open and the list is read again"): the answer `remove` acts on the
+/// container that the question was asked about, not on the one that has its name by now. The command that gives the answer returns no number: the action
+/// that the answer started is the newest one of the window's state when that command has returned.
 #[test]
 fn answer_question_when_the_list_was_read_again_should_remove_what_was_asked_about() {
     // Arrange
@@ -604,15 +605,22 @@ fn answer_question_when_the_list_was_read_again_should_remove_what_was_asked_abo
     refresh(&shell);
     let is_listed = |waiting: &ContainersShell| rows_of_kind(waiting, "container").iter().any(|row| text(row, "/id") == OTHER_ID);
     assert!(shell.wait_until(is_listed), "the list that was read again shows");
+    let earlier = shell.state(WINDOW_STATE).pointer("/operations").and_then(Value::as_array).cloned().unwrap_or_default();
 
     // Act
     let outcome = answer(&shell, "remove");
 
     // Assert
-    let end = finish(&shell, outcome);
+    let newest = shell.state(WINDOW_STATE).pointer("/operations/0").cloned().unwrap_or_default();
+    let number = newest.get("number").and_then(Value::as_u64);
+    let is_new = number.is_some() && !earlier.iter().any(|action| action.get("number").and_then(Value::as_u64) == number);
     let allowed = [format!("container rm {DATABASE_ID}"), format!("container rm --force {DATABASE_ID}")];
     assert!(matches!(asked, CommandOutcome::Asked { .. }), "{asked:?}");
-    assert!(!end.has_failed, "{end:?}");
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert!(is_new, "the newest action is not one that the answer started: {newest}, and before the answer: {earlier:?}");
+    assert_eq!((text(&newest, "/action").as_str(), text(&newest, "/target").as_str()), ("containers.remove", "database"), "{newest}");
+    let end = shell.wait_for_operation(number.unwrap_or_default());
+    assert_eq!(text(&end, "/state"), "done", "{end}");
     assert!(matches!(changing_calls(&shell).as_slice(), [removal] if allowed.contains(removal)), "{:?}", changing_calls(&shell));
 }
 
