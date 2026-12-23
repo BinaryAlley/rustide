@@ -12,6 +12,7 @@ mod editor_context_menu;
 mod error_list_window;
 mod escape_in_tool_windows;
 mod exiting;
+mod files_of_tests_and_agents;
 mod floating_window_shortcuts;
 mod focus_after_closing;
 mod git_changes_window;
