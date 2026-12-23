@@ -57,6 +57,12 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the conf
   disabled at rest, glyph and arrow in dark gray; public documentation: it applies changes to the running program). A
   program that was started without the debugger does not count as running here: Rustide does not follow it as a session,
   and the controls stay as they are at rest (decision).
+- **STARTBAR-007** (stage R1) — **No glyph is empty** (operator, 2026-12-23): Start Without Debugging shows its glyph,
+  the outlined triangle of the section Icons, wherever the command is shown with one: on its toolbar button and on its
+  row of the Debug menu (DEBUGRUN-013), as Start shows the filled triangle. An icon whose drawing holds nothing leaves
+  an empty place there, and nothing in the window says so. Therefore the export of the icons
+  (`build/export-icons.ps1`) refuses such a drawing: when an exported image of any size has no visible pixel, the
+  export stops with an error that names every such icon, and the icons exported before stay in their place.
 
 ### Startup item
 
