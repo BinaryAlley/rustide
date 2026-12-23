@@ -86,7 +86,7 @@ fn go_to_definition_when_the_definition_is_in_another_file_should_open_it_and_se
     assert_eq!((calls[0].2, calls[0].3), (rustide_text::ByteOffset::new(12), SymbolRelation::Definition));
     assert_eq!(fixture.active_path(), Some(target.to_string_lossy().into_owned()));
     assert_eq!(fixture.status(), "ready");
-    assert_eq!(fixture.selection(), (6, 12), "the name Target is selected");
+    assert_eq!(fixture.selection(), (12, 6), "the name Target is selected, with the caret at its start");
 }
 
 /// Covers GODEF-002 and GODEF-005: a definition in the same file selects it, and the request carries the current version and text.
@@ -114,7 +114,7 @@ fn go_to_definition_when_the_definition_is_in_the_same_file_should_select_it() {
     assert_eq!(calls[0].1.to_text(), text);
     assert_eq!(calls[0].2, rustide_text::ByteOffset::new(26));
     assert_eq!(fixture.active_path(), Some(source.to_string_lossy().into_owned()));
-    assert_eq!(fixture.selection(), (6, 12));
+    assert_eq!(fixture.selection(), (12, 6));
 }
 
 /// Covers GODEF-001 to GODEF-003 and GODEF-005: Go To Definition and Go To Base ask for their relation and go to what the service returns.
@@ -142,7 +142,7 @@ fn symbol_navigation_commands_when_given_a_destination_should_ask_for_their_rela
         assert_eq!(calls.last().map(|call| call.3), Some(relation), "{command}");
         assert_eq!(calls.last().map(|call| call.2), Some(rustide_text::ByteOffset::new(0)), "{command}");
         assert_eq!(fixture.active_path(), Some(target.to_string_lossy().into_owned()), "{command}");
-        assert_eq!(fixture.selection(), (6, 12), "{command}");
+        assert_eq!(fixture.selection(), (12, 6), "{command}");
     }
 }
 
@@ -362,7 +362,7 @@ fn simulate_keystrokes_when_the_navigation_keys_are_pressed_should_run_their_com
             assert_eq!(results_state(&shell.fixture).get("isShown"), Some(&json!(true)), "keys: {keys}");
         } else {
             assert_eq!(shell.fixture.active_path(), Some(target.to_string_lossy().into_owned()), "keys: {keys}");
-            assert_eq!(shell.fixture.selection(), (6, 12), "keys: {keys}");
+            assert_eq!(shell.fixture.selection(), (12, 6), "keys: {keys}");
         }
     }
 }
@@ -392,7 +392,7 @@ fn symbol_navigation_when_given_a_path_should_act_on_that_document() {
     assert_eq!(calls[0].1.to_text(), "class Use;\n");
     assert_eq!(calls[0].2, rustide_text::ByteOffset::new(3));
     assert_eq!(fixture.active_path(), Some(target.to_string_lossy().into_owned()));
-    assert_eq!(fixture.selection(), (6, 12));
+    assert_eq!(fixture.selection(), (12, 6));
 }
 
 /// Covers GODEF-001: without a language service the command fails and nothing moves.
@@ -516,7 +516,7 @@ fn symbol_navigation_when_a_new_request_starts_or_the_document_closes_should_can
     // Assert
     assert_eq!(first_started, 1);
     assert!(first_cancelled, "the first request is cancelled when the second starts");
-    assert_eq!(fixture.selection(), (6, 12), "the second request still went to its destination");
+    assert_eq!(fixture.selection(), (12, 6), "the second request still went to its destination");
 
     // Arrange: closing the document cancels its pending request.
     let closing_fixture = EditorFixture::new().expect("the shell can be set up");
@@ -593,7 +593,7 @@ fn pointer_down_when_a_click_carries_the_chosen_modifier_should_go_to_the_defini
         let calls = service.symbol_location_calls().len();
         if should_navigate {
             assert_eq!(active, target.to_string_lossy(), "case: {case}");
-            assert_eq!(shell.fixture.selection(), (6, 12), "case: {case}");
+            assert_eq!(shell.fixture.selection(), (12, 6), "case: {case}");
             assert_eq!(calls, 1, "case: {case}");
         } else {
             assert_eq!(active, source, "case: {case}");
@@ -629,6 +629,6 @@ fn context_menu_when_go_to_definition_is_chosen_should_go_to_the_definition() {
 
     // Assert
     assert_eq!(shell.fixture.active_path(), Some(target.to_string_lossy().into_owned()));
-    assert_eq!(shell.fixture.selection(), (6, 12));
+    assert_eq!(shell.fixture.selection(), (12, 6));
     assert_eq!(service.symbol_location_calls().len(), 1);
 }

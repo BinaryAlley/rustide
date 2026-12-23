@@ -1812,6 +1812,10 @@ impl rustide_user_interface::DocumentView for EditorView {
         self.go_to_navigation_place(range, context);
     }
 
+    fn select_range_from_end(&mut self, range: Range<TextPosition>, context: &mut Context<'_, Self>) {
+        self.go_to_navigation_name(range, context);
+    }
+
     fn text_surface(view: &Entity<Self>) -> Option<TextSurfaceHandle> {
         Some(TextSurfaceHandle::new(view))
     }

@@ -80,6 +80,7 @@ mod question_service;
 mod quiet_moments;
 mod recent_solutions;
 mod saving_before_closing;
+mod selecting_document_view;
 mod settings_registry;
 mod shared_search;
 mod shell_commands;

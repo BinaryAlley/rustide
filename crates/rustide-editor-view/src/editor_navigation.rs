@@ -59,14 +59,26 @@ impl EditorView {
         self.go_to_place(range, PlaceToShow::Caret, NavigationReport::Edits, context);
     }
 
+    /// Makes `range` the only selection as [`EditorView::go_to_navigation_place`] does, but from its end to its start, so that the caret is at its start:
+    /// where going to a symbol leaves the caret in the name that it selects (GODEF-002).
+    pub(crate) fn go_to_navigation_name(&mut self, range: Range<TextPosition>, context: &mut Context<'_, Self>) {
+        self.select_place(range.end, range.start, PlaceToShow::Caret, NavigationReport::Edits, context);
+    }
+
     /// Makes `range` the only selection as [`EditorView::go_to_navigation_place`] does, scrolls to `place` and reports `report` to the navigation history.
     pub(crate) fn go_to_place(&mut self, range: Range<TextPosition>, place: PlaceToShow, report: NavigationReport, context: &mut Context<'_, Self>) {
+        self.select_place(range.start, range.end, place, report, context);
+    }
+
+    /// Makes the text between `from` and `to` the only selection, with the caret at `to`, which may stand before `from`. It expands the collapsed regions that
+    /// hide the two, scrolls to `place` and reports `report` to the navigation history.
+    fn select_place(&mut self, from: TextPosition, to: TextPosition, place: PlaceToShow, report: NavigationReport, context: &mut Context<'_, Self>) {
         let Ok(model) = self.model_mut() else {
             tracing::debug!(path = %self.file_path().display(), "a place in a document that is not open yet was not reached");
             return;
         };
         let snapshot = model.snapshot();
-        let (anchor, head) = (snapshot.offset_of(range.start), snapshot.offset_of(range.end));
+        let (anchor, head) = (snapshot.offset_of(from), snapshot.offset_of(to));
         for end in [anchor, head] {
             expand_regions_hiding(model, end);
         }

@@ -136,6 +136,6 @@ fn answer_request_when_going_to_definition_should_open_the_target_and_select_the
         .cloned()
         .unwrap_or_default();
     let selection = target_document.pointer("/state/selection").cloned().unwrap_or_default();
-    assert_eq!((selection.get("anchor").and_then(Value::as_u64), selection.get("head").and_then(Value::as_u64)), (Some(6), Some(12)));
+    assert_eq!((selection.get("anchor").and_then(Value::as_u64), selection.get("head").and_then(Value::as_u64)), (Some(12), Some(6)));
     assert_eq!(service.symbol_location_calls().len(), 1);
 }

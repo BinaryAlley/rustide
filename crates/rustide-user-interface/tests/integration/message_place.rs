@@ -1,10 +1,19 @@
-//! Integration tests for going to the places of messages and entries: while a document loads, and after it was closed (ERRORLIST-033, OUTPUT-052).
+//! Integration tests for going to the places of messages and entries: while a document loads, and after it was closed (ERRORLIST-033, OUTPUT-052), and for
+//! going to the name of a symbol (GODEF-002).
 
-use std::{cell::RefCell, env, fs, path::Path, rc::Rc};
+use std::{
+    cell::RefCell,
+    env, fs,
+    ops::Range,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui::{App, AppContext as _, Entity};
+use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_user_interface::{
-    DocumentEditorFactory, DocumentEntry, DocumentFocus, DocumentView as _, ErrorListService, OutputService, go_to_place, register_document_editor,
+    DocumentEditorFactory, DocumentEntry, DocumentFocus, DocumentView as _, ErrorListService, OutputService, go_to_place, open_at_name, open_at_place,
+    register_document_editor,
 };
 use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, OutputEntry, OutputMessage, Severity, SourcePosition};
 use serde_json::json;
@@ -12,6 +21,7 @@ use serde_json::json;
 use crate::{
     file_command_shell::FileCommandShell,
     loading_document_view::{LoadStage, LoadingDocumentView},
+    selecting_document_view::SelectingDocumentView,
 };
 
 /// Covers ERRORLIST-033 and OUTPUT-052: without saving, the edits are gone, and the places are where they were reported; after saving they stay.
@@ -198,4 +208,119 @@ fn go_to_place_when_the_focus_stays_should_show_the_place_and_leave_the_focus_wh
     // Assert
     let expected = [(&first, true), (&second, true), (&first, true), (&first, false)];
     assert_eq!(reached, expected.map(|(path, has_kept_focus)| (Ok(()), Some(path.clone()), has_kept_focus)));
+}
+
+/// The views that the editor for `.named` files created, oldest first.
+type SelectingViews = Rc<RefCell<Vec<Entity<SelectingDocumentView>>>>;
+
+/// The selection of a document and the place of its caret, each `None` while the document has no caret.
+type Reached = (Option<Range<TextPosition>>, Option<TextPosition>);
+
+/// Returns the shell with an editor for `.named` files, whose documents hold a comment over the line `class Shelf { }` and keep both ends of what is
+/// selected in them. If `is_loading` says so, a document is still being read until the test ends that.
+///
+/// # Errors
+///
+/// Returns why the shell could not be set up.
+fn shell_that_selects(is_loading: bool) -> Result<(FileCommandShell, SelectingViews), String> {
+    let shell = FileCommandShell::new()?;
+    let created = SelectingViews::default();
+    let factory_created = Rc::clone(&created);
+    let open = Rc::new(move |opened_path, open_app: &mut App| {
+        let view = open_app.new(|view_context| SelectingDocumentView::new(opened_path, &["// a shelf", "class Shelf { }"], is_loading, view_context));
+        factory_created.borrow_mut().push(view.clone());
+        DocumentEntry::new(&view, open_app)
+    });
+    shell.context.update(|app| {
+        register_document_editor(app, DocumentEditorFactory { id: "selecting", can_open: |name| name.extension().is_some_and(|end| end == "named"), open });
+    });
+    Ok((shell, created))
+}
+
+/// Returns where the name `Shelf` stands in a document of [`shell_that_selects`], as a language service names it and as positions in the text.
+fn shelf_name() -> (Range<SourcePosition>, Range<TextPosition>) {
+    let in_text = |column| TextPosition::new(LineIndex::new(1), ByteOffset::new(column));
+    (SourcePosition { line: 2, column: Some(7) }..SourcePosition { line: 2, column: Some(12) }, in_text(6)..in_text(11))
+}
+
+/// Returns what is selected in the document at `path` and where its caret is, or `None` when no such document is open.
+fn reached_in(shell: &FileCommandShell, path: &Path) -> Option<Reached> {
+    shell.context.read(|app| shell.documents.read(app).find(path).map(|entry| (entry.selected_range(app), entry.caret_position(app))))
+}
+
+/// Covers GODEF-002: going to a name opens its file and selects the name with the caret at its start, where going to a place leaves the caret at its end.
+#[test]
+fn open_at_name_when_the_document_opens_should_select_the_name_with_the_caret_at_its_start() {
+    // Arrange
+    let (shell, _) = shell_that_selects(false).expect("the shell can be set up");
+    let path = env::temp_dir().join("Shelf.named");
+    let (name, selected) = shelf_name();
+
+    // Act
+    let to_name = shell.context.update(|app| open_at_name(&shell.documents, &path, name.clone(), app));
+    let at_name = reached_in(&shell, &path);
+    let to_place = shell.context.update(|app| open_at_place(&shell.documents, &path, Some(name), app));
+    let at_place = reached_in(&shell, &path);
+
+    // Assert
+    assert_eq!((to_name, to_place), (Ok(()), Ok(())));
+    assert_eq!(shell.tabs(), (vec![path.clone()], Some(path)), "the file is open once, and in front");
+    assert_eq!(at_name, Some((Some(selected.clone()), Some(selected.start))));
+    assert_eq!(at_place, Some((Some(selected.clone()), Some(selected.end))), "a place that is no name keeps the caret at its end");
+}
+
+/// Covers GODEF-002: a name without a length is a place for the caret, and nothing is selected there.
+#[test]
+fn open_at_name_when_the_name_is_empty_should_put_the_caret_there() {
+    // Arrange
+    let (shell, _) = shell_that_selects(false).expect("the shell can be set up");
+    let path = env::temp_dir().join("Shelf.named");
+    let (name, selected) = shelf_name();
+
+    // Act
+    let outcome = shell.context.update(|app| open_at_name(&shell.documents, &path, name.start..name.start, app));
+
+    // Assert
+    assert_eq!(outcome, Ok(()));
+    assert_eq!(reached_in(&shell, &path), Some((Some(selected.start..selected.start), Some(selected.start))));
+}
+
+/// Covers GODEF-002 and OUTPUT-050: while the file of the name is still being read nothing is selected, and once it has been read the name is, with the
+/// caret at its start as well.
+#[test]
+fn open_at_name_when_the_document_is_loading_should_select_the_name_once_it_has_loaded() {
+    // Arrange
+    let (shell, created) = shell_that_selects(true).expect("the shell can be set up");
+    let path = env::temp_dir().join("Shelf.named");
+    let (name, selected) = shelf_name();
+    let outcome = shell.context.update(|app| open_at_name(&shell.documents, &path, name, app));
+    let while_loading = reached_in(&shell, &path);
+    let view = created.borrow().last().cloned().expect("the document was opened");
+
+    // Act
+    shell.context.update(|app| view.update(app, SelectingDocumentView::finish_loading));
+    shell.settle();
+
+    // Assert
+    assert_eq!(outcome, Ok(()));
+    assert_eq!(while_loading, Some((None, None)));
+    assert_eq!(reached_in(&shell, &path), Some((Some(selected.clone()), Some(selected.start))));
+}
+
+/// Covers GODEF-002: a name in a file that no editor opens, or whose path is not absolute, opens nothing, and the caller is told why.
+#[test]
+fn open_at_name_when_the_file_cannot_be_opened_should_say_why_and_open_nothing() {
+    for (case, path) in [("no editor opens it", env::temp_dir().join("Shelf.unknown")), ("the path is not absolute", PathBuf::from("Shelf.named"))] {
+        // Arrange
+        let (shell, created) = shell_that_selects(false).expect("the shell can be set up");
+        let (name, _) = shelf_name();
+
+        // Act
+        let outcome = shell.context.update(|app| open_at_name(&shell.documents, &path, name, app));
+        shell.settle();
+
+        // Assert
+        assert!(outcome.as_ref().is_err_and(|why| !why.is_empty()), "case: {case}: {outcome:?}");
+        assert_eq!((shell.tabs(), created.borrow().len()), ((Vec::new(), None), 0), "case: {case}");
+    }
 }

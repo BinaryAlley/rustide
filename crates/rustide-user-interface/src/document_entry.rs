@@ -8,7 +8,7 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{AnyView, App, Entity, FocusHandle, Global, SharedString, Subscription, Task};
+use gpui::{AnyView, App, Context, Entity, FocusHandle, Global, SharedString, Subscription, Task};
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
@@ -100,6 +100,8 @@ pub struct DocumentEntry {
     selected_range: DocumentReader<Option<Range<TextPosition>>>,
     /// Selects a range.
     select_range: DocumentSelector,
+    /// Selects a range from its end to its start, which leaves the caret at its start.
+    select_range_from_end: DocumentSelector,
     /// The text for features that mark it or put a box over it, or `None` when the editor shows none.
     text_surface: Option<TextSurfaceHandle>,
     /// Reads how many steps can be undone or redone.
@@ -144,7 +146,6 @@ impl DocumentEntry {
         let line_view = view.clone();
         let text_view = view.clone();
         let selection_view = view.clone();
-        let selecting_view = view.clone();
         let counted_view = view.clone();
         let named_view = view.clone();
         let versioned_view = view.clone();
@@ -174,7 +175,8 @@ impl DocumentEntry {
             line_text: Rc::new(move |line, reader_app| line_view.read(reader_app).line_text(line)),
             text_snapshot: Rc::new(move |reader_app| text_view.read(reader_app).text_snapshot()),
             selected_range: Rc::new(move |reader_app| selection_view.read(reader_app).selected_range()),
-            select_range: Rc::new(move |range, selector_app| selecting_view.update(selector_app, |selecting, context| selecting.select_range(range, context))),
+            select_range: selector(view, V::select_range),
+            select_range_from_end: selector(view, V::select_range_from_end),
             text_surface: V::text_surface(view),
             step_count: Rc::new(move |direction, reader_app| counted_view.read(reader_app).step_count(direction)),
             step_names: Rc::new(move |direction, range, reader_app| named_view.read(reader_app).step_names(direction, range)),
@@ -320,6 +322,12 @@ impl DocumentEntry {
         (self.select_range)(range, app);
     }
 
+    /// Makes `range` the document's only selection as [`Self::select_range`] does, with the caret at its start: where going to a symbol leaves it in the name
+    /// that it selects (GODEF-002).
+    pub fn select_range_from_end(&self, range: Range<TextPosition>, app: &mut App) {
+        (self.select_range_from_end)(range, app);
+    }
+
     /// Returns the text of the document for features that mark it or put a box over it, or `None` when its editor shows none.
     ///
     /// Access is checked here and not again by the handle: one that was taken for the user, such as that of an open box, goes on working while a command of an
@@ -439,4 +447,10 @@ impl DocumentEntry {
     pub fn observe(&self, app: &mut App, callback: Rc<dyn Fn(&mut App)>) -> Subscription {
         (self.observe)(app, callback)
     }
+}
+
+/// Returns what selects a range in the document of `view` by `select`, one of the ways in which a [`DocumentView`] selects a range.
+fn selector<V: DocumentView>(view: &Entity<V>, select: fn(&mut V, Range<TextPosition>, &mut Context<'_, V>)) -> DocumentSelector {
+    let selecting_view = view.clone();
+    Rc::new(move |range, app| selecting_view.update(app, |selecting, context| select(selecting, range, context)))
 }

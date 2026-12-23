@@ -8,7 +8,7 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use rustide_editor::EditorModel;
 use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation};
 use rustide_text::{ByteOffset, TextVersion};
-use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry, StatusMessage, main_document_well, open_at_place};
+use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry, StatusMessage, main_document_well, open_at_name};
 use rustide_workspace::SourcePosition;
 
 use crate::{
@@ -230,10 +230,11 @@ impl EditorView {
         }
     }
 
-    /// Goes to `location` on behalf of `origin`: brings its document to the front and selects the name there (GODEF-002, GODEF-003). The document well refuses
-    /// an agent a file that it may not use, and the status bar says why, since the outcome of the command was given long before.
+    /// Goes to `location` on behalf of `origin`: brings its document to the front and selects the name there, with the caret at its start (GODEF-002,
+    /// GODEF-003). The document well refuses an agent a file that it may not use, and the status bar says why, since the outcome of the command was given long
+    /// before.
     fn go_to_symbol_location(location: SymbolLocation, origin: CommandOrigin, context: &mut Context<'_, Self>) {
-        let place = SourcePosition { line: location.start_line, column: Some(location.start_column) }..SourcePosition {
+        let name = SourcePosition { line: location.start_line, column: Some(location.start_column) }..SourcePosition {
             line: location.end_line,
             column: Some(location.end_column),
         };
@@ -241,7 +242,7 @@ impl EditorView {
         context.defer(move |app| {
             let opened = CommandDispatcher::run_for(app, origin, |origin_app| {
                 let documents = main_document_well(origin_app).ok_or_else(|| "No document well is open.".to_owned())?;
-                open_at_place(&documents, &path, Some(place), origin_app)
+                open_at_name(&documents, &path, name, origin_app)
             });
             if let Err(message) = opened {
                 StatusMessage::set(app, message);

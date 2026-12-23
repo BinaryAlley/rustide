@@ -49,3 +49,21 @@ fn select_range_when_the_editor_selects_nothing_should_put_the_caret_at_the_star
         assert!(entry.text_snapshot(app).is_none());
     });
 }
+
+/// Covers GODEF-002: a document whose editor selects nothing is still gone to when the name of a symbol in it is.
+#[test]
+fn select_range_from_end_when_the_editor_selects_nothing_should_put_the_caret_at_the_start() {
+    // Arrange
+    let context = TestAppContext::single();
+    let entry = context.update(|app| {
+        let view = app.new(|view_context| FakeDocumentView::new(Path::new("/work/image.png"), view_context));
+        DocumentEntry::new(&view, app)
+    });
+    let at = |line, column| TextPosition::new(LineIndex::new(line), ByteOffset::new(column));
+
+    // Act
+    context.update(|app| entry.select_range_from_end(at(2, 3)..at(2, 8), app));
+
+    // Assert
+    context.read(|app| assert_eq!((entry.selected_range(app), entry.caret_position(app)), (Some(at(2, 3)..at(2, 3)), Some(at(2, 3)))));
+}
