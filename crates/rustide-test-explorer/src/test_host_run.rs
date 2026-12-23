@@ -2,6 +2,7 @@
 
 use std::{
     io::{self, Write},
+    mem,
     sync::Arc,
     thread,
 };
@@ -131,8 +132,14 @@ struct HostLink {
 
 impl TestHostRun {
     /// Starts a process with `connect`, asks it for `request`, and returns the run with what receives everything the process says about the request. The last
-    /// thing received is [`TestHostEvent::Ended`]. The texts of the process go to `output`.
-    pub(crate) fn start(request: TestHostRequest, connect: TestHostConnector, output: TestHostOutput) -> (Arc<Self>, Receiver<TestHostEvent>) {
+    /// thing received is [`TestHostEvent::Ended`]. The texts of the process go to `output`. `presence` is dropped when the process is gone, however the work
+    /// ended.
+    pub(crate) fn start(
+        request: TestHostRequest,
+        connect: TestHostConnector,
+        output: TestHostOutput,
+        presence: Sender<()>,
+    ) -> (Arc<Self>, Receiver<TestHostEvent>) {
         let (events, received) = async_channel::bounded(MAXIMUM_PENDING_EVENT_COUNT);
         let TestHostOutput { text, heading, predecessors } = output;
         let run = Arc::new(Self { request, events, link: Mutex::default(), output: Mutex::new(Some(text)) });
@@ -145,6 +152,7 @@ impl TestHostRun {
             listening_run.begin_output(heading);
             let ending = listening_run.follow(&connect);
             listening_run.finish(ending);
+            drop(presence);
         });
         (run, received)
     }
@@ -198,6 +206,13 @@ impl TestHostRun {
     pub(crate) fn end_by_force(self: &Arc<Self>) {
         let ending_run = Arc::clone(self);
         self.spawn_or_fail("test host end", move || ending_run.finish(TestHostEnding::Cancelled));
+    }
+
+    /// Ends the process by force without waiting until it is gone, also one that is only being started and comes later. Nothing is told any more, so that
+    /// the thread that listens to the process does not wait for somebody who takes over what it says.
+    pub(crate) fn give_up(&self) {
+        self.end_process();
+        self.events.close();
     }
 
     /// Starts the process, asks it for the request, and follows what it says until it says how its work ended or can be understood no longer.
@@ -318,19 +333,16 @@ impl TestHostRun {
         self.events.send_blocking(event).is_err().then_some(TestHostEnding::Cancelled)
     }
 
-    /// Ends the process, if it still runs, waits until it is gone, and tells how the work ended. Only the first ending is told.
+    /// Ends the process, if it still runs, waits until it is gone, and tells how the work ended. Only the first ending is told. The process is ended also
+    /// when that was told before: it can have been started only after the work was ended by force (TESTEXP-039).
     ///
     /// A run counts as ended when its process is gone, so that nothing uses the built files any more by then (TESTEXP-039). Finding tests is over as soon
     /// as the host has said so, and its process is ended afterwards: so the list is complete in the moment in which nothing is being found any more.
     fn finish(&self, ending: TestHostEnding) {
-        {
-            let mut link = self.link.lock();
-            if link.is_finished {
-                return;
-            }
-            link.is_finished = true;
-        }
-        if matches!(ending, TestHostEnding::Discovered(_)) {
+        let is_told = mem::replace(&mut self.link.lock().is_finished, true);
+        if is_told {
+            self.end_and_wait();
+        } else if matches!(ending, TestHostEnding::Discovered(_)) {
             self.tell(ending);
             self.end_and_wait();
         } else {
@@ -348,19 +360,22 @@ impl TestHostRun {
 
     /// Ends the process, if it still runs, and waits until it is gone.
     fn end_and_wait(&self) {
-        if let Some(Err(error)) = self.end_process().map(|process| process.wait()) {
-            tracing::warn!(%error, "it is not known whether the test host has ended");
+        let Some(process) = self.end_process() else { return };
+        match process.wait() {
+            // Whoever asks again finds no process to end.
+            Ok(_) => self.link.lock().process = None,
+            Err(error) => tracing::warn!(%error, "it is not known whether the test host has ended"),
         }
     }
 
-    /// Ends the process with everything it started, or keeps it from being used when it has not started yet. Returns it when it can be waited for. Whoever
-    /// asks again finds no process to end.
+    /// Ends the process with everything it started, or keeps it from being used when it has not started yet. Returns it when it can be waited for. It stays
+    /// known until somebody has waited for it, so that whoever waits does so also when another has ended it.
     fn end_process(&self) -> Option<Arc<ProcessTree>> {
         let process = {
             let mut link = self.link.lock();
             link.is_ended = true;
             link.outgoing = None;
-            link.process.take()
+            link.process.clone()
         }?;
         if let Err(error) = process.end_by_force() {
             tracing::warn!(%error, "the test host could not be ended and may run on");
@@ -410,7 +425,7 @@ impl EndOnDrop {
 
 impl Drop for EndOnDrop {
     fn drop(&mut self) {
-        self.0.end_process();
+        self.0.give_up();
     }
 }
 

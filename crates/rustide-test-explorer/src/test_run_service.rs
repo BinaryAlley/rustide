@@ -13,7 +13,8 @@ use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Subscription, Task, 
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_host_protocol::{DiscoverTestsRequest, RequestId, RunTestsRequest, TestRequestOutcome, TestResultsNotification, TestsDiscoveredNotification};
 use rustide_user_interface::{
-    CommandDispatcher, OutputService, RegistrationError, SolutionBuildEvent, SolutionBuilds, SolutionService, StateRegistry, StatusMessage, drop_in_background,
+    CommandDispatcher, ExitWork, OutputService, RegistrationError, SolutionBuildEvent, SolutionBuilds, SolutionService, StateRegistry, StatusMessage,
+    drop_in_background, register_exit_work,
 };
 use rustide_workspace::{OutputEntry, OutputLimits, OutputLineKind, OutputText, ProjectState};
 use serde_json::{Value, json};
@@ -23,6 +24,7 @@ use crate::{
     ended_run::{EndedRun, RunEnding},
     run_selection::{RunScope, RunSelection},
     run_tally::RunTally,
+    started_hosts::StartedHosts,
     test_commands::{CANCEL, REPEAT_LAST_RUN, RUN, RUN_AT_CARET, RUN_FAILED, RUN_NOT_RUN, RUN_PASSED, RUNNING},
     test_host_run::{EndOnDrop, TestHostEnding, TestHostEvent, TestHostOutput, TestHostRequest, TestHostRun},
     test_model::TestModel,
@@ -43,6 +45,9 @@ const HOLDER: &str = "tests";
 
 /// What somebody who asks for a build is told while tests use the built files.
 const HOLD_REASON: &str = "Tests are running. A build would replace the files that they run from.";
+
+/// How long Rustide waits for hosts of tests when it exits. They are ended by force at once, which takes the operating system a moment (TESTEXP-039).
+const EXIT_PATIENCE: Duration = Duration::from_secs(5);
 
 /// The number of the one request that each process gets.
 const REQUEST_ID: RequestId = RequestId::new(1);
@@ -182,6 +187,8 @@ pub(crate) struct TestRunService {
     last_number: u64,
     /// What goes on.
     active: Option<ActiveWork>,
+    /// Every process that may still be there.
+    started_hosts: StartedHosts,
     /// The processes that were given up and may still write their last text to the output.
     retired: Vec<Arc<TestHostRun>>,
     /// The last run that ended.
@@ -201,6 +208,7 @@ pub(crate) struct TestRunService {
 impl TestRunService {
     /// Adds what finds and runs the tests of `solution` to `app`, as `options` say: the commands that run tests and the one that cancels, and the state
     /// `test-explorer.run`. The tests go to `tests`. The output "Tests" is added when tests are first looked for or run.
+    /// Rustide waits for a moment when it exits, until no process of tests is there any more.
     ///
     /// # Errors
     ///
@@ -221,6 +229,9 @@ impl TestRunService {
             Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
         )
         .map_err(|id| RegistrationError::DuplicateState { id })?;
+        let ending = service.clone();
+        let finish = Rc::new(move |exiting_app: &mut App| ending.update(exiting_app, Self::finish_hosts));
+        register_exit_work(app, ExitWork { name: OUTPUT_NAME, limit: EXIT_PATIENCE, finish })?;
         Ok(service)
     }
 
@@ -231,10 +242,12 @@ impl TestRunService {
             context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
             context.subscribe(&builds, |this, _, event: &SolutionBuildEvent, subscriber_context| this.follow_build(event, subscriber_context)),
             context.observe(tests, |this, _, observer_context| this.follow_rows(observer_context)),
-            // No process of tests stays behind when Rustide ends (TESTEXP-039). gpui waits only a moment here, so they are ended by force.
+            // No process of tests stays behind when Rustide ends without exiting by itself (TESTEXP-039). gpui waits only a moment here.
             context.on_app_quit(|this, _| {
-                this.active = None;
-                async {}
+                let all_gone = this.end_everything();
+                async move {
+                    let _closed = all_gone.recv().await;
+                }
             }),
         ];
         Self {
@@ -247,6 +260,7 @@ impl TestRunService {
             last_serial: 0,
             last_number: 0,
             active: None,
+            started_hosts: StartedHosts::default(),
             retired: Vec::new(),
             last: None,
             last_selection: None,
@@ -255,6 +269,25 @@ impl TestRunService {
             error_count: 0,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Ends every process of tests by force and gives up what goes on; nothing is started any more. Returns what is closed once all processes are gone.
+    fn end_everything(&mut self) -> Receiver<()> {
+        self.active = None;
+        self.started_hosts.end_all()
+    }
+
+    /// Ends every process of tests because Rustide exits, and returns what is ready once they are gone (TESTEXP-039, EXITING-011).
+    fn finish_hosts(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
+        let all_gone = self.end_everything();
+        context.notify();
+        if all_gone.is_closed() {
+            return Task::ready(Ok(()));
+        }
+        context.background_spawn(async move {
+            let _closed = all_gone.recv().await;
+            Ok(())
+        })
     }
 
     /// Returns the output named "Tests" to write to, which is registered with the first call: an output's name is taken only once there is something to
@@ -467,7 +500,7 @@ impl TestRunService {
         self.error_count = 0;
         self.tests.read(context).change(TestModel::begin_finding);
         let output = TestHostOutput { text: self.written_output(context), heading, predecessors: mem::take(&mut self.retired) };
-        let (run, events) = TestHostRun::start(request, Arc::clone(&self.options.connect), output);
+        let (run, events) = self.started_hosts.start(request, Arc::clone(&self.options.connect), output)?;
         let work = self.active.as_mut()?;
         work.host = Some(EndOnDrop::new(run));
         work.hosting_started = Some(Instant::now());
@@ -475,10 +508,10 @@ impl TestRunService {
         Some(events)
     }
 
-    /// Finds the tests of the open solution without a run, unless none of its projects is a test project (TESTEXP-010). Nothing is built for it
-    /// (TESTEXP-114).
+    /// Finds the tests of the open solution without a run, unless none of its projects is a test project (TESTEXP-010) or Rustide exits. Nothing is built for
+    /// it (TESTEXP-114).
     fn start_finding(&mut self, context: &mut Context<'_, Self>) {
-        if self.active.is_some() || !self.has_test_project(context) {
+        if self.active.is_some() || self.started_hosts.is_ending() || !self.has_test_project(context) {
             return;
         }
         let Some((solution_path, configuration, platform)) = self.solution_target(context) else { return };

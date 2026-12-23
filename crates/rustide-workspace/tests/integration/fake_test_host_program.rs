@@ -4,11 +4,13 @@ use std::{
     fs,
     io::{self, BufRead, BufReader, Write as _},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    sync::mpsc::{self, TryRecvError},
     thread,
     time::{Duration, Instant},
 };
 
 use rustide_host_protocol::{BuildOutcome, MessageFromHost, decode_message_from_host};
+use rustide_platform::ProcessTree;
 use rustide_workspace::{ProjectState, SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionSession, fixtures::FakeTestHostProgram};
 
 /// How long a host gets to end. It only guards against a test hanging.
@@ -258,4 +260,52 @@ fn read_on_when_a_host_is_told_more_after_its_answer_should_stay_until_its_input
     assert_eq!(answer, r#"{"ran":1}"#);
     assert_eq!(ended_early, None, "the host ended although it reads on");
     assert_eq!((unread, has_ended), (Vec::new(), true));
+}
+
+#[test]
+fn fail_builds_when_a_build_host_is_started_should_answer_its_request_with_a_build_that_failed() {
+    // Arrange
+    let program = program_answering(&[], &[]).expect("the program can be written");
+    program.fail_builds().expect("this can be noted");
+    let mut host = StartedHost::start(&program, Some("build")).expect("the host starts and says that it is ready");
+
+    // Act
+    host.send(r#"{"type":"buildSolutionRequest","body":{"requestId":1}}"#).expect("the host reads its request");
+    let (lines, has_ended) = host.hang_up().expect("the host ends when its input is closed");
+
+    // Assert
+    let last = lines.last().map(|line| decode_message_from_host(line));
+    assert!(matches!(&last, Some(Ok(MessageFromHost::BuildSolutionResponse(response))) if response.outcome == BuildOutcome::Failed), "{last:?}");
+    assert!(has_ended);
+}
+
+#[test]
+fn stay_on_when_the_input_of_a_host_is_closed_should_go_on_until_it_is_ended_by_force() {
+    // Arrange
+    let program = program_answering(&[], &[]).expect("the program can be written");
+    program.stay_on().expect("this can be noted");
+    let options = program.launch_options();
+    let mut command = Command::new(options.dotnet_path());
+    command.arg(options.host_assembly_path()).arg("test").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let (process, streams) = ProcessTree::spawn(&mut command).expect("the host starts");
+    let mut output = BufReader::new(streams.stdout.expect("the output is piped"));
+    let mut ready = String::new();
+    output.read_line(&mut ready).expect("the host says that it is ready");
+    let (ending, ended) = mpsc::channel();
+    let reading = thread::spawn(move || {
+        let is_read = output.lines().all(|line| line.is_ok());
+        ending.send(is_read)
+    });
+
+    // Act
+    drop(streams.stdin);
+    thread::park_timeout(Duration::from_millis(300));
+    let while_nobody_ends_it = ended.try_recv();
+    process.end_by_force().expect("the host can be ended");
+    let after_that = ended.recv_timeout(WAIT_LIMIT);
+
+    // Assert
+    assert_eq!(while_nobody_ends_it, Err(TryRecvError::Empty), "the host ended when its input was closed");
+    assert_eq!(after_that, Ok(true), "the host and what it started are still there");
+    assert!(matches!(reading.join(), Ok(Ok(()))));
 }

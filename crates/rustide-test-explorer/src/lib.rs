@@ -12,6 +12,7 @@ mod result_text;
 mod run_selection;
 mod run_tally;
 mod stack_trace;
+mod started_hosts;
 mod test_columns;
 mod test_commands;
 mod test_counter;

@@ -3,6 +3,7 @@
 mod clearing_results;
 mod details;
 mod details_border;
+mod exiting;
 mod finding_tests;
 mod folding_groups;
 mod hostile_input;
