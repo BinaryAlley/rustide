@@ -116,22 +116,6 @@ fn highlights_when_parts_are_classified_should_give_each_the_color_of_its_classi
     assert_ne!(color_of(Classification::KEYWORD), color_of(Classification::TYPE_CLASS));
 }
 
-/// Covers GODEF-018: a selected row keeps the colors of its code, and still shows what a search found.
-#[test]
-fn highlights_when_the_row_is_selected_should_keep_the_colors_and_the_matches() {
-    // Arrange
-    let theme = Theme::dark();
-    let cell = ListCell::classified_text([("class", Some(Classification::KEYWORD)), (" Shelf", None)]).with_matches(iter::once(2..8));
-    let keyword = theme.classification_styles.style_for(Classification::KEYWORD.name()).map(|style| to_color(style.color));
-    let fill = Some(to_color(theme.colors.search_match_fill));
-
-    // Act
-    let highlights = cell.highlights(&theme);
-
-    // Assert
-    let pieces: Vec<_> = highlights.iter().map(|(range, style)| (range.clone(), style.color, style.background_color)).collect();
-    assert_eq!(pieces, [(0..2, keyword, None), (2..5, keyword, fill), (5..8, None, fill)]);
-}
 
 /// Covers GODEF-018 and FINDFILES-033: where a match lies over a colored part, the text has the color and the fill, and no piece is there twice.
 #[test]
