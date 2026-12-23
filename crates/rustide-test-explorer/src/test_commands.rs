@@ -36,6 +36,8 @@ pub(crate) const GO_TO_TEST: CommandId = CommandId::new("test.go-to-test");
 pub(crate) const GO_TO_STACK_ENTRY: CommandId = CommandId::new("test.go-to-stack-entry");
 /// Moves the border between the list and the details (TESTEXP-006).
 pub(crate) const MOVE_DETAILS_BORDER: CommandId = CommandId::new("test.move-details-border");
+/// Shows the output of the tests in the Output window: a click on the numbers of warnings and errors (TESTEXP-004).
+pub(crate) const SHOW_OUTPUT: CommandId = CommandId::new("test.show-output");
 /// Opens the menu of the Run button.
 pub(crate) const OPEN_RUN_MENU: CommandId = CommandId::new("test.open-run-menu");
 /// Opens the menu of the Options button.
@@ -156,11 +158,14 @@ const DETAILS_BORDER_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     is_required: true,
 }];
 
+/// The command that shows the Output window, which the feature with that window registers.
+const VIEW_OUTPUT: CommandId = CommandId::new("view.output");
+
 /// The page of the options window that holds the settings of tests (OPTTEST-001).
 const OPTIONS_PAGE: &str = "test.general";
 
 /// The commands that are built, each with what an agent needs for it: nothing, but for the one that no agent can run.
-const IMPLEMENTED: [Command; 17] = [
+const IMPLEMENTED: [Command; 18] = [
     Command::new(SELECT, "Select Test").with_parameters(SELECT_PARAMETERS),
     Command::new(EXPAND, "Expand").with_shortcut("Ctrl+Right Arrow").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_parameters(FOLD_PARAMETERS),
     Command::new(COLLAPSE, "Collapse").with_shortcut("Ctrl+Left Arrow").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_parameters(FOLD_PARAMETERS),
@@ -172,6 +177,7 @@ const IMPLEMENTED: [Command; 17] = [
     Command::new(GO_TO_TEST, "Go To Test").with_shortcut("F12").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_parameters(ROW_PARAMETERS),
     Command::new(GO_TO_STACK_ENTRY, "Go To Stack Trace Entry").with_parameters(STACK_ENTRY_PARAMETERS),
     Command::new(MOVE_DETAILS_BORDER, "Move Details Border").with_parameters(DETAILS_BORDER_PARAMETERS),
+    Command::new(SHOW_OUTPUT, "Show Test Output"),
     Command::new(OPEN_RUN_MENU, "Open Run Menu"),
     Command::new(OPEN_OPTIONS_MENU, "Open Options Menu"),
     Command::new(OPEN_PLAYLIST_MENU, "Open Playlist File").with_icon("open-playlist-file"),
@@ -271,12 +277,28 @@ pub(crate) const fn show_command() -> Command {
 /// Returns what runs for [`OPTIONS`]: it opens the options window at the page of the tests (TESTEXP-070). That window is not this feature's, so it is
 /// asked with its command, and says itself what keeps it from opening.
 pub(crate) fn options_handler() -> (CommandId, CommandHandler) {
-    let show: CommandHandler = Rc::new(|_, app| match CommandDispatcher::run(SHOW_OPTIONS, &CommandArguments::default().with("page", OPTIONS_PAGE), app) {
-        CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } => Ok(()),
-        CommandOutcome::Failed { message } | CommandOutcome::NotImplemented { message } => Err(message),
-        CommandOutcome::Unknown => Err("Rustide runs without the options window here.".to_owned()),
+    let show: CommandHandler = Rc::new(|_, app| {
+        show_window_with(SHOW_OPTIONS, &CommandArguments::default().with("page", OPTIONS_PAGE), "Rustide runs without the options window here.", app)
     });
     (OPTIONS, show)
+}
+
+/// Shows the Output window, which is not this feature's either, with its command.
+///
+/// # Errors
+///
+/// Returns what kept the window from being shown.
+pub(crate) fn show_output_window(app: &mut App) -> Result<(), String> {
+    show_window_with(VIEW_OUTPUT, &CommandArguments::default(), "Rustide runs without the Output window here.", app)
+}
+
+/// Shows a window of another feature with its `command` and `arguments`. Without that feature, `missing` says so.
+fn show_window_with(command: CommandId, arguments: &CommandArguments, missing: &str, app: &mut App) -> Result<(), String> {
+    match CommandDispatcher::run(command, arguments, app) {
+        CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } => Ok(()),
+        CommandOutcome::Failed { message } | CommandOutcome::NotImplemented { message } => Err(message),
+        CommandOutcome::Unknown => Err(missing.to_owned()),
+    }
 }
 
 /// Registers the commands that are built, each with the one of `handlers` that has its identifier. One without a handler is registered as not implemented.

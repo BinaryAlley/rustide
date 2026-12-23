@@ -16,8 +16,8 @@ use rustide_host_protocol::{
     DiscoverTestsRequest, RequestId, RunTestsRequest, RunTestsResponse, TestRequestOutcome, TestResultsNotification, TestsDiscoveredNotification,
 };
 use rustide_user_interface::{
-    CommandDispatcher, ExitWork, OutputService, RegistrationError, SolutionBuildEvent, SolutionBuilds, SolutionService, StateRegistry, StatusMessage,
-    drop_in_background, register_exit_work,
+    CommandDispatcher, CommandHandler, ExitWork, OutputService, RegistrationError, SolutionBuildEvent, SolutionBuilds, SolutionService, StateRegistry,
+    StatusMessage, drop_in_background, register_exit_work,
 };
 use rustide_workspace::{OutputEntry, OutputLimits, OutputLineKind, OutputText, ProjectState};
 use serde_json::{Value, json};
@@ -29,7 +29,7 @@ use crate::{
     run_tally::RunTally,
     searched_projects::SearchedProjects,
     started_hosts::StartedHosts,
-    test_commands::{CANCEL, REPEAT_LAST_RUN, RUN, RUN_AT_CARET, RUN_FAILED, RUN_NOT_RUN, RUN_PASSED, RUNNING},
+    test_commands::{CANCEL, REPEAT_LAST_RUN, RUN, RUN_AT_CARET, RUN_FAILED, RUN_NOT_RUN, RUN_PASSED, RUNNING, SHOW_OUTPUT, show_output_window},
     test_explorer_service::ModelChange,
     test_host_run::{EndOnDrop, TestHostEnding, TestHostEvent, TestHostOutput, TestHostRequest, TestHostRun},
     test_model::TestModel,
@@ -313,6 +313,18 @@ impl TestRunService {
             OutputText::new(OutputLimits::default())
         });
         self.output.insert(output).clone()
+    }
+
+    /// Returns what runs for `test.show-output`: it chooses the output of the tests and shows the Output window (TESTEXP-004).
+    pub(crate) fn show_output_handler(service: &Entity<Self>) -> (CommandId, CommandHandler) {
+        let shown = service.clone();
+        let show: CommandHandler = Rc::new(move |_, app| {
+            if shown.read(app).output.is_none() || !OutputService::choose(app, OUTPUT_NAME) {
+                return Err("Tests were neither looked for nor run yet, so they have no output.".to_owned());
+            }
+            show_output_window(app)
+        });
+        (SHOW_OUTPUT, show)
     }
 
     /// Registers the commands of runs, which keep `service` alive, and says when each can run.

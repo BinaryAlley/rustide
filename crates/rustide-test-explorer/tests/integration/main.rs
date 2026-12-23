@@ -28,6 +28,7 @@ mod selecting_rows;
 #[cfg(windows)]
 mod sources_on_a_share;
 mod stack_trace;
+mod status_counts;
 mod test_explorer_shell;
 mod test_explorer_window;
 mod test_host;

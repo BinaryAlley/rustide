@@ -97,6 +97,9 @@ Each stage is useful alone, after the ones before it.
   In between, the product shows lines the test framework writes; Rustide does not (decision). At the right end stand the
   numbers of warnings and errors of the run, "1 Warning" and "2 Errors", with the glyphs of the Error List; a click
   opens the Output window at the tests' output (observed for the numbers; the target is inferred from the tooltip).
+  The glyph of a warning stands before the number of warnings and that of an error before the number of errors. The click
+  runs the command `test.show-output`, which chooses the output "Tests" and shows the Output window. While tests were
+  neither looked for nor run, there is no such output: the command fails and says so, and no window is shown (decision).
   Both numbers are always there, also "0 Warnings", and also before the first run of the session, when they count what
   finding the tests reported (observed for the numbers, operator's capture of 2026-12-22, 2026-12-22-15-28-36.png:
   "0 Warnings" and "402 Errors" beside "Ready"; what they count then is inferred, open question 7).
@@ -568,7 +571,7 @@ Each stage is useful alone, after the ones before it.
   | `editor.run-tests`, `editor.debug-tests`, `solution-explorer.run-tests`, `solution-explorer.debug-tests` | Run Programs, as before |
   | `test.cancel` | harmless |
   | `test.clear-results`, `test.clear-all-results-in-view`, `test.clear-all-results` | harmless: the tests can be run again |
-  | `view.test-explorer`, `test.select`, `test.expand`, `test.collapse`, `test.expand-all`, `test.collapse-all`, `test.open-run-menu`, `test.open-options-menu`, `test.open-playlist-menu`, `test.open-context-menu`, `test.close-menu`, `test.move-details-border` | harmless |
+  | `view.test-explorer`, `test.select`, `test.expand`, `test.collapse`, `test.expand-all`, `test.collapse-all`, `test.open-run-menu`, `test.open-options-menu`, `test.open-playlist-menu`, `test.open-context-menu`, `test.close-menu`, `test.move-details-border`, `test.show-output` | harmless |
   | `test.go-to-test`, `test.go-to-stack-entry` | harmless; refused for a file an agent may not open (TESTEXP-115) |
   | `test.clear-all-filters`, `test.filter-by-state`, `test.sort`, `test.group-by`, `test.search`, `test.toggle-wrap-text` | harmless; they change only what the window shows |
   | `test.options` | never: it opens the options window (OPTIONS-080) |

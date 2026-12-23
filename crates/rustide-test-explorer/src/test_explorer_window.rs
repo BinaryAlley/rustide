@@ -15,10 +15,10 @@ use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockingService, FileAccess, GroupPlace, ListRows as _,
     MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, RowExpansion, SelectionChange, SolutionService, SplitAxis, StateRegistry, ToolWindowEntry,
-    ToolWindowId, ToolWindowNavigation, menu_rows_state, moving_line, open_main_at_place, register_tool_window, share_argument, share_number, to_color,
-    to_pixels, tool_window, tool_window_toolbar, toolbar_state,
+    ToolWindowId, ToolWindowNavigation, icon, menu_rows_state, moving_line, open_main_at_place, register_tool_window, severity_icon, share_argument,
+    share_number, to_color, to_pixels, tool_window, tool_window_toolbar, toolbar_state,
 };
-use rustide_workspace::SourcePosition;
+use rustide_workspace::{Severity, SourcePosition};
 use serde_json::{Value, json};
 
 use crate::{
@@ -29,7 +29,8 @@ use crate::{
     test_columns::test_content,
     test_commands::{
         CLOSE_MENU, COLLAPSE, EXPAND, FILTER_BY_STATE, GO_TO_STACK_ENTRY, GO_TO_TEST, MOVE_DETAILS_BORDER, OPEN_CONTEXT_MENU, OPEN_OPTIONS_MENU,
-        OPEN_PLAYLIST_MENU, OPEN_RUN_MENU, SELECT, SORT, TEST_EXPLORER_KEY_CONTEXT, options_handler, register_implemented, register_test_menu, show_command,
+        OPEN_PLAYLIST_MENU, OPEN_RUN_MENU, SELECT, SHOW_OUTPUT, SORT, TEST_EXPLORER_KEY_CONTEXT, options_handler, register_implemented, register_test_menu,
+        show_command,
     },
     test_counter::TestCounter,
     test_details::TestDetails,
@@ -72,17 +73,18 @@ pub fn register_test_explorer(
     register_test_menu(app)?;
     let service = TestExplorerService::global(app);
     let run = TestRunService::register(app, solution, &service, options)?;
+    let show_output = TestRunService::show_output_handler(&run);
     let window = app.new(|context| TestExplorerWindow::new((service.clone(), run), solution, docking, context));
     let mut handlers = TestExplorerService::handlers(&service, solution);
     handlers.extend(TestExplorerWindow::handlers(&window));
-    handlers.push(options_handler());
+    handlers.extend([options_handler(), show_output]);
     register_implemented(app, &handlers)?;
     TestExplorerService::register_state(app, &service, solution)?;
     let shown = window.clone();
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Test Explorer's window: its toolbar with each control's command, tooltip, whether it is enabled and whether it is implemented; the status line with the numbers of warnings and errors at its right end, and its progress line (moving, growing or null); the counters, each with its name (all, passed, failed, skipped or notRun), its number, its tooltip and whether a click on it is implemented; the columns, each with whether a click on its heading is implemented; the rows on the screen with the text of each column; the text in place of rows; how many rows are selected; the details of the one selected row, where a text is given as far as it is kept and a field beside it says whether it was cut, and stackTraceLines lists the lines of a test's stack trace that are shown, each with its text, the file and the line it names and whether it is a link, which test.go-to-stack-entry opens by its place in that list; detailsPlace, which says whether the details stand right of the list or below it; listShare, the part of their room that the list has, which test.move-details-border changes; and the open menu with its rows. The state test-explorer.tests holds all rows.",
+        "The Test Explorer's window: its toolbar with each control's command, tooltip, whether it is enabled and whether it is implemented; the status line with the numbers of warnings and errors at its right end, which test.show-output shows the output of, and its progress line (moving, growing or null); the counters, each with its name (all, passed, failed, skipped or notRun), its number, its tooltip and whether a click on it is implemented; the columns, each with whether a click on its heading is implemented; the rows on the screen with the text of each column; the text in place of rows; how many rows are selected; the details of the one selected row, where a text is given as far as it is kept and a field beside it says whether it was cut, and stackTraceLines lists the lines of a test's stack trace that are shown, each with its text, the file and the line it names and whether it is a link, which test.go-to-stack-entry opens by its place in that list; detailsPlace, which says whether the details stand right of the list or below it; listShare, the part of their room that the list has, which test.move-details-border changes; and the open menu with its rows. The state test-explorer.tests holds all rows.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -470,7 +472,7 @@ impl TestExplorerWindow {
 impl TestExplorerWindow {
     /// Returns the status line: what goes on or how the last run ended, at its right end the warnings and the errors (TESTEXP-004), and along its lower
     /// edge the progress line, of which a part moves until the number of tests is known and which grows from then on (TESTEXP-005).
-    fn render_status_line(&self, theme: &Theme, app: &App) -> Div {
+    fn render_status_line(&self, theme: &Theme, window: &Window, app: &App) -> Div {
         let metrics = &theme.metrics;
         let run = self.run.read(app);
         let progress_line = run.progress(app).map(|progress| {
@@ -485,7 +487,20 @@ impl TestExplorerWindow {
             };
             div().absolute().bottom_0().left_0().right_0().child(line)
         });
-        let status_counts = div().flex().flex_row().flex_none().gap(px(metrics.list_cell_inset.get())).children(run.count_texts());
+        let counts = [Severity::Warning, Severity::Error].into_iter().zip(run.count_texts()).map(|(severity, text)| {
+            let glyph = icon(severity_icon(severity), window);
+            div().flex().flex_row().items_center().gap(px(metrics.list_leading_icon_gap.get())).child(glyph).child(text)
+        });
+        let status_counts = div()
+            .id("test-explorer-status-counts")
+            .flex()
+            .flex_row()
+            .flex_none()
+            .h_full()
+            .gap(px(metrics.list_cell_inset.get()))
+            .cursor_pointer()
+            .on_click(|_, _, click_app| click_app.defer(|clicked_app| drop(CommandDispatcher::run(SHOW_OUTPUT, &CommandArguments::default(), clicked_app))))
+            .children(counts);
         div()
             .debug_selector(|| "test-explorer-status-line".to_owned())
             .relative()
@@ -521,7 +536,7 @@ impl Render for TestExplorerWindow {
         let toolbar = tool_window_toolbar(run_items((self.open_menu, is_cancel_shown), &self.buttons, context), context)
             .child(TestCounter::render_all(&counters, &theme, window, context))
             .children(view_items(self.open_menu, &self.buttons, metrics, context));
-        let status_line = self.render_status_line(&theme, context);
+        let status_line = self.render_status_line(&theme, window, context);
         let folder = solution_folder(&self.solution, context).map(Path::to_path_buf);
         let details_pane = div()
             .id("test-explorer-details")
