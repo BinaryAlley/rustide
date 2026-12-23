@@ -7,21 +7,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use rustide_platform::is_device_name;
 use rustide_text::LineEnding;
 
 use crate::{CreatedItem, FileOperationError, NewItemNameError};
 
 /// How many characters a name may have.
 const MAXIMUM_NAME_LENGTH: usize = 255;
-
-/// The names that Windows keeps for devices, without those that end in a number.
-const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
-
-/// The names that Windows keeps for devices when one of [`DEVICE_NUMBERS`] follows.
-const NUMBERED_DEVICES: [&str; 2] = ["COM", "LPT"];
-
-/// The numbers of [`NUMBERED_DEVICES`].
-const DEVICE_NUMBERS: [char; 12] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '¹', '²', '³'];
 
 /// A file or folder to be made below a folder that exists, as the user named it: folders, and in the last of them a file unless only folders were named
 /// (FILEOP-023).
@@ -186,17 +178,10 @@ fn check_name(name: &str) -> Result<(), NewItemNameError> {
     if name.ends_with('.') {
         return Err(NewItemNameError::TrailingDot);
     }
-    if is_reserved(name) {
+    if is_device_name(name) {
         return Err(NewItemNameError::Reserved);
     }
     if name.chars().count() > MAXIMUM_NAME_LENGTH { Err(NewItemNameError::TooLong) } else { Ok(()) }
-}
-
-/// Returns whether Windows keeps `name` for a device, whatever its extension and letter case are.
-fn is_reserved(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or_default().trim_end().to_uppercase();
-    let is_number = |rest: &str| DEVICE_NUMBERS.iter().any(|number| rest.chars().eq([*number]));
-    DEVICES.contains(&stem.as_str()) || NUMBERED_DEVICES.iter().any(|device| stem.strip_prefix(device).is_some_and(is_number))
 }
 
 /// The names that the items of a list take so far, with `/` between folders, in lower case when the letter case makes no difference.

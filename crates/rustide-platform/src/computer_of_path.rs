@@ -33,6 +33,8 @@ fn computer_of(path: &Path) -> ComputerOfPath<'_> {
     let mut components = path.components();
     match components.next() {
         Some(Component::Prefix(prefix)) => match prefix.kind() {
+            // With other slashes, the prefix of a device looks like a server that is called by a sign: `//?/UNC/server/share`.
+            Prefix::UNC(server, _) if server == "?" || server == "." => ComputerOfPath::Unknown,
             Prefix::UNC(server, _) | Prefix::VerbatimUNC(server, _) => ComputerOfPath::Server(server),
             Prefix::Disk(_) | Prefix::VerbatimDisk(_) => ComputerOfPath::This,
             Prefix::Verbatim(_) | Prefix::DeviceNS(_) => ComputerOfPath::Unknown,
