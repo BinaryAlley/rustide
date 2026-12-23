@@ -1,4 +1,5 @@
-//! The commands of the Task List and its context menu (TASKLIST-044, TASKLIST-061). All of them work without a window.
+//! The commands of the Task List and its context menu (TASKLIST-044, TASKLIST-061). All of them work without a window. None of their arguments is declared
+//! as required: a command that misses one refuses with its own message, so that a tool which an agent calls without it answers as the command does.
 
 use std::{collections::HashSet, ops::Range, rc::Rc};
 
@@ -82,25 +83,25 @@ const SELECT_PARAMETERS: &[CommandParameter] = &[
 /// The input of [`OPEN_ENTRY`].
 const ENTRY_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "entry",
-    description: "The id of a task, as the state task-list.entries lists it.",
+    description: "The id of a task, as the state task-list.entries lists it. It has to be given.",
     kind: ParameterKind::Text,
-    is_required: true,
+    is_required: false,
 }];
 
 /// The input of [`SET_SCOPE`].
 const SCOPE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "scope",
-    description: "The tasks that are shown: entire-solution, current-project (those of the active document's project), current-document, changed-documents (those of the open documents with unsaved changes) or open-documents.",
+    description: "The tasks that are shown: entire-solution, current-project (those of the active document's project), current-document, changed-documents (those of the open documents with unsaved changes) or open-documents. It has to be given.",
     kind: ParameterKind::Text,
-    is_required: true,
+    is_required: false,
 }];
 
 /// The input of [`SEARCH`].
 const TEXT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "text",
-    description: "The text that the shown tasks have in one of the columns shown, whatever its capitals. With an empty one all are shown.",
+    description: "The text that the shown tasks have in one of the columns shown, whatever its capitals. With an empty one all are shown. It has to be given, also when it is empty.",
     kind: ParameterKind::Text,
-    is_required: true,
+    is_required: false,
 }];
 
 /// The inputs of [`SORT`].
@@ -113,34 +114,34 @@ const SORTING_PARAMETERS: &[CommandParameter] = &[
     },
     CommandParameter {
         name: "direction",
-        description: "up for the beginning of the alphabet, the smallest number or the highest priority first, down for the other end first, or none for the order of the list.",
+        description: "up for the beginning of the alphabet, the smallest number or the highest priority first, down for the other end first, or none for the order of the list. It has to be given.",
         kind: ParameterKind::Text,
-        is_required: true,
+        is_required: false,
     },
 ];
 
 /// The input of [`TOGGLE_COLUMN`].
 const COLUMN_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "column",
-    description: "The column that is hidden if it is shown, and shown if it is hidden: priority, description, project, path, file, line or column.",
+    description: "The column that is hidden if it is shown, and shown if it is hidden: priority, description, project, path, file, line or column. It has to be given.",
     kind: ParameterKind::Text,
-    is_required: true,
+    is_required: false,
 }];
 
 /// The input of [`GROUP_BY`].
 const GROUPING_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "column",
-    description: "The column that the tasks are grouped by: priority, project, path or file. The column that they are grouped by already ends the grouping.",
+    description: "The column that the tasks are grouped by: priority, project, path or file. The column that they are grouped by already ends the grouping. It has to be given.",
     kind: ParameterKind::Text,
-    is_required: true,
+    is_required: false,
 }];
 
 /// The input of [`TOGGLE_GROUP`].
 const GROUP_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "group",
-    description: "The group that is collapsed if it is expanded, and expanded if it is collapsed, as the state task-list.window calls it.",
+    description: "The group that is collapsed if it is expanded, and expanded if it is collapsed, as the state task-list.window calls it. It has to be given.",
     kind: ParameterKind::Text,
-    is_required: true,
+    is_required: false,
 }];
 
 /// Returns the command that shows the window.
