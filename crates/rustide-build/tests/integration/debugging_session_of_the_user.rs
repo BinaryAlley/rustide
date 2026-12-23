@@ -1,13 +1,12 @@
-//! Behavior tests for the requirements in specs/debugger/running-and-stepping.md about a session whose solution is left by opening another one
-//! (DEBUGRUN-028, with open question 12), and about what an agent may do to a session that the user started (DEBUGRUN-073, DEBUGRUN-078; ADR 0006).
+//! Behavior tests for the requirements in specs/debugger/running-and-stepping.md about a session during which another solution is to be opened
+//! (DEBUGRUN-080), and about what an agent may do to a session that the user started (DEBUGRUN-073, DEBUGRUN-078; ADR 0006).
 
 use std::{collections::BTreeSet, fs, io};
 
 use gpui::App;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_debug_adapter::{AdapterRequest, fixtures::FakeDebuggedProgram};
 use rustide_user_interface::{CommandDispatcher, OPEN_SOLUTIONS};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::debugging_shell::{DebuggingShell, asked_of_debugger};
 
@@ -42,34 +41,27 @@ fn is_other_solution_open(debugging: &DebuggingShell) -> bool {
     debugging.shell.state("workspace.solution").to_string().contains(OTHER_SOLUTION)
 }
 
-/// Returns whether the debugger of `program` is gone: it ended when it was asked to, or the connection to it was closed.
-fn is_debugger_gone(program: Option<&FakeDebuggedProgram>) -> bool {
-    program.is_some_and(|debugged| debugged.take_over().is_none_or(|mut process| process.wait_until_closed()))
-}
-
-/// Covers DEBUGRUN-028 with open question 12: opening another solution during a session asks nothing. The session ends with the solution that it belongs
-/// to, as by Stop Debugging: it tells that it was stopped, the debugger was never asked to leave the program running and is gone, and the other solution
-/// is open.
+/// Covers DEBUGRUN-080: a person who opens another solution during a session is asked nothing. The command fails and says that a program is being debugged,
+/// the open solution stays open, the session goes on as it was, and the debugger is not asked to end or to leave the program.
+///
+/// What is wrong: the other solution opens and ends the session.
 #[test]
-fn open_project_solution_when_a_person_opens_another_solution_during_a_session_should_ask_nothing_and_end_the_session() {
+fn open_project_solution_when_a_person_opens_another_solution_during_a_session_should_ask_nothing_and_leave_the_session_as_it_is() {
     for state in ["starting", "running", "paused"] {
         // Arrange
         let (debugging, program) = DebuggingShell::in_state(state).expect("the session gets into the state");
         let arguments = other_solution(&debugging).expect("the other solution can be written");
+        let before = (debugging.session(), asked_of_debugger(program.as_ref()));
 
         // Act
         let outcome = debugging.shell.run_with(OPEN_PROJECT_SOLUTION, &arguments);
-        let has_ended = debugging.wait_for_session("stopped");
-        let has_opened = debugging.shell.wait_until_shown(|_| is_other_solution_open(&debugging));
+        debugging.shell.settle();
 
         // Assert
-        assert!(!matches!(outcome, CommandOutcome::Failed { .. } | CommandOutcome::Asked { .. }), "{state}: {outcome:?}");
+        assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains("being debugged")), "{state}: {outcome:?}");
         assert_eq!(debugging.shell.state("shell.question").get("id").and_then(Value::as_u64), None, "{state}: a question is open");
-        assert!(has_ended && has_opened, "{state}: the session is {}", debugging.session());
-        assert_eq!(debugging.session(), json!({ "state": "stopped", "lastEnd": { "startNumber": 1, "how": "stopped" } }), "{state}");
-        let asked = asked_of_debugger(program.as_ref());
-        assert!(!asked.contains(&AdapterRequest::Disconnect { should_end_program: false }), "{state}: the program ends with the session: {asked:?}");
-        assert!(is_debugger_gone(program.as_ref()), "{state}: the debugger is still there");
+        assert_eq!((debugging.session(), asked_of_debugger(program.as_ref())), before, "{state}: the session is not as it was");
+        assert!(!is_other_solution_open(&debugging), "{state}: the other solution is open");
     }
 }
 
