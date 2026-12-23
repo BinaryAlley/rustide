@@ -1,12 +1,13 @@
 //! Behavior tests for what the build configurations do for an agent when a project of the solution lies outside the folders that the agent may use
-//! (specs/build/shared-behavior.md, BUILDBASE-053; specs/build/configurations.md, BUILDCONFIG-050, BUILDCONFIG-052, BUILDCONFIG-061 and BUILDCONFIG-062;
+//! (specs/build/shared-behavior.md, BUILDBASE-053; specs/build/configurations.md, BUILDCONFIG-050, BUILDCONFIG-052, BUILDCONFIG-054, BUILDCONFIG-061 and
+//! BUILDCONFIG-062;
 //! specs/build/building.md, BUILD-020 and BUILD-021; specs/options/mcp-page.md, MCPOPTIONS-054, MCPOPTIONS-055 and MCPOPTIONS-059).
 
 use std::{collections::BTreeSet, fs, path::Path};
 
 use gpui::App;
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{AgentFolders, CommandDispatcher, DELETE_FILES, FolderPlace, RUN_PROGRAMS};
+use rustide_user_interface::{AgentFolders, CommandDispatcher, DELETE_FILES, FolderPlace, OPEN_SOLUTIONS, RUN_PROGRAMS, StatusMessage};
 use rustide_workspace::fixtures::SolutionOnDisk;
 use serde_json::{Value, json};
 
@@ -114,6 +115,16 @@ fn has_unsaved_changes(shell: &ConfigShell) -> Value {
 fn open_question(shell: &ConfigShell) -> (Option<Value>, Option<Value>) {
     let state = shell.state("shell.question");
     (state.get("id").cloned(), state.get("kind").cloned())
+}
+
+/// Returns the number of the open question as the command `window.answer-question` takes it, or an empty text when none is open.
+fn question_number(shell: &ConfigShell) -> String {
+    shell.state("shell.question").get("id").and_then(Value::as_u64).map_or_default(|number| number.to_string())
+}
+
+/// Returns the text of the status bar.
+fn status(shell: &ConfigShell) -> String {
+    shell.context.read(|app| StatusMessage::text(app).to_string())
 }
 
 /// Adds the configuration Staging to the project at `project`, and to nothing else, as a person does.
@@ -407,4 +418,62 @@ fn save_all_when_the_agent_was_given_the_folder_of_the_project_should_write_it()
     let is_written = shell.wait_until(|waiting| text_of(&tools).contains("Staging") && has_unsaved_changes(waiting) == json!(false));
     assert_eq!((created, saved), (CommandOutcome::Completed, CommandOutcome::Completed));
     assert!(is_written, "the project file in the folder that the agent was given was not written: {}", text_of(&tools));
+}
+
+/// Covers BUILDCONFIG-054 for the answer Save before the solution closes: whoever closes the solution, an agent that answers Save gets the changed project
+/// file in its folders written and the one outside not. The solution stays open with that change, and the status bar names the file and says why.
+#[test]
+fn answer_question_when_an_agent_answers_save_before_the_solution_closes_should_write_only_the_file_in_its_folders_and_keep_the_solution_open() {
+    // Arrange
+    let cases = [("a person closes the solution", false), ("the agent closes the solution", true)];
+
+    for (case, is_closed_by_the_agent) in cases {
+        let (files, shell) = shop_with_a_project_outside();
+        let [app, tools] = [APP, TOOLS].map(|project| files.path(project));
+        let tools_before = text_of(&tools);
+        let created = [&app, &tools].map(|project| add_staging_as_person(&shell, &project.to_string_lossy()));
+        let closing = if is_closed_by_the_agent {
+            run_as_agent(&shell, None, &[OPEN_SOLUTIONS.name], "file.close-solution", &[])
+        } else {
+            run_as_person(&shell, "file.close-solution", &[])
+        };
+        let number = question_number(&shell);
+
+        // Act
+        let answered = run_as_agent(&shell, None, &[], "window.answer-question", &[("question", &number), ("answer", "save")]);
+
+        // Assert
+        let has_ended =
+            shell.wait_until(|waiting| text_of(&app).contains("Staging") && (status(waiting).contains(OUTSIDE_REFUSAL) || text_of(&tools) != tools_before));
+        assert_eq!(created, [CommandOutcome::Completed, CommandOutcome::Completed], "{case}");
+        assert!(matches!(closing, CommandOutcome::Asked { .. }), "{case}: {closing:?}");
+        assert!(has_ended, "{case}: the save did not end: {answered:?}, status: {}, app: {}", status(&shell), text_of(&app));
+        assert_eq!(text_of(&tools), tools_before, "{case}: the project file outside the agent's folders was written");
+        assert!(status(&shell).contains("Tools.csproj") && !status(&shell).contains("App.csproj"), "{case}: status: {}", status(&shell));
+        assert!(!shell.state("workspace.solution").is_null(), "{case}: the solution was closed with a file that was not saved");
+        assert!(has_configuration(&shell, "Tools", "Staging"), "{case}: the person's change was lost");
+        assert_eq!(has_unsaved_changes(&shell), json!(true), "{case}: the person's change still has to be saved");
+    }
+}
+
+/// Covers BUILDCONFIG-052 and BUILDCONFIG-054, which limits agents only: a person who answers Save before the solution closes gets the changed project files
+/// written wherever they lie, and the solution closes.
+#[test]
+fn answer_question_when_a_person_answers_save_before_the_solution_closes_should_write_both_files_and_close_the_solution() {
+    // Arrange
+    let (files, shell) = shop_with_a_project_outside();
+    let [app, tools] = [APP, TOOLS].map(|project| files.path(project));
+    let created = [&app, &tools].map(|project| add_staging_as_person(&shell, &project.to_string_lossy()));
+    let closing = run_as_person(&shell, "file.close-solution", &[]);
+    let number = question_number(&shell);
+
+    // Act
+    let answered = run_as_person(&shell, "window.answer-question", &[("question", &number), ("answer", "save")]);
+
+    // Assert
+    let is_closed = shell.wait_until(|waiting| waiting.state("workspace.solution").is_null());
+    assert_eq!((created, answered), ([CommandOutcome::Completed, CommandOutcome::Completed], CommandOutcome::Completed));
+    assert!(matches!(closing, CommandOutcome::Asked { .. }), "{closing:?}");
+    assert!(is_closed, "the solution did not close, status: {}", status(&shell));
+    assert!(text_of(&app).contains("Staging") && text_of(&tools).contains("Staging"), "app: {}\ntools: {}", text_of(&app), text_of(&tools));
 }
