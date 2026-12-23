@@ -1,0 +1,126 @@
+//! Integration tests for what the shell does for an agent with the changed files of a feature that are not documents, such as project files: what Save All
+//! and Save Selected Items answer, and on whose behalf a feature saves (BUILDCONFIG-054, MCPOPTIONS-054, MCPOPTIONS-059).
+
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+
+use gpui::Task;
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_user_interface::{ANSWER_QUESTION, ChangedFilesHook, CommandDispatcher, register_changed_files};
+
+use crate::{
+    asked_questions::answer_arguments,
+    file_command_shell::{EXPLORER, FileCommandShell, one},
+};
+
+/// What an agent is told about a file in none of the folders it may use (MCPOPTIONS-059).
+const OUTSIDE_REFUSAL: &str = "This did not run. The file is outside the folders AI agents may use.";
+
+/// An agent with no folders but those of the open solution.
+const AGENT: CommandOrigin = CommandOrigin::Agent(None);
+
+/// What a feature was asked to save: the scope of each call, and on whose behalf it came.
+type SaveCalls = Rc<RefCell<Vec<(Option<Vec<PathBuf>>, CommandOrigin)>>>;
+
+/// Registers a feature whose changed files are `files` and whose saving ends as `outcome`, and returns what it is asked to save from now on.
+fn register_feature(shell: &FileCommandShell, files: &[&Path], outcome: Result<(), String>) -> SaveCalls {
+    let calls = SaveCalls::default();
+    let recorded = Rc::clone(&calls);
+    let listed: Vec<PathBuf> = files.iter().map(|file| file.to_path_buf()).collect();
+    shell.context.update(|app| {
+        register_changed_files(
+            app,
+            ChangedFilesHook {
+                changed_files: Rc::new(move |_| listed.clone()),
+                save: Rc::new(move |save_app, only| {
+                    recorded.borrow_mut().push((only.map(<[PathBuf]>::to_vec), CommandDispatcher::origin(save_app)));
+                    Some(Task::ready(outcome.clone()))
+                }),
+            },
+        );
+    });
+    calls
+}
+
+/// Runs the command `id` with `arguments` for the agent, with all permissions on, and lets what it started settle.
+fn run_as_the_agent(shell: &FileCommandShell, id: CommandId, arguments: &CommandArguments) -> CommandOutcome {
+    let outcome = shell.context.update(|app| {
+        let all = CommandDispatcher::permissions(app).iter().map(|permission| permission.name).collect();
+        CommandDispatcher::run_with_permissions(app, AGENT, all, |agent_app| CommandDispatcher::run(id, arguments, agent_app))
+    });
+    shell.context.run_until_parked();
+    outcome
+}
+
+/// Returns the result of a save command that left out the file at `path` because it is in none of the agent's folders.
+fn left_out(path: &Path) -> CommandOutcome {
+    CommandOutcome::Failed { message: format!("{} could not be saved: {OUTSIDE_REFUSAL}", path.display()) }
+}
+
+/// Covers BUILDCONFIG-054 and MCPOPTIONS-054: the result of Save All names each changed file of a feature that is outside the agent's folders, as it does
+/// for a document, and no file in them. A person gets no such result. The feature is asked to save each time, on behalf of whoever ran the command.
+#[test]
+fn save_all_when_a_changed_file_of_a_feature_is_outside_the_folders_of_the_agent_should_fail_and_name_only_that_file() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let [folder, elsewhere] = [(); 2].map(|()| tempfile::tempdir().expect("a temporary folder can be created"));
+    shell.open_solution_in(folder.path()).expect("the solution can be written");
+    let (inside, outside) = (folder.path().join("App.csproj"), elsewhere.path().join("Tools.csproj"));
+    let calls = register_feature(&shell, &[&inside, &outside], Ok(()));
+
+    // Act
+    let by_the_agent = run_as_the_agent(&shell, CommandId::new("file.save-all"), &CommandArguments::default());
+    let by_a_person = shell.run("file.save-all", &[]);
+
+    // Assert
+    assert_eq!(by_the_agent, left_out(&outside));
+    assert_eq!(by_a_person, CommandOutcome::Completed);
+    assert_eq!(*calls.borrow(), [(None, AGENT), (None, CommandOrigin::User)]);
+}
+
+/// Covers BUILDCONFIG-054 and MCPOPTIONS-054 for Save Selected Items: its result names the changed file of a feature that the selected items stand for and
+/// that is outside the agent's folders, and no file that they do not stand for. The selected document is saved all the same.
+#[test]
+fn save_when_a_selected_changed_file_of_a_feature_is_outside_the_folders_of_the_agent_should_fail_and_name_it() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let [folder, elsewhere] = [(); 2].map(|()| tempfile::tempdir().expect("a temporary folder can be created"));
+    shell.open_solution_in(folder.path()).expect("the solution can be written");
+    let document = shell.open(&folder.path().join("a.txt").to_string_lossy());
+    shell.change(&document);
+    let (selected, other) = (elsewhere.path().join("Tools.csproj"), elsewhere.path().join("Other.csproj"));
+    let calls = register_feature(&shell, &[&selected, &other], Ok(()));
+    shell.select(&one("Tools"), &[&document, &selected]);
+    shell.show(EXPLORER);
+
+    // Act
+    let outcome = run_as_the_agent(&shell, CommandId::new("file.save"), &CommandArguments::default());
+
+    // Assert
+    assert_eq!(outcome, left_out(&selected));
+    assert_eq!(shell.changes_and_saves(&document), Some((false, 1)));
+    assert_eq!(*calls.borrow(), [(Some(vec![selected]), AGENT)]);
+}
+
+/// Covers BUILDCONFIG-054 for the answer Save before a solution closes: when an agent gives it to the question of a person, the features save on behalf of
+/// that agent, so that they leave out what it may not change. The solution stays open when a file was left out, and the status bar says why.
+#[test]
+fn answer_question_when_an_agent_answers_save_before_the_solution_closes_should_let_the_features_save_for_the_agent() {
+    // Arrange
+    let mut shell = FileCommandShell::new().expect("the shell can be set up");
+    shell.open_solution().expect("the solution opens");
+    let calls = register_feature(&shell, &[Path::new("C:/work/Demo.csproj")], Err("Demo.csproj was left out".to_owned()));
+    let closing = shell.run("file.close-solution", &[]);
+    let CommandOutcome::Asked { question } = closing else { panic!("closing asks first: {closing:?}") };
+
+    // Act
+    run_as_the_agent(&shell, ANSWER_QUESTION, &answer_arguments(&question.to_string(), "save"));
+
+    // Assert
+    assert_eq!(*calls.borrow(), [(None, AGENT)]);
+    assert!(!shell.state("workspace.solution").is_null(), "the solution was closed with a file that was not saved");
+    assert_eq!(shell.status(), "Demo.csproj was left out");
+}

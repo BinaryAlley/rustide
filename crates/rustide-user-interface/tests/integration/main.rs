@@ -3,6 +3,7 @@
 mod asked_questions;
 mod auto_hidden_windows;
 mod bringing_forward;
+mod changed_files_of_agents;
 mod changed_on_disk;
 mod checked_question;
 mod chosen_settings;

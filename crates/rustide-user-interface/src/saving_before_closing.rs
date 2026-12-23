@@ -157,10 +157,12 @@ fn changed_file_items(files: &[PathBuf]) -> Vec<QuestionItem> {
 }
 
 /// Writes the changed files of other features and closes the solution when all were written; otherwise the status bar says why not and the solution stays open.
+/// The features start saving here, while the answer runs, so on behalf of whoever counts as giving it: a task would save as Rustide, which may write every
+/// file (BUILDCONFIG-054).
 fn save_changed_files_and_close(solution: &Entity<SolutionService>, app: &mut App) {
     let solution = solution.clone();
+    let saving = save_changed_files(app);
     app.spawn(async move |task_app| {
-        let saving = task_app.update(save_changed_files);
         let mut failures = Vec::new();
         for task in saving {
             if let Err(error) = task.await {

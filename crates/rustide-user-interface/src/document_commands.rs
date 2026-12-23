@@ -13,7 +13,7 @@ use rustide_platform::{plain_path, plain_path_on_disk};
 use crate::{
     CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentFocus, DocumentWell, ExitWork, FileAccess, NavigationService, PathDialog,
     SolutionService, StateRegistry, StatusMessage, TabLayout,
-    changed_files::{save_changed_files, save_changed_files_only},
+    changed_files::{changed_files, save_changed_files, save_changed_files_only},
     document_editors::{editor_for, set_main_document_well},
     options_window::OptionsWindow,
     register_exit_work,
@@ -140,7 +140,7 @@ fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>, solut
             (read_service.documents_to_save(handler_app), read_service.selected_changed_file_paths(handler_app))
         };
         let extra = save_changed_files_only(handler_app, &scope);
-        start_saving_with(&entries, extra, handler_app)
+        start_saving_with(&entries, &scope, extra, handler_app)
     });
     CommandDispatcher::register(app, Command::new(SAVE, SaveService::LABEL).with_shortcut("Ctrl+S").with_icon("save"), Some(save))?;
     let label_service = service.clone();
@@ -150,8 +150,9 @@ fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>, solut
     let save_all_documents = documents.clone();
     let save_all: CommandHandler = Rc::new(move |_, handler_app| {
         let entries = changed_documents(&save_all_documents, handler_app);
+        let files = changed_files(handler_app);
         let extra = save_changed_files(handler_app);
-        start_saving_with(&entries, extra, handler_app)
+        start_saving_with(&entries, &files, extra, handler_app)
     });
     CommandDispatcher::register(app, Command::new(SAVE_ALL, "Save All").with_shortcut("Ctrl+Shift+S").with_icon("save-all"), Some(save_all))?;
     CommandDispatcher::set_enablement(app, SAVE_ALL, Rc::new(move |enabled_app| service.read(enabled_app).can_save_all(enabled_app)));
@@ -354,16 +355,25 @@ pub fn save_changed_documents(documents: &Entity<DocumentWell>, app: &mut App) -
     save_entries_and_files(&entries, extra, app)
 }
 
-/// Starts saving `entries` and the changed files of other features as `extra`, and reports the refusals of the documents' access.
+/// Starts saving `entries` and the changed files `files` of other features, whose saving those have started as `extra`, and reports what the access of
+/// whoever runs the command leaves out.
 ///
 /// # Errors
 ///
-/// Returns which of them are closed to the agent that runs the command, and why. The others are saved all the same.
-fn start_saving_with(entries: &[DocumentEntry], extra: Vec<Task<Result<(), String>>>, app: &mut App) -> Result<(), String> {
-    let refusals = entries.iter().filter_map(|entry| entry.check_access(app).err().map(|refusal| save_failure_message(entry.path(), &refusal)));
-    let refused = refusals.collect::<Vec<_>>().join("; ");
+/// Returns which of the documents and files the agent that runs the command may not save, and why: each once, the files by their names (MCPOPTIONS-054,
+/// BUILDCONFIG-054). The others are saved all the same.
+fn start_saving_with(entries: &[DocumentEntry], files: &[PathBuf], extra: Vec<Task<Result<(), String>>>, app: &mut App) -> Result<(), String> {
+    let access = FileAccess::now(app);
+    let mut refused: Vec<String> =
+        entries.iter().filter_map(|entry| entry.check_access(app).err().map(|refusal| save_failure_message(entry.path(), &refusal))).collect();
+    for message in files.iter().filter_map(|path| access.check(path, None).err().map(|refusal| save_failure_message(path, &refusal))) {
+        // A file can be an open document as well.
+        if !refused.contains(&message) {
+            refused.push(message);
+        }
+    }
     save_entries_and_files(entries, extra, app).detach();
-    if refused.is_empty() { Ok(()) } else { Err(refused) }
+    if refused.is_empty() { Ok(()) } else { Err(refused.join("; ")) }
 }
 
 /// Starts saving `entries` and then the other features' changed files as `extra`, and shows in the status bar when they are saved, or which could not be

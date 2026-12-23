@@ -7,6 +7,11 @@
 //!   file; with a list of paths it saves only those there.
 //!
 //! Save All, Save Selected Items (for the files its selected items cover) and the saving before a build use the hook, and so does closing the solution.
+//!
+//! `save` is called while the command runs that wants the files saved, or the answer that does, so [`crate::FileAccess::now`] is there the access of whoever
+//! saves. A feature writes no file for them that this access refuses: it leaves the file changed and ends its task with the file and the reason
+//! (BUILDCONFIG-054). Save All and Save Selected Items tell an agent in their result which of the listed files its access refuses by their names
+//! (MCPOPTIONS-054).
 
 use std::{fmt, path::PathBuf, rc::Rc};
 
