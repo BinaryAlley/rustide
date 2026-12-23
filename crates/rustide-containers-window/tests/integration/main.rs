@@ -2,6 +2,7 @@
 
 mod actions;
 mod agent_limits;
+mod client_processes;
 mod containers_shell;
 mod details;
 mod engine_samples;
