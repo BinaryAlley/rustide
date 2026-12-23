@@ -324,18 +324,20 @@ impl ItemReader<'_> {
         ShownCheckBox { declared, value, is_changed: self.is_changed(&declared), is_enabled }
     }
 
-    /// Returns what is shown for the box for a number `declared`: what the user typed while that is wrong, or else the number of the setting.
+    /// Returns what is shown for the box for a number `declared`: what the user typed while that is wrong, or else the number of the setting. Wrong input
+    /// counts only while the box can be changed, so one that nobody can correct shows the number of its setting and has nothing wrong (OPTIONS-054).
     fn number(&self, declared: OptionsSetting, is_allowed: bool) -> ShownNumber {
         let name = declared.setting();
         let limits = name.and_then(|name| match SettingsRegistry::allowed(self.app, name)? {
             AllowedValues::Number { minimum, maximum } => Some((minimum, maximum)),
             AllowedValues::Boolean | AllowedValues::Choice(_) | AllowedValues::Text => None,
         });
-        let wrong_text = name.and_then(|name| self.wrong_texts.get(name));
+        let can_change = declared.is_implemented() && is_allowed && self.is_dependency_on(&declared);
+        let wrong_text = name.and_then(|name| self.wrong_texts.get(name)).filter(|_| can_change);
         let number = name.and_then(|name| self.value(name)).and_then(|value| value.as_i64());
         let typed = wrong_text.map(|text| SharedString::from(text.clone()));
         let text = typed.or_else(|| number.map(|right| right.to_string().into())).filter(|_| limits.is_some());
-        let is_enabled = declared.is_implemented() && text.is_some() && is_allowed && self.is_dependency_on(&declared);
+        let is_enabled = can_change && text.is_some();
         ShownNumber { declared, text, limits, is_wrong: wrong_text.is_some(), is_changed: wrong_text.is_some() || self.is_changed(&declared), is_enabled }
     }
 

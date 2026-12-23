@@ -58,7 +58,7 @@ struct OpenOptions {
     /// value again, so that changes from elsewhere do not show (OPTIONS-043).
     chosen: BTreeMap<&'static str, Value>,
     /// What stands in the boxes for numbers and is no number that their settings take, as the user typed it, by the settings' names. OK saves nothing while
-    /// there is one (OPTIONS-054).
+    /// a box that can be changed shows one (OPTIONS-054).
     wrong_texts: BTreeMap<&'static str, String>,
     /// The setting whose box OK went to when it was refused last, until that box changes.
     refused: Option<&'static str>,
@@ -153,7 +153,7 @@ impl OptionsWindow {
 
     /// Gives the control of the setting `name` on the page that is shown the value `value`: `true` or `false` for a check box, the text of a box for a
     /// number, or the value of an entry of a list. Nothing but the window changes before OK (OPTIONS-052). A text that is no number of the setting stays in
-    /// its box as wrong input (OPTIONS-054).
+    /// its box as wrong input, until a choice disables the box (OPTIONS-054).
     ///
     /// # Errors
     ///
@@ -208,7 +208,30 @@ impl OptionsWindow {
             }
             open.refused = open.refused.filter(|refused| *refused != setting);
         }
+        Self::drop_input_of_disabled_boxes(app);
         Ok(())
+    }
+
+    /// Forgets the wrong input of every box for a number that is disabled now, so that the box does not show it when it is enabled again (OPTIONS-054).
+    /// This follows what can disable a box: a choice in the window, and a setting that changes elsewhere. A disabled box shows no wrong input and does not
+    /// keep OK from working in any case; that is how its page is read.
+    pub(crate) fn drop_input_of_disabled_boxes(app: &mut App) {
+        let shown: BTreeSet<&'static str> = {
+            let Some(open) = app.try_global::<Self>().and_then(|window| window.open.as_ref()).filter(|open| !open.wrong_texts.is_empty()) else { return };
+            let tree = OptionsTree::of(app);
+            let pages = tree.nodes().iter().filter(|node| node.is_implemented).filter_map(|node| OptionsRegistry::contents(app, node.id));
+            // A setting can have a box on several pages; its input stays while one of them shows it.
+            let shown: BTreeSet<&'static str> =
+                pages.flat_map(|contents| wrong_settings(&ShownItem::of(&contents, &open.chosen, &open.wrong_texts, app))).collect();
+            if open.wrong_texts.keys().all(|setting| shown.contains(setting)) {
+                return;
+            }
+            shown
+        };
+        if let Some(open) = &mut app.default_global::<Self>().open {
+            open.wrong_texts.retain(|setting, _| shown.contains(setting));
+            open.refused = open.refused.filter(|refused| shown.contains(refused));
+        }
     }
 
     /// Returns the setting whose box OK went to when it was refused last because of wrong input, and how often OK was refused, until that box changes.
@@ -464,6 +487,15 @@ impl OptionsWindow {
     fn check_open(app: &App) -> Result<(), String> {
         if Self::is_open(app) { Ok(()) } else { Err(CLOSED_MESSAGE.to_owned()) }
     }
+}
+
+/// Returns the settings of the boxes for a number among `items` that show wrong input.
+fn wrong_settings(items: &[ShownItem]) -> Vec<&'static str> {
+    let wrong = ShownItem::controls(items).into_iter().filter_map(|control| match control {
+        ShownControl::Number(number) if number.is_wrong => number.declared.setting(),
+        ShownControl::Number(_) | ShownControl::CheckBox(_) | ShownControl::Choice(_) | ShownControl::Button(_) => None,
+    });
+    wrong.collect()
 }
 
 /// Returns what is said when the options have no entry `id`.

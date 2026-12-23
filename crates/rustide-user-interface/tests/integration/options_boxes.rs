@@ -174,6 +174,121 @@ fn set_value_when_a_box_depends_on_a_setting_that_is_off_should_refuse_it_until_
     assert_eq!(shell.control_field(REACH.name, "value"), json!(9));
 }
 
+/// Returns what the box of [`REACH`] shows on the page Boxes, which is selected for that: its value, the message about wrong input and whether it is enabled.
+fn reach_box(shell: &OptionsShell) -> [Value; 3] {
+    shell.run("options.select-page", &[("page", "beta.boxes")]);
+    ["value", "message", "isEnabled"].map(|field| shell.control_field(REACH.name, field))
+}
+
+/// Switches the setting that the box of [`REACH`] depends on, on its page Last.
+fn switch_late(shell: &OptionsShell, is_on: bool) -> CommandOutcome {
+    shell.run("options.select-page", &[("page", "beta.last")]);
+    shell.choose(&IS_LATE, is_on)
+}
+
+/// Covers OPTIONS-054: a box that becomes disabled drops its wrong input and shows the value of its setting again, the last right one chosen in the window
+/// if there is one, so that OK works although nobody can correct the box.
+#[test]
+fn set_value_when_a_box_with_wrong_input_becomes_disabled_should_drop_the_input_and_let_ok_work() {
+    for (right_before, number) in [(None, 5), (Some("9"), 9)] {
+        // Arrange
+        let shell = OptionsShell::with_boxes().expect("the shell can be set up");
+        shell.open_at("beta.last");
+        switch_late(&shell, true);
+        let enabled = reach_box(&shell);
+        let right = right_before.map(|text| shell.set(REACH.name, text));
+        let typed = shell.set(REACH.name, "99");
+        let wrong = reach_box(&shell);
+
+        // Act
+        let switched_off = switch_late(&shell, false);
+        let disabled = reach_box(&shell);
+        let accepted = shell.run("options.accept", &[]);
+
+        // Assert
+        let case = format!("a right number before: {right_before:?}");
+        assert_eq!((enabled, typed, switched_off), ([json!(5), Value::Null, json!(true)], CommandOutcome::Completed, CommandOutcome::Completed), "{case}");
+        assert!(right.is_none_or(|outcome| outcome == CommandOutcome::Completed), "{case}");
+        assert_eq!(wrong, [json!("99"), json!(WRONG_NUMBER_MESSAGE), json!(true)], "{case}");
+        assert_eq!(disabled, [json!(number), Value::Null, json!(false)], "{case}");
+        assert_eq!(accepted, CommandOutcome::Completed, "{case}");
+        assert!(shell.window_state().is_null(), "{case}: the window is closed");
+        assert_eq!((shell.level_in_force(&REACH), shell.in_force(&IS_LATE)), (number, false), "{case}");
+    }
+}
+
+/// Covers OPTIONS-054: the wrong input of a box that became disabled is gone for good, so the box does not show it when it is enabled again.
+#[test]
+fn set_value_when_a_box_that_lost_its_wrong_input_is_enabled_again_should_show_the_number_of_its_setting() {
+    // Arrange
+    let shell = OptionsShell::with_boxes().expect("the shell can be set up");
+    shell.open_at("beta.last");
+    switch_late(&shell, true);
+    shell.run("options.select-page", &[("page", "beta.boxes")]);
+    shell.set(REACH.name, "99");
+    switch_late(&shell, false);
+
+    // Act
+    let switched_on = switch_late(&shell, true);
+    let enabled_again = reach_box(&shell);
+    let accepted = shell.run("options.accept", &[]);
+
+    // Assert
+    assert_eq!((switched_on, accepted), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!(enabled_again, [json!(5), Value::Null, json!(true)]);
+    assert_eq!((shell.level_in_force(&REACH), shell.in_force(&IS_LATE)), (5, true));
+}
+
+/// Covers OPTIONS-054: a box also loses its hold on OK when it becomes disabled by a change from elsewhere, which the window follows (OPTIONS-043).
+#[test]
+fn accept_when_a_box_with_wrong_input_was_disabled_from_elsewhere_should_close_the_window() {
+    // Arrange
+    let shell = OptionsShell::with_boxes().expect("the shell can be set up");
+    shell.shell.context.update(|app| SettingsRegistry::set(app, &IS_LATE, true));
+    shell.settle();
+    shell.open_at("beta.boxes");
+    let typed = shell.set(REACH.name, "99");
+    let wrong = reach_box(&shell);
+
+    // Act
+    shell.shell.context.update(|app| SettingsRegistry::set(app, &IS_LATE, false));
+    shell.settle();
+    let disabled = reach_box(&shell);
+    let accepted = shell.run("options.accept", &[]);
+
+    // Assert
+    assert_eq!(typed, CommandOutcome::Completed);
+    assert_eq!(wrong, [json!("99"), json!(WRONG_NUMBER_MESSAGE), json!(true)]);
+    assert_eq!(disabled, [json!(5), Value::Null, json!(false)]);
+    assert_eq!(accepted, CommandOutcome::Completed);
+    assert!(shell.window_state().is_null(), "the window is closed");
+    assert_eq!(shell.level_in_force(&REACH), 5);
+}
+
+/// Covers OPTIONS-054 with OPTIONS-043: the wrong input is gone for good also when a change from elsewhere disabled the box, so it is not there when
+/// another such change enables the box again.
+#[test]
+fn set_when_a_box_with_wrong_input_is_disabled_and_enabled_again_from_elsewhere_should_show_the_number_of_its_setting() {
+    // Arrange
+    let shell = OptionsShell::with_boxes().expect("the shell can be set up");
+    shell.shell.context.update(|app| SettingsRegistry::set(app, &IS_LATE, true));
+    shell.settle();
+    shell.open_at("beta.boxes");
+    let typed = shell.set(REACH.name, "99");
+
+    // Act
+    for is_late in [false, true] {
+        shell.shell.context.update(|app| SettingsRegistry::set(app, &IS_LATE, is_late));
+        shell.settle();
+    }
+
+    // Assert
+    assert_eq!(typed, CommandOutcome::Completed);
+    assert_eq!(reach_box(&shell), [json!(5), Value::Null, json!(true)]);
+    assert_eq!(shell.run("options.accept", &[]), CommandOutcome::Completed);
+    assert_eq!((shell.level_in_force(&REACH), shell.in_force(&IS_LATE)), (5, true));
+}
+
 /// Covers OPTIONS-033 and OPTENV-019: a box whose setting does not exist yet says so, shows no value and names no setting that could be changed.
 #[test]
 fn open_when_a_page_has_boxes_without_a_setting_should_show_them_as_not_implemented() {

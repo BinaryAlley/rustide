@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::App;
 use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandParameter, ParameterKind};
 
-use crate::{CommandDispatcher, CommandHandler, StateRegistry, options_window::OptionsWindow};
+use crate::{CommandDispatcher, CommandHandler, SettingsRegistry, StateRegistry, options_window::OptionsWindow};
 
 /// Tools > Options...: opens the options window, at the page in its argument `page` if it has one (OPTIONS-001, OPTIONS-002).
 pub const SHOW_OPTIONS: CommandId = CommandId::new("tools.options");
@@ -54,13 +54,15 @@ const VALUE_PARAMETERS: &[CommandParameter] = &[
     text_parameter("value", "The new value: true or false for a check box, the text of a box for a number, or the value of an entry of a list.", true),
 ];
 
-/// Registers the commands of the options window and the states `options.window` and `options.settings`. The shell does this with its other commands, before any
-/// feature registers its pages.
+/// Registers the commands of the options window and the states `options.window` and `options.settings`, and makes the window follow the settings that change
+/// while it is open. The shell does this with its other commands, before any feature registers its pages.
 ///
 /// # Errors
 ///
 /// Returns [`CommandError::DuplicateId`] when one of the commands or states is already registered.
 pub(crate) fn register_options_commands(app: &mut App) -> Result<(), CommandError> {
+    // A setting that changes elsewhere can disable a box of the window, like a choice in the window (OPTIONS-043, OPTIONS-054).
+    app.observe_global::<SettingsRegistry>(OptionsWindow::drop_input_of_disabled_boxes).detach();
     let show: CommandHandler = Rc::new(|arguments, handler_app| OptionsWindow::open(handler_app, arguments.get("page")));
     let select: CommandHandler = Rc::new(|arguments, handler_app| OptionsWindow::select(handler_app, arguments.get("page").unwrap_or_default()));
     let expand = |is_expanded: bool| -> CommandHandler {
