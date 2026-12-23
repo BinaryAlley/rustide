@@ -170,8 +170,9 @@ Each stage is useful alone, after the ones before it.
   outdated (observed). They keep their state, and filters treat them like others (inferred). In detail (decision,
   operator, 2026-12-23):
   - **Built again** is a project that a build started and built with success. A project that the build left as up to
-    date (BUILD-011, BUILD-012), skipped or failed on is not built again: the files that its tests run from are those
-    of before.
+    date (BUILD-011, BUILD-012) or skipped is not built again: the files that its tests run from are those of before.
+    A project that the build failed on is not built again either, since a failed build leaves all results as they
+    were (TESTEXP-032, observed), and neither is one that was still being built when the build ended.
   - **Every build counts**, the one of a run and one that somebody started by command, and also one that failed or was
     cancelled later on, for the projects that it had built again by then.
   - **Who says so.** The feature that builds names the projects that a build built again when it tells the other
