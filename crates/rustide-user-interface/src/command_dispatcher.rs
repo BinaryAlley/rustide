@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{App, Global, SharedString};
+use gpui::{App, AsyncApp, Global, SharedString};
 use rustide_commands::{
     AgentAccess, AgentPermission, Command, CommandArguments, CommandAvailability, CommandError, CommandId, CommandOrigin, CommandOutcome, CommandRegistry,
     MenuItem, PermissionNeed,
@@ -150,6 +150,10 @@ impl fmt::Debug for CommandDispatcher {
 impl Global for CommandDispatcher {}
 
 impl CommandDispatcher {
+    /// How often work that an agent's command left for the end of the update may leave work again while it is still told apart from what others left in the
+    /// same update.
+    pub const LATER_STEPS_KEPT_APART: usize = OriginInForce::STEPS_KEPT_APART;
+
     /// Registers `command` with the dispatcher of `app`, run by `handler` when it has one.
     ///
     /// # Errors
@@ -274,6 +278,11 @@ impl CommandDispatcher {
     pub fn run_for<T>(app: &mut App, origin: CommandOrigin, work: impl FnOnce(&mut App) -> T) -> T {
         let in_force = Self::origin_in_force(app);
         in_force.run_for(app, origin, work)
+    }
+
+    /// Runs `work` on behalf of `origin` in an update of its own and returns what it returns.
+    pub fn update_for<T>(app: &AsyncApp, origin: CommandOrigin, work: impl FnOnce(&mut App) -> T) -> T {
+        app.update(|update_app| Self::run_for(update_app, origin, work))
     }
 
     /// Returns on whose behalf commands run now: the user, an agent, or Rustide itself while no command runs.

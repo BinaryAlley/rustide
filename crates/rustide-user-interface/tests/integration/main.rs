@@ -12,6 +12,7 @@ mod column_list;
 mod column_list_columns;
 mod column_list_look;
 mod column_list_sorting;
+mod command_dispatcher;
 mod comparison_keys;
 mod debug_service;
 mod dialog_button;
