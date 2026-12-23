@@ -472,7 +472,8 @@ fn log_commands_when_an_agent_has_no_permission_should_run_and_only_read() {
 }
 
 /// Covers CONTAINERS-090 and CONTAINERS-102: the four settings that switch a question off are on at first and for the user only, so that no agent can take
-/// a question away; the two that only change what the list shows are harmless.
+/// a question away. The other two only change what the list shows: the grouping is harmless for agents, and the display format, which no control of a
+/// page shows yet (CONTAINERS-091), is given without a page and for the user only until it has one.
 #[test]
 fn settings_when_the_user_has_changed_nothing_should_keep_the_questions_and_leave_them_to_the_user() {
     // Arrange
@@ -482,7 +483,7 @@ fn settings_when_the_user_has_changed_nothing_should_keep_the_questions_and_leav
         ("containers.confirm-before-pruning-images", json!(true), true),
         ("containers.confirm-before-removing-a-container", json!(true), true),
         ("containers.confirm-before-removing-an-image", json!(true), true),
-        ("containers.display-string-format", json!(""), false),
+        ("containers.display-string-format", json!(""), true),
         ("containers.group-by-compose-project", json!(true), false),
     ];
 
@@ -496,6 +497,8 @@ fn settings_when_the_user_has_changed_nothing_should_keep_the_questions_and_leav
         assert_eq!(entry.get("value"), Some(&default), "{name}: {entry}");
         assert_eq!(entry.get("isForUserOnly"), Some(&json!(is_for_user_only)), "{name}: {entry}");
     }
+    let display_format = setting_named(&settings, "containers.display-string-format");
+    assert_eq!(display_format.get("page").filter(|page| !page.is_null()), None, "the display format has a page: {display_format}");
 }
 
 /// Covers CONTAINERS-102 (with CONTAINERS-063 to CONTAINERS-066): each command that removes asks first, with a kind of its own whose answer `remove` needs
