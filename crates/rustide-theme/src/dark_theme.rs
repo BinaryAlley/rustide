@@ -591,6 +591,7 @@ const fn dark_metrics() -> ThemeMetrics {
         toolbar_text_button_gap: LogicalPixels::new(4.0),
         toolbar_text_button_end: LogicalPixels::new(6.0),
         toolbar_box_height: LogicalPixels::new(22.0),
+        toolbar_box_border: LogicalPixels::new(1.0),
         toolbar_box_text_inset: LogicalPixels::new(5.0),
         configuration_box_width: LogicalPixels::new(65.0),
         platform_box_width: LogicalPixels::new(110.0),

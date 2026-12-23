@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
-    Render, SharedString, Styled as _, Subscription, Window, div, point, px,
+    Render, SharedString, Styled as _, Subscription, Window, div, point,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin};
 use rustide_user_interface::{
@@ -314,7 +314,8 @@ impl TaskListWindow {
             arguments: CommandArguments::default().with("scope", scope.name()),
         };
         let choices = TaskScope::ALL.map(choice).to_vec();
-        let origin = self.scope_box.get().map_or_else(Point::default, |drawn| point(drawn.left() + px(1.0), drawn.bottom() - px(1.0)));
+        let border = to_pixels(ActiveTheme::of(context).metrics.toolbar_box_border);
+        let origin = self.scope_box.get().map_or_else(Point::default, |drawn| point(drawn.left() + border, drawn.bottom() - border));
         let popup = context.new(|popup_context| MenuPopup::with_choices(choices, origin, window, popup_context));
         let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
             MenuPopupEvent::Dismissed => {

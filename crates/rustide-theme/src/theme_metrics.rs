@@ -476,6 +476,8 @@ pub struct ThemeMetrics {
     pub toolbar_text_button_end: LogicalPixels,
     /// A drop-down box or a search box in a toolbar, with its border.
     pub toolbar_box_height: LogicalPixels,
+    /// The width of that border, inside which the list of a drop-down box begins.
+    pub toolbar_box_border: LogicalPixels,
     /// The space between the sides of such a box and its text.
     pub toolbar_box_text_inset: LogicalPixels,
     /// The width of the solution configuration box in the main toolbar (BUILDCONFIG-001).
