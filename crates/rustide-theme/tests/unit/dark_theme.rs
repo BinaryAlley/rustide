@@ -138,6 +138,9 @@ fn dark_theme_when_called_should_size_the_document_tab_list_and_rows() {
     let glyph_end =
         metrics.document_tab_list_inset.get() + metrics.document_tab_stripe.get() + metrics.document_tab_list_glyph_gap.get() + metrics.icon_size.get();
     assert!(metrics.document_tab_list_name_left.get() > glyph_end, "DOCWELL-030: the names start after the glyph");
+    let cross_width = metrics.document_tab_list_cross_right.get() + metrics.icon_size.get() / 2.0;
+    assert!(metrics.document_tab_list_cross_right.get() > metrics.icon_size.get() / 2.0, "DOCWELL-032: the cross is inside the frame");
+    assert!(metrics.document_tab_list_trailing_space.get() > cross_width, "DOCWELL-032: the cross is not over the longest name");
     assert!(metrics.document_tab_height > metrics.tab_strip_pressed_button, "DOCWELL-028: the pressed square fits in the strip");
     assert!(metrics.tab_list_bar_width < metrics.tab_strip_pressed_button, "DOCWELL-015: the bar fits in the button");
     assert!(metrics.tab_list_bar_height < metrics.tab_list_bar_width, "THEMEDARK-063: the bar is flat");

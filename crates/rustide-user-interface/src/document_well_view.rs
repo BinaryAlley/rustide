@@ -16,8 +16,8 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{Theme, ThemeColor};
 
 use crate::{
-    ACTIVATE_DOCUMENT, ActiveTheme, CHOOSE_FROM_TAB_LIST, CLOSE_TAB_LIST, CommandDispatcher, DISMISS_TAB_OVERFLOW_HINT, DocumentEntry, DocumentWell,
-    DocumentWellEvent, MOVE_TAB, SET_TAB_LAYOUT, SettingsRegistry, TAB_LIST, TabLayout, TooltipView,
+    ACTIVATE_DOCUMENT, ActiveTheme, CHOOSE_FROM_TAB_LIST, CLOSE_DOCUMENT, CLOSE_TAB_LIST, CommandDispatcher, DISMISS_TAB_OVERFLOW_HINT, DocumentEntry,
+    DocumentWell, DocumentWellEvent, MOVE_TAB, SET_TAB_LAYOUT, SettingsRegistry, TAB_LIST, TabLayout, TooltipView,
     document_tab::{DocumentTab, TabBounds, TabPlace, TabPress, TabState, run_with_path},
     document_well::OpenTab,
     document_well_settings::PINNED_TABS_HAVE_THEIR_OWN_ROW,
@@ -114,10 +114,16 @@ impl DocumentWellView {
             let origin = self.tab_list_button.get().map_or_else(|| point(px(0.0), px(0.0)), |bounds| point(bounds.left(), bounds.bottom()));
             let documents = self.documents.clone();
             let popup = context.new(|popup_context| TabListPopup::new(documents, origin, window, popup_context));
-            let subscription = context.subscribe_in(&popup, window, |_, _, event: &TabListEvent, _, context| {
+            let subscription = context.subscribe_in(&popup, window, |_, _, event: &TabListEvent, window, context| {
                 let (command, arguments) = match event {
                     TabListEvent::Dismissed => (CLOSE_TAB_LIST, CommandArguments::default()),
                     TabListEvent::Chosen(path) => (CHOOSE_FROM_TAB_LIST, CommandArguments::default().with("path", path.to_string_lossy())),
+                    TabListEvent::Closed(path) => {
+                        // The list goes first and gives the focus back, which a question about unsaved changes then takes from the right place.
+                        let closed_path = path.to_string_lossy().into_owned();
+                        window.defer(context, move |_, app| run_with_path(CLOSE_DOCUMENT, &closed_path, app));
+                        (CLOSE_TAB_LIST, CommandArguments::default())
+                    }
                 };
                 let outcome = CommandDispatcher::run(command, &arguments, context);
                 tracing::debug!(%command, ?outcome, "tab list used");

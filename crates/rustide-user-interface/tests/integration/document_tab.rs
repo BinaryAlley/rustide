@@ -56,6 +56,9 @@ const UNCOLORED_FILL: ThemeColor = ThemeColor::rgb(0x3D, 0x3D, 0x3D);
 /// The fill of an inactive tab and of a row of the tab list under the pointer (THEMEDARK-038, THEMEDARK-064).
 const POINTED_FILL: ThemeColor = ThemeColor::rgb(0x3D, 0x3D, 0x3D);
 
+/// The frame of the marked row of the tab list (THEMEDARK-064).
+const MARK_FRAME: ThemeColor = ThemeColor::rgb(0x70, 0x70, 0x70);
+
 /// A name whose tab needs less room than the default maximum, and more than the default minimum.
 const SHORT: &str = "a.txt";
 
@@ -962,4 +965,126 @@ fn render_when_the_pointer_is_over_an_inactive_tab_should_light_it_up_with_its_b
     assert_eq!(place, Some(tab), "nothing moves");
     assert_eq!(is_pinned(&mut window, name), Some(json!(true)), "its pin works");
     assert_eq!(window_state(&mut window)["active"], file("Customer.cs").to_string_lossy().as_ref(), "the active tab stays the active one");
+}
+
+/// Opens the tab list over the tabs of [`open_three_kinds`], of which `Customer.cs` is active, and moves the pointer onto the row of `order.json`.
+///
+/// # Errors
+///
+/// Returns why the shell's commands could not be registered.
+fn open_list_and_point(context: &mut TestAppContext) -> Result<VisualTestContext, CommandError> {
+    let mut window = open_three_kinds(context)?;
+    run(context, TAB_LIST, None);
+    window.run_until_parked();
+    if let Some(row) = list_row(&mut window, "order.json") {
+        point_at(&mut window, row.center());
+    }
+    Ok(window)
+}
+
+/// Returns where the row of the document called `name` is drawn in the open tab list.
+fn list_row(window: &mut VisualTestContext, name: &str) -> Option<Bounds<Pixels>> {
+    bounds_of(window, format!("document-tab-list-row-{name}"))
+}
+
+/// Returns the frame of the marked row of the tab list, or `None` when no row has one.
+fn frame_of_the_mark(window: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+    let (quads, scale_factor) = window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));
+    let frame = quads.iter().find(|quad| quad.border_color == to_color(MARK_FRAME))?.bounds;
+    Some(frame.map(|side| px(side.0 / scale_factor)))
+}
+
+/// Returns the names of the documents whose rows show a close cross.
+fn rows_with_a_cross(window: &mut VisualTestContext) -> Vec<&'static str> {
+    let names = ["Customer.cs", "order.json", "readme.md"];
+    names.into_iter().filter(|name| bounds_of(window, format!("document-tab-list-close-{name}")).is_some()).collect()
+}
+
+/// Covers DOCWELL-032 and THEMEDARK-064: the row under the pointer has a frame, a lighter fill and a close cross, and the active document's row keeps its look.
+#[test]
+fn render_when_the_pointer_is_on_a_row_of_the_tab_list_should_frame_it_and_keep_the_active_row() {
+    // Arrange
+    let mut context = TestAppContext::single();
+
+    // Act
+    let mut window = open_list_and_point(&mut context).expect("the commands are new");
+
+    // Assert
+    let row = list_row(&mut window, "order.json").expect("every document has a row");
+    let active = list_row(&mut window, "Customer.cs").expect("every document has a row");
+    let frame = frame_of_the_mark(&mut window).expect("the row under the pointer has a frame");
+    let cross = bounds_of(&mut window, "document-tab-list-close-order.json".to_owned()).expect("the row under the pointer has a cross");
+    let inset = px(Theme::dark().metrics.document_tab_list_inset.get());
+    let stripe = px(Theme::dark().metrics.document_tab_stripe.get());
+    assert_eq!((frame.top(), frame.bottom()), (row.top(), row.bottom()), "the frame is as tall as the row");
+    assert_eq!((frame.left(), frame.right()), (row.left() + inset + stripe, row.right() - inset), "from the stripe to the inset before the border");
+    assert_eq!(painted_at(&mut window, point(frame.left() + px(3.0), frame.center().y)), Some(to_color(POINTED_FILL)), "the fill inside the frame");
+    assert_eq!(painted_at(&mut window, point(row.left() + inset + px(2.0), row.center().y)), tab_color("volt"), "the stripe stays");
+    assert!(cross.center().x > row.center().x && cross.right() < frame.right(), "the cross is near the right end: {cross:?} in {frame:?}");
+    assert_eq!(rows_with_a_cross(&mut window), ["order.json"]);
+    assert_eq!(painted_at(&mut window, point(active.right() - inset - px(4.0), active.center().y)), tab_color("teal"), "the active document's row");
+}
+
+/// Covers DOCWELL-032: the mark is on the active document's row at first, where only the cross shows it, and the keys move it as the pointer does.
+#[test]
+fn render_when_the_keys_move_the_mark_of_the_tab_list_should_show_it_as_under_the_pointer() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut window = open_three_kinds(&mut context).expect("the commands are new");
+    run(&context, TAB_LIST, None);
+    window.run_until_parked();
+    let at_first = (rows_with_a_cross(&mut window), frame_of_the_mark(&mut window));
+
+    // Act
+    window.simulate_keystrokes("down");
+    window.run_until_parked();
+
+    // Assert
+    let row = list_row(&mut window, "order.json").expect("every document has a row");
+    assert_eq!(at_first, (vec!["Customer.cs"], None));
+    assert_eq!(rows_with_a_cross(&mut window), ["order.json"]);
+    assert!(frame_of_the_mark(&mut window).is_some_and(|frame| row.contains(&frame.center())), "the frame is on the row below the active one");
+}
+
+/// Covers DOCWELL-032: the cross of a row closes its document and the list, and the click does not choose the document.
+#[test]
+fn render_when_the_cross_of_a_row_is_clicked_should_close_the_document_and_the_list() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut window = open_list_and_point(&mut context).expect("the commands are new");
+    let cross = bounds_of(&mut window, "document-tab-list-close-order.json".to_owned()).expect("the row under the pointer has a cross");
+
+    // Act
+    window.simulate_click(cross.center(), Modifiers::none());
+    window.run_until_parked();
+
+    // Assert
+    let state = window_state(&mut window);
+    let titles: Vec<&Value> = state["documents"].as_array().map_or_else(Vec::new, |all| all.iter().map(|document| &document["title"]).collect());
+    assert_eq!(titles, ["Customer.cs", "readme.md"]);
+    assert_eq!(state["active"], file("Customer.cs").to_string_lossy().as_ref());
+    assert_eq!(state["tabList"]["isOpen"], false);
+}
+
+/// Covers DOCWELL-032: the cross of a row asks before unsaved changes are lost, as the close button of the tab does, with the list out of the way.
+#[test]
+fn render_when_the_cross_of_a_changed_document_is_clicked_should_ask_and_keep_it_open() {
+    // Arrange
+    let mut focus_shell = FocusShell::new().expect("the shell can be set up");
+    let changed = focus_shell.shell.open("first.txt");
+    let active = focus_shell.shell.open("second.txt");
+    focus_shell.shell.change(&changed);
+    focus_shell.shell.run(TAB_LIST.as_str(), &[]);
+    let row = list_row(&mut focus_shell.window, "first.txt").expect("every document has a row");
+    point_at(&mut focus_shell.window, row.center());
+    let cross = bounds_of(&mut focus_shell.window, "document-tab-list-close-first.txt".to_owned()).expect("the row under the pointer has a cross");
+
+    // Act
+    focus_shell.window.simulate_click(cross.center(), Modifiers::none());
+    focus_shell.window.run_until_parked();
+
+    // Assert
+    assert_eq!(focus_shell.shell.tabs().0, vec![changed, active], "nothing is closed before the answer");
+    assert!(!focus_shell.shell.state("shell.question")["id"].is_null(), "the question is open");
+    assert_eq!(focus_shell.shell.state("shell.documents")["tabList"]["isOpen"], false);
 }

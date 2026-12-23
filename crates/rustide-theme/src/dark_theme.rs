@@ -455,6 +455,7 @@ const fn dark_metrics() -> ThemeMetrics {
         document_tab_list_glyph_gap: LogicalPixels::new(4.0),
         document_tab_list_name_left: LogicalPixels::new(39.0),
         document_tab_list_trailing_space: LogicalPixels::new(58.0),
+        document_tab_list_cross_right: LogicalPixels::new(13.0),
         document_tab_list_shadow: LogicalPixels::new(3.0),
         editor_indicator_margin: LogicalPixels::new(17.0),
         editor_inheritance_margin: LogicalPixels::new(18.0),

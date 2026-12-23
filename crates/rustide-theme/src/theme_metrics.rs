@@ -197,6 +197,8 @@ pub struct ThemeMetrics {
     pub document_tab_list_name_left: LogicalPixels,
     /// The room after the longest name of the tab list (DOCWELL-029).
     pub document_tab_list_trailing_space: LogicalPixels,
+    /// From the middle of the close cross in a row of the tab list to the right side of the row's frame (THEMEDARK-064, DOCWELL-032).
+    pub document_tab_list_cross_right: LogicalPixels,
     /// The width of the tab list's shadow (DOCWELL-029).
     pub document_tab_list_shadow: LogicalPixels,
     /// The width of the editor's indicator margin.
