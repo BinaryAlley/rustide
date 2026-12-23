@@ -10,7 +10,8 @@ use std::{
 };
 
 use gpui::{
-    AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, point, px,
+    AppContext as _, Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
+    VisualTestContext, point, px,
 };
 use rustide_commands::{CommandArguments, CommandError, CommandId, CommandOutcome};
 use rustide_theme::Theme;
@@ -1587,4 +1588,31 @@ fn render_when_tabs_are_left_out_should_show_a_bar_over_the_triangle_of_the_tab_
     );
     assert!((shown.center().x - button.center().x).abs() < px(1.0) && shown.size.width > shown.size.height, "over its middle: {shown:?} in {button:?}");
     assert_eq!(in_several_rows, None, "every tab shows in rows");
+}
+
+/// Covers DOCWELL-014 while documents cannot float: a double-click on a tab does what its first click does and nothing more.
+#[test]
+fn render_when_a_tab_is_double_clicked_should_only_activate_its_document() {
+    for modifiers in [Modifiers::none(), Modifiers::control()] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let (documents, _created) = documents(&context).expect("the commands are new");
+        open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
+        let mut window = open_window(&mut context, &documents);
+        let position = tab_bounds(&mut window, "a.txt").expect("the first tab is drawn").center();
+        let status = context.read(|app| StatusMessage::text(app));
+
+        // Act
+        for click_count in [1, 2] {
+            window.simulate_event(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count, first_mouse: false });
+            window.simulate_event(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count });
+            window.run_until_parked();
+        }
+
+        // Assert
+        let case = format!("with {modifiers:?}");
+        assert_eq!(tabs(&context, &documents), (vec![file("a.txt"), file("b.txt"), file("c.txt")], Some(file("a.txt"))), "{case}");
+        assert_eq!(context.windows().len(), 1, "{case}: no other window");
+        assert_eq!(context.read(|app| StatusMessage::text(app)), status, "{case}: no message");
+    }
 }
