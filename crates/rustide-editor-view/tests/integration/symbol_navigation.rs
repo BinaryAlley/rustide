@@ -331,6 +331,44 @@ fn symbol_results_toggle_group_when_called_should_collapse_and_expand_the_projec
     assert!(matches!(unknown, CommandOutcome::Failed { .. }), "{unknown:?}");
 }
 
+/// Covers GODEF-014: selecting a place whose group is collapsed expands the group and selects the place, in each way of selecting, so that the selected row
+/// is on the screen.
+#[test]
+fn symbol_results_select_when_the_group_of_the_place_is_collapsed_should_expand_the_group_and_select_the_place() {
+    for selection in ["only", "toggle", "range"] {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        let service = Arc::new(FakeLanguageService::default());
+        fixture.classify_csharp_semantically_with(&service);
+        let first = fixture.file("First.cs", "class First;\n").expect("the first file can be written");
+        let second = fixture.file("Second.cs", "class Second;\n").expect("the second file can be written");
+        fixture.open("Use.cs", "class Use;\n").expect("the file opens");
+        service.set_symbol_name("Target");
+        service.set_symbol_locations(
+            SymbolRelation::Implementation,
+            vec![location_with_code(&first, 1, 7, 1, 12, "class First"), location_with_code(&second, 1, 7, 1, 13, "class Second")],
+        );
+        fixture.run("edit.go-to-implementation", &[]);
+        fixture.settle();
+        fixture.run("symbol-results.toggle-group", &[("project", "Miscellaneous Files")]);
+        let was_collapsed = results_state(&fixture).pointer("/groups/0/isCollapsed").cloned();
+
+        // Act
+        let outcome = fixture.run("symbol-results.select", &[("row", "1"), ("selection", selection)]);
+        fixture.settle();
+
+        // Assert
+        let state = results_state(&fixture);
+        assert_eq!(was_collapsed, Some(json!(true)), "{selection}");
+        assert_eq!(outcome, CommandOutcome::Completed, "{selection}");
+        assert_eq!(state.pointer("/groups/0/isCollapsed"), Some(&json!(false)), "{selection}: the group of the place is expanded");
+        assert_eq!(state.get("selectedRow"), Some(&json!(1)), "{selection}: the place is selected");
+        assert_eq!(fixture.run("symbol-results.open", &[]), CommandOutcome::Completed, "{selection}: the selected place can be opened");
+        fixture.settle();
+        assert_eq!(fixture.active_path(), Some(second.to_string_lossy().into_owned()), "{selection}");
+    }
+}
+
 /// Covers GODEF-001 and GODEF-004: F12, Alt+Home and Ctrl+F12 run the commands while the editor has the focus.
 #[test]
 fn simulate_keystrokes_when_the_navigation_keys_are_pressed_should_run_their_commands() {

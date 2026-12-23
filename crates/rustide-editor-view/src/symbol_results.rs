@@ -110,7 +110,8 @@ impl SymbolResults {
         Ok(())
     }
 
-    /// Selects the row named by `row` or `group` in the way `change` says.
+    /// Selects the row named by `row` or `group` in the way `change` says. A place whose group is collapsed is not among the rows shown, so its group is
+    /// expanded first (GODEF-014).
     ///
     /// # Errors
     ///
@@ -118,8 +119,9 @@ impl SymbolResults {
     pub(crate) fn select(&mut self, row: Option<usize>, group: Option<&str>, change: SelectionChange, context: &mut Context<'_, Self>) -> Result<(), String> {
         let key = match (row, group) {
             (Some(row), None) => {
-                if row >= self.entries.len() {
-                    return Err(format!("the results have no row {row}"));
+                let entry = self.entries.get(row).ok_or_else(|| format!("the results have no row {row}"))?;
+                if self.collapsed.remove(&entry.project) {
+                    self.rows = SymbolResultsRows::new(Arc::clone(&self.entries), Arc::clone(&self.groups), &self.collapsed);
                 }
                 SymbolResultKey::Location(row)
             }
