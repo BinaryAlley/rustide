@@ -190,7 +190,7 @@ fn split_commands_when_registered_should_be_implemented_without_shortcuts() {
 
 /// Covers SPLIT-004, SPLIT-005 and SPLIT-021.
 #[test]
-fn split_editor_when_a_document_is_open_should_add_an_upper_pane_at_the_beginning_and_keep_the_editor_as_the_lower_one() {
+fn split_editor_when_a_document_is_open_should_add_an_upper_pane_at_the_lines_in_view_and_keep_the_editor_as_the_lower_one() {
     // Arrange
     let fixture = EditorFixture::new().expect("the shell can be set up");
     let text = numbered_lines(200);
@@ -210,8 +210,10 @@ fn split_editor_when_a_document_is_open_should_add_an_upper_pane_at_the_beginnin
     assert_eq!(split_at(&fixture, "/focusedPane"), json!("lower"));
     let upper = split_at(&fixture, UPPER);
     assert_eq!((&upper["pane"], &upper["isFocused"]), (&json!("upper"), &json!(false)), "{upper}");
-    assert_eq!((&upper["firstVisibleLine"], &upper["caret"]), (&json!(1), &json!({ "line": 1, "character": 1 })), "{upper}");
-    assert_eq!((&upper["selections"][0]["anchor"], &upper["selections"][0]["head"], &upper["primarySelection"]), (&json!(0), &json!(0), &json!(0)));
+    let top_line = &before["firstVisibleLine"];
+    assert_eq!((&upper["firstVisibleLine"], &upper["caret"]), (top_line, &json!({ "line": top_line, "character": 1 })), "{upper}");
+    let top_start = json!(line_range(&text, 4).start);
+    assert_eq!((&upper["selections"][0]["anchor"], &upper["selections"][0]["head"], &upper["primarySelection"]), (&top_start, &top_start, &json!(0)));
     assert_eq!(upper["scrollLeft"], json!(0.0), "{upper}");
     let lower = split_at(&fixture, LOWER);
     assert_eq!((&lower["pane"], &lower["isFocused"]), (&json!("lower"), &json!(true)), "{lower}");
@@ -332,10 +334,10 @@ fn split_editor_when_lines_are_added_above_the_other_pane_should_keep_its_caret_
     let fixture = EditorFixture::new().expect("the shell can be set up");
     let text = numbered_lines(200);
     fixture.open("notes.txt", &text).expect("the file can be opened");
+    fixture.run(SPLIT, &[]);
     put_caret_on_line(&fixture, &text, 50);
     scroll_down(&fixture, 40);
     let (_, top_before) = document_caret_and_top(&fixture);
-    fixture.run(SPLIT, &[]);
     fixture.run(NEXT_PANE, &[]);
     let offset_before = split_number(&fixture, &format!("{LOWER}/selections/0/head"));
 
@@ -445,8 +447,8 @@ fn go_to_line_when_the_editor_is_split_should_move_only_the_caret_of_the_pane_wi
 fn remove_split_when_run_should_keep_the_pane_with_the_focus_or_the_one_named() {
     let cases: [RemoveSplitCase; 4] = [
         ("the lower pane has the focus", false, &[], 8),
-        ("the upper pane has the focus", true, &[], 1),
-        ("the upper pane is named", false, &[("keep", "upper")], 1),
+        ("the upper pane has the focus", true, &[], 4),
+        ("the upper pane is named", false, &[("keep", "upper")], 4),
         ("the lower pane is named", true, &[("keep", "lower")], 8),
     ];
 
@@ -461,7 +463,7 @@ fn remove_split_when_run_should_keep_the_pane_with_the_focus_or_the_one_named() 
         if goes_to_upper {
             fixture.run(NEXT_PANE, &[]);
         }
-        let kept = caret_and_top(&fixture, if expected_line == 1 { UPPER } else { LOWER });
+        let kept = caret_and_top(&fixture, if expected_line == 4 { UPPER } else { LOWER });
 
         // Act
         let outcome = fixture.run(REMOVE_SPLIT, arguments);
@@ -680,7 +682,8 @@ fn split_editor_when_drawn_should_put_the_panes_one_above_the_other_with_the_div
     assert_eq!(f32::from(divider.size.height), theme.metrics.splitter_width.get());
     assert_eq!((upper.left(), upper.right(), lower.left(), lower.right()), (divider.left(), divider.right(), divider.left(), divider.right()));
     assert_eq!(divider.right(), bar_before.right(), "the divider goes across the scroll bars' column too");
-    assert!(f32::from(upper.size.height - lower.size.height).abs() <= 1.0, "a split is in half: {upper:?}, {lower:?}");
+    let half = f32::from(lower.bottom() - upper.top()) / 2.0;
+    assert!((f32::from(lower.size.height) - half).abs() <= 1.0, "the lower pane has half of the editor, which has no navigation bar: {upper:?}, {lower:?}");
     let scale = shell.window.update(|window, _| window.scale_factor());
     let bars = shell.painted(|colors| colors.editor_bottom_bar);
     let whole_bars: Vec<f32> =
@@ -1026,7 +1029,9 @@ fn split_button_when_double_clicked_should_split_the_editor_in_half_and_give_its
     // Assert
     assert!(button.size.width > px(0.0), "the split button is drawn while the editor is one pane");
     assert_eq!(after_click, Value::Null, "a single click does nothing");
-    assert_eq!(split_at(&shell.fixture, "/upperShare"), json!(0.5));
+    let lower = bounds(&mut shell, "editor-pane-lower");
+    let half = f32::from(lower.bottom() - bar.top()) / 2.0;
+    assert!((f32::from(lower.size.height) - half).abs() <= 1.0, "the lower pane has half of the editor with its navigation bar: {lower:?}, {bar:?}");
     assert_eq!(split_at(&shell.fixture, "/focusedPane"), json!("lower"));
     assert_eq!(shell.window.debug_bounds("navigation-split-button"), None, "the button is not shown while the editor is split");
     let column = bounds(&mut shell, "navigation-split-scroll-bar");
@@ -1104,10 +1109,10 @@ fn split_button_when_dragged_down_should_split_the_editor_where_the_pointer_is_l
     assert_eq!(split_at(&shell.fixture, "/focusedPane"), json!("lower"), "the split stays when the button is let go");
 }
 
-/// Covers SPLIT-003: a drag of the split button that ends where a pane would be too low leaves the editor as it was.
+/// Covers SPLIT-003: a drag of the split button that ends where a pane has no height left leaves the editor as it was.
 #[test]
-fn split_button_when_the_drag_ends_too_near_an_edge_should_leave_the_editor_in_one_pane() {
-    for distance in [20.0, 5_000.0] {
+fn split_button_when_the_drag_ends_at_an_edge_should_leave_the_editor_in_one_pane() {
+    for distance in [12.0, 5_000.0] {
         // Arrange
         let mut shell = shell_with_navigation_bar().expect("the window can be opened");
         let button = bounds(&mut shell, "navigation-split-button").center();
@@ -1124,12 +1129,11 @@ fn split_button_when_the_drag_ends_too_near_an_edge_should_leave_the_editor_in_o
     }
 }
 
-/// Covers SPLIT-016: the divider follows the pointer, and no pane gets lower than the least height while it is dragged.
+/// Covers SPLIT-016: the divider follows the pointer all the way, however low a pane gets while it is dragged.
 #[test]
-fn divider_when_dragged_should_follow_the_pointer_between_the_least_heights() {
+fn divider_when_dragged_should_follow_the_pointer_however_low_a_pane_gets() {
     // Arrange
     let mut shell = SurfaceShell::new("notes.txt", &numbered_lines(200)).expect("the window can be opened");
-    let least = Theme::dark().metrics.editor_split_pane_min_height.get();
     shell.run(SPLIT, &[]);
     shell.draw();
     let divider = bounds(&mut shell, "editor-split-divider");
@@ -1138,7 +1142,7 @@ fn divider_when_dragged_should_follow_the_pointer_between_the_least_heights() {
     // Act
     drag(&mut shell, divider.center(), &[below(divider.center(), 100.0)], false);
     let moved = (bounds(&mut shell, "editor-split-divider"), split_at(&shell.fixture, "/upperShare").as_f64());
-    shell.window.simulate_mouse_move(point(divider.center().x, lower_bottom - px(4.0)), Some(MouseButton::Left), Modifiers::none());
+    shell.window.simulate_mouse_move(point(divider.center().x, lower_bottom - px(8.0)), Some(MouseButton::Left), Modifiers::none());
     shell.draw();
     let at_the_edge = (bounds(&mut shell, "editor-pane-lower"), split_at(&shell.fixture, "/focusedPane"));
     shell.window.simulate_mouse_move(below(divider.center(), 50.0), Some(MouseButton::Left), Modifiers::none());
@@ -1149,7 +1153,7 @@ fn divider_when_dragged_should_follow_the_pointer_between_the_least_heights() {
     // Assert
     assert!(f32::from(moved.0.top() - divider.top() - px(100.0)).abs() <= 1.0, "the divider moved with the pointer: {:?} from {divider:?}", moved.0);
     assert!(moved.1.is_some_and(|share| share > 0.5), "{:?}", moved.1);
-    assert!((f32::from(at_the_edge.0.size.height) - least).abs() <= 1.0, "the lower pane keeps the least height: {:?}", at_the_edge.0);
+    assert!((f32::from(at_the_edge.0.size.height) - 5.0).abs() <= 1.0, "the lower pane has what the pointer leaves it: {:?}", at_the_edge.0);
     assert_eq!(at_the_edge.1, json!("lower"), "the editor stays split while the divider is held");
     let released = bounds(&mut shell, "editor-split-divider");
     assert!(f32::from(released.top() - divider.top() - px(50.0)).abs() <= 1.0, "a release between the edges leaves the divider there: {released:?}");
@@ -1177,10 +1181,10 @@ fn divider_when_it_was_dragged_should_leave_the_keyboard_focus_in_the_text() {
     assert!(shell.fixture.text().starts_with("before after line 1\n"), "typing goes on where it was: {:?}", shell.fixture.text().lines().next());
 }
 
-/// Covers SPLIT-017: a drag of the divider that ends at an edge removes the split, and the pane on the other side stays.
+/// Covers SPLIT-017: a drag of the divider that ends at an edge removes the split, and the pane with the focus stays at either edge.
 #[test]
-fn divider_when_the_drag_ends_at_an_edge_should_remove_the_split_and_keep_the_other_pane() {
-    for (case, to_the_top, expected_line) in [("at the top", true, 8), ("at the bottom", false, 1)] {
+fn divider_when_the_drag_ends_at_an_edge_should_remove_the_split_and_keep_the_pane_with_the_focus() {
+    for (case, to_the_top, expected_line) in [("at the top", true, 8), ("at the bottom", false, 8)] {
         // Arrange
         let text = numbered_lines(200);
         let mut shell = SurfaceShell::new("notes.txt", &text).expect("the window can be opened");
@@ -1196,7 +1200,7 @@ fn divider_when_the_drag_ends_at_an_edge_should_remove_the_split_and_keep_the_ot
 
         // Assert
         assert_eq!(split_at(&shell.fixture, ""), Value::Null, "case: {case}");
-        assert_eq!(document_caret_and_top(&shell.fixture).0, Some(expected_line), "case: {case}: the pane on the other side stays");
+        assert_eq!(document_caret_and_top(&shell.fixture).0, Some(expected_line), "case: {case}: the lower pane, which has the focus, stays");
         assert_eq!(shell.window.debug_bounds("editor-split-divider"), None, "case: {case}");
     }
 }

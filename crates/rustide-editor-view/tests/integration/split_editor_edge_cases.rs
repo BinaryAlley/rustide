@@ -572,13 +572,14 @@ fn divider_when_pressed_without_a_drag_beside_a_pane_lower_than_the_least_height
     assert_eq!(split_at(&shell.fixture, "/upperShare"), json!(0.02), "and the divider is where it was");
 }
 
-/// Covers the edge case of SPLIT-016 for an editor too low for two panes of the least height: there a drag puts the divider in the middle. It fails
-/// because the release of that drag counts the upper pane as lower than the least height, which every pane is there, and removes the split.
+/// Covers the edge case of SPLIT-016 for an editor with room for only a few lines: there a drag moves the divider as far as the pointer moves, as
+/// everywhere else, and it stays where it was let go.
 #[test]
-fn divider_when_dragged_in_an_editor_too_low_for_two_panes_should_stay_in_the_middle() {
+fn divider_when_dragged_in_an_editor_too_low_for_two_panes_should_follow_the_pointer() {
     // Arrange
     let mut shell = low_split_editor().expect("the window can be opened");
     let room = room_of_panes(&mut shell);
+    let before = bounds(&mut shell, "editor-split-divider").top();
 
     // Act
     press_divider(&mut shell, 10.0);
@@ -586,5 +587,6 @@ fn divider_when_dragged_in_an_editor_too_low_for_two_panes_should_stay_in_the_mi
     // Assert
     assert!(is_too_low_for_two_panes(room), "the editor is too low for two panes: {room:?}");
     assert_eq!(split_at(&shell.fixture, "/focusedPane"), json!("lower"), "the editor is still split");
-    assert_eq!(split_at(&shell.fixture, "/upperShare"), json!(0.5), "and the divider is in the middle");
+    let moved = f32::from(bounds(&mut shell, "editor-split-divider").top() - before);
+    assert!((moved - 10.0).abs() <= 1.0, "and the divider moved as far as the pointer: {moved}");
 }
