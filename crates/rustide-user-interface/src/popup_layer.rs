@@ -59,7 +59,10 @@ impl PopupFocus {
 /// What the owner of a popup does with a press beside it, which has just closed the popup and given the focus back: a popup covers the whole window, so
 /// nothing under it hears of the press.
 #[derive(Clone)]
-pub struct PressBeside(Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>);
+pub struct PressBeside(Rc<PressHandler>);
+
+/// What is called with a press.
+type PressHandler = dyn Fn(&MouseDownEvent, &mut Window, &mut App);
 
 impl PressBeside {
     /// Creates what calls `on_press` with the press.

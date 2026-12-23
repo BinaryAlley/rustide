@@ -417,7 +417,7 @@ impl EditorView {
         let Some((_, height)) = self.panes_area(app) else { return HALF };
         let bar = if self.navigation_bar_is_visible(app) { metrics.navigation_bar_height.get() } else { 0.0 };
         let room = f32::from(height) - metrics.splitter_width.get();
-        share_of_part(room - (f32::from(height) + bar) / 2.0, room).unwrap_or(HALF)
+        share_of_part(room - f32::midpoint(f32::from(height), bar), room).unwrap_or(HALF)
     }
 
     /// Puts the one caret of the pane that the editor's own fields are about at the start of the line at its top (SPLIT-005).
