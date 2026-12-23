@@ -652,8 +652,8 @@ rejected by both sides, and so is a value that an enumeration does not list.
   says so (decision). That holds for every text of a state, names and paths too (decision, operator, 2026-12-23): the
   name of a row, a fully qualified name, a project, a target framework, a file, and in the details the name and the
   source are cut like a message, and beside each stands a field that says whether it was cut, named after it, such as
-  `isNameCut` beside `name`. The details draw a name as far as their state holds it, and say below it that it goes
-  on. The rows on the screen that `test-explorer.window` lists hold what the list draws, which ends a text that is too
+  `isNameCut` beside `name`. The details draw a name and the name of the source file as far as their state holds
+  them, and say below a name that was cut that it goes on. The rows on the screen that `test-explorer.window` lists hold what the list draws, which ends a text that is too
   long for any window with "..." long before that. A test with a cut name can still be selected and run: a command is
   told its row (TESTEXP-110).
 
