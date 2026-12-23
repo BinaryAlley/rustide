@@ -420,10 +420,63 @@ THEMEDARK-308 to THEMEDARK-312.
 
 ## Open questions
 
+The answers marked **Observed 2026-12-23** were seen in Visual Studio 2022 on Windows, in a window of 1920 × 1040 px
+(maximized) at 100% display scale, dark theme, with a console program of our own for .NET 8 started with F5. The
+arrangement of windows during the session was the operator's. The captures named are kept in
+`plan/inspiration/observer-2026-12-23/`; the magenta parts of them were painted over before they were saved.
+
 1. How do title, status bar and toolbar look while the program runs and is not paused? The console window was in
    front then, so it was not captured.
+   **Observed 2026-12-23** (the program slept in a call of `Thread.Sleep`; capture 2026-12-23-23-06-53.png):
+   - **Title** of the window: "Harbor (Running) - Program.cs - Microsoft Visual Studio", with the active document's
+     name after the state. While paused it read "Harbor (Debugging) - Program.cs - ...". This matches the words that
+     DEBUGRUN-002 infers. The box with the solution's name in the title bar showed "Harbor" alone in both.
+   - **Status bar:** #861B2D over its whole height of 24 px, the same while running and while paused; its text said
+     "Ready". This matches DEBUGRUN-002.
+   - **Toolbar while running:** dimmed are New Project, the configuration and platform boxes, Continue with its arrow,
+     Show Next Statement and the three steps. Enabled are Hot Reload, Break All, Stop Debugging and Restart. The start
+     button already reads "Continue". Start Without Debugging is not there. While paused, Continue and the steps are
+     enabled and Break All is dimmed (2026-12-23-23-07-05.png). This matches DEBUGRUN-010.
+   - **Second row while running:** Process names the program ("[44340] Harbor.App.exe") and is enabled; Lifecycle Events,
+     Thread and Stack Frame are dimmed, and the last two are empty.
 2. What does the product show for a frame without a source?
+   **Observed 2026-12-23**, with Break All while the program slept inside the framework:
+   - **At the pause no page opens.** The product goes to the newest frame that has a source: Program.cs came forward
+     with the green fill and the bent green arrow at the call of `Thread.Sleep`, and that frame was the current one
+     (2026-12-23-23-07-05.png). *Differs from DEBUGRUN-024*, where a page says that there is no source, *and from
+     DEBUGRUN-044*, where nothing is marked when the newest frame has no source file.
+   - **Call Stack** showed one row "[External Code]", in the same white as the others, above the row of our own code, and
+     no yellow arrow. A double click on that row only selected it (2026-12-23-23-07-42.png, 2026-12-23-23-07-54.png).
+     Show External Code is a button that stays pressed: the row then gave way to the framework's frame
+     `System.Private.CoreLib.dll!System.Threading.Thread.Sleep(int millisecondsTimeout)`, in gray, with the yellow arrow
+     (2026-12-23-23-07-57.png). *Differs from DEBUGRUN-053* in the color of the row only.
+   - **A double click on that frame** opened source that the product had made from the compiled code, in a tab
+     "Thread.cs" with a padlock, the yellow arrow and fill at the closing brace of the method, and a bar above the text
+     that says so, with a button "More Options..." and a cross (2026-12-23-23-08-11.png).
+   - **"More Options..."** opened a page in a tab "No Symbols Loaded": a large heading that says that loading the symbols
+     was skipped, one sentence with the module and the reason (the option for one's own code only), and three parts
+     750 px wide that fold: "Options", open, with two rows, one to look for the symbol file by hand (button "Browse") and
+     one to see the disassembly (button "View"); "Additional options" and "More information", both folded. Capture
+     2026-12-23-23-08-23.png. What the page says for a module that cannot be turned back into source was not seen.
 3. Is the exception window also shown for an exception the program handles later, and with which heading?
+   **Observed 2026-12-23**, with `int.Parse("not a number")` in a `try` whose `catch` names the type:
+   - **With the settings as they were** (the box of the type `System.FormatException` not checked in the window Exception
+     Settings) the program did not pause and no window showed. The Output had one line in red with the type and the
+     module that threw it (2026-12-23-23-09-56.png). This matches DEBUGRUN-063, whose report in Output was observed for
+     an unhandled exception only.
+   - **With that box checked** the program paused at the statement and the exception window showed with the heading
+     "Exception Thrown", at the same place and with the same parts as for an unhandled one: the type in bold, the
+     message in quotation marks, the links, and the part Exception Settings. That part was open here, with its first box
+     checked. At the right of the heading there were four buttons: a clock with an arrow running back around it, a green
+     triangle, the pin and the cross; DEBUGRUN-061 names the last two. What the first two do was not tried. The window
+     was 373 × 176 px. Capture 2026-12-23-23-10-58.png.
+   - **Step Over from there** went to the line of the `catch` (yellow fill and arrow, the round red mark after it), and the
+     window showed again with the heading "Exception Caught" and one part more, between the message and the links: a frame
+     that lists the call stack at which the exception was thrown first, with a link to our file. Capture
+     2026-12-23-23-12-11.png. This was with the box unchecked again.
+   - The exception came from the framework, so the mark at the statement was the green fill with the bent green arrow,
+     followed by the round red mark, and not the yellow one (compare answer 2; DEBUGRUN-060 speaks of the next
+     statement's mark for an exception that our own code throws).
 4. Where does a console program get its console under the debugger (DEBUGRUN-005)? The pinned debugger starts the
    program itself, with its standard streams led to the debugger, so the program has no window and no keyboard.
    DEBUGRUN-006 says what Rustide does until this is answered. Ways that were looked at: starting the program in the
@@ -448,13 +501,31 @@ THEMEDARK-308 to THEMEDARK-312.
    start begins.
 10. Is the Output source "Debug" emptied when a session begins (DEBUGRUN-025)? Default: no, the sessions follow
     each other in it.
+    **Observed 2026-12-23:** It is emptied. In the second session its first line was the first module that this session
+    loaded; nothing of the first session was left, neither its modules nor the lines about its threads. The end of it is
+    in capture 2026-12-23-23-09-56.png. *Differs from the default here.* Whether it is emptied at the start of the build
+    or of the program was not looked at.
 11. What does the option "Highlight current statement and statements with breakpoints" (OPTDEBUG-001) change? The
     public documentation gives it the sentence of the option for whole lines, and the captures, taken with the option
     on, show the fill behind the statement only (DEBUGRUN-040). Default: Rustide has no such setting until this is
     answered, and marks the next statement always. A guess to decide on: without it there is no fill and the text
     keeps its colors, while the arrow in the margin stays.
+    **Observed 2026-12-23:** The guess is right, and it holds for breakpoints too. With the option switched off (and on
+    again afterwards) in a paused session, the yellow fill behind the next statement and the red fill behind the
+    statement of a breakpoint went at once, and both texts had their usual colors again. The yellow arrow and the red
+    dot stayed in the margin, and so did the round red mark of the exception, the time after the statement and the
+    exception window. Captures 2026-12-23-23-12-11.png (on) and 2026-12-23-23-13-29.png (off). What it does to the
+    green and gray fills of other frames was not looked at.
 12. Should opening another solution during a session ask as closing does (DEBUGRUN-028)? Default: no; the session
     ends with the solution that it belongs to.
+    **Observed 2026-12-23**, what the product does: it does not come to that. While the program was paused, the rows
+    "Project/Solution..." and "Folder..." of File > Open were dimmed; "Workspace..." and "File..." were not
+    (2026-12-23-23-17-02.png). The lists of recent projects and the start window, which the menu still offers, were not
+    opened. *Differs from the default here*, in which another solution can be opened and ends the session.
+    File > Close Solution was enabled and asked first, in a small dialog of 247 × 132 px: the product's name as the
+    title, a yellow warning triangle, one short question whether debugging is to be stopped, and the buttons Yes, which
+    is the default, and No. No left the session as it was. Capture 2026-12-23-23-16-46.png. This matches DEBUGRUN-028,
+    which has other words for the answers and says more.
 13. Which keys do Quick Watch... (DEBUGRUN-013) and the ten windows of DEBUGRUN-014 get whose captured shortcuts
     begin with Ctrl+D (Breakpoints, Parallel Stacks, Autos, Locals, Immediate, Call Stack, Threads, Modules, Processes,
     Registers)? In Rustide Ctrl+D by itself is Duplicate (EDITOR-106, with Ctrl+E, V as the shortcut that the menu
@@ -464,3 +535,7 @@ THEMEDARK-308 to THEMEDARK-312.
     as Ctrl+B does (BUILD-002). Default, which Rustide follows: Duplicate keeps Ctrl+D, and these eleven commands have
     no shortcut and their rows show none. The other way is that Duplicate keeps Ctrl+E, V only and the eleven get
     their captured keys.
+    **Observed 2026-12-23**, what the product does (which keys Rustide gives is a decision): in the operator's keyboard
+    profile Ctrl+D only begins a shortcut. Pressed in the editor during a paused session it changed nothing in the text;
+    the text "Ready" of the status bar went away (2026-12-23-23-11-43.png). L pressed 1.5 s later opened Locals and gave
+    it the focus (2026-12-23-23-11-49.png). This confirms the reading above that Ctrl+D is not Duplicate there.
