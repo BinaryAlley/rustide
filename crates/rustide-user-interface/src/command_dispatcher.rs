@@ -91,9 +91,24 @@ const UNKNOWN_NEEDS: &str = "Rustide cannot say what an AI agent needs for it, s
 /// Save Selected Items (FILECMD-025), gets a computed label with [`CommandDispatcher::set_label`]. Every menu row and
 /// tooltip that names the command asks [`CommandDispatcher::label`] when it is drawn.
 ///
-/// And it knows on whose behalf a command runs (QUESTION-065). A command that a window or a key runs comes from the user; automation runs an agent's commands
-/// inside [`CommandDispatcher::run_for`]. Commands that a command runs have the same origin. A feature that may have to ask reads
-/// [`CommandDispatcher::origin`] when its command starts and keeps it, since nothing that runs later knows it any more.
+/// And it knows on whose behalf a command runs (QUESTION-065). A command that a window or a key runs comes from the user. Whoever answers an agent runs the
+/// request inside [`CommandDispatcher::update_for`], and a feature that goes on with an agent's work later does so inside
+/// [`CommandDispatcher::run_for`]. Commands that a command runs have the same origin.
+///
+/// What an agent's work leaves for the end of the update in which it runs is the agent's too (MCPOPTIONS-055): work that it defers, an event that a
+/// subscriber answers and a change that an observer answers, and what those leave in turn. A feature does nothing for that and may rely on it: until that
+/// update has ended, nothing of it counts as the user's, however often work leaves work. Inside [`CommandDispatcher::update_for`] the whole update is the
+/// agent's. With [`CommandDispatcher::run_for`] alone, what the agent's work left is told apart from what others left in the same update, piece by piece,
+/// as long as work leaves work no more than [`CommandDispatcher::LATER_STEPS_KEPT_APART`] times. From then on everything in that update that nobody else
+/// is behind counts as the agent's, also what a person's command left that deep. What a person's command leaves is nobody's in particular, as it always
+/// was, and costs a person nothing.
+///
+/// Three things are outside of that. gpui tells an observer once about something that changed several times in one update, where the first change stands.
+/// So when a person's work changed it before an agent's work did, in the same update, the observer answers as for the person. What runs because the
+/// agent's work dropped something, when that is released, is the agent's only inside [`CommandDispatcher::update_for`]. And nothing that comes back in a
+/// later update knows the agent: a task, a timer, the next frame, an answer from outside. A feature that goes on later therefore reads
+/// [`CommandDispatcher::origin`] when its command starts, keeps it and goes on inside [`CommandDispatcher::run_for`], as the commands of documents do
+/// once the disk has answered.
 ///
 /// So it is also the place that keeps from agents what is for the user only (ADR 0006, point 7; OPTIONS-080). A command whose access is
 /// [`AgentAccess::UserOnly`], or whose needs say so at the moment, does not run while an agent is behind it, also when a command that the agent may run runs it
@@ -150,8 +165,8 @@ impl fmt::Debug for CommandDispatcher {
 impl Global for CommandDispatcher {}
 
 impl CommandDispatcher {
-    /// How often work that an agent's command left for the end of the update may leave work again while it is still told apart from what others left in the
-    /// same update.
+    /// How often work that an agent's work left for the end of an update may leave work again while it is still told apart from what others left in the
+    /// same update. Deeper than that, all of it counts as the agent's.
     pub const LATER_STEPS_KEPT_APART: usize = OriginInForce::STEPS_KEPT_APART;
 
     /// Registers `command` with the dispatcher of `app`, run by `handler` when it has one.
@@ -273,16 +288,26 @@ impl CommandDispatcher {
         app.default_global::<Self>().user_command_listeners.push(listener);
     }
 
-    /// Runs `work`, with every command in it, on behalf of `origin`, and returns what it returns. Automation does this for each request of an agent, and a
-    /// feature for what it finishes later than the command that started it.
+    /// Runs `work`, with every command in it, on behalf of `origin`, and returns what it returns. A feature does this for what it finishes later than the
+    /// command that started it, with the origin that it kept. What the work for an agent leaves for the end of the update is the agent's as well. What work
+    /// for the user or for Rustide leaves is nobody's in particular, or the agent's inside whose work it runs.
     pub fn run_for<T>(app: &mut App, origin: CommandOrigin, work: impl FnOnce(&mut App) -> T) -> T {
         let in_force = Self::origin_in_force(app);
         in_force.run_for(app, origin, work)
     }
 
-    /// Runs `work` on behalf of `origin` in an update of its own and returns what it returns.
+    /// Runs `work` in an update of its own, all of which is done on behalf of `origin`, and returns what `work` returns. Whoever answers an agent does this
+    /// for each request: until the update has ended, everything in it that nobody else is behind is the agent's, however often work leaves work, and
+    /// afterwards nothing of the agent is left. For anybody else it is [`CommandDispatcher::run_for`] in an update of its own.
     pub fn update_for<T>(app: &AsyncApp, origin: CommandOrigin, work: impl FnOnce(&mut App) -> T) -> T {
-        app.update(|update_app| Self::run_for(update_app, origin, work))
+        let (result, hold) = app.update(|update_app| {
+            let in_force = Self::origin_in_force(update_app);
+            let hold = matches!(origin, CommandOrigin::Agent(_)).then(|| in_force.hold_for_the_update(origin));
+            (in_force.run_for(update_app, origin, work), hold)
+        });
+        // The update has ended, so everything that the work left has run.
+        drop(hold);
+        result
     }
 
     /// Returns on whose behalf commands run now: the user, an agent, or Rustide itself while no command runs.

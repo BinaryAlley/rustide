@@ -160,7 +160,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
   folders** are those whose files the agent may use: the ones it was given when it connected, and the open solution's
   (`AgentFolders`).
 - **Origin**: on whose behalf a command runs or a question is asked: the user, an agent or Rustide itself
-  (`CommandOrigin`).
+  (`CommandOrigin`). The **origin in force** is the one behind what runs right now (`CommandDispatcher::origin`).
+  **Later work** is what a command leaves for the end of the update in which it runs, such as an event that a
+  subscriber answers; an agent's later work has the agent's origin.
 - **Closed folder**: a folder whose files AI agents cannot open, change or save, whatever their permissions, such as the
   folder of Rustide's settings (`ClosedFolder`). Folders named `.git` are always closed. **File access** is the answer to
   whether somebody may use a file, and if not, why (`FileAccess`).
