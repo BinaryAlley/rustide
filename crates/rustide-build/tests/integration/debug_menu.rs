@@ -1,7 +1,7 @@
 //! Behavior tests for the Debug menu and its Windows submenu (specs/debugger/running-and-stepping.md, DEBUGRUN-013 and DEBUGRUN-014), read as automation
 //! reads them.
 
-use rustide_commands::{CommandArguments, CommandId};
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome, shortcut_keystrokes};
 use rustide_user_interface::CommandDispatcher;
 use serde_json::{Value, json};
 
@@ -286,4 +286,25 @@ fn debug_properties_row_when_the_startup_project_changes_should_be_called_after_
     // Assert
     assert_eq!((of_first, of_chosen), (json!("Zeta Debug Properties"), json!("Alpha Debug Properties")));
     assert_eq!(without_startup_item, json!("Debug Properties"));
+}
+
+/// Covers DEBUGRUN-013, DEBUGRUN-014 and AGENTS.md rules 30 and 61: the command of every red row of the menu and of its Windows submenu is registered, so
+/// that an agent finds it too, says that it does nothing yet, and has only keys that can be pressed.
+#[test]
+fn run_when_the_command_of_a_red_row_runs_should_say_that_it_is_not_implemented() {
+    // Arrange
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+    let rows = ROWS_WITHOUT_A_SESSION.iter().chain(ROWS_WHILE_PAUSED).chain(WINDOWS);
+    let red = rows.filter_map(|row| if let Row::Red(id, _) = row { Some(*id) } else { None });
+
+    for id in red {
+        // Act
+        let outcome = debugging.shell.run(id);
+
+        // Assert
+        let command = debugging.shell.context.read(|app| CommandDispatcher::command(app, CommandId::new(id)));
+        let shortcuts = command.map(|registered| registered.shortcut.into_iter().chain(registered.more_shortcuts.iter().copied()).collect::<Vec<_>>());
+        assert!(matches!(outcome, CommandOutcome::NotImplemented { .. }), "{id}: {outcome:?}");
+        assert!(shortcuts.as_ref().is_some_and(|texts| texts.iter().all(|text| shortcut_keystrokes(text).is_some())), "{id}: {shortcuts:?}");
+    }
 }
