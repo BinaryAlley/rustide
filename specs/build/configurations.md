@@ -226,14 +226,15 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
     agent may use them for every project, wherever its file lies.
   - The solution file is checked in the same way. It lies in the solution's folder, which an agent may always use, so
     only a folder that is closed to agents (MCPOPTIONS-054) can stand in the way.
-  - The check goes by the path of the file as the solution names it; the user interface does not ask the disk (AGENTS.md
-    rule 24). A link is followed when the file is written (BUILDCONFIG-054).
+  - The check goes by the path of the file as the solution names it, and by where that path led on disk when the project
+    was read in the background (decision, 2026-12-23), so a project that is reached through a link leading outside is
+    refused too. The user interface does not ask the disk (AGENTS.md rule 24). The link is followed once more when the
+    file is written (BUILDCONFIG-054), since it can have changed.
 - **BUILDCONFIG-066** (stage 4) — **An agent's answer is checked like its own command** (decision, 2026-12-23;
   QUESTION-062). When an agent gives the answer Remove to the question of BUILDCONFIG-046 that somebody else caused,
   removing goes on for that agent. If it would change a file outside the agent's folders (BUILDCONFIG-065), nothing is
-  removed, the status bar says why, and the same question is asked again for whoever caused it (QUESTION-022), so that
-  the person can still answer it. The agent's result says that a question is open and that nothing has been done
-  (QUESTION-064).
+  removed, the agent's answer fails with the sentence of BUILDCONFIG-065, and the question stays open under its number
+  (QUESTION-070), so that the person can still answer it.
 
 ## Icons
 
