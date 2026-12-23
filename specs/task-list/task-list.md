@@ -445,17 +445,77 @@ main window.
 
 ## Open questions
 
+The answers marked **Observed 2026-12-23** were seen in Visual Studio 2022 on Windows, in a window of 1920 × 1040 px
+(maximized) at 100% display scale, dark theme, with a sample solution of our own (two projects, six task comments). The
+Task List was hidden on the bottom strip and slid out for the captures. The captures named are kept in
+`plan/inspiration/observer-2026-12-23/`.
+
 1. A click on a task only selects it; a double click or Enter goes there (TASKLIST-040). Default: as written. The
    lists of results show the place with one click (FINDFILES-034); should the Task List do that too?
+   **Observed 2026-12-23:** One click only selects the row. Nothing opened within 3 s, neither as a document nor as a
+   preview, although the task's file was not open; the focus stayed in the list. Capture 2026-12-23-22-54-27.png.
+   Enter on the selected row opened the file, put the caret directly before the token (`// |TODO: ...`) and gave the
+   document the focus (2026-12-23-22-54-32.png). A double click on a task of a file that was already open did the same
+   (2026-12-23-22-54-44.png). The row stayed selected each time, and the slid-out window was still in view 4 s later,
+   without the focus. This matches TASKLIST-040 and TASKLIST-041.
+   Seen at the same time: the rows, with no heading clicked in this session, stood with the High task first, then the
+   tasks of one file together by line, the file of the project Harbor.Cargo before that of Harbor.App. *Differs from
+   TASKLIST-030*, which goes by project name, path and line and does not put High first. No heading showed a sorting
+   arrow. What orders the projects was not found out.
 2. Grouping takes one column at a time (TASKLIST-038). Default: as written. In the product's lists of results the
    rows are levels that are switched on and off one by one (FINDFILES-088); please try whether two rows of the Task
    List's menu can be checked at once, so that stage 2 builds what is there.
+   **Observed 2026-12-23:** Yes. Each row switches a level on or off, and the levels lie inside each other in the
+   order in which they were switched on: Project chosen first and Priority second gave projects with the priorities
+   inside ("Harbor.Cargo (4)" with "High (1)" and "Normal (3)" below it). Choosing Project again took that level away
+   and left the groups of Priority; choosing Priority again ended the grouping. The menu closes with each choice.
+   **The rows of the submenu change places:** the checked ones stand first, in the order of the levels, then the others
+   in the order Priority, Project, Path, File. So with Project alone the menu reads Project (checked), Priority, Path,
+   File. Captures 2026-12-23-22-55-31.png and 2026-12-23-22-55-35.png (Project), 2026-12-23-22-55-49.png and
+   2026-12-23-22-55-53.png (Project, then Priority), 2026-12-23-22-56-08.png (Priority alone).
+   A group row is bold, with a small triangle before the name and the number of its tasks in parentheses after it. The
+   triangle is at x 18 to 24 and the name begins at x 29 for the first level, 10 px further right for each level
+   below. The name begins at the left edge of the list, before the priority column, not in the Description column. The
+   column headings and the tasks move to the right to make room: Description began at x 48 without groups, at x 73 with
+   one level and at x 83 with two. The groups stood in the order of their names, High before Normal.
+   *Differs from TASKLIST-038* in three points: more than one level at once (there stage 2), the rows' order in the
+   menu, and where a group's name stands (there in the Description column).
 3. Low priority has a blue arrow that points down (TASKLIST-012). Default: as written. Please capture a task of a
    token with Low, and one with High in the window, so the glyphs can be compared.
+   **Observed 2026-12-23:** The token UNDONE was set to Low for this (and back to Normal afterwards). Sizes in pixels,
+   on the list's background #1F1F1F; the glyphs stand in the priority column, 38 px wide, near its right end, about
+   15 px before the description:
+   - **High:** a red exclamation mark, #F14B5C: a bar 2 px wide and 8 px tall, 1 px of space, and a dot of 2 × 2 px
+     with a faint edge, 13 px tall in all.
+   - **Low:** a thin arrow that points down, light gray and not blue, #E2E2E2: a shaft 1 px wide, and an open head of
+     two slanting strokes that rise about 5 px from its tip; 11 px wide and 13 px tall in all.
+   - **Normal:** no glyph; the column is empty.
+
+   Capture 2026-12-23-22-58-46.png. The options page draws the same two on its white list, the arrow near black
+   (#1F1F1F) and the exclamation mark in a darker red (#C50F1F); there they stand before the token's name and in the
+   list "Priority:", whose rows are Low, Normal and High in this order. Captures 2026-12-23-22-57-34.png and
+   2026-12-23-22-57-58.png.
+   *Differs from TASKLIST-012* (and the table of icons), where the arrow of Low is blue.
+   Seen at the same time: with nothing else changed, the Low task went to the end of the list, below the tasks of the
+   other file. So the order at first is by priority, High, Normal, Low, before anything else (compare answer 1; *differs
+   from TASKLIST-030*). And the list did not follow the option at once: 20 s after OK the task still stood as Normal;
+   it changed after the next edit in its file. *Differs from TASKLIST-013*, where every file is looked through again
+   when the tokens change.
 4. A file that another program changes is noticed at the moments of TASKLIST-022 only. Default: as written. Should
    the list also look again each time the main window becomes active?
 5. Does the title say the scope, as the Error List's does ("Task List - Current Project (Shop.Core)")? Default: no;
    no capture shows the window with another scope.
+   **Observed 2026-12-23:** Yes. The title bar reads "Task List - Current Project (Harbor.Cargo)", with the project of
+   the active document in parentheses; "Task List - Current Document (Crate.cs)", with that document's name; "Task List -
+   Changed Documents" and "Task List - Open Documents", without parentheses; and "Task List" alone with Entire
+   Solution. The window's tab on the bottom strip keeps the short name "Task List" in all of them. Captures
+   2026-12-23-23-00-06.png, 2026-12-23-23-00-10.png, 2026-12-23-23-00-15.png and 2026-12-23-23-00-19.png.
+   *Differs from the default here* (no), and TASKLIST-001 names no other title.
+   Seen at the same time: Clear All Filters is dark gray with Entire Solution, and with every other scope in color with
+   a violet frame (the checked look), which matches TASKLIST-002; its glyph is a red circle before three short lines,
+   not a funnel with a cross. The scope's list has no check mark at the chosen row (2026-12-23-22-59-53.png; *differs
+   from TASKLIST-035*). With Changed Documents and no changed document the list was blank, without a text in it
+   (compare TASKLIST-005, a decision).
 6. Should an open document that belongs to no project have its tasks listed (TASKLIST-010)? Default: yes.
 7. Automation gives the tasks of the files in the solution's folder only (TASKLIST-064), also to an agent that was
    given folders of its own, because a state does not know who reads it. Default: as written. Should a state be told
