@@ -16,7 +16,7 @@ use tempfile::TempDir;
 
 use crate::{
     task_file::{FileKey, TaskFile},
-    task_list::TaskList,
+    task_list::{MOST_TASKS, TaskList},
     task_scan::{FileRecord, FileRecords, OpenDocument, ScannedFiles, TaskIds, TaskScan, TaskSource},
     task_token::TaskTokens,
     token_finder::TokenFinder,
@@ -294,6 +294,23 @@ fn list_when_files_were_looked_through_should_order_their_tasks_and_count_the_fi
     assert_eq!(descriptions(list), ["TODO: first in A", "TODO: second in A", "TODO: in b"], "by the path, without regard to capitals");
     assert_eq!((list.unread_files, list.files_left_out, list.is_cut_off), (0, 2, false));
     assert!(Arc::ptr_eq(&lists.everything, &lists.given), "automation gives the same list while every file that was read is open to agents");
+}
+
+/// Covers TASKLIST-014: a file has no more tasks kept than it takes to know that the list does not keep them all.
+#[test]
+fn run_when_a_file_has_more_tasks_than_the_list_keeps_should_stop_finding_there() {
+    // Arrange
+    let path = Path::new("nowhere").join("Hostile.cs");
+    let text = "// TODO\n".repeat(MOST_TASKS.saturating_add(50));
+
+    // Act
+    let records = look(ScannedFiles::Everything(None), vec![document(&path, Some((&text, 1)))], &Arc::default(), (&finder(0), &Arc::default()));
+
+    // Assert
+    let kept = records.files.get(&FileKey::of(&path)).map(|record| record.tasks.len());
+    assert!(kept.is_some_and(|count| count <= MOST_TASKS.saturating_add(1)), "{kept:?} tasks of the file are kept");
+    let list = records.lists().everything;
+    assert_eq!((list.tasks().len(), list.is_cut_off), (MOST_TASKS, true));
 }
 
 /// Covers TASKLIST-064: a file that is not open to agents is not read while only agents have asked. For a person it is read, and then a person's window

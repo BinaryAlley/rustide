@@ -6,7 +6,10 @@ use regex::{Regex, RegexBuilder};
 use rustide_editor::StructureProvider;
 use rustide_text::{ByteOffset, TextSnapshot};
 
-use crate::task_token::{TaskPriority, TaskTokens};
+use crate::{
+    task_list::MOST_TASKS,
+    task_token::{TaskPriority, TaskTokens},
+};
 
 /// The most characters that a description has (TASKLIST-014).
 const LONGEST_DESCRIPTION: usize = 1_000;
@@ -89,9 +92,12 @@ impl TokenFinder {
 
     /// Returns the tasks of `snapshot` in the order of the text. `provider` is the language of the text, which says where its comments are; a language that
     /// does not say it has no tasks (TASKLIST-010). This parses the whole text, so it is work for the background.
+    ///
+    /// Finding stops with the first task more than the list keeps, which is enough for the list to know that some are left out (TASKLIST-014).
     pub(crate) fn tasks_in(&self, snapshot: &TextSnapshot, provider: &dyn StructureProvider) -> Vec<FoundTask> {
         let lines = provider.comment_lines(snapshot).unwrap_or_default();
-        lines.into_iter().filter_map(|line| self.task_at(snapshot, line.start, snapshot.text_in(line).ok().as_deref()?)).collect()
+        let found = lines.into_iter().filter_map(|line| self.task_at(snapshot, line.start, snapshot.text_in(line).ok().as_deref()?));
+        found.take(MOST_TASKS.saturating_add(1)).collect()
     }
 
     /// Returns the task that the line of a comment is, which says `said` and begins at `start` of `snapshot`, or `None` when it begins with no token.
