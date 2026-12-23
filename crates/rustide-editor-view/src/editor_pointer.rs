@@ -4,9 +4,8 @@
 use gpui::{Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window, px};
 use rustide_commands::CommandArguments;
 use rustide_editor::{EditorModel, Selection, ZoomLevel};
-use rustide_language::SymbolRelation;
 use rustide_text::LineIndex;
-use rustide_user_interface::FileAccess;
+use rustide_user_interface::CommandDispatcher;
 
 use crate::{
     EditorView,
@@ -14,6 +13,8 @@ use crate::{
     editor_geometry::{EditorArea, scroll_for_thumb, to_count, to_float, vertical_thumb},
     editor_navigation::NavigationReport,
     editor_view::{PointerDrag, report},
+    peek_definition::PEEK_DEFINITION,
+    symbol_navigation::GO_TO_DEFINITION,
 };
 
 /// How many rows of pixel scrolling, as touchpads send, make one notch of Ctrl+wheel zoom.
@@ -44,23 +45,37 @@ impl EditorView {
             }
             EditorArea::Text => {
                 if Self::is_go_to_definition_click(event.modifiers, context) && self.language_document().is_some() {
-                    let result = match self.offset_at(event.position) {
-                        Some(offset) if Self::peeks_on_click(context) => self.start_peek_at(offset, FileAccess::now(context), context),
-                        Some(offset) => self.start_symbol_navigation_at(SymbolRelation::Definition, offset, context),
-                        None => Ok(()),
-                    };
-                    if let Err(message) = result {
-                        report(context, message);
-                    }
-                    return;
+                    self.click_to_definition(event.position, context)
+                } else {
+                    self.click_count = self.click_count.saturating_add(1);
+                    self.click_text(event, context)
                 }
-                self.click_count = self.click_count.saturating_add(1);
-                self.click_text(event, context)
             }
         };
         if let Err(message) = result {
             report(context, message);
         }
+    }
+
+    /// Clicks the text at `position` with the modifier key that goes to a definition (GODEF-007): places the caret there, as every click does, and runs
+    /// Go To Definition for the user, or Peek Definition while the click peeks (PEEK-014), as the key of the command does (AGENTS.md rule 22).
+    fn click_to_definition(&mut self, position: Point<Pixels>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let Some(offset) = self.offset_at(position) else { return Ok(()) };
+        self.set_selection(Selection::caret(offset), context)?;
+        let command = if Self::peeks_on_click(context) { PEEK_DEFINITION } else { GO_TO_DEFINITION };
+        // A path names the editor of a document. An editor inside another one has the keyboard since this press, which is where the command looks without a
+        // path.
+        let arguments = if self.embedding.is_inside() {
+            CommandArguments::default()
+        } else {
+            CommandArguments::default().with("path", self.file_path().to_string_lossy().into_owned())
+        };
+        // The command updates this editor, which is already being updated while its mouse listener runs, so it runs right after.
+        context.defer(move |app| {
+            let outcome = CommandDispatcher::run(command, &arguments, app);
+            tracing::debug!(%command, ?outcome, "a name was clicked with the modifier key that goes to its definition");
+        });
+        Ok(())
     }
 
     /// Handles the pointer moving: extends a drag.

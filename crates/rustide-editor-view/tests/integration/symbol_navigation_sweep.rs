@@ -1,7 +1,7 @@
 //! Integration tests for the sweep of Go To Definition, Go To Base and Go To Implementation (specs/editor/go-to-definition.md: GODEF-001, GODEF-002,
 //! GODEF-004 to GODEF-007 and GODEF-013): requirements that had no test, and what the sweep found built otherwise than written.
 
-use std::{path::Path, sync::Arc};
+use std::{cell::RefCell, path::Path, rc::Rc, sync::Arc};
 
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point};
 use rustide_commands::{AgentAccess, CommandArguments, CommandId, CommandOutcome};
@@ -392,6 +392,39 @@ fn pointer_down_when_no_language_service_serves_the_document_should_do_what_a_cl
     // Assert
     assert_eq!(with_the_setting.2, 0, "nothing is asked of a language service");
     assert_eq!(with_the_setting, without_the_setting);
+}
+
+/// Covers GODEF-007 and AGENTS.md rule 22: a click with the chosen modifier key places the caret where it was made and runs the registered command there
+/// for the user, as the key of the command does: Go To Definition, or Peek Definition while the setting of PEEK-014 is on.
+#[test]
+fn pointer_down_when_a_click_carries_the_chosen_modifier_should_run_the_command_for_the_user_at_the_clicked_position() {
+    for (peeks, command) in [(false, "edit.go-to-definition"), (true, "edit.peek-definition")] {
+        // Arrange
+        let mut shell = SurfaceShell::new("Other.txt", "x").expect("the document opens");
+        let service = Arc::new(FakeLanguageService::default());
+        shell.fixture.classify_csharp_semantically_with(&service);
+        shell.fixture.open("Use.cs", "class Shelf { void Fill() { Shelf s; } }\n").expect("the file opens");
+        shell.draw();
+        shell.surface = surface_of(&shell.fixture).expect("the document shows its text");
+        shell.fixture.choose_setting("editor.open-definition-in-peek-view", json!(peeks));
+        service.hold_symbol_locations();
+        let caret_before = shell.fixture.selection();
+        let run_for_the_user = Rc::new(RefCell::new(Vec::new()));
+        let heard = Rc::clone(&run_for_the_user);
+        shell.fixture.context.update(|app| CommandDispatcher::listen_to_user_commands(app, Rc::new(move |id, _| heard.borrow_mut().push(id))));
+        let position = place_of(&mut shell, 28..32);
+
+        // Act
+        click(&mut shell, position, Modifiers { control: true, ..Modifiers::default() });
+
+        // Assert
+        let (anchor, head) = shell.fixture.selection();
+        let asked: Vec<u64> = service.symbol_location_calls().into_iter().filter_map(|(_, _, asked_at, _)| u64::try_from(asked_at.get()).ok()).collect();
+        assert_eq!(*run_for_the_user.borrow(), [CommandId::new(command)], "the click runs the command as the user's");
+        assert_eq!(caret_before, (0, 0), "{command}: the caret stood at the start of the text before the click");
+        assert!(anchor == head && (28..=32).contains(&head), "{command}: the caret stands in the clicked name: {anchor} to {head}");
+        assert_eq!(asked, [head], "{command}: the language service is asked once, at the caret");
+    }
 }
 
 /// Covers GODEF-013: the returned columns count UTF-16 code units, so the name is selected also behind characters of two and of four bytes on its line.
