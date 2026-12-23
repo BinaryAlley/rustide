@@ -18,6 +18,9 @@ const OUTSIDE_REFUSAL: &str = "This did not run. The file is outside the folders
 /// What stands for an outcome that is the refusal of [`OUTSIDE_REFUSAL`], where a test lists what each command answered.
 const REFUSED_AS_OUTSIDE: &str = "refused as outside the agent's folders";
 
+/// What [`open_question`] returns while no question is open: a state that is there and whose number and kind are null (QUESTION-060).
+const NO_QUESTION: (Option<Value>, Option<Value>) = (Some(Value::Null), Some(Value::Null));
+
 /// The project App, in the solution's folder, as [`SolutionOnDisk::path`] takes it.
 const APP: &str = "Shop/App/App.csproj";
 
@@ -107,6 +110,12 @@ fn has_unsaved_changes(shell: &ConfigShell) -> Value {
     shell.state("build.configurations").get("hasUnsavedChanges").cloned().unwrap_or_default()
 }
 
+/// Returns the number and the kind of the open question, as the state `shell.question` tells them. They are null while none is open.
+fn open_question(shell: &ConfigShell) -> (Option<Value>, Option<Value>) {
+    let state = shell.state("shell.question");
+    (state.get("id").cloned(), state.get("kind").cloned())
+}
+
 /// Adds the configuration Staging to the project at `project`, and to nothing else, as a person does.
 fn add_staging_as_person(shell: &ConfigShell, project: &str) -> CommandOutcome {
     run_as_person(shell, "build.create-configuration", &[("name", "Staging"), ("project", project), ("createInProjects", "false")])
@@ -164,7 +173,7 @@ fn remove_when_an_agent_with_delete_files_names_a_project_outside_its_folders_sh
 
         // Assert
         assert_eq!(answer_of(&outcome), REFUSED_AS_OUTSIDE, "{command}");
-        assert_eq!(shell.state("shell.question"), Value::Null, "{command}: a refused command asks nothing");
+        assert_eq!(open_question(&shell), NO_QUESTION, "{command}: a refused command asks nothing");
         assert_eq!(row(&shell, "Tools"), before, "{command}");
     }
 }
