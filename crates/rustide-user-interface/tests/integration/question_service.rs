@@ -3,15 +3,18 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{App, AppContext as _, TestAppContext};
-use rustide_commands::{AgentConnectionId, CommandOrigin};
+use rustide_commands::{AgentConnectionId, CommandOrigin, CommandOutcome};
 use rustide_user_interface::{
     AgentConnections, CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, Question, QuestionAnswer, QuestionError, QuestionId, QuestionKind,
-    QuestionService, RegistrationError,
+    QuestionService, RegistrationError, StatusMessage,
 };
 use serde_json::{Value, json};
 
-use crate::asked_questions::{
-    AskedQuestions, CANCEL, DELETE, ENABLE_ALL, PLAIN, SAVE, give_answer, is_question_open, label_of, many_items, question_of, question_state,
+use crate::{
+    asked_questions::{
+        AskedQuestions, CANCEL, DELETE, ENABLE_ALL, PLAIN, SAVE, give_answer, is_question_open, label_of, many_items, question_of, question_state,
+    },
+    checked_question::{CheckedQuestion, REASON, refuse_all, refused},
 };
 
 /// Registers a kind the way a feature's registration function does.
@@ -399,4 +402,55 @@ fn ask_when_the_agents_connection_has_ended_already_should_give_the_way_out_with
     assert_eq!(answers_inside, [], "the answer does not arrive while the feature is still asking");
     assert_eq!(asked.answers(), [("late", "cancel")]);
     assert!(!is_question_open(&context));
+}
+
+/// Covers QUESTION-070: a person reads in the status bar why the answer was refused.
+#[test]
+fn ask_with_check_when_a_persons_answer_is_refused_should_show_the_reason_in_the_status_bar() {
+    // Arrange
+    let context = TestAppContext::single();
+    let _asked = AskedQuestions::register(&context).expect("nothing is registered yet");
+    let checked = CheckedQuestion::ask(&context, question_of(&SAVE), refuse_all).expect("no question is open");
+    let before = context.read(StatusMessage::text);
+
+    // Act
+    let outcome = checked.give(&context, CommandOrigin::User, "save");
+
+    // Assert
+    assert_eq!(outcome, refused());
+    assert_ne!(before, REASON);
+    assert_eq!(context.read(StatusMessage::text), REASON);
+    assert!(is_question_open(&context));
+}
+
+/// Covers QUESTION-070: when the check takes its question back, the answer fails because the question is no longer open, whatever the check returns and whether
+/// or not another question is open by then, which the answer never reaches.
+#[test]
+fn ask_with_check_when_the_check_takes_the_question_back_should_fail_the_answer_because_it_is_no_longer_open() {
+    for (verdict, asks_another) in [(Ok(()), false), (Ok(()), true), (Err(REASON.to_owned()), false), (Err(REASON.to_owned()), true)] {
+        // Arrange
+        let context = TestAppContext::single();
+        let asked = AskedQuestions::register(&context).expect("nothing is registered yet");
+        let (asked_by_check, returned) = (asked.clone(), verdict.clone());
+        let checked = CheckedQuestion::ask(&context, question_of(&SAVE), move |_, app| {
+            if let Err(QuestionError::AlreadyOpen { question, .. }) = QuestionService::check_none_open(app) {
+                QuestionService::withdraw(app, question);
+            }
+            if asks_another {
+                asked_by_check.ask("another", question_of(&SAVE), app).map_err(|error| error.to_string())?;
+            }
+            returned.clone()
+        })
+        .expect("no question is open");
+
+        // Act
+        let outcome = checked.give(&context, CommandOrigin::User, "save");
+
+        // Assert
+        let case = format!("the check returns {verdict:?}, asks another: {asks_another}");
+        assert_eq!(outcome, CommandOutcome::Failed { message: QuestionError::NoLongerOpen { question: checked.id }.to_string() }, "{case}");
+        assert_eq!(checked.answers(), [("cancel", CommandOrigin::User)], "{case}");
+        assert_eq!(asked.answers(), [], "{case}");
+        assert_eq!(is_question_open(&context), asks_another, "{case}");
+    }
 }

@@ -18,6 +18,9 @@ use crate::{
 /// What a feature does with the answer to its question: it gets the answer's identifier.
 pub(crate) type Answered = Box<dyn FnOnce(&'static str, &mut App)>;
 
+/// What a feature says about an answer before its question closes: it gets the answer's identifier, and returns why the answer cannot be carried out.
+pub(crate) type AnswerCheck = Rc<dyn Fn(&'static str, &mut App) -> Result<(), String>>;
+
 /// What a feature asks when its question may open; `None` when there is nothing left to ask.
 type Prepare = Box<dyn FnOnce(&mut App) -> Option<PreparedQuestion>>;
 
@@ -25,8 +28,9 @@ type Prepare = Box<dyn FnOnce(&mut App) -> Option<PreparedQuestion>>;
 /// draws a question of its own (QUESTION-001).
 ///
 /// A feature registers each kind of question that it has with [`QuestionService::register`], in its registration function, and asks one with
-/// [`QuestionService::ask`]. The shell shows the dialog, shows the question to agents as the state `shell.question`, takes the answer through the command
-/// [`crate::ANSWER_QUESTION`], and checks what an agent needs for it. The feature keeps no dialog and no state for it (QUESTION-052).
+/// [`QuestionService::ask`], or with [`QuestionService::ask_with_check`] when it may have to refuse an answer. The shell shows the dialog, shows the question
+/// to agents as the state `shell.question`, takes the answer through the command [`crate::ANSWER_QUESTION`], and checks what an agent needs for it. The feature
+/// keeps no dialog and no state for it (QUESTION-052).
 ///
 /// # What a feature gives
 ///
@@ -34,6 +38,8 @@ type Prepare = Box<dyn FnOnce(&mut App) -> Option<PreparedQuestion>>;
 ///   one that deletes a file with unsaved changes needs Delete Files and Discard Unsaved Work.
 /// - For each question, its texts, everything that is affected, and the labels of the buttons.
 /// - What it does with the answer, as a function that gets the answer's identifier.
+/// - With [`QuestionService::ask_with_check`], also a check: a function that says, before the question closes, why an answer cannot be carried out
+///   (QUESTION-070).
 ///
 /// # What a feature may rely on
 ///
@@ -44,6 +50,12 @@ type Prepare = Box<dyn FnOnce(&mut App) -> Option<PreparedQuestion>>;
 /// - When the answer arrives, the question is closed. The feature can ask the next one from there, and what it does counts as done by whoever caused the
 ///   question: [`CommandDispatcher::origin`] returns the question's origin, whoever answered. There is one exception: when an agent answered a question that no
 ///   agent caused, it counts as done by that agent, so that an answer never lends an agent the user's rights (GITBASE-098).
+/// - A check runs each time somebody gives an answer that the question has and that the permissions allow, while the question is still open, and on behalf of
+///   the one for whom things would go on after it: [`CommandDispatcher::origin`] returns the same then as when the answer arrives. It never runs for the way
+///   out, which cannot be refused. When it returns `Ok`, the answer arrives at once, with nothing in between. When it returns a reason, whoever answered gets
+///   exactly that text, a person in the status bar, and the question stays open under its number for the next try.
+/// - When the check takes its own question back, the answer fails, whatever the check returns, and the feature gets the way out as after every
+///   [`QuestionService::withdraw`].
 /// - A command whose handler asked and returned `Ok` ends as [`rustide_commands::CommandOutcome::Asked`]; the feature does nothing for that.
 /// - Characters that disguise a text are replaced, so names can be given as they are (QUESTION-068).
 ///
@@ -54,6 +66,11 @@ type Prepare = Box<dyn FnOnce(&mut App) -> Option<PreparedQuestion>>;
 /// - Read [`CommandDispatcher::origin`] when its command starts, and keep it for the question if it first looks something up in the background.
 /// - Check, when the answer arrives, that what the question said is still true, and if not, do nothing and ask again with the new facts (QUESTION-022). Other
 ///   windows, agents and programs go on while a question is open.
+/// - Choose between a check and asking again by what is wrong. When the question is still right but the one who answers may not have this answer, such as an
+///   agent whose answer would change a file outside its folders, a check refuses it, so that somebody else can still give it. When what the question says is no
+///   longer true, no answer to it is right: do nothing and ask again.
+/// - Only look in a check: change nothing, give no answer, and return at once, since it runs on the user interface's thread. Its reason is a whole sentence for
+///   whoever answered, and says nothing that an agent may not know.
 /// - Do nothing at all when the answer is the way out.
 /// - Ask with [`QuestionService::ask_when_quiet`] when the question does not answer something that was just done.
 /// - Not expect a window: headless, the question exists as state and is answered through the command.
@@ -136,6 +153,8 @@ struct OpenQuestion {
     asked: Rc<AskedQuestion>,
     /// What its feature does with the answer.
     answered: Answered,
+    /// What its feature says about an answer before the question closes, if it checks answers.
+    check: Option<AnswerCheck>,
     /// The two versions of a file that it is about.
     comparison: Option<OpenComparison>,
 }
@@ -193,13 +212,31 @@ impl QuestionService {
         Self::ask_prepared(app, PreparedQuestion::new(question, answered))
     }
 
+    /// Asks `question` as [`QuestionService::ask`] does, and lets the feature refuse an answer before the question closes (QUESTION-070).
+    ///
+    /// `check` gets the identifier of each answer that somebody gives, except the way out. When it returns a reason, [`crate::ANSWER_QUESTION`] fails with
+    /// exactly that text, `answered` is not called, and the question stays open under its number. The contract of [`QuestionService`] says what a check may
+    /// rely on and what it must not do.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`QuestionService::ask`] returns, and then neither function is ever called.
+    pub fn ask_with_check(
+        app: &mut App,
+        question: Question,
+        check: impl Fn(&'static str, &mut App) -> Result<(), String> + 'static,
+        answered: impl FnOnce(&'static str, &mut App) + 'static,
+    ) -> Result<QuestionId, QuestionError> {
+        Self::ask_prepared(app, PreparedQuestion { check: Some(Rc::new(check)), ..PreparedQuestion::new(question, answered) })
+    }
+
     /// Asks `prepared`, as [`Self::ask`] does.
     ///
     /// # Errors
     ///
     /// Returns what [`Self::ask`] returns.
     fn ask_prepared(app: &mut App, prepared: PreparedQuestion) -> Result<QuestionId, QuestionError> {
-        let PreparedQuestion { question, answered, comparison } = prepared;
+        let PreparedQuestion { question, answered, check, comparison } = prepared;
         let is_abandoned = AgentConnections::has_ended(app, question.origin);
         // Without this, the feature would get no answer when the operating system ends Rustide.
         watch_system_exit(app);
@@ -228,7 +265,7 @@ impl QuestionService {
             let comparison = comparison.map(|versions| OpenComparison::new(versions, app));
             let opening = app.default_global::<Self>();
             opening.is_window_waiting = is_window_waiting;
-            opening.open = Some(OpenQuestion { asked: Rc::new(asked), answered, comparison });
+            opening.open = Some(OpenQuestion { asked: Rc::new(asked), answered, check, comparison });
             if is_window_waiting {
                 QuietMoment::want(app);
             }
@@ -389,16 +426,28 @@ impl QuestionService {
         app.try_global::<Self>().map_or(0, |service| service.last_number)
     }
 
-    /// Gives `answer` to the question whose number `question` is, written in digits: closes it and lets its feature go on.
+    /// Gives `answer` to the question whose number `question` is, written in digits: closes it and lets its feature go on, unless the feature refuses the
+    /// answer.
     ///
     /// # Errors
     ///
-    /// Returns why nothing changed: no question is open, another one is, or it does not have this answer.
+    /// Returns why the answer was not given: no question is open, another one is, it does not have this answer, its feature refuses the answer, or the feature
+    /// took the question back when it was asked about it (QUESTION-070).
     pub(crate) fn answer(app: &mut App, question: &str, answer: &str) -> Result<(), QuestionError> {
         let answer = Self::find_answer(app, question, answer)?;
-        if let Some(OpenQuestion { asked, answered, .. }) = Self::close_open(app) {
-            let origin = responsible_origin(asked.origin, CommandDispatcher::origin(app));
-            CommandDispatcher::run_for(app, origin, |answer_app| answered(answer.id, answer_app));
+        let asked = Self::open(app).ok_or(QuestionError::NotOpen)?;
+        let check = app.default_global::<Self>().open.as_ref().and_then(|open| open.check.as_ref()).filter(|_| !answer.is_way_out).map(Rc::clone);
+        let origin = responsible_origin(asked.origin, CommandDispatcher::origin(app));
+        if let Some(check) = check {
+            let checked = CommandDispatcher::run_for(app, origin, |check_app| check(answer.id, check_app));
+            // The check may have taken its question back, and even asked another one, which must not get this answer.
+            if Self::open(app).is_none_or(|open| open.id != asked.id) {
+                return Err(QuestionError::NoLongerOpen { question: asked.id });
+            }
+            checked.map_err(|reason| QuestionError::AnswerRefused { reason })?;
+        }
+        if let Some(closed) = Self::close_open(app) {
+            CommandDispatcher::run_for(app, origin, |answer_app| (closed.answered)(answer.id, answer_app));
         }
         Ok(())
     }

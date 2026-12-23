@@ -234,6 +234,18 @@ pub enum QuestionError {
         /// The number of the open question.
         open: QuestionId,
     },
+    /// The feature that asked refused the answer, and the question stays open (QUESTION-070).
+    #[error("{reason}")]
+    AnswerRefused {
+        /// The feature's reason, which is shown as it is.
+        reason: String,
+    },
+    /// The feature took its question back while it was asked about the answer (QUESTION-070).
+    #[error("question {question} is no longer open")]
+    NoLongerOpen {
+        /// The number of the question that the answer was for.
+        question: QuestionId,
+    },
 }
 
 /// Why a feature could not register what it adds to the shell, and the contract of the function in which it does that.

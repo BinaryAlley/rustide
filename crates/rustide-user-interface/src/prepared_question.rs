@@ -4,7 +4,10 @@ use std::fmt;
 
 use gpui::App;
 
-use crate::{Question, VersionComparison, question_service::Answered};
+use crate::{
+    Question, VersionComparison,
+    question_service::{AnswerCheck, Answered},
+};
 
 /// A question that Rustide asks by itself, as a feature hands it over when it is about to open ([`crate::QuestionService::ask_when_quiet`]).
 pub struct PreparedQuestion {
@@ -12,6 +15,8 @@ pub struct PreparedQuestion {
     pub(crate) question: Question,
     /// What the feature does with the answer.
     pub(crate) answered: Answered,
+    /// What the feature says about an answer before the question closes, if it checks answers.
+    pub(crate) check: Option<AnswerCheck>,
     /// The two versions of a file that it is about.
     pub(crate) comparison: Option<VersionComparison>,
 }
@@ -19,7 +24,7 @@ pub struct PreparedQuestion {
 impl PreparedQuestion {
     /// Creates one that asks `question`; `answered` gets the identifier of the answer, as with [`crate::QuestionService::ask`].
     pub fn new(question: Question, answered: impl FnOnce(&'static str, &mut App) + 'static) -> Self {
-        Self { question, answered: Box::new(answered), comparison: None }
+        Self { question, answered: Box::new(answered), check: None, comparison: None }
     }
 
     /// Returns it with `comparison` in place of the list of items, for a question about two versions of one file (QUESTION-010).
