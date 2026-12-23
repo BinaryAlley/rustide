@@ -10,7 +10,7 @@ use std::{
 
 use gpui::{
     AnyElement, App, Bounds, Div, FontWeight, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
@@ -25,6 +25,8 @@ pub(crate) struct TabPlace<'a> {
     pub(crate) on_press: &'a TabPress,
     /// Where it is drawn goes in here.
     pub(crate) drawn: &'a TabBounds,
+    /// Whether the user works in a tool window: the active tab shows no buttons then (DOCWELL-010).
+    pub(crate) is_tool_window_in_use: bool,
 }
 
 /// What pressing a tab does: it gets the tab's path and where the pointer is.
@@ -78,9 +80,9 @@ impl DocumentTab {
         self.state
     }
 
-    /// Returns the tab at `place`: the active tab is filled with the tab color and shows its pin and close
-    /// buttons; an inactive tab is a stripe in the tab color and a dark fill. Without a color, the active tab has a gray fill under a line in the accent color,
-    /// and an inactive one has no stripe; nothing in them moves (DOCWELL-040). A press on it keeps its tooltip away, the whole path.
+    /// Returns the tab at `place`: the active tab is filled with the tab color; an inactive tab is a stripe in the tab color and a dark fill. Without a color,
+    /// the active tab has a gray fill under a line in the accent color, and an inactive one has no stripe; nothing in them moves (DOCWELL-040). A press on it
+    /// keeps its tooltip away, the whole path.
     pub(crate) fn render(&self, place: &TabPlace<'_>, theme: &Theme, window: &mut Window, app: &mut App) -> AnyElement {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
@@ -96,6 +98,7 @@ impl DocumentTab {
         let tab = div()
             .id(SharedString::from(format!("document-tab-{path_text}")))
             .debug_selector(|| tab_selector)
+            .group(Self::hover_group(&path_text))
             .relative()
             .flex()
             .flex_row()
@@ -107,7 +110,7 @@ impl DocumentTab {
                 press(&press_path, event.position, pressed_window, press_app);
             })
             .on_mouse_up(MouseButton::Middle, move |_, _, release_app| run_with_path(CLOSE_DOCUMENT, &middle_path, release_app));
-        let content = self.render_content(&path_text, theme, window, app);
+        let content = self.render_content(&path_text, place, theme, window, app);
         let full_path = SharedString::from(path_text.clone());
         // The tab remembers a press too, so that its own tooltip does not take the place of that of the button that was pressed.
         let tab = TooltipMemory::attach(tab, &format!("document-tab-{path_text}"), move |_| full_path.clone(), false, window, app);
@@ -125,35 +128,48 @@ impl DocumentTab {
                 .children(self.state.color.is_none().then_some(line))
                 .into_any_element();
         }
-        // Without a color the fill starts at the tab's edge, where the stripe would be.
-        let before_fill = if self.state.color.is_some() { metrics.document_tab_stripe.get() + 1.0 } else { 0.0 };
-        let fill_height = metrics.document_tab_height.get() - metrics.document_tab_line.get() - 1.0;
         let stripe = self.state.color.map(|color| div().w(px(metrics.document_tab_stripe.get())).h_full().flex_none().bg(to_color(color.value(colors))));
-        tab.children(stripe.map(|colored| colored.mr(px(1.0))))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .mt(px(1.0))
-                    .h(px(fill_height))
-                    .bg(to_color(colors.document_tab_inactive))
-                    .text_color(to_color(colors.document_tab_inactive_text))
-                    .pl(px(label_inset - before_fill))
-                    .child(content),
-            )
-            .into_any_element()
+        tab.children(stripe.map(|colored| colored.mr(px(1.0)))).child(self.render_inactive_fill(&path_text, theme).child(content)).into_any_element()
     }
 
-    /// Returns the tab's label followed by its pin and close buttons, which only the active tab shows (DOCWELL-005,
-    /// DOCWELL-006, DOCWELL-010, DOCWELL-011). A tab too narrow for both has no pin button (DOCWELL-008).
-    fn render_content(&self, path_text: &str, theme: &Theme, window: &mut Window, app: &mut App) -> Div {
+    /// Returns the fill of an inactive tab, which with its label is lighter while the pointer is over the tab (DOCWELL-006).
+    fn render_inactive_fill(&self, path_text: &str, theme: &Theme) -> Stateful<Div> {
+        let colors = &theme.colors;
+        let metrics = &theme.metrics;
+        let (pointed_fill, pointed_text) = (to_color(colors.highlight_fill), to_color(colors.text_primary));
+        // Without a color the fill starts at the tab's edge, where the stripe would be.
+        let before_fill = if self.state.color.is_some() { metrics.document_tab_stripe.get() + 1.0 } else { 0.0 };
+        div()
+            .id("document-tab-fill")
+            .flex_1()
+            .min_w_0()
+            .mt(px(1.0))
+            .h(px(metrics.document_tab_height.get() - metrics.document_tab_line.get() - 1.0))
+            .bg(to_color(colors.document_tab_inactive))
+            .text_color(to_color(colors.document_tab_inactive_text))
+            .group_hover(Self::hover_group(path_text), move |pointed| pointed.bg(pointed_fill).text_color(pointed_text))
+            .pl(px(metrics.document_tab_label_inset.get() - before_fill))
+    }
+
+    /// Returns the name of what changes together while the pointer is over the tab of the document at `path_text`.
+    fn hover_group(path_text: &str) -> SharedString {
+        SharedString::from(format!("document-tab-{path_text}"))
+    }
+
+    /// Returns the tab's label followed by the room for its pin and close buttons (DOCWELL-005, DOCWELL-006). The active tab shows them while the user works in
+    /// the document, any tab while the pointer is over it, and a pinned tab always shows its pin (DOCWELL-010, DOCWELL-011). A tab too narrow for both has no
+    /// pin button (DOCWELL-008).
+    fn render_content(&self, path_text: &str, place: &TabPlace<'_>, theme: &Theme, window: &mut Window, app: &mut App) -> Div {
         let metrics = &theme.metrics;
         let is_active = self.state.is_active;
+        let are_buttons_shown = is_active && !place.is_tool_window_in_use;
+        let is_pin_shown = are_buttons_shown || self.state.is_pinned;
         let pin_path = path_text.to_owned();
         let close_path = path_text.to_owned();
         let close_selector = format!("document-tab-close-{}", self.title);
         let pin_selector = format!("document-tab-pin-{}", self.title);
-        let mut button = |id: &'static str, selector: String, glyph: &'static str, tooltip: &'static str| {
+        let mut button = |id: &'static str, selector: String, is_shown: bool, glyph: &'static str, tooltip: &'static str| {
+            let shown_selector = format!("{selector}-shown");
             let element = div()
                 .id(id)
                 .debug_selector(|| selector)
@@ -162,15 +178,16 @@ impl DocumentTab {
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .when(!is_active, gpui::Styled::invisible)
-                .child(icon(glyph, window))
+                .when(!is_shown, |hidden| hidden.invisible().group_hover(Self::hover_group(path_text), gpui::Styled::visible))
+                .child(div().debug_selector(|| shown_selector).child(icon(glyph, window)))
                 .on_mouse_down(MouseButton::Left, |_, _, press_app| press_app.stop_propagation());
             TooltipMemory::attach(element, &format!("{id}-{path_text}"), move |_| tooltip.into(), false, window, app)
         };
         let pin_icon = Pin::of(self.state.is_pinned).icon_name();
         let pin_tooltip = if self.state.is_pinned { "Unpin Tab" } else { "Pin Tab" };
-        let pin = button("document-tab-pin", pin_selector, pin_icon, pin_tooltip).on_click(move |_, _, click_app| run_with_path(PIN_TAB, &pin_path, click_app));
-        let close = button("document-tab-close", close_selector, "close", "Close")
+        let pin = button("document-tab-pin", pin_selector, is_pin_shown, pin_icon, pin_tooltip)
+            .on_click(move |_, _, click_app| run_with_path(PIN_TAB, &pin_path, click_app));
+        let close = button("document-tab-close", close_selector, are_buttons_shown, "close", "Close")
             .on_click(move |_, _, click_app| run_with_path(CLOSE_DOCUMENT, &close_path, click_app));
         div()
             .flex()

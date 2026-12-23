@@ -19,6 +19,8 @@ use serde_json::{Value, json};
 use crate::{
     chosen_settings::{choose, not_registered, start_with_file},
     document_well::{bounds_of, file, many_names, open_window, paths_in, run, run_with, shell, state, tab_bounds, window_state},
+    file_command_shell::EXPLORER,
+    focus_after_closing::FocusShell,
     main_window::tooltip_after_resting_at,
 };
 
@@ -50,6 +52,9 @@ const TAB_COLORS: [(&str, ThemeColor); 13] = [
 
 /// The fill of an active or highlighted tab without a color (THEMEDARK-182).
 const UNCOLORED_FILL: ThemeColor = ThemeColor::rgb(0x3D, 0x3D, 0x3D);
+
+/// The fill of an inactive tab and of a row of the tab list under the pointer (THEMEDARK-038, THEMEDARK-064).
+const POINTED_FILL: ThemeColor = ThemeColor::rgb(0x3D, 0x3D, 0x3D);
 
 /// A name whose tab needs less room than the default maximum, and more than the default minimum.
 const SHORT: &str = "a.txt";
@@ -835,4 +840,126 @@ fn render_when_the_pin_was_pressed_should_not_show_its_old_tooltip() {
         let to_unpin = tooltip_after_resting_at(&mut window, pin).expect("the pin has a tooltip");
         assert!(to_unpin.size.width > to_pin.size.width, "{case}: the longer text to unpin, {to_unpin:?}");
     }
+}
+
+/// Returns whether the tab of the document called `name` shows its pin, and whether it shows its close cross.
+fn shown_buttons(window: &mut VisualTestContext, name: &str) -> (bool, bool) {
+    let mut is_shown = |button: &str| bounds_of(window, format!("document-tab-{button}-{name}-shown")).is_some();
+    (is_shown("pin"), is_shown("close"))
+}
+
+/// Moves the pointer to `position`, with no button pressed, and lets the window draw.
+fn point_at(window: &mut VisualTestContext, position: Point<Pixels>) {
+    window.simulate_mouse_move(position, None, Modifiers::none());
+    window.run_until_parked();
+}
+
+/// Covers DOCWELL-010 and DOCWELL-011: the active tab has no buttons while the user works in a tool window, unless the pointer is over it. Its width stays.
+#[test]
+fn render_when_a_tool_window_has_the_focus_should_show_no_buttons_on_the_active_tab() {
+    // Arrange
+    let mut focus_shell = FocusShell::new().expect("the shell can be set up");
+    focus_shell.shell.open("first.txt");
+    let active = focus_shell.shell.open("second.txt");
+    let in_the_document = shown_buttons(&mut focus_shell.window, "second.txt");
+    let place = tab_bounds(&mut focus_shell.window, "second.txt").expect("the active tab is drawn");
+
+    // Act
+    focus_shell.shell.show(EXPLORER);
+    let in_the_tool_window = shown_buttons(&mut focus_shell.window, "second.txt");
+    let place_then = tab_bounds(&mut focus_shell.window, "second.txt");
+    point_at(&mut focus_shell.window, place.center());
+    let under_the_pointer = shown_buttons(&mut focus_shell.window, "second.txt");
+    point_at(&mut focus_shell.window, place.center() + point(px(0.0), px(200.0)));
+    let pointer_elsewhere = shown_buttons(&mut focus_shell.window, "second.txt");
+    focus_shell.shell.run(ACTIVATE_DOCUMENT.as_str(), &[("path", &active.to_string_lossy())]);
+    let back_in_the_document = shown_buttons(&mut focus_shell.window, "second.txt");
+
+    // Assert
+    assert_eq!(in_the_document, (true, true), "the document has the focus");
+    assert_eq!(in_the_tool_window, (false, false), "the tool window has the focus");
+    assert_eq!(place_then, Some(place), "the tab keeps its place and its width");
+    assert_eq!(under_the_pointer, (true, true), "the pointer is over the tab");
+    assert_eq!(pointer_elsewhere, (false, false), "the pointer has left the tab");
+    assert_eq!(back_in_the_document, (true, true), "the document has the focus again");
+}
+
+/// Covers DOCWELL-010: the close button that comes with the pointer works, also from a tool window.
+#[test]
+fn render_when_the_close_button_comes_with_the_pointer_should_close_the_document_with_it() {
+    // Arrange
+    let mut focus_shell = FocusShell::new().expect("the shell can be set up");
+    let inactive = focus_shell.shell.open("first.txt");
+    focus_shell.shell.open("second.txt");
+    focus_shell.shell.show(EXPLORER);
+    let cross = bounds_of(&mut focus_shell.window, "document-tab-close-second.txt".to_owned()).expect("the button has its place").center();
+
+    // Act
+    point_at(&mut focus_shell.window, cross);
+    focus_shell.window.simulate_click(cross, Modifiers::none());
+    focus_shell.window.run_until_parked();
+
+    // Assert
+    assert_eq!(focus_shell.shell.tabs().0, vec![inactive]);
+}
+
+/// Covers DOCWELL-011: an inactive tab that is pinned shows its upright pin, and no close cross with it.
+#[test]
+fn render_when_an_inactive_tab_is_pinned_should_show_its_upright_pin() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut window = open_three_kinds(&mut context).expect("the commands are new");
+    let before = shown_buttons(&mut window, "order.json");
+
+    // Act
+    run(&context, PIN_TAB, Some(&file("order.json")));
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(before, (false, false), "not pinned");
+    assert_eq!((shown_buttons(&mut window, "order.json"), pins_of(&mut window, "order.json")), ((true, false), vec![PIN]), "pinned");
+    assert_eq!(shown_buttons(&mut window, "Customer.cs"), (true, true), "the active tab");
+}
+
+/// Covers DOCWELL-011: a pinned tab keeps its pin while it is the active one and a tool window has the focus.
+#[test]
+fn render_when_a_tool_window_has_the_focus_should_keep_the_pin_of_a_pinned_active_tab() {
+    // Arrange
+    let mut focus_shell = FocusShell::new().expect("the shell can be set up");
+    let pinned = focus_shell.shell.open("first.txt");
+    focus_shell.shell.run(PIN_TAB.as_str(), &[("path", &pinned.to_string_lossy())]);
+
+    // Act
+    focus_shell.shell.show(EXPLORER);
+
+    // Assert
+    assert_eq!(shown_buttons(&mut focus_shell.window, "first.txt"), (true, false));
+}
+/// Covers DOCWELL-006 and THEMEDARK-038: an inactive tab under the pointer is lighter and shows its buttons, which work without making it the active tab.
+#[test]
+fn render_when_the_pointer_is_over_an_inactive_tab_should_light_it_up_with_its_buttons() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut window = open_three_kinds(&mut context).expect("the commands are new");
+    let name = "order.json";
+    let tab = tab_bounds(&mut window, name).expect("the tab is drawn");
+    let pin = bounds_of(&mut window, format!("document-tab-pin-{name}")).expect("the button has its place");
+    let at_rest = (shown_buttons(&mut window, name), tab_look(&mut window, name).fill);
+
+    // Act
+    point_at(&mut window, tab.center());
+    let pointed = (shown_buttons(&mut window, name), tab_look(&mut window, name));
+    let other = shown_buttons(&mut window, "readme.md");
+    let place = tab_bounds(&mut window, name);
+    window.simulate_click(pin.center(), Modifiers::none());
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(at_rest, ((false, false), Some(to_color(Theme::dark().colors.document_tab_inactive))), "at rest");
+    assert_eq!(pointed.0, (true, true), "under the pointer");
+    assert_eq!((pointed.1.left, pointed.1.fill), (tab_color("volt"), Some(to_color(POINTED_FILL))), "the stripe stays, the fill is lighter");
+    assert_eq!(other, (false, false), "the pointer is not over the other tab");
+    assert_eq!(place, Some(tab), "nothing moves");
+    assert_eq!(is_pinned(&mut window, name), Some(json!(true)), "its pin works");
+    assert_eq!(window_state(&mut window)["active"], file("Customer.cs").to_string_lossy().as_ref(), "the active tab stays the active one");
 }

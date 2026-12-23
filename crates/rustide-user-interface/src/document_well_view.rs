@@ -83,6 +83,7 @@ impl DocumentWellView {
                 context.notify();
             }),
             context.observe_global::<SettingsRegistry>(|_, context| context.notify()),
+            context.observe_global::<ToolWindowInUse>(|_, context| context.notify()),
             context.subscribe_in(&documents, window, |this, _, event: &DocumentWellEvent, window, context| {
                 let DocumentWellEvent::Activated(path) = event else { return };
                 if let Some(entry) = this.documents.read(context).find(path) {
@@ -255,13 +256,14 @@ impl DocumentWellView {
         let metrics = &theme.metrics;
         let strip_height = metrics.document_tab_height.get();
         let on_press = Self::tab_press(context);
+        let is_tool_window_in_use = ToolWindowInUse::current(context).is_some();
         let row_count = layout.rows.len().max(1);
         let mut end_buttons = end_buttons;
         (0..row_count)
             .map(|row_index| {
                 let is_last = row_index + 1 == row_count;
                 let height = if is_last { strip_height } else { strip_height - metrics.document_tab_row_gap.get() };
-                let place = TabPlace { height, on_press: &on_press, drawn: &self.tab_bounds };
+                let place = TabPlace { height, on_press: &on_press, drawn: &self.tab_bounds, is_tool_window_in_use };
                 let row_tabs: Vec<AnyElement> = layout
                     .rows
                     .get(row_index)
