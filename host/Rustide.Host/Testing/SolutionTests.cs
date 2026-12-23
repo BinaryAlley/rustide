@@ -395,6 +395,7 @@ internal sealed class SolutionTests(string solutionPath, string? configuration, 
         }
         TestTargetRun run = new(reporter, target, cases);
         testPlatform.Run(cases.Values, run.Progress, reporter.AddOutput);
+        // A cancelled run sends no further result, not even for a test whose cases were reported so far: more of them might have followed.
         if (!cancellationToken.IsCancellationRequested)
         {
             run.End();

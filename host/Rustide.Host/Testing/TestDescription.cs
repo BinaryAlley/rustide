@@ -74,6 +74,28 @@ internal static class TestDescription
     }
 
     /// <summary>
+    /// Makes one result out of two that the same test reported in one run, as a test does whose cases are known only
+    /// while it runs: the worse of the two outcomes, failed before skipped before passed; the sum of the durations; the
+    /// messages one after another, each beginning on a line of its own, and the stack traces likewise; and what the two
+    /// wrote, one after another with nothing between. Each of the three texts is cut after
+    /// <see cref="MaximumTextLength"/> characters.
+    /// </summary>
+    /// <param name="earlier">The result so far, as <see cref="Of(string, PlatformResult)"/> or this method made it.</param>
+    /// <param name="later">The result that the test reported after it.</param>
+    /// <returns>The one result of both, for the test of <paramref name="earlier"/>.</returns>
+    public static TestResult Combine(TestResult earlier, TestResult later)
+    {
+        bool isTextCut = earlier.IsTextCut || later.IsTextCut;
+        string? message = Join(earlier.Message, "\n", later.Message, ref isTextCut);
+        string? stackTrace = Join(earlier.StackTrace, "\n", later.StackTrace, ref isTextCut);
+        string? standardOutput = Join(earlier.StandardOutput, "", later.StandardOutput, ref isTextCut);
+        bool isLaterWorse = later.Outcome == TestOutcome.Failed || (later.Outcome == TestOutcome.Skipped && earlier.Outcome == TestOutcome.Passed);
+        // A sum that no number holds stays at the largest one.
+        ulong duration = later.DurationMicroseconds > ulong.MaxValue - earlier.DurationMicroseconds ? ulong.MaxValue : earlier.DurationMicroseconds + later.DurationMicroseconds;
+        return new TestResult(earlier.TestIdentifier, isLaterWorse ? later.Outcome : earlier.Outcome, duration, message, stackTrace, standardOutput, isTextCut);
+    }
+
+    /// <summary>
     /// Takes a fully qualified name apart at its last two periods, leaving out the arguments of a case.
     /// </summary>
     /// <param name="fullyQualifiedName">A name such as <c>Shop.Tests.CartTests.Adds_the_price</c>.</param>
@@ -113,6 +135,22 @@ internal static class TestDescription
             return displayName[methodStart..];
         }
         return displayName;
+    }
+
+    // Puts the second text after the first, with the separator between them, and cuts what is too long together.
+    private static string? Join(string? first, string separator, string? second, ref bool isCut)
+    {
+        if (first is null || second is null)
+        {
+            return first ?? second;
+        }
+        if (first.Length >= MaximumTextLength)
+        {
+            // Nothing more fits, however many cases follow.
+            isCut = true;
+            return first;
+        }
+        return Cut(string.Concat(first, separator, second), ref isCut);
     }
 
     // Returns null for a text that is not there. A cut never falls between the two halves of one character.

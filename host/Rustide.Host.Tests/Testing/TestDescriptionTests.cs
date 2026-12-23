@@ -176,4 +176,107 @@ public sealed class TestDescriptionTests
         Assert.All(results, result => Assert.Equal(isTextCut, result.IsTextCut));
         Assert.StartsWith(results[0].Message!, text, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// The edge case "A test that reports several results in one run" of specs/test/test-explorer.md: the worse of two
+    /// outcomes, failed before skipped before passed, whichever of them came first.
+    /// </summary>
+    [Theory]
+    [InlineData("passed", "passed", "passed")]
+    [InlineData("passed", "skipped", "skipped")]
+    [InlineData("skipped", "passed", "skipped")]
+    [InlineData("skipped", "skipped", "skipped")]
+    [InlineData("passed", "failed", "failed")]
+    [InlineData("failed", "passed", "failed")]
+    [InlineData("skipped", "failed", "failed")]
+    [InlineData("failed", "skipped", "failed")]
+    [InlineData("failed", "failed", "failed")]
+    public void Combine_WhenTwoCasesEnded_ShouldSayTheWorseOfTheTwo(string earlier, string later, string outcome)
+    {
+        // Act
+        TestResult result = TestDescription.Combine(new TestResult("one", earlier, 0, null, null, null, false), new TestResult("one", later, 0, null, null, null, false));
+
+        // Assert
+        Assert.Equal(new TestResult("one", outcome, 0, null, null, null, false), result);
+    }
+
+    /// <summary>
+    /// The edge case "A test that reports several results in one run": the texts of two cases one after another, the
+    /// messages and the stack traces each beginning on a line of its own and what the cases wrote with nothing between. A
+    /// case without a text adds nothing.
+    /// </summary>
+    [Theory]
+    [InlineData(null, null, null, null)]
+    [InlineData("first", null, "first", "first")]
+    [InlineData(null, "second", "second", "second")]
+    [InlineData("first", "second", "first\nsecond", "firstsecond")]
+    public void Combine_WhenACaseHasATextOrNone_ShouldPutTheTextsOneAfterAnother(string? earlier, string? later, string? lines, string? written)
+    {
+        // Act
+        TestResult result = TestDescription.Combine(new TestResult("one", "failed", 0, earlier, earlier, earlier, false), new TestResult("one", "failed", 0, later, later, later, false));
+
+        // Assert
+        Assert.Equal(new TestResult("one", "failed", 0, lines, lines, written, false), result);
+    }
+
+    /// <summary>
+    /// The edge case "A test that reports several results in one run": the sum of the durations, which stays at the largest
+    /// number when no number holds it.
+    /// </summary>
+    [Theory]
+    [InlineData(1_500ul, 250ul, 1_750ul)]
+    [InlineData(ulong.MaxValue - 1, 1ul, ulong.MaxValue)]
+    [InlineData(ulong.MaxValue - 1, 2ul, ulong.MaxValue)]
+    [InlineData(ulong.MaxValue, ulong.MaxValue, ulong.MaxValue)]
+    public void Combine_WhenTwoCasesRan_ShouldAddUpTheirDurationsUpToTheLargestNumber(ulong earlier, ulong later, ulong duration)
+    {
+        // Act
+        TestResult result = TestDescription.Combine(new TestResult("one", "passed", earlier, null, null, null, false), new TestResult("one", "passed", later, null, null, null, false));
+
+        // Assert
+        Assert.Equal(new TestResult("one", "passed", duration, null, null, null, false), result);
+    }
+
+    /// <summary>
+    /// TESTEXP-125 and the edge case "A test that reports several results in one run": texts that are longer than 262,144
+    /// characters together are cut, the result says so, and no character is cut in two. A text that is as long as that
+    /// already takes nothing more.
+    /// </summary>
+    [Theory]
+    [InlineData(TestDescription.MaximumTextLength - 7, "second", TestDescription.MaximumTextLength, false)]
+    [InlineData(TestDescription.MaximumTextLength - 6, "second", TestDescription.MaximumTextLength, true)]
+    [InlineData(TestDescription.MaximumTextLength - 2, "\U0001F600", TestDescription.MaximumTextLength - 1, true)]
+    [InlineData(TestDescription.MaximumTextLength, "second", TestDescription.MaximumTextLength, true)]
+    public void Combine_WhenTheTextsAreLongTogether_ShouldCutThemAndSaySo(int earlierLength, string later, int keptLength, bool isTextCut)
+    {
+        // Arrange
+        string earlier = new('a', earlierLength);
+        string whole = earlier + "\n" + later;
+
+        // Act
+        TestResult[] results =
+        [
+            TestDescription.Combine(new TestResult("one", "failed", 0, earlier, null, null, false), new TestResult("one", "failed", 0, later, null, null, false)),
+            TestDescription.Combine(new TestResult("one", "failed", 0, null, earlier, null, false), new TestResult("one", "failed", 0, null, later, null, false)),
+        ];
+
+        // Assert
+        Assert.Equal(new int?[] { keptLength, keptLength }, new[] { results[0].Message?.Length, results[1].StackTrace?.Length });
+        Assert.All(results, result => Assert.Equal(isTextCut, result.IsTextCut));
+        Assert.StartsWith(results[0].Message!, whole, StringComparison.Ordinal);
+        Assert.StartsWith(results[1].StackTrace!, whole, StringComparison.Ordinal);
+    }
+
+    /// <summary>TESTEXP-125: a result made of two says that a text was cut when a text of either was.</summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void Combine_WhenATextOfOneCaseWasCut_ShouldStillSaySo(bool isEarlierCut, bool isLaterCut)
+    {
+        // Act
+        TestResult result = TestDescription.Combine(new TestResult("one", "passed", 0, null, null, "a", isEarlierCut), new TestResult("one", "passed", 0, null, null, "b", isLaterCut));
+
+        // Assert
+        Assert.Equal(new TestResult("one", "passed", 0, null, null, "ab", true), result);
+    }
 }

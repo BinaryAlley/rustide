@@ -348,6 +348,25 @@ public sealed class TestTargetRunTests
         Assert.EndsWith(message[..TestDescription.MaximumTextLength], said.Text, StringComparison.Ordinal);
     }
 
+    /// <summary>TESTEXP-126: a test that has its result and fails once more without a message is said in the output all the same.</summary>
+    [Fact]
+    public void Progress_WhenATestThatHasItsResultFailsOnceMoreWithoutAMessage_ShouldStillSayIt()
+    {
+        // Arrange
+        HostOutput output = new();
+        TestTargetRun run = new(new TestReporter(output.Writer, RequestId), Target, new Dictionary<string, TestCase> { ["adds"] = Adds });
+        run.Progress([Adds], [new PlatformResult(Adds) { Outcome = PlatformOutcome.Passed }]);
+
+        // Act
+        run.Progress([], [new PlatformResult(Adds) { Outcome = PlatformOutcome.Failed }]);
+
+        // Assert
+        TestOutput said = Assert.Single(SaidIn(output));
+        Assert.Equal("error", said.Severity);
+        Assert.StartsWith(Adds.DisplayName, said.Text, StringComparison.Ordinal);
+        Assert.Equal([new TestResult("adds", "passed", 0, null, null, null, false)], ResultsIn(output));
+    }
+
     /// <summary>A test that has its result and passes once more has nothing new to say.</summary>
     [Fact]
     public void Progress_WhenATestThatHasItsResultPassesOnceMore_ShouldSayNothing()
