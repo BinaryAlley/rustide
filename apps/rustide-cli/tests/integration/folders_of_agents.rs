@@ -13,15 +13,15 @@ use std::{
     time::Duration,
 };
 
-use gpui::TestAppContext;
-use rustide::Workbench;
+use gpui::{TestAppContext, VisualTestContext};
+use rustide::{Workbench, main_window_bounds, open_main_window};
 use rustide_automation::{
     AutomationClient as _, AutomationEndpoint, AutomationRequest, AutomationResponse, ChannelAutomationClient, RunOutcome, answer_request,
     listen_for_automation, start_automation,
 };
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOutcome, ParameterKind};
 use rustide_testkit::link_folder;
-use rustide_user_interface::{CommandDispatcher, CommandHandler, ErrorListService, FileAccess, OutputService, StateRegistry};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, ErrorListService, FileAccess, OutputService, StateRegistry, follow_changed_files};
 use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, HostLaunchOptions, OutputEntry, OutputMessage, Severity, SourcePosition};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -33,6 +33,12 @@ const REFUSAL: &str = "This did not run. The file is outside the folders AI agen
 
 /// The text that every file has at first.
 const TEXT: &str = "alpha beta\ngamma\n";
+
+/// The text that another program writes to a file while its document is open.
+const WRITTEN_BY_ANOTHER_PROGRAM: &str = "alpha beta\ndelta\n";
+
+/// The options pages of MCP with the setting that the user ticks on each, so that agents may discard unsaved work: the main switch and the permission.
+const DISCARD_SWITCHES: [(&str, &str); 2] = [("mcp.general", "mcp.enabled"), ("mcp.dangerous-actions", "mcp.allow-discard-unsaved-work")];
 
 /// A file in the solution's folder.
 const INSIDE: &str = "solution/inside.txt";
@@ -149,6 +155,51 @@ impl FolderShell {
     fn open_and_change(&self, name: &str, typed: &str) {
         self.run("file.open-file", &[("path", &self.argument(name))]);
         self.run("editor.insert-text", &[("text", typed)]);
+    }
+
+    /// Switches MCP and Discard Unsaved Work on as the user does: in the options window, on the page of each, and with OK.
+    ///
+    /// # Errors
+    ///
+    /// Returns the step that did not work, with its outcome.
+    fn let_agents_discard_unsaved_work(&self) -> Result<(), String> {
+        for (page, setting) in DISCARD_SWITCHES {
+            let steps =
+                [("tools.options", vec![("page", page)]), ("options.set-value", vec![("setting", setting), ("value", "true")]), ("options.accept", vec![])];
+            for (id, pairs) in steps {
+                let outcome = self.run(id, &pairs);
+                if outcome != CommandOutcome::Completed {
+                    return Err(format!("the user cannot switch {setting} on with {id}: {outcome:?}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Opens the main window and makes it the active one, in which nobody presses anything for a long time, so that Rustide may ask by itself. Returns the
+    /// window, or `None` when it did not open.
+    fn open_quiet_window(&self) -> Option<VisualTestContext> {
+        self.context.update(|app| {
+            let bounds = main_window_bounds(app, false);
+            open_main_window(app, &self.workbench, bounds);
+        });
+        self.context.run_until_parked();
+        let mut window = VisualTestContext::from_window(self.context.windows().into_iter().next()?, &self.context);
+        window.update(|main, _| main.activate_window());
+        window.run_until_parked();
+        self.context.executor().advance_clock(Duration::from_secs(60));
+        self.context.run_until_parked();
+        Some(window)
+    }
+
+    /// Lets the open documents follow the files `names`, which another program has changed, and then lets a moment pass in which nobody presses anything, so
+    /// that Rustide asks about those with unsaved changes.
+    fn follow_changes(&self, names: &[&str]) {
+        let paths: Vec<PathBuf> = names.iter().map(|name| self.path(name)).collect();
+        self.context.update(|app| follow_changed_files(&self.workbench.documents, &paths, app));
+        for _ in 0..3 {
+            self.settle();
+        }
     }
 
     /// Returns the value of the state `name`.
@@ -398,6 +449,39 @@ fn serve_mcp_when_an_agent_answers_that_a_document_outside_is_saved_should_leave
     // Assert
     assert_ne!(question, "null", "the user is asked");
     assert_eq!(shell.content(OUTSIDE), before, "{result:?}");
+}
+
+/// Covers OUTSIDE-105, MCPOPTIONS-055 and MCPOPTIONS-059 for the answer Load from Disk, which replaces the text only after the answer has returned: the
+/// document in the agent's folders gets the text of the disk, the one outside keeps the user's unsaved changes, and the result of the answer says which file
+/// was left alone and why.
+#[test]
+fn serve_mcp_when_an_agent_answers_load_from_disk_should_leave_a_document_outside_its_folders_as_it_is() {
+    // Arrange
+    let shell = FolderShell::new().expect("the workbench opens");
+    shell.let_agents_discard_unsaved_work().expect("the user switches the permission on");
+    let agent = shell.agent(&["given"]);
+    let _window = shell.open_quiet_window().expect("the main window opens");
+    for name in [GIVEN, OUTSIDE] {
+        shell.open_and_change(name, "changed ");
+        fs::write(shell.path(name), WRITTEN_BY_ANOTHER_PROGRAM).expect("another program writes the file");
+    }
+    let before = shell.content(OUTSIDE);
+    shell.follow_changes(&[GIVEN, OUTSIDE]);
+    let question = shell.state("shell.question");
+    let number = question.get("id").map_or_default(Value::to_string);
+
+    // Act
+    let (result, is_error) = shell.call_one(&agent, "command_window_answer-question", json!({ "question": number, "answer": "load" }));
+
+    // Assert
+    let case = format!("the question: {question}, the result: {result}");
+    assert_eq!((question.get("kind"), question.get("itemCount")), (Some(&json!("documents.changed-on-disk")), Some(&json!(2))), "{case}");
+    assert_eq!(shell.content(OUTSIDE), before, "the user's unsaved changes are gone; {case}");
+    let given = shell.content(GIVEN);
+    assert_eq!((given.text.as_deref(), given.is_dirty), (Some(WRITTEN_BY_ANOTHER_PROGRAM), Some(false)), "the agent may load it; {case}");
+    let told = result.get("statusMessage").and_then(Value::as_str).unwrap_or_default();
+    let names = [GIVEN, OUTSIDE].map(|name| told.contains(file_name(name)));
+    assert_eq!((is_error, names, told.contains(REFUSAL)), (false, [false, true], true), "the agent is told which file was left alone and why; {case}");
 }
 
 /// Covers MCPOPTIONS-059 for a desktop Rustide: the folders are said once, right after the token. Nothing that is sent later changes them, whether folders were

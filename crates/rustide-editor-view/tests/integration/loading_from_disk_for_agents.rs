@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, fs, path::Path, slice, time::Duration};
 
 use gpui::{AppContext as _, VisualTestContext};
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, MainWindow, SolutionService, StateRegistry, follow_changed_files};
+use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, MainWindow, SolutionService, StateRegistry, StatusMessage, follow_changed_files};
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 
@@ -22,6 +22,9 @@ const OPENED: &str = "class Shelf\n{\n}\n";
 
 /// The text that another program writes to the file.
 const ON_DISK: &str = "class Shelf\n{\n    int count;\n}\n";
+
+/// What an agent is told about a file in the folder of Rustide's settings (MCPOPTIONS-054).
+const SETTINGS_REFUSAL: &str = "This did not run. AI agents cannot change Rustide's own settings files.";
 
 /// Opens the main window of `fixture`, makes it the active one and lets a long time pass in which nobody presses anything, so that Rustide may ask by itself.
 fn open_quiet_main_window(fixture: &mut EditorFixture) -> VisualTestContext {
@@ -95,6 +98,50 @@ fn answer_question_when_an_agent_loads_from_disk_should_leave_a_document_outside
             assert_eq!((outcome, fixture.text()), (CommandOutcome::Completed, ON_DISK.to_owned()), "{case}: an agent may load a document of its folders");
         } else {
             assert_eq!(fixture.text(), edited, "{case}: the agent took the user's edits out of a document that it may not change");
+        }
+    }
+}
+
+/// Covers MCPOPTIONS-054, MCPOPTIONS-055 and OUTSIDE-105: a document from the folder of Rustide's settings that the user has opened is closed to agents, also
+/// when that folder is one the agent was given. An agent that answers "Load from Disk" leaves it as it is, with the user's edits, and is told which file was
+/// left alone and why. A person loads it.
+#[test]
+fn answer_question_when_an_agent_loads_from_disk_should_leave_a_document_of_the_settings_folder_as_it_is() {
+    for origin in [CommandOrigin::User, AGENT] {
+        // Arrange
+        let settings = tempfile::tempdir().expect("a folder for the settings can be created");
+        let path = settings.path().join("Shelf.cs");
+        fs::write(&path, OPENED).expect("the file can be written into the settings folder");
+        let mut fixture = EditorFixture::with_settings_folder(Some(settings.path())).expect("the shell is set up");
+        let mut window = open_quiet_main_window(&mut fixture);
+        let opened = fixture.run("file.open-file", &[("path", &path.to_string_lossy())]);
+        fixture.type_text("x");
+        let edited = fixture.text();
+        fixture.context.update(|app| AgentFolders::give(app, CONNECTION, vec![FolderPlace::new(settings.path()).follow()]));
+        fs::write(&path, ON_DISK).expect("another program writes the file");
+        let question = question_after_change(&fixture, &mut window, &path);
+        let number = question.get("id").map_or_default(Value::to_string);
+        let arguments = CommandArguments::default().with("question", number).with("answer", "load");
+
+        // Act
+        let (outcome, told) = fixture.context.update(|app| {
+            let names_on: BTreeSet<&'static str> = ["Discard Unsaved Work"].into_iter().collect();
+            let outcome = CommandDispatcher::run_with_permissions(app, origin, names_on, |answering_app| {
+                CommandDispatcher::run(CommandId::new("window.answer-question"), &arguments, answering_app)
+            });
+            (outcome, StatusMessage::text(app).to_string())
+        });
+        pass_quiet_moment(&fixture, &mut window);
+
+        // Assert
+        let case = format!("{origin:?}, opened: {opened:?}, answered: {outcome:?}, told: {told}");
+        assert_eq!(question.get("kind"), Some(&json!("documents.changed-on-disk")), "{case}: {question}");
+        assert_ne!(edited, OPENED, "{case}: the user has unsaved edits");
+        if origin == CommandOrigin::User {
+            assert_eq!((outcome, fixture.text()), (CommandOutcome::Completed, ON_DISK.to_owned()), "{case}: a person may load every document");
+        } else {
+            assert_eq!(fixture.text(), edited, "{case}: the agent took the user's edits out of a document that is closed to it");
+            assert!(told.contains("Shelf.cs") && told.contains(SETTINGS_REFUSAL), "{case}: the agent is not told which file was left alone and why");
         }
     }
 }

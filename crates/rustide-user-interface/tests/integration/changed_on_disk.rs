@@ -2,6 +2,7 @@
 //! OUTSIDE-010 to OUTSIDE-030; GITBASE-052; GITCHANGES-063).
 
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     slice,
@@ -12,18 +13,21 @@ use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Task, TestAppContext,
     VisualTestContext, Window, div,
 };
-use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_editor::{EditorModel, EditorSettings, PreparedChange, TextToChange};
 use rustide_text::{ByteOffset, LineEnding, TextEdit};
 use rustide_user_interface::{
-    CommandDispatcher, DocumentEntry, DocumentView, DocumentWell, SolutionService, StateRegistry, StatusMessage, TextFromDisk, follow_changed_files,
-    register_shell_commands,
+    AgentConnections, AgentFolders, CommandDispatcher, DocumentEntry, DocumentView, DocumentWell, FolderPlace, SolutionService, StateRegistry, StatusMessage,
+    TextFromDisk, follow_changed_files, register_shell_commands,
 };
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::file_command_shell::FileCommandShell;
+
+/// What an agent is told about a file outside the folders it may use (MCPOPTIONS-059).
+const OUTSIDE_REFUSAL: &str = "This did not run. The file is outside the folders AI agents may use.";
 
 /// A document with text that follows changes on disk as the editor view does.
 struct NoteView {
@@ -254,6 +258,19 @@ impl QuietShell {
         self.settle();
         self.pass_quiet();
         outcome
+    }
+
+    /// Gives the open question the answer `answer` for the agent of `connection`, for which Discard Unsaved Work is on. Returns the outcome and what the
+    /// status bar says when the answer returns, which the agent's result carries. Nothing that the answer has left for later has happened yet.
+    fn answer_for_agent(&self, connection: AgentConnectionId, answer: &str) -> (CommandOutcome, String) {
+        let number = self.question().get("id").map_or_default(Value::to_string);
+        let arguments = CommandArguments::default().with("question", number).with("answer", answer);
+        self.shell.context.update(|app| {
+            let names_on: BTreeSet<&'static str> = ["Discard Unsaved Work"].into_iter().collect();
+            let give = |agent_app: &mut App| CommandDispatcher::run(CommandId::new("window.answer-question"), &arguments, agent_app);
+            let outcome = CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(Some(connection)), names_on, give);
+            (outcome, StatusMessage::text(app).to_string())
+        })
     }
 
     /// Returns the text, whether it is modified, and its step names of `view`.
@@ -607,4 +624,70 @@ fn follow_changed_files_when_an_agent_keeps_the_edits_should_leave_the_versions_
     assert_eq!(outcome, CommandOutcome::Completed);
     assert_eq!(disk_state(&shell.shell.context, &path).as_deref(), Some("differs"), "an agent decides nothing");
     assert_eq!(shell.state_of(&view), ("edited one\ntwo\n".to_owned(), true, vec!["Typing"]));
+}
+
+/// Covers OUTSIDE-105, MCPOPTIONS-055 and MCPOPTIONS-059: when an agent answers Load from Disk, the document in its folders is loaded, and the one outside
+/// stays as it is, with its unsaved edits and its versions differing. The status bar, whose text the agent's result carries, names the file that was left
+/// alone and says why, and nobody is asked again.
+#[test]
+fn follow_changed_files_when_an_agent_loads_from_disk_should_load_only_the_documents_in_its_folders() {
+    // Arrange
+    let mut shell = QuietShell::new();
+    let connection = AgentConnectionId::new(1);
+    let given = shell.folder.path().join("given");
+    fs::create_dir(&given).expect("the folder is created");
+    let (inside, outside) = (given.join("inside.txt"), shell.folder.path().join("outside.txt"));
+    shell.shell.context.update(|app| AgentFolders::give(app, connection, vec![FolderPlace::new(given.clone())]));
+    let [inside_view, outside_view] = [&inside, &outside].map(|path| {
+        fs::write(path, "one\ntwo\n").expect("the file is written");
+        let view = shell.open(path, "one\ntwo\n");
+        shell.edit(&view, "edited ");
+        fs::write(path, "one\nthree\n").expect("the file is changed on disk");
+        view
+    });
+    shell.follow(&[inside.clone(), outside.clone()]);
+    let shown = shell.question();
+
+    // Act
+    let (outcome, said) = shell.answer_for_agent(connection, "load");
+    shell.settle();
+    shell.pass_quiet();
+
+    // Assert
+    assert_eq!(shown.get("itemCount"), Some(&json!(2)), "both files are asked about: {shown}");
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(shell.state_of(&inside_view), ("one\nthree\n".to_owned(), false, vec!["Load from Disk", "Typing"]), "the agent may change it");
+    assert_eq!(shell.state_of(&outside_view), ("edited one\ntwo\n".to_owned(), true, vec!["Typing"]), "the user's edits stay");
+    let disk_states = [&inside, &outside].map(|path| disk_state(&shell.shell.context, path));
+    assert_eq!(disk_states, [Some("same".to_owned()), Some("differs".to_owned())], "nothing is decided about the document that was left alone");
+    let named = [&inside, &outside].map(|path| said.contains(path.to_string_lossy().as_ref()));
+    assert_eq!((named, said.contains(OUTSIDE_REFUSAL)), ([false, true], true), "the agent is told which file was left alone and why: {said}");
+    assert_eq!(shell.question().get("id"), Some(&Value::Null), "nobody is asked again");
+}
+
+/// Covers OUTSIDE-105 and MCPOPTIONS-055: the text is replaced after the answer has returned, and still on behalf of the agent that gave it. When the agent may
+/// not change the document any more by then, because its connection has ended and its folders with it, the document stays as it is.
+#[test]
+fn follow_changed_files_when_the_agent_is_gone_before_the_text_is_replaced_should_leave_the_document_as_it_is() {
+    // Arrange
+    let mut shell = QuietShell::new();
+    let connection = AgentConnectionId::new(1);
+    let path = shell.folder.path().join("edited.txt");
+    shell.shell.context.update(|app| AgentFolders::give(app, connection, vec![FolderPlace::new(shell.folder.path())]));
+    fs::write(&path, "one\ntwo\n").expect("the file is written");
+    let view = shell.open(&path, "one\ntwo\n");
+    shell.edit(&view, "edited ");
+    fs::write(&path, "one\nthree\n").expect("the file is changed on disk");
+    shell.follow(slice::from_ref(&path));
+
+    // Act
+    let (outcome, said) = shell.answer_for_agent(connection, "load");
+    shell.shell.context.update(|app| AgentConnections::end(app, connection));
+    shell.settle();
+    shell.pass_quiet();
+
+    // Assert
+    assert_eq!((outcome, said.contains(OUTSIDE_REFUSAL)), (CommandOutcome::Completed, false), "the agent may change the document when it answers: {said}");
+    assert_eq!(shell.state_of(&view), ("edited one\ntwo\n".to_owned(), true, vec!["Typing"]), "the user's edits stay");
+    assert_eq!(disk_state(&shell.shell.context, &path).as_deref(), Some("differs"), "nothing is decided about the document");
 }
