@@ -83,15 +83,15 @@ const PLACEHOLDERS: [Placeholder; 11] = [
     Placeholder { id: EXECUTE_IN_INTERACTIVE, label: "Execute in Interactive", shortcut: Some("Ctrl+E, Ctrl+E"), icon: None, needs_programs: true },
 ];
 
-/// Registers the commands of the context menu that do nothing yet, marked as not implemented so that their rows are red
-/// (EDCTX-004, NOTDONE-001).
+/// Lists the commands of the context menu that do nothing yet as not implemented, so that their rows are red (EDCTX-004, NOTDONE-001). Each is listed
+/// until a feature registers a command with the same identifier, which takes its place: Run Tests is the Test Explorer's (TESTEXP-031).
 ///
 /// # Errors
 ///
-/// Returns [`CommandError::DuplicateId`] when one of them is already registered.
+/// Returns [`CommandError::DuplicateId`] when one of them is already listed so.
 pub(crate) fn register_editor_context_menu(app: &mut App) -> Result<(), CommandError> {
     for placeholder in PLACEHOLDERS {
-        let mut command = Command::new(CommandId::new(placeholder.id), placeholder.label).with_shortcut_context(KEY_CONTEXT).not_implemented();
+        let mut command = Command::new(CommandId::new(placeholder.id), placeholder.label).with_shortcut_context(KEY_CONTEXT);
         if let Some(shortcut) = placeholder.shortcut {
             command = command.with_shortcut(shortcut);
         }
@@ -101,7 +101,7 @@ pub(crate) fn register_editor_context_menu(app: &mut App) -> Result<(), CommandE
         if placeholder.needs_programs {
             command = command.with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]));
         }
-        CommandDispatcher::register(app, command, None)?;
+        CommandDispatcher::register_placeholder(app, command)?;
     }
     Ok(())
 }

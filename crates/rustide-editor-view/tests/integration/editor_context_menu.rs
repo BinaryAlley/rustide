@@ -1,11 +1,11 @@
 //! Integration tests for the text editor's context menu (specs/editor/editor-context-menu.md): its rows, the rows that are
 //! not implemented yet, its icons, and opening it with the mouse.
 
-use std::{ops::Range, slice};
+use std::{cell::Cell, ops::Range, rc::Rc, slice};
 
 use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, point, px};
-use rustide_commands::CommandAvailability;
-use rustide_user_interface::CommandDispatcher;
+use rustide_commands::{Command, CommandArguments, CommandAvailability, CommandId, CommandOutcome};
+use rustide_user_interface::{CommandDispatcher, CommandHandler};
 use serde_json::{Value, json};
 
 use crate::{
@@ -191,6 +191,36 @@ fn context_menu_when_open_should_mark_what_is_not_implemented_and_share_the_outl
     assert!(implemented.contains(&"edit.go-to-definition") && implemented.contains(&"edit.go-to-base") && implemented.contains(&"edit.go-to-implementation"));
     assert!(implemented.contains(&"edit.peek-definition"), "PEEK-001: Peek Definition is implemented");
     assert!(implemented.iter().all(|id| !id.contains("copilot")));
+}
+
+/// Covers EDCTX-004, TESTEXP-031 and AGENTS.md rule 60: a row that does nothing yet is listed until a feature registers a command with its identifier,
+/// which takes its place. The row then works and runs what the feature registered, and the rows beside it stay as they were.
+#[test]
+fn context_menu_when_a_feature_brings_the_command_of_a_row_should_show_the_row_as_implemented_and_run_it() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("Use.cs", "class Use { }\n").expect("the file opens");
+    let id = CommandId::new("editor.run-tests");
+    let run_count = Rc::new(Cell::new(0_u32));
+    let counted = Rc::clone(&run_count);
+    let handler: CommandHandler = Rc::new(move |_, _| {
+        counted.set(counted.get().saturating_add(1));
+        Ok(())
+    });
+    let row_of = |command: &str| rows(&fixture).into_iter().find(|row| text(row, "command") == command).unwrap_or(Value::Null);
+    let before = row_of("editor.run-tests").get("isImplemented").and_then(Value::as_bool);
+
+    // Act
+    let registered = fixture.context.update(|app| CommandDispatcher::register(app, Command::new(id, "Run Tests").with_shortcut("Ctrl+R, T"), Some(handler)));
+    let outcome = fixture.context.update(|app| CommandDispatcher::run(id, &CommandArguments::default(), app));
+
+    // Assert
+    assert_eq!(before, Some(false));
+    assert!(registered.is_ok(), "{registered:?}");
+    assert_eq!((outcome, run_count.get()), (CommandOutcome::Completed, 1));
+    let run_tests = row_of("editor.run-tests");
+    assert_eq!((text(&run_tests, "label"), run_tests.get("isImplemented").and_then(Value::as_bool)), ("Run Tests", Some(true)));
+    assert_eq!(row_of("editor.debug-tests").get("isImplemented").and_then(Value::as_bool), Some(false));
 }
 
 /// Covers EDCTX-003 and EDCTX-005: a right click opens the menu, moves the caret when it is outside the selection, keeps the selection when it is inside, and
