@@ -224,8 +224,11 @@ impl EditorView {
         }
         self.close_completion(context);
         self.close_information(context);
-        // The list of a zoom box is that of its pane, so a level chosen from it must not go to the pane that has the focus now (SPLIT-022).
-        self.zoom_menu = None;
+        // The list of a zoom box is that of its pane, so a level chosen from it must not go to the pane that has the focus now (SPLIT-022). The list had
+        // the keyboard, which the text gets back.
+        if self.zoom_menu.take().is_some() {
+            self.wanted_focus = Some(TextSurfaceFocus::Text);
+        }
         self.drag = None;
         self.marked = None;
         self.exchange_panes();
