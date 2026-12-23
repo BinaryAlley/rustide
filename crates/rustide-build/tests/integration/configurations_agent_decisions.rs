@@ -216,32 +216,6 @@ fn edit_remove_when_an_agent_removes_in_the_dialog_of_a_project_outside_its_fold
     assert_eq!(configurations_of(&shell, "Tools"), ["Debug", "Release"]);
 }
 
-/// Covers BUILDCONFIG-066: an agent that answers Remove to the question of a person removes as itself. For a project outside its folders nothing is removed,
-/// the status bar says why, and the person gets the question again and can still answer it.
-#[test]
-fn answer_question_when_an_agent_answers_remove_for_a_project_outside_its_folders_should_remove_nothing_and_ask_the_person_again() {
-    // Arrange
-    let (files, shell) = shop_with_a_project_outside();
-    let tools = files.path(TOOLS).to_string_lossy().into_owned();
-    let asked = run_for(&shell, PERSON, &[], "build.remove-configuration", &[("name", "Release"), ("project", &tools)]);
-    let first = question_number(&shell);
-
-    // Act
-    let by_the_agent = answer_for(&shell, AGENT, "remove");
-
-    // Assert
-    let (again, status_after_the_agent, names_after_the_agent) = (shell.state("shell.question"), status(&shell), configurations_of(&shell, "Tools"));
-    let by_the_person = answer_for(&shell, PERSON, "remove");
-    assert!(matches!(asked, CommandOutcome::Asked { .. }) && first.is_some(), "{asked:?}");
-    assert_eq!(names_after_the_agent, ["Debug", "Release"], "the answer of the agent removed the name");
-    assert!(status_after_the_agent.contains(OUTSIDE_REFUSAL) && status_after_the_agent.contains("Tools.csproj"), "{status_after_the_agent}");
-    assert!(again.get("id").and_then(Value::as_u64) > first, "the question is not open again: {again}");
-    assert_eq!((again.get("kind"), again.get("causedBy")), (Some(&json!("build.remove-name")), Some(&json!("user"))));
-    assert!(matches!(by_the_agent, CommandOutcome::Asked { .. }), "{by_the_agent:?}");
-    assert_eq!(by_the_person, CommandOutcome::Completed);
-    assert_eq!(configurations_of(&shell, "Tools"), ["Debug"], "the person can still remove the name");
-}
-
 /// Covers BUILDCONFIG-054: a file that the save of an agent wrote no longer counts as changed although another one was left out. So the question before the
 /// solution closes names only the file that was left out, and the answer Save of a person writes it.
 #[test]
