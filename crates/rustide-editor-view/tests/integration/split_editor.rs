@@ -2,11 +2,11 @@
 
 use std::{path::Path, sync::Arc, time::Duration};
 
-use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, point, px};
-use rustide_commands::{CommandAvailability, CommandId, CommandOutcome};
-use rustide_editor::{NavigationOutline, fixtures::FakeNavigationProvider};
+use gpui::{Bounds, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, point, px};
+use rustide_commands::{CommandArguments, CommandAvailability, CommandId, CommandOutcome};
+use rustide_editor::{NavigationOutline, ZoomLevel, fixtures::FakeNavigationProvider};
 use rustide_theme::Theme;
-use rustide_user_interface::{CommandDispatcher, StateRegistry};
+use rustide_user_interface::{CommandDispatcher, StateRegistry, TextSurfaceHandle};
 use serde_json::{Value, json};
 
 use crate::{
@@ -60,6 +60,12 @@ fn caret_and_top(fixture: &EditorFixture, pane: &str) -> (Option<u64>, Option<u6
 fn document_caret_and_top(fixture: &EditorFixture) -> (Option<u64>, Option<u64>) {
     let state = fixture.state();
     (state.pointer("/caret/line").and_then(Value::as_u64), state.get("firstVisibleLine").and_then(Value::as_u64))
+}
+
+/// Returns the zoom of the upper pane, of the lower pane and of the document, in percent.
+fn zooms(fixture: &EditorFixture) -> (Option<u64>, Option<u64>, Option<u64>) {
+    let of_pane = |pane: &str| split_number(fixture, &format!("{pane}/zoomPercent"));
+    (of_pane(UPPER), of_pane(LOWER), fixture.state().get("zoomPercent").and_then(Value::as_u64))
 }
 
 /// Puts the caret of the pane with the focus at the beginning of the line `line` of `text`, counted from 1.
@@ -127,6 +133,29 @@ fn drag(shell: &mut SurfaceShell, from: Point<Pixels>, places: &[Point<Pixels>],
         shell.window.simulate_mouse_up(places.last().copied().unwrap_or(from), MouseButton::Left, Modifiers::none());
         shell.draw();
     }
+}
+
+/// Returns a place in the text of the zoom box of the pane `selector` in the window of `shell`: at the left end of the bottom bar that the pane ends with.
+fn zoom_box_of(shell: &mut SurfaceShell, selector: &'static str) -> Point<Pixels> {
+    let pane = bounds(shell, selector);
+    point(pane.left() + px(8.0), pane.bottom() - px(Theme::dark().metrics.editor_bottom_bar_height.get() / 2.0))
+}
+
+/// Returns what the zoom box of the pane `selector` shows: presses in it, copies all of its text and leaves it with Esc, which changes nothing.
+fn shown_in_zoom_box(shell: &mut SurfaceShell, selector: &'static str) -> Option<String> {
+    let in_box = zoom_box_of(shell, selector);
+    shell.window.simulate_click(in_box, Modifiers::none());
+    shell.draw();
+    shell.window.simulate_keystrokes("ctrl-a ctrl-c escape");
+    shell.draw();
+    shell.fixture.context.read_from_clipboard().and_then(|item| item.text())
+}
+
+/// Turns the wheel by `delta` with Ctrl held, with the pointer in the middle of the pane `selector`, and draws what came of it.
+fn turn_wheel_with_ctrl(shell: &mut SurfaceShell, selector: &'static str, delta: ScrollDelta) {
+    let position = bounds(shell, selector).center();
+    shell.window.simulate_event(ScrollEvent { position, delta, modifiers: Modifiers::control(), ..ScrollEvent::default() });
+    shell.draw();
 }
 
 /// Returns whether `painted`, a place in the pixels of the screen, is at `place` of the window, whose pixels are `scale` of those each.
@@ -466,6 +495,126 @@ fn move_split_when_given_a_share_should_give_the_upper_pane_that_part_of_the_hei
     assert_eq!(split_at(&fixture, "/focusedPane"), json!("lower"), "moving the divider leaves the focus where it is");
 }
 
+/// Covers SPLIT-022 and SPLIT-025: a zoom command changes the level of the pane with the focus, which is the document's, and leaves the other pane's.
+#[test]
+fn zoom_commands_when_the_editor_is_split_should_zoom_the_pane_with_the_focus_alone() {
+    let commands = [("view.zoom-in", &[][..]), ("view.zoom-out", &[][..]), ("editor.zoom-200", &[][..]), ("editor.set-zoom", &[("percent", "135")][..])];
+
+    for (command, arguments) in commands {
+        for goes_to_upper in [false, true] {
+            // Arrange
+            let fixture = EditorFixture::new().expect("the shell can be set up");
+            fixture.open("notes.txt", &numbered_lines(50)).expect("the file can be opened");
+            fixture.run(SPLIT, &[]);
+            if goes_to_upper {
+                fixture.run(NEXT_PANE, &[]);
+            }
+            let before = zooms(&fixture);
+
+            // Act
+            let outcome = fixture.run(command, arguments);
+
+            // Assert
+            let after = zooms(&fixture);
+            let (focused, other) = if goes_to_upper { ((before.0, after.0), (before.1, after.1)) } else { ((before.1, after.1), (before.0, after.0)) };
+            let case = format!("{command} with the focus in the {} pane", if goes_to_upper { "upper" } else { "lower" });
+            assert_eq!(outcome, CommandOutcome::Completed, "case: {case}");
+            assert!(focused.1.is_some() && focused.1 != focused.0, "case: {case}: the pane with the focus is zoomed: {focused:?}");
+            assert!(other.1.is_some() && other.1 == other.0, "case: {case}: the other pane stays as it is: {other:?}");
+            assert_eq!(after.2, focused.1, "case: {case}: the document's zoom is that of the pane with the focus");
+        }
+    }
+}
+
+/// Covers SPLIT-025: the document's zoom is that of the pane with the focus, whichever that is, and going to the other pane zooms nothing.
+#[test]
+fn next_split_pane_when_the_panes_have_different_zooms_should_make_the_level_of_the_other_pane_the_documents() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("notes.txt", &numbered_lines(50)).expect("the file can be opened");
+    fixture.run(SPLIT, &[]);
+    fixture.run("editor.set-zoom", &[("percent", "150")]);
+    let in_lower = zooms(&fixture);
+
+    // Act
+    fixture.run(NEXT_PANE, &[]);
+
+    // Assert
+    assert_eq!(in_lower, (Some(100), Some(150), Some(150)), "the lower pane, which had the focus, was zoomed");
+    assert_eq!(zooms(&fixture), (Some(100), Some(150), Some(100)), "the panes keep their levels, and the document has the upper pane's now");
+}
+
+/// Covers SPLIT-023: the new pane starts at the level of the pane it was split from, which keeps that level.
+#[test]
+fn split_editor_when_the_editor_is_zoomed_should_start_the_new_pane_at_the_level_of_the_editor() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("notes.txt", &numbered_lines(50)).expect("the file can be opened");
+    fixture.run("editor.set-zoom", &[("percent", "150")]);
+    let before = fixture.state().get("zoomPercent").and_then(Value::as_u64);
+
+    // Act
+    let outcome = fixture.run(SPLIT, &[]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(before, Some(150));
+    assert_eq!(zooms(&fixture), (before, before, before), "both panes have the level that the editor had");
+}
+
+/// Covers SPLIT-024: the pane that stays keeps the level it had, whichever pane that is.
+#[test]
+fn remove_split_when_the_panes_have_different_zooms_should_keep_the_level_of_the_pane_that_stays() {
+    let cases = [
+        ("the lower pane has the focus", false, None, 150),
+        ("the upper pane has the focus", true, None, 70),
+        ("the upper pane is named", false, Some("upper"), 70),
+        ("the lower pane is named", true, Some("lower"), 150),
+    ];
+
+    for (case, goes_to_upper, keep, expected) in cases {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        fixture.open("notes.txt", &numbered_lines(50)).expect("the file can be opened");
+        fixture.run(SPLIT, &[]);
+        fixture.run("editor.set-zoom", &[("percent", "150")]);
+        fixture.run(NEXT_PANE, &[]);
+        fixture.run("editor.set-zoom", &[("percent", "70")]);
+        if !goes_to_upper {
+            fixture.run(NEXT_PANE, &[]);
+        }
+        let while_split = zooms(&fixture);
+        let arguments: Vec<(&str, &str)> = keep.map(|pane| ("keep", pane)).into_iter().collect();
+
+        // Act
+        let outcome = fixture.run(REMOVE_SPLIT, &arguments);
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Completed, "case: {case}");
+        assert_eq!((while_split.0, while_split.1), (Some(70), Some(150)), "case: {case}: each pane had a level of its own");
+        assert_eq!(zooms(&fixture), (None, None, Some(expected)), "case: {case}: the editor is one pane at the level of the pane that stayed");
+    }
+}
+
+/// Covers SPLIT-022 and EDITOR-042: a level that is refused changes the zoom of neither pane.
+#[test]
+fn set_zoom_when_the_level_is_refused_should_leave_both_panes_as_they_are() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    fixture.open("notes.txt", &numbered_lines(50)).expect("the file can be opened");
+    fixture.run(SPLIT, &[]);
+    fixture.run("editor.set-zoom", &[("percent", "150")]);
+    let before = zooms(&fixture);
+
+    // Act
+    let outcome = fixture.run("editor.set-zoom", &[("percent", "401")]);
+
+    // Assert
+    assert!(matches!(outcome, CommandOutcome::Failed { .. }), "unexpected outcome: {outcome:?}");
+    assert_eq!(before, (Some(100), Some(150), Some(150)));
+    assert_eq!(zooms(&fixture), before, "what was refused zoomed nothing");
+}
+
 /// Covers SPLIT-019: each document is split on its own, and a closed document forgets its split.
 #[test]
 fn split_editor_when_another_document_is_shown_or_the_document_is_closed_should_belong_to_its_document() {
@@ -603,30 +752,205 @@ fn pane_when_the_wheel_turns_over_it_should_scroll_alone_and_when_pressed_should
     assert_eq!(caret_and_top(&shell.fixture, LOWER).0, Some(1), "the lower pane's caret stays");
 }
 
-/// Covers SPLIT-015: Ctrl with the wheel over the pane without the focus zooms the editor, which both panes show, and scrolls neither.
+/// Covers SPLIT-022: Ctrl with the wheel zooms the pane under the pointer, with the focus or without it, leaves the other pane and the focus as they are,
+/// and scrolls neither.
 #[test]
-fn pane_when_the_wheel_turns_with_ctrl_over_it_should_zoom_both_panes_and_scroll_neither() {
+fn pane_when_the_wheel_turns_with_ctrl_over_it_should_zoom_that_pane_alone_and_scroll_neither() {
+    for (case, selector, is_upper) in [("the pane without the focus", "editor-pane-upper", true), ("the pane with the focus", "editor-pane-lower", false)] {
+        // Arrange
+        let mut shell = SurfaceShell::new("notes.txt", &numbered_lines(200)).expect("the window can be opened");
+        shell.run(SPLIT, &[]);
+        shell.draw();
+        let before = zooms(&shell.fixture);
+
+        // Act
+        turn_wheel_with_ctrl(&mut shell, selector, ScrollDelta::Lines(point(0.0, 1.0)));
+
+        // Assert
+        let after = zooms(&shell.fixture);
+        let (under_pointer, other) = if is_upper { ((before.0, after.0), (before.1, after.1)) } else { ((before.1, after.1), (before.0, after.0)) };
+        assert!(under_pointer.0.is_some() && under_pointer.1 > under_pointer.0, "case: {case}: the zoom of the pane grew: {under_pointer:?}");
+        assert!(other.1.is_some() && other.1 == other.0, "case: {case}: the other pane keeps its level: {other:?}");
+        assert_eq!(after.2, after.1, "case: {case}: the document's zoom is that of the lower pane, which has the focus");
+        assert_eq!(split_at(&shell.fixture, "/focusedPane"), json!("lower"), "case: {case}");
+        let places = (caret_and_top(&shell.fixture, UPPER), caret_and_top(&shell.fixture, LOWER));
+        assert_eq!(places, ((Some(1), Some(1)), (Some(1), Some(1))), "case: {case}");
+    }
+}
+
+/// Covers SPLIT-022 and EDITOR-044: movements of a touchpad that are less than a notch add up for the pane they are made over, not across the panes.
+#[test]
+fn pane_when_parts_of_a_notch_are_turned_with_ctrl_over_both_panes_should_add_them_up_for_each_pane_alone() {
     // Arrange
     let mut shell = SurfaceShell::new("notes.txt", &numbered_lines(200)).expect("the window can be opened");
     shell.run(SPLIT, &[]);
     shell.draw();
-    let position = bounds(&mut shell, "editor-pane-upper").center();
-    let zoom_before = shell.fixture.state()["zoomPercent"].as_u64();
+    let two_rows = ScrollDelta::Pixels(point(px(0.0), px(Theme::dark().metrics.editor_line_height.get() * 2.0)));
+    let before = zooms(&shell.fixture);
 
     // Act
-    shell.window.simulate_event(ScrollEvent {
-        position,
-        delta: ScrollDelta::Lines(point(0.0, 1.0)),
-        modifiers: Modifiers::control(),
-        ..ScrollEvent::default()
+    turn_wheel_with_ctrl(&mut shell, "editor-pane-upper", two_rows);
+    turn_wheel_with_ctrl(&mut shell, "editor-pane-lower", two_rows);
+    let after_a_part_over_each = zooms(&shell.fixture);
+    turn_wheel_with_ctrl(&mut shell, "editor-pane-upper", two_rows);
+
+    // Assert
+    let after = zooms(&shell.fixture);
+    assert_eq!(after_a_part_over_each, before, "two rows are less than a notch, and the parts of two panes make none together");
+    assert!(before.0.is_some() && after.0 > before.0, "the second part over the upper pane makes its notch whole: {after:?}");
+    assert_eq!(after.1, before.1, "the part over the lower pane still waits for the rest");
+}
+
+/// Covers SPLIT-022: each pane draws its rows at its own level, so a pane that is zoomed in shows fewer of them, and the other one as many as before.
+#[test]
+fn split_editor_when_one_pane_is_zoomed_in_should_draw_that_pane_alone_larger() {
+    // Arrange
+    let mut shell = SurfaceShell::new("notes.txt", &numbered_lines(200)).expect("the window can be opened");
+    let rows_in_view = |drawn: &SurfaceShell| drawn.fixture.state().get("visibleRowCount").and_then(Value::as_u64);
+    shell.run(SPLIT, &[]);
+    let lower_before = rows_in_view(&shell);
+    shell.run(NEXT_PANE, &[]);
+    let upper_before = rows_in_view(&shell);
+
+    // Act
+    shell.run("editor.set-zoom", &[("percent", "200")]);
+    let upper = rows_in_view(&shell);
+    shell.run(NEXT_PANE, &[]);
+
+    // Assert
+    assert!(upper.is_some() && upper < upper_before, "the upper pane shows fewer rows at twice their height: {upper:?} of {upper_before:?}");
+    assert!(lower_before.is_some_and(|rows| rows > 1), "the lower pane showed rows: {lower_before:?}");
+    assert_eq!(rows_in_view(&shell), lower_before, "the lower pane shows as many rows as before");
+}
+
+/// Covers SPLIT-022: the zoom box of each pane shows the level of that pane.
+#[test]
+fn zoom_box_when_the_panes_have_different_zooms_should_show_the_level_of_its_own_pane() {
+    // Arrange
+    let mut shell = SurfaceShell::new("notes.txt", &numbered_lines(200)).expect("the window can be opened");
+    shell.run(SPLIT, &[]);
+    shell.run("editor.set-zoom", &[("percent", "150")]);
+
+    // Act
+    let shown = [shown_in_zoom_box(&mut shell, "editor-pane-upper"), shown_in_zoom_box(&mut shell, "editor-pane-lower")];
+
+    // Assert
+    assert_eq!(shown, [Some("100 %".to_owned()), Some("150 %".to_owned())]);
+    let (upper, lower, _) = zooms(&shell.fixture);
+    assert_eq!((upper, lower), (Some(100), Some(150)), "reading the boxes zoomed nothing");
+}
+
+/// Covers SPLIT-022 and SPLIT-013: a level typed into the zoom box of a pane is that pane's alone, and the press in the box gives the pane the focus.
+#[test]
+fn zoom_box_when_a_level_is_typed_into_it_should_zoom_its_own_pane_alone() {
+    // Arrange
+    let mut shell = SurfaceShell::new("notes.txt", &numbered_lines(200)).expect("the window can be opened");
+    shell.run(SPLIT, &[]);
+    shell.draw();
+    let in_box = zoom_box_of(&mut shell, "editor-pane-upper");
+    let before = zooms(&shell.fixture);
+
+    // Act
+    shell.window.simulate_click(in_box, Modifiers::none());
+    shell.draw();
+    shell.window.simulate_input("135%");
+    shell.window.simulate_keystrokes("enter");
+    shell.draw();
+
+    // Assert
+    assert_eq!(before, (Some(100), Some(100), Some(100)));
+    assert_eq!(zooms(&shell.fixture), (Some(135), Some(100), Some(135)), "the upper pane has the typed level, and the lower one the level it had");
+    assert_eq!(split_at(&shell.fixture, "/focusedPane"), json!("upper"));
+    assert_eq!(shown_in_zoom_box(&mut shell, "editor-pane-lower"), Some("100 %".to_owned()), "the other box shows what it showed");
+}
+
+/// Covers SPLIT-022 and AGENTS.md rule 61: a level typed into the zoom box of a pane is that pane's also when an agent gives the other pane the focus in
+/// the frame in which Enter is pressed, while the keyboard is still in the box.
+#[test]
+fn zoom_box_when_the_other_pane_gets_the_focus_in_the_frame_of_enter_should_zoom_its_own_pane_still() {
+    // Arrange
+    let mut shell = SurfaceShell::new("notes.txt", &numbered_lines(200)).expect("the window can be opened");
+    shell.run(SPLIT, &[]);
+    shell.draw();
+    let in_box = zoom_box_of(&mut shell, "editor-pane-lower");
+    shell.window.simulate_click(in_box, Modifiers::none());
+    shell.draw();
+    shell.window.simulate_input("135");
+    let enter = Keystroke::parse("enter").expect("enter is a key");
+
+    // Act
+    let outcome = shell.window.update(|window, app| {
+        let outcome = CommandDispatcher::run(CommandId::new(NEXT_PANE), &CommandArguments::default(), app);
+        window.dispatch_keystroke(enter, app);
+        outcome
     });
     shell.draw();
 
     // Assert
-    let zoom = shell.fixture.state()["zoomPercent"].as_u64();
-    assert!(zoom > zoom_before, "the zoom grew from {zoom_before:?} to {zoom:?}");
-    assert_eq!(split_at(&shell.fixture, "/focusedPane"), json!("lower"));
-    assert_eq!((caret_and_top(&shell.fixture, UPPER), caret_and_top(&shell.fixture, LOWER)), ((Some(1), Some(1)), (Some(1), Some(1))));
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(split_at(&shell.fixture, "/focusedPane"), json!("upper"));
+    assert_eq!(zooms(&shell.fixture), (Some(100), Some(135), Some(100)), "the level went to the pane whose box it was typed into");
+}
+
+/// Covers SPLIT-022: a level chosen from the list of a pane's zoom box is that pane's alone.
+#[test]
+fn zoom_list_when_a_level_is_chosen_from_it_should_zoom_the_pane_of_its_box_alone() {
+    // Arrange
+    let mut shell = SurfaceShell::new("notes.txt", &numbered_lines(200)).expect("the window can be opened");
+    shell.run(SPLIT, &[]);
+    shell.draw();
+    let in_box = zoom_box_of(&mut shell, "editor-pane-upper");
+    let arrow = point(bounds(&mut shell, "editor-pane-upper").left() + px(Theme::dark().metrics.zoom_box_width.get() - 4.0), in_box.y);
+
+    // Act
+    shell.window.simulate_click(arrow, Modifiers::none());
+    shell.draw();
+    let sixth_row = bounds(&mut shell, "menu-0-row-5");
+    shell.window.simulate_click(sixth_row.center(), Modifiers::none());
+    shell.draw();
+
+    // Assert
+    assert!(sixth_row.size.height > px(0.0), "the list opened and has a sixth row, which is 200 %");
+    assert_eq!(zooms(&shell.fixture), (Some(200), Some(100), Some(200)), "the upper pane has the chosen level, and the focus with it");
+}
+
+/// Covers SPLIT-022: the list of a pane's zoom box closes when the other pane gets the focus, so that a level chosen from it goes to no other pane.
+#[test]
+fn zoom_list_when_the_other_pane_gets_the_focus_should_close() {
+    // Arrange
+    let mut shell = SurfaceShell::new("notes.txt", &numbered_lines(200)).expect("the window can be opened");
+    shell.run(SPLIT, &[]);
+    shell.draw();
+    let in_box = zoom_box_of(&mut shell, "editor-pane-lower");
+    let arrow = point(bounds(&mut shell, "editor-pane-lower").left() + px(Theme::dark().metrics.zoom_box_width.get() - 4.0), in_box.y);
+    shell.window.simulate_click(arrow, Modifiers::none());
+    shell.draw();
+    let was_open = shell.window.debug_bounds("menu-0").is_some();
+
+    // Act
+    shell.run(NEXT_PANE, &[]);
+
+    // Assert
+    assert!(was_open, "the list of the lower pane's box opened");
+    assert_eq!(shell.window.debug_bounds("menu-0"), None, "the list closed with the focus of its pane");
+    assert_eq!(split_at(&shell.fixture, "/focusedPane"), json!("upper"));
+}
+
+/// Covers SPLIT-022: what lies over the text, as the box in the upper right corner does, has the zoom of the pane with the focus.
+#[test]
+fn zoom_when_the_panes_have_different_zooms_should_be_that_of_the_pane_with_the_focus() {
+    // Arrange
+    let mut shell = SurfaceShell::new("notes.txt", &numbered_lines(200)).expect("the window can be opened");
+    shell.run(SPLIT, &[]);
+    shell.run("editor.set-zoom", &[("percent", "150")]);
+    let in_lower = shell.read(TextSurfaceHandle::zoom).map(ZoomLevel::get);
+
+    // Act
+    shell.run(NEXT_PANE, &[]);
+
+    // Assert
+    let in_upper = shell.read(TextSurfaceHandle::zoom).map(ZoomLevel::get);
+    assert_eq!((in_lower, in_upper), (Some(150), Some(100)));
 }
 
 /// Covers SPLIT-012 and SPLIT-013: a drag that begins in the text of one pane selects in that pane only, wherever the pointer goes.

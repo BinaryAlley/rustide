@@ -312,6 +312,55 @@ fn remove_split_when_a_peek_view_is_open_should_keep_the_view_whichever_pane_sta
     }
 }
 
+/// Covers SPLIT-022 and PEEK-004: the room of the view has the rows that the view takes at the zoom of the pane that shows it, whatever the zoom of the
+/// other pane is and whichever pane has the focus.
+#[test]
+fn set_zoom_when_the_other_pane_of_a_peek_view_is_zoomed_should_leave_the_room_the_rows_of_the_pane_of_the_view() {
+    // Arrange
+    let (fixture, _service, _target) = split_fixture().expect("the fixture can be set up");
+    run_peek(&fixture);
+    fixture.run("editor.peek-switch-focus", &[]);
+    let rows = || peek(&fixture)["rows"].as_u64();
+    let at_first = rows();
+    fixture.run("editor.set-zoom", &[("percent", "50")]);
+    let zoomed_out = rows();
+
+    // Act
+    fixture.run(NEXT_PANE, &[]);
+    let outcome = fixture.run("editor.set-zoom", &[("percent", "200")]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert!(at_first.is_some() && zoomed_out > at_first, "PEEK-004: the view takes more rows of a pane that is zoomed out: {at_first:?}, {zoomed_out:?}");
+    assert_eq!(rows(), zoomed_out, "the room keeps the rows of the pane that shows the view, whatever the zoom of the other pane is");
+    let zooms = (state_at(&fixture, &format!("{UPPER}/zoomPercent")), state_at(&fixture, "/split/panes/1/zoomPercent"));
+    assert_eq!(zooms, (json!(200), json!(50)), "each pane has the level it was given");
+}
+
+/// Covers SPLIT-024 and PEEK-004: when the split is removed and the pane of the view is the one that goes, the room gets the rows that the view takes at
+/// the zoom of the pane that stays.
+#[test]
+fn remove_split_when_the_pane_that_stays_has_another_zoom_should_fit_the_room_of_the_peek_view_to_that_zoom() {
+    // Arrange
+    let (fixture, _service, _target) = split_fixture().expect("the fixture can be set up");
+    run_peek(&fixture);
+    let rows = || peek(&fixture)["rows"].as_u64();
+    let at_first = rows();
+    fixture.run(NEXT_PANE, &[]);
+    fixture.run("editor.set-zoom", &[("percent", "200")]);
+    let while_split = rows();
+
+    // Act
+    let outcome = fixture.run(REMOVE_SPLIT, &[("keep", "upper")]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(while_split, at_first, "zooming the pane that shows the room empty leaves the rows");
+    let fitted = rows();
+    assert!(fitted.is_some() && fitted < at_first, "the view takes fewer rows of the pane that stays, which is zoomed in: {fitted:?} of {at_first:?}");
+    assert_eq!(state_at(&fixture, "/zoomPercent"), json!(200), "the pane that stays keeps its level");
+}
+
 /// Covers PEEK-025: the commands of the split act on the document's editor while the peek view has the keyboard, and the editor inside is never split.
 #[test]
 fn split_commands_when_the_peek_view_has_the_keyboard_should_act_on_the_editor_of_the_document() {
@@ -486,6 +535,27 @@ fn strip_and_margins_of_the_peek_view_when_pressed_should_give_the_pane_of_the_v
         assert_eq!(after.3, json!(13), "the caret of the lower pane stays in the name after a press on {pressed}");
     }
     assert!(peek(&shell.fixture).is_object(), "the view stays open");
+}
+
+/// Covers SPLIT-022 and PEEK-021: the other pane shows the rows of the room empty at its own zoom, so twice as high at 200%, while the view stays as
+/// high as it was.
+#[test]
+fn empty_room_when_its_pane_is_zoomed_in_should_be_as_high_as_its_rows_are_at_the_zoom_of_that_pane() {
+    // Arrange
+    let mut shell = split_shell_with_view().expect("the window can be set up");
+    let (view_before, room_before) = (bounds(&mut shell, "editor-embedded"), bounds(&mut shell, "editor-embedded-room"));
+
+    // Act
+    shell.run(NEXT_PANE, &[]);
+    shell.run("editor.set-zoom", &[("percent", "200")]);
+    shell.draw();
+
+    // Assert
+    let (view, room) = (bounds(&mut shell, "editor-embedded"), bounds(&mut shell, "editor-embedded-room"));
+    assert!(view_before.size.height > px(0.0), "the view is drawn: {view_before:?}");
+    assert_eq!(room_before.size.height, view_before.size.height, "at the same zoom the room is as high as the view");
+    assert_eq!(room.size.height, room_before.size.height * 2.0, "the same rows are twice as high in the pane at 200%");
+    assert_eq!(view.size.height, view_before.size.height, "the view is in the other pane, which was not zoomed");
 }
 
 /// Covers PEEK-024: when the split is removed and the pane of the view is the one that goes, the view is drawn in the pane that stays and typing goes
