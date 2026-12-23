@@ -75,7 +75,7 @@ pub fn register_task_list_window(
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Task List's window: its toolbar, the scope, the text of the search box, the columns, the sorting, the grouping, up to 200 rows with the text of each column, the number of rows (rowCount) and the position of the first one given (firstRow), the text in place of rows, and the context menu of a task or a heading. The rows are the first ones, or those that end with the row selected last, wherever the window is scrolled to. Tasks of files that not every AI agent may use are left out. The state task-list.entries holds all the others.",
+        "The Task List's window: its toolbar, the scope, the text of the search box, the columns, the sorting, the grouping, up to 200 rows with the text of each column, the number of rows (rowCount) and the position of the first one given (firstRow), the text in place of rows, and the context menu of a task or a heading. The rows are the first ones, or those that end with the row of them that was selected last, wherever the window is scrolled to. Tasks of files that not every AI agent may use are left out. The state task-list.entries holds all the others.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -90,8 +90,8 @@ pub fn register_task_list_window(
     Ok(())
 }
 
-/// Returns how `window` takes part in the navigation history: with the task selected last, by its id (NAVHIST-024), when automation gives that task
-/// (TASKLIST-074).
+/// Returns how `window` takes part in the navigation history: with the task selected last, by its id (NAVHIST-024), among the tasks that automation
+/// gives (TASKLIST-074).
 fn navigation(window: &Entity<TaskListWindow>) -> ToolWindowNavigation {
     let (selected, selecting) = (window.clone(), window.clone());
     ToolWindowNavigation {
@@ -361,14 +361,13 @@ impl TaskListWindow {
         let (list, service) = (self.list.read(app), self.service.read(app));
         let is_scope_list_open = self.scope_list.is_some();
         let items = toolbar_items(service, &ActiveTheme::of(app).metrics, |scope_box, search_box| (scope_box.open_when(is_scope_list_open), search_box));
-        let is_shown = self.docking.read(app).is_shown(TASK_LIST_WINDOW);
         let shown_columns = TaskColumn::shown(&SettingsRegistry::get(app, &COLUMNS_SETTING));
         // The rows are those of the window as it would be without the tasks that automation does not give. Which rows a person has on the screen would
         // tell of those tasks, so it does not count (TASKLIST-072).
         let given = service.given_rows();
         let in_state = given.rows_in_state(service.current_position(CommandOrigin::Agent(None)));
-        let shown_positions = in_state.clone().filter(|_| is_shown);
-        let rows: Vec<Value> = shown_positions.filter_map(|position| row_state(service, (given, position), &shown_columns)).collect();
+        let given_now = if self.docking.read(app).is_shown(TASK_LIST_WINDOW) { in_state.clone() } else { 0..0 };
+        let rows: Vec<Value> = given_now.filter_map(|position| row_state(service, (given, position), &shown_columns)).collect();
         json!({
             "toolbar": toolbar_state(&items, app),
             "scope": service.scope().name(),

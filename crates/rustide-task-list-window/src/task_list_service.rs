@@ -562,7 +562,9 @@ impl TaskListService {
     /// (TASKLIST-065). It goes by the rows given alone, as if the others were not there.
     fn given_current(&self) -> Option<TaskRowKey> {
         let key = self.given_current.filter(|key| self.given_rows.position(*key).is_some())?;
-        self.selection.keys().any(|selected| self.given_rows.position(selected).is_some()).then_some(key)
+        // Most often the row itself is still selected, and then the others need not be gone through.
+        let is_given_row_selected = self.selection.contains(key) || self.selection.keys().any(|selected| self.given_rows.position(selected).is_some());
+        is_given_row_selected.then_some(key)
     }
 
     /// Returns the positions in `rows` of the selected tasks that these show, in no particular order.
