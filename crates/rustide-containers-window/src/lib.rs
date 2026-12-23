@@ -49,5 +49,5 @@ mod window_controls;
 pub use container_engine_client::ContainerEngineClient;
 pub use containers_permissions::{READ_CONTAINER_CONTENTS, REMOVE_CONTAINERS_AND_IMAGES, RUN_CONTAINERS};
 pub use containers_window::{CONTAINERS_WINDOW, register_containers_window};
-pub use engine_clients::use_container_engine_clients;
+pub use engine_clients::{container_engine_clients, use_container_engine_clients};
 pub use engine_limits::EngineLimits;

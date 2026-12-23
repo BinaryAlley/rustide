@@ -4,7 +4,9 @@ use std::path::Path;
 
 use gpui::{AppContext as _, TestAppContext};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
-use rustide_containers_window::{CONTAINERS_WINDOW, register_containers_window};
+use rustide_containers_window::{
+    CONTAINERS_WINDOW, ContainerEngineClient, EngineLimits, container_engine_clients, register_containers_window, use_container_engine_clients,
+};
 use rustide_user_interface::{CommandDispatcher, DockingService};
 use serde_json::Value;
 
@@ -141,4 +143,35 @@ fn register_containers_window_when_called_should_put_the_row_of_the_window_into_
     let other_windows = rows_below(&rows_below(&menus, "View"), "Other Windows");
     let has_row = other_windows.as_array().into_iter().flatten().any(|row| row["command"] == "view.containers");
     assert!(has_row, "View > Other Windows: {other_windows}");
+}
+
+/// Covers CONTAINERS-011 and CONTAINERS-115: until the application names the clients there is none, so that nothing starts a program by itself; afterwards
+/// the clients are those that it named, in their order.
+#[test]
+fn container_engine_clients_when_the_application_names_them_should_be_those_and_none_before() {
+    // Arrange
+    let context = TestAppContext::single();
+    let named = vec![ContainerEngineClient::new("first-sample-client"), ContainerEngineClient::new("second-sample-client")];
+
+    // Act
+    let before = context.read(container_engine_clients);
+    context.update(|app| use_container_engine_clients(app, named.clone(), EngineLimits::default()));
+    let after = context.read(container_engine_clients);
+
+    // Assert
+    assert_eq!(before, Vec::new());
+    assert_eq!(after, named);
+}
+
+/// Covers CONTAINERS-011: the shell of these tests reads from its fake client and from no other program.
+#[test]
+fn container_engine_clients_when_read_in_the_shell_of_the_tests_should_be_the_fake_client_alone() {
+    // Arrange
+    let shell = ContainersShell::new().expect("the shell can be set up");
+
+    // Act
+    let clients = shell.context.read(container_engine_clients);
+
+    // Assert
+    assert_eq!(clients, [shell.engine.client()]);
 }

@@ -18,6 +18,7 @@ use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use rustide::{Workbench, assets_folder, main_window_bounds, open_main_window, start_desktop};
 use rustide_automation::{AutomationEndpoint, AutomationRequest, AutomationResponse, RunOutcome, answer_request, listen_for_automation, start_automation};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_containers_window::container_engine_clients;
 use rustide_csharp::register_csharp;
 use rustide_debug_adapter::fixtures::FakeDebugAdapter;
 use rustide_git::{GitServiceOptions, RepositoryReading, fixtures::FakeRepositoryReader};
@@ -1357,4 +1358,26 @@ fn dock_when_find_and_replace_floats_should_put_it_beside_solution_explorer() {
     });
     assert_eq!(tabs.first().map(|id| id.as_str()), Some("solution-explorer"), "{tabs:?}");
     assert_eq!(tabs.last().map(|id| id.as_str()), Some("find-in-files"), "{tabs:?}");
+}
+
+/// Covers CONTAINERS-011 for every test of this program: a workbench that a test makes names no client of a container engine, and neither does a desktop
+/// that a test starts, so that no test can run the client that is installed on this computer. Only the program itself names the clients, when it starts.
+#[test]
+fn create_and_start_desktop_when_a_test_calls_them_should_name_no_container_engine_client() {
+    // Arrange
+    let (workbench_context, desktop_context) = (TestAppContext::single(), TestAppContext::single());
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+
+    // Act
+    let created = workbench_context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing()).map(|_| ()));
+    let started = desktop_context.update(|app| {
+        let bounds = main_window_bounds(app, false);
+        start_desktop(app, None, &folder.path().join("endpoint.json"), bounds, git_that_reads_nothing()).map(|_| ())
+    });
+    desktop_context.run_until_parked();
+
+    // Assert
+    assert!(created.is_ok() && started.is_ok(), "created: {created:?}, started: {started:?}");
+    assert_eq!(workbench_context.read(container_engine_clients), Vec::new());
+    assert_eq!(desktop_context.read(container_engine_clients), Vec::new());
 }

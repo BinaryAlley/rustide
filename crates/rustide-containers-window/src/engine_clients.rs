@@ -58,3 +58,9 @@ impl EngineClients {
 pub fn use_container_engine_clients(app: &mut App, clients: Vec<ContainerEngineClient>, limits: EngineLimits) {
     app.set_global(EngineClients { clients, limits });
 }
+
+/// Returns the clients that the Containers window of `app` tries, in their order: those that the application named with
+/// [`use_container_engine_clients`], and none before that. A test asks this to see that nothing it made can run a program that it did not name.
+pub fn container_engine_clients(app: &App) -> Vec<ContainerEngineClient> {
+    EngineClients::of(app).clients
+}

@@ -3,6 +3,7 @@
 //! CONTAINERS-121). No test runs a real engine or its client.
 
 use std::{
+    io::{self, BufReader},
     path::PathBuf,
     thread,
     time::{Duration, Instant},
@@ -11,9 +12,10 @@ use std::{
 use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::{ChannelAutomationClient, start_automation};
+use rustide_cli::{CliArguments, start_headless_mcp};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_containers_window::{
-    EngineLimits,
+    EngineLimits, container_engine_clients,
     fixtures::{FakeEngineAnswer, FakeEngineProgram, container_description, container_id, container_line, image_id, image_line},
     use_container_engine_clients,
 };
@@ -22,7 +24,10 @@ use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::workbench_over_mcp::{git_that_reads_nothing, mcp_session, tool_call, tool_result};
+use crate::{
+    mcp_switch::context_with_mcp_on,
+    workbench_over_mcp::{git_that_reads_nothing, mcp_session, tool_call, tool_result},
+};
 
 /// The tool that reads the left pane of the window.
 const READ_WINDOW: &str = "state_containers_window";
@@ -217,4 +222,28 @@ fn serve_mcp_when_the_user_allows_reading_container_contents_should_give_an_agen
     assert!(was_allowed, "the user can switch the permission on");
     assert_eq!(texts_of(&given, "value"), ["Sample Shop", "sample-secret", ""], "given: {given}");
     assert_eq!(given["withheld"], Value::Null, "given: {given}");
+}
+
+/// Covers CONTAINERS-011 for every test of this program: a workbench that a test makes names no client of a container engine, and neither does a headless
+/// session that a test starts, so that no test can run the client that is installed on this computer. Only the program itself names the clients, when it
+/// starts.
+#[test]
+fn create_and_start_headless_mcp_when_a_test_calls_them_should_name_no_container_engine_client() {
+    // Arrange
+    let workbench_context = TestAppContext::single();
+    let (session_context, _settings) = context_with_mcp_on().expect("the settings can be read");
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let arguments = CliArguments { solution: None, allowed_folders: Vec::new(), is_attaching: false };
+    let (input_reader, input_writer) = io::pipe().expect("a pipe can be created");
+
+    // Act
+    let created = workbench_context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing()).map(|_| ()));
+    let started = session_context.update(|app| start_headless_mcp(app, arguments, git_that_reads_nothing(), BufReader::new(input_reader), io::sink()));
+    session_context.run_until_parked();
+
+    // Assert
+    assert!(created.is_ok() && started.is_ok(), "created: {created:?}, started: {started:?}");
+    assert_eq!(workbench_context.read(container_engine_clients), Vec::new());
+    assert_eq!(session_context.read(container_engine_clients), Vec::new());
+    drop(input_writer);
 }
