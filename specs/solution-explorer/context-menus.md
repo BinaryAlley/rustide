@@ -377,19 +377,101 @@ Also out of scope: three menus seen on node kinds outside the milestone (see `tr
 
 1. Please capture the context menu of a plain project folder (not Properties, not wwwroot) and of a plain non-code
    file such as `readme.md`. The milestone needs both, and neither was captured.
+   **Observed 2026-12-23:** a plain folder of a project (2026-12-23-23-41-17.png), with entries of source control as in
+   the other menus; a semicolon stands for a separator: Add ▸; Collapse All Descendants (dimmed while collapsed), Scope to
+   This, New Solution Explorer View; Git ▸; Exclude From Project; Cut, Copy, Delete, Rename; Copy Full Path, Open Folder in
+   File Explorer, Open in Terminal; Properties. So it is SECTX-018 without **Open**. Once, later in the session, a group
+   with Task Runner Explorer and Configure External Tools... stood before Add (2026-12-23-23-45-22.png); what brings it was
+   not found.
+
+   A markdown file (2026-12-23-23-41-15.png): Open, Open With...; Code Cleanup ▸; Scope to This, New Solution Explorer
+   View; Compare With...; Git ▸; Exclude From Project; Cut, Copy, Delete, Rename; Copy Full Path, Open Containing Folder;
+   Properties. It has no Collapse All Descendants, not even dimmed, because it can have no children.
+
+   A C# file of a project without tests has no Run Tests and Debug Tests, and neither has the menu of the solution or of a
+   project in a solution without tests (2026-12-23-23-41-25.png, 2026-12-23-23-41-42.png, 2026-12-23-23-41-44.png).
+   *Differs from SECTX-010, SECTX-012 and SECTX-020,* which always show them.
+
+   With Show All Files on, a file or folder that is not in the project has **Include In Project** in the place of Exclude
+   From Project; the rest is the same (2026-12-23-23-41-19.png, 2026-12-23-23-41-21.png).
 2. Please capture each **Add ▸** submenu open: on the solution, a solution folder, a project and a folder.
+   **Observed 2026-12-23.** Entries that add an orchestrator, a machine learning model or a connected service are left out
+   here. A semicolon stands for a separator.
+   - The solution and a solution folder: New Project..., Existing Project..., Existing Web Site...; New Item...
+     (Ctrl+Shift+A), Existing Item... (Shift+Alt+A), New Solution Folder; New EditorConfig
+     (2026-12-23-23-42-17.png, 2026-12-23-23-42-21.png).
+   - A project: New Item... (Ctrl+Shift+A), Existing Item... (Shift+Alt+A), New Folder; Project Reference..., Shared
+     Project Reference..., COM Reference...; Service Reference...; Class... (Shift+Alt+C); New EditorConfig
+     (2026-12-23-23-42-13.png).
+   - A folder: New Item..., Existing Item..., New Folder; Class...; New EditorConfig, with the same shortcuts
+     (2026-12-23-23-42-07.png).
+
+   New Item has a page with a yellow spark, Existing Item a page with a green plus, New Folder and New Solution Folder a
+   folder with a yellow spark, Class a small class diagram with a spark, New EditorConfig a plain page; the others have no
+   icon.
 3. Please capture the **File Nesting ▸**, **Build Dependencies ▸**, **View ▸** and **Debug ▸** submenus open, for
    their structure only.
+   **Observed 2026-12-23,** on a class library: **File Nesting ▸** has one entry, Add Project Settings, with a green plus
+   (2026-12-23-23-43-08.png); on the solution it was not opened. **Build Dependencies ▸** has Project Dependencies... and
+   Project Build Order... (2026-12-23-23-42-41.png). **Debug ▸** has Start New Instance (filled green triangle), Start
+   Without Debugging (hollow green triangle) and Step Into New Instance (blue arrow pointing down onto a dot)
+   (2026-12-23-23-42-45.png). **View ▸** of a web project has one entry, View in Browser with the name of the default
+   browser in parentheses (no capture kept).
 4. What does the menu look like with several nodes selected: two files; a file and a folder; two projects; a project
    and a file? Please capture each. *Answered (observed, 2026-12-19), except for two projects:* SECTX-023 and SECTX-024.
+   **Observed 2026-12-23,** two projects: Build Selection (Shift+F6), Rebuild Selection, Clean Selection; Calculate Code
+   Metrics; Project Dependencies..., Project Build Order...; Git ▸; Cut, Copy (dimmed), Remove; Configure Startup
+   Projects...; Unload Project, Load Direct Dependencies, Load Entire Dependency Tree; Properties (2026-12-23-23-49-29.png).
+   Two folders: Add ▸; Collapse All Descendants, New Solution Explorer View, both dimmed; Git ▸; Exclude From Project; Cut,
+   Copy, Delete, Rename (dimmed); Copy Full Path, Open Folder in File Explorer; Properties (2026-12-23-23-41-49.png).
 5. Is Paste enabled after Cut or Copy of a file, on a folder, on a project, and on the solution? Is it ever enabled on a
    file's own menu (it has no Paste item)?
+   **Observed 2026-12-23,** after Copy of a file of the project: Paste is enabled on a folder, a project and a solution
+   folder, and dimmed on the solution. A file's menu has no Paste then either. While nothing that can be pasted has been
+   copied, a folder and a project of the .NET SDK style have no Paste at all, instead of a dimmed one; a project of the
+   older format and an unloaded one show it dimmed. *Differs from SECTX-004 and SECTX-012* (2026-12-23-23-41-40.png to
+   2026-12-23-23-41-51.png; before: 2026-12-23-23-41-17.png, 2026-12-23-23-33-16.png, 2026-12-23-23-33-44.png).
+   After Cut of a file Paste is enabled on a folder and a project as well; the row of the file that was cut stays, with its
+   icon and status glyph faded and its text unchanged (2026-12-23-23-53-28.png, 2026-12-23-23-53-36.png,
+   2026-12-23-23-53-37.png).
 6. Why is **View ▸** present for the test project and the web project but not for the class library? Is it tied to
    the project kind?
 7. When does **Unhide Folders** become enabled: after Hide Folder? Where do hidden folders go, and is hiding
    remembered?
+   **Observed 2026-12-23:** Hide Folder takes the folder with everything in it out of the tree at once, without a
+   question. In the menu of the other solution folders Unhide Folders stays
+   dimmed. It is in the **solution's** menu, in a group of its own between Rename and Copy Full Path, and only while a
+   folder is hidden (*missing in SECTX-010*). Hiding is remembered: after closing the solution and starting again with it
+   the folder was still hidden (2026-12-23-23-43-59.png, 2026-12-23-23-44-01.png, 2026-12-23-23-44-20.png,
+   2026-12-23-23-51-12.png). A solution folder that holds a project has **Unload Projects in Solution Folder** in the place
+   of Unload Project, and Build and Rebuild enabled.
 8. Does right-clicking a row that is not selected change the selection to that row, or add to it?
+   **Observed 2026-12-23:** the selection moves to that row alone, also when several other rows were selected
+   (2026-12-23-23-41-51.png). On a row that is one of several selected, all stay selected and the menu is for all of them
+   (2026-12-23-23-41-49.png).
 9. What is in the menu of a project reference under Dependencies > Projects, of a package under Packages, and of a
    classic project's References node?
+   **Observed 2026-12-23.** A semicolon stands for a separator.
+   - A project reference: Navigate to Project (F12); Remove (Del); View in Object Browser; Scope to This, New Solution
+     Explorer View; Copy Full Path, Open Containing Folder; Properties (2026-12-23-23-33-02.png).
+   - A package: Update...; Remove (Del); Collapse All Descendants, Scope to This, New Solution Explorer View; Properties
+     (2026-12-23-23-32-59.png, a package that was not restored).
+   - **References** of a project of the older format: Add Reference..., Add Service Reference..., Add Analyzer..., Manage
+     NuGet Packages...; Collapse All Descendants, Scope to This, New Solution Explorer View; Paste (2026-12-23-23-48-55.png).
+   - One reference in it: View in Object Browser; Remove (Del); Scope to This, New Solution Explorer View; Properties
+     (2026-12-23-23-49-00.png).
 10. What does the menu of an unloaded project contain (Reload Project enabled)?
+    **Observed 2026-12-23:** a project unloaded by the user: Reload Project, Reload Project with Dependencies; Collapse All
+    Descendants (dimmed), Scope to This, New Solution Explorer View; Edit Project File; Cut, Paste, Remove; Copy Full Path,
+    Open Folder in File Explorer (2026-12-23-23-33-57.png). It has no Rename and no Properties. A project that failed to load has
+    the same without Edit Project File, Copy Full Path and Open Folder in File Explorer (2026-12-23-23-34-02.png): *differs
+    from SETREE-034,* by which its file can be opened. After Reload Project the project comes back expanded, as it was.
 11. Does the solution menu always omit Scope to This, or only when nothing is scoped?
+    **Observed 2026-12-23:** it was missing every time the menu was opened. While the tree is scoped to a folder the
+    solution's row is not shown, so its menu cannot be opened there (2026-12-23-23-45-35.png).
+12. Which other entries does the solution's menu have in this version? **Observed 2026-12-23:** **Load All Projects** after
+    Save As Solution Filter, while a project was not loaded; **Resolve Errors** in a group of its own after File
+    Nesting ▸, while a project had failed to load (whether that is the reason was not tried); New Solution Explorer View
+    has its icon, *which differs from SECTX-010* (2026-12-23-23-41-44.png). The menu of a project of the older format
+    has no Pack, Publish..., File Nesting ▸, Edit Project File, Manage User Secrets, Remove Unused References... and Sync
+    Namespaces, and has an entry for the interactive window after Debug ▸ (2026-12-23-23-33-16.png).
