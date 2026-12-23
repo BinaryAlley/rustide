@@ -106,6 +106,44 @@ fn take_over_when_the_repository_was_not_read_since_should_return_nothing_yet() 
     assert_eq!(list.running_to_json(), Value::Null);
 }
 
+/// Covers GITBASE-085, "While that is looked up", and GITBASE-030: an operation whose paths are looked up counts as going on, holds up what may not wait for
+/// it, and starts under its number afterwards.
+#[test]
+fn begin_look_up_when_the_look_up_ends_should_count_as_going_on_until_the_operation_starts_under_its_number() {
+    // Arrange
+    let mut list = OperationList::default();
+
+    // Act
+    let number = list.begin_look_up(OperationKind::Stage, Path::new("/work/Shop"));
+
+    // Assert
+    assert!(list.is_looking_up() && !list.is_idle() && list.start_next().is_none());
+    assert_eq!(list.running_to_json().get("number"), Some(&json!(number)));
+    assert_eq!(list.check_look_ups(OperationKind::Stage), Ok(()));
+    assert!(list.check_look_ups(OperationKind::Commit).is_err_and(|problem| problem.contains(&format!("(operation {number})"))));
+    list.end_look_up(number);
+    assert!(!list.is_looking_up() && list.is_idle());
+    assert_eq!(list.check_look_ups(OperationKind::Commit), Ok(()));
+    assert_eq!(list.add_as(Some(number), staging()), number);
+    assert_eq!(list.start_next().map(|(started, _)| started), Some(number));
+    assert_eq!(list.add_as(None, staging()), number + 1);
+}
+
+/// Covers GITBASE-085: an operation that a question came before ends as asked, without a problem.
+#[test]
+fn record_asked_when_a_question_comes_first_should_end_the_operation_as_asked() {
+    // Arrange
+    let mut list = OperationList::default();
+    let number = list.begin_look_up(OperationKind::UndoChanges, Path::new("/work/Shop"));
+
+    // Act
+    list.record_asked(number);
+
+    // Assert
+    let records = list.records_to_json();
+    assert_eq!((records.pointer("/0/result"), records.pointer("/0/problem")), (Some(&json!("asked")), Some(&Value::Null)));
+}
+
 /// Covers GITBASE-032.
 #[test]
 fn cancel_when_called_twice_should_ask_the_operation_only_once() {

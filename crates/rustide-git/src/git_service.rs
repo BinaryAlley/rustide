@@ -60,6 +60,7 @@ use crate::{
     identity::{IdentityState, register_identity_commands},
     identity_form::PendingCommit,
     known_repository::{KnownRepository, is_same_repository, scan_known_repositories},
+    named_places::{NamedPlaces, refusal_on_disk},
     operation_command::{OperationCommand, OperationContext, OperationProblem, delete_branch_agent_needs, find_stash, is_newest_commit},
     operation_kind::OperationKind,
     operation_list::{BranchOutcome, OperationList, RequestedOperation, StartedOperation},
@@ -170,6 +171,8 @@ pub struct GitService {
     operations: OperationList,
     /// How many operations start once the documents are saved that the user wanted to save for them.
     prepared_count: usize,
+    /// Closes when the look-up that began last is over and what came after it was done, so that the next one goes on in its order (GITBASE-085).
+    last_look_up: Option<Receiver<()>>,
     /// The question that the service asked last, so that it can be taken back when another solution is opened.
     pub(crate) question: Option<QuestionId>,
     /// Follows the operation that runs. Dropping it does not end the operation.
@@ -472,6 +475,46 @@ impl ConfirmationFacts {
     }
 }
 
+/// An agent's command or answer that waits until it is known where the paths it names lead (GITBASE-085).
+struct LookUp {
+    /// The number of the operation.
+    number: u64,
+    /// What the agent wants, or what a person wants and the agent answered a question about.
+    wanted: WantedOperation,
+    /// What goes on when the agent may use what is there.
+    after: AfterLookUp,
+    /// Lets the look-up that began next go on when it is dropped.
+    turn: Sender<()>,
+}
+
+/// What goes on once it is known that an agent may use the files that its paths lead to (GITBASE-085).
+enum AfterLookUp {
+    /// The command starts its operation, or asks first.
+    Start {
+        /// The documents with unsaved changes that are not saved.
+        left_out: Option<BTreeSet<PathBuf>>,
+    },
+    /// The answer to the question whether documents are saved is followed.
+    Answer {
+        /// The documents that the question named.
+        asked: BTreeSet<PathBuf>,
+        /// The answer.
+        answer: &'static str,
+    },
+    /// The answer to the question before an operation is followed.
+    Confirm(AnsweredConfirmation),
+}
+
+/// A question before an operation (GITBASE-060) and the answer that somebody gave.
+struct AnsweredConfirmation {
+    /// What the question named.
+    asked: ConfirmationFacts,
+    /// Whether documents are saved before the operation.
+    saves_documents: bool,
+    /// The answer.
+    answer: &'static str,
+}
+
 /// The remote and branch that a push-like operation pushes to (GITREMOTE-042).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PushTarget {
@@ -626,6 +669,7 @@ impl GitService {
             operation_runner,
             operations: OperationList::default(),
             prepared_count: 0,
+            last_look_up: None,
             question: None,
             operation_task: None,
             naming: None,
@@ -894,13 +938,17 @@ impl GitService {
 
     /// Switches the Git parts to the repository whose top folder is at `path`, which has to be absolute and known to Rustide (GITBAR-013, GITBASE-093).
     /// Choosing the solution's own repository switches back to it; choosing another repository closes the picker and reads it anew. An agent is refused a
-    /// repository whose top folder lies outside the folders it may use, before anything is said about what is there (GITBASE-085).
+    /// repository other than the solution's own whose top folder lies outside the folders it may use, before anything is said about what is there
+    /// (GITBASE-085).
     pub(crate) fn switch_repository(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         let requested = Path::new(path);
         if !requested.is_absolute() {
             return Err(format!("The path has to be absolute, and \"{path}\" is not."));
         }
-        FileAccess::now(context).check(requested, None)?;
+        let is_own = self.solution_repository.as_ref().is_some_and(|own| is_same_repository(own, requested));
+        if !is_own {
+            FileAccess::now(context).check(requested, None)?;
+        }
         if self.folder.is_none() {
             return Err("No solution is open.".to_owned());
         }
@@ -1914,13 +1962,32 @@ impl GitService {
     /// Starts what `wanted` says and returns its number, unless documents it reads have unsaved changes: then it asks first whether to save them, and returns
     /// `None` (GITBASE-050). It does not ask when the user has chosen that they are saved without asking (GITBASE-053), or when `left_out` are the paths of
     /// exactly these documents, which the user has decided not to save. Before an operation that asks first, the question comes after these (GITBASE-060).
+    ///
+    /// For an agent it is looked up first where the paths lead that it names, in the background. The number is returned then too, whatever follows
+    /// (GITBASE-085).
     pub(crate) fn start_or_ask(
         &mut self,
         wanted: WantedOperation,
         left_out: Option<&BTreeSet<PathBuf>>,
         context: &mut Context<'_, Self>,
     ) -> Result<Option<u64>, String> {
-        let mut requested = self.request(&wanted, context)?;
+        let (requested, places) = self.request(&wanted, context)?;
+        if self.needs_look_up(&wanted, &places, context) {
+            self.operations.check_look_ups(OperationKind::of(&requested.operation))?;
+            return Ok(Some(self.begin_look_up(wanted, &requested.operation, places, AfterLookUp::Start { left_out: left_out.cloned() }, context)));
+        }
+        self.start_or_ask_as(None, wanted, requested, left_out, context)
+    }
+
+    /// Does what [`Self::start_or_ask`] says with `requested`, whose paths need no look-up any more, under `number` if the operation has one.
+    fn start_or_ask_as(
+        &mut self,
+        number: Option<u64>,
+        wanted: WantedOperation,
+        mut requested: RequestedOperation,
+        left_out: Option<&BTreeSet<PathBuf>>,
+        context: &mut Context<'_, Self>,
+    ) -> Result<Option<u64>, String> {
         if left_out.is_some_and(|paths| *paths == paths_of(&requested.documents)) {
             requested.documents.clear();
         }
@@ -1945,11 +2012,143 @@ impl GitService {
             self.ask(wanted, &requested.documents, context)?;
             return Ok(None);
         }
-        self.confirm_or_start(wanted, requested, context)
+        self.confirm_or_start(number, wanted, requested, context)
     }
 
-    /// Asks the question that comes before the operation of `requested`, if it asks first (GITBASE-060), and otherwise starts it.
-    fn confirm_or_start(&mut self, wanted: WantedOperation, requested: RequestedOperation, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+    /// Returns whether it has to be looked up on disk where `places` lead before what `wanted` says goes on: only for an agent, when its command or answer
+    /// names paths, or when it comes after one whose paths are looked up, so that they stay in order (GITBASE-030, GITBASE-085).
+    fn needs_look_up(&self, wanted: &WantedOperation, places: &BTreeSet<PathBuf>, app: &App) -> bool {
+        is_for_agent(wanted, app) && (!places.is_empty() || self.operations.is_looking_up())
+    }
+
+    /// Looks up in the background where `places` lead for the agent that is responsible for `wanted`, which stands for `operation` now, and goes on with
+    /// `after`. Returns the number of the operation.
+    fn begin_look_up(
+        &mut self,
+        wanted: WantedOperation,
+        operation: &GitOperation,
+        places: BTreeSet<PathBuf>,
+        after: AfterLookUp,
+        context: &mut Context<'_, Self>,
+    ) -> u64 {
+        let number = self.operations.begin_look_up(OperationKind::of(operation), &wanted.top_folder);
+        let (turn, is_over) = async_channel::bounded(1);
+        let earlier = self.last_look_up.replace(is_over);
+        Self::look_up(LookUp { number, wanted, after, turn }, places, earlier, context);
+        number
+    }
+
+    /// Finds out where `places` lead, waits until the look-up is over that `earlier` closes with, and hands `look_up` on. What follows is done on behalf of
+    /// the agent, whose folders are those of now.
+    fn look_up(look_up: LookUp, places: BTreeSet<PathBuf>, earlier: Option<Receiver<()>>, context: &mut Context<'_, Self>) {
+        let origin = responsible_origin(&look_up.wanted, context);
+        let access = CommandDispatcher::run_for(context, origin, |agent_app| FileAccess::now(agent_app));
+        context
+            .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+                let (places, refusal) = task_context
+                    .background_spawn(async move {
+                        let refusal = refusal_on_disk(&access, &places);
+                        (places, refusal)
+                    })
+                    .await;
+                if let Some(earlier) = earlier {
+                    let _closed = earlier.recv().await;
+                }
+                let handed_on = task_context.update(|app| {
+                    CommandDispatcher::run_for(app, origin, |agent_app| {
+                        service.update(agent_app, |this, update_context| this.finish_look_up(look_up, &places, refusal, update_context))
+                    })
+                });
+                if handed_on.is_err() {
+                    tracing::debug!("it was looked up where paths lead after the Git service was gone");
+                }
+            })
+            .detach();
+        context.notify();
+    }
+
+    /// Goes on with `look_up` when nothing speaks against `places`, and otherwise does nothing and tells `refusal` where the outcome of an operation is told
+    /// (GITBASE-085). Everything may be different from when the look-up began.
+    fn finish_look_up(&mut self, look_up: LookUp, places: &BTreeSet<PathBuf>, refusal: Option<String>, context: &mut Context<'_, Self>) {
+        if refusal.is_none()
+            && let Ok((_, places_now)) = self.request(&look_up.wanted, context)
+            && !places_now.is_subset(places)
+        {
+            // The repository was read meanwhile, and there is more at the named place now.
+            Self::look_up(look_up, places_now, None, context);
+            return;
+        }
+        let LookUp { number, wanted, after, turn } = look_up;
+        self.operations.end_look_up(number);
+        if !self.is_wanted_current(&wanted) {
+            self.operations.record(number, None, Some(STALE_OPERATION_PROBLEM.to_owned()));
+        } else if let Some(refusal) = refusal {
+            let kind = wanted.command.kind();
+            self.ask_again_after_refusal(wanted, after, context);
+            self.conclude(Some(number), kind, Err(refusal), context);
+        } else {
+            match after {
+                AfterLookUp::Start { left_out } => self.go_on_as(Some(number), wanted, left_out.as_ref(), context),
+                AfterLookUp::Answer { asked, answer } => self.carry_out_answer(Some(number), wanted, &asked, answer, context),
+                AfterLookUp::Confirm(answered) => {
+                    let kind = wanted.command.kind();
+                    let outcome = self.carry_out_confirmation(Some(number), wanted, &answered, context);
+                    self.conclude(Some(number), kind, outcome, context);
+                }
+            }
+        }
+        drop(turn);
+        self.release_waiters();
+        context.notify();
+    }
+
+    /// Asks a person's question again as it was when an agent's answer to it was refused after it had closed, so that the person can still answer it
+    /// (GITBASE-085). A question that the agent caused is over.
+    fn ask_again_after_refusal(&mut self, wanted: WantedOperation, after: AfterLookUp, context: &mut Context<'_, Self>) {
+        if matches!(wanted.origin, CommandOrigin::Agent(_)) {
+            return;
+        }
+        let asked_again = match after {
+            AfterLookUp::Start { .. } => return,
+            AfterLookUp::Answer { .. } => {
+                let access = access_of_everybody(context);
+                match self.request_with(&wanted, &access, context) {
+                    Ok((requested, _)) if !requested.documents.is_empty() => self.ask(wanted, &requested.documents, context),
+                    Ok(_) | Err(_) => return,
+                }
+            }
+            AfterLookUp::Confirm(answered) => self.ask_confirmation(wanted, answered.asked, answered.saves_documents, context),
+        };
+        if let Err(problem) = asked_again {
+            tracing::debug!(%problem, "a question could not be asked again after an agent's answer to it was refused");
+        }
+    }
+
+    /// Tells how it went to start the operation of `kind` when no command is there to say it: `outcome` as [`Self::start_or_ask`] returns it. An operation
+    /// that has the number `number` already ends with it when it did not start, and the message bar says why, as for every one that failed.
+    fn conclude(&mut self, number: Option<u64>, kind: OperationKind, outcome: Result<Option<u64>, String>, context: &mut Context<'_, Self>) {
+        match (number, outcome) {
+            (_, Ok(Some(_))) | (None, Ok(None)) => {}
+            (Some(number), Ok(None)) => self.operations.record_asked(number),
+            (None, Err(problem)) => StatusMessage::set(context, problem),
+            (Some(number), Err(problem)) => {
+                let message = BarMessage::failure(kind, &problem);
+                self.operations.record(number, None, Some(message.text().to_owned()));
+                self.bar_message = Some(message);
+                StatusMessage::set(context, problem);
+                context.notify();
+            }
+        }
+    }
+
+    /// Asks the question that comes before the operation of `requested`, if it asks first (GITBASE-060), and otherwise starts it, under `number` if it has one.
+    fn confirm_or_start(
+        &mut self,
+        number: Option<u64>,
+        wanted: WantedOperation,
+        requested: RequestedOperation,
+        context: &mut Context<'_, Self>,
+    ) -> Result<Option<u64>, String> {
         if let GitOperation::ResetBranch { commit, .. } = &requested.operation {
             let (is_counted, counted, target, top_folder, head) = {
                 let snapshot = self.state.usable_snapshot()?;
@@ -1974,14 +2173,14 @@ impl GitService {
             self.ask_confirmation(wanted, confirmation, saves_documents, context)?;
             return Ok(None);
         }
-        let number = self.operations.add(requested);
+        let started = self.operations.add_as(number, requested);
         self.start_next_operation(context);
-        Ok(Some(number))
+        Ok(Some(started))
     }
 
     /// Returns the operation that `wanted` stands for in the repository as it is now, for a question that was answered (GITBASE-063).
     pub(crate) fn requested_now(&mut self, wanted: &WantedOperation, context: &mut Context<'_, Self>) -> Result<RequestedOperation, String> {
-        self.check_command(wanted.command, context).and_then(|()| self.request(wanted, context))
+        self.check_command(wanted.command, context).and_then(|()| self.request(wanted, context)).map(|(requested, _)| requested)
     }
 
     /// Starts `requested`, whose question was answered and whose facts did not change (GITBASE-063).
@@ -2038,7 +2237,7 @@ impl GitService {
         if !self.is_wanted_current(&wanted) {
             return;
         }
-        let mut requested = match self.check_command(wanted.command, context).and_then(|()| self.request(&wanted, context)) {
+        let mut requested = match self.requested_now(&wanted, context) {
             Ok(requested) => requested,
             Err(problem) => {
                 StatusMessage::set(context, problem);
@@ -2046,7 +2245,7 @@ impl GitService {
             }
         };
         requested.documents.clear();
-        if let Err(problem) = self.confirm_or_start(wanted, requested, context) {
+        if let Err(problem) = self.confirm_or_start(None, wanted, requested, context) {
             StatusMessage::set(context, problem);
         }
     }
@@ -2189,31 +2388,57 @@ impl GitService {
             Self::confirmation_question(snapshot, &confirmation, wanted.origin)
         };
         let service = context.weak_entity();
+        let check = Self::answer_check(&wanted, move |_| saves_documents, context);
         let answered = move |answer: &'static str, answer_app: &mut App| {
-            if service
-                .update(answer_app, |this, update_context| this.follow_confirmation(wanted, &confirmation, saves_documents, answer, update_context))
-                .is_err()
-            {
+            let answered = AnsweredConfirmation { asked: confirmation, saves_documents, answer };
+            if service.update(answer_app, |this, update_context| this.follow_confirmation(wanted, answered, update_context)).is_err() {
                 tracing::debug!("a question was answered after the Git service was gone");
             }
         };
-        self.question = Some(QuestionService::ask(context, question, answered).map_err(|error| error.to_string())?);
+        self.question = Some(QuestionService::ask_with_check(context, question, check, answered).map_err(|error| error.to_string())?);
         Ok(())
     }
 
-    /// Carries out `answer` to a question before an operation: what it named is checked again, and when that has changed nothing happens and the question is
-    /// shown again with the new facts (GITBASE-063).
-    #[expect(clippy::too_many_lines, reason = "the re-check walks the question, the answer and the facts again in the order they were asked")]
-    fn follow_confirmation(
-        &mut self,
-        wanted: WantedOperation,
-        asked: &ConfirmationFacts,
-        saves_documents: bool,
-        answer: &str,
-        context: &mut Context<'_, Self>,
-    ) {
+    /// Returns what a question before what `wanted` says asks about each answer before it closes ([`QuestionService::ask_with_check`]). `saves_documents` says
+    /// of an answer whether documents are saved after it.
+    pub(crate) fn answer_check<SavesDocuments: Fn(&'static str) -> bool + 'static>(
+        wanted: &WantedOperation,
+        saves_documents: SavesDocuments,
+        context: &Context<'_, Self>,
+    ) -> impl Fn(&'static str, &mut App) -> Result<(), String> + 'static + use<SavesDocuments> {
+        let service = context.weak_entity();
+        let wanted = wanted.clone();
+        move |answer: &'static str, check_app: &mut App| {
+            // Without the service there is nothing to refuse: following the answer does nothing then.
+            service.update(check_app, |this, update_context| this.check_answer(&wanted, saves_documents(answer), update_context)).unwrap_or(Ok(()))
+        }
+    }
+
+    /// Checks whether the one who is responsible for an answer to a question before what `wanted` says may have it: an agent's answer is checked as its own
+    /// command would be, and with `saves_documents` also the documents that would be saved (GITBASE-085). When what the question says is no longer true, that
+    /// is not refused here, because the question comes again with the new facts then (GITBASE-063).
+    fn check_answer(&mut self, wanted: &WantedOperation, saves_documents: bool, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let origin = responsible_origin(wanted, context);
+        if !matches!(origin, CommandOrigin::Agent(_)) || !self.is_wanted_current(wanted) {
+            return Ok(());
+        }
+        let everybody = access_of_everybody(context);
+        // A check changes nothing, so what the message bar says about a commit without a message has to wait until the answer is followed.
+        let bar_message = self.bar_message.clone();
+        let for_everybody = self.request_with(wanted, &everybody, context);
+        self.bar_message = bar_message;
+        let Ok((requested, _)) = for_everybody else { return Ok(()) };
+        self.request(wanted, context)?;
+        if !saves_documents {
+            return Ok(());
+        }
+        CommandDispatcher::run_for(context, origin, |agent_app| requested.documents.iter().try_for_each(|entry| entry.check_access(agent_app)))
+    }
+
+    /// Follows the answer to a question before an operation, for an agent once it is known where the paths lead that the operation names (GITBASE-085).
+    fn follow_confirmation(&mut self, wanted: WantedOperation, answered: AnsweredConfirmation, context: &mut Context<'_, Self>) {
         self.question = None;
-        if answer == CANCEL_ANSWER || answer == BRANCH_CANCEL_ANSWER {
+        if answered.answer == CANCEL_ANSWER || answered.answer == BRANCH_CANCEL_ANSWER {
             return;
         }
         let is_same_repository = self.state.usable_snapshot().is_ok_and(|snapshot| wanted.is_for(self.folder.as_deref(), &snapshot.top_folder));
@@ -2221,42 +2446,51 @@ impl GitService {
             StatusMessage::set(context, "Nothing was done, because another solution or repository was opened meanwhile.");
             return;
         }
-        if let Some((refusal, _)) = self.refused_answer(&wanted, context) {
-            // The question stays with the person who started it: it is asked again as it was, and the status bar says why nothing was done (GITBASE-085).
-            if let Err(problem) = self.ask_confirmation(wanted, asked.clone(), saves_documents, context) {
-                tracing::debug!(%problem, "a question could not be asked again after an agent's answer to it was refused");
-            }
-            StatusMessage::set(context, refusal);
+        if is_for_agent(&wanted, context)
+            && let Ok((requested, places)) = self.request(&wanted, context)
+            && self.needs_look_up(&wanted, &places, context)
+        {
+            self.begin_look_up(wanted, &requested.operation, places, AfterLookUp::Confirm(answered), context);
             return;
         }
-        let mut requested = match self.check_command(wanted.command, context).and_then(|()| self.request(&wanted, context)) {
-            Ok(requested) => requested,
-            Err(problem) => {
-                StatusMessage::set(context, problem);
-                return;
-            }
-        };
+        let kind = wanted.command.kind();
+        let outcome = self.carry_out_confirmation(None, wanted, &answered, context);
+        self.conclude(None, kind, outcome, context);
+    }
+
+    /// Carries out the answer to a question before an operation, which starts under `number` if it has one: what the question named is checked again, and when
+    /// that has changed nothing happens and the question is shown again with the new facts (GITBASE-063). Returns what [`Self::start_or_ask`] does.
+    fn carry_out_confirmation(
+        &mut self,
+        number: Option<u64>,
+        wanted: WantedOperation,
+        answered: &AnsweredConfirmation,
+        context: &mut Context<'_, Self>,
+    ) -> Result<Option<u64>, String> {
+        let AnsweredConfirmation { asked, saves_documents, answer } = answered;
+        let saves_documents = *saves_documents;
+        let mut requested = self.requested_now(&wanted, context)?;
         if !saves_documents {
             requested.documents.clear();
         }
         let Some(current) = self.confirmation_of(&requested) else {
             if matches!(requested.operation, GitOperation::DeleteBranch { .. }) {
-                StatusMessage::set(context, "Nothing was done, because the branch is no longer there to delete.");
-            } else {
-                // The question no longer applies, as the commit is no longer amended or is no longer on the server: what was asked for goes on.
-                self.operations.add(requested);
-                self.start_next_operation(context);
+                return Err("Nothing was done, because the branch is no longer there to delete.".to_owned());
             }
-            return;
+            // The question no longer applies, as the commit is no longer amended or is no longer on the server: what was asked for goes on.
+            let started = self.operations.add_as(number, requested);
+            self.start_next_operation(context);
+            return Ok(Some(started));
         };
         let is_an_answer = asked.is_same_kind(&current)
-            && answer == current.action_answer()
+            && *answer == current.action_answer()
             && match (asked, &current) {
                 (ConfirmationFacts::Reset(asked_facts), ConfirmationFacts::Reset(current_facts)) => asked_facts.mode == current_facts.mode,
                 _ => true,
             };
         if !is_an_answer {
-            return;
+            let problem = "Nothing was done, because the question no longer fits what would be done.";
+            return number.map_or(Ok(None), |_| Err(problem.to_owned()));
         }
         let is_same = match (asked, &current) {
             (ConfirmationFacts::Reset(asked_facts), ConfirmationFacts::Reset(current_facts)) => {
@@ -2273,11 +2507,12 @@ impl GitService {
         };
         if is_same {
             let is_confirmed_stage = matches!(asked, ConfirmationFacts::StageMarkers(_));
-            let number = self.operations.add(requested);
+            let started = self.operations.add_as(number, requested);
             if is_confirmed_stage {
-                self.confirmed_marker_stages.insert(number);
+                self.confirmed_marker_stages.insert(started);
             }
             self.start_next_operation(context);
+            Ok(Some(started))
         } else {
             let pending_count = if let ConfirmationFacts::Reset(current_facts) = &current
                 && self.state.usable_snapshot().is_ok_and(|snapshot| self.reset_count_for(snapshot, &current_facts.commit).is_none())
@@ -2286,49 +2521,32 @@ impl GitService {
             } else {
                 None
             };
-            let re_asked = if let Some(commit) = pending_count {
+            if let Some(commit) = pending_count {
                 self.reset_count = None;
-                self.read_reset_count(wanted, commit, context).map(|_| ())
+                self.read_reset_count(wanted, commit, context)
             } else {
-                self.ask_confirmation(wanted, current, saves_documents, context)
-            };
-            if let Err(problem) = re_asked {
-                StatusMessage::set(context, problem);
+                self.ask_confirmation(wanted, current, saves_documents, context).map(|()| None)
             }
         }
     }
 
-    /// Returns the operation that `wanted` stands for in the repository as it is now, with the documents that have to be saved first. The paths it names
-    /// have to be such that whoever runs the command or answers its question now may name them (GITBASE-085). When the work goes on later by itself, after
-    /// documents were saved or commits were counted, they are those of the agent that asked for it.
-    fn request(&mut self, wanted: &WantedOperation, context: &mut Context<'_, Self>) -> Result<RequestedOperation, String> {
-        let now = FileAccess::now(context);
-        let access = if now.is_unrestricted() && matches!(wanted.origin, CommandOrigin::Agent(_)) {
-            CommandDispatcher::run_for(context, wanted.origin, |agent_app| FileAccess::now(agent_app))
-        } else {
-            now
-        };
+    /// Returns the operation that `wanted` stands for in the repository as it is now, with the documents that have to be saved first, and for an agent the
+    /// paths that have to be looked up on disk before it starts. The paths it names have to be such that whoever is responsible may name them
+    /// ([`responsible_origin`], GITBASE-085).
+    fn request(&mut self, wanted: &WantedOperation, context: &mut Context<'_, Self>) -> Result<(RequestedOperation, BTreeSet<PathBuf>), String> {
+        let origin = responsible_origin(wanted, context);
+        let access = CommandDispatcher::run_for(context, origin, |origin_app| FileAccess::now(origin_app));
         self.request_with(wanted, &access, context)
     }
 
-    /// Returns why the agent that answers a question now may not have what `wanted` says done, when a person asked for it and may: an agent's answer is
-    /// checked as its own command would be (GITBASE-085). With it comes the operation as the person would get it, for asking the question again. It returns
-    /// `None` when the answer is followed as every other one.
-    fn refused_answer(&mut self, wanted: &WantedOperation, context: &mut Context<'_, Self>) -> Option<(String, RequestedOperation)> {
-        let answering = FileAccess::now(context);
-        if answering.is_unrestricted() || matches!(wanted.origin, CommandOrigin::Agent(_)) {
-            return None;
-        }
-        let refusal = self.request_with(wanted, &answering, context).err()?;
-        let asking = CommandDispatcher::run_for(context, wanted.origin, |asking_app| FileAccess::now(asking_app));
-        let requested = self.request_with(wanted, &asking, context).ok()?;
-        Some((refusal, requested))
-    }
-
-    /// Returns the operation that `wanted` stands for in the repository as it is now, with the documents that have to be saved first, for somebody who may
-    /// use the files that `access` says.
+    /// Returns what [`Self::request`] does for somebody who may use the files that `access` says.
     #[expect(clippy::too_many_lines, reason = "the operation is built from all its arguments and checked in one place, which reads best in order")]
-    fn request_with(&mut self, wanted: &WantedOperation, access: &FileAccess, context: &mut Context<'_, Self>) -> Result<RequestedOperation, String> {
+    fn request_with(
+        &mut self,
+        wanted: &WantedOperation,
+        access: &FileAccess,
+        context: &mut Context<'_, Self>,
+    ) -> Result<(RequestedOperation, BTreeSet<PathBuf>), String> {
         let state = Arc::clone(&self.state);
         let snapshot = state.usable_snapshot()?;
         let is_commit = matches!(wanted.command.kind(), OperationKind::Commit | OperationKind::CommitAndPush | OperationKind::CommitAndSync);
@@ -2346,6 +2564,7 @@ impl GitService {
         let stash_message = committed_text(&box_text);
         let prepared = self.prepare_history_command(wanted.command, &wanted.arguments, snapshot)?;
         let arguments = prepared.as_ref().unwrap_or(&wanted.arguments);
+        let places = NamedPlaces::new(snapshot, access);
         let mut operation = wanted.command.operation(
             snapshot,
             arguments,
@@ -2363,7 +2582,7 @@ impl GitService {
                     .filter(|dropped| dropped.top_folder == snapshot.top_folder)
                     .map(|dropped| (dropped.stash.id.clone(), dropped.stash.subject.clone())),
                 commits_after_merge: SettingsRegistry::get(context, &COMMIT_CHANGES_AFTER_MERGE),
-                access,
+                places: &places,
             },
         )?;
         self.check_branch_argument(wanted.command, snapshot, &wanted.arguments)?;
@@ -2388,7 +2607,7 @@ impl GitService {
             .flatten();
         let success_message = success_message_of(&operation, snapshot);
         let branch_outcome = RequestedOperation::branch_outcome_of(&operation);
-        Ok(RequestedOperation {
+        let requested = RequestedOperation {
             documents: self.unsaved_documents_for(&operation, snapshot, context),
             operation,
             top_folder: snapshot.top_folder.clone(),
@@ -2399,7 +2618,8 @@ impl GitService {
             is_from_dialog: wanted.from_dialog,
             branch_outcome,
             undo_commit,
-        })
+        };
+        Ok((requested, places.into_allowed()))
     }
 
     /// Notes what the Git Repository window has read of the references and history, for checks of a commit before it asks
@@ -2587,73 +2807,84 @@ impl GitService {
         let question = wanted.question(unsaved, context);
         let asked = paths_of(unsaved);
         let service = context.weak_entity();
+        let check = Self::answer_check(&wanted, |answer| answer == SAVE.id, context);
         let answered = move |answer: &'static str, answer_app: &mut App| {
-            if service.update(answer_app, |this, update_context| this.follow_answer(wanted, &asked, answer, update_context)).is_err() {
+            if service.update(answer_app, |this, update_context| this.follow_answer(wanted, asked, answer, update_context)).is_err() {
                 tracing::debug!("a question was answered after the Git service was gone");
             }
         };
-        self.question = Some(QuestionService::ask(context, question, answered).map_err(|error| error.to_string())?);
+        self.question = Some(QuestionService::ask_with_check(context, question, check, answered).map_err(|error| error.to_string())?);
         Ok(())
     }
 
-    /// Carries out `answer` to the question that named the documents at `asked`. When others are unsaved by now, nothing starts and the question comes again;
-    /// when none is, there is nothing left to ask (QUESTION-022).
-    fn follow_answer(&mut self, wanted: WantedOperation, asked: &BTreeSet<PathBuf>, answer: &str, context: &mut Context<'_, Self>) {
+    /// Follows `answer` to the question that named the documents at `asked`, for an agent once it is known where the paths lead that the operation names
+    /// (GITBASE-085).
+    fn follow_answer(&mut self, wanted: WantedOperation, asked: BTreeSet<PathBuf>, answer: &'static str, context: &mut Context<'_, Self>) {
         self.question = None;
         if answer == CANCEL.id {
             return;
         }
-        if let Some((refusal, requested)) = self.refused_answer(&wanted, context) {
-            // The question stays with the person who started it: it is asked again for the documents that are unsaved now, nothing is saved, and the
-            // status bar says why nothing was done (GITBASE-085).
-            if !requested.documents.is_empty()
-                && let Err(problem) = self.ask(wanted, &requested.documents, context)
-            {
-                tracing::debug!(%problem, "a question could not be asked again after an agent's answer to it was refused");
-            }
-            StatusMessage::set(context, refusal);
+        if is_for_agent(&wanted, context)
+            && self.is_wanted_current(&wanted)
+            && let Ok((requested, places)) = self.request(&wanted, context)
+            && self.needs_look_up(&wanted, &places, context)
+        {
+            self.begin_look_up(wanted, &requested.operation, places, AfterLookUp::Answer { asked, answer }, context);
             return;
         }
+        self.carry_out_answer(None, wanted, &asked, answer, context);
+    }
+
+    /// Carries out `answer` to the question that named the documents at `asked`; what follows has the number `number` if there is one. When others are unsaved
+    /// by now, nothing starts and the question comes again; when none is, there is nothing left to ask (QUESTION-022).
+    fn carry_out_answer(&mut self, number: Option<u64>, wanted: WantedOperation, asked: &BTreeSet<PathBuf>, answer: &str, context: &mut Context<'_, Self>) {
         if answer != SAVE.id {
-            self.go_on(wanted, Some(asked), context);
+            self.go_on_as(number, wanted, Some(asked), context);
             return;
         }
         match self.request(&wanted, context) {
-            Ok(requested) if !requested.documents.is_empty() && paths_of(&requested.documents) == *asked => {
-                self.save_and_go_on(wanted, requested.documents, context);
+            Ok((requested, _)) if !requested.documents.is_empty() && paths_of(&requested.documents) == *asked => {
+                self.save_and_go_on(number, wanted, requested.documents, context);
             }
-            Ok(_) | Err(_) => self.go_on(wanted, None, context),
+            Ok(_) | Err(_) => self.go_on_as(number, wanted, None, context),
         }
     }
 
     /// Saves `unsaved` one after another and then looks again: what was changed while the files were written is asked about (QUESTION-023). When a save fails,
-    /// nothing starts, and the message bar says why.
-    fn save_and_go_on(&mut self, wanted: WantedOperation, unsaved: Vec<DocumentEntry>, context: &Context<'_, Self>) {
+    /// nothing starts, and the message bar says why. The files are saved on behalf of whoever is responsible, so that an agent that answered a person's
+    /// question saves none that it may not use.
+    fn save_and_go_on(&mut self, number: Option<u64>, wanted: WantedOperation, unsaved: Vec<DocumentEntry>, context: &Context<'_, Self>) {
+        let origin = responsible_origin(&wanted, context);
         self.prepared_count = self.prepared_count.saturating_add(1);
         context
             .spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
                 let mut problem = None;
                 for entry in unsaved {
-                    let saving = task_context.update(|save_app| CommandDispatcher::run_for(save_app, wanted.origin, |origin_app| entry.save(origin_app)));
+                    let saving = task_context.update(|save_app| CommandDispatcher::run_for(save_app, origin, |origin_app| entry.save(origin_app)));
                     if let Err(reason) = saving.await {
                         problem = Some(save_problem(&entry, &reason));
                         break;
                     }
                 }
-                let gone_on = service.update(task_context, |this, update_context| {
+                let go_on = |this: &mut Self, update_context: &mut Context<'_, Self>| {
                     this.prepared_count = this.prepared_count.saturating_sub(1);
                     if let Some(problem) = problem {
+                        let message = BarMessage::failure(wanted.command.kind(), &problem);
+                        if let Some(number) = number {
+                            this.operations.record(number, None, Some(message.text().to_owned()));
+                        }
                         if this.is_wanted_current(&wanted) {
-                            this.bar_message = Some(BarMessage::failure(wanted.command.kind(), &problem));
+                            this.bar_message = Some(message);
                             update_context.notify();
                         } else {
                             tracing::debug!("a save that failed after another solution was opened was dropped");
                         }
                     } else {
-                        this.go_on(wanted, None, update_context);
+                        this.go_on_as(number, wanted, None, update_context);
                     }
                     this.release_waiters();
-                });
+                };
+                let gone_on = task_context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| service.update(origin_app, go_on)));
                 if gone_on.is_err() {
                     tracing::debug!("documents were saved for Git after its service was gone");
                 }
@@ -2664,13 +2895,27 @@ impl GitService {
     /// Does what [`Self::start_or_ask`] does after an answer, when everything may be different from when the command ran, and no command is there to say that
     /// it cannot go on; the status bar says it then. What was for a solution or repository that is no longer shown is dropped (GITBASE-015).
     fn go_on(&mut self, wanted: WantedOperation, left_out: Option<&BTreeSet<PathBuf>>, context: &mut Context<'_, Self>) {
+        self.go_on_as(None, wanted, left_out, context);
+    }
+
+    /// Does what [`Self::go_on`] says for an operation that has the number `number` if it was looked up already where its paths lead.
+    fn go_on_as(&mut self, number: Option<u64>, wanted: WantedOperation, left_out: Option<&BTreeSet<PathBuf>>, context: &mut Context<'_, Self>) {
+        let kind = wanted.command.kind();
         if !self.is_wanted_current(&wanted) {
-            tracing::debug!(kind = ?wanted.command.kind(), "an operation that waited was dropped because another solution or repository is shown");
+            tracing::debug!(?kind, "an operation that waited was dropped because another solution or repository is shown");
+            if let Some(number) = number {
+                self.operations.record(number, None, Some(STALE_OPERATION_PROBLEM.to_owned()));
+            }
             return;
         }
-        if let Err(problem) = self.check_command(wanted.command, context).and_then(|()| self.start_or_ask(wanted, left_out, context)) {
-            StatusMessage::set(context, problem);
-        }
+        let outcome = self.check_command(wanted.command, context).and_then(|()| {
+            if number.is_none() {
+                return self.start_or_ask(wanted, left_out, context);
+            }
+            let (requested, _) = self.request(&wanted, context)?;
+            self.start_or_ask_as(number, wanted, requested, left_out, context)
+        });
+        self.conclude(number, kind, outcome, context);
     }
 
     /// Returns whether `wanted` is still about the solution and repository that are shown (GITBASE-015).
@@ -3944,6 +4189,25 @@ pub(crate) fn set_check(app: &mut App, id: CommandId, service: &Entity<GitServic
 /// Returns why an operation does not start, as a sentence: `entry` could not be saved because of `reason`.
 fn save_problem(entry: &DocumentEntry, reason: &str) -> String {
     format!("{} could not be saved: {reason}", entry.path().display())
+}
+
+/// Returns on whose behalf what `wanted` says goes on now: that of whoever asked for it, or that of the agent that answers a person's question about it now, so
+/// that an answer never lends an agent a person's rights (GITBASE-085, GITBASE-098).
+fn responsible_origin(wanted: &WantedOperation, app: &App) -> CommandOrigin {
+    match (wanted.origin, CommandDispatcher::origin(app)) {
+        (CommandOrigin::User | CommandOrigin::Rustide, answering @ CommandOrigin::Agent(_)) => answering,
+        (asking, _) => asking,
+    }
+}
+
+/// Returns whether what `wanted` says goes on now on behalf of an agent.
+fn is_for_agent(wanted: &WantedOperation, app: &App) -> bool {
+    matches!(responsible_origin(wanted, app), CommandOrigin::Agent(_))
+}
+
+/// Returns the access to files of a person, who may use every file, whoever runs a command now.
+fn access_of_everybody(app: &mut App) -> FileAccess {
+    CommandDispatcher::run_for(app, CommandOrigin::User, |user_app| FileAccess::now(user_app))
 }
 
 /// Returns the value of `name` in `arguments`, trimmed, when it is given and not empty.

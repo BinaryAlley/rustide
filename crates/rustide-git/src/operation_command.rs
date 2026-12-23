@@ -1,7 +1,7 @@
 //! The [`OperationCommand`] type.
 
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandParameter, ParameterKind, PermissionNeed};
-use rustide_user_interface::{DELETE_FILES, DISCARD_UNSAVED_WORK, FileAccess, PUSH as PUSH_PERMISSION};
+use rustide_user_interface::{DELETE_FILES, DISCARD_UNSAVED_WORK, PUSH as PUSH_PERMISSION};
 
 use crate::{
     BranchList, BranchReference, COMMIT, ChangeKind, ChangeSection, ChangedFile, CommitScope, ConflictSide, GitOperation, IdentityScope, OngoingOperationKind,
@@ -321,8 +321,8 @@ pub(crate) struct OperationContext<'a> {
     pub(crate) dropped_stash: Option<(String, String)>,
     /// Whether a merge makes its commit by itself when it has no conflict (GITBRANCH-060).
     pub(crate) commits_after_merge: bool,
-    /// Which files the one may use on whose behalf the command runs, for the paths it names (GITBASE-085).
-    pub(crate) access: &'a FileAccess,
+    /// Decides which places the one may name on whose behalf the command runs. The commands that name a file or a folder get it from here (GITBASE-085).
+    pub(crate) places: &'a NamedPlaces<'a>,
 }
 
 /// A command that starts an operation (GITCHANGES-090, GITBASE-096, GITREMOTE-070, GITCONFLICT-050).
@@ -996,12 +996,10 @@ impl OperationCommand {
             selected_stash,
             dropped_stash,
             commits_after_merge,
-            access,
+            places,
         } = context;
         let path = arguments.get("path");
         let filter = (!filter.is_empty()).then(|| ChangesFilter::new(filter));
-        // The commands that name a file or a folder get it from here, where it is decided whether it may be named (GITBASE-085).
-        let places = &NamedPlaces::new(snapshot, access);
         match self {
             Self::Stage => stage_operation(places, path, selected),
             Self::StageAll => stage_all_operation(snapshot, filter.as_ref()),

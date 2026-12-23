@@ -6,6 +6,7 @@ mod agent_folders_decisions;
 mod agent_folders_links;
 #[cfg(windows)]
 mod agent_folders_links_on_disk;
+mod agent_folders_look_up;
 mod branches_operations;
 mod branches_questions;
 mod branches_reading;

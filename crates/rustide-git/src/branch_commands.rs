@@ -1058,13 +1058,14 @@ impl GitService {
         context: &mut Context<'_, Self>,
     ) -> Result<(), String> {
         let service = context.weak_entity();
+        let check = Self::answer_check(&wanted, move |answer| saves_documents && answer == CHECKOUT_LEAVING_ANSWER, context);
         let answered = move |answer: &'static str, answer_app: &mut App| {
             if service.update(answer_app, |this, update_context| this.follow_leaving_commits(wanted, &asked, saves_documents, answer, update_context)).is_err()
             {
                 tracing::debug!("a question was answered after the Git service was gone");
             }
         };
-        self.question = Some(QuestionService::ask(context, question, answered).map_err(|error| error.to_string())?);
+        self.question = Some(QuestionService::ask_with_check(context, question, check, answered).map_err(|error| error.to_string())?);
         Ok(())
     }
 

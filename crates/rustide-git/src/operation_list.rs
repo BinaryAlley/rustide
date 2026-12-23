@@ -26,6 +26,9 @@ pub(crate) struct OperationList {
     last_number: u64,
     /// The operations that wait for their turn, in order, with their numbers.
     waiting: VecDeque<(u64, RequestedOperation)>,
+    /// The operations of agents that wait until it is known where the paths they name lead, in order: their numbers, what they do and the top folders of
+    /// their repositories (GITBASE-085).
+    looked_up: Vec<(u64, OperationKind, PathBuf)>,
     /// The operation that runs.
     running: Option<RunningEntry>,
     /// The operations that have ended while the state after them was not read yet (GITBASE-083).
@@ -181,21 +184,54 @@ struct OperationRecord {
 impl OperationList {
     /// Returns why an operation of `kind` cannot be started now, if another one is in the way (GITBASE-030).
     pub(crate) fn check_can_start(&self, kind: OperationKind) -> Result<(), String> {
-        self.current()
-            .filter(|(_, running)| !running.lets_wait(kind))
-            .map_or(Ok(()), |(number, running)| Err(format!("{} is still going on (operation {number}). Try again when it has ended.", running.activity())))
+        self.current().filter(|(_, running)| !running.lets_wait(kind)).map_or(Ok(()), |(number, running)| Err(in_the_way(number, running)))
     }
 
     /// Adds `requested` behind those that wait, and returns its number.
     pub(crate) fn add(&mut self, requested: RequestedOperation) -> u64 {
+        let number = self.new_number(OperationKind::of(&requested.operation), &requested.top_folder);
+        self.waiting.push_back((number, requested));
+        number
+    }
+
+    /// Adds `requested` behind those that wait under `number`, which [`Self::begin_look_up`] gave it before, or under a new one.
+    pub(crate) fn add_as(&mut self, number: Option<u64>, requested: RequestedOperation) -> u64 {
+        let Some(number) = number else { return self.add(requested) };
+        self.waiting.push_back((number, requested));
+        number
+    }
+
+    /// Takes note of an agent's operation of `kind` in the repository `top_folder` that cannot wait for its turn before it is known where the paths it names
+    /// lead, and returns its number. For whoever reads the state it is going on (GITBASE-085).
+    pub(crate) fn begin_look_up(&mut self, kind: OperationKind, top_folder: &Path) -> u64 {
+        let number = self.new_number(kind, top_folder);
+        self.looked_up.push((number, kind, top_folder.to_path_buf()));
+        number
+    }
+
+    /// Takes note that it is known where the paths lead that the operation `number` names.
+    pub(crate) fn end_look_up(&mut self, number: u64) {
+        self.looked_up.retain(|(looked_up, _, _)| *looked_up != number);
+    }
+
+    /// Returns whether it is being looked up where the paths of an operation lead.
+    pub(crate) const fn is_looking_up(&self) -> bool {
+        !self.looked_up.is_empty()
+    }
+
+    /// Returns why an agent cannot start an operation of `kind` now, if one of an agent whose paths are looked up is in the way as it would be while it runs
+    /// (GITBASE-030, GITBASE-085).
+    pub(crate) fn check_look_ups(&self, kind: OperationKind) -> Result<(), String> {
+        self.looked_up.iter().find(|(_, earlier, _)| !earlier.lets_wait(kind)).map_or(Ok(()), |(number, earlier, _)| Err(in_the_way(*number, *earlier)))
+    }
+
+    /// Returns the next number, under which automation shows an operation of `kind` in the repository `top_folder` as running from now on.
+    fn new_number(&mut self, kind: OperationKind, top_folder: &Path) -> u64 {
         self.last_number = self.last_number.saturating_add(1);
         if self.records.len() >= RECORD_COUNT {
             self.records.pop_front();
         }
-        let kind = OperationKind::of(&requested.operation);
-        let top_folder = requested.top_folder.clone();
-        self.records.push_back(OperationRecord { number: self.last_number, kind, top_folder, result: "running", problem: None });
-        self.waiting.push_back((self.last_number, requested));
+        self.records.push_back(OperationRecord { number: self.last_number, kind, top_folder: top_folder.to_path_buf(), result: "running", problem: None });
         self.last_number
     }
 
@@ -248,9 +284,9 @@ impl OperationList {
         self.running.as_ref().map(|running| &running.started)
     }
 
-    /// Returns whether no operation runs or waits.
+    /// Returns whether no operation runs or waits, for its turn or until its paths are looked up.
     pub(crate) fn is_idle(&self) -> bool {
-        self.running.is_none() && self.waiting.is_empty()
+        self.running.is_none() && self.waiting.is_empty() && self.looked_up.is_empty()
     }
 
     /// Notes what asks the operation that runs to stop.
@@ -343,7 +379,15 @@ impl OperationList {
         }
     }
 
-    /// Returns the operation that runs as automation shows it, or null. Until its effect was read, one that has ended counts as running.
+    /// Notes that a question came before the operation `number`, so that it did not start: what follows the answer is an operation of its own (GITBASE-085).
+    pub(crate) fn record_asked(&mut self, number: u64) {
+        if let Some(record) = self.records.iter_mut().find(|record| record.number == number) {
+            record.result = "asked";
+        }
+    }
+
+    /// Returns the operation that runs as automation shows it, or null. Until its effect was read, one that has ended counts as running, and so does one
+    /// whose paths are looked up while no other runs.
     pub(crate) fn running_to_json(&self) -> Value {
         let is_shown_running = self.running().is_some_and(|started| self.belongs(&started.top_folder));
         let can_cancel = is_shown_running && self.check_can_cancel().is_ok();
@@ -381,7 +425,13 @@ impl OperationList {
             .filter(|started| self.belongs(&started.top_folder))
             .or_else(|| self.ended.iter().rev().find(|ended| self.belongs(&ended.started.top_folder)).map(|ended| &ended.started))
             .map(|started| (started.number, started.kind))
+            .or_else(|| self.looked_up.iter().find(|(_, _, top_folder)| self.belongs(top_folder)).map(|(number, kind, _)| (*number, *kind)))
     }
+}
+
+/// Returns the sentence that says that the operation `number` of `kind` is in the way of another one.
+fn in_the_way(number: u64, kind: OperationKind) -> String {
+    format!("{} is still going on (operation {number}). Try again when it has ended.", kind.activity())
 }
 
 #[cfg(test)]

@@ -1,5 +1,12 @@
 //! The [`NamedPlaces`] type.
 
+use std::{
+    cell::RefCell,
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
+
+use rustide_platform::PathDestination;
 use rustide_user_interface::FileAccess;
 
 use crate::{ChangeKind, GitOperation, RepositoryPath, RepositorySnapshot, changes_questions::absolute_path};
@@ -14,25 +21,33 @@ use crate::{ChangeKind, GitOperation, RepositoryPath, RepositorySnapshot, change
 /// [`NamedPlaces::check`]. An operation that then waits behind another one (GITBASE-030) was checked when its command ran, and is not checked again when its
 /// turn comes: it names the same files then.
 ///
-/// The names decide, not the disk, because this runs on the user interface thread, which never waits for a disk. A link in a folder that the agent may use
-/// can therefore lead out of it without being noticed here.
-#[derive(Debug, Clone, Copy)]
+/// The names decide here, not the disk, because this runs on the user interface thread, which never waits for a disk. A link in a folder that the agent may
+/// use can lead out of it. So the value keeps what it has checked for an agent, and a command that changes something hands that to [`refusal_on_disk`] in the
+/// background before it starts.
+#[derive(Debug)]
 pub(crate) struct NamedPlaces<'command> {
     /// The repository as it is now.
     snapshot: &'command RepositorySnapshot,
     /// Which files the one may use on whose behalf the command runs.
     access: &'command FileAccess,
+    /// The paths that the names allow an agent. It stays empty for everybody else, for whom nothing has to be looked up.
+    allowed: RefCell<BTreeSet<PathBuf>>,
 }
 
 impl<'command> NamedPlaces<'command> {
     /// Creates the value for a command that runs in the repository `snapshot` on behalf of the one that `access` belongs to.
     pub(crate) const fn new(snapshot: &'command RepositorySnapshot, access: &'command FileAccess) -> Self {
-        Self { snapshot, access }
+        Self { snapshot, access, allowed: RefCell::new(BTreeSet::new()) }
     }
 
     /// Returns the repository that the places are in.
     pub(crate) const fn snapshot(&self) -> &'command RepositorySnapshot {
         self.snapshot
+    }
+
+    /// Returns the paths on disk that were checked and that their names allow an agent, for [`refusal_on_disk`]; none for everybody else.
+    pub(crate) fn into_allowed(self) -> BTreeSet<PathBuf> {
+        self.allowed.into_inner()
     }
 
     /// Returns the place that `text` names, as [`RepositorySnapshot::named_place`] does, when it may be named.
@@ -64,14 +79,11 @@ impl<'command> NamedPlaces<'command> {
             return Ok(());
         }
         let top_folder = &self.snapshot.top_folder;
-        match place {
-            Some(place) => self.access.check(&absolute_path(top_folder, place), None)?,
-            None => self.access.check(top_folder, None)?,
-        }
+        self.check_path(place.map_or_else(|| top_folder.clone(), |place| absolute_path(top_folder, place)))?;
         for file in self.snapshot.files.iter().filter(|file| place.is_none_or(|place| file.path == *place || file.path.is_inside(place))) {
-            self.access.check(&absolute_path(top_folder, &file.path), None)?;
+            self.check_path(absolute_path(top_folder, &file.path))?;
             if let Some(old_path) = file.old_path.as_ref().filter(|_| file.kind == ChangeKind::Renamed) {
-                self.access.check(&absolute_path(top_folder, old_path), None)?;
+                self.check_path(absolute_path(top_folder, old_path))?;
             }
         }
         Ok(())
@@ -88,10 +100,26 @@ impl<'command> NamedPlaces<'command> {
             return Ok(());
         }
         for path in operation.changed_paths(&self.snapshot.top_folder) {
-            self.access.check(&path, None).map_err(|refusal| format!("{refusal} It is {}, which this command would change.", path.display()))?;
+            let shown = path.display().to_string();
+            self.check_path(path).map_err(|refusal| format!("{refusal} It is {shown}, which this command would change."))?;
         }
         Ok(())
     }
+
+    /// Checks `path` by its name, and keeps it for the look at the disk when the agent may use it.
+    fn check_path(&self, path: PathBuf) -> Result<(), String> {
+        self.access.check(&path, None)?;
+        self.allowed.borrow_mut().insert(path);
+        Ok(())
+    }
+}
+
+/// Follows each of `paths` on disk and returns why the agent that `access` belongs to may not use the first one that a link leads where it may not go: the
+/// sentence that it gets, and after it the path as it was named. This reads the disk, so it belongs on a background thread.
+pub(crate) fn refusal_on_disk(access: &FileAccess, paths: &BTreeSet<PathBuf>) -> Option<String> {
+    let access = access.with_followed_folders();
+    let refusal_of = |path: &Path| access.check(path, Some(&PathDestination::of(path))).err();
+    paths.iter().find_map(|path| refusal_of(path).map(|refusal| format!("{refusal} It is {}.", path.display())))
 }
 
 #[cfg(test)]

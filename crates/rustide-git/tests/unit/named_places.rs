@@ -1,16 +1,20 @@
 //! Unit tests for [`NamedPlaces`].
 
-use std::path::PathBuf;
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use gpui::TestAppContext;
 use rustide_commands::{AgentConnectionId, CommandOrigin};
-use rustide_testkit::Override;
+use rustide_testkit::{Override, link_folder};
 use rustide_user_interface::{AgentFolders, CommandDispatcher, FileAccess, FolderPlace, GIT_FOLDER_REFUSAL};
 
 use crate::{
     ChangeKind, ChangeSection, ChangedFile, GitOperation, RepositoryPath, RepositorySnapshot,
     fixtures::{RepositorySnapshotFixture, RepositorySnapshotOverrides},
-    named_places::NamedPlaces,
+    named_places::{NamedPlaces, refusal_on_disk},
 };
 
 /// What an agent is told about a file in none of the folders it may use (MCPOPTIONS-059).
@@ -57,11 +61,15 @@ fn snapshot() -> RepositorySnapshot {
 
 /// Returns what an agent may use whose connection was given the folder `given` of the repository, and nothing else.
 fn access_of_an_agent_in(given: &str) -> FileAccess {
+    access_of_an_agent_given(&if given.is_empty() { top_folder() } else { path_of(given) })
+}
+
+/// Returns what an agent may use whose connection was given `folder`, and nothing else.
+fn access_of_an_agent_given(folder: &Path) -> FileAccess {
     let context = TestAppContext::single();
     let connection = AgentConnectionId::new(1);
-    let folder = if given.is_empty() { top_folder() } else { path_of(given) };
     context.update(|app| {
-        AgentFolders::give(app, connection, vec![FolderPlace::new(folder)]);
+        AgentFolders::give(app, connection, vec![FolderPlace::new(folder.to_path_buf())]);
         CommandDispatcher::run_for(app, CommandOrigin::Agent(Some(connection)), |agent_app| FileAccess::now(agent_app))
     })
 }
@@ -236,4 +244,46 @@ fn check_changed_by_when_an_operation_changes_a_file_the_agent_may_not_use_shoul
     let sentence = refused.expect_err("the agent may not use the .gitignore in the top folder");
     assert!(sentence.starts_with(OUTSIDE_REFUSAL) && sentence.contains(&text_of(".gitignore")), "{sentence}");
     assert_eq!(allowed, [Ok(()), Ok(()), Ok(())]);
+}
+
+/// Covers GITBASE-085, "Other spellings": the value keeps the path and the changed files below it that an agent was allowed by their names, so that they are
+/// looked up on disk, and keeps nothing for a person, whose commands wait for no disk.
+#[test]
+fn into_allowed_when_places_were_checked_should_return_them_for_an_agent_only() {
+    // Arrange
+    let snapshot = snapshot();
+    let (agent, person) = (access_of_an_agent_in("Shop"), access_of_a_person());
+
+    for (case, access, expected) in [("an agent", &agent, vec![path_of("Shop/src"), path_of("Shop/src/deep.txt")]), ("a person", &person, Vec::new())] {
+        let places = NamedPlaces::new(&snapshot, access);
+        let checked = places.check(Some(&place("Shop/src")));
+
+        // Act
+        let allowed = places.into_allowed();
+
+        // Assert
+        assert_eq!((checked, allowed), (Ok(()), expected.into_iter().collect()), "case: {case}");
+    }
+}
+
+/// Covers GITBASE-085, "So is a path that a link leads outside": the first path that a link leads out of the agent's folder is refused with the sentence and
+/// the path as it was named, and paths that stay in the folder are not.
+#[test]
+fn refusal_on_disk_when_a_link_leads_a_path_outside_should_return_the_sentence_and_the_path() {
+    // Arrange
+    let root = tempfile::tempdir().expect("a temporary folder is made");
+    let (shop, outside) = (root.path().join("Shop"), root.path().join("Outside"));
+    fs::create_dir_all(shop.join("Real")).expect("the folder can be made");
+    fs::create_dir_all(&outside).expect("the folder can be made");
+    link_folder(&outside, &shop.join("Linked")).expect("the link can be made");
+    link_folder(&shop.join("Real"), &shop.join("Near")).expect("the link can be made");
+    let access = access_of_an_agent_given(&shop);
+    let near = shop.join("Near").join("inside.txt");
+    let linked = shop.join("Linked").join("outside.txt");
+
+    // Act
+    let refusals = [BTreeSet::new(), BTreeSet::from([near.clone()]), BTreeSet::from([near, linked.clone()])].map(|paths| refusal_on_disk(&access, &paths));
+
+    // Assert
+    assert_eq!(refusals, [None, None, Some(format!("{OUTSIDE_REFUSAL} It is {}.", linked.display()))]);
 }
