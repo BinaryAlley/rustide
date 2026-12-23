@@ -213,6 +213,41 @@ fn serve_mcp_when_an_agent_stages_should_change_only_what_it_may_name() {
     assert_eq!(session.staged_files().ok().as_deref(), Some(""));
 }
 
+/// Covers GITBASE-085, "A command that is left to take its path from the selected row names that row's path", MCPOPTIONS-059 and AGENTS.md rule 63: the
+/// person selects the changed file outside the solution's folder, and the agent's Stage without a path is refused with the sentence for files outside and
+/// stages nothing. For the selected file in the solution's folder it stages that file.
+#[test]
+fn serve_mcp_when_an_agent_stages_the_selected_row_should_refuse_the_file_outside_its_folders() {
+    // Arrange
+    let session = AgentSession::new().expect("git works");
+    let run_as_the_person = |id: &'static str, arguments: &CommandArguments| {
+        let outcome = session.context.update(|app| CommandDispatcher::run(CommandId::new(id), arguments, app));
+        session.context.run_until_parked();
+        outcome
+    };
+    let row = |name: &str| CommandArguments::default().with("section", "changes").with("path", session.repository.path(name).to_string_lossy());
+    let shown = run_as_the_person("view.git-changes", &CommandArguments::default());
+
+    // Act
+    let selected_outside = run_as_the_person("git.select-change", &row("outside.txt"));
+    let refused = session.call(&[("command_git_stage", json!({}))]);
+    session.wait_until(|_| true);
+    let after_refusing = session.staged_files().expect("git works");
+    let selected_inside = run_as_the_person("git.select-change", &row("app/a.txt"));
+    let staging = session.call(&[("command_git_stage", json!({}))]);
+    session.wait_until(|_| true);
+    let after_staging = session.staged_files().expect("git works");
+
+    // Assert
+    assert_eq!((shown, selected_outside, selected_inside), (CommandOutcome::Completed, CommandOutcome::Completed, CommandOutcome::Completed));
+    let (answer, is_error) = refused.first().cloned().unwrap_or_default();
+    let message = answer.get("message").and_then(Value::as_str).unwrap_or_default();
+    assert!(is_error && message.contains("The file is outside the folders AI agents may use."), "{refused:?}");
+    assert_eq!(after_refusing, "", "the file outside the agent's folders was staged");
+    assert_eq!(staging.first().and_then(|(outcome, _)| outcome.get("kind")), Some(&json!("started")), "{staging:?}");
+    assert_eq!(after_staging, "app/a.txt");
+}
+
 /// Covers GITBASE-032, GITBASE-087, GITBASE-096 and ADR 0006: an agent writes the message, and the person commits. What is refused changes nothing and asks
 /// nothing.
 #[test]
