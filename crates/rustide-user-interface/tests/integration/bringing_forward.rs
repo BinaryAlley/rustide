@@ -263,6 +263,107 @@ fn bring_forward_when_it_covers_another_window_should_move_the_focus_only_from_t
     }
 }
 
+/// Covers TESTEXP-032 of specs/test/test-explorer.md: something that an agent started brings a window forward as [`DockingService::bring_forward`] does, but
+/// not when the window that the user works in would go out of sight for it, as a tab of the same group or slid out at the same edge.
+#[test]
+fn bring_forward_beside_user_when_the_window_in_use_would_go_out_of_sight_should_change_nothing() {
+    let cases = [
+        ("a tab of the same group in use", true, false, EXPLORER, false),
+        ("slid out and in use", false, true, EXPLORER, false),
+        ("closed, with the user at another edge", false, false, EXPLORER, true),
+    ];
+    for (case, is_one_group, is_hidden, user_in, is_brought_forward) in cases {
+        // Arrange
+        let context = TestAppContext::single();
+        let docking = docked_tool_windows(&context).expect("the commands are new");
+        if is_one_group {
+            let group = context.read(|app| docking.read(app).layout().group_of(EXPLORER).map_or(0, |found| found.id.0));
+            let arguments = CommandArguments::default().with("toolWindow", OUTPUT.as_str()).with("target", format!("group:{group}:center"));
+            context.update(|app| CommandDispatcher::run(DOCK_TOOL_WINDOW, &arguments, app));
+        } else if is_hidden {
+            for id in [EXPLORER, OUTPUT] {
+                run_for(&context, AUTO_HIDE, id);
+            }
+        } else {
+            run_for(&context, CLOSE_TOOL_WINDOW, OUTPUT);
+        }
+        run_for(&context, SHOW_TOOL_WINDOW, user_in);
+        let state = || context.read(|app| docking.read(app).to_json());
+        let before = state();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let recorded = Rc::clone(&events);
+        let _subscription = context.update(|app| app.subscribe(&docking, move |_, event: &DockingEvent, _| recorded.borrow_mut().push(*event)));
+
+        // Act
+        let result = context.update(|app| docking.update(app, |service, service_context| service.bring_forward_beside_user(OUTPUT, service_context)));
+        context.run_until_parked();
+
+        // Assert
+        let (is_shown, is_user_window_shown) = context.read(|app| (docking.read(app).is_shown(OUTPUT), docking.read(app).is_shown(user_in)));
+        assert_eq!(result, Ok(()), "{case}");
+        assert_eq!((is_shown, is_user_window_shown), (is_brought_forward, true), "{case}");
+        assert_eq!(state() == before, !is_brought_forward, "{case}");
+        assert_eq!(context.read(|app| docking.read(app).active()), Some(user_in), "{case}");
+        assert_eq!(events.borrow().as_slice(), [], "{case}");
+    }
+}
+
+/// Covers TESTEXP-032 in the main window: what the user waited for comes to the front with the focus, and nothing is recorded as a place that they went to.
+/// While they work in another program the window comes to the front, and the focus stays where it was.
+#[test]
+fn show_to_waiting_user_when_the_main_window_is_active_or_not_should_move_the_focus_only_when_it_is() {
+    for is_active in [true, false] {
+        // Arrange
+        let mut shell = FileCommandShell::new().expect("the shell can be set up");
+        let mut window = shell.open_window();
+        shell.run(CLOSE_TOOL_WINDOW.as_str(), &[("toolWindow", file_command_shell::OUTPUT.as_str())]);
+        shell.show(file_command_shell::EXPLORER);
+        window.update(|opened, _| opened.activate_window());
+        window.run_until_parked();
+        if !is_active {
+            window.deactivate_window();
+            window.run_until_parked();
+        }
+        let history = shell.state("shell.navigation-history");
+
+        // Act
+        let result = shell
+            .context
+            .update(|app| shell.docking.update(app, |service, service_context| service.show_to_waiting_user(file_command_shell::OUTPUT, service_context)));
+        window.run_until_parked();
+
+        // Assert
+        let case = format!("the main window is active: {is_active}");
+        let in_use = if is_active { "output" } else { "explorer" };
+        assert_eq!(result, Ok(()), "{case}");
+        assert!(window.debug_bounds("output").is_some(), "{case}: the window is not drawn");
+        assert_eq!(shell.state("shell.docking").get("active"), Some(&json!(in_use)), "{case}");
+        assert_eq!(shell.state("shell.navigation-history"), history, "{case}");
+    }
+}
+
+/// Covers TESTEXP-032: the feature that brings the window may not be there, as for [`DockingService::bring_forward`].
+#[test]
+fn show_to_waiting_user_and_bring_forward_beside_user_when_no_such_window_is_registered_should_return_an_error() {
+    // Arrange
+    let context = TestAppContext::single();
+    let docking = docked_tool_windows(&context).expect("the commands are new");
+    let before = context.read(|app| docking.read(app).to_json());
+    let missing = ToolWindowId::new("missing");
+
+    // Act
+    let (shown, brought) = context.update(|app| {
+        docking.update(app, |service, service_context| {
+            (service.show_to_waiting_user(missing, service_context), service.bring_forward_beside_user(missing, service_context))
+        })
+    });
+
+    // Assert
+    let expected = Err(DockingError::UnknownToolWindow { id: "missing".to_owned() });
+    assert_eq!((shown, brought), (expected.clone(), expected));
+    assert_eq!(context.read(|app| docking.read(app).to_json()), before);
+}
+
 /// Covers AGENTS.md rule 60: the feature that brings a window may not be there, and whoever wants to show it is told so and changes nothing.
 #[test]
 fn bring_forward_when_no_such_window_is_registered_should_return_an_error_and_change_nothing() {

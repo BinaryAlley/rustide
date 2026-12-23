@@ -1,6 +1,6 @@
 //! The [`SolutionBuilds`] type.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{mem, path::PathBuf, sync::Arc};
 
 use gpui::{App, AppContext as _, Entity, EventEmitter, Global};
 
@@ -42,8 +42,13 @@ pub enum SolutionBuildEvent {
 /// - **Holding builds off.** A feature that uses the files of a build, such as a run of tests, calls [`Self::hold`] with a name of its own and a sentence that
 ///   says why, and [`Self::release`] when it is done. The feature that builds starts no build while [`Self::held_for`] returns a sentence, shows that sentence
 ///   to whoever asks for a build, and draws its commands as disabled. It observes the entity to hear when that changes.
+/// - **A build as a step.** A feature that builds as one step of its own work, such as a run of tests, runs the command inside [`Self::as_step`]. The feature
+///   that builds looks at [`Self::is_step`] in the moment in which its command runs. Such a build shows no window when it starts, because the user waits for
+///   something else. When it fails, that work is over, so the errors come to the front with the focus for a user, and without it for an agent (TESTEXP-032).
 #[derive(Debug, Default)]
 pub struct SolutionBuilds {
+    /// Whether a build that is started now is a step of something else.
+    is_step: bool,
     /// Who holds builds off, each with the reason, in the order in which they began to.
     holds: Vec<(&'static str, &'static str)>,
 }
@@ -87,6 +92,21 @@ impl SolutionBuilds {
                 context.notify();
             }
         });
+    }
+
+    /// Does `work`, which starts a build as one step of something else, and returns what it returns. A build that is started later, when `work` has returned,
+    /// is none of its steps.
+    pub fn as_step<T>(app: &mut App, work: impl FnOnce(&mut App) -> T) -> T {
+        let builds = Self::global(app);
+        let was_step = builds.update(app, |marked, _| mem::replace(&mut marked.is_step, true));
+        let result = work(app);
+        builds.update(app, |marked, _| marked.is_step = was_step);
+        result
+    }
+
+    /// Returns whether a build that is started now is a step of something else ([`Self::as_step`]).
+    pub fn is_step(app: &App) -> bool {
+        app.try_global::<MainSolutionBuilds>().is_some_and(|main| main.0.read(app).is_step)
     }
 
     /// Returns why no build may start now: the reason of the feature that has held builds off the longest, or `None` when none does.

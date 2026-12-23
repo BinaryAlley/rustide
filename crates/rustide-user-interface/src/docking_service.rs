@@ -11,8 +11,9 @@ use rustide_commands::CommandId;
 use serde_json::{Value, json};
 
 use crate::{
-    DefaultPlace, DockLayout, DockTarget, DockingError, FloatingBounds, GroupId, MonitorId, SavableCheck, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
-    ToolWindowSaving, ToolWindowText, dock_layout::MINIMUM_SHARE, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
+    DefaultPlace, DockLayout, DockTarget, DockingError, FloatingBounds, GroupId, ModalDialog, MonitorId, SavableCheck, ToolWindowEntry, ToolWindowId,
+    ToolWindowNavigation, ToolWindowSaving, ToolWindowText, WindowActivation, dock_layout::MINIMUM_SHARE, text_field_in_use::TextFieldInUse,
+    tool_window_in_use::ToolWindowInUse,
 };
 
 /// A tool window a feature registered, with the place it has when first shown.
@@ -135,12 +136,14 @@ pub enum DockingEvent {
 /// The registered tool windows and their [`DockLayout`]. Every change comes from a command, so agents can make
 /// the same changes (AGENTS.md rule 22).
 ///
-/// A feature that wants a tool window to be seen, its own or that of another feature, has two ways:
+/// A feature that wants a tool window to be seen, its own or that of another feature, has these ways:
 ///
 /// - The user asks for the window: [`DockingService::show`] shows it, slides it out when it is auto-hidden, and moves the focus to it.
 /// - Something that goes on by itself has news in it, such as a build that failed: [`DockingService::bring_forward`] puts it where it can be seen, sliding it
 ///   out when it is auto-hidden, and leaves the focus where the user works. A feature that only knows the identifier of another one's window takes
 ///   [`DockingError::UnknownToolWindow`] for an answer, because that feature may not be there.
+/// - The user waits for something that ends with what is in the window: [`DockingService::show_to_waiting_user`] shows it with the focus while they are there
+///   to see it. When an agent started that work, [`DockingService::bring_forward_beside_user`] shows it only where it is in nobody's way.
 #[derive(Debug)]
 pub struct DockingService {
     /// Where every tool window is.
@@ -291,6 +294,49 @@ impl DockingService {
     ///
     /// Returns [`DockingError::UnknownToolWindow`] when no such tool window is registered; nothing has changed then.
     pub fn bring_forward(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        if self.put_in_front(id, context)? {
+            self.active = Some(id);
+            Self::request_focus(id, context);
+        }
+        context.notify();
+        Ok(())
+    }
+
+    /// Brings `id` forward as [`Self::bring_forward`] does, unless the tool window the user works in would go out of sight for it: then nothing changes. It is
+    /// for what an agent started, which takes neither the focus nor the window in front from the user (TESTEXP-032).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] when no such tool window is registered; nothing has changed then.
+    pub fn bring_forward_beside_user(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        let before = (self.layout.clone(), self.slid_out);
+        if self.put_in_front(id, context)? {
+            (self.layout, self.slid_out) = before;
+            return Ok(());
+        }
+        context.notify();
+        Ok(())
+    }
+
+    /// Shows `id` as [`Self::show`] does to a user who waited for what is in it, such as the errors that kept their tests from running (TESTEXP-032). While
+    /// they work in another program or a dialog is open, it only comes forward as with [`Self::bring_forward`], so that no key they press goes where they do
+    /// not look.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] when no such tool window is registered; nothing has changed then.
+    pub fn show_to_waiting_user(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        let is_user_here = context.windows().is_empty() || WindowActivation::is_any_active(context);
+        if is_user_here && !ModalDialog::is_any_open(context) { self.show(id, context) } else { self.bring_forward(id, context) }
+    }
+
+    /// Puts `id` in front as [`Self::bring_forward`] says, without telling anybody, and returns whether the tool window the user works in went out of sight for
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownToolWindow`] when no such tool window is registered; nothing has changed then.
+    fn put_in_front(&mut self, id: ToolWindowId, app: &App) -> Result<bool, DockingError> {
         let place = self.registered(id)?.default_place;
         let in_front = self.layout.group_of(id).and_then(|group| self.layout.shown_window(group));
         self.layout.show(id, place);
@@ -300,13 +346,8 @@ impl DockingService {
         if is_auto_hidden {
             self.slid_out = Some(id);
         }
-        let in_use = ToolWindowInUse::current(context).filter(|current| *current != id);
-        if in_use.is_some() && [covered, slid_in].contains(&in_use) {
-            self.active = Some(id);
-            Self::request_focus(id, context);
-        }
-        context.notify();
-        Ok(())
+        let in_use = ToolWindowInUse::current(app).filter(|current| *current != id);
+        Ok(in_use.is_some() && [covered, slid_in].contains(&in_use))
     }
 
     /// Returns whether the window of the floating group `group` takes the focus when it opens: only when it shows the active tool window, and not when that

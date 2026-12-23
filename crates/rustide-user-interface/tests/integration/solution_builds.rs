@@ -127,6 +127,34 @@ fn hold_when_features_hold_builds_off_should_name_a_reason_until_all_have_let_go
     assert_eq!((with_the_other, at_last), (Some("The program is being measured."), None));
 }
 
+/// Covers TESTEXP-032 of specs/test/test-explorer.md: a feature that builds as a step of its own work marks that build, for as long as it starts it and no
+/// longer, also when a step is inside another one. Nobody who observes the record is told of it.
+#[test]
+fn as_step_when_a_build_is_started_in_it_should_mark_it_until_the_work_returns() {
+    // Arrange
+    let context = TestAppContext::single();
+    let builds = context.update(SolutionBuilds::global);
+    let changes = Rc::new(Cell::new(0_usize));
+    let counted = Rc::clone(&changes);
+    let _subscription = context.update(|app| app.observe(&builds, move |_, _| counted.set(counted.get() + 1)));
+
+    // Act
+    let before = context.read(SolutionBuilds::is_step);
+    let (inside, inner, after_the_inner) = context.update(|app| {
+        SolutionBuilds::as_step(app, |step_app| {
+            let inside = SolutionBuilds::is_step(step_app);
+            let inner = SolutionBuilds::as_step(step_app, |inner_app| SolutionBuilds::is_step(inner_app));
+            (inside, inner, SolutionBuilds::is_step(step_app))
+        })
+    });
+    context.run_until_parked();
+    let after = context.read(SolutionBuilds::is_step);
+
+    // Assert
+    assert_eq!((before, inside, inner, after_the_inner, after), (false, true, true, true, false));
+    assert_eq!(changes.get(), 0);
+}
+
 /// Those who show whether a build can start are told when that changes.
 #[test]
 fn hold_when_the_first_hold_begins_or_the_last_one_ends_should_tell_the_observers() {
