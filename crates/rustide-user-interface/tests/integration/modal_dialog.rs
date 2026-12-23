@@ -318,6 +318,7 @@ fn close_when_the_view_is_being_created_should_leave_no_window() {
                 Empty
             },
         )
+        .expect("nothing keeps the dialog from opening")
     });
     dialog.set(opened);
     shell.context().run_until_parked();
@@ -515,6 +516,7 @@ fn open_resizable_when_called_should_open_a_window_that_the_user_can_resize() {
     let dialog = shell.context().update(|app| {
         let smallest = size(px(200.0), px(100.0));
         ModalDialog::open_resizable(app, "Resizable".into(), Rc::new(|_: &mut App| {}), smallest, move |_, _| huge, |_, _| Empty)
+            .expect("nothing keeps the dialog from opening")
     });
     shell.context().run_until_parked();
 

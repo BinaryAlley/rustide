@@ -10,7 +10,7 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogGiveUp, DialogKey, ModalDialog, TextField, TextFieldEvent, dialog_frame,
+    ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogError, DialogGiveUp, DialogKey, ModalDialog, TextField, TextFieldEvent, dialog_frame,
     dialog_text_box, dialog_text_field_style, move_focus, radio_button, to_color, to_pixels,
 };
 
@@ -44,8 +44,12 @@ pub(crate) struct IdentityDialog {
 }
 
 impl IdentityDialog {
-    /// Opens the window for the form that `service` has. Without a main window there is none, and the form is the whole dialog.
-    pub(crate) fn open(service: &Entity<GitService>, app: &mut App) -> Option<ModalDialog> {
+    /// Opens the window for the form that `service` gets. Without a main window there is none, and the form is the whole dialog.
+    ///
+    /// # Errors
+    ///
+    /// Returns why no dialog may open now (OPTIONS-005). The service gets no form then.
+    pub(crate) fn open(service: &Entity<GitService>, app: &mut App) -> Result<Option<ModalDialog>, DialogError> {
         let service = service.clone();
         ModalDialog::open(
             app,

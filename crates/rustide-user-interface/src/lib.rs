@@ -342,7 +342,7 @@ pub use edit_menu::outlining_menu_items;
 pub use edit_target::EditTarget;
 pub use editor_font::{character_width, editor_font};
 pub use environment_general_page::register_environment_general_page;
-pub use error::{DebugServiceError, DockingError, DocumentError, QuestionError, RegistrationError};
+pub use error::{DebugServiceError, DialogError, DockingError, DocumentError, QuestionError, RegistrationError};
 pub use error_list_commands::{ERROR_LIST_KEY_CONTEXT, OPEN_ENTRY, SELECT_ALL_ENTRIES, SELECT_ENTRY, TOGGLE_ERRORS, TOGGLE_MESSAGES, TOGGLE_WARNINGS};
 pub use error_list_rows::ErrorListRows;
 pub use error_list_service::{ErrorListService, severity_name};

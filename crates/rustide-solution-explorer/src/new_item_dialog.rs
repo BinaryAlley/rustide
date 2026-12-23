@@ -9,7 +9,7 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogGiveUp, DialogKey, ModalDialog, TextField, TextFieldEvent, dialog_frame,
+    ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogError, DialogGiveUp, DialogKey, ModalDialog, TextField, TextFieldEvent, dialog_frame,
     dialog_text_box, dialog_text_field_style, move_focus, shorten_in_middle, text_width, to_pixels,
 };
 
@@ -43,8 +43,12 @@ pub(crate) struct NewItemDialog {
 }
 
 impl NewItemDialog {
-    /// Opens the window for the form that `explorer` has. Without a main window there is none, and the form is the whole dialog.
-    pub(crate) fn open(explorer: &Entity<SolutionExplorer>, app: &mut App) -> Option<ModalDialog> {
+    /// Opens the window for the form that `explorer` gets. Without a main window there is none, and the form is the whole dialog.
+    ///
+    /// # Errors
+    ///
+    /// Returns why no dialog may open now (OPTIONS-005). The explorer gets no form then.
+    pub(crate) fn open(explorer: &Entity<SolutionExplorer>, app: &mut App) -> Result<Option<ModalDialog>, DialogError> {
         let explorer = explorer.clone();
         ModalDialog::open(
             app,

@@ -28,6 +28,14 @@ pub enum DebugServiceError {
     Session(#[from] DebugSessionError),
 }
 
+/// Why a dialog was not opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum DialogError {
+    /// The options window is open, which an agent's dialog must not cover (OPTIONS-005).
+    #[error("the Options window is open; the user has to close it first")]
+    OptionsWindowOpen,
+}
+
 /// Why a docking layout change cannot be made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DockingError {

@@ -105,11 +105,8 @@ impl EditorView {
             return Ok(());
         }
         let caret_line = self.model_mut()?.caret_line();
-        self.go_to_line = Some(GoToLineForm { text: caret_line.get().saturating_add(1).to_string(), window: None });
-        let window = GoToLineDialog::open(&context.entity(), context);
-        if let Some(form) = &mut self.go_to_line {
-            form.window = window;
-        }
+        let window = GoToLineDialog::open(&context.entity(), context).map_err(|error| error.to_string())?;
+        self.go_to_line = Some(GoToLineForm { text: caret_line.get().saturating_add(1).to_string(), window });
         context.notify();
         Ok(())
     }

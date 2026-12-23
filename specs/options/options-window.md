@@ -56,7 +56,11 @@ choice of this project).
 - **OPTIONS-005** (stage 1) — **Modal.** While it is open, the main window and all floating windows take no clicks or
   keys (public documentation for dialogs in general). Everything behind it goes on: documents are drawn, builds, Git
   operations and agents keep working (AGENTS.md rule 24; decision). An agent's command that would open another dialog,
-  such as the save prompt, is refused with a message that says which window is open (decision).
+  such as the save prompt, is refused with a message that says which window is open (decision). That holds for every
+  dialog, also those of features, and a refused command leaves nothing of its dialog behind. A dialog that would open
+  later for what an agent started, such as the one for the author of commits after Git refused a commit (GITBASE-043),
+  does not open either: what the agent started ends as after Cancel in that dialog. The user's own dialogs, and those
+  that Rustide opens by itself, open as always (decision, 2026-12-23).
 - **OPTIONS-006** (stage 1) — When Rustide has to close while the window is open, for example because the computer shuts
   down, the window's changes are dropped as with Cancel (decision). A wish to close it that can wait, such as the close
   row of the taskbar button, closes nothing while the window is open and brings the window to the front, as with any

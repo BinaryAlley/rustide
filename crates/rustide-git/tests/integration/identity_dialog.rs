@@ -1,7 +1,7 @@
 //! Integration tests for the dialog for the name and e-mail address of commits (specs/git/shared-behavior.md, GITBASE-043 and GITBASE-096):
 //! first by command and without a window, as automation uses it, then with its keys and buttons in a window.
 
-use std::fs;
+use std::{collections::BTreeSet, fs};
 
 use gpui::{Bounds, KeyDownEvent, Keystroke, Modifiers, Pixels, VisualTestContext, px, size};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandOrigin, CommandOutcome, PermissionNeed};
@@ -1185,4 +1185,39 @@ fn open_identity_dialog_when_there_is_no_usable_repository_should_refuse_in_ever
     let while_reading = reading.run(OPEN, &[]);
     assert!(!refusal(&while_reading).is_empty(), "while the repository is still read: {while_reading:?}");
     assert_eq!(identity(&reading), Value::Null);
+}
+
+/// Covers OPTIONS-005 and GITBASE-043: when Git refuses a commit for want of an author, the dialog opens for whoever started the commit, unless that is an
+/// agent while the options window is open. The commit has failed either way, and the bar says why.
+#[test]
+fn commit_when_git_does_not_know_the_author_should_show_no_dialog_of_an_agent_over_the_options_window() {
+    let cases = [
+        (CommandOrigin::User, false, true),
+        (CommandOrigin::User, true, true),
+        (CommandOrigin::Agent(None), false, true),
+        (CommandOrigin::Agent(None), true, false),
+    ];
+    for (origin, is_options_open, is_shown) in cases {
+        // Arrange
+        let snapshot = snapshot_of(vec![modified()]);
+        let mut shell = shell_with(&snapshot, "the message").expect("the repository is read");
+        let options = if is_options_open { shell.run("tools.options", &[]) } else { CommandOutcome::Completed };
+
+        // Act
+        let started = shell.context.update(|app| {
+            let permissions: BTreeSet<&'static str> = ["Commit"].into_iter().collect();
+            CommandDispatcher::run_with_permissions(app, origin, permissions, |commit_app| {
+                CommandDispatcher::run(CommandId::new("git.commit-all"), &CommandArguments::default(), commit_app)
+            })
+        });
+        let ended = shell.end_next_operation(unknown_author(), &snapshot);
+
+        // Assert
+        let case = format!("{origin:?}, the options window is open: {is_options_open}");
+        assert_eq!(options, CommandOutcome::Completed, "{case}");
+        assert!(number(&started).is_some(), "{case}: {started:?}");
+        assert_eq!(ended, Ok(()), "{case}");
+        assert_eq!(identity(&shell) != Value::Null, is_shown, "{case}: {}", identity(&shell));
+        assert_eq!(field(&shell.repository(), "/message/kind"), Some(json!("warning")), "{case}");
+    }
 }

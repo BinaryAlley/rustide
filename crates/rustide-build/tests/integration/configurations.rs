@@ -11,7 +11,7 @@ use std::{
 
 use gpui::{AnyWindowHandle, AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use rustide_build::{BuildOptions, register_build};
-use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DockingService, DocumentWell, MainWindow, SolutionService, StatePart, StateRegistry, StatusMessage, install_key_bindings,
@@ -2078,4 +2078,55 @@ fn dialogs_when_window_is_open_should_handle_keys_slow_clicks_and_the_remove_que
         "Esc in the rename box puts the name back"
     );
     assert_eq!(edit_closed, Value::Null);
+}
+
+/// Runs `id` with the name-and-value argument pairs as an AI agent does.
+fn run_as_an_agent(shell: &ConfigShell, id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+    let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
+    let outcome = shell.context.update(|app| {
+        CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| CommandDispatcher::run(CommandId::new(id), &arguments, agent_app))
+    });
+    shell.context.run_until_parked();
+    outcome
+}
+
+/// Returns whether `outcome` is a refusal that names the options window.
+fn is_refused_for_the_options_window(outcome: &CommandOutcome) -> bool {
+    matches!(outcome, CommandOutcome::Failed { message } if message.contains("Options"))
+}
+
+/// Covers OPTIONS-005: while the options window is open, a command of an agent opens neither the Configuration Manager nor a dialog over it, and changes
+/// nothing. The same commands of the user go on opening them.
+#[test]
+fn manager_commands_when_an_agent_runs_them_while_the_options_window_is_open_should_open_no_dialog() {
+    // Arrange
+    let shell = standard_shell();
+    let dialogs = [
+        ("build.manager-choose-solution-configuration", "<New...>"),
+        ("build.manager-choose-solution-platform", "<New...>"),
+        ("build.manager-choose-solution-configuration", "<Edit...>"),
+        ("build.manager-choose-solution-platform", "<Edit...>"),
+    ];
+    let options = shell.run("tools.options");
+    let closed = manager(&shell);
+
+    // Act
+    let manager_of_the_agent = run_as_an_agent(&shell, "build.configuration-manager", &[]);
+    let after_the_agent = manager(&shell);
+    let manager_of_the_user = shell.run("build.configuration-manager");
+    let open = manager(&shell);
+    let of_the_agent = dialogs.map(|(command, name)| (command, name, run_as_an_agent(&shell, command, &[("name", name)]), manager(&shell)));
+    let of_the_user = run_with(&shell, "build.manager-choose-solution-configuration", &[("name", "<New...>")]);
+
+    // Assert
+    assert_eq!(options, CommandOutcome::Completed);
+    assert!(is_refused_for_the_options_window(&manager_of_the_agent), "{manager_of_the_agent:?}");
+    assert_eq!(after_the_agent, closed);
+    assert_eq!((manager_of_the_user, open.get("isOpen")), (CommandOutcome::Completed, Some(&json!(true))));
+    for (command, name, outcome, state) in of_the_agent {
+        assert!(is_refused_for_the_options_window(&outcome), "{command} {name}: {outcome:?}");
+        assert_eq!(state, open, "{command} {name}");
+    }
+    assert_eq!(of_the_user, CommandOutcome::Completed);
+    assert_ne!(manager_field(&shell, "newConfiguration"), Value::Null, "the user gets the dialog");
 }

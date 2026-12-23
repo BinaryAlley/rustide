@@ -10,9 +10,9 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogGiveUp, DialogKey, ListScrollBar, MenuChoice, MenuPopup, MenuPopupEvent, ModalDialog,
-    SortDirection, TextField, TextFieldEvent, dialog_frame, dialog_text_box, dialog_text_field_style, move_focus, pointer_capture, to_color, to_pixels,
-    triangle,
+    ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogError, DialogGiveUp, DialogKey, ListScrollBar, MenuChoice, MenuPopup, MenuPopupEvent,
+    ModalDialog, SortDirection, TextField, TextFieldEvent, dialog_frame, dialog_text_box, dialog_text_field_style, move_focus, pointer_capture, to_color,
+    to_pixels, triangle,
 };
 
 use crate::{
@@ -50,7 +50,11 @@ fn service_command(service: &Entity<ConfigurationService>, command: CommandId) -
 }
 
 /// Opens the Configuration Manager dialog for `service`.
-pub(crate) fn open_manager(service: &Entity<ConfigurationService>, app: &mut App) -> Option<ModalDialog> {
+///
+/// # Errors
+///
+/// Returns why no dialog may open now (OPTIONS-005).
+pub(crate) fn open_manager(service: &Entity<ConfigurationService>, app: &mut App) -> Result<Option<ModalDialog>, DialogError> {
     let service_for_dialog = service.clone();
     let smallest = {
         let metrics = &ActiveTheme::of(app).metrics;
@@ -70,7 +74,15 @@ pub(crate) fn open_manager(service: &Entity<ConfigurationService>, app: &mut App
 }
 
 /// Opens the New Configuration dialog for `service` with `state`.
-pub(crate) fn open_new_configuration(service: &Entity<ConfigurationService>, state: &NewConfigurationState, app: &mut App) -> Option<ModalDialog> {
+///
+/// # Errors
+///
+/// Returns why no dialog may open now (OPTIONS-005).
+pub(crate) fn open_new_configuration(
+    service: &Entity<ConfigurationService>,
+    state: &NewConfigurationState,
+    app: &mut App,
+) -> Result<Option<ModalDialog>, DialogError> {
     let title = if state.target.is_none() { "New Solution Configuration" } else { "New Project Configuration" };
     let service_for_dialog = service.clone();
     ModalDialog::open(
@@ -83,7 +95,11 @@ pub(crate) fn open_new_configuration(service: &Entity<ConfigurationService>, sta
 }
 
 /// Opens the New Platform dialog for `service` with `state`.
-pub(crate) fn open_new_platform(service: &Entity<ConfigurationService>, state: &NewPlatformState, app: &mut App) -> Option<ModalDialog> {
+///
+/// # Errors
+///
+/// Returns why no dialog may open now (OPTIONS-005).
+pub(crate) fn open_new_platform(service: &Entity<ConfigurationService>, state: &NewPlatformState, app: &mut App) -> Result<Option<ModalDialog>, DialogError> {
     let title = if state.target.is_none() { "New Solution Platform" } else { "New Project Platform" };
     let service_for_dialog = service.clone();
     ModalDialog::open(
@@ -96,7 +112,11 @@ pub(crate) fn open_new_platform(service: &Entity<ConfigurationService>, state: &
 }
 
 /// Opens the Edit dialog for `service` with `state`.
-pub(crate) fn open_edit(service: &Entity<ConfigurationService>, state: &EditState, app: &mut App) -> Option<ModalDialog> {
+///
+/// # Errors
+///
+/// Returns why no dialog may open now (OPTIONS-005).
+pub(crate) fn open_edit(service: &Entity<ConfigurationService>, state: &EditState, app: &mut App) -> Result<Option<ModalDialog>, DialogError> {
     let title = edit_title(state);
     let service_for_dialog = service.clone();
     ModalDialog::open(

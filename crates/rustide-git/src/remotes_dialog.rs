@@ -10,8 +10,8 @@ use gpui::{
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DialogGiveUp, DialogKey, ModalDialog, TextField, dialog_frame, dialog_text_box, dialog_text_field_style, move_focus,
-    to_color, to_pixels,
+    ActiveTheme, CommandDispatcher, DialogError, DialogGiveUp, DialogKey, ModalDialog, TextField, dialog_frame, dialog_text_box, dialog_text_field_style,
+    move_focus, to_color, to_pixels,
 };
 use serde_json::{Value, json};
 
@@ -42,11 +42,6 @@ pub(crate) struct RemotesDialogState {
 }
 
 impl RemotesDialogState {
-    /// Notes the window of the dialog.
-    pub(crate) fn set_window(&mut self, window: Option<ModalDialog>) {
-        self.window = window;
-    }
-
     /// Closes the window of the dialog.
     pub(crate) fn close(self, context: &mut App) {
         if let Some(window) = self.window {
@@ -101,20 +96,22 @@ impl GitService {
     }
 
     /// Shows the dialog for the repository's remotes, opening it when it is closed and bringing the open one to the front (GITREMOTE-060).
-    pub(crate) fn show_remotes_dialog(&mut self, context: &mut Context<'_, Self>) {
+    ///
+    /// # Errors
+    ///
+    /// Returns why no dialog may open now (OPTIONS-005). Nothing has changed then.
+    pub(crate) fn show_remotes_dialog(&mut self, context: &mut Context<'_, Self>) -> Result<(), DialogError> {
         if let Some(dialog) = &self.remotes.dialog {
             if let Some(window) = dialog.window {
                 window.bring_to_front(context);
             }
             context.notify();
-            return;
+            return Ok(());
         }
-        self.remotes.dialog = Some(RemotesDialogState { window: None });
-        let window = RemotesDialog::open(&context.entity(), context);
-        if let Some(dialog) = &mut self.remotes.dialog {
-            dialog.set_window(window);
-        }
+        let window = RemotesDialog::open(&context.entity(), context)?;
+        self.remotes.dialog = Some(RemotesDialogState { window });
         context.notify();
+        Ok(())
     }
 
     /// Closes the window of the dialog for the remotes, keeping its state for [`Self::hide_remotes_dialog`].
@@ -176,7 +173,11 @@ struct RemotesDialog {
 
 impl RemotesDialog {
     /// Opens the window for the remotes of `service`.
-    fn open(service: &Entity<GitService>, app: &mut App) -> Option<ModalDialog> {
+    ///
+    /// # Errors
+    ///
+    /// Returns why no dialog may open now (OPTIONS-005).
+    fn open(service: &Entity<GitService>, app: &mut App) -> Result<Option<ModalDialog>, DialogError> {
         let service = service.clone();
         ModalDialog::open(
             app,

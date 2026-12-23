@@ -9,7 +9,7 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogGiveUp, DialogKey, ModalDialog, TextField, TextFieldEvent, dialog_frame,
+    ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogError, DialogGiveUp, DialogKey, ModalDialog, TextField, TextFieldEvent, dialog_frame,
     dialog_text_box, dialog_text_field_style, move_focus, to_pixels,
 };
 
@@ -237,7 +237,11 @@ impl Render for SquashDialogView {
 }
 
 /// Opens the New Tag dialog for the form that `window` holds (GITHISTORY-060).
-pub(crate) fn open_new_tag_dialog(window: &Entity<GitRepositoryWindow>, app: &mut App) -> Option<ModalDialog> {
+///
+/// # Errors
+///
+/// Returns why no dialog may open now (OPTIONS-005).
+pub(crate) fn open_new_tag_dialog(window: &Entity<GitRepositoryWindow>, app: &mut App) -> Result<Option<ModalDialog>, DialogError> {
     let window = window.clone();
     ModalDialog::open(
         app,
@@ -251,7 +255,11 @@ pub(crate) fn open_new_tag_dialog(window: &Entity<GitRepositoryWindow>, app: &mu
 }
 
 /// Opens the Squash Commits dialog for the form that `window` holds (GITHISTORY-062).
-pub(crate) fn open_squash_dialog(window: &Entity<GitRepositoryWindow>, app: &mut App) -> Option<ModalDialog> {
+///
+/// # Errors
+///
+/// Returns why no dialog may open now (OPTIONS-005).
+pub(crate) fn open_squash_dialog(window: &Entity<GitRepositoryWindow>, app: &mut App) -> Result<Option<ModalDialog>, DialogError> {
     let window = window.clone();
     ModalDialog::open(
         app,

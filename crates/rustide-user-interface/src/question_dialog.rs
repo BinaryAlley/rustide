@@ -10,8 +10,8 @@ use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_theme::Theme;
 
 use crate::{
-    ANSWER_QUESTION, ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogGiveUp, DialogKey, ModalDialog, QuestionAnswer, QuestionId,
-    QuestionService,
+    ANSWER_QUESTION, ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogError, DialogGiveUp, DialogKey, ModalDialog, QuestionAnswer,
+    QuestionId, QuestionService,
     asked_question::AskedQuestion,
     comparison_commands::{NEXT_DIFFERENCE, PREVIOUS_DIFFERENCE},
     comparison_view::{ComparisonView, run_step},
@@ -46,7 +46,11 @@ pub(crate) struct QuestionDialog {
 
 impl QuestionDialog {
     /// Opens the dialog of `question`. When it cannot be opened, the question gets the way out, since nobody could see it.
-    pub(crate) fn open(question: Rc<AskedQuestion>, app: &mut App) -> Option<ModalDialog> {
+    ///
+    /// # Errors
+    ///
+    /// Returns why no dialog may open now.
+    pub(crate) fn open(question: Rc<AskedQuestion>, app: &mut App) -> Result<Option<ModalDialog>, DialogError> {
         let measured = Rc::clone(&question);
         if QuestionService::comparison(app).is_some() {
             let theme = ActiveTheme::of(app);

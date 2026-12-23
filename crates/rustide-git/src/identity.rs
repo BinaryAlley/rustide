@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use gpui::{App, Context, Entity};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
-use rustide_user_interface::{CommandDispatcher, MaybeStartingCommandHandler};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
+use rustide_user_interface::{CommandDispatcher, DialogError, MaybeStartingCommandHandler, ModalDialog};
 use serde_json::Value;
 
 use crate::{
@@ -115,7 +115,11 @@ impl GitService {
 
     /// Shows the dialog for the name and e-mail address of commits, opening it when it is closed and bringing the open one to the front. `retry` is the commit
     /// that Git refused for want of an author, when that is why the dialog opens (GITBASE-043).
-    pub(crate) fn show_identity_dialog(&mut self, retry: Option<PendingCommit>, context: &mut Context<'_, Self>) {
+    ///
+    /// # Errors
+    ///
+    /// Returns why no dialog may open now (OPTIONS-005). Nothing has changed then.
+    fn show_identity_dialog(&mut self, retry: Option<PendingCommit>, context: &mut Context<'_, Self>) -> Result<(), DialogError> {
         if let Some(form) = &mut self.identity.form {
             if let Some(retry) = retry {
                 form.set_retry(retry);
@@ -124,25 +128,32 @@ impl GitService {
                 window.bring_to_front(context);
             }
             context.notify();
-            return;
+            return Ok(());
         }
-        self.identity.form = Some(IdentityForm::new(retry));
-        let window = IdentityDialog::open(&context.entity(), context);
-        if let Some(form) = &mut self.identity.form {
-            form.set_window(window);
-        }
+        let window = IdentityDialog::open(&context.entity(), context)?;
+        let mut form = IdentityForm::new(retry);
+        form.set_window(window);
+        self.identity.form = Some(form);
         context.notify();
+        Ok(())
+    }
+
+    /// Shows the dialog for the commit `pending`, which Git refused for want of an author, unless `origin`, who started the commit, may not open a dialog
+    /// now (GITBASE-043, OPTIONS-005). The commit stays refused then, as the bar says.
+    pub(crate) fn show_identity_dialog_after_refusal(&mut self, origin: CommandOrigin, pending: PendingCommit, context: &mut Context<'_, Self>) {
+        // The commit ended later than its command, so the dialog is asked for on behalf of the one who ran that command.
+        let allowed = CommandDispatcher::run_for(context, origin, |app| ModalDialog::check_can_open(app));
+        if let Err(error) = allowed.and_then(|()| self.show_identity_dialog(Some(pending), context)) {
+            tracing::info!(%error, "the dialog for the author of commits stays closed");
+        }
     }
 
     /// Opens the dialog for the name and e-mail address of commits when no commit was refused (GITBASE-043).
     fn open_identity_dialog(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
-        if self.identity.form.is_some() {
-            self.show_identity_dialog(None, context);
-            return Ok(());
+        if self.identity.form.is_none() {
+            self.check_command(OperationCommand::SetIdentity, context)?;
         }
-        self.check_command(OperationCommand::SetIdentity, context)?;
-        self.show_identity_dialog(None, context);
-        Ok(())
+        self.show_identity_dialog(None, context).map_err(|error| error.to_string())
     }
 
     /// Puts `name` in the dialog's field (GITBASE-043).

@@ -2115,15 +2115,10 @@ impl GitRepositoryWindow {
     /// Opens the dialog that asks for the name and message of a new tag (GITHISTORY-060).
     fn show_new_tag_dialog(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let commit = self.target_commit(arguments)?.id;
+        // The dialog is asked for first, so that one that may not open now leaves no form behind (OPTIONS-005).
+        let dialog = open_new_tag_dialog(&context.entity(), context).map_err(|error| error.to_string())?;
         self.new_tag_form = Some(NewTagForm { commit, name: String::new(), message: String::new() });
-        let window = context.entity();
-        context.defer(move |deferred_app| {
-            let dialog = open_new_tag_dialog(&window, deferred_app);
-            window.update(deferred_app, |this, update_context| {
-                this.new_tag_dialog = dialog;
-                update_context.notify();
-            });
-        });
+        self.new_tag_dialog = dialog;
         context.notify();
         Ok(())
     }
@@ -2197,15 +2192,10 @@ impl GitRepositoryWindow {
             .map(|commit| commit.message.trim().to_owned())
             .collect::<Vec<_>>()
             .join("\n\n");
+        // The dialog is asked for first, so that one that may not open now leaves no form behind (OPTIONS-005).
+        let dialog = open_squash_dialog(&context.entity(), context).map_err(|error| error.to_string())?;
         self.squash_form = Some(SquashForm { commits: ordered, message });
-        let window = context.entity();
-        context.defer(move |deferred_app| {
-            let dialog = open_squash_dialog(&window, deferred_app);
-            window.update(deferred_app, |this, update_context| {
-                this.squash_dialog = dialog;
-                update_context.notify();
-            });
-        });
+        self.squash_dialog = dialog;
         context.notify();
         Ok(())
     }

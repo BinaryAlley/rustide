@@ -14,8 +14,8 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogGiveUp, DialogKey, ModalDialog, TextField, TextFieldEvent, dialog_drop_down_box,
-    dialog_frame, dialog_text_box, dialog_text_field_style, icon_of_size, move_focus, outlined_check_box, to_color, to_pixels,
+    ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogError, DialogGiveUp, DialogKey, ModalDialog, TextField, TextFieldEvent,
+    dialog_drop_down_box, dialog_frame, dialog_text_box, dialog_text_field_style, icon_of_size, move_focus, outlined_check_box, to_color, to_pixels,
 };
 
 use crate::{
@@ -114,8 +114,12 @@ impl fmt::Debug for BranchDialogView {
 }
 
 impl BranchDialogView {
-    /// Opens the window of the dialog for the form that `service` has (GITBRANCH-040, GITBRANCH-050).
-    pub(crate) fn open(service: &Entity<GitService>, is_new: bool, app: &mut App) -> Option<ModalDialog> {
+    /// Opens the window of the dialog for the form that `service` gets (GITBRANCH-040, GITBRANCH-050).
+    ///
+    /// # Errors
+    ///
+    /// Returns why no dialog may open now (OPTIONS-005). The service gets no form then.
+    pub(crate) fn open(service: &Entity<GitService>, is_new: bool, app: &mut App) -> Result<Option<ModalDialog>, DialogError> {
         let theme = ActiveTheme::of(app);
         let (title, width, height) = if is_new {
             (NEW_TITLE, theme.metrics.git_branch_create_dialog_width, theme.metrics.git_branch_create_dialog_height)

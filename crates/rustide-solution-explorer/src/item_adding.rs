@@ -14,7 +14,7 @@ use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
 use rustide_commands::{CommandArguments, CommandOrigin};
 use rustide_editor_view::new_file_contents_for;
 use rustide_platform::PathDestination;
-use rustide_user_interface::{CommandDispatcher, FileAccess, OPEN_FILE, StatusMessage, ToolWindowInUse, active_document};
+use rustide_user_interface::{CommandDispatcher, DialogError, FileAccess, OPEN_FILE, StatusMessage, ToolWindowInUse, active_document};
 use rustide_workspace::{NewItem, NodeId, NodeKey, SolutionNode, SolutionTree};
 
 use crate::{
@@ -127,7 +127,7 @@ impl SolutionExplorer {
         let Some(text) = arguments.get("name") else {
             FileAccess::now(context).check(place.folder(), None)?;
             place.check_first_file()?;
-            self.open_new_item_dialog(place, context);
+            self.open_new_item_dialog(place, context).map_err(|error| error.to_string())?;
             return Ok(None);
         };
         let items = parse_items(text)?;
@@ -149,17 +149,21 @@ impl SolutionExplorer {
     }
 
     /// Opens the dialog for new items at `place`, with the first name that nothing in the tree has there.
-    fn open_new_item_dialog(&mut self, place: NewItemPlace, context: &mut Context<'_, Self>) {
+    ///
+    /// # Errors
+    ///
+    /// Returns why no dialog may open now (OPTIONS-005). Nothing has changed then.
+    fn open_new_item_dialog(&mut self, place: NewItemPlace, context: &mut Context<'_, Self>) -> Result<(), DialogError> {
+        let window = NewItemDialog::open(&context.entity(), context)?;
         let tree = self.full_tree.as_ref().map(ExplorerTree::solution_tree);
         let taken = tree.and_then(|tree| tree.find(place.node()).map(|node_id| names_in(tree, node_id))).unwrap_or_default();
         let free = (1..=usize::MAX).map(|number| place.first_file_name(number)).find(|name| !taken.contains(&name.to_lowercase()));
-        self.new_item = Some(NewItemForm::new(place, free.unwrap_or_default()));
+        let mut form = NewItemForm::new(place, free.unwrap_or_default());
+        form.set_window(window);
+        self.new_item = Some(form);
         self.find_free_first_name(context);
-        let window = NewItemDialog::open(&context.entity(), context);
-        if let Some(form) = &mut self.new_item {
-            form.set_window(window);
-        }
         context.notify();
+        Ok(())
     }
 
     /// Asks the disk for the first name that is free, since the tree does not show everything, and puts it in the box unless the user has typed meanwhile.

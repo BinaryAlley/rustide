@@ -10,9 +10,10 @@ use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Empty, HeadlessAppContext, IntoElement, NoopTextSystem, Render, SharedString, TestAppContext,
     VisualTestContext, Window, div, px, size,
 };
+use rustide_commands::CommandOrigin;
 use rustide_theme::Theme;
 
-use crate::{ActiveTheme, DialogGiveUp, ModalDialog, dialog_frame};
+use crate::{ActiveTheme, CommandDispatcher, DialogError, DialogGiveUp, ModalDialog, dialog_frame, options_window::OptionsWindow};
 
 /// The titles of the dialogs that the user gave up, in order.
 type GivenUp = Rc<RefCell<Vec<String>>>;
@@ -41,8 +42,23 @@ fn open_main_window(context: &mut TestAppContext) -> AnyWindowHandle {
     main
 }
 
-/// Asks for a dialog titled `title`, whose giving up is recorded in `titles`.
+/// Who asks for a dialog, whether the options window is open then, and whether the dialog is refused (OPTIONS-005).
+const ASKERS: [(CommandOrigin, bool, bool); 6] = [
+    (CommandOrigin::User, false, false),
+    (CommandOrigin::User, true, false),
+    (CommandOrigin::Rustide, false, false),
+    (CommandOrigin::Rustide, true, false),
+    (CommandOrigin::Agent(None), false, false),
+    (CommandOrigin::Agent(None), true, true),
+];
+
+/// Asks for a dialog titled `title`, whose giving up is recorded in `titles`. A dialog that may not open is none, like one without a main window.
 fn open(title: &'static str, titles: &GivenUp, app: &mut App) -> Option<ModalDialog> {
+    ask(title, titles, app).ok().flatten()
+}
+
+/// Asks for a dialog titled `title`, whose giving up is recorded in `titles`, and returns what whoever asks is told.
+fn ask(title: &'static str, titles: &GivenUp, app: &mut App) -> Result<Option<ModalDialog>, DialogError> {
     let recorded = Rc::clone(titles);
     let give_up: DialogGiveUp = Rc::new(move |_| recorded.borrow_mut().push(title.to_owned()));
     let shown = Rc::clone(&give_up);
@@ -226,4 +242,59 @@ fn open_when_the_system_opens_no_window_should_give_up_once_and_go_on_with_the_n
         assert!(later.is_some());
         assert_eq!((context.update(|app| app.windows().len()), titles.borrow().len()), (2, 1), "next one waiting: {is_next_waiting}");
     }
+}
+
+/// Covers OPTIONS-005: a command of an agent gets no dialog while the options window is open, whichever way it asks, and nothing of the dialog is left.
+/// Everybody else gets theirs, so that what the user opens from the options window goes on working.
+#[test]
+fn open_when_the_options_window_is_open_should_refuse_an_agent_and_nobody_else() {
+    for (origin, is_options_open, is_refused) in ASKERS {
+        // Arrange
+        let mut context = TestAppContext::single();
+        let main: AnyWindowHandle = context.open_window(size(px(800.0), px(600.0)), |_, _| Empty).into();
+        let options = context.update(|app| {
+            app.set_global(ActiveTheme(Theme::dark()));
+            // Without a main window the options window is open and has no window of its own.
+            let opened = if is_options_open { OptionsWindow::open(app, None) } else { Ok(()) };
+            ModalDialog::set_main_window(app, main);
+            opened
+        });
+        let titles = GivenUp::default();
+
+        // Act
+        let (checked, plain, resizable) = context.update(|app| {
+            CommandDispatcher::run_for(app, origin, |asking_app| {
+                let checked = ModalDialog::check_can_open(asking_app);
+                let plain = ask("Plain", &titles, asking_app);
+                let (smallest, usual) = (size(px(200.0), px(100.0)), size(px(300.0), px(200.0)));
+                let resizable =
+                    ModalDialog::open_resizable(asking_app, "Resizable".into(), Rc::new(|_: &mut App| {}), smallest, move |_, _| usual, |_, _| Empty);
+                (checked, plain, resizable)
+            })
+        });
+        context.run_until_parked();
+
+        // Assert
+        let case = format!("{origin:?}, the options window is open: {is_options_open}");
+        let told = if is_refused { Err(DialogError::OptionsWindowOpen) } else { Ok(true) };
+        assert_eq!(options, Ok(()), "{case}");
+        assert_eq!(checked, told.map(drop), "{case}");
+        assert_eq!((plain.map(|dialog| dialog.is_some()), resizable.map(|dialog| dialog.is_some())), (told, told), "{case}");
+        let opened_count = if is_refused { 0 } else { 2 };
+        assert_eq!((windows_besides(&[main], &context).len(), is_blocked(main, &mut context)), (opened_count, Some(!is_refused)), "{case}");
+        assert!(titles.borrow().is_empty(), "{case}: nobody gave up");
+    }
+}
+
+/// Covers OPTIONS-005: the message says which window is open.
+#[test]
+fn to_string_when_the_options_window_keeps_a_dialog_from_opening_should_name_that_window() {
+    // Arrange
+    let error = DialogError::OptionsWindowOpen;
+
+    // Act
+    let message = error.to_string();
+
+    // Assert
+    assert!(message.contains("Options window"), "{message}");
 }

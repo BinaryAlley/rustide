@@ -1309,8 +1309,7 @@ impl GitService {
     /// Opens the dialog for the repository's remotes (GITREMOTE-060).
     fn open_remotes_dialog(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_manage_remotes()?;
-        self.show_remotes_dialog(context);
-        Ok(())
+        self.show_remotes_dialog(context).map_err(|error| error.to_string())
     }
 
     /// Returns why Open in Browser cannot run now, if so (GITREMOTE-021).
@@ -3140,7 +3139,7 @@ impl GitService {
             if is_refused_commit {
                 let pending = self.identity.refused_commit.take();
                 if is_current && let Some(pending) = pending {
-                    self.show_identity_dialog(Some(pending), context);
+                    self.show_identity_dialog_after_refusal(ended.started.origin, pending, context);
                 }
             }
         }

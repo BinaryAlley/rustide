@@ -10,8 +10,8 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::{LogicalPixels, Theme};
 
 use crate::{
-    ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogGiveUp, DialogKey, MenuChoice, MenuPopup, MenuPopupEvent, ModalDialog, RowExpansion,
-    SettingsRegistry, TreeRow, TreeView, TreeViewEvent, corner_grip, dialog_frame, icon, move_focus,
+    ActiveTheme, CommandDispatcher, DialogButton, DialogButtonRole, DialogError, DialogGiveUp, DialogKey, MenuChoice, MenuPopup, MenuPopupEvent, ModalDialog,
+    RowExpansion, SettingsRegistry, TreeRow, TreeView, TreeViewEvent, corner_grip, dialog_frame, icon, move_focus,
     options_commands::{ACCEPT_OPTIONS, CANCEL_OPTIONS, COLLAPSE_SECTION, EXPAND_SECTION, SEARCH_OPTIONS, SELECT_PAGE, SET_VALUE},
     options_contents::{ShownControl, ShownItem},
     options_page_view::OptionsPageView,
@@ -58,7 +58,11 @@ pub(crate) struct OptionsDialog {
 
 impl OptionsDialog {
     /// Opens the window as large as `last_size`, or as large as it is at first (OPTIONS-012, OPTIONS-014).
-    pub(crate) fn open(last_size: Option<Size<Pixels>>, app: &mut App) -> Option<ModalDialog> {
+    ///
+    /// # Errors
+    ///
+    /// Returns why no dialog may open now.
+    pub(crate) fn open(last_size: Option<Size<Pixels>>, app: &mut App) -> Result<Option<ModalDialog>, DialogError> {
         let metrics = ActiveTheme::of(app).metrics;
         let of = |width: LogicalPixels, height: LogicalPixels| size(px(width.get()), px(height.get()));
         let first_size = last_size.unwrap_or_else(|| of(metrics.options_window_width, metrics.options_window_height));

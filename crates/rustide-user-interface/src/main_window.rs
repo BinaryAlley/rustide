@@ -326,7 +326,12 @@ impl MainWindow {
         if let Some((_, dialog)) = self.question_dialog.take() {
             dialog.close(context);
         }
-        self.question_dialog = open.and_then(|question| Some((question.id, QuestionDialog::open(question, context)?)));
+        self.question_dialog = open.and_then(|question| {
+            let id = question.id;
+            // A question that must not cover the options window is refused before it is open (OPTIONS-005), so its dialog is not refused here.
+            let dialog = QuestionDialog::open(question, context).inspect_err(|error| tracing::warn!(%error, "a question has no dialog"));
+            Some((id, dialog.ok().flatten()?))
+        });
     }
 
     /// Returns the row that holds the menu strip, the Search button and the solution name badge.

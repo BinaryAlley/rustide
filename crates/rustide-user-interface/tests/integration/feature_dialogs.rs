@@ -61,7 +61,8 @@ impl FeatureDialogs {
         self.open_with(title, usual_size(), Rc::new(|_: &mut App| {}), app)
     }
 
-    /// Opens a dialog as [`FeatureDialogs::open`] does, as large as `dialog_size`. Giving up is recorded and then does `and_then`.
+    /// Opens a dialog as [`FeatureDialogs::open`] does, as large as `dialog_size`. Giving up is recorded and then does `and_then`. A dialog that may not
+    /// open is none, like one without a main window.
     pub(crate) fn open_with(&self, title: &'static str, dialog_size: Size<Pixels>, and_then: DialogGiveUp, app: &mut App) -> Option<ModalDialog> {
         let titles = Rc::clone(&self.given_up);
         let give_up: DialogGiveUp = Rc::new(move |give_up_app: &mut App| {
@@ -85,6 +86,8 @@ impl FeatureDialogs {
                 FeatureDialog { title, give_up: shown_give_up, buttons }
             },
         )
+        .ok()
+        .flatten()
     }
 
     /// Returns the titles of the dialogs that the user gave up, in order.

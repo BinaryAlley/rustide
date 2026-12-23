@@ -17,8 +17,8 @@ use rustide_text::{ByteOffset, TextEdit};
 use rustide_theme::LogicalPixels;
 use rustide_user_interface::{
     ActiveTheme, ChangedFileLister, ChangedFileSaver, ChangedFilesHook, ColumnSorting, CommandDispatcher, CommandEnablement, CommandHandler, DELETE_FILES,
-    DebugService, GroupPlace, ModalDialog, OpenSolutionSaves, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService, RegistrationError,
-    SolutionService, SortValue, StatePart, StateRegistry, ToolbarButton, ToolbarButtonBounds, ToolbarDropDownBox, ToolbarGroup, ToolbarItem,
+    DebugService, DialogError, GroupPlace, ModalDialog, OpenSolutionSaves, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService,
+    RegistrationError, SolutionService, SortValue, StatePart, StateRegistry, ToolbarButton, ToolbarButtonBounds, ToolbarDropDownBox, ToolbarGroup, ToolbarItem,
     register_changed_files, register_toolbar_group,
 };
 use rustide_workspace::{
@@ -1172,22 +1172,22 @@ impl ConfigurationService {
             dialog.close(app);
         }
         if self.manager.is_some() && self.dialogs.manager.is_none() {
-            self.dialogs.manager = configuration_dialogs::open_manager(service, app);
+            self.dialogs.manager = opened(configuration_dialogs::open_manager(service, app));
         }
         if let Some(state) = self.new_configuration.clone()
             && self.dialogs.new_configuration.is_none()
         {
-            self.dialogs.new_configuration = configuration_dialogs::open_new_configuration(service, &state, app);
+            self.dialogs.new_configuration = opened(configuration_dialogs::open_new_configuration(service, &state, app));
         }
         if let Some(state) = self.new_platform.clone()
             && self.dialogs.new_platform.is_none()
         {
-            self.dialogs.new_platform = configuration_dialogs::open_new_platform(service, &state, app);
+            self.dialogs.new_platform = opened(configuration_dialogs::open_new_platform(service, &state, app));
         }
         if let Some(state) = self.edit.clone()
             && self.dialogs.edit.is_none()
         {
-            self.dialogs.edit = configuration_dialogs::open_edit(service, &state, app);
+            self.dialogs.edit = opened(configuration_dialogs::open_edit(service, &state, app));
         }
     }
 
@@ -1268,6 +1268,7 @@ impl ConfigurationService {
     /// Opens the Configuration Manager dialog.
     fn open_manager(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_may_change(context)?;
+        check_can_open_dialog(context)?;
         self.open_list = None;
         self.manager = Some(ManagerState { selected_project: None, open_list: None, sort: None, widths: [None; 5] });
         self.new_configuration = None;
@@ -1350,8 +1351,14 @@ impl ConfigurationService {
     fn choose_manager_entry(&mut self, target: Option<PathBuf>, kind: EditKind, name: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_may_change(context)?;
         match name {
-            NEW_ROW => self.open_new_configuration_or_platform(target, kind),
-            EDIT_ROW => self.open_edit(target, kind),
+            NEW_ROW => {
+                check_can_open_dialog(context)?;
+                self.open_new_configuration_or_platform(target, kind)
+            }
+            EDIT_ROW => {
+                check_can_open_dialog(context)?;
+                self.open_edit(target, kind)
+            }
             _ => match (target, kind) {
                 (None, EditKind::Configurations) => self.choose_configuration(name, context),
                 (None, EditKind::Platforms) => self.choose_platform(name, context),
@@ -1623,6 +1630,18 @@ fn own_label_row(command: CommandId, label: &'static str, app: &App, has_submenu
 /// Returns whether `path` is among `only`, which `None` covers wholly.
 fn is_same_path_in_scope(path: &Path, only: Option<&[PathBuf]>) -> bool {
     only.is_none_or(|paths| paths.iter().any(|known| is_same_path(known, path)))
+}
+
+/// Checks that whoever runs the command may open a dialog now (OPTIONS-005). The dialogs open after their states are set, so a command that leads to one asks
+/// this before it changes anything.
+fn check_can_open_dialog(app: &App) -> Result<(), String> {
+    ModalDialog::check_can_open(app).map_err(|error| error.to_string())
+}
+
+/// Returns the dialog that was asked for, if it has a window. One that is refused has none; the commands that lead to a dialog ask
+/// [`check_can_open_dialog`] first, so that happens only to a state that was there before.
+fn opened(dialog: Result<Option<ModalDialog>, DialogError>) -> Option<ModalDialog> {
+    dialog.inspect_err(|error| tracing::debug!(%error, "a dialog of the configurations has no window")).ok().flatten()
 }
 
 /// Writes the changed solution and project files of `model` from what their fresh texts hold, those in `only` or all when it is `None`

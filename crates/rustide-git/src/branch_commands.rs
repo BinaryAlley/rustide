@@ -936,13 +936,11 @@ impl GitService {
         }
         self.check_command(OperationCommand::NewBranch, context)?;
         let snapshot = self.state().usable_snapshot()?.clone();
+        let window = BranchDialogView::open(&context.entity(), true, context).map_err(|error| error.to_string())?;
         self.ensure_branches_for_dialog(context);
-        let form = BranchDialogForm::new_branch(self.branches.listing(), &snapshot, base);
+        let mut form = BranchDialogForm::new_branch(self.branches.listing(), &snapshot, base);
+        form.window = window;
         self.branch_dialog = Some(form);
-        let window = BranchDialogView::open(&context.entity(), true, context);
-        if let Some(dialog) = &mut self.branch_dialog {
-            dialog.window = window;
-        }
         context.notify();
         Ok(())
     }
@@ -962,13 +960,11 @@ impl GitService {
         }
         self.check_command(OperationCommand::RenameBranch, context)?;
         self.state().usable_snapshot()?;
+        let window = BranchDialogView::open(&context.entity(), false, context).map_err(|error| error.to_string())?;
         self.ensure_branches_for_dialog(context);
-        let form = BranchDialogForm::rename(self.branches.listing(), branch);
+        let mut form = BranchDialogForm::rename(self.branches.listing(), branch);
+        form.window = window;
         self.branch_dialog = Some(form);
-        let window = BranchDialogView::open(&context.entity(), false, context);
-        if let Some(dialog) = &mut self.branch_dialog {
-            dialog.window = window;
-        }
         context.notify();
         Ok(())
     }

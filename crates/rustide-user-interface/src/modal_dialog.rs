@@ -8,7 +8,7 @@ use gpui::{
 };
 use rustide_platform::NativeWindow;
 
-use crate::WindowActivation;
+use crate::{CommandDispatcher, DialogError, WindowActivation, options_window::OptionsWindow};
 
 /// Above everything that a window draws, its menus and lists included.
 const BLOCKER_PRIORITY: usize = usize::MAX;
@@ -39,17 +39,22 @@ type DialogOpener = Box<dyn FnOnce(u64, AnyWindowHandle, &mut App)>;
 ///   window could not be opened, or every window that it could open over has closed before.
 /// - A key that is held down is none of the keys that close a dialog, so the key that opened it cannot close it (QUESTION-026). A control that is clicked has
 ///   no focus itself, but an element around it has, because gpui clicks the focused element when a key is released.
+/// - While the options window is open, no command of an agent gets a dialog, since it would cover that window and take the keys that the user types
+///   (OPTIONS-005). [`ModalDialog::open`] then returns [`DialogError::OptionsWindowOpen`] and has changed nothing. Whose command it is, is what
+///   [`CommandDispatcher::origin`] says when the dialog is asked for.
 ///
 /// # What a feature must do
 ///
 /// - Keep what the dialog is about as state, since there is no dialog without a main window, and agents need the state too. Its view only draws that.
 /// - Keep the returned value and close the dialog once the state says that it is over, the dialogs above it first.
+/// - Let the command that asked for the dialog fail with the error, and keep no state of a dialog that was refused. A feature that sets this state before it
+///   asks for the dialog, or asks for it later than the command runs, asks [`ModalDialog::check_can_open`] in the command, before it changes anything.
 ///
 /// ```
 /// use std::rc::Rc;
 ///
 /// use gpui::{App, Context, IntoElement, ParentElement as _, Render, Window, div, px, size};
-/// use rustide_user_interface::{DialogGiveUp, ModalDialog, dialog_frame};
+/// use rustide_user_interface::{DialogError, DialogGiveUp, ModalDialog, dialog_frame};
 ///
 /// struct AboutDialog {
 ///     give_up: DialogGiveUp,
@@ -65,8 +70,8 @@ type DialogOpener = Box<dyn FnOnce(u64, AnyWindowHandle, &mut App)>;
 ///     }
 /// }
 ///
-/// /// Opens the dialog. The caller keeps it, and closes it once its state says so.
-/// fn open_about(give_up: DialogGiveUp, app: &mut App) -> Option<ModalDialog> {
+/// /// Opens the dialog. The caller keeps it, and closes it once its state says so; its command fails with the error.
+/// fn open_about(give_up: DialogGiveUp, app: &mut App) -> Result<Option<ModalDialog>, DialogError> {
 ///     let shown = Rc::clone(&give_up);
 ///     ModalDialog::open(
 ///         app,
@@ -84,19 +89,37 @@ pub struct ModalDialog {
 }
 
 impl ModalDialog {
+    /// Checks that whoever runs the command that is running may open a dialog now (OPTIONS-005). [`ModalDialog::open`] checks this itself; a feature asks
+    /// when it has to know before it asks for the dialog.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DialogError::OptionsWindowOpen`] when an agent runs the command while the options window is open.
+    pub fn check_can_open(app: &App) -> Result<(), DialogError> {
+        OptionsWindow::check_may_open_dialog(CommandDispatcher::origin(app), app).map_err(|_| DialogError::OptionsWindowOpen)
+    }
+
     /// Opens a dialog titled `title` with the view that `build` creates, as large as `measure` says. `give_up` is called when the user closes the window, and
     /// when it cannot be opened. Returns `None`, and calls nothing, when there is no main window.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`ModalDialog::check_can_open`] returns. Nothing has changed then, and nothing is called.
     pub fn open<V: Render>(
         app: &mut App,
         title: SharedString,
         give_up: DialogGiveUp,
         measure: impl FnOnce(&Window, &App) -> Size<Pixels> + 'static,
         build: impl FnOnce(&mut Window, &mut Context<'_, V>) -> V + 'static,
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>, DialogError> {
         Self::open_window(app, DialogWindow { title, give_up, smallest: None, measure, build })
     }
 
     /// Opens a dialog like [`ModalDialog::open`], with edges and corners that the user can drag, down to the size `smallest` or that of a smaller screen.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`ModalDialog::check_can_open`] returns. Nothing has changed then, and nothing is called.
     pub fn open_resizable<V: Render>(
         app: &mut App,
         title: SharedString,
@@ -104,7 +127,7 @@ impl ModalDialog {
         smallest: Size<Pixels>,
         measure: impl FnOnce(&Window, &App) -> Size<Pixels> + 'static,
         build: impl FnOnce(&mut Window, &mut Context<'_, V>) -> V + 'static,
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>, DialogError> {
         Self::open_window(app, DialogWindow { title, give_up, smallest: Some(smallest), measure, build })
     }
 
@@ -121,16 +144,20 @@ impl ModalDialog {
         activate(window, app);
     }
 
-    /// Opens the window of `dialog` once its turn has come. Returns `None` when there is no main window.
+    /// Opens the window of `dialog` once its turn has come. Returns `None` when there is no main window. Every dialog opens here, so this is where one is
+    /// refused (OPTIONS-005).
     fn open_window<V: Render>(
         app: &mut App,
         dialog: DialogWindow<impl FnOnce(&Window, &App) -> Size<Pixels> + 'static, impl FnOnce(&mut Window, &mut Context<'_, V>) -> V + 'static>,
-    ) -> Option<Self> {
+    ) -> Result<Option<Self>, DialogError> {
+        Self::check_can_open(app)?;
         let give_up = Rc::clone(&dialog.give_up);
         let open: DialogOpener = Box::new(move |number, over, opener_app| dialog.open(number, over, opener_app));
         let (windows, active) = (app.windows(), app.active_window());
         let dialogs = app.default_global::<OpenDialogs>();
-        dialogs.main.filter(|main| windows.contains(main))?;
+        if !dialogs.main.is_some_and(|main| windows.contains(&main)) {
+            return Ok(None);
+        }
         dialogs.last_number += 1;
         let number = dialogs.last_number;
         let asked_in = dialogs.closed_over.or(active);
@@ -138,7 +165,7 @@ impl ModalDialog {
         app.refresh_windows();
         // The window that asks may be handling the click that led here, and can only be measured after that.
         app.defer(OpenDialogs::open_next);
-        Some(Self { number })
+        Ok(Some(Self { number }))
     }
 
     /// Closes the dialog, also while its window is still being opened. gpui then brings the window that it opened over to the front, with the keyboard

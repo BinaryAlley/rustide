@@ -78,10 +78,17 @@ impl OptionsWindow {
     ///
     /// # Errors
     ///
-    /// Returns that there is no entry `page`. Nothing has changed then.
+    /// Returns that there is no entry `page`, or why no dialog may open now. Nothing has changed then.
     pub(crate) fn open(app: &mut App, page: Option<&str>) -> Result<(), String> {
         let tree = OptionsTree::of(app);
         let wanted = page.map(|id| tree.find(id).ok_or_else(|| unknown_entry(id))).transpose()?;
+        // The dialog is asked for before anything changes, and shows what the window is once this is over.
+        let new_dialog = if Self::is_open(app) {
+            None
+        } else {
+            let last_size = app.try_global::<Self>().and_then(|window| window.size);
+            OptionsDialog::open(last_size, app).map_err(|error| error.to_string())?
+        };
         let window = app.default_global::<Self>();
         if window.selected.is_none()
             && let Some(first) = tree.first_page()
@@ -102,13 +109,8 @@ impl OptionsWindow {
             Self::note_shown_permissions(app);
             return Ok(());
         }
-        window.open = Some(OpenOptions::default());
-        let size = window.size;
+        window.open = Some(OpenOptions { dialog: new_dialog, ..OpenOptions::default() });
         Self::note_shown_permissions(app);
-        let dialog = OptionsDialog::open(size, app);
-        if let Some(open) = &mut app.default_global::<Self>().open {
-            open.dialog = dialog;
-        }
         Ok(())
     }
 
