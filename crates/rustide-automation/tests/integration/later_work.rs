@@ -61,6 +61,22 @@ fn register_dropping(app: &mut App) -> Result<Rc<RefCell<Vec<CommandOrigin>>>, C
     Ok(releases)
 }
 
+/// Registers [`DROPPING`], which here drops the last handle of something that is made now, in an update before the one of the request. Returns who was behind
+/// what ran when that was released.
+fn register_dropping_what_was_there(app: &mut App) -> Result<Rc<RefCell<Vec<CommandOrigin>>>, CommandError> {
+    let releases: Rc<RefCell<Vec<CommandOrigin>>> = Rc::default();
+    let noted = Rc::clone(&releases);
+    let kept = app.new(|_| "something that was there before the command");
+    app.observe_release(&kept, move |_, release_app| noted.borrow_mut().push(CommandDispatcher::origin(release_app))).detach();
+    let kept = RefCell::new(Some(kept));
+    let dropping: CommandHandler = Rc::new(move |_, _| {
+        drop(kept.take());
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(DROPPING, "Dropping"), Some(dropping))?;
+    Ok(releases)
+}
+
 /// Lets `client` run [`LEAVING`] on another thread while `context` answers, and returns the outcome.
 fn run_leaving_through(context: &TestAppContext, client: ChannelAutomationClient) -> Option<RunOutcome> {
     run_through(context, client, LEAVING)
@@ -107,6 +123,24 @@ fn send_when_something_that_the_command_dropped_is_released_should_do_that_for_t
     // Arrange
     let context = TestAppContext::single();
     let releases = context.update(register_dropping).expect("the id is new");
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+
+    // Act
+    let outcome = run_through(&context, client, DROPPING);
+
+    // Assert
+    assert!(matches!(outcome, Some(RunOutcome::Completed { .. })), "unexpected outcome: {outcome:?}");
+    assert!(matches!(releases.borrow().as_slice(), [CommandOrigin::Agent(Some(_))]), "who was behind the release: {:?}", releases.borrow());
+}
+
+/// Covers MCPOPTIONS-055 at the place that answers agents: what runs when something is released that was there before the agent's command, which dropped the
+/// last handle of it, is the agent's too. gpui releases it before it comes to anything that the command left.
+#[test]
+fn send_when_the_command_drops_something_made_before_its_update_should_release_it_for_the_agent() {
+    // Arrange
+    let context = TestAppContext::single();
+    let releases = context.update(register_dropping_what_was_there).expect("the id is new");
     let (client, answering) = context.update(start_automation);
     answering.detach();
 
