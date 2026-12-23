@@ -151,7 +151,8 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
 - **BUILDCONFIG-046** (stage 4) — **Remove** asks first, in a themed question with the name in it and the buttons
   "Remove" and "Cancel", Cancel being the default, since project settings can be lost (decision). The last remaining
   name cannot be removed: its button is disabled (observed). Removing the active one makes the first remaining one
-  active (inferred).
+  active (inferred). While a build runs or a program is debugged (BUILD-031), Remove cannot be answered: the answer
+  fails, saying which of the two goes on, and the question stays open (QUESTION-070; decision, 2026-12-23).
 - **BUILDCONFIG-047** (stage 4) — **Which names are allowed**: not empty, not one that exists already (ignoring case),
   and without `\ / : * ? " < > | ;` or a line break, since names become folder names and parts of the solution file
   (decision). While a name is not allowed, OK is disabled and a line under the box says why, in our own words. An empty

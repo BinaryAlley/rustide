@@ -637,6 +637,32 @@ fn edit_apply_rename_when_a_build_runs_should_fail_and_rename_nothing_until_it_h
     assert_eq!(configurations(&shell).get("configurations"), Some(&json!(["Debug", "Final"])));
 }
 
+/// Covers BUILD-031 and QUESTION-070 for a removal whose question was open when the build started: Remove removes nothing while the build runs, the answer
+/// fails and says why, and the same question stays open, so that it can be answered when the build has ended.
+#[test]
+fn answer_question_when_a_build_started_after_the_removal_was_asked_should_fail_and_keep_the_question_until_it_has_ended() {
+    // Arrange
+    let shell = BuildShell::new().expect("the shell can be set up");
+    let asked = run_with(&shell, "build.remove-configuration", &[("name", "Release")]);
+    let mut build = shell.start_build().expect("the build starts");
+    let read = || (configurations(&shell), shell.state_value("shell.question"));
+    let before = read();
+
+    // Act
+    let during = answer_question(&shell, "remove");
+
+    // Assert
+    let after = read();
+    build.send_response(rustide_host_protocol::BuildOutcome::Succeeded, [0; 4]).expect("the engine reads");
+    let end = shell.wait_for_end();
+    let afterwards = answer_question(&shell, "remove");
+    assert!(matches!(asked, CommandOutcome::Asked { .. }), "{asked:?}");
+    assert!(matches!(&during, CommandOutcome::Failed { message } if message.contains("A build is running")), "{during:?}");
+    assert_eq!(after, before);
+    assert_eq!((end.as_str(), afterwards), ("succeeded", CommandOutcome::Completed));
+    assert_eq!(configurations(&shell).get("configurations"), Some(&json!(["Debug"])));
+}
+
 /// Covers BUILDCONFIG-033, BUILDCONFIG-044, BUILDCONFIG-045, BUILDCONFIG-046 and BUILDCONFIG-061: the Edit Platform dialog, project Edit dialogs and the direct
 /// rename and remove commands work the same, and removal asks the question with the platform's title.
 #[test]

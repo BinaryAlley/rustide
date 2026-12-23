@@ -2608,7 +2608,7 @@ impl ConfigurationService {
         };
         let (checking_entity, checked_request) = (entity.clone(), request.clone());
         let check = move |answer, check_app: &mut App| {
-            if answer == REMOVE_ANSWER.id { checking_entity.read(check_app).check_removal_access(&checked_request, check_app) } else { Ok(()) }
+            if answer == REMOVE_ANSWER.id { checking_entity.read(check_app).check_removal(&checked_request, check_app) } else { Ok(()) }
         };
         let answered = move |answer, answer_app: &mut App| {
             if answer == REMOVE_ANSWER.id
@@ -2620,14 +2620,16 @@ impl ConfigurationService {
         QuestionService::ask_with_check(context, question, check, answered).map(drop).map_err(|error| error.to_string())
     }
 
-    /// Checks that whoever counts as answering Remove now may change the files that hold what `request` names, so that the question stays open for somebody
-    /// else when an agent may not (BUILDCONFIG-066). What can no longer be removed is no matter of access: carrying out the answer finds that.
+    /// Checks that Remove can be answered now, so that the question stays open otherwise: no build runs and nothing is debugged (BUILD-031), and whoever counts
+    /// as answering may change the files that hold what `request` names (BUILDCONFIG-066). What can no longer be removed is no matter for this check: carrying
+    /// out the answer finds that.
     ///
     /// # Errors
     ///
-    /// Returns which files are not the agent's to change, and why.
-    fn check_removal_access(&self, request: &RemovalRequest, app: &App) -> Result<(), String> {
+    /// Returns what goes on, or which files are not the agent's to change and why.
+    fn check_removal(&self, request: &RemovalRequest, app: &App) -> Result<(), String> {
         let Some(model) = &self.model else { return Ok(()) };
+        self.check_may_change(app)?;
         let mut trial = model.clone();
         if remove_requested(&mut trial, request).is_err() {
             return Ok(());
