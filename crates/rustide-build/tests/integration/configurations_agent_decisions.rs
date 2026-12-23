@@ -216,6 +216,27 @@ fn edit_remove_when_an_agent_removes_in_the_dialog_of_a_project_outside_its_fold
     assert_eq!(configurations_of(&shell, "Tools"), ["Debug", "Release"]);
 }
 
+/// Covers BUILDCONFIG-066 and QUESTION-022: the check of an agent's answer is about its folders only. When the name in the question is gone meanwhile, no
+/// answer is right any more: the question closes, nothing is removed, and the status bar says why.
+#[test]
+fn answer_question_when_the_name_is_gone_meanwhile_should_close_the_question_and_say_why_nothing_was_removed() {
+    // Arrange
+    let (files, shell) = shop_with_a_project_outside();
+    let tools = files.path(TOOLS).to_string_lossy().into_owned();
+    let asked = run_for(&shell, PERSON, &[], "build.remove-configuration", &[("name", "Release"), ("project", &tools)]);
+    let renamed = run_for(&shell, PERSON, &[], "build.rename-configuration", &[("oldName", "Release"), ("name", "Final"), ("project", &tools)]);
+
+    // Act
+    let answered = answer_for(&shell, AGENT, "remove");
+
+    // Assert
+    assert!(matches!(asked, CommandOutcome::Asked { .. }), "{asked:?}");
+    assert_eq!((renamed, answered), (CommandOutcome::Completed, CommandOutcome::Completed));
+    assert_eq!(question_number(&shell), None, "the question that is no longer true stayed open");
+    assert_eq!(configurations_of(&shell, "Tools"), ["Debug", "Final"]);
+    assert!(status(&shell).contains("Release"), "{}", status(&shell));
+}
+
 /// Covers BUILDCONFIG-054: a file that the save of an agent wrote no longer counts as changed although another one was left out. So the question before the
 /// solution closes names only the file that was left out, and the answer Save of a person writes it.
 #[test]

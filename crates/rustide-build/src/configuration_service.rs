@@ -12,7 +12,7 @@ use std::{
 
 use gpui::{App, AppContext as _, Bounds, Context, Entity, Global, Pixels, SharedString, Subscription, Task};
 use rustide_commands::{
-    AgentAccess, Command, CommandArguments, CommandId, CommandOrigin, CommandParameter, MenuCommandRow, MenuItem, ParameterKind, PermissionNeed,
+    AgentAccess, Command, CommandArguments, CommandId, CommandParameter,MenuCommandRow, MenuItem, ParameterKind, PermissionNeed,
 };
 use rustide_platform::{PathDestination, is_same_path};
 use rustide_text::{ByteOffset, TextEdit};
@@ -2568,33 +2568,37 @@ impl ConfigurationService {
             note: None,
             labels: vec![("remove", "Remove".into()), ("cancel", "Cancel".into())],
         };
-        let asked = request;
-        QuestionService::ask(context, question, move |answer, answer_app| {
-            if answer == REMOVE_ANSWER.id {
-                Self::remove_or_ask_again(&entity, asked, origin, answer_app);
+        let (checking_entity, checked_request) = (entity.clone(), request.clone());
+        let check = move |answer, check_app: &mut App| {
+            if answer == REMOVE_ANSWER.id { checking_entity.read(check_app).check_removal_access(&checked_request, check_app) } else { Ok(()) }
+        };
+        let answered = move |answer, answer_app: &mut App| {
+            if answer == REMOVE_ANSWER.id
+                && let Err(reason) = Self::update_command(&entity, answer_app, |this, removal_context| this.remove_now(&request, removal_context))
+            {
+                StatusMessage::set(answer_app, reason);
             }
-        })
-        .map(drop)
-        .map_err(|error| error.to_string())
+        };
+        QuestionService::ask_with_check(context, question, check, answered).map(drop).map_err(|error| error.to_string())
     }
 
-    /// Removes what `request` names after the question was answered Remove, on behalf of whoever counts as doing that now. When nothing is removed, the
-    /// status bar says why. When that happens to an agent which answered the question of `asking`, somebody else, the question is asked again for
-    /// `asking`, who can still answer it (BUILDCONFIG-066).
-    fn remove_or_ask_again(service: &Entity<Self>, request: RemovalRequest, asking: CommandOrigin, app: &mut App) {
-        let Err(reason) = Self::update_command(service, app, |this, context| this.remove_now(&request, context)) else { return };
-        StatusMessage::set(app, reason);
-        if CommandDispatcher::origin(app) == asking {
-            return;
+    /// Checks that whoever counts as answering Remove now may change the files that hold what `request` names, so that the question stays open for somebody
+    /// else when an agent may not (BUILDCONFIG-066). What can no longer be removed is no matter of access: carrying out the answer finds that.
+    ///
+    /// # Errors
+    ///
+    /// Returns which files are not the agent's to change, and why.
+    fn check_removal_access(&self, request: &RemovalRequest, app: &App) -> Result<(), String> {
+        let Some(model) = &self.model else { return Ok(()) };
+        let mut trial = model.clone();
+        if remove_requested(&mut trial, request).is_err() {
+            return Ok(());
         }
-        let asked_again =
-            CommandDispatcher::run_for(app, asking, |asking_app| Self::update_command(service, asking_app, |this, context| this.ask_removal(request, context)));
-        if let Err(error) = asked_again {
-            tracing::debug!(error, "the question before a removal is not asked again");
-        }
+        check_change(&FileAccess::now(app), model, &trial)
     }
 
-    /// Removes a configuration or platform after the question was answered Remove.
+    /// Removes a configuration or platform after the question was answered Remove. The access is checked here as well, since the facts can change while a
+    /// question is open (QUESTION-022).
     fn remove_now(&mut self, request: &RemovalRequest, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.change_model(context, |model| remove_requested(model, request))?;
         self.normalize_edit();
