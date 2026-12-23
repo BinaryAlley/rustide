@@ -532,7 +532,6 @@ impl ConfigurationService {
         let (configuration, platform) = (model.active_configuration.clone(), model.active_platform.clone());
         let project_paths: Vec<PathBuf> = model.projects.iter().map(|project| project.path.clone()).collect();
         self.model = Some(model);
-        self.project_destinations = HashMap::new();
         self.has_chosen_pair = false;
         self.open_list = None;
         self.spawn_project_configuration_reads(project_paths, context);
@@ -592,8 +591,9 @@ impl ConfigurationService {
     }
 
     /// Reads the configurations and platforms of the projects at `paths` in the background, finds out there where the paths lead, and updates the model when
-    /// they arrive.
+    /// they arrive. Until then nobody knows where the paths lead.
     fn spawn_project_configuration_reads(&mut self, paths: Vec<PathBuf>, context: &mut Context<'_, Self>) {
+        self.project_destinations = HashMap::new();
         if paths.is_empty() {
             return;
         }
