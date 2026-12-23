@@ -37,6 +37,7 @@ mod save_note;
 mod save_recovery;
 mod saved_version;
 mod saves_folder;
+mod shared_folder_file;
 mod system_watcher;
 mod taskbar_button_watch;
 #[cfg(windows)]
@@ -87,6 +88,7 @@ pub use resident_memory::resident_memory_bytes;
 pub use save_recovery::SaveRecovery;
 pub use saved_version::SavedVersion;
 pub use saves_folder::SavesFolder;
+pub use shared_folder_file::can_be_file_in_shared_folder;
 pub use taskbar_button_watch::TaskbarButtonWatch;
 pub use taskbar_progress::TaskbarProgress;
 pub use temporary_file::is_temporary_file;

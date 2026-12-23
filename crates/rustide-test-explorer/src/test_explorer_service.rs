@@ -1,6 +1,12 @@
 //! The [`TestExplorerService`] type.
 
-use std::{collections::HashMap, mem, path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    collections::HashMap,
+    mem,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
 
 use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
@@ -32,6 +38,11 @@ impl Global for MainTestExplorer {}
 
 /// Something that is done to the tests on a background thread.
 pub(crate) type ModelChange = Box<dyn FnOnce(&mut TestModel) + Send>;
+
+/// Returns the folder of the solution that is open in `solution`, if one is.
+pub(crate) fn solution_folder<'app>(solution: &Entity<SolutionService>, app: &'app App) -> Option<&'app Path> {
+    solution.read(app).session().map(|session| session.solution().folder())
+}
 
 /// Returns what a state holds of `text`, which a row has or lacks: its kept part, and whether it was cut (TESTEXP-130).
 fn kept_text(text: Option<&str>) -> (Option<&str>, bool) {
@@ -272,13 +283,14 @@ impl TestExplorerService {
         Ok(())
     }
 
-    /// Returns the file and the place of the test that `test.go-to-test` goes to: the one of the row the command acts on.
-    fn place_of(&self, arguments: &CommandArguments) -> Result<(PathBuf, SourcePosition), String> {
+    /// Returns the file and the place of the test that `test.go-to-test` goes to while the solution in `solution_folder` is open: the one of the row the
+    /// command acts on. A file that may not be opened counts as none (TESTEXP-027).
+    fn place_of(&self, arguments: &CommandArguments, solution_folder: Option<&Path>) -> Result<(PathBuf, SourcePosition), String> {
         let rows = self.rows_of(arguments)?;
         let [row] = rows.as_slice() else { return Err("Go To Test needs one selected test.".to_owned()) };
         let test = row.test.as_ref().ok_or_else(|| format!("{} is a group, not a test.", row.name))?;
-        let (path, line) = test.openable_source().ok_or_else(|| {
-            let reason = if test.source.is_some() { "what the test program names is no file of this computer" } else { "the test program does not name it" };
+        let (path, line) = test.openable_source(solution_folder).ok_or_else(|| {
+            let reason = if test.source.is_some() { "what the test program names is no file that Rustide opens" } else { "the test program does not name it" };
             format!("The source of {} is not known: {reason}.", test.fully_qualified_name)
         })?;
         Ok((path.to_path_buf(), SourcePosition { line, column: None }))
@@ -356,8 +368,8 @@ impl TestExplorerService {
         self.selection.count() == 1 && selected.is_some_and(|row| row.test.is_some())
     }
 
-    /// Returns the handlers of the commands that act on the tests of `service` without a window.
-    pub(crate) fn handlers(service: &Entity<Self>) -> Vec<(CommandId, CommandHandler)> {
+    /// Returns the handlers of the commands that act on the tests of `service` without a window, which are those of the solution that is open in `solution`.
+    pub(crate) fn handlers(service: &Entity<Self>, solution: &Entity<SolutionService>) -> Vec<(CommandId, CommandHandler)> {
         let handler = |handle: fn(&mut Self, &CommandArguments, &mut Context<'_, Self>) -> Result<(), String>| -> CommandHandler {
             let handling = service.clone();
             Rc::new(move |arguments, handler_app| handling.update(handler_app, |this, context| handle(this, arguments, context)))
@@ -366,9 +378,9 @@ impl TestExplorerService {
             this.change(|model| model.clear_results(None));
             Ok(())
         };
-        let going = service.clone();
+        let (going, open) = (service.clone(), solution.clone());
         let go_to_test: CommandHandler = Rc::new(move |arguments, handler_app| {
-            let (path, position) = going.read(handler_app).place_of(arguments)?;
+            let (path, position) = going.read(handler_app).place_of(arguments, solution_folder(&open, handler_app))?;
             FileAccess::now(handler_app).check(&path, None)?;
             open_main_at_place(&path, Some(position..position), handler_app)
         });

@@ -25,7 +25,7 @@ use crate::{
     TestExplorerOptions, TestExplorerService,
     details_split::DetailsSplit,
     open_menu::OpenMenu,
-    stack_trace::ShownStackTrace,
+    stack_trace::{ShownStackTrace, is_solution_file},
     test_columns::test_content,
     test_commands::{
         CLOSE_MENU, COLLAPSE, EXPAND, FILTER_BY_STATE, GO_TO_STACK_ENTRY, GO_TO_TEST, MOVE_DETAILS_BORDER, OPEN_CONTEXT_MENU, OPEN_OPTIONS_MENU,
@@ -33,6 +33,7 @@ use crate::{
     },
     test_counter::TestCounter,
     test_details::TestDetails,
+    test_explorer_service::solution_folder,
     test_rows::{TestRow, TestRows},
     test_run_service::{RunProgress, TestRunService},
     test_toolbar::{MenuButtons, details_items, run_items, view_items},
@@ -72,7 +73,7 @@ pub fn register_test_explorer(
     let service = TestExplorerService::global(app);
     let run = TestRunService::register(app, solution, &service, options)?;
     let window = app.new(|context| TestExplorerWindow::new((service.clone(), run), solution, docking, context));
-    let mut handlers = TestExplorerService::handlers(&service);
+    let mut handlers = TestExplorerService::handlers(&service, solution);
     handlers.extend(TestExplorerWindow::handlers(&window));
     handlers.push(options_handler());
     register_implemented(app, &handlers)?;
@@ -266,7 +267,7 @@ impl TestExplorerWindow {
         let line = lines.get(entry).ok_or_else(|| format!("The stack trace has no line {entry}: it shows {} lines.", lines.len()))?;
         // What is shown may not know yet whether this is a link, so the solution is asked about this one file.
         let tree = self.solution.read(app).tree();
-        let is_in_solution = |file: &Path| tree.as_ref().is_some_and(|solution| solution.contains_file(solution.root(), file));
+        let is_in_solution = |file: &Path| tree.as_ref().is_some_and(|solution| is_solution_file(file, solution));
         let (file, number) = line
             .place
             .clone()
@@ -458,7 +459,7 @@ impl TestExplorerWindow {
             "rows": rows,
             "message": list.message().map(SharedString::as_ref),
             "selectedCount": service.selection().count(),
-            "details": details.state(&toolbar_state(&details_items(app), app), &stack_trace),
+            "details": details.state(&toolbar_state(&details_items(app), app), &stack_trace, solution_folder(&self.solution, app)),
             "detailsPlace": details_place,
             "listShare": share_number(self.split.share()),
             "openMenu": open_menu,
@@ -521,13 +522,19 @@ impl Render for TestExplorerWindow {
             .child(TestCounter::render_all(&counters, &theme, window, context))
             .children(view_items(self.open_menu, &self.buttons, metrics, context));
         let status_line = self.render_status_line(&theme, context);
+        let folder = solution_folder(&self.solution, context).map(Path::to_path_buf);
         let details_pane = div()
             .id("test-explorer-details")
             .flex()
             .flex_col()
             .size_full()
             .child(div().id("test-explorer-details-toolbar").flex_none().child(tool_window_toolbar(details_items(context), context)))
-            .child(div().id("test-explorer-details-text").flex_1().min_h_0().overflow_y_scroll().child(details.render(&stack_trace, &theme, window, context)));
+            .child(div().id("test-explorer-details-text").flex_1().min_h_0().overflow_y_scroll().child(details.render(
+                (&stack_trace, folder.as_deref()),
+                &theme,
+                window,
+                context,
+            )));
         div()
             .id("test-explorer-window")
             .key_context(TEST_EXPLORER_KEY_CONTEXT)

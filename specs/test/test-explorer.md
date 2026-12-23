@@ -206,6 +206,10 @@ Each stage is useful alone, after the ones before it.
   is looked at by its name alone before anything asks the disk or the network about it. Only a path that is written whole
   and can be that of an ordinary file on this computer is used. A test with any other path (on another computer, a device, a pipe, a name that Windows keeps for a device, a path that is not whole) counts as
   a test without a source: nothing is opened, and the status bar says so.
+  One path more is used (decision, 2026-12-24): when the open solution lies on another computer, one that lies inside
+  the solution's folder by its name alone, after `.` and `..` are resolved in the text, so that a person whose solution
+  is on a network share reaches their sources. It is never a device, a pipe or a name that is kept for a device, nor in
+  any other folder of that computer. For a solution on this computer nothing changes.
 - **TESTEXP-028** (stage 4) — **Results of the last session.** When a solution is opened again, its tests show the
   results they had when it was closed, all as outdated (inferred from the operator's capture of 2026-12-22,
   2026-12-22-15-28-36.png: states and durations beside "Ready" and a dimmed Repeat Last Run, so no test had run in that
@@ -275,10 +279,13 @@ Each stage is useful alone, after the ones before it.
     No message box appears, and the Output window stays where it is (observed 2026-12-23, open question 17). This is the one
     exception to BUILDBASE-004. While the setting that shows the Error List when a build fails is off, nothing comes to the
     front (decision). While the user works in another program or answers a dialog, the Error List comes to the front of its
-    group and leaves the focus where it is (decision).
+    group and leaves the focus where it is (decision). When it covers or slides in the tool window that the user worked in
+    before the dialog opened, that window's focus inside the main window moves on to the Error List; the dialog stays in
+    front and keeps its keys (decision, accepted as it is, 2026-12-24).
   - **A run that an agent starts** takes neither the focus nor the front from the person (decision): when its build fails,
     the Error List comes to the front of its group without the focus, as after a build, and stays where it is when it would
-    cover, or slide in, the window that the person works in. The status line and the status bar say what happened all the
+    cover, or slide in, the window that the person works in. That holds too when the Error List is hidden at the edge at
+    which that window is docked, since it would slide out over it. The status line and the status bar say what happened all the
     same.
 - **TESTEXP-033** (stage 1) — **Results appear as they arrive**: each test's row, the groups above it, the counters, the
   details and the status line (observed). The window stays usable meanwhile (AGENTS.md rule 24).
@@ -378,11 +385,12 @@ Each stage is useful alone, after the ones before it.
   - **An entry** is a line of the stack trace that names a method and, after it, possibly a file and a line, as .NET
     writes it: `at Shop.Cart.Add(Int32 price) in C:\shop\Shop\Cart.cs:line 14`. The words before the method, before
     the file and before the number are the runtime's and differ with its language, so nothing depends on them. Every
-    other line is plain text. A file that is not written with its whole path or cannot be an ordinary file on this
-    computer (TESTEXP-027), and a line that is no number from 1 on, name no place. When the stack trace was cut (TESTEXP-130), its last line names no place either, since it may
+    other line is plain text. A file that is not written with its whole path, and a line that is no number from 1
+    on, name no place. When the stack trace was cut (TESTEXP-130), its last line names no place either, since it may
     lack its end.
   - **A link** is an entry whose file belongs to the open solution: a file of one of its projects, or of the solution
-    itself. A file that merely lies in the solution's folder, or anywhere else, makes no link. The whole line is the
+    itself. A file that merely lies in the solution's folder, or anywhere else, makes no link, and neither does one
+    that is not opened (TESTEXP-027). The whole line is the
     link, written as the test framework wrote it (TESTEXP-051), so it holds the number of the line.
     The solution is asked about each file off the UI thread. Until the answer is there, a moment after a result is
     shown for the first time, its entries are plain text; when the solution changes, they stay as they were until then.

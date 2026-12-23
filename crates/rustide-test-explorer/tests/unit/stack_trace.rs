@@ -6,6 +6,8 @@ use std::{
 };
 
 use rustide_workspace::fixtures::SampleSolutionLoad;
+#[cfg(windows)]
+use rustide_workspace::{SolutionFile, SolutionSession, SolutionTree};
 
 use super::{ShownStackTrace, StackTraceLine};
 use crate::result_text::{LONGEST_TEXT, ResultText, ResultTexts};
@@ -90,26 +92,47 @@ fn shown_when_a_line_names_no_place_should_show_it_as_plain_text() {
     }
 }
 
-/// Covers TESTEXP-052 and TESTEXP-027: an entry whose file is on another computer, is a pipe or a device, or has a name that Windows keeps for a device
-/// names no place, so that nothing asks anybody about that file.
+/// Returns the tree of the solution in `folder` whose solution file names `file`, which is written with its whole path.
+///
+/// # Panics
+///
+/// Panics when that is no solution, which makes the test fail.
+#[cfg(windows)]
+#[expect(clippy::expect_used, reason = "a solution that cannot be read must fail the test that needs it")]
+fn tree_of(folder: &str, file: &str) -> SolutionTree {
+    let text = format!("<Solution><Folder Name=\"/files/\"><File Path=\"{file}\" /></Folder></Solution>");
+    let solution = SolutionFile::parse(&Path::new(folder).join("Shop.slnx"), &text).expect("the text is a solution");
+    SolutionSession::new(solution).build_tree()
+}
+
+/// Covers TESTEXP-052 and TESTEXP-027: a line is no link when its file is on another computer or has a name that Windows keeps for a device, although the
+/// solution names that file, unless the solution lies on that computer with the file in its folder.
 #[cfg(windows)]
 #[test]
-fn shown_when_a_file_cannot_be_an_ordinary_one_of_this_computer_should_name_no_place() {
+fn shown_when_a_file_of_the_solution_may_not_be_opened_should_not_mark_its_line_as_a_link() {
     // Arrange
-    let files = [
-        r"\\server.invalid\share\Cart.cs",
-        "//server.invalid/share/Cart.cs",
-        r"\\?\UNC\server.invalid\share\Cart.cs",
-        r"\\.\pipe\rustide-no-such-pipe",
-        r"C:\shop\NUL.cs",
-        r"C:\shop\COM1\Cart.cs",
+    let shared = r"\\server.invalid\work\Shop";
+    let cases = [
+        (r"C:\shop", r"C:\shop\Cart.cs", true),
+        (r"C:\shop", r"C:\shop\NUL.cs", false),
+        (r"C:\shop", r"\\server.invalid\work\Shop\Cart.cs", false),
+        (shared, r"\\server.invalid\work\Shop\Cart.cs", true),
+        (shared, r"\\server.invalid\work\Shop\NUL.cs", false),
+        (shared, r"\\server.invalid\work\Other\Cart.cs", false),
+        (shared, r"C:\shop\Cart.cs", true),
     ];
 
-    // Act
-    let places = files.map(|file| (file, place_of(&format!("   at Shop.Cart.Add(Int32 price) in {file}:line 14"))));
+    for (folder, file, expected) in cases {
+        let tree = tree_of(folder, file);
+        let trace = ResultText::new(&format!("   at Shop.Cart.Add(Int32 price) in {file}:line 14"));
 
-    // Assert
-    assert_eq!(places, files.map(|file| (file, None)));
+        // Act
+        let lines = StackTraceLine::shown(&trace, Some(&tree));
+
+        // Assert
+        assert!(tree.contains_file(tree.root(), Path::new(file)), "{file} belongs to the solution in {folder}");
+        assert_eq!(lines.iter().map(|line| line.is_link).collect::<Vec<_>>(), [expected], "{file} in the solution in {folder}");
+    }
 }
 
 /// Covers TESTEXP-052: the entries whose method is in a namespace of a test framework or of the test platform are left out, with or without a file. A

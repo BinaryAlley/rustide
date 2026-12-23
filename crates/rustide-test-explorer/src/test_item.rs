@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rustide_platform::can_be_local_file;
+use rustide_platform::{can_be_file_in_shared_folder, can_be_local_file};
 
 /// A test that was found in a test project, as the test platform names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,9 +30,14 @@ pub struct TestItem {
 }
 
 impl TestItem {
-    /// Returns the file of the method and its line when the file may be opened. The path is a word of the test program, so only one that can be that of an
-    /// ordinary file on this computer is used at all, and that is told by the name alone, before anything asks the disk or the network about it (TESTEXP-027).
-    pub(crate) fn openable_source(&self) -> Option<(&Path, u32)> {
-        self.source.as_ref().filter(|(path, _)| can_be_local_file(path)).map(|(path, line)| (path.as_path(), *line))
+    /// Returns the file of the method and its line when the file may be opened while the solution in `solution_folder` is open ([`can_open_named_file`]).
+    pub(crate) fn openable_source(&self, solution_folder: Option<&Path>) -> Option<(&Path, u32)> {
+        self.source.as_ref().filter(|(path, _)| can_open_named_file(path, solution_folder)).map(|(path, line)| (path.as_path(), *line))
     }
+}
+
+/// Returns whether the file at `path`, which is a word of a test program, may be opened (TESTEXP-027): it can be an ordinary file on this computer, or one in
+/// `solution_folder`, the folder of the open solution, when that is on another computer. The names alone tell, before anything asks the disk or the network.
+pub(crate) fn can_open_named_file(path: &Path, solution_folder: Option<&Path>) -> bool {
+    can_be_local_file(path) || solution_folder.is_some_and(|folder| can_be_file_in_shared_folder(path, folder))
 }

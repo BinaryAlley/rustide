@@ -66,13 +66,14 @@ impl TestDetails {
     }
 
     /// Returns the details as the window's state has them, with their buttons as `toolbar`. A text is given as far as it is kept, and a field beside it says
-    /// whether it was cut (TESTEXP-130). `stack_trace` are the lines of the stack trace that the details show of a test (TESTEXP-052).
-    pub(crate) fn state(&self, toolbar: &Value, stack_trace: &[StackTraceLine]) -> Value {
+    /// whether it was cut (TESTEXP-130). `stack_trace` are the lines of the stack trace that the details show of a test (TESTEXP-052), and `solution_folder` is
+    /// the folder of the open solution (TESTEXP-027).
+    pub(crate) fn state(&self, toolbar: &Value, stack_trace: &[StackTraceLine], solution_folder: Option<&Path>) -> Value {
         match self {
             Self::Empty => json!({ "kind": "empty", "toolbar": toolbar }),
             Self::Test(row) => {
                 let (name, is_name_cut) = shown_name(row);
-                let source = row.test.as_deref().and_then(source_state);
+                let source = row.test.as_deref().and_then(|found| source_state(found, solution_folder));
                 let texts = row.texts.as_deref();
                 let text_of = |text: Option<&ResultText>| text.map(|kept| kept.text.to_string());
                 let is_cut = |text: Option<&ResultText>| text.is_some_and(|kept| kept.is_cut);
@@ -117,13 +118,17 @@ impl TestDetails {
         }
     }
 
-    /// Returns the details below their buttons, as they are drawn, with `stack_trace` as the lines of the stack trace of a test (TESTEXP-052).
-    pub(crate) fn render(&self, stack_trace: &[StackTraceLine], theme: &Theme, window: &Window, app: &mut App) -> Div {
+    /// Returns the details below their buttons, as they are drawn, with `stack_trace` as the lines of the stack trace of a test (TESTEXP-052), while the
+    /// solution in `solution_folder` is open (TESTEXP-027).
+    pub(crate) fn render(&self, (stack_trace, solution_folder): (&[StackTraceLine], Option<&Path>), theme: &Theme, window: &Window, app: &mut App) -> Div {
         let code = editor_font(&theme.fonts, window, app);
         let content = div().flex().flex_col().p(px(theme.metrics.test_explorer_details_inset.get())).text_color(to_color(theme.colors.text_primary));
         match self {
             Self::Empty => content,
-            Self::Test(row) => render_test(row, stack_trace, content, &code, theme, window),
+            Self::Test(row) => {
+                let source = row.test.as_deref().and_then(|test| test.openable_source(solution_folder));
+                render_test((row, source, stack_trace), content, &code, theme, window)
+            }
             Self::Group(row) => render_group(row, content, &code, theme, window),
         }
     }
@@ -143,7 +148,7 @@ fn shown_name(row: &TestRow) -> (&str, bool) {
 /// Returns the source of `test`, if the test program named one, as the window's state has it: the name of the file and its path, each as far as a state keeps
 /// a text and with a field that says whether it was cut (TESTEXP-130), the line, the line as the details write it, and whether the details have a link to it,
 /// which they have not to a file that is not opened (TESTEXP-027).
-fn source_state(test: &TestItem) -> Option<Value> {
+fn source_state(test: &TestItem, solution_folder: Option<&Path>) -> Option<Value> {
     let (path, line) = test.source.as_ref()?;
     let (whole_name, whole_path) = (file_name(path), path.to_string_lossy());
     let ((file, is_file_cut), (kept_path, is_path_cut)) = (kept_part(&whole_name), kept_part(&whole_path));
@@ -154,7 +159,7 @@ fn source_state(test: &TestItem) -> Option<Value> {
         "isPathCut": is_path_cut,
         "line": line,
         "text": line_text(*line),
-        "isLink": test.openable_source().is_some(),
+        "isLink": test.openable_source(solution_folder).is_some(),
     }))
 }
 
@@ -201,11 +206,17 @@ fn heading(text: &'static str, theme: &Theme) -> Div {
     line(theme).font_weight(FontWeight::BOLD).child(text)
 }
 
-/// Adds the details of the test `row` to `content`, with `stack_trace` as the lines of its stack trace.
-fn render_test(row: &TestRow, stack_trace: &[StackTraceLine], content: Div, code: &Font, theme: &Theme, window: &Window) -> Div {
-    let test = row.test.as_deref();
+/// Adds the details of the test `row` to `content`, with a link to `source`, if it has one that is opened, and `stack_trace` as the lines of its stack
+/// trace.
+fn render_test(
+    (row, source, stack_trace): (&TestRow, Option<(&Path, u32)>, &[StackTraceLine]),
+    content: Div,
+    code: &Font,
+    theme: &Theme,
+    window: &Window,
+) -> Div {
     let (name, is_name_cut) = shown_name(row);
-    let source = test.and_then(TestItem::openable_source).map(|(path, source_line)| {
+    let source = source.map(|(path, source_line)| {
         let link = div()
             .id(SOURCE_LINK)
             .debug_selector(|| SOURCE_LINK.to_owned())

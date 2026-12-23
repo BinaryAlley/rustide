@@ -9,10 +9,12 @@ use std::{
 
 use gpui::SharedString;
 use parking_lot::Mutex;
-use rustide_platform::can_be_local_file;
 use rustide_workspace::SolutionTree;
 
-use crate::result_text::{ResultText, ResultTexts};
+use crate::{
+    result_text::{ResultText, ResultTexts},
+    test_item::can_open_named_file,
+};
 
 /// The namespaces of the test frameworks and of the test platform. An entry of a stack trace whose method is in one of them is left out (TESTEXP-052).
 const FRAMEWORK_NAMESPACES: [&str; 5] = ["Xunit", "NUnit", "Microsoft.VisualStudio.TestTools", "Microsoft.VisualStudio.TestPlatform", "Microsoft.TestPlatform"];
@@ -43,7 +45,7 @@ impl StackTraceLine {
             }
             let place = entry.filter(|_| cut_line != Some(index)).and_then(|(_, rest)| place_in(rest));
             let is_link = match (&place, tree) {
-                (Some((file, _)), Some(solution)) => *is_in_solution.entry(file.clone()).or_insert_with(|| solution.contains_file(solution.root(), file)),
+                (Some((file, _)), Some(solution)) => *is_in_solution.entry(file.clone()).or_insert_with(|| is_solution_file(file, solution)),
                 (None, _) | (_, None) => false,
             };
             lines.push(Self { text: SharedString::from(line.to_owned()), place, is_link });
@@ -60,6 +62,13 @@ impl StackTraceLine {
     pub(crate) fn link(&self) -> Option<(&Path, u32)> {
         self.place.as_ref().filter(|_| self.is_link).map(|(file, line)| (file.as_path(), *line))
     }
+}
+
+/// Returns whether `file`, which a line of a stack trace names, belongs to the solution with the tree `solution` and may be opened, so that the line is a link
+/// (TESTEXP-052). Neither the disk nor the network is asked.
+pub(crate) fn is_solution_file(file: &Path, solution: &SolutionTree) -> bool {
+    let folder = solution.node(solution.root()).and_then(|root| root.path()?.parent());
+    can_open_named_file(file, folder) && solution.contains_file(solution.root(), file)
 }
 
 /// Returns the method of the entry that `line` is, and what follows its parameters, or `None` when the line is no entry. An entry is a word of the runtime,
@@ -79,13 +88,13 @@ fn is_in_framework(method: &str) -> bool {
 
 /// Returns the file and the line that `rest` names, which follows the parameters of an entry: `in C:\shop\Cart.cs:line 14`. The words are the runtime's, so
 /// only their places count: the number ends the text, after the last colon, and the path stands before that colon, after one word at most. A path that is
-/// not absolute, or cannot be that of an ordinary file on this computer, names no file that is opened (TESTEXP-027).
+/// not absolute names no file that could be opened.
 fn place_in(rest: &str) -> Option<(PathBuf, u32)> {
     let (before, after) = rest.trim().rsplit_once(':')?;
     let line = after.split_whitespace().next_back()?.parse::<u32>().ok().filter(|number| *number > 0)?;
     let whole = before.trim();
     let after_a_word = whole.split_once(char::is_whitespace).map(|(_word, path)| path.trim_start());
-    let file = [Some(whole), after_a_word].into_iter().flatten().map(Path::new).find(|path| path.is_absolute()).filter(|path| can_be_local_file(path))?;
+    let file = [Some(whole), after_a_word].into_iter().flatten().map(Path::new).find(|path| path.is_absolute())?;
     Some((file.to_path_buf(), line))
 }
 
