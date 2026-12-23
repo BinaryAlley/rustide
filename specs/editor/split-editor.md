@@ -214,8 +214,9 @@ split made by dragging; the capture does not show a split in half.
   never across the two panes (decision).
 - **A press in a pane's zoom box** gives that pane the focus first (SPLIT-013), so a level typed there or chosen from
   its list always goes to the pane the box is in. That holds also when the other pane gets the focus meanwhile, as by
-  a command of an agent (decision): the open list of a zoom box closes when its pane loses the focus, and a level
-  typed into a box that still has the keyboard when Enter is pressed zooms the pane of that box.
+  a command of an agent (decision): the open list of a zoom box closes when its pane loses the focus, also when that
+  pane goes with the split, and the keyboard, which the list had, is then in the text; and a level typed into a box
+  that still has the keyboard when Enter is pressed zooms the pane of that box.
 - **A level that is refused** (EDITOR-042: outside 20 to 400, or no whole number) changes the zoom of neither pane.
 - **A peek view in a split editor whose panes have different zooms** (PEEK-020): its room is as many rows as the view
   takes at the zoom of the pane that shows it (PEEK-004). The other pane shows the same rows empty (PEEK-021), as
