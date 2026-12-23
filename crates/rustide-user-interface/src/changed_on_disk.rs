@@ -1,5 +1,5 @@
-//! Letting open documents follow files that changed on disk: [`follow_changed_files`] (specs/shell/changes-outside.md, OUTSIDE-020 to OUTSIDE-032,
-//! GITBASE-052, GITCHANGES-063; specs/shell/question-dialog.md, QUESTION-040 to QUESTION-043).
+//! Letting open documents follow files that changed on disk: [`follow_changed_files`] (specs/shell/changes-outside.md, OUTSIDE-020 to OUTSIDE-032 and
+//! OUTSIDE-105, GITBASE-052, GITCHANGES-063; specs/shell/question-dialog.md, QUESTION-040 to QUESTION-043).
 
 use std::{io, mem, path::PathBuf, sync::Arc};
 
@@ -245,11 +245,28 @@ fn item_for(document: &DocumentEntry, app: &App) -> QuestionItem {
     }
 }
 
-/// Replaces the text of `documents` by what is on disk, as one step each that Undo takes back (OUTSIDE-024).
+/// Replaces the text of `documents` by what is on disk, as one step each that Undo takes back (OUTSIDE-024), on behalf of whoever gave the answer, also where
+/// that happens later (MCPOPTIONS-055).
+///
+/// A document that is closed to an agent that answered stays as it is, with its unsaved edits and with its versions differing, so nothing is decided about it.
+/// The status bar names each such file and says why, at once, so that the result of the agent's answer carries it (OUTSIDE-105).
 fn load_replacing(documents: Vec<DocumentEntry>, app: &mut App) {
+    let origin = CommandDispatcher::origin(app);
+    let mut refusals: Vec<String> = Vec::new();
+    let mut loadable: Vec<DocumentEntry> = Vec::with_capacity(documents.len());
+    for document in documents {
+        match document.check_access(app) {
+            Ok(()) => loadable.push(document),
+            Err(refusal) => refusals.push(format!("{} was not loaded from disk: {refusal}", document.path().display())),
+        }
+    }
+    if !refusals.is_empty() {
+        StatusMessage::set(app, refusals.join("; "));
+    }
     app.spawn(async move |task_app| {
-        for document in documents {
-            let loading = task_app.update(|update_app| load_from_disk_replacing(document.clone(), update_app));
+        for document in loadable {
+            let start_loading = |origin_app: &mut App| load_from_disk_replacing(document.clone(), origin_app);
+            let loading = task_app.update(|update_app| CommandDispatcher::run_for(update_app, origin, start_loading));
             match loading.await {
                 Ok(()) => document.set_disk_state(DiskState::Same),
                 Err(problem) => {

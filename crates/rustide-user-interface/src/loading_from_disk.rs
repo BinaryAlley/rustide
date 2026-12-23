@@ -8,7 +8,7 @@ use rustide_platform::PathDestination;
 use rustide_text::{LineComparison, LineIndex, TextSnapshot, edits_between};
 use rustide_workspace::TextFile;
 
-use crate::{DocumentEntry, FilesInChange, TextFromDisk};
+use crate::{CommandDispatcher, DocumentEntry, FilesInChange, TextFromDisk};
 
 /// A file as it was read from the disk for a document: the change that makes the document's text that of the file, and the text of the file.
 pub(crate) struct DiskText {
@@ -43,18 +43,24 @@ enum UnsavedEdits {
 /// saved (OUTSIDE-025). A document that is just being opened is loaded first.
 ///
 /// The returned task ends when that is done, or with why the file could not be read or shown. The document is as it was then.
+///
+/// The text is put in place later than this returns, and still on behalf of whoever wanted it when this was called ([`CommandDispatcher::origin`]). When the
+/// document is closed to that one then, it stays as it is, and the task ends with the sentence that says why (MCPOPTIONS-055, OUTSIDE-105).
 pub(crate) fn load_from_disk(document: DocumentEntry, app: &mut App) -> Task<Result<(), String>> {
     load(document, UnsavedEdits::Keep, app)
 }
 
 /// Puts the text that the file of `document` has on the disk into it as one step of its history called "Load from Disk", replacing unsaved edits too, which
-/// Undo takes back (OUTSIDE-024). The document counts as saved afterwards.
+/// Undo takes back (OUTSIDE-024). The document counts as saved afterwards. It is done on behalf of whoever wanted it when this was called, as
+/// [`load_from_disk`] says.
 pub(crate) fn load_from_disk_replacing(document: DocumentEntry, app: &mut App) -> Task<Result<(), String>> {
     load(document, UnsavedEdits::Replace, app)
 }
 
-/// Loads the disk's text into `document`, with what `unsaved` says about unsaved edits.
+/// Loads the disk's text into `document`, with what `unsaved` says about unsaved edits, on behalf of whoever wants it now.
 fn load(document: DocumentEntry, unsaved: UnsavedEdits, app: &mut App) -> Task<Result<(), String>> {
+    // The task below knows nothing of it any more, and what it does would count as done by Rustide, which may change every document.
+    let origin = CommandDispatcher::origin(app);
     app.spawn(async move |task_app| {
         opened(&document, task_app).await;
         loop {
@@ -66,7 +72,8 @@ fn load(document: DocumentEntry, unsaved: UnsavedEdits, app: &mut App) -> Task<R
                 read_for(&path, text)
             });
             let read = read.await?;
-            if matches!(task_app.update(|update_app| take(&document, read.from_disk, unsaved, update_app))?, LoadingStep::Done) {
+            let take_text = |origin_app: &mut App| take(&document, read.from_disk, unsaved, origin_app);
+            if matches!(task_app.update(|update_app| CommandDispatcher::run_for(update_app, origin, take_text))?, LoadingStep::Done) {
                 return Ok(());
             }
         }
@@ -114,7 +121,7 @@ pub(crate) fn read_for(path: &Path, text: TextToChange) -> Result<DiskText, Stri
 ///
 /// # Errors
 ///
-/// Returns why the document does not take it.
+/// Returns why the document does not take it, also when it is closed to whoever this is done for ([`DocumentEntry::check_access`]).
 fn take(document: &DocumentEntry, text: TextFromDisk, unsaved: UnsavedEdits, app: &mut App) -> Result<LoadingStep, String> {
     if !document.takes_change(&text.change, app) {
         return Ok(LoadingStep::Again);
