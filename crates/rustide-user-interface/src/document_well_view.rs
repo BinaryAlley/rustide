@@ -482,6 +482,9 @@ impl Render for DocumentWellView {
         let strip = self.render_strip(rows, line_color, layout_mode, window, context);
         let listener = self.drag.is_some().then(|| Self::render_drag_listener(context));
         let popup = self.tab_list.as_ref().map(|(popup, _)| popup.clone());
+        let border = to_color(theme.colors.document_well_border);
+        // Without a document only the background of the frame shows (DOCWELL-019).
+        let content = div().flex_1().min_h_0().when(active_view.is_some(), |filled| filled.border_1().border_t_0().border_color(border)).children(active_view);
         div()
             .track_focus(&self.focus_handle)
             // The editor under the pointer has handled the press by now, so it reported the caret's jump from the tool window.
@@ -492,7 +495,7 @@ impl Render for DocumentWellView {
             .size_full()
             .bg(to_color(theme.colors.frame_background))
             .child(strip)
-            .child(div().flex_1().min_h_0().border_1().border_t_0().border_color(to_color(theme.colors.document_well_border)).children(active_view))
+            .child(content)
             .children(listener)
             .children(popup)
     }

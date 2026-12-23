@@ -18,7 +18,7 @@ use rustide_theme::Theme;
 use rustide_user_interface::{
     ACTIVATE_DOCUMENT, ANSWER_QUESTION, ActiveTheme, CHOOSE_FROM_TAB_LIST, CLOSE_DOCUMENT, CLOSE_TAB_LIST, CommandDispatcher, DISMISS_TAB_OVERFLOW_HINT,
     DocumentEditorFactory, DocumentEntry, DocumentWell, DocumentWellView, MOVE_TAB, NEXT_DOCUMENT, OPEN_FILE, PIN_TAB, PREVIOUS_DOCUMENT, SAVE, SAVE_ALL,
-    SET_TAB_LAYOUT, SolutionService, StateRegistry, StatusMessage, TAB_LIST, TabLayout, register_document_editor, register_shell_commands,
+    SET_TAB_LAYOUT, SolutionService, StateRegistry, StatusMessage, TAB_LIST, TabLayout, register_document_editor, register_shell_commands, to_color,
 };
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
@@ -1704,4 +1704,31 @@ fn render_when_a_pinned_tab_is_dragged_onto_another_pinned_one_should_change_pla
 
     // Assert
     assert_eq!(tabs(&context, &documents).0, vec![file("b.txt"), file("a.txt"), file("c.txt")]);
+}
+
+/// Covers DOCWELL-019: without a document there is no tab list button, no gear and no border around the well, and with one there are.
+#[test]
+fn render_when_no_document_is_open_should_show_the_frame_background_only() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (documents, _created) = documents(&context).expect("the commands are new");
+    let border = to_color(Theme::dark().colors.document_well_border);
+    let drawn = |shown: &mut VisualTestContext| {
+        let has_border = shown.update(|window, _| window.painted_quads()).iter().any(|quad| quad.border_color == border);
+        (has_border, shown.debug_bounds("document-tab-list").is_some(), shown.debug_bounds("document-tab-well-options").is_some())
+    };
+
+    // Act
+    let mut window = open_window(&mut context, &documents);
+    let empty = drawn(&mut window);
+    open_all(&context, &["a.txt".to_owned()]);
+    window.run_until_parked();
+    let with_a_document = drawn(&mut window);
+    run(&context, CLOSE_DOCUMENT, None);
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(empty, (false, false, false));
+    assert_eq!(with_a_document, (true, true, true));
+    assert_eq!(drawn(&mut window), (false, false, false), "empty again");
 }
