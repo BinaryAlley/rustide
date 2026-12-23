@@ -17,6 +17,7 @@ mod exiting;
 mod fake_starter;
 mod hostile_input;
 mod maximum_parallel_projects;
+mod next_statement;
 mod output_lines;
 mod real_host;
 mod stand_in_windows;

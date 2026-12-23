@@ -31,6 +31,8 @@ mod debug_menu;
 mod debug_toolbar_overlay;
 mod ended_build;
 mod maximum_parallel_projects;
+mod next_statement;
+mod next_statement_service;
 mod program_start;
 mod project_record;
 mod session_commands;

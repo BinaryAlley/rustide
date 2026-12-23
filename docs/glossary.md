@@ -401,6 +401,10 @@ this list (see `docs/technical/templates/RustConventions.md`).
   lists the newest first. A frame without a source file belongs to code whose source the debugger does not know.
   A debugging session knows the newest frames of the thread that paused, or why the debugger did not list them
   (`PausedFrames`), and forgets them when the program runs on.
+- **Next statement**: the statement that a paused program runs next, at the place that the debugger told
+  (`NextStatement`): the file, and the lines and columns at which the statement begins and ends, counted from one, the
+  columns in UTF-16 code units. It is the place of the newest frame of the thread that paused. Its document is marked
+  there while the program is paused.
 - **Breakpoint line**, **breakpoint status**: a breakpoint of a source file as the debugger is told it (`BreakpointLine`),
   and what the debugger says about it (`BreakpointStatus`): its own identifier of it (`AdapterBreakpointId`), the line it
   is at, and whether it is **bound**, which means that code of the program belongs to it so that the program pauses

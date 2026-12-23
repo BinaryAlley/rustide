@@ -30,6 +30,7 @@ use crate::{
     configuration_service::{self, ConfigurationService},
     debug_menu::register_debug_menu,
     maximum_parallel_projects::MAXIMUM_PARALLEL_PROJECTS,
+    next_statement_service::register_next_statement,
     start_service::register_starts,
 };
 
@@ -534,7 +535,8 @@ struct Writers {
 /// before each build. Builds run as `options` say, each in a process of its own, of which none is left when the build or Rustide ends.
 ///
 /// It also adds the debug toolbar: the configuration and platform of the solution, its startup item, and Start Without Debugging, which builds the
-/// solution and then starts the startup project as `options` say, as a process that runs on by itself.
+/// solution and then starts the startup project as `options` say, as a process that runs on by itself. While a program is paused under the debugger, the
+/// statement that it runs next is shown and marked in `documents`, and the state `debug.next-statement` tells where it is.
 ///
 /// A build brings the tool windows `output` and `error-list` of `docking` forward, and its text in the status bar runs `view.output` or `view.error-list`.
 /// Other features bring those; without them everything else works.
@@ -569,6 +571,7 @@ pub fn register_build(
     };
     let configuration = configuration_service::register_configuration(app, solution, &service, folder)?;
     register_starts(app, solution, &service, &configuration, starter, debugger)?;
+    register_next_statement(app, documents)?;
     register_debug_menu(app)?;
     let finish = Rc::new(move |finish_app: &mut App| service.update(finish_app, BuildService::finish_builds));
     register_exit_work(app, ExitWork { name: SOURCE_NAME, limit: EXIT_PATIENCE, finish })
