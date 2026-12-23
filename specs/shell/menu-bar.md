@@ -478,7 +478,7 @@ access key underlines inside a drop-down; the View menu's submenus open.
    | View: Navigate Backward | enabled | enabled | disabled |
    | View: Property Pages | disabled | enabled | disabled |
    | View: all other rows | as MENUBAR-024 | the same | the same |
-   | Edit: Go To Base and the rows after Select All but Advanced and Bookmarks | not looked at here | not there | not there |
+   | Edit: Go To Base, Show Clipboard History, Duplicate, and the rows after Select All but Advanced and Bookmarks | not looked at here | not there | not there |
    | Edit: Undo, Redo, both global rows, Select All | not looked at here | disabled | disabled |
    | Edit: clipboard rows | not looked at here | Cut, Paste, Remove; no Copy | Cut, Copy, Paste, Delete, all disabled |
    | File: Add | not looked at here | there | not there |
