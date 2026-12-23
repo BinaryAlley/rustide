@@ -36,7 +36,7 @@ const RUN_COMMANDS: [CommandCall; 17] = [
 ];
 
 /// Every command that TESTEXP-113 lists as harmless.
-const HARMLESS_COMMANDS: [CommandCall; 22] = [
+const HARMLESS_COMMANDS: [CommandCall; 24] = [
     ("view.test-explorer", &[]),
     ("test.select", &[("fullNames", ADDS.full_name)]),
     ("test.expand", &[]),
@@ -52,6 +52,8 @@ const HARMLESS_COMMANDS: [CommandCall; 22] = [
     ("test.go-to-stack-entry", &[("entry", "0")]),
     ("test.move-details-border", &[("share", "0.4")]),
     ("test.clear-all-filters", &[]),
+    ("test.filter-by-state", &[]),
+    ("test.sort", &[]),
     ("test.group-by", &[]),
     ("test.search", &[]),
     ("test.toggle-wrap-text", &[]),

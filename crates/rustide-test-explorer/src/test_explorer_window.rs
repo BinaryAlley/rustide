@@ -11,8 +11,8 @@ use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockingService, FileAccess, GroupPlace, ListRows as _,
     MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, RowExpansion, SelectionChange, SolutionService, SplitAxis, StateRegistry, ToolWindowEntry,
-    ToolWindowId, ToolWindowNavigation, menu_rows_state, moving_line, open_main_at_place, register_tool_window, share_argument, share_number, to_color, to_pixels, tool_window,
-    tool_window_toolbar, toolbar_state,
+    ToolWindowId, ToolWindowNavigation, menu_rows_state, moving_line, open_main_at_place, register_tool_window, share_argument, share_number, to_color,
+    to_pixels, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
@@ -25,8 +25,8 @@ use crate::{
     stack_trace::{ShownStackTrace, StackTraceLine},
     test_columns::test_content,
     test_commands::{
-        CLOSE_MENU, COLLAPSE, EXPAND, GO_TO_STACK_ENTRY, GO_TO_TEST, MOVE_DETAILS_BORDER, OPEN_CONTEXT_MENU, OPEN_OPTIONS_MENU, OPEN_PLAYLIST_MENU, OPEN_RUN_MENU, SELECT,
-        TEST_EXPLORER_KEY_CONTEXT, options_handler, register_implemented, register_test_menu, show_command,
+        CLOSE_MENU, COLLAPSE, EXPAND, FILTER_BY_STATE, GO_TO_STACK_ENTRY, GO_TO_TEST, MOVE_DETAILS_BORDER, OPEN_CONTEXT_MENU, OPEN_OPTIONS_MENU,
+        OPEN_PLAYLIST_MENU, OPEN_RUN_MENU, SELECT, SORT, TEST_EXPLORER_KEY_CONTEXT, options_handler, register_implemented, register_test_menu, show_command,
     },
     test_counter::TestCounter,
     test_details::TestDetails,
@@ -43,7 +43,6 @@ const PLACE: DefaultPlace = DefaultPlace::BelowDocuments(GroupPlace::new(500));
 
 /// The state of the window.
 const WINDOW_STATE: &str = "test-explorer.window";
-
 
 /// What stands in place of the rows while the open solution has no tests (TESTEXP-013).
 const NO_TESTS: &str = "No tests were found: add a test project to the solution, or build the solution.";
@@ -79,7 +78,7 @@ pub fn register_test_explorer(
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Test Explorer's window: its toolbar with each control's command, tooltip, whether it is enabled and whether it is implemented; the status line with the numbers of warnings and errors at its right end, and its progress line (moving, growing or null); the counters, each with its name (all, passed, failed, skipped or notRun), its number and its tooltip; the columns; the rows on the screen with the text of each column; the text in place of rows; how many rows are selected; the details of the one selected row, where a text is given as far as it is kept and a field beside it says whether it was cut, and stackTraceLines lists the lines of a test's stack trace that are shown, each with its text, the file and the line it names and whether it is a link, which test.go-to-stack-entry opens by its place in that list; detailsPlace, which says whether the details stand right of the list or below it; listShare, the part of their room that the list has, which test.move-details-border changes; and the open menu with its rows. The state test-explorer.tests holds all rows.",
+        "The Test Explorer's window: its toolbar with each control's command, tooltip, whether it is enabled and whether it is implemented; the status line with the numbers of warnings and errors at its right end, and its progress line (moving, growing or null); the counters, each with its name (all, passed, failed, skipped or notRun), its number, its tooltip and whether a click on it is implemented; the columns, each with whether a click on its heading is implemented; the rows on the screen with the text of each column; the text in place of rows; how many rows are selected; the details of the one selected row, where a text is given as far as it is kept and a field beside it says whether it was cut, and stackTraceLines lists the lines of a test's stack trace that are shown, each with its text, the file and the line it names and whether it is a link, which test.go-to-stack-entry opens by its place in that list; detailsPlace, which says whether the details stand right of the list or below it; listShare, the part of their room that the list has, which test.move-details-border changes; and the open menu with its rows. The state test-explorer.tests holds all rows.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -150,7 +149,8 @@ impl TestExplorerWindow {
         let columns = test_content(&metrics);
         let rows = service.read(context).rows().clone();
         let (selecting, list_focus) = (service.clone(), focus_handle.clone());
-        let list = context.new(|_| ColumnList::new("test-explorer", columns, rows, move |app| selecting.read(app).selection(), list_focus));
+        let list =
+            context.new(|_| ColumnList::new("test-explorer", columns, rows, move |app| selecting.read(app).selection(), list_focus).with_heading_command(SORT));
         let subscriptions = vec![
             context.observe(&service, |this, _, context| this.refresh(context)),
             context.observe(solution, |this, _, context| this.refresh(context)),
@@ -302,8 +302,12 @@ impl TestExplorerWindow {
                     }
                 });
             }
-            // Its headings cannot be clicked yet, and its columns have no filters and cannot be dragged (TESTEXP-045, TESTEXP-046).
-            ColumnListEvent::HeadingClicked(_) | ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged => {}
+            ColumnListEvent::HeadingClicked(column) => context.defer(move |app| {
+                let outcome = CommandDispatcher::run(SORT, &CommandArguments::default(), app);
+                tracing::debug!(column, ?outcome, "a heading of the Test Explorer clicked");
+            }),
+            // Its columns have no filters yet and cannot be dragged (TESTEXP-046).
+            ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged => {}
         }
     }
 
@@ -399,7 +403,7 @@ impl TestExplorerWindow {
         let mut toolbar = controls(toolbar_state(&run_items((self.open_menu, run.is_cancel_shown()), &self.buttons, app), app));
         toolbar.push(json!({ "kind": "counters" }));
         toolbar.extend(controls(toolbar_state(&view_items(self.open_menu, &self.buttons, &ActiveTheme::of(app).metrics, app), app)));
-        let counters: Vec<Value> = TestCounter::all(service.rows()).into_iter().map(TestCounter::state).collect();
+        let counters = with_mark(TestCounter::all(service.rows()).into_iter().map(TestCounter::state).collect(), FILTER_BY_STATE, app);
         let open_menu = self.open_menu.map(|menu| json!({ "kind": menu.name(), "rows": menu_rows_state(&menu.rows(), app) }));
         let details = TestDetails::of(service);
         let stack_trace = self.stack_trace_lines(details.texts(), app);
@@ -413,7 +417,7 @@ impl TestExplorerWindow {
             "statusCounts": run.count_texts(),
             "progressLine": run.progress(app).map(RunProgress::name),
             "counters": counters,
-            "columns": list.columns_state(),
+            "columns": with_mark(list.columns_state(), SORT, app),
             "rows": rows,
             "message": list.message().map(SharedString::as_ref),
             "selectedCount": service.selection().count(),
@@ -477,7 +481,7 @@ impl Render for TestExplorerWindow {
         let stack_trace = self.stack_trace_lines(details.texts(), context);
         let is_cancel_shown = self.run.read(context).is_cancel_shown();
         let toolbar = tool_window_toolbar(run_items((self.open_menu, is_cancel_shown), &self.buttons, context), context)
-            .child(TestCounter::render_all(&counters, &theme, window))
+            .child(TestCounter::render_all(&counters, &theme, window, context))
             .children(view_items(self.open_menu, &self.buttons, metrics, context));
         let status_line = self.render_status_line(&theme, context);
         let details_pane = div()
@@ -500,6 +504,15 @@ impl Render for TestExplorerWindow {
             .child(self.split.render((self.list.clone().into_any_element(), details_pane.into_any_element()), |this| &mut this.split, &theme, context))
             .children(self.popup.as_ref().map(|(_, popup, _)| popup.clone()))
     }
+}
+
+/// Returns `controls`, a list of what the window's state says of controls that all run `command`, each with whether that is implemented (NOTDONE-006).
+fn with_mark(mut controls: Value, command: CommandId, app: &App) -> Value {
+    let is_implemented = CommandDispatcher::is_implemented(app, command);
+    for fields in controls.as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        fields.insert("isImplemented".to_owned(), json!(is_implemented));
+    }
+    controls
 }
 
 /// Runs `command` on the row `key`, with `arguments` beside it.

@@ -8,13 +8,14 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement as _, Styled, StyledText, TextOverflow, UniformListScrollHandle, Window, canvas, div, point,
     prelude::FluentBuilder as _, px, relative, uniform_list,
 };
+use rustide_commands::CommandId;
 use rustide_theme::{LogicalPixels, Theme};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    ActiveTheme, ColumnArrangement, ColumnSorting, ColumnWidth, ListCell, ListColumn, ListRows, ListSelection, RowExpansion, SelectionChange, SortDirection,
-    TooltipView, dotted_line::dotted_outline, drop_in_background, editor_font, icon, list_scroll_bar::ListScrollBar, pointer_capture::pointer_capture,
-    single_line::CUT_OFF_MARK, text_measure::text_width_in_editor_font, to_color, triangle::triangle,
+    ActiveTheme, ColumnArrangement, ColumnSorting, ColumnWidth, CommandDispatcher, ListCell, ListColumn, ListRows, ListSelection, RowExpansion,
+    SelectionChange, SortDirection, TooltipView, dotted_line::dotted_outline, drop_in_background, editor_font, icon, list_scroll_bar::ListScrollBar,
+    pointer_capture::pointer_capture, single_line::CUT_OFF_MARK, text_measure::text_width_in_editor_font, to_color, triangle::triangle,
 };
 
 /// The icon of a filter in a heading.
@@ -107,6 +108,7 @@ struct LineDrag {
 /// - The headings of some columns can have the icon of a filter ([`Self::with_filters`]), which shows while the pointer is over the heading or the column is
 ///   filtered ([`Self::set_filtered_columns`]). The owner opens the list of the values below the heading ([`Self::heading_bounds`]), and gives the heading the
 ///   focus afterwards ([`Self::focus_heading`]), from which a key goes back to the rows.
+/// - An owner whose command for a click on a heading is not built yet names it ([`Self::with_heading_command`]), so that the headings are marked.
 /// - An owner that sorts its rows gets a click on a heading ([`Self::with_sortable_headings`]), finds out with [`ColumnSorting::after_click`] what it means,
 ///   and says by which column the rows are sorted then ([`Self::set_sorting`]).
 /// - As text ([`ColumnListLook::Text`]) it scrolls to the side as far as its widest line goes ([`ListRows::widest_row`]).
@@ -133,6 +135,8 @@ pub struct ColumnList<R: ListRows> {
     filtered: Vec<&'static str>,
     /// Whether a click on a heading means something to the owner.
     has_sortable_headings: bool,
+    /// The command that the owner runs for a click on a heading, when the names in the headings show whether it is implemented.
+    heading_command: Option<CommandId>,
     /// The column that the rows are sorted by.
     sorting: Option<ColumnSorting>,
     /// The id of the column whose heading the pointer is over.
@@ -206,6 +210,7 @@ impl<R: ListRows> ColumnList<R> {
             with_filters: &[],
             filtered: Vec::new(),
             has_sortable_headings: false,
+            heading_command: None,
             sorting: None,
             hovered_heading: None,
             focused_heading: None,
@@ -267,6 +272,14 @@ impl<R: ListRows> ColumnList<R> {
     pub const fn with_sortable_headings(mut self) -> Self {
         self.has_sortable_headings = true;
         self
+    }
+
+    /// Returns the list with headings that the user clicks, for which the owner runs `command`. While that is not implemented, the names in the headings are
+    /// drawn in the red of what is not (NOTDONE-004).
+    #[must_use]
+    pub const fn with_heading_command(mut self, command: CommandId) -> Self {
+        self.heading_command = Some(command);
+        self.with_sortable_headings()
     }
 
     /// Shows with a triangle in the heading which column the rows are sorted by, or that they are not with `None`. The rows stay as their owner gave them.
@@ -599,6 +612,7 @@ impl<R: ListRows> ColumnList<R> {
         let is_draggable = self.arrangement.as_ref().is_some_and(|arrangement| !arrangement.are_widths_locked());
         // A heading that does nothing when it is clicked does not light up.
         let is_hovered = self.hovered_heading == Some(id) && (self.has_sortable_headings || !self.with_filters.is_empty());
+        let is_marked = self.heading_command.is_some_and(|command| !CommandDispatcher::is_implemented(context, command));
         let reach = px(metrics.column_line_reach.get());
         let drawn = Rc::clone(&self.heading_bounds);
         let recorder = canvas(
@@ -615,6 +629,7 @@ impl<R: ListRows> ColumnList<R> {
             .border_r_1()
             .border_color(to_color(colors.column_heading_line))
             .when(is_hovered, |heading| heading.bg(to_color(colors.highlight_fill)))
+            .when(is_marked, |heading| heading.text_color(to_color(colors.not_implemented_text)))
             .on_hover(context.listener(move |this, is_inside: &bool, _, hover_context| {
                 if *is_inside {
                     this.hovered_heading = Some(id);

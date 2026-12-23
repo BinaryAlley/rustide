@@ -48,7 +48,8 @@ fn drag(window: &mut VisualTestContext, distance: Point<Pixels>) -> (Bounds<Pixe
 /// where the details are.
 #[test]
 fn border_when_dragged_should_follow_the_pointer_in_both_arrangements() {
-    let cases = [(1600.0, "right", point(px(-90.0), px(25.0)), point(px(-90.0), px(0.0))), (600.0, "below", point(px(25.0), px(40.0)), point(px(0.0), px(40.0)))];
+    let cases =
+        [(1600.0, "right", point(px(-90.0), px(25.0)), point(px(-90.0), px(0.0))), (600.0, "below", point(px(25.0), px(40.0)), point(px(0.0), px(40.0)))];
     for (width, place, distance, expected) in cases {
         // Arrange
         let (shell, mut window) = open_with_width(width);

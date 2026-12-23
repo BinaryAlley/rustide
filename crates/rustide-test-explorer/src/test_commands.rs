@@ -74,6 +74,10 @@ pub(crate) const OPTIONS: CommandId = CommandId::new("test.options");
 pub(crate) const DEBUG: CommandId = CommandId::new("test.debug");
 /// Removes all filters.
 pub(crate) const CLEAR_ALL_FILTERS: CommandId = CommandId::new("test.clear-all-filters");
+/// Shows only the tests of some states, for a click on a counter (TESTEXP-041).
+pub(crate) const FILTER_BY_STATE: CommandId = CommandId::new("test.filter-by-state");
+/// Sorts the rows, for a click on a heading (TESTEXP-045).
+pub(crate) const SORT: CommandId = CommandId::new("test.sort");
 /// Shows the log of the selected test.
 pub(crate) const OPEN_TEST_LOG: CommandId = CommandId::new("test.open-test-log");
 /// Opens the window that chooses the grouping.
@@ -220,7 +224,7 @@ pub(crate) const RUNNING: [Command; 9] = [
 
 /// The commands that do nothing yet, each with what an agent will need for it (TESTEXP-113). Those of stage 4 that are not decided yet need nothing, and
 /// must not be built before they are decided.
-const LATER: [Command; 21] = [
+const LATER: [Command; 23] = [
     Command::new(CommandId::new("test.run-until-failure"), "Run Until Failure")
         .with_shortcut("Ctrl+R, U")
         .with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT)
@@ -240,6 +244,8 @@ const LATER: [Command; 21] = [
         .with_shortcut("Ctrl+D, Ctrl+F")
         .with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT)
         .with_icon("clear-all-filters"),
+    Command::new(FILTER_BY_STATE, "Filter Tests by State"),
+    Command::new(SORT, "Sort Tests"),
     Command::new(GROUP_BY, "Group By").with_icon("group-by"),
     Command::new(SEARCH, "Search Test Explorer").with_shortcut("Ctrl+I").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT),
     Command::new(CommandId::new("test.toggle-wrap-text"), "Wrap Text in Summary Pane"),

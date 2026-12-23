@@ -10,6 +10,7 @@ mod hostile_source_places;
 mod listing_tests;
 mod long_names_in_the_states;
 mod many_tests;
+mod marks_of_later_stages;
 mod menus;
 mod narrow_window;
 mod outdated_results;

@@ -1,11 +1,12 @@
 //! The [`TestCounter`] type.
 
-use gpui::{Div, ElementId, InteractiveElement as _, ParentElement as _, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px};
+use gpui::{App, Div, ElementId, InteractiveElement as _, ParentElement as _, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px};
+use rustide_commands::CommandArguments;
 use rustide_theme::Theme;
-use rustide_user_interface::{TooltipView, icon, to_color};
+use rustide_user_interface::{CommandDispatcher, TooltipView, icon, to_color};
 use serde_json::{Value, json};
 
-use crate::{TestState, test_rows::TestRows};
+use crate::{TestState, test_commands::FILTER_BY_STATE, test_rows::TestRows};
 
 /// One counter of the Test Explorer's toolbar: how many tests there are, or how many of them are in one state (TESTEXP-040).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,9 +57,13 @@ impl TestCounter {
         json!({ "name": self.name(), "count": self.count, "text": self.count.to_string(), "tooltip": self.tooltip() })
     }
 
-    /// Returns the counter as it stands in the toolbar: a frame as wide as its glyph and its number need.
-    fn render(self, theme: &Theme, window: &Window) -> Stateful<Div> {
+    /// Returns the counter as it stands in the toolbar: a frame as wide as its glyph and its number need. A click runs its command, and while that is not
+    /// implemented the counter is marked as a toolbar button is: with the wash over the glyph and the number in the red (NOTDONE-003).
+    fn render(self, theme: &Theme, window: &Window, app: &App) -> Stateful<Div> {
         let name = self.name();
+        let is_marked = !CommandDispatcher::is_implemented(app, FILTER_BY_STATE);
+        let wash = is_marked.then(|| div().absolute().inset_0().bg(to_color(theme.colors.not_implemented_icon_wash)));
+        let number_color = if is_marked { theme.colors.not_implemented_text } else { theme.colors.text_secondary };
         div()
             .id(ElementId::Name(format!("test-counter-{name}").into()))
             .debug_selector(move || format!("test-counter-{name}"))
@@ -71,20 +76,20 @@ impl TestCounter {
             .pr(px(theme.metrics.toolbar_text_button_end.get()))
             .border_1()
             .border_color(to_color(theme.colors.accent))
-            .child(icon(self.icon(), window))
+            .child(div().relative().flex_none().child(icon(self.icon(), window)).children(wash))
             .child(
-                div()
-                    .pl(px(theme.metrics.toolbar_text_button_gap.get()))
-                    .whitespace_nowrap()
-                    .text_color(to_color(theme.colors.text_secondary))
-                    .child(self.count.to_string()),
+                div().pl(px(theme.metrics.toolbar_text_button_gap.get())).whitespace_nowrap().text_color(to_color(number_color)).child(self.count.to_string()),
             )
+            .on_click(|_, _, click_app| {
+                let outcome = CommandDispatcher::run(FILTER_BY_STATE, &CommandArguments::default(), click_app);
+                tracing::debug!(?outcome, "a counter of the Test Explorer clicked");
+            })
             .tooltip(TooltipView::builder(self.tooltip()))
     }
 
     /// Returns `counters` as they stand in the toolbar, side by side without a gap.
-    pub(crate) fn render_all(counters: &[Self], theme: &Theme, window: &Window) -> Div {
-        div().flex().flex_row().flex_none().items_center().children(counters.iter().map(|counter| counter.render(theme, window)))
+    pub(crate) fn render_all(counters: &[Self], theme: &Theme, window: &Window, app: &App) -> Div {
+        div().flex().flex_row().flex_none().items_center().children(counters.iter().map(|counter| counter.render(theme, window, app)))
     }
 }
 
