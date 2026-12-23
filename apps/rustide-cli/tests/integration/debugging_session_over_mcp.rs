@@ -4,7 +4,7 @@
 
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
@@ -30,6 +30,15 @@ const WAIT_LIMIT: Duration = Duration::from_secs(20);
 
 /// The options pages of MCP with the setting that the user ticks on each, so that agents may run programs: the main switch and the permission.
 const SWITCHES: [(&str, &str); 2] = [("mcp.general", "mcp.enabled"), ("mcp.dangerous-actions", "mcp.allow-run-programs")];
+
+/// The text of the source file in which the program of Zeta pauses. Its seventh and eighth line are statements that begin at the ninth column.
+const CART: &str = "namespace Zeta;\n\nclass Cart\n{\n    decimal Total()\n    {\n        var total = Sum(prices);\n        return total;\n    }\n}\n";
+
+/// Where the statement of the seventh line of [`CART`] is, as the debugger tells it: the lines and columns of its beginning and of its end.
+const SEVENTH: [u32; 4] = [7, 9, 7, 33];
+
+/// Where the statement of the eighth line of [`CART`] is.
+const EIGHTH: [u32; 4] = [8, 9, 8, 22];
 
 /// A real workbench with the solution of the program Zeta open, whose builds succeed and whose debugger is a fake, and an agent that reaches it through MCP
 /// after the user has turned MCP and Run Programs on by hand.
@@ -111,6 +120,11 @@ impl DebuggingAgent {
         self.call("state_debug_session").0
     }
 
+    /// Returns the state `debug.next-statement` as the agent reads it.
+    fn next_statement(&self) -> Value {
+        self.call("state_debug_next-statement").0
+    }
+
     /// Returns the newest start of the state `debug.starts` as the agent reads it.
     fn newest_start(&self) -> Value {
         self.call("state_debug_starts").0.pointer("/starts/0").cloned().unwrap_or_default()
@@ -167,6 +181,19 @@ fn fields(state: &Value, names: &[&str]) -> Vec<Value> {
 /// Returns how often the debugger of `program` was asked to step over a call.
 fn step_over_count(program: &FakeDebuggedProgram) -> usize {
     program.requests().iter().filter(|request| matches!(request, AdapterRequest::StepOver { .. })).count()
+}
+
+/// Returns a frame of the call stack as the protocol writes it, whose statement is at `place` of the file at `path`.
+fn frame_at(path: &Path, place: [u32; 4]) -> Value {
+    let [line, column, end_line, end_column] = place;
+    let source = json!({"name": "Cart.cs", "path": path.to_string_lossy()});
+    json!({"id": 10, "name": "Zeta.Cart.Total()", "line": line, "column": column, "endLine": end_line, "endColumn": end_column, "moduleId": "m", "source": source})
+}
+
+/// Returns what the state `debug.next-statement` tells of a marked statement at `place` of the file at `path`.
+fn marked_at(path: &Path, place: [u32; 4]) -> Value {
+    let [line, column, end_line, end_column] = place;
+    json!({"path": path.to_string_lossy(), "line": line, "column": column, "endLine": end_line, "endColumn": end_column, "isMarked": true})
 }
 
 /// Covers DEBUGRUN-071, DEBUGRUN-073 and DEBUGRUN-075 to DEBUGRUN-078 through MCP (AGENTS.md rules 61 and 62): once the user has turned MCP and Run Programs
@@ -236,4 +263,36 @@ fn serve_mcp_when_a_session_pauses_should_let_an_agent_read_why_and_step_continu
     assert_eq!(step_over_count(&program), 1, "the debugger was asked to step once");
     assert!(requests.iter().any(|request| matches!(request, AdapterRequest::Resume { .. })), "the debugger was asked to let the program run on: {requests:?}");
     assert!(requests.iter().any(|request| matches!(request, AdapterRequest::Pause { .. })), "the debugger was asked to pause the program: {requests:?}");
+}
+
+/// Covers DEBUGRUN-040, DEBUGRUN-043 and DEBUGRUN-045 through MCP (AGENTS.md rules 61 and 62): an agent reads in `debug.next-statement` where the paused
+/// program is and that the statement is marked, and in `shell.documents` that the file of that place is in front. After a step it reads the place of the
+/// next pause, and no place while the program runs.
+#[test]
+fn serve_mcp_when_a_session_pauses_should_let_an_agent_read_the_next_statement() {
+    // Arrange
+    let agent = DebuggingAgent::with_run_programs_on().expect("the agent can be set up");
+    let source = agent.project.with_file_name("Cart.cs");
+    fs::write(&source, CART).expect("the source file can be written");
+    agent.fake_adapter.set_frames(vec![frame_at(&source, SEVENTH)]);
+    let (_, program) = agent.start_debugging().expect("the session starts");
+
+    // Act
+    let while_running = agent.next_statement();
+    program.pause("breakpoint");
+    let is_at_seventh = agent.wait_until(|waiting| waiting.next_statement() == marked_at(&source, SEVENTH));
+    let in_front = agent.call("state_shell_documents").0.get("active").cloned();
+    agent.fake_adapter.set_frames(vec![frame_at(&source, EIGHTH)]);
+    let stepping = agent.call("command_debug_step-over");
+    let is_at_eighth = agent.wait_until(|waiting| waiting.next_statement() == marked_at(&source, EIGHTH));
+    let continuing = agent.call("command_debug_continue");
+    let is_gone = agent.wait_until(|waiting| waiting.next_statement() == json!({}));
+
+    // Assert
+    assert_eq!(while_running, json!({}), "no place is told while the program runs");
+    assert!(is_at_seventh && is_at_eighth && is_gone, "the agent reads {} at the end", agent.next_statement());
+    assert_eq!(in_front, Some(json!(source.to_string_lossy())), "the file of the next statement is in front");
+    for (name, result) in [("Step Over", &stepping), ("Continue", &continuing)] {
+        assert_eq!((result.0.get("kind"), result.1), (Some(&json!("completed")), false), "{name}: {result:?}");
+    }
 }
