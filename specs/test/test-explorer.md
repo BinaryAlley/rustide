@@ -120,6 +120,12 @@ Each stage is useful alone, after the ones before it.
 
 - **TESTEXP-010** (stage 1) — After a solution is opened and after each build, the tests of all test projects are found
   without running them, in the background. The list fills as they are found (observed: there without any build).
+  **The build of a run is one too**, whether it succeeded, failed or was cancelled: the tests of the projects that it
+  built are found again, not only those of the chosen tests. The host of a run finds the tests of the projects that it
+  runs tests of (TESTEXP-122). When the build built another test project again, or the run ended before its tests were
+  found, all tests are found again right after the run. A run that begins meanwhile takes the place of that, and it is
+  made up for after that run. The status line then says again how the run ended, and its numbers of warnings and errors
+  go on from those of the run (decision).
 - **TESTEXP-011** (stage 1) — **How.** A test project is one that the test platform of .NET can run, whatever the
   framework. Rustide talks to both ways .NET runs tests, as [code-coverage.md](code-coverage.md) lists them (decision):
   the older one first, and until the newer one is built its projects are named as not supported ("What the host has to

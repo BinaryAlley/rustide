@@ -1,8 +1,9 @@
 //! The [`TestRunService`] and [`RunProgress`] types.
 
 use std::{
+    collections::HashSet,
     mem,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -26,6 +27,7 @@ use crate::{
     ended_run::{EndedRun, RunEnding},
     run_selection::{ChosenTests, RunScope, RunSelection},
     run_tally::RunTally,
+    searched_projects::SearchedProjects,
     started_hosts::StartedHosts,
     test_commands::{CANCEL, REPEAT_LAST_RUN, RUN, RUN_AT_CARET, RUN_FAILED, RUN_NOT_RUN, RUN_PASSED, RUNNING},
     test_explorer_service::ModelChange,
@@ -123,6 +125,8 @@ struct ActiveWork {
     asked: Option<Receiver<ChosenTests>>,
     /// The tests that the run covers.
     selection: Option<Arc<RunSelection>>,
+    /// The projects that the host of the run searches for tests before it runs some.
+    searched: Option<SearchedProjects>,
     /// The process. Dropping it ends the process.
     host: Option<EndOnDrop>,
     /// Takes over what the process says.
@@ -151,6 +155,7 @@ impl ActiveWork {
             build_number: None,
             asked: None,
             selection: None,
+            searched: None,
             host: None,
             following: None,
             limit: None,
@@ -199,6 +204,8 @@ pub(crate) struct TestRunService {
     last: Option<EndedRun>,
     /// The tests of the last run, for Repeat Last Run.
     last_selection: Option<Arc<RunSelection>>,
+    /// The projects that builds have built again since their tests were last found (TESTEXP-010).
+    rebuilt: HashSet<PathBuf>,
     /// Why the tests could not be looked for the last time, until something else begins.
     finding_problem: Option<String>,
     /// How many warnings the host of the last or current work wrote (TESTEXP-004).
@@ -268,6 +275,7 @@ impl TestRunService {
             retired: Vec::new(),
             last: None,
             last_selection: None,
+            rebuilt: HashSet::new(),
             finding_problem: None,
             warning_count: 0,
             error_count: 0,
@@ -477,7 +485,7 @@ impl TestRunService {
     fn start_run_host(&mut self, serial: u64, chosen: ChosenTests, context: &mut Context<'_, Self>) -> Option<Receiver<TestHostEvent>> {
         let work = self.active.as_ref().filter(|active| active.serial == serial)?;
         let (number, is_cancelling) = (work.run_number?, work.is_cancelling);
-        let ChosenTests { selection, projects } = chosen;
+        let ChosenTests { selection, projects, searched } = chosen;
         drop_in_background(self.last_selection.replace(Arc::clone(&selection)), context);
         let target = self.solution_target(context);
         let ending = if is_cancelling || target.is_none() {
@@ -498,6 +506,7 @@ impl TestRunService {
         let events = self.start_host(TestHostRequest::Run(request), heading, context)?;
         let started = self.active.as_mut()?;
         started.selection = Some(selection);
+        started.searched = Some(searched);
         Some(events)
     }
 
@@ -630,6 +639,7 @@ impl TestRunService {
         let problem = match ending {
             TestHostEnding::Discovered(response) => match response.outcome {
                 TestRequestOutcome::Completed => {
+                    self.rebuilt.clear();
                     self.tests.read(context).change(move |model| model.end_finding(&response.not_built_project_paths));
                     None
                 }
@@ -697,7 +707,37 @@ impl TestRunService {
         let ended = EndedRun { number, ending, tally, test_count: work.test_count, duration };
         self.say_how_it_ended(&ended, context);
         self.last = Some(ended);
+        self.find_what_was_rebuilt(work.searched.filter(|_| work.phase == RunPhase::Running), context);
         context.notify();
+    }
+
+    /// Finds the tests again after a run when builds have built projects whose tests nobody has found since: the run has `searched` some of them, or none when
+    /// it ended before that (TESTEXP-010).
+    fn find_what_was_rebuilt(&mut self, searched: Option<SearchedProjects>, context: &mut Context<'_, Self>) {
+        if let Some(projects) = searched {
+            let session = self.solution.read(context).session();
+            self.rebuilt.retain(|path| {
+                let target_frameworks = match session.and_then(|open| open.project_state(path)) {
+                    Some(ProjectState::Loaded(project)) => project.target_frameworks.as_slice(),
+                    Some(_) | None => &[],
+                };
+                !projects.covers(path, target_frameworks)
+            });
+            drop_in_background(projects, context);
+        }
+        if self.rebuilt.is_empty() {
+            return;
+        }
+        // What the run wrote still stands in the output, so its warnings and errors go on to be counted.
+        let counts = (self.warning_count, self.error_count);
+        self.start_finding(context);
+        (self.warning_count, self.error_count) = counts;
+    }
+
+    /// Returns whether the project at `path` can have tests: it is a test project, or nobody knows yet.
+    fn can_have_tests(&self, path: &Path, app: &App) -> bool {
+        let session = self.solution.read(app).session();
+        !matches!(session.and_then(|open| open.project_state(path)), Some(ProjectState::Loaded(project)) if !project.is_test_project)
     }
 
     /// Writes how the run `ended` to the output, and when its build did not succeed also to the status bar (TESTEXP-032, TESTEXP-039).
@@ -753,7 +793,8 @@ impl TestRunService {
         drop_in_background((work.host, work.asked, work.selection), context);
     }
 
-    /// Follows the builds of the solution: a run goes on when its build has ended, and tests are found again after any other build (TESTEXP-010).
+    /// Follows the builds of the solution: a run goes on when its build has ended, and tests are found again after any other build. What the build of a run
+    /// built is searched by the run or after it (TESTEXP-010).
     fn follow_build(&mut self, event: &SolutionBuildEvent, context: &mut Context<'_, Self>) {
         match event {
             SolutionBuildEvent::Started { .. } => {
@@ -763,7 +804,9 @@ impl TestRunService {
                     context.notify();
                 }
             }
-            SolutionBuildEvent::Ended { number, has_succeeded, .. } => {
+            SolutionBuildEvent::Ended { number, has_succeeded, rebuilt_project_paths } => {
+                let rebuilt: Vec<PathBuf> = rebuilt_project_paths.iter().filter(|path| self.can_have_tests(path, context)).cloned().collect();
+                self.rebuilt.extend(rebuilt);
                 let Some(work) = &self.active else {
                     self.start_finding(context);
                     return;
@@ -819,6 +862,7 @@ impl TestRunService {
         self.has_looked = false;
         self.last = None;
         drop_in_background(self.last_selection.take(), context);
+        self.rebuilt.clear();
         self.finding_problem = None;
         self.warning_count = 0;
         self.error_count = 0;

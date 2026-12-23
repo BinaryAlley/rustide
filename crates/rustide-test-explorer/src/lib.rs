@@ -12,6 +12,7 @@ mod open_menu;
 mod result_text;
 mod run_selection;
 mod run_tally;
+mod searched_projects;
 mod stack_trace;
 mod started_hosts;
 mod test_columns;

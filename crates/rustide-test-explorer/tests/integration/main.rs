@@ -4,6 +4,7 @@ mod clearing_results;
 mod details;
 mod details_border;
 mod exiting;
+mod finding_after_runs;
 mod finding_tests;
 mod folding_groups;
 #[cfg(windows)]

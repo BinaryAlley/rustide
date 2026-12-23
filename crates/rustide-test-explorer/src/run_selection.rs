@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use rustide_host_protocol::TestProjectSelection;
 
-use crate::{TestState, test_place::TestPlace};
+use crate::{TestState, searched_projects::SearchedProjects, test_place::TestPlace};
 
 /// What names a test among all: its project, the framework and its identifier.
 pub(crate) type TestName = (PathBuf, String, String);
@@ -68,13 +68,16 @@ pub(crate) struct ChosenTests {
     pub(crate) selection: Arc<RunSelection>,
     /// The same as a request to run tests names them.
     pub(crate) projects: Option<Vec<TestProjectSelection>>,
+    /// The projects that such a request has searched for tests.
+    pub(crate) searched: SearchedProjects,
 }
 
 impl ChosenTests {
     /// Creates the tests of `selection`. This goes through them, so it belongs on a background thread.
     pub(crate) fn new(selection: RunSelection) -> Self {
         let projects = selection.to_projects();
-        Self { selection: Arc::new(selection), projects }
+        let searched = SearchedProjects::new(projects.as_deref());
+        Self { selection: Arc::new(selection), projects, searched }
     }
 }
 
