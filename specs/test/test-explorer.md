@@ -465,7 +465,11 @@ Each stage is useful alone, after the ones before it.
   `test.select` take `fullNames`, a list of fully qualified names, each of which chooses every test and case that has
   it; `test.run` without it runs the selected rows. The list is one text with one name in each line. `test.run`
   with nothing selected and without names fails and says that no test is selected; names that no test has start a
-  run that ends at once as one without tests. A search text as an argument comes with the search of stage 2. **A
+  run that ends at once as one without tests. `fullNames` takes whole names only. A test whose fully qualified name
+  a state had to cut (TESTEXP-130) is named by `row` instead, the key of its row in `test-explorer.tests`, which stays
+  the same while tests are found again and while they run: `test.run`, `test.select` and every other command that acts
+  on rows take it, for a row that the list shows. What a state holds of a cut name names no test (decision, operator,
+  2026-12-23). A search text as an argument comes with the search of stage 2. **A
   run goes on after its command returns**, like a build (BUILDBASE-051): the result says that it has started and gives
   the run's number, which grows with each run; `test-explorer.run` tells how far that run is and how it ended, and
   `test-explorer.tests` holds each result as soon as it has arrived. No result says that tests passed before they have.
@@ -484,7 +488,7 @@ Each stage is useful alone, after the ones before it.
   | State | Holds |
   |---|---|
   | `test-explorer.window` | the toolbar with each button's command, tooltip, whether it is enabled and `isImplemented` (NOTDONE-006); the status line; the counters; the columns; the selection; the details as they are shown; an open menu with its rows |
-  | `test-explorer.tests` | a long state: the rows of the list in their order, groups and tests alike, each with its level, name, kind, number of tests for a group, state, whether outdated, duration, first line of the message, and for a test its fully qualified name, project, target framework, file and line |
+  | `test-explorer.tests` | a long state: the rows of the list in their order, groups and tests alike, each with its key, by which a command names the row (TESTEXP-110), its level, name, kind, number of tests for a group, state, whether outdated, duration, first line of the message, and for a test its fully qualified name, project, target framework, file and line; beside each of these texts, whether it was cut (TESTEXP-130) |
   | `test-explorer.run` | whether tests are being found or run; the run's number; what it is doing (building, finding, running); how many tests it covers and how many have finished; how the last run ended, with its numbers and its time; the warnings and errors of the status line |
 
   Nothing in a state names a file outside the folders an agent may use unless a person could read the same in the
@@ -644,7 +648,13 @@ rejected by both sides, and so is a value that an enumeration does not list.
   later naming replacing the earlier. A line that is not a message of this version ends the request as broken off
   (TESTEXP-039). Texts are shown as text, whatever characters they hold, and a text of any length makes neither the
   list nor the state slow: the list shows the first line only, and the state cuts a text after 4,096 characters and
-  says so (decision).
+  says so (decision). That holds for every text of a state, names and paths too (decision, operator, 2026-12-23): the
+  name of a row, a fully qualified name, a project, a target framework, a file, and in the details the name and the
+  source are cut like a message, and beside each stands a field that says whether it was cut, named after it, such as
+  `isNameCut` beside `name`. The details draw a name as far as their state holds it, and say below it that it goes
+  on. The rows on the screen that `test-explorer.window` lists hold what the list draws, which ends a text that is too
+  long for any window with "..." long before that. A test with a cut name can still be selected and run: a command is
+  told its row (TESTEXP-110).
 
 ### What the host has to deliver
 
