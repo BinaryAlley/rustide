@@ -329,19 +329,83 @@ not captured.
    `ConsoleColor` (interface and enum color), `EventHandler` and `Action` (delegate color), `ConsoleColor.Red` (enum
    member, plain), `Console.WriteLine` (method color), `string.Length` (property, plain)? A capture at 200% zoom of
    such lines would settle it.
+   **Observed 2026-12-24:** Yes, each name the color of its kind, measured at 200% zoom in a file of a project:
+
+   | Name | Color | Kind |
+   |---|---|---|
+   | `Console`, `List<T>`, `Regex` | #4EC9B0 | class |
+   | `EventHandler`, `Action` | #4EC9B0 | delegate |
+   | `DateTime`, `Span<T>`, `KeyValuePair<,>` | #86C691 | struct |
+   | `IEnumerable<T>` | #B8D7A3 | interface |
+   | `ConsoleColor` | #B8D7A3 | enum |
+   | `Red` of `ConsoleColor.Red` | #DCDCDC | enum member, plain |
+   | `WriteLine` | #DCDCAA | method |
+   | `Length` of a string, `System` in a `using` | #DCDCDC | property, namespace, plain |
+
+   These are the values of THEMEDARK-071 and THEMEDARK-081 to THEMEDARK-084. Capture 2026-12-24-00-33-33.png.
 2. In a project, how is unnecessary code drawn: an unused `using` directive, a redundant cast such as `(int)42`, an
    unneeded `this.`? Please capture each at 200% or 400% zoom, so the faded color can be measured, and say whether the
    fading is the same for every kind of text in the faded span.
+   **Observed 2026-12-24:** Each piece keeps the color of its kind, but darker, as if it were partly see-through; nothing
+   is struck or underlined by the fading itself. Measured at 200% zoom, the color most pixels of the letters have:
+
+   | Text | Usual | Faded |
+   |---|---|---|
+   | keyword (`using`, `int`, `string`, `this`) | #569CD6 | #3A6A9B |
+   | plain text and punctuation (`System`, `Text`, `;`, `(`, `)`) | #DCDCDC | #A1A1A1 |
+   | class name | #4EC9B0 | #35907A |
+   | method name | #DCDCAA | #A1A175 |
+   | parameter | #9CDCFE | #6AA1C1 |
+
+   So the fading is one and the same step for every kind of text in the span. What is faded:
+   - an unused `using`: the whole line from `using` to the `;`;
+   - a redundant cast, `(int)42` and `(string)"b"`: both brackets and the type, not the value;
+   - an unneeded `this.`: only the word `this`; the dot kept its operator color #B4B4B4;
+   - a statement after a `return`, which can never run: the whole statement, each part in its own faded color, here with a
+     green wavy line below its first name besides.
+   Captures 2026-12-24-00-33-33.png and 2026-12-24-00-34-23.png (the unreachable statement, line 47).
 3. In a project, are `nint` and `nuint` keyword-colored?
+   **Observed 2026-12-24:** Yes, both: #569CD6. Capture 2026-12-24-00-33-33.png, line 21.
 4. The product colors string escapes, `var` and `dynamic` in some positions, and `nameof` only in the semantic pass,
    although the text alone decides them. Should Rustide's syntax pass color them at once (tree-sitter can), or wait
    for the language host as the product does?
 5. Is a string passed to a regular expression API (for example the pattern argument of `Regex.IsMatch`) colored as a
    regular expression without a `// lang=regex` comment, and are other embedded languages (dates, times, format
    strings) colored? A capture in a project would show it.
+   **Observed 2026-12-24:** Yes for regular expressions, and JSON is recognized without a comment too:
+   - The pattern given to `Regex.IsMatch`, to `Regex.Replace` and to `new Regex(...)` was colored as a regular expression,
+     with the colors of SYNTAX-070: `^`, `$`, `+`, `*` in #F979AE, `[`, `]`, `-`, `\d` in #2EABFE, `(`, `)`, `?<n>` in
+     #05C3BA. The `|` between two alternatives, which SYNTAX-070 does not name, looks the same green-blue as the brackets
+     of a group. The replacement text (`"$1x"`) stayed string color.
+   - The same pattern in a string that is only assigned to a variable stayed string color.
+   - The string `"{ \"a\": 1 }"`, only assigned to a variable and without any comment, was colored as JSON: braces and `:`
+     plain, `\"a\"` with its escaped quotes in #DCDCAA, `1` in number color. That the look of the text decides this is
+     inferred.
+   - Formats for dates and numbers were not colored: `"yyyy-MM-dd HH:mm"` given to `ToString`, `"{0:D3} {1}"` given to
+     `string.Format` with its braces and numbers, and the part after the `:` in an interpolation hole were all string color.
+   Capture 2026-12-24-00-33-59.png, lines 30 to 37.
+   *Differs from SYNTAX-070 and SYNTAX-071*, which color such strings only below a comment.
 6. While typing in a line that had semantic colors, do its names keep their old semantic colors until the new
    classification arrives, or fall back to plain until then? A capture taken right after typing one character into
    the middle of a method call would show it.
+   **Observed 2026-12-24:** They keep their old colors until the new classification arrives, the edited name too. A `q`
+   typed into the middle of `Describe` in `plot.Describe();`: in the capture taken about 60 ms after the key, the whole
+   word `Desqcribe`, the new letter included, still had the method color, and `plot` its local color; 1.5 s later the
+   word, which no longer resolves, was plain and `plot` unchanged. Nothing fell back to plain in between, as far as the
+   two captures tell. Captures 2026-12-24-00-35-18.png and 2026-12-24-00-35-20.png. SYNTAX-004 leaves this open.
 7. Before the semantic pass, what color are the values of `cref` and `name` attributes in a documentation comment?
+   **Observed 2026-12-24:** Plain code text, #DCDCDC, for `cref` values and for the `name` values of `param` and
+   `typeparam` alike; the quotes around them have the attribute color #C8C8C8 from the start. A moment later (less than 1 s)
+   `Plot` turned to the class color, `number` to the parameter color and `T` to the type parameter color; a `cref` that
+   names nothing stayed plain. Captures 2026-12-24-00-34-43.png (just opened) and 2026-12-24-00-34-44.png.
 8. Which short labels does the product use for these kinds in its options page (Tools > Options > Environment >
    Fonts and Colors)? Not recorded; our own names are used throughout.
+   **Observed 2026-12-24:** Read from the list on that page, for the kinds of this spec: Keyword; Keyword - Control;
+   Operator; Operator - Overloaded; Punctuation; Identifier; Number; String; String - Verbatim; String - Escape Character;
+   Comment; Excluded Code; Preprocessor Keyword; Preprocessor Text; URL Hyperlink; Unnecessary Code Diagnostics (what fades,
+   answer 2); User Types - Classes, Records, Structures, Record Structs, Interfaces, Enums, Delegates, Modules, Type
+   Parameters; User Members - Methods, Extension Methods, Fields, Constants, Enum Members, Properties, Events, Locals,
+   Parameters, Labels, Namespaces; Symbol - Static; Regex - Alternation, Anchor, Character Class, Comment, Grouping, Other
+   Escape, Quantifier, Self Escaped Character, Text; JSON in string literal - Array, Comment, Constructor Name, Keyword,
+   Number, Object, Operator, Property Name, Punctuation, String, Text. The labels of the parts of a documentation comment
+   were not on the pages looked at. No capture is kept, because the list also shows what is installed here.
