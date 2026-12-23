@@ -12,6 +12,7 @@ mod debugging;
 mod debugging_agent_access;
 mod debugging_commands;
 mod debugging_controls;
+mod debugging_limits;
 mod debugging_shell;
 mod exiting;
 mod fake_starter;
