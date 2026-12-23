@@ -28,8 +28,9 @@ pub(crate) const RUN: &str = "test-explorer.run";
 /// The state of the window.
 pub(crate) const WINDOW: &str = "test-explorer.window";
 
-/// How long to wait for what the answer of a host brings. It only guards against a test hanging.
-const WAIT_LIMIT: Duration = Duration::from_secs(20);
+/// How long to wait for what the answer of a host brings. It only guards against a test hanging, also on a machine that is busy with other work: a time
+/// limit of the application passes on its clock, which a wait moves on a little with each look, so that it takes the longer the busier the machine is.
+const WAIT_LIMIT: Duration = Duration::from_secs(120);
 
 /// The message of the test that fails in the [`usual_run`].
 pub(crate) const FAILURE: &str = "Expected 3 but found 4";
