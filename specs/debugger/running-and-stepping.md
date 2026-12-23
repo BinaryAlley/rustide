@@ -127,7 +127,8 @@ The stages are shared by the three specs of this folder.
 
   The first row of the second group is called as its command is: Start, where the product's row reads "Start
   Debugging" (decision: one command has one label, and the toolbar calls it Start, STARTBAR-001; open question 7).
-  The last row reads "Debug Properties" alone while there is no startup project (decision).
+  The last row reads "Debug Properties" alone while there is no startup project (decision). Quick Watch... has no
+  shortcut in Rustide yet and its row shows none, because its keys begin with Ctrl+D (open question 13).
 
 - **DEBUGRUN-014** (stage 1, as above) — **Windows ▸** during a session holds (observed): Breakpoints (Ctrl+D, B),
   Exception Settings (Ctrl+Alt+E), Output, Show Diagnostic Tools (Ctrl+Alt+F2); Tasks (Ctrl+Shift+D, K), Parallel Stacks
@@ -136,7 +137,8 @@ The stages are shared by the three specs of this folder.
   Registers (Ctrl+D, R). Rows for single frameworks and for graphics processors are left out (decision). The rows run
   the commands that show these windows, which are named after them, such as `view.breakpoints`, `view.call-stack` and
   `view.locals`; Output runs `view.output`, and Show Diagnostic Tools `view.diagnostic-tools` (decision). The submenu
-  holds the same rows without a session (decision: what it holds then was not captured).
+  holds the same rows without a session (decision: what it holds then was not captured). The ten rows whose keys begin
+  with Ctrl+D have no shortcut in Rustide yet and show none (open question 13).
 
 ### Starting and stopping
 
@@ -453,3 +455,12 @@ THEMEDARK-308 to THEMEDARK-312.
     keeps its colors, while the arrow in the margin stays.
 12. Should opening another solution during a session ask as closing does (DEBUGRUN-028)? Default: no; the session
     ends with the solution that it belongs to.
+13. Which keys do Quick Watch... (DEBUGRUN-013) and the ten windows of DEBUGRUN-014 get whose captured shortcuts
+    begin with Ctrl+D (Breakpoints, Parallel Stacks, Autos, Locals, Immediate, Call Stack, Threads, Modules, Processes,
+    Registers)? In Rustide Ctrl+D by itself is Duplicate (EDITOR-106, with Ctrl+E, V as the shortcut that the menu
+    shows, MENUBAR-029). A key that is a whole shortcut and also begins a longer one cannot do both at once: either it
+    waits for the next key, and Duplicate comes late, or it acts, and the longer shortcut is never reached. The
+    captures show Ctrl+E, V for Duplicate, so in the product that was captured Ctrl+D seems to begin shortcuts only,
+    as Ctrl+B does (BUILD-002). Default, which Rustide follows: Duplicate keeps Ctrl+D, and these eleven commands have
+    no shortcut and their rows show none. The other way is that Duplicate keeps Ctrl+E, V only and the eleven get
+    their captured keys.
