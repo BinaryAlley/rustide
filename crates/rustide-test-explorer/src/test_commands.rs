@@ -34,6 +34,8 @@ pub(crate) const CLEAR_ALL_RESULTS: CommandId = CommandId::new("test.clear-all-r
 pub(crate) const GO_TO_TEST: CommandId = CommandId::new("test.go-to-test");
 /// Opens the file that a line of the stack trace of the selected test names, at its line (TESTEXP-052).
 pub(crate) const GO_TO_STACK_ENTRY: CommandId = CommandId::new("test.go-to-stack-entry");
+/// Moves the border between the list and the details (TESTEXP-006).
+pub(crate) const MOVE_DETAILS_BORDER: CommandId = CommandId::new("test.move-details-border");
 /// Opens the menu of the Run button.
 pub(crate) const OPEN_RUN_MENU: CommandId = CommandId::new("test.open-run-menu");
 /// Opens the menu of the Options button.
@@ -142,11 +144,19 @@ const STACK_ENTRY_PARAMETERS: &[CommandParameter] = &[
     },
 ];
 
+/// The arguments of [`MOVE_DETAILS_BORDER`].
+const DETAILS_BORDER_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "share",
+    description: "The share, between 0.05 and 0.95, of the room of the list and the details that the list gets: of their width side by side, of their height one below the other.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
+
 /// The page of the options window that holds the settings of tests (OPTTEST-001).
 const OPTIONS_PAGE: &str = "test.general";
 
 /// The commands that are built, each with what an agent needs for it: nothing, but for the one that no agent can run.
-const IMPLEMENTED: [Command; 16] = [
+const IMPLEMENTED: [Command; 17] = [
     Command::new(SELECT, "Select Test").with_parameters(SELECT_PARAMETERS),
     Command::new(EXPAND, "Expand").with_shortcut("Ctrl+Right Arrow").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_parameters(FOLD_PARAMETERS),
     Command::new(COLLAPSE, "Collapse").with_shortcut("Ctrl+Left Arrow").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_parameters(FOLD_PARAMETERS),
@@ -157,6 +167,7 @@ const IMPLEMENTED: [Command; 16] = [
     Command::new(CLEAR_ALL_RESULTS, "Clear All Test Results").with_shortcut("Ctrl+R, Del"),
     Command::new(GO_TO_TEST, "Go To Test").with_shortcut("F12").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_parameters(ROW_PARAMETERS),
     Command::new(GO_TO_STACK_ENTRY, "Go To Stack Trace Entry").with_parameters(STACK_ENTRY_PARAMETERS),
+    Command::new(MOVE_DETAILS_BORDER, "Move Details Border").with_parameters(DETAILS_BORDER_PARAMETERS),
     Command::new(OPEN_RUN_MENU, "Open Run Menu"),
     Command::new(OPEN_OPTIONS_MENU, "Open Options Menu"),
     Command::new(OPEN_PLAYLIST_MENU, "Open Playlist File").with_icon("open-playlist-file"),

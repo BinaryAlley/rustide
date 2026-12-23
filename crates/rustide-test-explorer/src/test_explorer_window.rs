@@ -10,8 +10,8 @@ use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockingService, FileAccess, GroupPlace, ListRows as _,
-    MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, RowExpansion, SelectionChange, SolutionService, StateRegistry, ToolWindowEntry,
-    ToolWindowId, ToolWindowNavigation, menu_rows_state, moving_line, open_main_at_place, register_tool_window, to_color, to_pixels, tool_window,
+    MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, RowExpansion, SelectionChange, SolutionService, SplitAxis, StateRegistry, ToolWindowEntry,
+    ToolWindowId, ToolWindowNavigation, menu_rows_state, moving_line, open_main_at_place, register_tool_window, share_argument, share_number, to_color, to_pixels, tool_window,
     tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::SourcePosition;
@@ -25,7 +25,7 @@ use crate::{
     stack_trace::{ShownStackTrace, StackTraceLine},
     test_columns::test_content,
     test_commands::{
-        CLOSE_MENU, COLLAPSE, EXPAND, GO_TO_STACK_ENTRY, GO_TO_TEST, OPEN_CONTEXT_MENU, OPEN_OPTIONS_MENU, OPEN_PLAYLIST_MENU, OPEN_RUN_MENU, SELECT,
+        CLOSE_MENU, COLLAPSE, EXPAND, GO_TO_STACK_ENTRY, GO_TO_TEST, MOVE_DETAILS_BORDER, OPEN_CONTEXT_MENU, OPEN_OPTIONS_MENU, OPEN_PLAYLIST_MENU, OPEN_RUN_MENU, SELECT,
         TEST_EXPLORER_KEY_CONTEXT, options_handler, register_implemented, register_test_menu, show_command,
     },
     test_counter::TestCounter,
@@ -79,7 +79,7 @@ pub fn register_test_explorer(
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Test Explorer's window: its toolbar with each control's command, tooltip, whether it is enabled and whether it is implemented; the status line with the numbers of warnings and errors at its right end, and its progress line (moving, growing or null); the counters, each with its name (all, passed, failed, skipped or notRun), its number and its tooltip; the columns; the rows on the screen with the text of each column; the text in place of rows; how many rows are selected; the details of the one selected row, where a text is given as far as it is kept and a field beside it says whether it was cut, and stackTraceLines lists the lines of a test's stack trace that are shown, each with its text, the file and the line it names and whether it is a link, which test.go-to-stack-entry opens by its place in that list; and the open menu with its rows. The state test-explorer.tests holds all rows.",
+        "The Test Explorer's window: its toolbar with each control's command, tooltip, whether it is enabled and whether it is implemented; the status line with the numbers of warnings and errors at its right end, and its progress line (moving, growing or null); the counters, each with its name (all, passed, failed, skipped or notRun), its number and its tooltip; the columns; the rows on the screen with the text of each column; the text in place of rows; how many rows are selected; the details of the one selected row, where a text is given as far as it is kept and a field beside it says whether it was cut, and stackTraceLines lists the lines of a test's stack trace that are shown, each with its text, the file and the line it names and whether it is a link, which test.go-to-stack-entry opens by its place in that list; detailsPlace, which says whether the details stand right of the list or below it; listShare, the part of their room that the list has, which test.move-details-border changes; and the open menu with its rows. The state test-explorer.tests holds all rows.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -177,7 +177,8 @@ impl TestExplorerWindow {
         window
     }
 
-    /// Returns the handlers of the commands that open and close the menus of `window` (TESTEXP-113).
+    /// Returns the handlers of the commands that open and close the menus of `window`, go to a line of the stack trace and move the border before the details
+    /// (TESTEXP-113).
     fn handlers(window: &Entity<Self>) -> Vec<(CommandId, CommandHandler)> {
         let opening = |menu: Option<OpenMenu>| -> CommandHandler {
             let opened = window.clone();
@@ -197,6 +198,15 @@ impl TestExplorerWindow {
             FileAccess::now(handler_app).check(&path, None)?;
             open_main_at_place(&path, Some(position..position), handler_app)
         });
+        let with_split = window.clone();
+        let move_details_border: CommandHandler = Rc::new(move |arguments, handler_app| {
+            let share = share_argument(arguments)?;
+            with_split.update(handler_app, |this, context| {
+                this.split.set_share(share);
+                context.notify();
+            });
+            Ok(())
+        });
         vec![
             (OPEN_RUN_MENU, opening(Some(OpenMenu::Run))),
             (OPEN_PLAYLIST_MENU, opening(Some(OpenMenu::Playlist))),
@@ -204,6 +214,7 @@ impl TestExplorerWindow {
             (OPEN_CONTEXT_MENU, open_context_menu),
             (CLOSE_MENU, opening(None)),
             (GO_TO_STACK_ENTRY, go_to_stack_entry),
+            (MOVE_DETAILS_BORDER, move_details_border),
         ]
     }
 
@@ -392,6 +403,10 @@ impl TestExplorerWindow {
         let open_menu = self.open_menu.map(|menu| json!({ "kind": menu.name(), "rows": menu_rows_state(&menu.rows(), app) }));
         let details = TestDetails::of(service);
         let stack_trace = self.stack_trace_lines(details.texts(), app);
+        let details_place = match self.split.axis(&ActiveTheme::of(app).metrics) {
+            SplitAxis::Row => "right",
+            SplitAxis::Column => "below",
+        };
         json!({
             "toolbar": toolbar,
             "statusLine": run.status_line(app),
@@ -403,6 +418,8 @@ impl TestExplorerWindow {
             "message": list.message().map(SharedString::as_ref),
             "selectedCount": service.selection().count(),
             "details": details.state(&toolbar_state(&details_items(app), app), &stack_trace),
+            "detailsPlace": details_place,
+            "listShare": share_number(self.split.share()),
             "openMenu": open_menu,
         })
     }
@@ -480,7 +497,7 @@ impl Render for TestExplorerWindow {
             .on_key_down(context.listener(Self::key_down))
             .child(toolbar)
             .child(status_line)
-            .child(self.split.render(self.list.clone().into_any_element(), details_pane.into_any_element(), &theme, context))
+            .child(self.split.render((self.list.clone().into_any_element(), details_pane.into_any_element()), |this| &mut this.split, &theme, context))
             .children(self.popup.as_ref().map(|(_, popup, _)| popup.clone()))
     }
 }
