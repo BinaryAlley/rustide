@@ -230,6 +230,8 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
     was read in the background (decision, 2026-12-23), so a project that is reached through a link leading outside is
     refused too. The user interface does not ask the disk (AGENTS.md rule 24). The link is followed once more when the
     file is written (BUILDCONFIG-054), since it can have changed.
+  - Shortly after the solution opened, where the path of a project leads may not be known yet. Until it is, an agent is
+    refused the change, with a sentence that says so and that it can try again (decision, 2026-12-23).
 - **BUILDCONFIG-066** (stage 4) — **An agent's answer is checked like its own command** (decision, 2026-12-23;
   QUESTION-062). When an agent gives the answer Remove to the question of BUILDCONFIG-046 that somebody else caused,
   removing goes on for that agent. If it would change a file outside the agent's folders (BUILDCONFIG-065), nothing is
