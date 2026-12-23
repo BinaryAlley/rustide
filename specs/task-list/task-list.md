@@ -204,7 +204,8 @@ a service that Rustide does not have yet; each such requirement says what is mis
 - **TASKLIST-060** (stage 1) — **State `task-list.entries`**, a long state (LONGSTATE-001) whose list is every task
   that was found in a file open to agents (TASKLIST-064), in the order of TASKLIST-030, whatever the window shows:
   each with its id, priority (`high`, `normal`, `low`), token, description, project, the full path of its file, line
-  and column. Other fields: the number of these tasks, the position of the first one returned, whether looking has
+  and column. The path is the one that the solution names, also where a link in it leads somewhere else; where it
+  leads is not given. Other fields: the number of these tasks, the position of the first one returned, whether looking has
   begun and whether it still goes on (`isLooking`), the tokens, the number of these files that could not be read
   (`unreadFiles`), the number of files that are not open to agents (`filesLeftOut`, TASKLIST-064), and whether tasks
   were left out for their number (`isCutOff`, TASKLIST-014). Nothing here says "complete" while looking goes on
@@ -250,16 +251,22 @@ a service that Rustide does not have yet; each such requirement says what is mis
   rules 61 and 63; decision, revised 2026-12-22). A file is *open to agents* when an agent that was given no folders
   of its own may use it: it lies in the folder of the open solution (MCPOPTIONS-059) and in no folder that is closed
   to agents (GITBASE-098, MCPOPTIONS-054). Links are followed before the check, and what is read of such a file is
-  the place they lead to. A file that is open as a document is checked like any other. This is stricter than for a
-  search (FINDFILES-064) on purpose: a search is asked for by somebody, and this list is simply there.
+  the place they lead to. Both have to allow it, the path as the solution names it and the place that its links lead
+  to: a file that is named outside the solution's folder is not open to agents when a link leads into the folder
+  either, as an agent may not open a file by such a name. Where the paths lead is found out again for every file at
+  each of the moments of TASKLIST-022 and when the folders change, also for a file that is not read again, and
+  before a file opens for an agent (TASKLIST-076); in between automation gives what was found last. A file that is
+  open as a document is checked like any other. This is stricter than for a search (FINDFILES-064) on purpose: a
+  search is asked for by somebody, and this list is simply there.
   - **A person's window shows every task**, as if there were no agents.
   - **Automation gives no task of a file that is not open to agents**, whoever asked for the list and whoever looks at
     the window: not in `task-list.entries`, not in the rows of `task-list.window`, not in the result or the status
     text of a command that an agent runs, and not in the text that `task-list.copy` puts on the clipboard for an
     agent. Every number goes by what is given: `entryCount`, `unreadFiles`, `isCutOff`, the number of tasks in the
     row of a group, and the text of an empty list. A group without a task that is given is not given.
-    `filesLeftOut` counts the files of TASKLIST-010 that are not open to agents, without their names. `isLooking`
-    says whether Rustide looks at any file.
+    `filesLeftOut` counts the files of TASKLIST-010 that are not open to agents, without their names: also one
+    without a task, and not one that takes no part because of its kind, such as a text file. `isLooking` says
+    whether Rustide looks at any file.
   - **Nothing else that automation reads tells of those tasks either**: not which rows the state of the window
     gives (TASKLIST-072), not the marks of its context menu (TASKLIST-073), not the navigation history
     (TASKLIST-074) and not the status bar (TASKLIST-075).
@@ -276,7 +283,9 @@ a service that Rustide does not have yet; each such requirement says what is mis
   `task-list.select-entry` with the id of one are refused in the words for an id that is not known, and so are
   `task-list.toggle-group` and `task-list.select-entry` with the name of a group that has no task given. A range that
   an agent selects holds only tasks that are given, and selecting does not need the other selected tasks to be
-  given. `task-list.copy` writes the selected tasks that are given, and says that no task is selected when there is
+  given. A selected task that is not given counts as not selected for an agent: a range that would begin at one
+  holds the named task alone, and `view.next-task` and `view.previous-task` begin as with nothing selected, at the
+  first task given and at the last one. `task-list.copy` writes the selected tasks that are given, and says that no task is selected when there is
   none of them. `view.next-task` and `view.previous-task` go through the tasks that are given, and when there is none
   they say that no task is shown. Going to a task that is given opens its file as opening a file always does; when
   that is refused, `task-list.open-entry` fails with the sentence that opening gives and selects nothing, and
@@ -285,7 +294,8 @@ a service that Rustide does not have yet; each such requirement says what is mis
 - **TASKLIST-066** (stage 1) — **The tokens are the user's** (OPTIONS-081; decision). No agent can change
   `task-list.tokens`, by `options.change-setting` or in any other way, because a token decides which lines of which
   files the list shows. The columns, the grouping and whatever else the commands of TASKLIST-061 change are for
-  agents too.
+  agents too, through those commands: no setting of the Task List is declared as harmless for
+  `options.change-setting` (OPTIONS-081).
 - **TASKLIST-067** (stage 1) — **Hostile input** (AGENTS.md rule 48). None of these stops Rustide, blocks the user
   interface thread or shows a task that is not there: a file of the solution that is missing, is a folder, cannot be
   read, is not text, is empty or is very large; a line that is very long; a comment that never ends; a file whose
@@ -330,10 +340,9 @@ a service that Rustide does not have yet; each such requirement says what is mis
   the file, it is opened and the task selected (TASKLIST-041). When it may not, nothing is opened and nothing
   selected: after `task-list.open-entry` the status bar says why, in the sentence that opening the file would give
   the agent, and `view.next-task` and `view.previous-task` pass over the task and try the one after it, each file
-  once. What can be refused without the disk is refused at once, as the result of the command: an id that is not
-  known, and a path whose name alone is closed to the agent. The commands of agents that go to a task take effect
-  one after the other, in the order in which they ran, so each begins at the task that the one before it selected.
-  A person's command asks nothing and goes at once, since a person may use every file.
+  once. An id that is not known is refused at once, as the result of the command. The commands of agents that go to
+  a task take effect one after the other, in the order in which they ran, so each begins at the task that the one
+  before it selected. A person's command asks nothing and goes at once, since a person may use every file.
 
 ### Settings
 
@@ -407,7 +416,10 @@ main window.
 - **A person runs Next Task while the search finds nothing and files are left out**: nothing happens, and the
   status bar keeps what it said (TASKLIST-075).
 - **No solution is open**: no file is open to agents, so automation gives no task of the open documents, and the
-  window shows them all.
+  window shows them all. The state of the window then has the text of a list without tasks, "No task comments.",
+  in place of rows (TASKLIST-064).
+- **A file is named outside the solution's folder and a link leads into it**: its tasks are not given, and it counts
+  as left out (TASKLIST-064).
 
 ## Out of scope
 
@@ -455,3 +467,11 @@ main window.
     (MENUBAR-030), and the state of the menu bar says so, also for tasks that automation does not give. Default:
     left as it is: the menu bar is the shell's, and its state does not know who reads it. Should a state of the
     shell say what an agent's command would find?
+13. An agent's command that goes to a task returns before the disk was asked (TASKLIST-076), so its result says
+    that it ran, and a refusal comes to the status bar afterwards, as for a path that only the disk can make plain.
+    Default: as written. A result that waits for the disk needs commands that end later than they return, which the
+    command registry does not have.
+14. A folder that is closed to agents cannot be opened to them again while Rustide runs, so that part of "when the
+    folders change" (TASKLIST-064) does not happen yet. Default: nothing to do until folders can be opened again.
+15. No setting of the Task List is harmless for `options.change-setting` (TASKLIST-066). Default: as written, since
+    the commands do the same. Should `task-list.columns` and `task-list.grouping` be declared as harmless in stage 2?
