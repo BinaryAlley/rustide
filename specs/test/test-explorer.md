@@ -299,8 +299,10 @@ Each stage is useful alone, after the ones before it.
   TESTEXP-034 hold). When the host process ends without having said how the run ended, the run ends as broken off: the
   tests that have no result yet are shown as TESTEXP-036 says, and the status line and the "Tests" output say in our
   own words that the test process stopped. After a run, however it ended, no process keeps the built files open, and
-  when Rustide exits no process it started for tests stays behind (as BUILDBASE-026). Test programs get no input and
-  open no console window (as BUILDBASE-024).
+  when Rustide exits no process it started for tests stays behind (as BUILDBASE-026). That holds also for a host that is
+  only being started when its run is cancelled or given up: it is ended by force as soon as it is there. When Rustide
+  exits, every such host is ended by force at once and none is started any more, and Rustide waits until they are gone,
+  for 5 s at most (EXITING-011; decision). Test programs get no input and open no console window (as BUILDBASE-024).
 
 ### Filtering, searching, sorting and grouping
 
