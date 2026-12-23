@@ -14,7 +14,7 @@ use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 
 use crate::{
-    dangerous_actions_over_mcp::{asked_question, is_refused},
+    dangerous_actions_over_mcp::is_refused,
     workbench_over_mcp::{mcp_session, open_solution_as_a_person, tool_call, tool_result},
 };
 
@@ -328,7 +328,8 @@ fn serve_mcp_when_an_agent_fills_the_identity_dialog_should_wait_for_the_person_
     assert_eq!(after.get(1).and_then(|(state, _)| state.pointer("/operations/1/result")), Some(&json!("succeeded")));
 }
 
-/// Covers GITBASE-050 and GITBASE-084 for agents: they get the same question as a person, and since staging needs no permission, neither does saving first.
+/// Covers GITBASE-050, GITBASE-084 and QUESTION-064 for agents: they get the same question as a person, and since staging needs no permission, neither does
+/// saving first. Where the path leads is looked up before anything is asked (GITBASE-085), so the command has started, and its question shows in the state.
 #[test]
 fn serve_mcp_when_an_agent_stages_a_file_with_unsaved_changes_should_let_it_save_them() {
     // Arrange
@@ -341,15 +342,18 @@ fn serve_mcp_when_an_agent_stages_a_file_with_unsaved_changes_should_let_it_save
     ]);
 
     // Act
-    let asked = session.call(&[("command_git_stage", json!({ "path": file })), ("state_shell_question", json!({}))]);
+    let started = session.call(&[("command_git_stage", json!({ "path": file }))]);
+    session.wait_until(|state| state.pointer("/operations/0/result") == Some(&json!("asked")));
+    let asked = session.call(&[("state_shell_question", json!({}))]);
     let after_asking = session.staged_files().expect("git works");
-    let question = asked_question(asked.first()).unwrap_or_default();
+    let question = asked.first().and_then(|(prompt, _)| prompt.get("id")).and_then(Value::as_u64).map(|number| number.to_string()).unwrap_or_default();
     let answered = session.call(&[("command_window_answer-question", json!({ "question": question, "answer": "save" }))]);
     assert_eq!(answered.first().map(|(_, is_error)| *is_error), Some(false), "nothing will start: {asked:?} {answered:?}");
-    session.wait_until(|state| state.pointer("/operations/0/result").is_some_and(|result| result != "running"));
+    session.wait_until(|state| state.pointer("/operations/1/result").is_some_and(|result| result != "running"));
 
     // Assert
-    assert_eq!(asked.get(1).and_then(|(prompt, _)| prompt.pointer("/items/0/path")), Some(&json!(file)), "{asked:?}");
+    assert_eq!(started.first().and_then(|(outcome, _)| outcome.get("kind")), Some(&json!("started")), "{started:?}");
+    assert_eq!(asked.first().and_then(|(prompt, _)| prompt.pointer("/items/0/path")), Some(&json!(file)), "{asked:?}");
     assert_eq!(after_asking, "");
     assert_eq!(session.repository.git(["show", ":app/a.txt"]).ok().as_deref(), Some("changed new"));
 }

@@ -449,7 +449,7 @@ fn commands_when_an_agent_names_a_file_in_the_solution_folder_should_work() {
 
     // Assert
     let expected = [
-        ("git.undo-changes", "Shop/inside.txt", "asked; nothing started; a question is open".to_owned()),
+        ("git.undo-changes", "Shop/inside.txt", "started; nothing started; a question is open".to_owned()),
         ("git.open-changed-file", "Shop/inside.txt", "completed; nothing started; open: inside.txt".to_owned()),
         ("git.delete-changed-file", "Shop/new-inside.txt", "started; delete Shop/new-inside.txt".to_owned()),
     ];
