@@ -1,7 +1,10 @@
 //! Tests of the detail tabs of the Containers window: what each shows of the selected container or image, and when it is read.
 
 use rustide_commands::CommandOutcome;
-use rustide_containers_window::fixtures::{container_id, image_id, log_line};
+use rustide_containers_window::{
+    EngineLimits,
+    fixtures::{container_id, image_id, log_line},
+};
 use serde_json::{Value, json};
 
 use crate::containers_shell::{ContainersShell, DETAILS_STATE, WINDOW_STATE, rows_of};
@@ -225,4 +228,30 @@ fn environment_when_read_without_the_name_of_an_agent_should_give_what_an_agent_
     assert_eq!(without_agent["rows"][0], json!({ "name": "SHOP_NAME" }));
     assert!(without_agent["withheld"].is_string(), "{without_agent}");
     assert_eq!((allowed["rows"][0].clone(), allowed["withheld"].clone()), (json!({ "name": "SHOP_NAME", "value": "Sample Shop" }), Value::Null));
+}
+
+/// Covers CONTAINERS-114, CONTAINERS-111 and CONTAINERS-103: of a log with more lines than Rustide shows the last ones are kept, and the state says so, also
+/// while the lines are withheld; a log that was cut because it is too long says so in its last row alone.
+#[test]
+fn logs_when_not_every_line_is_shown_should_say_which_ones_are() {
+    // Arrange
+    let shell = ContainersShell::with_samples().expect("the shell can be set up");
+    let lines = |count: usize| -> String { (0..count).map(|index| log_line(1, &format!("line {index}"))).collect() };
+    shell.show();
+    shell.select_container("web-shop");
+    let whole = shell.show_tab("containers.show-logs")["notice"].clone();
+
+    // Act
+    shell.answer("container logs", lines(10_001));
+    let long = shell.show_tab("containers.refresh-logs");
+    let withheld = shell.state(DETAILS_STATE);
+    shell.use_limits(EngineLimits { output_bytes: 4_096, ..EngineLimits::default() });
+    let cut = shell.show_tab("containers.refresh-logs");
+
+    // Assert
+    assert_eq!(whole, Value::Null);
+    assert_eq!((long["notice"].clone(), long["rows"][0]["text"].clone()), (json!("Rustide shows only the last 10,000 lines."), json!("line 1")));
+    assert_eq!((withheld["notice"].clone(), withheld["rowCount"].clone()), (json!("Rustide shows only the last 10,000 lines."), json!(0)));
+    assert_eq!(cut["notice"], Value::Null);
+    assert_eq!(rows_of(&cut).last().map(|row| row["text"].clone()), Some(json!("The log is longer than Rustide reads.")));
 }

@@ -9,6 +9,9 @@ use crate::{
 /// What the last row says when the client printed more of a log than Rustide reads (CONTAINERS-111).
 pub(crate) const TOO_LONG_NOTICE: &str = "The log is longer than Rustide reads.";
 
+/// What stands below a log of which only the last lines are kept (CONTAINERS-114).
+const LAST_LINES_TEXT: &str = "Rustide shows only the last 10,000 lines.";
+
 /// How long a time is at least, as the client writes it before each line: a date, `T`, a time and a zone.
 const SHORTEST_TIME: usize = 20;
 
@@ -27,7 +30,7 @@ pub(crate) fn read_log(output: &[u8], error_output: &[u8], was_cut: bool) -> Det
     if was_cut {
         rows.push(vec![TOO_LONG_NOTICE.to_owned()]);
     }
-    DetailTable { rows, has_more: was_cut || first > 0 }
+    DetailTable { rows, has_more: was_cut || first > 0, notice: (first > 0).then_some(LAST_LINES_TEXT) }
 }
 
 /// Returns the lines of `text` that are whole when the client `was_cut` off: without the last one when no line break ends it, because that is where

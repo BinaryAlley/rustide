@@ -75,6 +75,7 @@ impl ContainersService {
             "subject": subject,
             "status": if subject.is_some() { read.status.name() } else { "not-read" },
             "message": self.detail_message(),
+            "notice": self.detail_notice(),
             "clientError": read.client_error().filter(|_| subject.is_some() && !is_withheld),
             "columns": columns,
             "rows": rows,

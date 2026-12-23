@@ -418,6 +418,12 @@ impl ContainersService {
         DetailRows::new(self.detail_read(tab).value.clone(), tab)
     }
 
+    /// Returns what stands below the rows of the selected detail tab, when some were left out and no row says so (CONTAINERS-114).
+    pub(crate) fn detail_notice(&self) -> Option<&'static str> {
+        let tab = self.detail_tab();
+        self.detail_read(tab).value.as_ref()?.table(tab)?.notice
+    }
+
     /// Returns the selection of the table of the detail tab, which is always empty.
     pub(crate) const fn detail_selection(&self) -> &ListSelection<DetailRows> {
         &self.detail_selection

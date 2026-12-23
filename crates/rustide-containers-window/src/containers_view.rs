@@ -215,6 +215,7 @@ impl ContainersView {
             Some(message) => message_block("containers-details-message", &message, read.client_error().filter(|_| service.subject.is_some()), theme),
             None => div().size_full().child(self.details.clone()),
         };
+        let notice = service.detail_notice().map(|text| message_block("containers-details-notice", text, None, theme).flex_none());
         div()
             .debug_selector(|| "containers-details-pane".to_owned())
             .flex()
@@ -227,6 +228,7 @@ impl ContainersView {
             .child(tool_window_tabs(detail_tabs(service.list_tab, tab), app))
             .children((tab == DetailTab::Logs).then(|| tool_window_toolbar(logs_toolbar(), app)))
             .child(div().flex_1().min_h_0().child(content))
+            .children(notice)
     }
 }
 

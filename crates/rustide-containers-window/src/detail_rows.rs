@@ -17,6 +17,31 @@ pub(crate) enum DetailContent {
     Table(Arc<DetailTable>),
 }
 
+impl DetailContent {
+    /// Returns the table that `tab` shows of the content, or `None` when the content has none for it.
+    pub(crate) fn table(&self, tab: DetailTab) -> Option<&DetailTable> {
+        match self {
+            Self::Container(description) => match tab {
+                DetailTab::Environment => Some(&description.environment),
+                DetailTab::Labels => Some(&description.labels),
+                DetailTab::Ports => Some(&description.ports),
+                DetailTab::Volumes => Some(&description.volumes),
+                DetailTab::Details => Some(&description.details),
+                DetailTab::Files | DetailTab::Logs | DetailTab::Layers => None,
+            },
+            Self::Image(description) => match tab {
+                DetailTab::Labels => Some(&description.labels),
+                DetailTab::Details => Some(&description.details),
+                DetailTab::Environment | DetailTab::Ports | DetailTab::Volumes | DetailTab::Files | DetailTab::Logs | DetailTab::Layers => None,
+            },
+            Self::Table(table) => match tab {
+                DetailTab::Logs | DetailTab::Layers => Some(table),
+                DetailTab::Environment | DetailTab::Labels | DetailTab::Ports | DetailTab::Volumes | DetailTab::Files | DetailTab::Details => None,
+            },
+        }
+    }
+}
+
 /// The rows that the selected detail tab shows. A clone shares them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DetailRows {
@@ -46,25 +71,7 @@ impl DetailRows {
 
     /// Returns the table that the tab shows, or `None` when what was read has none for it.
     pub(crate) fn table(&self) -> Option<&DetailTable> {
-        match self.content.as_ref()? {
-            DetailContent::Container(description) => match self.tab {
-                DetailTab::Environment => Some(&description.environment),
-                DetailTab::Labels => Some(&description.labels),
-                DetailTab::Ports => Some(&description.ports),
-                DetailTab::Volumes => Some(&description.volumes),
-                DetailTab::Details => Some(&description.details),
-                DetailTab::Files | DetailTab::Logs | DetailTab::Layers => None,
-            },
-            DetailContent::Image(description) => match self.tab {
-                DetailTab::Labels => Some(&description.labels),
-                DetailTab::Details => Some(&description.details),
-                DetailTab::Environment | DetailTab::Ports | DetailTab::Volumes | DetailTab::Files | DetailTab::Logs | DetailTab::Layers => None,
-            },
-            DetailContent::Table(table) => match self.tab {
-                DetailTab::Logs | DetailTab::Layers => Some(table),
-                DetailTab::Environment | DetailTab::Labels | DetailTab::Ports | DetailTab::Volumes | DetailTab::Files | DetailTab::Details => None,
-            },
-        }
+        self.content.as_ref()?.table(self.tab)
     }
 
     /// Returns the cells of the row at `position`, or none past the last row.
