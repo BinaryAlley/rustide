@@ -333,7 +333,10 @@ choice of this project).
   in its box. When the box loses the focus, it gets the warning border and a line under it says what is expected, for
   example "Enter a whole number from 1 to 24." (decision). OK with a wrong input anywhere saves nothing and keeps the
   window open: it goes to the first page with one, in the tree's order, focuses the box and shows the line. Cancel works
-  as always. Built for numbers with the first page that has one (OPTENV-024).
+  as always. Built for numbers with the first page that has one (OPTENV-024). When a box becomes disabled, because the
+  setting it depends on no longer allows it, its wrong input is dropped: the box shows the value of its setting again,
+  which is the last right one chosen in the window if there is one, and has neither the border nor the line. So a box
+  that cannot be corrected never keeps OK from working (decision, 2026-12-23).
 - **OPTIONS-055** (stage 1) — When the settings file cannot be written, the choices still hold until Rustide exits (ADR
   0004), and the status bar says "The settings could not be saved. They are lost when Rustide closes." (decision).
 
@@ -463,7 +466,9 @@ The contract for pages, an extension point (AGENTS.md rules 57 to 60). All of it
   - `options.settings`, also while the window is closed: each registered setting with its name, page, label,
     description, value in force, default, what is allowed, whether it requires a restart, and whether an agent may
     change it. `allowed` has a `kind`: `boolean`, `number` with `minimum` and `maximum`, `choice` with `values`, or
-    `text` (decision, 2026-12-19).
+    `text` (decision, 2026-12-19). A setting that several pages show is for the user only unless every page that shows
+    it declares it as harmless for agents (OPTIONS-081); neither the order of the pages nor their ids decide it
+    (decision, 2026-12-23).
 - **OPTIONS-084** (stage 1) — **What each command needs** when an agent runs it (ADR 0006):
 
   | Commands | For an agent |
