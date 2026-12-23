@@ -385,6 +385,33 @@ The stages are shared by the three specs of this folder.
   started, a session that exists is in the same state as before, `debug.starts` has no new start, and the refusal
   names the permission (ADR 0006). The states `debug.session` and `debug.starts` are read without a permission.
   Nothing that an agent can run turns the permission on.
+- **DEBUGRUN-080** (stage 1) — **No other solution during a session** (observed 2026-12-23: the product dims these
+  commands; decision for the rest). While there is a session, every command that would put another solution in the
+  place of the open one is not enabled: opening a project, solution or folder, the entries of the recent ones, and
+  creating a new project as a new solution. Run all the same, by a person or an agent, with whatever arguments and
+  permissions, each fails with a message that says that a program is being debugged; nothing is opened or created, the
+  open solution stays open, and the session goes on as it was. Closing the solution asks (DEBUGRUN-028). So no command
+  ends a session but those that say so, and an agent ends one only with Run Programs (DEBUGRUN-078).
+- **DEBUGRUN-081** (stage 1) — **Where a debugger may lead** (decision, 2026-12-23). The path of a frame's source is a
+  word of another program. Rustide opens it only when it is an ordinary file on this computer. A path that names a
+  device, a pipe or a folder, a relative path, and a path on another computer, in every spelling of one, are not opened
+  and not asked about: no file and no computer behind them is touched. The place then counts as one without a source
+  file (DEBUGRUN-044), and the status bar says so.
+  - **For an agent.** When an agent started the program or let it run on to this pause, in a session that no person
+    started, opening the file counts as done by that agent (MCPOPTIONS-055): a file outside its folders or in a folder
+    closed to agents (MCPOPTIONS-054, MCPOPTIONS-059) is not opened. The pause itself and the state `debug.session` are
+    the same as without that. In a session that a person started, the file is opened for the person.
+- **DEBUGRUN-082** (stage 1) — **What a program writes is sensitive** (decision, 2026-12-23; ADR 0006, point 6). The
+  output "Debug" holds what the debugged program writes and the paths of its modules, which can hold secrets. An agent
+  gets its text only while the permission **Read Program Output**, in the group of the permission Run Programs, is on;
+  it is off by default. While it is off, no state, command result or copy gives an agent any of that text or its length;
+  what it gets instead says that the text is withheld and names the permission. The one line that tells the end of a
+  session (DEBUGRUN-026) is in `debug.session` without the permission. A person is never affected.
+- **DEBUGRUN-083** (stage 1) — **The reason of a failed session is one short line** (decision, 2026-12-23). The words of
+  a debugger go into it with every line break and other control character replaced by a space, and are cut after 4,096
+  characters. This holds for the status bar, the output "Debug", `debug.session` and `debug.starts` alike.
+- **DEBUGRUN-084** (stage 1) — The commands of DEBUGRUN-013 that are not implemented yet and will start, stop, pause or
+  move a program name Run Programs from the moment they are registered (decision, 2026-12-23; ADR 0006).
 - **DEBUGRUN-079** (stage 1) — **Waiting, for an agent** (decision, until open question 5 is answered): an agent waits
   for the next pause or the end of a session by reading `debug.session` again; a `pauseCount` that grew, or a `state`
   that changed, tells it. Rustide never holds a command back until the program pauses.
