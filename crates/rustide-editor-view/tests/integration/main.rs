@@ -28,6 +28,7 @@ mod split_editor;
 mod symbol_highlights;
 mod symbol_information;
 mod symbol_navigation;
+mod symbol_navigation_for_agents;
 mod symbol_results_window;
 mod text_editor;
 mod text_from_disk;
