@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Context, Modifiers};
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
 use rustide_editor::EditorModel;
 use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation};
 use rustide_text::{ByteOffset, TextVersion};
@@ -169,6 +169,9 @@ impl EditorView {
 
     /// Asks the language service where the symbol at `position` leads for `relation`, replacing a request under way.
     ///
+    /// The answer comes after the command has returned, and what it leads to is done for whoever asks now: an agent is not taken into a file that it may not
+    /// use (MCPOPTIONS-055, MCPOPTIONS-059).
+    ///
     /// # Errors
     ///
     /// Returns why no request could start: the file is not open, or its language has no service.
@@ -179,11 +182,12 @@ impl EditorView {
             Some(document) => document.find_symbol_locations(&snapshot, position, relation),
             None => return Err(format!("No language service finds symbols in {}.", self.file_path().display())),
         };
+        let origin = CommandDispatcher::origin(context);
         let task = context.spawn(async move |view, task_context| {
             let answer = request.await;
             let resolved = view.update(task_context, |this, update_context| {
                 this.symbol_navigation_task = None;
-                this.finish_symbol_navigation(relation, version, answer, update_context);
+                this.finish_symbol_navigation(relation, version, answer, origin, update_context);
             });
             if let Err(error) = resolved {
                 tracing::debug!(%error, "an editor closed before its symbol destinations arrived");
@@ -194,12 +198,14 @@ impl EditorView {
     }
 
     /// Takes `answer` about the text at `version`: an answer for another text is dropped (GODEF-005); Go To Definition and Go To Base go to the first place,
-    /// Go To Implementation shows every place in the Find Symbol Results window, or the status bar says why nothing was found.
+    /// Go To Implementation shows every place in the Find Symbol Results window, or the status bar says why nothing was found. What the answer leads to is
+    /// done on behalf of `origin`, who ran the command.
     pub(crate) fn finish_symbol_navigation(
         &mut self,
         relation: SymbolRelation,
         version: TextVersion,
         answer: Result<SymbolLocations, LanguageServiceError>,
+        origin: CommandOrigin,
         context: &mut Context<'_, Self>,
     ) {
         if self.model().is_none_or(|model| model.version() != version) {
@@ -208,14 +214,14 @@ impl EditorView {
         match answer {
             Ok(SymbolLocations { symbol, locations }) => match relation {
                 SymbolRelation::Definition | SymbolRelation::Base => match locations.into_iter().next() {
-                    Some(location) => Self::go_to_symbol_location(location, context),
+                    Some(location) => Self::go_to_symbol_location(location, origin, context),
                     None => report(context, no_destination_message(relation).to_owned()),
                 },
                 SymbolRelation::Implementation => {
                     if locations.is_empty() {
                         report(context, no_destination_message(relation).to_owned());
                     } else {
-                        context.defer(move |app| show_results(app, symbol, &locations));
+                        context.defer(move |app| CommandDispatcher::run_for(app, origin, |origin_app| show_results(origin_app, symbol, &locations)));
                     }
                 }
             },
@@ -224,17 +230,19 @@ impl EditorView {
         }
     }
 
-    /// Goes to `location`: brings its document to the front and selects the name there (GODEF-002, GODEF-003).
-    fn go_to_symbol_location(location: SymbolLocation, context: &mut Context<'_, Self>) {
+    /// Goes to `location` on behalf of `origin`: brings its document to the front and selects the name there (GODEF-002, GODEF-003). The document well refuses
+    /// an agent a file that it may not use, and the status bar says why, since the outcome of the command was given long before.
+    fn go_to_symbol_location(location: SymbolLocation, origin: CommandOrigin, context: &mut Context<'_, Self>) {
         let place = SourcePosition { line: location.start_line, column: Some(location.start_column) }..SourcePosition {
             line: location.end_line,
             column: Some(location.end_column),
         };
         let path = location.path;
         context.defer(move |app| {
-            let opened = main_document_well(app)
-                .ok_or_else(|| "No document well is open.".to_owned())
-                .and_then(|documents| open_at_place(&documents, &path, Some(place), app));
+            let opened = CommandDispatcher::run_for(app, origin, |origin_app| {
+                let documents = main_document_well(origin_app).ok_or_else(|| "No document well is open.".to_owned())?;
+                open_at_place(&documents, &path, Some(place), origin_app)
+            });
             if let Err(message) = opened {
                 StatusMessage::set(app, message);
             }

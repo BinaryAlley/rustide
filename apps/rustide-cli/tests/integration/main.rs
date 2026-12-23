@@ -31,6 +31,7 @@ mod rustide_cli_program;
 mod session_end;
 mod split_editor_over_mcp;
 mod startup_item_over_mcp;
+mod symbol_navigation_limits_over_mcp;
 mod task_list_over_mcp;
 mod tests_over_mcp;
 mod undo_redo_over_mcp;
