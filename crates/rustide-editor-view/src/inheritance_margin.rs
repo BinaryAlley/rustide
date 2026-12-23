@@ -15,7 +15,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, point, px, transparent_black,
 };
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
-use rustide_editor::{DisplayRow, EditorModel};
+use rustide_editor::DisplayRow;
 use rustide_language::{GlobalImports, InheritanceMarginItem, LanguageServiceError, PendingInheritanceMargin};
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot, TextVersion};
 use rustide_theme::LogicalPixels;
@@ -171,7 +171,7 @@ pub(crate) struct OpenInheritanceMenu {
 pub(crate) struct InheritanceMargin {
     /// The settings the state below follows.
     settings: MarginSettings,
-    /// The items in view and one screenful below it.
+    /// The items in view and one screenful below it, for each pane of a split editor.
     items: Vec<InheritanceMarginItem>,
     /// The version of the text that the items, the covered ranges and the pending request belong to.
     version: Option<TextVersion>,
@@ -390,8 +390,9 @@ impl EditorView {
         self.inheritance.resume();
     }
 
-    /// Asks the language host for the inheritance icons in view and in one screenful below it, as the settings, text, language knowledge and visibility
-    /// allow (INHERIT-030, INHERIT-032). Cancels a request that is no longer needed and never asks for covered text twice.
+    /// Asks the language host for the inheritance icons in view and in one screenful below it, for each pane of a split editor (SPLIT-015), as the settings,
+    /// text, language knowledge and visibility allow (INHERIT-030, INHERIT-032). Cancels a request that is no longer needed and never asks for covered text
+    /// twice.
     pub(crate) fn refresh_inheritance(&mut self, context: &mut Context<'_, Self>) {
         if self.visibility() != DocumentVisibility::Shown || !self.inheritance.settings.show {
             return;
@@ -399,13 +400,11 @@ impl EditorView {
         let Some(model) = self.model() else { return };
         let snapshot = model.snapshot();
         let version = snapshot.version();
-        let range = self.inheritance_range(model, &snapshot);
+        let mut ranges: Vec<Range<ByteOffset>> = self.scrolled_views().map(|view| view.lines(&snapshot, view.page_rows)).collect();
+        ranges.retain(|range| !range.is_empty());
         let knowledge = LanguageKnowledge::change_count(context);
         self.follow_inheritance_state(version, knowledge, context);
         if !self.inheritance.is_settled || self.inheritance.failed_for == Some((version, knowledge)) || !self.has_language_document() {
-            return;
-        }
-        if range.start >= range.end {
             return;
         }
         let global_imports = if self.inheritance.settings.include_global_imports { GlobalImports::Included } else { GlobalImports::LeftOut };
@@ -413,14 +412,13 @@ impl EditorView {
             pending.version == version
                 && pending.knowledge == knowledge
                 && pending.global_imports == global_imports
-                && pending.range.start < range.end
-                && pending.range.end > range.start
+                && ranges.iter().any(|range| pending.range.start < range.end && pending.range.end > range.start)
         });
         if pending_is_needed {
             return;
         }
         self.inheritance.pending = None;
-        let Some(gap) = first_uncovered(&self.inheritance.covered, &range) else { return };
+        let Some(gap) = ranges.iter().find_map(|range| first_uncovered(&self.inheritance.covered, range)) else { return };
         let request = MarginRequest { version, knowledge, range: gap, global_imports };
         let asked = request.clone();
         let task = context.spawn(async move |view, task_context| {
@@ -523,19 +521,6 @@ impl EditorView {
                 self.inheritance.failed_for = Some((asked.version, asked.knowledge));
             }
         }
-    }
-
-    /// Returns the range of the text that the margin asks about: the lines in view and one screenful below them (INHERIT-030).
-    fn inheritance_range(&self, model: &EditorModel, snapshot: &TextSnapshot) -> Range<ByteOffset> {
-        let display = model.outlining().display_map();
-        let row_count = display.row_count().max(1);
-        let top = self.row_at_top().get().min(row_count - 1);
-        let last = top.saturating_add(self.rows_below_top()).saturating_add(self.page_rows()).min(row_count - 1);
-        let first_line = display.line_of_row(DisplayRow::new(top));
-        let last_line = display.line_of_row(DisplayRow::new(last));
-        let start = snapshot.line_start(first_line).unwrap_or_default();
-        let end = snapshot.line_end(last_line).unwrap_or_else(|| snapshot.length()).max(start);
-        start..end
     }
 
     /// Opens the list of the icon on `line`, at `origin` in the window or below the icon when it is `None` (INHERIT-010, INHERIT-042).

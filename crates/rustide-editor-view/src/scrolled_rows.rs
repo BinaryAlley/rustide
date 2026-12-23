@@ -1,7 +1,10 @@
 //! Which rows of an editor are in view, and how the view stays at its text while the hints and the row gap between the rows come and go (REFHINT-011,
 //! PEEK-004).
 
-use rustide_editor::{DisplayRow, EditorModel, ZoomLevel, to_count, to_float};
+use std::ops::Range;
+
+use rustide_editor::{DisplayMap, DisplayRow, EditorModel, ZoomLevel, to_count, to_float};
+use rustide_text::{ByteOffset, TextSnapshot};
 use rustide_theme::ThemeMetrics;
 
 use crate::{
@@ -18,7 +21,69 @@ pub(crate) struct TopRow {
     below_top: f32,
 }
 
+/// Which rows a view of a text shows: the pane of a split editor that has the focus or the other one, or the editor while it is one pane.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ScrolledView<'model> {
+    /// Which lines are shown as which rows.
+    pub(crate) display: &'model DisplayMap,
+    /// How far the view is scrolled down, in heights of a row.
+    pub(crate) scroll_top: f32,
+    /// How high a hint is in the view, in heights of a row.
+    pub(crate) hint_height: f32,
+    /// How many rows a page moves in the view.
+    pub(crate) page_rows: usize,
+}
+
+impl ScrolledView<'_> {
+    /// Returns the row at the top of the view. When the hint above a row is there, it is that row.
+    pub(crate) fn row_at_top(&self) -> DisplayRow {
+        self.row_at_offset(self.scroll_top)
+    }
+
+    /// Returns how many rows there are from the one at the top of the view to the last one that is whole in view. Without hints, that is a page.
+    pub(crate) fn rows_below_top(&self) -> usize {
+        if !self.has_hints_near() {
+            return self.page_rows;
+        }
+        self.row_at_offset(self.scroll_top + to_float(self.page_rows)).get().saturating_sub(self.row_at_top().get()).max(1)
+    }
+
+    /// Returns the bytes of the lines in view and of those in the `more_rows` rows below: from the start of the first to the end of the last.
+    pub(crate) fn lines(&self, snapshot: &TextSnapshot, more_rows: usize) -> Range<ByteOffset> {
+        let last = self.display.row_count().saturating_sub(1);
+        let first_row = self.row_at_top().get().min(last);
+        let last_row = first_row.saturating_add(self.rows_below_top()).saturating_add(more_rows).min(last);
+        let start = snapshot.line_start(self.display.line_of_row(DisplayRow::new(first_row))).unwrap_or_default();
+        let end = snapshot.line_end(self.display.line_of_row(DisplayRow::new(last_row))).unwrap_or_else(|| snapshot.length());
+        start..end.max(start)
+    }
+
+    /// Returns the row at `offset` heights of a row below the beginning of the text.
+    fn row_at_offset(&self, offset: f32) -> DisplayRow {
+        self.display.place_at(offset, self.hint_height).row
+    }
+
+    /// Returns whether there is a hint or a row gap less than a page above or below the top of the view.
+    fn has_hints_near(&self) -> bool {
+        let (top, page) = (self.row_at_top().get(), self.page_rows.saturating_add(1));
+        let near = DisplayRow::new(top.saturating_sub(page))..DisplayRow::new(top.saturating_add(page));
+        self.display.gap().is_some_and(|gap| near.contains(&gap.row)) || !self.display.hint_rows(near).is_empty()
+    }
+}
+
 impl EditorView {
+    /// Returns what the view shows that the editor's own fields are about, with `model`, which is the editor's.
+    pub(crate) fn own_view<'model>(&self, model: &'model EditorModel) -> ScrolledView<'model> {
+        let display = model.outlining().display_map();
+        ScrolledView { display, scroll_top: self.scroll_top, hint_height: self.hint_height, page_rows: self.page_rows() }
+    }
+
+    /// Returns what each view of the text shows, the one that the editor's own fields are about first: whatever is worked out for the lines in view is
+    /// worked out for those of all of them (SPLIT-015). Nothing while the text is not open.
+    pub(crate) fn scrolled_views(&self) -> impl Iterator<Item = ScrolledView<'_>> {
+        self.model().map(|model| self.own_view(model)).into_iter().chain(self.other_view())
+    }
+
     /// Returns how far down the text of `row` begins, in heights of a row, with the hints above it.
     pub(crate) fn offset_of_row(&self, row: DisplayRow) -> f32 {
         self.model().map_or_else(|| to_float(row.get()), |model| model.outlining().display_map().offset_of_row(row, self.hint_height))
@@ -26,7 +91,7 @@ impl EditorView {
 
     /// Returns the row at the top of the view. When the hint above a row is there, it is that row.
     pub(crate) fn row_at_top(&self) -> DisplayRow {
-        self.row_at_offset(self.scroll_top)
+        self.model().map_or_else(|| DisplayRow::new(to_count(self.scroll_top)), |model| self.own_view(model).row_at_top())
     }
 
     /// Returns the first row whose text is whole in view at the top.
@@ -38,17 +103,13 @@ impl EditorView {
     /// Returns how many rows there are from the one at the top of the view to the last one that is whole in view. Without hints, that is
     /// [`Self::page_rows`].
     pub(crate) fn rows_below_top(&self) -> usize {
-        let rows = self.page_rows();
-        if !self.has_hints_near() {
-            return rows;
-        }
-        self.row_at_offset(self.scroll_top + to_float(rows)).get().saturating_sub(self.row_at_top().get()).max(1)
+        self.model().map_or_else(|| self.page_rows(), |model| self.own_view(model).rows_below_top())
     }
 
     /// Returns how many rows the caret moves by a page, so that it passes no row that was not in view. Without hints, that is [`Self::page_rows`].
     pub(crate) fn rows_of_caret_page(&self) -> usize {
         let rows = self.page_rows();
-        if !self.has_hints_near() {
+        if !self.model().is_some_and(|model| self.own_view(model).has_hints_near()) {
             return rows;
         }
         let top = self.row_at_top().get();
@@ -103,20 +164,5 @@ impl EditorView {
     /// Returns the top of `row` in pixels from that of the view, as `geometry` draws it.
     pub(crate) fn y_of_row(&self, geometry: &EditorGeometry, row: DisplayRow) -> f32 {
         self.model().map_or(0.0, |model| geometry.y_of_shown_row(model.outlining().display_map(), row, self.scroll_top))
-    }
-
-    /// Returns the row at `offset` heights of a row below the beginning of the text.
-    fn row_at_offset(&self, offset: f32) -> DisplayRow {
-        self.model().map_or_else(|| DisplayRow::new(to_count(offset)), |model| model.outlining().display_map().place_at(offset, self.hint_height).row)
-    }
-
-    /// Returns whether there is a hint or a row gap less than a page above or below the top of the view.
-    fn has_hints_near(&self) -> bool {
-        let (top, page) = (self.row_at_top().get(), self.page_rows().saturating_add(1));
-        let near = DisplayRow::new(top.saturating_sub(page))..DisplayRow::new(top.saturating_add(page));
-        self.model().is_some_and(|model| {
-            let display = model.outlining().display_map();
-            display.gap().is_some_and(|gap| near.contains(&gap.row)) || !display.hint_rows(near).is_empty()
-        })
     }
 }

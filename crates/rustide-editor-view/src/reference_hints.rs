@@ -12,7 +12,7 @@ use rustide_user_interface::{
 };
 use serde_json::{Value, json};
 
-use crate::{EditorView, reference_counting::ReferenceCounting};
+use crate::{EditorView, reference_counting::ReferenceCounting, scrolled_rows::ScrolledView};
 
 /// Whether editors show the hints (REFHINT-040, OPTEDITOR-006).
 pub(crate) const SHOW_REFERENCE_HINTS: Setting<bool> = Setting {
@@ -37,6 +37,16 @@ pub(crate) enum HintReach {
     InView,
     /// Those in the screenful below the view.
     BelowView,
+}
+
+/// Returns the rows of `view` in `reach`.
+fn rows_in_reach(view: &ScrolledView<'_>, reach: HintReach) -> Range<DisplayRow> {
+    let top = view.row_at_top().get();
+    let end = top.saturating_add(view.rows_below_top()).saturating_add(1);
+    match reach {
+        HintReach::InView => DisplayRow::new(top)..DisplayRow::new(end),
+        HintReach::BelowView => DisplayRow::new(end)..DisplayRow::new(end.saturating_add(view.page_rows)),
+    }
 }
 
 /// Registers the setting of the hints and its page of the options window.
@@ -92,19 +102,22 @@ impl EditorView {
     }
 
     /// Returns where the name of the first hint in `reach` begins that has not been counted in the state `code_state` of the code, if numbers are wanted here
-    /// now: the document is on the screen and its colors are there (REFHINT-010, REFHINT-012).
+    /// now: the document is on the screen and its colors are there (REFHINT-010, REFHINT-012). Of a split
+    /// editor, the hints of the pane with the focus come before those of the other one (SPLIT-015).
     pub(crate) fn next_to_count(&self, code_state: u64, reach: HintReach) -> Option<ByteOffset> {
         if self.visibility() != DocumentVisibility::Shown || !self.has_colors_in_view() {
             return None;
         }
-        let next = self.hints_in(self.rows_in_reach(reach)).find(|hint| hint.counted_at != Some(code_state))?;
-        Some(next.declaration.name.start)
+        let next_in = |view: ScrolledView<'_>| self.hints_in(rows_in_reach(&view, reach)).find(|hint| hint.counted_at != Some(code_state));
+        Some(self.scrolled_views().find_map(next_in)?.declaration.name.start)
     }
 
-    /// Returns whether the number of the declaration with the name at `name` is still wanted here: its hint is in view or in the screenful below.
+    /// Returns whether the number of the declaration with the name at `name` is still wanted here: its hint is in view or in the screenful below,
+    /// in either pane of a split editor (SPLIT-015).
     pub(crate) fn wants_count_of(&self, name: ByteOffset) -> bool {
-        let is_in = |reach| self.hints_in(self.rows_in_reach(reach)).any(|hint| hint.declaration.name.start == name);
-        self.visibility() == DocumentVisibility::Shown && (is_in(HintReach::InView) || is_in(HintReach::BelowView))
+        let is_in = |view: &ScrolledView<'_>, reach| self.hints_in(rows_in_reach(view, reach)).any(|hint| hint.declaration.name.start == name);
+        let is_near = |view: ScrolledView<'_>| is_in(&view, HintReach::InView) || is_in(&view, HintReach::BelowView);
+        self.visibility() == DocumentVisibility::Shown && self.scrolled_views().any(is_near)
     }
 
     /// Shows `answer`, how often the declaration with the name at `name` in the text at a version is used in the state `code_state` of the code. When counting
@@ -130,17 +143,8 @@ impl EditorView {
     pub(crate) fn hints_state(&self) -> Vec<Value> {
         let state_of =
             |hint: &ReferenceHint| json!({ "line": hint.line.get().saturating_add(1), "text": hint.text(), "count": hint.count.map(|known| known.count) });
-        self.hints_in(self.rows_in_reach(HintReach::InView)).map(state_of).collect()
-    }
-
-    /// Returns the rows in `reach`.
-    fn rows_in_reach(&self, reach: HintReach) -> Range<DisplayRow> {
-        let top = self.row_at_top().get();
-        let end = top.saturating_add(self.rows_below_top()).saturating_add(1);
-        match reach {
-            HintReach::InView => DisplayRow::new(top)..DisplayRow::new(end),
-            HintReach::BelowView => DisplayRow::new(end)..DisplayRow::new(end.saturating_add(self.page_rows())),
-        }
+        let Some(model) = self.model() else { return Vec::new() };
+        self.hints_in(rows_in_reach(&self.own_view(model), HintReach::InView)).map(state_of).collect()
     }
 
     /// Returns the hints above `rows`, from top to bottom.

@@ -18,11 +18,11 @@ use crate::{
     editor_commands::document_editor,
     editor_geometry::EditorGeometry,
     editor_navigation::NavigationReport,
-    editor_view::{PlaceToShow, selections_state},
+    editor_view::{PlaceToShow, rows_of_page, selections_state},
     go_to_line::register_for_document_editor,
     horizontal_scroll_bar::DrawnScrollBar,
     kept_view::KeptView,
-    scrolled_rows::TopRow,
+    scrolled_rows::{ScrolledView, TopRow},
 };
 
 /// Window > Split, and the split button of the navigation bar (SPLIT-004).
@@ -296,6 +296,23 @@ impl EditorView {
     /// Returns the pane that the editor's own fields are about right now, or `None` while the editor is one pane.
     pub(crate) fn held_pane(&self) -> Option<SplitPane> {
         self.split.as_ref().map(EditorSplit::held)
+    }
+
+    /// Returns what the pane shows that the editor's own fields are not about, at its lines as they are now (SPLIT-012). `None` while the editor is one
+    /// pane or its text is not open.
+    pub(crate) fn other_view(&self) -> Option<ScrolledView<'_>> {
+        let (split, model) = (self.split.as_ref()?, self.model()?);
+        let (kept, display) = (&split.kept, model.outlining().display_map());
+        let scroll_top = kept.top_line.and_then(|(version, start, offset_from_top)| {
+            let row = display.row_of_line(line_now(model, version, start)?);
+            Some((display.offset_of_row(row, kept.hint_height) - offset_from_top).max(0.0))
+        });
+        Some(ScrolledView {
+            display,
+            scroll_top: scroll_top.unwrap_or(kept.scroll_top),
+            hint_height: kept.hint_height,
+            page_rows: rows_of_page(kept.geometry, kept.text_bounds.get()),
+        })
     }
 
     /// Returns the pane that shows the editor embedded in this one, or `None` while the editor is one pane (PEEK-020).

@@ -708,18 +708,19 @@ impl EditorView {
         self.semantics.is_some()
     }
 
-    /// Returns whether the text in view has the colors by meaning that it can get for now, of a language service that can be asked.
+    /// Returns whether the text in view, in either pane of a split editor, has the colors by meaning that it can get for now, of a language service that can be
+    /// asked.
     pub(crate) fn has_colors_in_view(&self) -> bool {
         let (Some(model), Some(semantics)) = (self.model(), self.semantics.as_ref()) else { return false };
         let snapshot = model.snapshot();
         let is_of_this_text = semantics.classified_version == Some(snapshot.version());
-        is_of_this_text && (semantics.requested.is_none() || semantics.classified.covers(&self.lines_in_view(model, &snapshot), None))
+        is_of_this_text && (semantics.requested.is_none() || self.scrolled_views().all(|view| semantics.classified.covers(&view.lines(&snapshot, 0), None)))
     }
 
     /// Asks, after `delay`, for the next part of the text to classify by meaning, one request at a time: the
-    /// unclassified lines in view first, then the rest of the text in pieces. A new version of the text starts over,
-    /// dropping the request for the old one, and so does a change of what the language services know, without `delay`; a
-    /// request that waits for the text to stay still is answered from the new knowledge and stays. The colors stay until
+    /// unclassified lines in view first, of a split editor those of the pane with the focus before those of the other one (SPLIT-015), then the rest of the
+    /// text in pieces. A new version of the text starts over, dropping the request for the old one, and so does a change of what the language services know,
+    /// without `delay`; a request that waits for the text to stay still is answered from the new knowledge and stays. The colors stay until
     /// the answer is there. Asks nothing while the request under way covers what the view lacks, nor once the whole
     /// current text is classified, so scrolling over classified text costs nothing. After a failure it waits as
     /// [`FailedRequests`] says.
@@ -728,7 +729,7 @@ impl EditorView {
         let Some(model) = self.model() else { return };
         let snapshot = model.snapshot();
         let version = snapshot.version();
-        let in_view = self.lines_in_view(model, &snapshot);
+        let in_view: Vec<Range<ByteOffset>> = self.scrolled_views().map(|view| view.lines(&snapshot, 0)).collect();
         let knowledge = LanguageKnowledge::change_count(context);
         let executor = context.background_executor().clone();
         let Some(semantics) = self.semantics.as_mut() else { return };
@@ -743,10 +744,12 @@ impl EditorView {
             }
             semantics.failed = FailedRequests::default();
         }
-        if semantics.requested.is_some() && semantics.classified.covers(&in_view, semantics.requested.as_ref()) {
+        let lacking = in_view.iter().find(|lines| !semantics.classified.covers(lines, None));
+        let Some(wanted) = lacking.or_else(|| in_view.first()) else { return };
+        if semantics.requested.is_some() && semantics.classified.covers(wanted, semantics.requested.as_ref()) {
             return;
         }
-        let Some(range) = semantics.classified.next_request(&in_view, &snapshot) else { return };
+        let Some(range) = semantics.classified.next_request(wanted, &snapshot) else { return };
         let Some(pause) = semantics.failed.pause(executor.now(), semantics.document.service_run()) else { return };
         let delay = if has_new_knowledge && !has_new_text { Duration::ZERO } else { delay.max(pause) };
         semantics.requested = Some(range.clone());
@@ -851,16 +854,9 @@ impl EditorView {
         context.notify();
     }
 
-    /// Returns the bytes of the lines in view: from the start of the first to the end of the last.
+    /// Returns the bytes of the lines in view, in the pane with the focus: from the start of the first to the end of the last.
     pub(crate) fn lines_in_view(&self, model: &EditorModel, snapshot: &TextSnapshot) -> Range<ByteOffset> {
-        let display = model.outlining().display_map();
-        let first_row = self.row_at_top().get().min(display.row_count().saturating_sub(1));
-        let last_row = first_row.saturating_add(self.rows_below_top()).min(display.row_count().saturating_sub(1));
-        let first_line = display.line_of_row(DisplayRow::new(first_row));
-        let last_line = display.line_of_row(DisplayRow::new(last_row));
-        let start = snapshot.line_start(first_line).unwrap_or_default();
-        let end = snapshot.line_end(last_line).unwrap_or_else(|| snapshot.length());
-        start..end.max(start)
+        self.own_view(model).lines(snapshot, 0)
     }
 
     /// Works out the text's regions on a background thread after `delay`, unless the text changes first.
@@ -1132,10 +1128,7 @@ impl EditorView {
 
     /// Returns the number of rows a page moves: the rows that fit in the view, or a default before it is drawn.
     pub(crate) fn page_rows(&self) -> usize {
-        match (self.geometry, self.text_bounds.get()) {
-            (Some(geometry), Some(bounds)) => geometry.rows_in(f32::from(bounds.size.height)).saturating_sub(1).max(1),
-            _ => DEFAULT_PAGE_ROWS,
-        }
+        rows_of_page(self.geometry, self.text_bounds.get())
     }
 
     /// Scrolls to `top` rows and `left` columns, kept so that the last line can reach the top of the view
@@ -1458,6 +1451,15 @@ impl EditorView {
 
 /// The rows a page moves before the view has been drawn.
 const DEFAULT_PAGE_ROWS: usize = 30;
+
+/// Returns the number of rows that a page moves in a view that was drawn with `geometry` in `text_bounds`: the rows that fit in it, or a default before it
+/// is drawn.
+pub(crate) fn rows_of_page(geometry: Option<EditorGeometry>, text_bounds: Option<Bounds<Pixels>>) -> usize {
+    match (geometry, text_bounds) {
+        (Some(geometry), Some(bounds)) => geometry.rows_in(f32::from(bounds.size.height)).saturating_sub(1).max(1),
+        _ => DEFAULT_PAGE_ROWS,
+    }
+}
 
 /// Moves the caret or changes the selection of `model`. A page is `page` rows, and the view's first whole row is
 /// `first_row`.
