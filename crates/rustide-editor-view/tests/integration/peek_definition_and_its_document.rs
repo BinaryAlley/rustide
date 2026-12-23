@@ -252,7 +252,7 @@ fn go_to_definition_when_the_peek_view_has_the_keyboard_should_ask_about_the_car
     assert!(asked.1.to_text().contains("Deeper deeper;"), "the request carries the text of the editor inside");
     assert_eq!((asked.2, asked.3), (ByteOffset::new(39), SymbolRelation::Definition), "and the caret of the editor inside");
     assert_eq!(fixture.active_path().as_deref(), deeper.to_str(), "Go To Definition went to the definition");
-    assert_eq!(fixture.selection(), (6, 12), "GODEF-002: the name is selected there");
+    assert_eq!(fixture.selection(), (12, 6), "GODEF-002: the name is selected there, with the caret at its start");
 }
 
 /// Covers PEEK-011: promoting is recorded in the navigation history as a jump, so Navigate Backward returns to the place that was peeked from.
