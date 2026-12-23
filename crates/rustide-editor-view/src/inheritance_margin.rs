@@ -266,9 +266,9 @@ impl InheritanceMargin {
         self.resume_immediately = true;
     }
 
-    /// Closes the list, if one is open.
-    fn close_menu(&mut self) {
-        self.menu = None;
+    /// Closes the list. Returns whether one was open.
+    pub(crate) fn close_menu(&mut self) -> bool {
+        self.menu.take().is_some()
     }
 }
 

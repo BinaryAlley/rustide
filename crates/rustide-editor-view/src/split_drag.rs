@@ -7,8 +7,11 @@ use rustide_user_interface::{ActiveTheme, CommandDispatcher, DRAG_THRESHOLD, poi
 
 use crate::{
     EditorView,
-    split_editor::{EditorSplit, MOVE_SPLIT, REMOVE_SPLIT, SPLIT_EDITOR, SplitPane, arguments_for},
+    split_editor::{EditorSplit, MOVE_SPLIT, REMOVE_SPLIT, SPLIT_EDITOR, arguments_for, share_of_part},
 };
+
+/// The height in pixels below which a pane has none left: less of it is never drawn.
+const NO_HEIGHT: f32 = 0.5;
 
 /// What the pointer is dragging of the split of an editor.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,8 +25,9 @@ pub(crate) enum SplitDrag {
     Divider {
         /// How far below the top edge of the divider the pointer holds it.
         grab: Pixels,
-        /// Whether the drag began at the split button, so that it made the split.
-        is_from_button: bool,
+        /// Where the divider was pressed, from the top of the window, until the pointer moves from there: nothing is dragged before that. `None` once it
+        /// has moved, as it has when the split button made the split.
+        still_at: Option<Pixels>,
     },
 }
 
@@ -41,7 +45,7 @@ impl EditorView {
     pub(crate) fn press_divider(&mut self, event: &MouseDownEvent, _: &mut Window, context: &mut Context<'_, Self>) {
         let (Some(share), Some((top, height))) = (self.split().map(EditorSplit::upper_share), self.panes_area(context)) else { return };
         let room = f32::from(height) - ActiveTheme::of(context).metrics.splitter_width.get();
-        self.split_drag = Some(SplitDrag::Divider { grab: event.position.y - top - px(share * room), is_from_button: false });
+        self.split_drag = Some(SplitDrag::Divider { grab: event.position.y - top - px(share * room), still_at: Some(event.position.y) });
         context.notify();
     }
 
@@ -52,8 +56,12 @@ impl EditorView {
             return split.area.get();
         }
         let text = self.text_bounds.get()?;
-        let scroll_bar_row = if self.horizontal_scroll_bar.is_shown() { self.horizontal_scroll_bar.row_height().unwrap_or_default() } else { 0.0 };
-        Some((text.top(), text.size.height + px(scroll_bar_row) + to_pixels(ActiveTheme::of(app).metrics.editor_bottom_bar_height)))
+        Some((text.top(), text.size.height + px(self.scroll_bar_row_height()) + to_pixels(ActiveTheme::of(app).metrics.editor_bottom_bar_height)))
+    }
+
+    /// Returns how high the row is that the horizontal scroll bar has of its own between the text and the bottom bar: nothing while it has none.
+    pub(crate) fn scroll_bar_row_height(&self) -> f32 {
+        if self.horizontal_scroll_bar.is_shown() { self.horizontal_scroll_bar.row_height().unwrap_or_default() } else { 0.0 }
     }
 
     /// Returns the element that follows the pointer anywhere in the window while the split button or the divider is dragged, and ends the drag when the
@@ -77,61 +85,48 @@ impl EditorView {
     /// enough, or the one that moves the divider to where the pointer has it now.
     fn split_drag_moved(&mut self, pointer: Pixels, app: &App) -> Option<DragCommand> {
         let metrics = &ActiveTheme::of(app).metrics;
-        let (area, splitter, least) = (self.panes_area(app)?, metrics.splitter_width.get(), metrics.editor_split_pane_min_height.get());
+        let (area, splitter) = (self.panes_area(app)?, metrics.splitter_width.get());
         match self.split_drag? {
             SplitDrag::Button { pressed_at } => {
                 if f32::from(pointer - pressed_at).abs() < DRAG_THRESHOLD {
                     return None;
                 }
                 let grab = px(splitter / 2.0);
-                let share = share_at(pointer - grab, area, splitter, least)?;
-                self.split_drag = Some(SplitDrag::Divider { grab, is_from_button: true });
+                let share = share_at(pointer - grab, area, splitter)?;
+                self.split_drag = Some(SplitDrag::Divider { grab, still_at: None });
                 Some((SPLIT_EDITOR, arguments_for(self).with("share", share.to_string())))
             }
+            // The platform may report the pointer again where it was pressed.
+            SplitDrag::Divider { still_at, .. } if still_at == Some(pointer) => None,
             SplitDrag::Divider { grab, .. } => {
-                let share = share_at(pointer - grab, area, splitter, least)?;
+                self.split_drag = Some(SplitDrag::Divider { grab, still_at: None });
+                let share = share_at(pointer - grab, area, splitter)?;
                 let is_there = self.split().is_some_and(|split| split.upper_share().to_bits() == share.to_bits());
                 (!is_there).then(|| (MOVE_SPLIT, arguments_for(self).with("share", share.to_string())))
             }
         }
     }
 
-    /// Ends the drag with the pointer `pointer` below the top of the window: returns the command that removes the split when the divider was let go where
-    /// a pane would be lower than the least height (SPLIT-003, SPLIT-017).
+    /// Ends the drag with the pointer `pointer` below the top of the window: returns the command that removes the split when the divider was dragged to
+    /// where a pane has no height left (SPLIT-003, SPLIT-017). The pane with the focus stays, which after a drag of the split button is the editor as it was.
     fn split_drag_released(&mut self, pointer: Pixels, context: &mut Context<'_, Self>) -> Option<DragCommand> {
         let drag = self.split_drag.take()?;
         context.notify();
-        let SplitDrag::Divider { grab, is_from_button } = drag else { return None };
+        let SplitDrag::Divider { grab, still_at: None } = drag else { return None };
         self.split()?;
         let metrics = &ActiveTheme::of(context).metrics;
         let (top, height) = self.panes_area(context)?;
         let upper_height = f32::from(pointer - grab - top);
         let lower_height = f32::from(height) - metrics.splitter_width.get() - upper_height;
-        let least = metrics.editor_split_pane_min_height.get();
-        // The pane that was the editor before the split button made the split is the lower one, and stays when that drag ends at either edge.
-        let kept = match (upper_height < least, lower_height < least) {
-            (true, _) => SplitPane::Lower,
-            (false, true) if is_from_button => SplitPane::Lower,
-            (false, true) => SplitPane::Upper,
-            (false, false) => return None,
-        };
-        Some((REMOVE_SPLIT, arguments_for(self).with("keep", kept.name())))
+        (upper_height.min(lower_height) < NO_HEIGHT).then(|| (REMOVE_SPLIT, arguments_for(self)))
     }
 }
 
 /// Returns the upper pane's share of the room of both panes when the top edge of the divider is `divider_top` below the top of the window. `area` is the top
-/// and the height of what the panes have with the divider, which is `splitter` high. No pane gets lower than `least` (SPLIT-016); where there is no room for
-/// two panes of that height, each gets half. `None` when there is no room at all.
-pub(crate) fn share_at(divider_top: Pixels, (top, height): (Pixels, Pixels), splitter: f32, least: f32) -> Option<f32> {
-    let room = f32::from(height) - splitter;
-    if room <= 0.0 {
-        return None;
-    }
-    let least_share = least / room;
-    if least_share >= 0.5 {
-        return Some(0.5);
-    }
-    Some((f32::from(divider_top - top) / room).clamp(least_share, 1.0 - least_share))
+/// and the height of what the panes have with the divider, which is `splitter` high. The divider stays inside them, and a pane at an edge has no height
+/// (SPLIT-016). `None` when there is no room at all.
+pub(crate) fn share_at(divider_top: Pixels, (top, height): (Pixels, Pixels), splitter: f32) -> Option<f32> {
+    share_of_part(f32::from(divider_top - top), f32::from(height) - splitter)
 }
 
 /// Runs the command of a step of a drag, if the step has one.

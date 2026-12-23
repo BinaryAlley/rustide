@@ -5,7 +5,7 @@ use std::{cell::Cell, mem, rc::Rc};
 
 use gpui::{App, Bounds, Context, Entity, Pixels, Subscription};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
-use rustide_editor::{Selections, ZoomLevel};
+use rustide_editor::{Selection, Selections, ZoomLevel};
 use rustide_text::{LineIndex, TextSnapshot};
 use rustide_user_interface::{ActiveTheme, CommandDispatcher, GroupPlace, MenuGroup, TextField, TextSurfaceFocus, register_menu_group};
 use serde_json::{Value, json};
@@ -43,7 +43,7 @@ const PREVIOUS_SPLIT_PANE: CommandId = CommandId::new("window.previous-split-pan
 /// The rows of the Window menu that split an editor and take the split away.
 const SPLIT_MENU_GROUP: &str = "editor.split";
 
-/// The upper pane's share of a split in half (SPLIT-002).
+/// The upper pane's share of a split in half while the editor was not drawn yet (SPLIT-004).
 const HALF: f32 = 0.5;
 
 /// The input of [`SPLIT_EDITOR`].
@@ -51,7 +51,7 @@ const SPLIT_PARAMETERS: &[CommandParameter] = &[
     PATH_PARAMETER,
     CommandParameter {
         name: "share",
-        description: "The upper pane's part of the height that both panes have together: a number above 0 and below 1. Half when left out.",
+        description: "The upper pane's part of the height that both panes have together: a number above 0 and below 1. When left out, the lower pane gets half of the editor, its navigation bar included.",
         kind: ParameterKind::Text,
         is_required: false,
     },
@@ -171,7 +171,7 @@ struct KeptPane {
     hint_height: f32,
     /// Wheel movement with Ctrl over the pane not yet making a whole notch of zoom.
     wheel_zoom_notches: f32,
-    /// The line at the top of the pane, which tells where the pane is when lines above it come or go (SPLIT-012); `None` for a pane at the beginning.
+    /// The line at the top of the pane, which tells where the pane is when lines above it come or go (SPLIT-012); `None` while the text is not open.
     top_line: Option<TopLine>,
 }
 
@@ -221,11 +221,7 @@ impl EditorView {
         }
         self.close_completion(context);
         self.close_information(context);
-        // The list of a zoom box is that of its pane, so a level chosen from it must not go to the pane that has the focus now (SPLIT-022). The list had
-        // the keyboard, which the text gets back.
-        if self.zoom_menu.take().is_some() {
-            self.wanted_focus = Some(TextSurfaceFocus::Text);
-        }
+        self.close_menus();
         self.drag = None;
         self.marked = None;
         self.exchange_panes();
@@ -244,6 +240,16 @@ impl EditorView {
         self.follow_navigation(NavigationReport::Edits, context);
         self.restart_caret_blink(context);
         context.notify();
+    }
+
+    /// Closes the menus and lists that belong to the pane with the focus: a level chosen from the list of its zoom box, or a row of its context menu, must
+    /// not act on the pane that has the focus next (SPLIT-015, SPLIT-022). The one that was open had the keyboard, which the text gets back.
+    fn close_menus(&mut self) {
+        self.pending_context_menu = None;
+        let was_open = [self.zoom_menu.take().is_some(), self.context_menu.take().is_some(), self.inheritance.close_menu()];
+        if was_open.contains(&true) {
+            self.wanted_focus = Some(TextSurfaceFocus::Text);
+        }
     }
 
     /// Returns the pane that the editor's own fields are about right now, or `None` while the editor is one pane.
@@ -306,11 +312,11 @@ impl EditorView {
         })
     }
 
-    /// Splits the editor: the new pane is the upper one, at the beginning of the text, and the editor as it is becomes the lower one, with the focus
-    /// (SPLIT-005). The new pane starts at the zoom of the editor, which the lower pane keeps (SPLIT-023). The upper pane gets `share` of the height, or
-    /// half of it.
+    /// Splits the editor: the new pane is the upper one, at the lines that the editor shows with its caret at the start of the topmost one, and the editor
+    /// as it is becomes the lower one, with the focus (SPLIT-005). The new pane starts at the zoom of the editor, which the lower pane keeps (SPLIT-023).
+    /// The upper pane gets `share` of the height, or what the lower one leaves of it when that has half of the editor (SPLIT-004).
     fn split_in_two(&mut self, share: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let share = share.map_or(Ok(HALF), parse_share)?;
+        let share = share.map_or_else(|| Ok(self.share_of_half(context)), parse_share)?;
         let model = self.model_mut()?;
         let (version, zoom) = (model.version(), model.zoom());
         if self.split.is_some() {
@@ -318,8 +324,8 @@ impl EditorView {
         }
         let kept = KeptPane {
             view: KeptView::at_start(version, zoom),
-            scroll_top: 0.0,
-            top_row: TopRow::default(),
+            scroll_top: self.scroll_top,
+            top_row: self.top_row,
             scroll_left: 0.0,
             waiting_place: None,
             text_bounds: Rc::new(Cell::new(None)),
@@ -329,13 +335,59 @@ impl EditorView {
             zoom_field: Self::new_zoom_field(context),
             hint_height: self.hint_height,
             wheel_zoom_notches: 0.0,
-            top_line: None,
+            top_line: self.top_line(),
         };
+        let text_height = self.text_bounds.get().map(|bounds| f32::from(bounds.size.height));
         let area = Rc::new(Cell::new(self.panes_area(context)));
         // What is embedded in the editor stays with the editor as it was, which is the lower pane (PEEK-024).
         self.split = Some(EditorSplit { focused: SplitPane::Lower, is_exchanged: false, upper_share: share, kept, embedded_in: SplitPane::Lower, area });
+        self.exchange_panes();
+        self.put_caret_on_top_line();
+        self.exchange_panes();
+        if let (Some(before), Some(after)) = (text_height, self.text_height_at(1.0 - share, context)) {
+            self.keep_caret_in_lower_view(before, after);
+        }
         context.notify();
         Ok(())
+    }
+
+    /// Returns the upper pane's share when the lower one gets half of the height of the editor with its navigation bar (SPLIT-004): next to nothing where
+    /// that leaves the upper pane no room.
+    fn share_of_half(&self, app: &App) -> f32 {
+        let metrics = &ActiveTheme::of(app).metrics;
+        let Some((_, height)) = self.panes_area(app) else { return HALF };
+        let bar = if self.navigation_bar_is_visible(app) { metrics.navigation_bar_height.get() } else { 0.0 };
+        let room = f32::from(height) - metrics.splitter_width.get();
+        share_of_part(room - (f32::from(height) + bar) / 2.0, room).unwrap_or(HALF)
+    }
+
+    /// Puts the one caret of the pane that the editor's own fields are about at the start of the line at its top (SPLIT-005).
+    fn put_caret_on_top_line(&mut self) {
+        let Some((_, start, _)) = self.top_line() else { return };
+        if let Ok(model) = self.model_mut() {
+            model.set_selection(Selection::caret(start));
+        }
+    }
+
+    /// Returns how high the text of the pane that the editor's own fields are about is when that pane gets `share` of the room of both: without its bottom
+    /// bar and the row of its horizontal scroll bar. `None` before the panes were drawn.
+    fn text_height_at(&self, share: f32, app: &App) -> Option<f32> {
+        let metrics = &ActiveTheme::of(app).metrics;
+        let (_, height) = self.split.as_ref()?.area.get()?;
+        let room = f32::from(height) - metrics.splitter_width.get();
+        Some((room * share - self.scroll_bar_row_height() - metrics.editor_bottom_bar_height.get()).max(0.0))
+    }
+
+    /// Scrolls the pane that the editor's own fields are about, whose text gets `after` high and was `before`, so that the line of its caret stays its last one
+    /// where it would go out of view (SPLIT-005, SPLIT-016). A caret that was out of view already stays there, and so does a pane that gets no lower.
+    fn keep_caret_in_lower_view(&mut self, before: f32, after: f32) {
+        let (Some(model), Some(geometry)) = (self.model(), self.geometry) else { return };
+        let row = self.offset_of_row(model.outlining().display_map().row_of_line(model.caret_line()));
+        let was_in_view = row + 1.0 > self.scroll_top && row < self.scroll_top + before / geometry.line_height;
+        let top = (row + 1.0 - after / geometry.line_height).min(row);
+        if after < before && was_in_view && top > self.scroll_top {
+            self.scroll_to(top, self.scroll_left);
+        }
     }
 
     /// Makes the editor one pane again: the pane called `keep` stays, or the one with the focus, and what the other one had of its own is forgotten
@@ -354,12 +406,25 @@ impl EditorView {
         Ok(())
     }
 
-    /// Moves the divider so that the upper pane gets `share` of the height (SPLIT-016).
+    /// Moves the divider so that the upper pane gets `share` of the height. The pane that gets lower keeps the line of its caret in view (SPLIT-016).
     fn move_split(&mut self, share: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let share = parse_share(share.ok_or_else(|| "The argument share is missing.".to_owned())?)?;
         let not_split = self.not_split();
         let split = self.split.as_mut().ok_or(not_split)?;
-        split.upper_share = share;
+        let before = mem::replace(&mut split.upper_share, share);
+        let is_upper_squeezed = share < before;
+        let squeezed = if is_upper_squeezed { SplitPane::Upper } else { SplitPane::Lower };
+        let (share_before, share_after) = if is_upper_squeezed { (before, share) } else { (1.0 - before, 1.0 - share) };
+        let is_other_squeezed = split.held() != squeezed;
+        if is_other_squeezed {
+            self.exchange_panes();
+        }
+        if let (Some(height_before), Some(height_after)) = (self.text_height_at(share_before, context), self.text_height_at(share_after, context)) {
+            self.keep_caret_in_lower_view(height_before, height_after);
+        }
+        if is_other_squeezed {
+            self.exchange_panes();
+        }
         context.notify();
         Ok(())
     }
@@ -455,6 +520,12 @@ fn active_editor_is(app: &App, check: fn(&EditorView) -> bool) -> bool {
 pub(crate) fn parse_share(text: &str) -> Result<f32, String> {
     let share = text.trim().parse::<f32>().ok().filter(|share| *share > 0.0 && *share < 1.0);
     share.ok_or_else(|| format!("The share of the upper pane is a number above 0 and below 1, such as 0.5, not \"{text}\"."))
+}
+
+/// Returns the share that an upper pane `upper_height` high has of `room`, the height of both panes, as the commands take it: above 0 and below 1. `None`
+/// when there is no room at all.
+pub(crate) fn share_of_part(upper_height: f32, room: f32) -> Option<f32> {
+    (room > 0.0).then(|| (upper_height / room).clamp(f32::EPSILON, 1.0 - f32::EPSILON))
 }
 
 /// Returns `share` as the state shows it: the number as it is written, without the digits that only come from how it is stored.
