@@ -1,6 +1,6 @@
 //! Behavior tests for what the build configurations do for an agent when a project of the solution lies outside the folders that the agent may use
-//! (specs/build/shared-behavior.md, BUILDBASE-053; specs/build/configurations.md, BUILDCONFIG-050, BUILDCONFIG-052, BUILDCONFIG-054, BUILDCONFIG-061 and
-//! BUILDCONFIG-062;
+//! (specs/build/shared-behavior.md, BUILDBASE-053; specs/build/configurations.md, BUILDCONFIG-050, BUILDCONFIG-052, BUILDCONFIG-054, BUILDCONFIG-061,
+//! BUILDCONFIG-062 and BUILDCONFIG-065;
 //! specs/build/building.md, BUILD-020 and BUILD-021; specs/options/mcp-page.md, MCPOPTIONS-054, MCPOPTIONS-055 and MCPOPTIONS-059).
 
 use std::{collections::BTreeSet, fs, path::Path};
@@ -28,6 +28,9 @@ const APP: &str = "Shop/App/App.csproj";
 /// The project Tools, in a folder beside the solution's, as [`SolutionOnDisk::path`] takes it.
 const TOOLS: &str = "Outside/Tools/Tools.csproj";
 
+/// The project Tools behind the link `Linked` in the solution's folder, as [`SolutionOnDisk::path`] takes it.
+const LINKED_TOOLS: &str = "Shop/Linked/Tools.csproj";
+
 /// The project Web, in the solution's folder, as [`SolutionOnDisk::path`] takes it.
 const WEB: &str = "Shop/Web/Web.csproj";
 
@@ -45,6 +48,17 @@ fn shop_with_a_project_outside() -> (SolutionOnDisk, ConfigShell) {
     let tools = path_text(&files, TOOLS);
     let projects = [("App/App.csproj", PROJECT), (tools.as_str(), PROJECT), ("Web/Web.csproj", PROJECT)];
     let shell = ConfigShell::with_folder(&files.solution_folder(), SOLUTION_WITH_A_PROJECT_OUTSIDE, &projects, None);
+    (files, shell)
+}
+
+/// Opens the solution `Shop` with the projects App and Web in its folder and Tools in the folder `Linked` of it, which is a link to the folder `target`.
+/// The files are removed with the first value.
+fn shop_with_a_linked_project(target: &str) -> (SolutionOnDisk, ConfigShell) {
+    let files = SolutionOnDisk::new();
+    files.write(&format!("{target}/Tools.csproj"), PROJECT);
+    files.link_folder("Shop/Linked", target);
+    let projects = [("App/App.csproj", PROJECT), ("Linked/Tools.csproj", PROJECT), ("Web/Web.csproj", PROJECT)];
+    let shell = ConfigShell::with_folder(&files.solution_folder(), SOLUTION_WITH_A_LINKED_PROJECT, &projects, None);
     (files, shell)
 }
 
@@ -87,6 +101,12 @@ fn run_as_person(shell: &ConfigShell, id: &'static str, pairs: &[(&str, &str)]) 
 /// Returns whether `outcome` tells an agent that the file is in none of its folders.
 fn is_refused_as_outside(outcome: &CommandOutcome) -> bool {
     matches!(outcome, CommandOutcome::Failed { message } if message.contains(OUTSIDE_REFUSAL))
+}
+
+/// Returns whether `outcome` tells an agent that the project file of Tools, and no file in the solution's folder, is in none of its folders.
+fn is_refused_naming_tools_only(outcome: &CommandOutcome) -> bool {
+    let CommandOutcome::Failed { message } = outcome else { return false };
+    message.contains(OUTSIDE_REFUSAL) && message.contains("Tools.csproj") && !message.contains("App.csproj") && !message.contains("Web.csproj")
 }
 
 /// Returns what `outcome` answered: [`REFUSED_AS_OUTSIDE`], or the outcome as it is.
@@ -476,4 +496,133 @@ fn answer_question_when_a_person_answers_save_before_the_solution_closes_should_
     assert!(matches!(closing, CommandOutcome::Asked { .. }), "{closing:?}");
     assert!(is_closed, "the solution did not close, status: {}", status(&shell));
     assert!(text_of(&app).contains("Staging") && text_of(&tools).contains("Staging"), "app: {}\ntools: {}", text_of(&app), text_of(&tools));
+}
+
+/// Covers BUILDCONFIG-065 and MCPOPTIONS-059 for a link: a project whose folder in the solution's folder is a link that leads outside lies outside, so an
+/// agent is refused creating and renaming its names, with the sentence and the project file, and the project keeps its names.
+///
+/// The hole when this was written: the four commands went by the path in the solution only, so they ran and changed the names of the project behind the link.
+#[test]
+fn create_and_rename_when_an_agent_names_a_project_behind_a_link_that_leads_outside_should_be_refused_and_change_nothing() {
+    // Arrange
+    let (files, shell) = shop_with_a_linked_project("Outside/Tools");
+    let tools = path_text(&files, LINKED_TOOLS);
+    let cases: [(&'static str, Vec<(&str, &str)>); 4] = [
+        ("build.create-configuration", vec![("name", "Staging"), ("project", &tools), ("createInProjects", "false")]),
+        ("build.rename-configuration", vec![("oldName", "Release"), ("name", "Final"), ("project", &tools)]),
+        ("build.create-platform", vec![("name", "ARM64"), ("project", &tools), ("createInProjects", "false")]),
+        ("build.rename-platform", vec![("oldName", "x64"), ("name", "AMD64"), ("project", &tools)]),
+    ];
+    let mut seen = Vec::new();
+
+    for (command, arguments) in &cases {
+        let before = row(&shell, "Tools");
+
+        // Act
+        let outcome = run_as_agent(&shell, None, &[], command, arguments);
+
+        let answer = if is_refused_naming_tools_only(&outcome) { REFUSED_AS_OUTSIDE.to_owned() } else { format!("{outcome:?}") };
+        seen.push((*command, answer, if row(&shell, "Tools") == before { "nothing changed" } else { "the project changed" }));
+    }
+
+    // Assert
+    let expected: Vec<_> = cases.iter().map(|(command, _)| (*command, REFUSED_AS_OUTSIDE.to_owned(), "nothing changed")).collect();
+    assert_eq!(seen, expected);
+    assert_eq!(has_unsaved_changes(&shell), json!(false), "a refused command leaves nothing to save");
+}
+
+/// Covers BUILDCONFIG-065 and MCPOPTIONS-059 for a link: an agent with Delete Files that removes a name of a project behind a link that leads outside is
+/// refused with the sentence and the project file, gets no question, and the project keeps the name.
+///
+/// The hole when this was written: the agent got the question of BUILDCONFIG-046 for the project behind the link, as for one of its own.
+#[test]
+fn remove_when_an_agent_names_a_project_behind_a_link_that_leads_outside_should_be_refused_and_ask_nothing() {
+    // Arrange
+    let cases = [("build.remove-configuration", "Release"), ("build.remove-platform", "x64")];
+    let mut seen = Vec::new();
+
+    for (command, name) in cases {
+        let (files, shell) = shop_with_a_linked_project("Outside/Tools");
+        let tools = path_text(&files, LINKED_TOOLS);
+        let before = row(&shell, "Tools");
+
+        // Act
+        let outcome = run_as_agent(&shell, None, &[DELETE_FILES.name], command, &[("name", name), ("project", &tools)]);
+
+        let answer = if is_refused_naming_tools_only(&outcome) { REFUSED_AS_OUTSIDE.to_owned() } else { format!("{outcome:?}") };
+        seen.push((command, answer, open_question(&shell), row(&shell, "Tools") == before));
+    }
+
+    // Assert
+    assert_eq!(seen, cases.map(|(command, _)| (command, REFUSED_AS_OUTSIDE.to_owned(), NO_QUESTION, true)));
+}
+
+/// Covers BUILDCONFIG-065, "a command for the whole solution", for a link: when it would also change a project behind a link that leads outside, an agent is
+/// refused it as a whole. The result names that project file only, no question opens, and neither the solution nor any project changes.
+///
+/// The hole when this was written: the names were created in the solution and in every project, the one behind the link included, and the removal asked.
+#[test]
+fn create_and_remove_when_an_agent_changes_every_project_and_one_is_behind_a_link_that_leads_outside_should_be_refused_as_a_whole() {
+    // Arrange
+    let cases: [(&'static str, [(&str, &str); 2]); 4] = [
+        ("build.create-configuration", [("name", "Staging"), ("createInProjects", "true")]),
+        ("build.create-platform", [("name", "ARM64"), ("createInProjects", "true")]),
+        ("build.remove-configuration", [("name", "Release"), ("removeFromProjects", "true")]),
+        ("build.remove-platform", [("name", "x64"), ("removeFromProjects", "true")]),
+    ];
+    let mut seen = Vec::new();
+
+    for (command, arguments) in &cases {
+        let (_files, shell) = shop_with_a_linked_project("Outside/Tools");
+        let read = || ["App", "Tools", "Web"].map(|name| row(&shell, name)).into_iter().chain([shell.state("build.configurations")]).collect::<Vec<_>>();
+        let before = read();
+
+        // Act
+        let outcome = run_as_agent(&shell, None, &[DELETE_FILES.name], command, arguments);
+
+        let answer = if is_refused_naming_tools_only(&outcome) { REFUSED_AS_OUTSIDE.to_owned() } else { format!("{outcome:?}") };
+        seen.push((*command, answer, open_question(&shell), if read() == before { "nothing changed" } else { "something changed" }));
+    }
+
+    // Assert
+    let expected: Vec<_> = cases.iter().map(|(command, _)| (*command, REFUSED_AS_OUTSIDE.to_owned(), NO_QUESTION, "nothing changed")).collect();
+    assert_eq!(seen, expected);
+}
+
+/// Covers BUILDCONFIG-065, which limits agents only: a person creates, renames and removes names of a project behind a link that leads outside.
+#[test]
+fn create_rename_and_remove_when_a_person_names_a_project_behind_a_link_that_leads_outside_should_change_it() {
+    // Arrange
+    let (files, shell) = shop_with_a_linked_project("Outside/Tools");
+    let tools = path_text(&files, LINKED_TOOLS);
+
+    // Act
+    let created = add_staging_as_person(&shell, &tools);
+    let renamed = run_as_person(&shell, "build.rename-configuration", &[("oldName", "Staging"), ("name", "Final"), ("project", &tools)]);
+    let removing = run_as_person(&shell, "build.remove-configuration", &[("name", "Release"), ("project", &tools)]);
+    let number = question_number(&shell);
+    let removed = run_as_person(&shell, "window.answer-question", &[("question", &number), ("answer", "remove")]);
+
+    // Assert
+    assert!(matches!(removing, CommandOutcome::Asked { .. }), "{removing:?}");
+    assert_eq!([created, renamed, removed], [CommandOutcome::Completed, CommandOutcome::Completed, CommandOutcome::Completed]);
+    let names = ["Debug", "Release", "Staging", "Final"].map(|name| has_configuration(&shell, "Tools", name));
+    assert_eq!(names, [true, false, false, true], "{}", row(&shell, "Tools"));
+}
+
+/// Covers BUILDCONFIG-065, "a link leading outside": where a link leads decides, not that there is one, so an agent changes a project behind a link that
+/// leads to another folder of the solution's folder.
+#[test]
+fn create_when_an_agent_names_a_project_behind_a_link_that_stays_in_the_solution_folder_should_change_it() {
+    // Arrange
+    let (files, shell) = shop_with_a_linked_project("Shop/Shared");
+    let tools = path_text(&files, LINKED_TOOLS);
+    let arguments = [("name", "Staging"), ("project", tools.as_str()), ("createInProjects", "false")];
+
+    // Act
+    let created = run_as_agent(&shell, None, &[], "build.create-configuration", &arguments);
+
+    // Assert
+    assert_eq!(created, CommandOutcome::Completed);
+    assert!(has_configuration(&shell, "Tools", "Staging"), "{}", row(&shell, "Tools"));
 }
