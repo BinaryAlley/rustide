@@ -1,10 +1,6 @@
 //! The [`SymbolResultsRows`] type: the rows of the Find Symbol Results window, with their project groups and keys.
 
-use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 use rustide_language::{DescriptionPart, SymbolLocation};
 use rustide_user_interface::ListRows;
@@ -77,15 +73,6 @@ pub(crate) enum SymbolResultKey {
     Location(usize),
 }
 
-/// The row at a position of the results.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ResultRow {
-    /// The heading of the group with this position among the groups.
-    Group(usize),
-    /// The place with this position among the entries.
-    Location(usize),
-}
-
 /// What a row of the results shows.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum SymbolResultRowRef<'rows> {
@@ -95,60 +82,55 @@ pub(crate) enum SymbolResultRowRef<'rows> {
     Location(&'rows SymbolResultEntry),
 }
 
-/// The rows that the Find Symbol Results window shows at one moment: one heading per group and, unless the group is collapsed, its places.
+/// The rows that the Find Symbol Results window shows at one moment: one heading per group and, unless the group is collapsed, its places. Only the rows of
+/// the headings are kept, so that collapsing a group costs the number of groups and not that of the places (GODEF-020).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SymbolResultsRows {
     /// All places, in group order.
     entries: Arc<[SymbolResultEntry]>,
     /// All groups, in the order they show.
     groups: Arc<[SymbolResultGroup]>,
-    /// The rows shown, top down.
-    rows: Arc<[ResultRow]>,
-    /// The position of each row's key, so that a key finds its row in one step.
-    positions: Arc<HashMap<SymbolResultKey, usize>>,
+    /// The row of each group's heading. The rows up to the next heading are its places, or none when it is collapsed.
+    headings: Arc<[usize]>,
+    /// How many rows are shown.
+    row_count: usize,
 }
 
 impl SymbolResultsRows {
     /// Creates the rows of `entries` and `groups`, leaving out the places of the groups whose project is in `collapsed`.
     pub(crate) fn new(entries: Arc<[SymbolResultEntry]>, groups: Arc<[SymbolResultGroup]>, collapsed: &HashSet<String>) -> Self {
-        let mut rows = Vec::new();
-        for (group_index, group) in groups.iter().enumerate() {
-            rows.push(ResultRow::Group(group_index));
-            if collapsed.contains(&group.project) {
-                continue;
-            }
-            let end = group.first.saturating_add(group.count);
-            for index in group.first..end {
-                rows.push(ResultRow::Location(index));
-            }
-        }
-        let positions = rows
+        let mut row_count = 0_usize;
+        let headings = groups
             .iter()
-            .enumerate()
-            .map(|(position, row)| {
-                let key = match *row {
-                    ResultRow::Group(index) => SymbolResultKey::Group(index),
-                    ResultRow::Location(index) => SymbolResultKey::Location(index),
-                };
-                (key, position)
+            .map(|group| {
+                let heading = row_count;
+                let shown = if collapsed.contains(&group.project) { 0 } else { group.count };
+                row_count = row_count.saturating_add(1).saturating_add(shown);
+                heading
             })
             .collect();
-        Self { entries, groups, rows: Arc::from(rows), positions: Arc::new(positions) }
+        Self { entries, groups, headings, row_count }
+    }
+
+    /// Returns the row behind the last one of the group with the position `group_index`: that of the next heading, or the number of rows.
+    fn end_of_group(&self, group_index: usize) -> usize {
+        self.headings.get(group_index.saturating_add(1)).copied().unwrap_or(self.row_count)
     }
 
     /// Returns what the row at `position` shows, or `None` past the last row.
     pub(crate) fn row_at(&self, position: usize) -> Option<SymbolResultRowRef<'_>> {
-        match self.rows.get(position)? {
-            ResultRow::Group(index) => self.groups.get(*index).map(SymbolResultRowRef::Group),
-            ResultRow::Location(index) => self.entries.get(*index).map(SymbolResultRowRef::Location),
+        match self.key_at(position)? {
+            SymbolResultKey::Group(index) => self.groups.get(index).map(SymbolResultRowRef::Group),
+            SymbolResultKey::Location(index) => self.entries.get(index).map(SymbolResultRowRef::Location),
         }
     }
 
     /// Returns whether the row at `position` is the heading of a group whose places are hidden: no place follows it then (GODEF-017).
     pub(crate) fn is_collapsed_at(&self, position: usize) -> bool {
-        let is_heading = matches!(self.rows.get(position), Some(ResultRow::Group(_)));
-        let next = position.checked_add(1).and_then(|following| self.rows.get(following));
-        is_heading && !matches!(next, Some(ResultRow::Location(_)))
+        match self.key_at(position) {
+            Some(SymbolResultKey::Group(index)) => self.end_of_group(index) == position.saturating_add(1),
+            Some(SymbolResultKey::Location(_)) | None => false,
+        }
     }
 
     /// Returns the place shown at `position`, or `None` when the row is a heading or past the last row.
@@ -164,18 +146,31 @@ impl ListRows for SymbolResultsRows {
     type Key = SymbolResultKey;
 
     fn row_count(&self) -> usize {
-        self.rows.len()
+        self.row_count
     }
 
     fn key_at(&self, position: usize) -> Option<Self::Key> {
-        match self.rows.get(position)? {
-            ResultRow::Group(index) => Some(SymbolResultKey::Group(*index)),
-            ResultRow::Location(index) => Some(SymbolResultKey::Location(*index)),
+        if position >= self.row_count {
+            return None;
+        }
+        let group_index = self.headings.partition_point(|heading| *heading <= position).checked_sub(1)?;
+        let below = position.checked_sub(*self.headings.get(group_index)?)?;
+        match below.checked_sub(1) {
+            None => Some(SymbolResultKey::Group(group_index)),
+            Some(place) => Some(SymbolResultKey::Location(self.groups.get(group_index)?.first.saturating_add(place))),
         }
     }
 
     fn position(&self, key: Self::Key) -> Option<usize> {
-        self.positions.get(&key).copied()
+        match key {
+            SymbolResultKey::Group(index) => self.headings.get(index).copied(),
+            SymbolResultKey::Location(index) => {
+                let group_index = self.groups.partition_point(|group| group.first <= index).checked_sub(1)?;
+                let place = index.checked_sub(self.groups.get(group_index)?.first)?;
+                let position = self.headings.get(group_index)?.saturating_add(1).saturating_add(place);
+                (position < self.end_of_group(group_index)).then_some(position)
+            }
+        }
     }
 }
 

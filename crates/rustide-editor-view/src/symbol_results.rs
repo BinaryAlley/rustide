@@ -3,6 +3,7 @@
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
+    mem,
     path::Path,
     sync::Arc,
 };
@@ -11,11 +12,12 @@ use gpui::{App, Context, Entity, Global};
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_language::SymbolLocation;
 use rustide_user_interface::{
-    ListRows as _, ListSelection, SelectionChange, SolutionService, StatusMessage, drop_in_background, main_document_well, open_at_name,
+    ListRows as _, ListSelection, SelectionChange, StatusMessage, WorkGuard, WorkInProgress, drop_in_background, main_document_well, open_at_name,
 };
-use rustide_workspace::{SolutionTree, SourcePosition};
+use rustide_workspace::SourcePosition;
 
 use crate::{
+    grouped_results::GroupedResults,
     symbol_results_rows::{MISCELLANEOUS_PROJECT, SymbolResultEntry, SymbolResultGroup, SymbolResultKey, SymbolResultsRows},
     symbol_results_window::show_with_titles,
 };
@@ -67,6 +69,8 @@ pub(crate) struct SymbolResults {
     rows: SymbolResultsRows,
     /// Counts how often new results replaced the old ones, so that the window knows when to scroll to the top.
     generation: u64,
+    /// The making of new results in the background, which the state tells of (GODEF-020).
+    grouping: WorkInProgress,
 }
 
 impl SymbolResults {
@@ -80,18 +84,24 @@ impl SymbolResults {
         app.set_global(MainSymbolResults(results.clone()));
     }
 
-    /// Replaces the results with `locations` of `symbol`, grouped by the project each file belongs to in `context`'s solution, and selects nothing.
-    pub(crate) fn set_results(&mut self, symbol: String, locations: &[SymbolLocation], context: &mut Context<'_, Self>) {
-        let tree = SolutionService::main(context).and_then(|solution| solution.read(context).tree());
-        let (entries, groups) = grouped_entries(locations, |path| project_name(tree.as_deref(), path));
+    /// Says that new results are being made in the background, until the returned value is dropped (GODEF-020).
+    pub(crate) fn begin_grouping(&self) -> WorkGuard {
+        self.grouping.begin()
+    }
+
+    /// Returns whether new results are being made in the background.
+    pub(crate) fn is_grouping(&self) -> bool {
+        self.grouping.is_under_way()
+    }
+
+    /// Replaces the results with `results`, with every group expanded and nothing selected.
+    pub(crate) fn set_results(&mut self, results: GroupedResults, context: &mut Context<'_, Self>) {
+        let GroupedResults { symbol, entries, groups, rows } = results;
         self.symbol = symbol;
-        self.entries = Arc::from(entries);
-        self.groups = Arc::from(groups);
         self.collapsed.clear();
-        let discarded = self.selection.clear();
-        self.rows = SymbolResultsRows::new(Arc::clone(&self.entries), Arc::clone(&self.groups), &self.collapsed);
+        let earlier = (mem::replace(&mut self.entries, entries), mem::replace(&mut self.groups, groups), mem::replace(&mut self.rows, rows));
         self.generation = self.generation.wrapping_add(1);
-        drop_in_background(discarded, context);
+        drop_in_background((earlier, self.selection.clear()), context);
         context.notify();
     }
 
@@ -225,7 +235,7 @@ impl SymbolResults {
 /// within each group the order of `locations`.
 pub(crate) fn grouped_entries(locations: &[SymbolLocation], mut project_of: impl FnMut(&Path) -> String) -> (Vec<SymbolResultEntry>, Vec<SymbolResultGroup>) {
     let mut by_project: HashMap<String, Vec<SymbolResultEntry>> = HashMap::new();
-    // Finding the project of a file looks at every project of the solution, so each file is asked for once, however many places it holds.
+    // Each file is asked for once, however many places it holds.
     let mut project_of_file: HashMap<&Path, String> = HashMap::new();
     for location in locations {
         let project = project_of_file.entry(location.path.as_path()).or_insert_with(|| project_of(&location.path)).clone();
@@ -252,19 +262,9 @@ fn compare_projects(first: &str, second: &str) -> Ordering {
     first_miscellaneous.cmp(&second_miscellaneous).then_with(|| first.to_lowercase().cmp(&second.to_lowercase())).then_with(|| first.cmp(second))
 }
 
-/// Returns the name of the project that holds `path` in `tree`, or [`MISCELLANEOUS_PROJECT`] when none does.
-fn project_name(tree: Option<&SolutionTree>, path: &Path) -> String {
-    let Some(tree) = tree else { return MISCELLANEOUS_PROJECT.to_owned() };
-    tree.project_of(path).and_then(|id| tree.node(id)).map_or_else(|| MISCELLANEOUS_PROJECT.to_owned(), |node| node.text().to_owned())
-}
-
-/// Shows `locations` of `symbol` in the Find Symbol Results window, or says in the status bar why it could not (GODEF-004).
-pub(crate) fn show_results(app: &mut App, symbol: String, locations: &[SymbolLocation]) {
-    let Some(results) = SymbolResults::global(app) else {
-        StatusMessage::set(app, "The Find Symbol Results window is not available.".to_owned());
-        return;
-    };
-    results.update(app, |this, context| this.set_results(symbol, locations, context));
+/// Shows `found` in the Find Symbol Results window, whose results are `results`, or says in the status bar why it could not (GODEF-004).
+pub(crate) fn show_results(app: &mut App, results: &Entity<SymbolResults>, found: GroupedResults) {
+    results.update(app, |this, context| this.set_results(found, context));
     let (tab_title, title) = (results.read(app).tab_title(), results.read(app).title());
     if let Err(message) = show_with_titles(app, tab_title, title) {
         StatusMessage::set(app, message);

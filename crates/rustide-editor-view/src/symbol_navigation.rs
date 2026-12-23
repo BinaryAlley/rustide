@@ -3,12 +3,14 @@
 
 use std::rc::Rc;
 
-use gpui::{App, AppContext as _, Context, Global, Modifiers, WeakEntity};
+use gpui::{App, AppContext as _, Context, Entity, Global, Modifiers, Task, WeakEntity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
 use rustide_editor::EditorModel;
 use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation};
 use rustide_text::{ByteOffset, TextVersion};
-use rustide_user_interface::{AgentConnections, CommandDispatcher, Setting, SettingsRegistry, StatusMessage, main_document_well, open_at_name};
+use rustide_user_interface::{
+    AgentConnections, BackgroundDrop, CommandDispatcher, Setting, SettingsRegistry, SolutionService, StatusMessage, WorkGuard, main_document_well, open_at_name,
+};
 use rustide_workspace::SourcePosition;
 
 use crate::{
@@ -16,9 +18,10 @@ use crate::{
     completion_commands::PATH_PARAMETERS,
     editor_commands::{KEY_CONTEXT, target_editor},
     editor_view::report,
+    grouped_results::GroupedResults,
     symbol_results::{
-        CLEAR_ALL_FILTERS, COPY, GROUP_BY, KEEP_RESULTS, LIST_VIEW, NEXT_LOCATION, OPEN_RESULT, PREVIOUS_LOCATION, SCOPE, SEARCH, SELECT_RESULT, TOGGLE_GROUP,
-        open_result, select_result, show_results, toggle_group,
+        CLEAR_ALL_FILTERS, COPY, GROUP_BY, KEEP_RESULTS, LIST_VIEW, NEXT_LOCATION, OPEN_RESULT, PREVIOUS_LOCATION, SCOPE, SEARCH, SELECT_RESULT, SymbolResults,
+        TOGGLE_GROUP, open_result, select_result, show_results, toggle_group,
     },
 };
 
@@ -109,6 +112,16 @@ struct RequestingEditor(WeakEntity<EditorView>);
 
 impl Global for RequestingEditor {}
 
+/// The results of an answer with several places while their rows are made in the background (GODEF-020).
+struct GroupingResults {
+    /// What the Find Symbol Results window shows.
+    shown_in: Entity<SymbolResults>,
+    /// The work, which gives the new results.
+    work: Task<BackgroundDrop<GroupedResults>>,
+    /// Makes the state say that the work is under way.
+    guard: WorkGuard,
+}
+
 /// Registers the commands, their shortcuts and the settings of going to a symbol's destinations (GODEF-001, GODEF-007).
 ///
 /// # Errors
@@ -195,11 +208,22 @@ impl EditorView {
         let task = context.spawn(async move |view, task_context| {
             let answer = request.await;
             let resolved = view.update(task_context, |this, update_context| {
-                this.symbol_navigation_task = None;
-                this.finish_symbol_navigation(relation, version, answer, origin, update_context);
+                let grouping = this.finish_symbol_navigation(relation, version, answer, origin, update_context);
+                if grouping.is_none() {
+                    this.symbol_navigation_task = None;
+                }
+                grouping
             });
-            if let Err(error) = resolved {
-                tracing::debug!(%error, "an editor closed before its symbol destinations arrived");
+            // Without work left, and in an editor that has closed, this ends here.
+            let Ok(Some(GroupingResults { shown_in, work, guard })) = resolved else { return };
+            let found = work.await;
+            drop(guard);
+            let shown = view.update(task_context, |this, update_context| {
+                this.symbol_navigation_task = None;
+                this.finish_grouping(&shown_in, version, found, origin, update_context);
+            });
+            if let Err(error) = shown {
+                tracing::debug!(%error, "an editor closed before its symbol destinations were grouped");
             }
         });
         self.symbol_navigation_task = Some(task);
@@ -218,23 +242,22 @@ impl EditorView {
     }
 
     /// Takes `answer` about the text at `version`: an answer for another text is dropped, and so is one for an AI agent whose connection has ended
-    /// (GODEF-005); Go To Definition and Go To Base go to the first place, Go To Implementation goes to a single place and shows several in the Find Symbol
-    /// Results window, or the status bar says why nothing was found. What the answer leads to is done on behalf of `origin`, who ran the command.
-    pub(crate) fn finish_symbol_navigation(
+    /// (GODEF-005); Go To Definition and Go To Base go to the first place, and Go To Implementation goes to a single one, or the status bar says why nothing
+    /// was found. What the answer leads to is done on behalf of `origin`, who ran the command. For several implementations it returns the work that makes
+    /// the results of the Find Symbol Results window, which [`Self::finish_grouping`] shows.
+    fn finish_symbol_navigation(
         &mut self,
         relation: SymbolRelation,
         version: TextVersion,
         answer: Result<SymbolLocations, LanguageServiceError>,
         origin: CommandOrigin,
         context: &mut Context<'_, Self>,
-    ) {
+    ) -> Option<GroupingResults> {
         if !self.follows_symbol_answer(version, origin, context) {
-            return;
+            return None;
         }
         match answer {
-            Ok(SymbolLocations { symbol, locations }) if relation == SymbolRelation::Implementation && locations.len() > 1 => {
-                context.defer(move |app| CommandDispatcher::run_for(app, origin, |origin_app| show_results(origin_app, symbol, &locations)));
-            }
+            Ok(found) if relation == SymbolRelation::Implementation && found.locations.len() > 1 => return Self::group_symbol_locations(found, context),
             Ok(SymbolLocations { locations, .. }) => match locations.into_iter().next() {
                 Some(location) => Self::go_to_symbol_location(location, origin, context),
                 None => report(context, no_destination_message(relation).to_owned()),
@@ -242,6 +265,39 @@ impl EditorView {
             Err(LanguageServiceError::Outdated) => {}
             Err(error) => report(context, format!("{} failed: {error}", command_label(relation))),
         }
+        None
+    }
+
+    /// Starts making the results that show the places of `found` in the background, by the projects of the solution as it is now (GODEF-020), or says in the
+    /// status bar that there is no window for them.
+    fn group_symbol_locations(found: SymbolLocations, context: &mut Context<'_, Self>) -> Option<GroupingResults> {
+        let Some(shown_in) = SymbolResults::global(context) else {
+            report(context, "The Find Symbol Results window is not available.".to_owned());
+            return None;
+        };
+        let guard = shown_in.read(context).begin_grouping();
+        let tree = SolutionService::main(context).and_then(|solution| solution.read(context).tree());
+        let executor = context.background_executor().clone();
+        let work = context.background_spawn(async move { BackgroundDrop::new(GroupedResults::new(&found, tree.as_deref()), executor) });
+        Some(GroupingResults { shown_in, work, guard })
+    }
+
+    /// Shows `found` in the Find Symbol Results window, whose results are `shown_in`, on behalf of `origin`, unless what it answers is not followed any more
+    /// (GODEF-020).
+    fn finish_grouping(
+        &self,
+        shown_in: &Entity<SymbolResults>,
+        version: TextVersion,
+        mut found: BackgroundDrop<GroupedResults>,
+        origin: CommandOrigin,
+        context: &mut Context<'_, Self>,
+    ) {
+        if !self.follows_symbol_answer(version, origin, context) {
+            return;
+        }
+        let Some(results) = found.take() else { return };
+        let shown_in = shown_in.clone();
+        context.defer(move |app| CommandDispatcher::run_for(app, origin, |origin_app| show_results(origin_app, &shown_in, results)));
     }
 
     /// Returns whether an answer about the text at `version`, which was asked for on behalf of `origin`, is still followed. It is not when the text is

@@ -45,6 +45,25 @@ fn finished_when_work_is_under_way_should_wait_for_every_piece_in_any_order() {
     }
 }
 
+/// Something is under way from the moment that the first piece begins until the last one ends, as every clone says at once.
+#[test]
+fn is_under_way_when_pieces_begin_and_end_should_be_true_until_the_last_one_has_ended() {
+    // Arrange
+    let work = WorkInProgress::default();
+    let clone = work.clone();
+    let before = clone.is_under_way();
+
+    // Act
+    let (first, second) = (work.begin(), work.begin());
+    let with_both = clone.is_under_way();
+    drop(first);
+    let with_one = clone.is_under_way();
+    drop(second);
+
+    // Assert
+    assert_eq!((before, with_both, with_one, clone.is_under_way()), (false, true, true, false));
+}
+
 /// What begins while somebody waits is waited for too, also from another thread and through a clone.
 #[test]
 fn finished_when_more_begins_meanwhile_should_wait_for_that_too() {

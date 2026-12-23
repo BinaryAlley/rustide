@@ -31,6 +31,11 @@ impl WorkInProgress {
         WorkGuard { _open: open }
     }
 
+    /// Returns whether anything is under way now.
+    pub fn is_under_way(&self) -> bool {
+        self.first_open().is_some()
+    }
+
     /// Waits until nothing is under way, which also covers what begins while this waits.
     pub async fn finished(self) {
         while let Some(piece) = self.first_open() {

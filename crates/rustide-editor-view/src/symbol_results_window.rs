@@ -10,9 +10,9 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_syntax::Classification;
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, GroupPlace, RegistrationError, StateRegistry, ToolWindowEntry,
-    ToolWindowId, ToolbarButton, ToolbarDropDownBox, ToolbarItem, ToolbarSearchBox, add_tool_window, show_tool_window, tool_window, tool_window_toolbar,
-    toolbar_state,
+    ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, GroupPlace, RegistrationError, StatePart, StateRegistry,
+    ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarDropDownBox, ToolbarItem, ToolbarSearchBox, add_tool_window, show_tool_window, tool_window,
+    tool_window_toolbar, toolbar_state,
 };
 use serde_json::{Value, json};
 
@@ -52,11 +52,11 @@ pub fn register_symbol_results_window(app: &mut App, docking: &Entity<DockingSer
     let results = app.new(|_| SymbolResults::default());
     let window = app.new(|context| SymbolResultsWindow::new(&results, docking, context));
     let shown = window.clone();
-    StateRegistry::register(
+    StateRegistry::register_long(
         app,
         WINDOW_STATE,
-        "The Find Symbol Results window: the text of its title bar and the text of its tab, the symbol the results are for, whether it is shown, its groups with their counts, whether each is collapsed and whether its heading is selected, all places in order with their code as text and in its colored parts and whether each is selected, the columns, the rows on the screen, its toolbar and the place that was selected last, which symbol-results.open opens when it is given no row. The state shell.docking says where the window is.",
-        Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
+        "The Find Symbol Results window: the text of its title bar and the text of its tab, the symbol the results are for, whether it is shown, its groups with their counts, whether each is collapsed and whether its heading is selected, a part of all places in order with their code as text and in its colored parts and whether each is selected, how many places there are in all and the position of the first one given, whether new results are being grouped, which show only once they are ready, the columns, the rows on the screen, its toolbar and the place that was selected last, which symbol-results.open opens when it is given no row. The state shell.docking says where the window is. Its list is `locations`.",
+        Rc::new(move |reader_app, part| shown.read(reader_app).state(part, reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
     SymbolResults::set_global(app, &results);
@@ -185,8 +185,8 @@ impl SymbolResultsWindow {
         }
     }
 
-    /// Returns what a person sees of the window, as the state `symbol-results.window` shows it (GODEF-014).
-    fn state(&self, app: &App) -> Value {
+    /// Returns what a person sees of the window, as the state `symbol-results.window` shows it, with the places of `part` (GODEF-014).
+    fn state(&self, part: StatePart, app: &App) -> Value {
         let results = self.results.read(app);
         let list = self.list.read(app);
         let docking = self.docking.read(app);
@@ -199,6 +199,7 @@ impl SymbolResultsWindow {
             "tabTitle": titled.map(|shown| shown.tab_title().as_ref()),
             "symbol": results.symbol(),
             "isShown": is_shown,
+            "status": if results.is_grouping() { "grouping" } else { "ready" },
             "groups": results
                 .groups()
                 .iter()
@@ -212,26 +213,9 @@ impl SymbolResultsWindow {
                     })
                 })
                 .collect::<Vec<Value>>(),
-            "locations": results
-                .entries()
-                .iter()
-                .enumerate()
-                .map(|(index, entry)| {
-                    let code_parts = entry.code_parts.iter().map(|part| {
-                        json!({ "text": part.text, "classification": part.classification.map(Classification::name) })
-                    });
-                    json!({
-                        "code": entry.code,
-                        "codeParts": code_parts.collect::<Vec<Value>>(),
-                        "file": entry.file_name,
-                        "line": entry.start_line,
-                        "column": entry.start_column,
-                        "project": entry.project,
-                        "path": entry.path_text,
-                        "isSelected": results.is_selected(SymbolResultKey::Location(index)),
-                    })
-                })
-                .collect::<Vec<Value>>(),
+            "locations": locations_state(results, part),
+            "locationCount": results.entries().len(),
+            "firstLocation": part.start(),
             "columns": list.columns_state(),
             "rows": rows,
             "toolbar": toolbar_state(&toolbar_items(&ActiveTheme::of(app).metrics), app),
@@ -259,6 +243,26 @@ impl Render for SymbolResultsWindow {
             .child(tool_window_toolbar(items, context))
             .child(div().flex_1().min_h_0().child(self.list.clone()))
     }
+}
+
+/// Returns the places of `part` as the state shows them. Only these are looked at, however many places there are (GODEF-014).
+fn locations_state(results: &SymbolResults, part: StatePart) -> Vec<Value> {
+    let places = results.entries().iter().enumerate().skip(part.start()).take(part.count());
+    places
+        .map(|(index, entry)| {
+            let code_parts = entry.code_parts.iter().map(|code| json!({ "text": code.text, "classification": code.classification.map(Classification::name) }));
+            json!({
+                "code": entry.code,
+                "codeParts": code_parts.collect::<Vec<Value>>(),
+                "file": entry.file_name,
+                "line": entry.start_line,
+                "column": entry.start_column,
+                "project": entry.project,
+                "path": entry.path_text,
+                "isSelected": results.is_selected(SymbolResultKey::Location(index)),
+            })
+        })
+        .collect()
 }
 
 /// Returns the toolbar's controls, left to right, in the order and the places of the capture. All of them are placeholders until their own stage, and

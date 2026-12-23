@@ -9,7 +9,7 @@ use std::{
 
 use rustide_platform::normalize_lexically;
 
-use crate::{NodeId, NodeKey, NodeKind, SolutionNode};
+use crate::{NodeId, NodeKey, NodeKind, ProjectIndex, SolutionNode};
 
 /// The normalized paths of files that belong together, shared by every tree built while they stay the same.
 pub(crate) type SharedFiles = Arc<HashSet<PathBuf>>;
@@ -112,6 +112,18 @@ impl SolutionTree {
     /// Returns the node of the project that the file at `path` belongs to, the one of [`Self::project_position`].
     pub fn project_of(&self, path: &Path) -> Option<NodeId> {
         self.project_position(path).and_then(|position| self.projects_by_name.get(position)).map(|project| project.node_id)
+    }
+
+    /// Returns an index that answers [`Self::project_of`] in one step, for asking about many files. Making it takes a look at every file of every project, so
+    /// it is work for the background.
+    pub fn project_index(&self) -> ProjectIndex<'_> {
+        let own = self.projects_by_name.iter().rev().map(|project| (project.path.as_path(), project.node_id));
+        let held = self.projects_by_name.iter().rev().flat_map(|project| {
+            let files = self.project_files.get(&project.node_id).into_iter().flat_map(|files| files.iter());
+            files.map(|file| (file.as_path(), project.node_id))
+        });
+        // The last entry for a path counts: the first project by name comes last, and a project file's own project after all that hold it.
+        ProjectIndex::new(held.chain(own))
     }
 
     /// Returns every project that the file at `path` belongs to, in the order of their names ignoring case. A project file belongs to its own project,

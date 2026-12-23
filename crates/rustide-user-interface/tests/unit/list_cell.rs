@@ -116,7 +116,6 @@ fn highlights_when_parts_are_classified_should_give_each_the_color_of_its_classi
     assert_ne!(color_of(Classification::KEYWORD), color_of(Classification::TYPE_CLASS));
 }
 
-
 /// Covers GODEF-018 and FINDFILES-033: where a match lies over a colored part, the text has the color and the fill, and no piece is there twice.
 #[test]
 fn highlights_when_a_match_lies_over_a_classified_part_should_give_both_without_overlap() {
