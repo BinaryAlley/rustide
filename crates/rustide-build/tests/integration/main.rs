@@ -17,6 +17,8 @@ mod debugging_closing;
 mod debugging_closing_edges;
 mod debugging_commands;
 mod debugging_controls;
+mod debugging_files_for_agents;
+mod debugging_frame_paths;
 mod debugging_hostile_debugger;
 mod debugging_limits;
 mod debugging_other_solutions;
