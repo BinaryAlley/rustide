@@ -70,6 +70,7 @@ mod new_text;
 mod options_boxes;
 mod options_dialog;
 mod options_focus_and_agents;
+mod options_indented_rows;
 mod options_pages;
 mod options_setting_on_two_pages;
 mod options_shell;
