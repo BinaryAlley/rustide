@@ -74,6 +74,7 @@ The results window was measured in the capture 2026-12-22-08-54-00.png, at 100% 
 - A class that implements an interface member implicitly through an inherited member: the interface member is found through Roslyn's implementation lookup.
 - A loose file that is not part of a solution: only its own project is searched for implementations; definitions and bases still resolve in its current text.
 - Text changed, request replaced, or document closed while a search runs: the request is cancelled; an answer that still comes is dropped, and it moves nothing. A request is replaced by the next one of the three commands, whichever document that one is run in (GODEF-005).
+- An AI agent ran the command and its connection ended before the language service answered: the answer is dropped. Nothing opens, nothing moves, the results window stays as it was and the status bar says nothing of it, also when the place lies in the folder of the open solution, which every agent may use (MCPOPTIONS-059): the window is the person's, and nobody is left to go anywhere.
 - A missing or crashed host: no places, reported as GODEF-005 says, never a blocked UI thread.
 - A code without parts, or parts with empty texts: the Code column is empty for that place, and the other columns show as usual.
 - A code with line breaks, or one far longer than a row: it is shown in one line, cut off as every text of a list is (FINDFILES-033), and its parts keep their colors up to the cut.
