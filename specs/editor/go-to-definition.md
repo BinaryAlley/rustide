@@ -88,3 +88,106 @@ The results window was measured in the capture 2026-12-22-08-54-00.png, at 100% 
 - The places and sizes that the shared toolbar band and the shared list control give every window: the band's first control stands 3 px from the left edge and its last one 3 px before the right edge, its boxes are 22 px tall, and all rows of a list are equally tall. The capture has 7 px, 2 px, boxes 20 px tall, and a group's row that is 1 px taller than a place's row (Measurements). In the capture the search box also has a drop-down arrow behind its magnifier, which the shared search box does not draw.
 - Navigation to Source Link or decompiled sources; the options for them remain "not decided" in [../options/pages/text-editor.md](../options/pages/text-editor.md).
 - The inline information box and the inheritance margin, which have specs of their own.
+
+## Open questions
+
+All answers below were observed in Visual Studio 2022 on Windows, in a maximized window of 1920 × 1040 px at 100%
+display scale, with a sample solution of our own. The editor stood at a zoom of 90%, which is the operator's own value
+and was left as it was; its text area ran from y 115 to y 966 of the captures, so its middle is y 540, and a row of
+text was 15 px tall. Reference hints were shown above every type and member, in rows of their own, 12 px tall. The
+captures named are kept in `plan/inspiration/observer-2026-12-23/`.
+
+1. After Go To Definition (F12), where is the caret, and is the name selected?
+   **Observed 2026-12-23:** The caret stands directly before the first character of the name in the declaration, and
+   nothing is selected. Seen for a method in the same file (the position box said Ln: 199, Ch: 17, where the name
+   begins), for a local variable (Ln: 11, Ch: 13), and for a method in another file (Ln: 120, Ch: 16). That nothing is
+   selected was checked by pressing the Right key afterwards: the caret went one character on (Ch: 18), not to the end
+   of the name, and Shift+Right then selected single characters in the selection color. What looks like a selection in
+   the captures is the mark that every name under the caret gets: the declaration's name has a green fill (#406F11
+   under the 90% text), the uses a dark blue one with a border. Captures 2026-12-23-17-15-55.png (after F12),
+   2026-12-23-17-16-28.png (after Right), 2026-12-23-17-16-30.png (after Shift+Right three times).
+   *Differs from GODEF-002*, which selects the name and puts the caret at its start: the product only places the caret
+   there.
+2. After Go To Definition, where does the line of the definition stand in the editor?
+   **Observed 2026-12-23:** In the middle, whenever the file is one that was open already, whether it is the file the
+   command was run in or another one.
+   - Same file, definition far below (line 11 to line 199) and far above the caret: the row of the definition stood at
+     y 533 to 547, its middle on the middle of the text area to the pixel. Capture 2026-12-23-17-15-55.png.
+   - Same file, definition already on the screen, 3 or 4 lines from the use: the view scrolled all the same, by 58 px
+     and by 119 px, until the definition's row stood in the middle. It does not stay where it was. Captures
+     2026-12-23-17-22-59.png (before) and 2026-12-23-17-23-03.png (after); 2026-12-23-17-24-24.png and
+     2026-12-23-17-24-27.png for a local variable.
+   - Near the start of the file, where the line cannot reach the middle, the view stays at the start of the file: from
+     line 17 to line 11 nothing moved. From line 17, and from line 291, to line 20 the view ended 12 px below the start
+     of the file (line 1 cut off at the top), which is the height of the row of reference hints that line 20 has above
+     it; with the hints off this is probably no movement at all (inferred).
+   - Another file that was open already, scrolled to its start or with the definition on its screen but not in the
+     middle: its tab comes to the front and the definition's row stands in the middle, y 533 to 547. Capture
+     2026-12-23-17-20-41.png.
+   - Another file that the command has to open: the row stood lower, at y 849 to 863, 316 px below the middle, in two
+     tries out of two, and already 0.5 s after the command. Above it on the screen were 26 members with a row of
+     reference hints each (26 × 12 px = 312 px), so the line was probably put in the middle before the rows of hints
+     took their room, and the first row on the screen was held in place when they came (inferred; with the hints
+     switched off the line would then stand in the middle). Capture 2026-12-23-17-20-05.png.
+   The spec has no requirement about this; GODEF-002 only says that the file is brought to the front.
+3. In which tab does Go To Definition open a file that is not open?
+   **Observed 2026-12-23:** In the preview tab, the one at the right end of the row of document tabs, which the next
+   file opened this way takes over. The file the command was run in keeps its own tab at the left. A file that is
+   open already is only brought to the front, in the tab it has. Captures 2026-12-23-17-20-05.png and
+   2026-12-23-17-20-41.png. GODEF-002 does not say which kind of tab; the preview tab is in
+   [../shell/document-well.md](../shell/document-well.md).
+4. What does a click with Ctrl held do, compared with F12 (GODEF-007)?
+   **Observed 2026-12-23:** The same in every respect that was looked at. A click with Ctrl on a use of a method of the
+   same file, 3 lines above its declaration, put the caret before the declaration's name (Ln: 303, Ch: 17), selected
+   nothing (the Right key went to Ch: 18) and scrolled the declaration's row into the middle (y 533 to 547). A click
+   with Ctrl on a use of a method of another file that was not open opened it in the preview tab, the caret before the
+   name (Ln: 120, Ch: 16), nothing selected (the Right key went to Ch: 17), the row at y 849 to 863 as in answer 2.
+   Captures 2026-12-23-17-24-54.png, 2026-12-23-17-25-40.png and 2026-12-23-17-25-42.png (after Right).
+5. Go To Implementation (Ctrl+F12) on a member of an interface that exactly one class implements: what opens?
+   **Observed 2026-12-23:** No list. The editor goes straight to the implementing member, as Go To Definition would:
+   the file opened in the preview tab, the caret stood before the member's name (Ln: 70, Ch: 17), nothing was selected
+   (the Right key went to Ch: 18), and the keyboard focus was in the editor. The windows hidden at the bottom edge
+   stayed hidden, and no tab was added to that edge. Capture 2026-12-23-17-26-51.png.
+   *Differs from GODEF-004*, which shows the places in the results window whenever the answer has places, also when it
+   has one.
+6. Go To Implementation on a member that several classes implement: what opens, and where is the keyboard focus?
+   **Observed 2026-12-23:** The results window opens, and **the keyboard focus is in its list**, not in the editor.
+   - In the operator's layout the windows at the bottom are not pinned, so the window slid into view from the bottom
+     edge and a tab `'Fasten' implementations` was added at the left end of the tabs on that edge; its title bar read
+     `'Fasten' implementations - Entire solution`. It had the line in the accent color along its upper edge that marks
+     the tool window with the focus, and the document's tab no longer showed its pin and close marks, which it
+     shows while the document has the focus.
+   - No row was selected at first. The first press of Down selected the heading of the group (`Harbor.Core (3)`), the
+     second the first place, the third the second place; the caret in the editor did not move by these keys, so they
+     went to the list.
+   - The three places stood under one heading in the order of their files' names (Buoy.cs, Pier.cs, Quay.cs), each
+     with Line and Col of the member's name (90 and 17, 60 and 17, 40 and 17).
+   - The editor behind the list kept showing the file and the line the command was run on until a row was selected.
+   Captures 2026-12-23-17-27-46.png (just opened), 2026-12-23-17-28-17.png and 2026-12-23-17-28-19.png (after Down).
+   GODEF-004 does not say where the focus goes.
+7. What does selecting a row of the results do, by the arrow keys or by a single click?
+   **Observed 2026-12-23:** It selects the row and at once shows its place in the editor, in the preview tab, while
+   the focus stays in the list: the selected row has the fill of a selection with the focus and a dotted outline, and
+   the window keeps its accent line. Each further row replaces the file in the preview tab. Selecting the heading of
+   the group showed the place of its first row in the same way. A single click on a row did the same as the arrow
+   keys. Captures 2026-12-23-17-28-19.png, 2026-12-23-17-29-36.png (arrow keys) and 2026-12-23-17-30-53.png (click).
+   *Differs from GODEF-004*, in which a single click only selects and the editor does not follow.
+8. What does Enter, or a double click, on a row of the results do?
+   **Observed 2026-12-23:** Both open the place for good and move the keyboard focus into the editor.
+   - The file is shown in a tab of its own at the left end of the document tabs, no longer in the preview tab.
+   - The caret stands before the member's name (Ln: 60, Ch: 17 after Enter; Ln: 40, Ch: 17 after the double click)
+     and nothing is selected.
+   - The row stood in the middle (y 533 to 547) for the file that was open already, and at y 849 to 863 for the one
+     the double click had to open, as in answer 2.
+   - The results window lost its accent line and its selected row turned to the grey fill of a selection without the
+     focus. Being not pinned, it slid out of view as soon as the pointer was no longer over it; while the pointer
+     rested on it, it stayed in view for more than 30 s although the editor had the focus. Its tab stayed on the
+     bottom edge.
+   Captures 2026-12-23-17-29-40.png (after Enter, pointer over the window), 2026-12-23-17-30-32.png (pointer moved
+   away) and 2026-12-23-17-30-58.png (after the double click).
+   This matches GODEF-004 except that the name is not selected (answer 1).
+9. How does the Code column draw the row that is selected?
+   **Observed 2026-12-23:** With its colors, not in one color: on the selection's fill (#275079 with the focus) the
+   keyword stayed blue, the class name stayed #4EC9B0 and the member's name stayed #DCDCAA. Capture
+   2026-12-23-17-29-36.png, row at y 697.
+   *Differs from GODEF-018*, which draws the whole code of the selected row in the list's text color.
