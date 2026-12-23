@@ -1,6 +1,26 @@
 //! Unit tests for [`ResultText`] and [`ResultTexts`].
 
-use super::{LONGEST_TEXT, ResultText, ResultTexts};
+use super::{LONGEST_TEXT, ResultText, ResultTexts, kept_part};
+
+/// Covers TESTEXP-130: what a state holds of a text, such as a name or a path, is the text as long as it has at most 4,096 characters, and else its first
+/// 4,096 characters, with the word that it was cut. Characters are counted, not bytes.
+#[test]
+fn kept_part_when_the_text_is_longer_than_a_state_keeps_should_return_its_beginning_and_that_it_was_cut() {
+    // Arrange
+    let just_fitting = "é".repeat(LONGEST_TEXT);
+    let one_more = format!("{just_fitting}é");
+    let plain_and_long = "x".repeat(LONGEST_TEXT.saturating_mul(25));
+
+    // Act
+    let (empty, fitting, cut, cut_far) = (kept_part(""), kept_part(&just_fitting), kept_part(&one_more), kept_part(&plain_and_long));
+
+    // Assert
+    assert_eq!(empty, ("", false));
+    assert_eq!(fitting, (just_fitting.as_str(), false));
+    assert_eq!(cut, (just_fitting.as_str(), true));
+    assert_eq!((cut_far.0.len(), cut_far.1), (LONGEST_TEXT, true));
+    assert!(plain_and_long.starts_with(cut_far.0));
+}
 
 /// Covers TESTEXP-130: a text of at most 4,096 characters is kept whole, and a longer one is cut after them and says so.
 #[test]

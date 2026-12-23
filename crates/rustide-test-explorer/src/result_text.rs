@@ -18,15 +18,26 @@ pub(crate) struct ResultText {
 impl ResultText {
     /// Keeps the first [`LONGEST_TEXT`] characters of `text`.
     pub(crate) fn new(text: &str) -> Self {
-        match text.char_indices().nth(LONGEST_TEXT) {
-            Some((end, _)) => Self { text: Arc::from(text.get(..end).unwrap_or_default()), is_cut: true },
-            None => Self { text: Arc::from(text), is_cut: false },
-        }
+        let (kept, is_cut) = kept_part(text);
+        Self { text: Arc::from(kept), is_cut }
     }
 
     /// Returns the first line of the kept part, which the list shows (TESTEXP-023).
     pub(crate) fn first_line(&self) -> &str {
         self.text.lines().next().unwrap_or_default()
+    }
+}
+
+/// Returns the first [`LONGEST_TEXT`] characters of `text` and whether `text` went on after them. That is what a state holds of a text of any length,
+/// a name or a path as well as a text of a result, and what the field beside it says (TESTEXP-130).
+pub(crate) fn kept_part(text: &str) -> (&str, bool) {
+    // A text of so few bytes has no more characters than that, so most texts are not gone through.
+    if text.len() <= LONGEST_TEXT {
+        return (text, false);
+    }
+    match text.char_indices().nth(LONGEST_TEXT) {
+        Some((end, _)) => (text.get(..end).unwrap_or_default(), true),
+        None => (text, false),
     }
 }
 

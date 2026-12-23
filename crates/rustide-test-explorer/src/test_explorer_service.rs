@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::{
     TestItem, TestReport,
-    result_text::ResultTexts,
+    result_text::{ResultTexts, kept_part},
     test_commands::{
         CLEAR_ALL_RESULTS, CLEAR_ALL_RESULTS_IN_VIEW, CLEAR_RESULTS, COLLAPSE, COLLAPSE_ALL, EXPAND, EXPAND_ALL, GO_TO_TEST, NOTHING_TO_ACT_ON, OPEN_TEST_LOG,
         RUNS_TESTS, SELECT,
@@ -32,6 +32,14 @@ impl Global for MainTestExplorer {}
 
 /// Something that is done to the tests on a background thread.
 type ModelChange = Box<dyn FnOnce(&mut TestModel) + Send>;
+
+/// Returns what a state holds of `text`, which a row has or lacks: its kept part, and whether it was cut (TESTEXP-130).
+fn kept_text(text: Option<&str>) -> (Option<&str>, bool) {
+    text.map_or((None, false), |whole| {
+        let (kept, is_cut) = kept_part(whole);
+        (Some(kept), is_cut)
+    })
+}
 
 /// The tests of the open solution with their results, and what of them the Test Explorer shows: which groups are unfolded and which rows are selected.
 ///
@@ -295,7 +303,8 @@ impl TestExplorerService {
         json!({ "rows": listed, "rowCount": rows.len(), "firstRow": part.start(), "testCount": self.rows.test_count() })
     }
 
-    /// Returns the row `row` as the state `test-explorer.tests` lists it.
+    /// Returns the row `row` as the state `test-explorer.tests` lists it. Each text that a test program chose is given as far as a state keeps a text,
+    /// with a field beside it that says whether it was cut (TESTEXP-130).
     fn row_state(&self, row: &TestRow) -> Value {
         let test = row.test.as_deref();
         let source = test.and_then(|found| found.source.as_ref());
@@ -304,10 +313,17 @@ impl TestExplorerService {
             RowExpansion::Collapsed => json!("collapsed"),
             RowExpansion::Expanded => json!("expanded"),
         };
+        let (project_path, file_path) = (test.map(|found| found.project_path.to_string_lossy()), source.map(|(path, _)| path.to_string_lossy()));
+        let (name, is_name_cut) = kept_part(&row.name);
+        let (full_name, is_full_name_cut) = kept_text(test.map(|found| found.fully_qualified_name.as_str()));
+        let (project, is_project_cut) = kept_text(project_path.as_deref());
+        let (target_framework, is_target_framework_cut) = kept_text(test.map(|found| found.target_framework.as_str()));
+        let (file, is_file_cut) = kept_text(file_path.as_deref());
         json!({
             "key": row.key.to_string(),
             "level": row.level,
-            "name": row.name,
+            "name": name,
+            "isNameCut": is_name_cut,
             "kind": row.kind.name(),
             "testCount": row.test_count,
             "state": row.state.name(),
@@ -319,10 +335,14 @@ impl TestExplorerService {
             "isMessageCut": row.is_message_cut(),
             "expansion": expansion,
             "isSelected": self.selection.contains(row.key),
-            "fullyQualifiedName": test.map(|found| found.fully_qualified_name.as_str()),
-            "project": test.map(|found| found.project_path.display().to_string()),
-            "targetFramework": test.map(|found| found.target_framework.as_str()),
-            "file": source.map(|(path, _)| path.display().to_string()),
+            "fullyQualifiedName": full_name,
+            "isFullyQualifiedNameCut": is_full_name_cut,
+            "project": project,
+            "isProjectCut": is_project_cut,
+            "targetFramework": target_framework,
+            "isTargetFrameworkCut": is_target_framework_cut,
+            "file": file,
+            "isFileCut": is_file_cut,
             "line": source.map(|(_, line)| *line),
         })
     }
@@ -407,7 +427,7 @@ impl TestExplorerService {
         StateRegistry::register_long(
             app,
             "test-explorer.tests",
-            "The rows of the Test Explorer's list, top to bottom, groups and tests alike, without what is in folded groups: those from firstRow on out of rowCount, each with its key, level, name, kind (project, namespace, class, method or test), number of tests, state (failed, skipped, passed or notRun), progress in the run that goes on (waiting or running, otherwise null), whether its results are outdated, duration, first line of the message as far as it is kept and whether the message was cut, whether it is folded and whether it is selected, and for a test its fully qualified name, project, target framework, file and line; and testCount, the number of all tests.",
+            "The rows of the Test Explorer's list, top to bottom, groups and tests alike, without what is in folded groups: those from firstRow on out of rowCount, each with its key, by which a command names the row, its level, name, kind (project, namespace, class, method or test), number of tests, state (failed, skipped, passed or notRun), progress in the run that goes on (waiting or running, otherwise null), whether its results are outdated, duration, first line of the message as far as it is kept and whether the message was cut, whether it is folded and whether it is selected, and for a test its fully qualified name, project, target framework, file and line; and testCount, the number of all tests. A name, a fully qualified name, a project, a target framework and a file are given by their first 4,096 characters, and a field beside each, such as isNameCut, says whether it was cut. A test whose fully qualified name was cut is named to a command by row, not by fullNames.",
             Rc::new(move |reader_app, part| listed.read(reader_app).tests_state(part)),
         )
         .map_err(|id| RegistrationError::DuplicateState { id })

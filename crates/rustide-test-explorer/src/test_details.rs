@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::{
     TestExplorerService, TestState,
-    result_text::{ResultText, ResultTexts},
+    result_text::{ResultText, ResultTexts, kept_part},
     stack_trace::StackTraceLine,
     test_commands::{GO_TO_STACK_ENTRY, GO_TO_TEST},
     test_duration::duration_text,
@@ -71,10 +71,8 @@ impl TestDetails {
         match self {
             Self::Empty => json!({ "kind": "empty", "toolbar": toolbar }),
             Self::Test(row) => {
-                let test = row.test.as_deref();
-                let source = test
-                    .and_then(|found| found.source.as_ref())
-                    .map(|(path, line)| json!({ "file": file_name(path), "path": path.display().to_string(), "line": line, "text": line_text(*line) }));
+                let (name, is_name_cut) = shown_name(row);
+                let source = row.test.as_deref().and_then(|found| found.source.as_ref()).map(|(path, line)| source_state(path, *line));
                 let texts = row.texts.as_deref();
                 let text_of = |text: Option<&ResultText>| text.map(|kept| kept.text.to_string());
                 let is_cut = |text: Option<&ResultText>| text.is_some_and(|kept| kept.is_cut);
@@ -87,7 +85,8 @@ impl TestDetails {
                     "kind": "test",
                     "toolbar": toolbar,
                     "heading": "Test Detail Summary",
-                    "name": test.map_or(row.name.as_str(), |found| found.fully_qualified_name.as_str()),
+                    "name": name,
+                    "isNameCut": is_name_cut,
                     "state": row.state.name(),
                     "isOutdated": row.is_outdated,
                     "source": source,
@@ -103,11 +102,13 @@ impl TestDetails {
             }
             Self::Group(row) => {
                 let outcomes: Vec<Value> = outcomes(row).into_iter().map(|(state, text)| json!({ "state": state.name(), "text": text })).collect();
+                let (name, is_name_cut) = shown_name(row);
                 json!({
                     "kind": "group",
                     "toolbar": toolbar,
                     "heading": "Group Summary",
-                    "name": group_name(row),
+                    "name": name,
+                    "isNameCut": is_name_cut,
                     "testCount": row.test_count,
                     "duration": row.duration_microseconds.map(duration_text),
                     "outcomes": outcomes,
@@ -131,6 +132,25 @@ impl TestDetails {
 /// Returns the name of the group `row` without its number of tests.
 fn group_name(row: &TestRow) -> &str {
     row.name.strip_suffix(&format!(" ({})", row.test_count)).unwrap_or(&row.name)
+}
+
+/// Returns the name that the details show of `row`, as far as a state keeps a text, and whether it was cut (TESTEXP-130): the fully qualified name of a
+/// test, and the name of a group without its number of tests.
+fn shown_name(row: &TestRow) -> (&str, bool) {
+    kept_part(row.test.as_deref().map_or_else(|| group_name(row), |test| test.fully_qualified_name.as_str()))
+}
+
+/// Returns the source of a test, the line `line` of the file at `path`, as the window's state has it: the name of the file and its path, each as far as a
+/// state keeps a text and with a field that says whether it was cut (TESTEXP-130), the line, and the line as the details write it.
+fn source_state(path: &Path, line: u32) -> Value {
+    let (whole_name, whole_path) = (file_name(path), path.to_string_lossy());
+    let ((file, is_file_cut), (kept_path, is_path_cut)) = (kept_part(&whole_name), kept_part(&whole_path));
+    json!({ "file": file, "isFileCut": is_file_cut, "path": kept_path, "isPathCut": is_path_cut, "line": line, "text": line_text(line) })
+}
+
+/// Returns the note that a text which the details show was cut, in the place of what was left out (TESTEXP-130).
+fn cut_note(theme: &Theme) -> Div {
+    div().flex_none().text_color(to_color(theme.colors.text_secondary)).child(CUT_NOTE)
 }
 
 /// Returns the lines under "Outcomes" for the group `row`: for each state that occurs among its tests, the number and the state's name.
@@ -174,14 +194,14 @@ fn heading(text: &'static str, theme: &Theme) -> Div {
 /// Adds the details of the test `row` to `content`, with `stack_trace` as the lines of its stack trace.
 fn render_test(row: &TestRow, stack_trace: &[StackTraceLine], content: Div, code: &Font, theme: &Theme, window: &Window) -> Div {
     let test = row.test.as_deref();
-    let name = test.map_or_else(|| row.name.clone(), |found| found.fully_qualified_name.clone());
+    let (name, is_name_cut) = shown_name(row);
     let source = test.and_then(|found| found.source.as_ref()).map(|(path, source_line)| {
         let link = div()
             .id(SOURCE_LINK)
             .debug_selector(|| SOURCE_LINK.to_owned())
             .cursor_pointer()
             .text_color(to_color(theme.colors.link_text))
-            .child(file_name(path))
+            .child(kept_part(&file_name(path)).0.to_owned())
             .on_click(|_, _, click_app| click_app.defer(|app| drop(CommandDispatcher::run(GO_TO_TEST, &CommandArguments::default(), app))));
         line(theme).child(icon("file", window)).child("Source:").child(link).child(line_text(*source_line))
     });
@@ -201,7 +221,8 @@ fn render_test(row: &TestRow, stack_trace: &[StackTraceLine], content: Div, code
     });
     content
         .child(heading("Test Detail Summary", theme))
-        .child(line(theme).child(icon(row.state.icon(row.is_outdated), window)).child(name))
+        .child(line(theme).child(icon(row.state.icon(row.is_outdated), window)).child(name.to_owned()))
+        .children(is_name_cut.then(|| cut_note(theme)))
         .children(source)
         .children(duration)
         .children(text_section("Message:", texts.and_then(|all| all.message.as_ref())))
@@ -211,7 +232,7 @@ fn render_test(row: &TestRow, stack_trace: &[StackTraceLine], content: Div, code
 
 /// Returns the section `label` of the details with `lines` in the editor's font, and a note when the text that they are of was cut (TESTEXP-130).
 fn render_section(label: &'static str, lines: impl Iterator<Item = AnyElement>, is_cut: bool, code: &Font, theme: &Theme) -> Div {
-    let note = is_cut.then(|| div().flex_none().text_color(to_color(theme.colors.text_secondary)).child(CUT_NOTE));
+    let note = is_cut.then(|| cut_note(theme));
     div()
         .flex()
         .flex_col()
@@ -262,9 +283,11 @@ fn render_group(row: &TestRow, content: Div, code: &Font, theme: &Theme, window:
         .map(|microseconds| line(theme).child(icon("test-waiting", window)).child("Total Duration:").child(number(duration_text(microseconds), code, theme)));
     let outcome_lines =
         outcomes(row).into_iter().map(|(state, text)| line(theme).child(icon(state.icon(false), window)).child(number(text, code, theme)).into_any_element());
+    let (name, is_name_cut) = shown_name(row);
     content
         .child(heading("Group Summary", theme))
-        .child(line(theme).child(group_name(row).to_owned()))
+        .child(line(theme).child(name.to_owned()))
+        .children(is_name_cut.then(|| cut_note(theme)))
         .child(line(theme).child("Tests in group:").child(number(row.test_count.to_string(), code, theme)))
         .children(duration)
         .child(line(theme).child("Outcomes"))

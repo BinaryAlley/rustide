@@ -1,12 +1,15 @@
 //! Unit tests for the texts of [`TestDetails`].
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
+use rustide_testkit::Override;
 use rustide_user_interface::RowExpansion;
 
-use super::{file_name, group_name, line_text, outcomes};
+use super::{file_name, group_name, line_text, outcomes, shown_name};
 use crate::{
     TestState,
+    fixtures::{TestItemFixture, TestItemOverrides},
+    result_text::LONGEST_TEXT,
     test_rows::{RowKind, TestRow},
 };
 
@@ -41,6 +44,25 @@ fn group_name_when_the_row_is_a_group_should_leave_out_the_number_of_tests() {
 
     // Assert
     assert_eq!(names, ("ScoreTests", "Shop.Tests (net11.0)"));
+}
+
+/// Covers TESTEXP-051, TESTEXP-053 and TESTEXP-130: the details name a test by its fully qualified name and a group by its name without the number of
+/// tests, each as far as a state keeps a text, and tell whether it was cut.
+#[test]
+fn shown_name_when_the_name_is_longer_than_a_state_keeps_should_return_its_beginning_and_that_it_was_cut() {
+    // Arrange
+    let kept = "é".repeat(LONGEST_TEXT);
+    let long_name = format!("{kept}é");
+    let test =
+        TestItemFixture::default().create_with(TestItemOverrides { fully_qualified_name: Override::Fixed(long_name.clone()), ..TestItemOverrides::default() });
+    let (short_group, long_group) = (group_row("ScoreTests", [0, 0, 1, 2]), group_row(&long_name, [0, 0, 1, 2]));
+    let test_row = TestRow { kind: RowKind::Test, test: Some(Arc::new(test)), ..group_row("a case", [0, 0, 1, 0]) };
+
+    // Act
+    let names = (shown_name(&short_group), shown_name(&long_group), shown_name(&test_row));
+
+    // Assert
+    assert_eq!(names, (("ScoreTests", false), (kept.as_str(), true), (kept.as_str(), true)));
 }
 
 /// Covers TESTEXP-053: one line for each state that occurs, in the order of the states' names.

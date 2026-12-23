@@ -105,7 +105,7 @@ const SELECT_PARAMETERS: &[CommandParameter] = &[
     ROW,
     CommandParameter {
         name: "fullNames",
-        description: "The fully qualified names of the tests to select, one in a line, instead of row. Each selects every shown test and case that has it.",
+        description: "The fully qualified names of the tests to select, one in a line, instead of row. Each selects every shown test and case that has it. A name must be whole: a test whose name a state had to cut is named by row.",
         kind: ParameterKind::Text,
         is_required: false,
     },
@@ -170,7 +170,7 @@ const RUN_PARAMETERS: &[CommandParameter] = &[
     ROW,
     CommandParameter {
         name: "fullNames",
-        description: "The fully qualified names of the tests to run, one in a line, instead of row. Each runs every test and case that has it, shown or in a folded group.",
+        description: "The fully qualified names of the tests to run, one in a line, instead of row. Each runs every test and case that has it, shown or in a folded group. A name must be whole: a test whose name a state had to cut is named by row.",
         kind: ParameterKind::Text,
         is_required: false,
     },
