@@ -104,6 +104,11 @@ impl TextChanges {
         (Self(changes), Self(reverse))
     }
 
+    /// Returns every change, in order.
+    pub(crate) fn all(&self) -> &[Change] {
+        &self.0
+    }
+
     /// Returns the first change and the last one, or `None` when there is none.
     pub(crate) fn ends(&self) -> Option<(Change, Change)> {
         self.0.first().copied().zip(self.0.last().copied())

@@ -2,6 +2,7 @@
 
 use crate::{
     Bias, ByteOffset, EditedText, TextChange, TextEdit, TextError, TextSnapshot, TextVersion,
+    edit_composition::compose_changes,
     edited_text::{TextChanges, to_signed},
 };
 
@@ -98,6 +99,24 @@ impl TextBuffer {
         let old_end = old_length.saturating_sub(unchanged_suffix).max(start);
         let new_end = self.snapshot.length().get().saturating_sub(unchanged_suffix).max(start);
         Ok(Some(TextChange { start: ByteOffset::new(start), old_end: ByteOffset::new(old_end), new_end: ByteOffset::new(new_end) }))
+    }
+
+    /// Returns the edits that make the text at version `from` into the current text: every place that changed since by itself, with the text it has now.
+    /// Their ranges refer to the text at `from` and are in order, without overlapping. Changes of several versions that touch are one edit, and what a
+    /// later version took back does not appear; nothing changed gives no edits.
+    ///
+    /// The time it takes grows with the number of edits made since and with the text they left, not with the length of the text or with what is between
+    /// the edits, as it does for the one range of [`Self::changed_since`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TextError::UnknownVersion`] when `from` is newer than the buffer.
+    pub fn edits_since(&self, from: TextVersion) -> Result<Vec<TextEdit>, TextError> {
+        if from > self.version() {
+            return Err(TextError::UnknownVersion { version: from, current: self.version() });
+        }
+        let later = self.history.partition_point(|changes| changes.version <= from);
+        compose_changes(self.history.iter().skip(later).map(|version| &version.changes), &self.snapshot)
     }
 
     /// Returns where `offset`, a position in the text at version `from`, is now. A position inside text that was
