@@ -276,7 +276,8 @@ fn click_when_two_images_without_a_name_share_an_identifier_should_select_the_on
     let mut window = shell.open_window();
     click(&mut window, "containers.show-images-tab");
     assert!(shell.wait_for(WINDOW_STATE), "the images are read in time");
-    let selected_rows = |current: &ContainersShell| -> Vec<bool> { rows_of(&current.state(WINDOW_STATE)).iter().map(|row| row["isSelected"] == true).collect() };
+    let selected_rows =
+        |current: &ContainersShell| -> Vec<bool> { rows_of(&current.state(WINDOW_STATE)).iter().map(|row| row["isSelected"] == true).collect() };
 
     // Act
     let was_second_clicked = click(&mut window, "containers-list-row-2");

@@ -69,8 +69,8 @@ impl ClientRun {
     /// # Errors
     ///
     /// Returns [`EngineError::NoClient`] or [`EngineError::NoNamedClient`] when no client can be started, [`EngineError::TimedOut`] when the client was
-    /// ended because it took too long, [`EngineError::TooMuchOutput`] when it was ended because it printed too much, and [`EngineError::Failed`] with its error text when it ended with an
-    /// error code, was ended from outside or was ended through `running`.
+    /// ended because it took too long, [`EngineError::TooMuchOutput`] when it was ended because it printed too much, and [`EngineError::Failed`] with its error
+    /// text when it ended with an error code, was ended from outside or was ended through `running`.
     pub(crate) fn finish(&self, running: &RunningClient) -> Result<ClientOutput, EngineError> {
         let mut deadline = Instant::now() + self.time_limit;
         let (program, parts) = self.start(running)?;

@@ -111,9 +111,7 @@ fn handler_of(id: CommandId, service: &Entity<ContainersService>) -> Handler {
             this.refresh(context);
             Ok(())
         }),
-        (SELECT_CONTAINER, None) => plain(|this, arguments, context| {
-            this.select_container(required(arguments, CONTAINER_ARGUMENT)?, context)
-        }),
+        (SELECT_CONTAINER, None) => plain(|this, arguments, context| this.select_container(required(arguments, CONTAINER_ARGUMENT)?, context)),
         (SELECT_IMAGE, None) => plain(|this, arguments, context| this.select_image(required(arguments, IMAGE_ARGUMENT)?, context)),
         (SELECT_GROUP, None) => plain(|this, arguments, context| this.select_group(required(arguments, GROUP_ARGUMENT)?, context)),
         (TOGGLE_GROUP, None) => plain(|this, arguments, context| this.toggle_group(required(arguments, GROUP_ARGUMENT)?, context)),

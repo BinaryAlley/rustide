@@ -1,6 +1,6 @@
 //! Tests of the settings of the Containers window (CONTAINERS-090 to CONTAINERS-092) and of their page of the options window.
 
-use rustide_user_interface::SettingsRegistry;
+use rustide_user_interface::{Setting, SettingsRegistry};
 use serde_json::{Value, json};
 
 use crate::containers_shell::{ContainersShell, WINDOW_STATE};
@@ -10,6 +10,11 @@ const DISPLAY_STRING_FORMAT: &str = "containers.display-string-format";
 
 /// The setting that groups the containers by their Compose project.
 const GROUP_BY_COMPOSE_PROJECT: &str = "containers.group-by-compose-project";
+
+/// Returns the setting that names the rows of containers, as the options window sets it.
+const fn format_setting() -> Setting<Value> {
+    Setting { name: DISPLAY_STRING_FORMAT, default: Value::Null, description: "" }
+}
 
 /// Covers CONTAINERS-091 and CONTAINERS-092: a display format names the rows with its four names replaced and everything else kept, at once and without
 /// asking the engine again, and an empty one or one of spaces names them as before.
@@ -95,4 +100,24 @@ fn settings_when_registered_should_have_the_defaults_of_the_spec() {
     assert_eq!(described(GROUP_BY_COMPOSE_PROJECT), json!([true, page, "Group containers by the Compose project", false]));
     // The format has no control yet, so no page says that agents may change it: it has no page and is for the user only until then.
     assert_eq!(described(DISPLAY_STRING_FORMAT), json!(["", null, null, true]));
+}
+
+/// Covers CONTAINERS-015 and CONTAINERS-092: a change of a setting returns before the rows are made anew, which happens in the background, and of several
+/// changes that follow at once the last one counts.
+#[test]
+fn settings_when_changed_should_make_the_rows_in_the_background_as_the_last_change_says() {
+    // Arrange
+    let shell = ContainersShell::with_samples().expect("the shell can be set up");
+    shell.show();
+    let before = shell.row_texts();
+
+    // Act
+    shell.context.update(|app| SettingsRegistry::set(app, &format_setting(), json!("first {ContainerName}")));
+    let at_once = shell.row_texts();
+    shell.context.update(|app| SettingsRegistry::set(app, &format_setting(), json!("second {ContainerName}")));
+    shell.context.run_until_parked();
+
+    // Assert
+    assert_eq!(at_once, before, "the rows were made while the setting was changed");
+    assert_eq!(shell.row_texts(), ["shop", "  second shop-database", "  second web-shop", "Other Containers", "  second builder"]);
 }

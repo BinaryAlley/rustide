@@ -43,6 +43,7 @@ mod selection;
 mod service_actions;
 mod service_commands;
 mod service_state;
+mod shown_rows;
 mod window_commands;
 mod window_controls;
 

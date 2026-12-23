@@ -2,11 +2,13 @@
 
 use std::collections::BTreeSet;
 
-use rustide_commands::CommandOutcome;
+use gpui::App;
+use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_containers_window::{
     EngineLimits,
     fixtures::{FakeEngineAnswer, container_id, container_line, image_id, image_line},
 };
+use rustide_user_interface::CommandDispatcher;
 use serde_json::{Deserializer, Value, json};
 
 use crate::containers_shell::{ContainersShell, DETAILS_STATE, WINDOW_STATE, rows_of, sample_containers};
@@ -655,4 +657,50 @@ fn show_when_a_project_is_called_like_the_group_of_the_others_should_keep_the_tw
     assert_eq!(closed, [json!("Other Containers (Compose project)")]);
     assert_eq!(only_selected(&state).map(|(_, row)| row["text"].clone()), Some(json!("Other Containers")));
     assert_eq!(rows_of(&state).iter().rfind(|row| row["kind"] == "group").map(|row| row["text"].clone()), Some(json!("Other Containers")), "it comes last");
+}
+
+/// Covers CONTAINERS-015 and CONTAINERS-025: opening and closing a group returns before the rows are made anew, and of several that follow at once the last
+/// one counts.
+#[test]
+fn toggle_group_when_run_several_times_at_once_should_show_the_groups_as_the_last_run_left_them() {
+    // Arrange
+    let shell = ContainersShell::with_samples().expect("the shell can be set up");
+    shell.show();
+    let before = shell.row_texts();
+    let toggle = |app: &mut App| CommandDispatcher::run(CommandId::new("containers.toggle-group"), &CommandArguments::default().with("group", "shop"), app);
+
+    // Act
+    let outcomes = shell.context.update(|app| [toggle(app), toggle(app), toggle(app)]);
+    let at_once = shell.row_texts();
+    shell.context.run_until_parked();
+
+    // Assert
+    assert_eq!(outcomes, [CommandOutcome::Completed, CommandOutcome::Completed, CommandOutcome::Completed]);
+    assert_eq!(at_once, before, "the rows were made while the command ran");
+    assert_eq!(shell.row_texts(), ["shop", "Other Containers", "  sample/build-tools:latest (builder)"]);
+}
+
+/// Covers CONTAINERS-015 and CONTAINERS-025: a group that is closed while the list is read again is closed in the new list.
+#[test]
+fn toggle_group_when_the_list_is_being_read_should_close_the_group_of_the_new_list_too() {
+    // Arrange
+    let shell = ContainersShell::with_samples().expect("the shell can be set up");
+    shell.show();
+    let listed = container_line(&container_id('e'), "cache", "sample/cache:7", "running", &[("com.docker.compose.project", "shop")]);
+    shell.engine.answer("container ls", FakeEngineAnswer::printing([sample_containers(), listed].concat()).held()).expect("the answer can be written");
+    shell.run("containers.refresh", &[]);
+    assert!(shell.wait_until(|waiting| waiting.engine.held_runs().is_ok_and(|runs| runs == 1)), "the list is being read");
+
+    // Act
+    shell.run("containers.toggle-group", &[("group", "shop")]);
+    let while_reading = shell.row_texts();
+    shell.engine.release().expect("the client can be let go on");
+    assert!(shell.wait_for(WINDOW_STATE), "the list is read in time");
+    let after = shell.row_texts();
+    shell.run("containers.toggle-group", &[("group", "shop")]);
+
+    // Assert
+    let closed = ["shop", "Other Containers", "  sample/build-tools:latest (builder)"];
+    assert_eq!((while_reading.as_slice(), after.as_slice()), (closed.map(str::to_owned).as_slice(), closed.map(str::to_owned).as_slice()));
+    assert!(shell.row_texts().contains(&"  sample/cache:7 (cache)".to_owned()), "{:?}", shell.row_texts());
 }

@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, sync::Arc};
 
-use gpui::{App, AsyncApp, Context, Entity, Subscription, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Subscription, WeakEntity};
 use rustide_user_interface::{DockingService, ListSelection, SettingsRegistry};
 
 use crate::{
@@ -30,6 +30,7 @@ use crate::{
     read_status::ReadStatus,
     running_read::RunningRead,
     selection::Selection,
+    shown_rows::{RowLook, ShownRows},
 };
 
 /// What the Containers window shows, and what it reads from the container engine for that: the two lists, the selected row of each, the details of the
@@ -46,13 +47,13 @@ pub(crate) struct ContainersService {
     /// The detail tab that is selected while the list of images is.
     image_tab: DetailTab,
     /// What the client listed of the containers.
-    pub(crate) containers: ReadState<Listing<ContainerEntry>>,
+    pub(crate) containers: ReadState<Arc<Listing<ContainerEntry>>>,
     /// What the client listed of the images.
-    pub(crate) images: ReadState<Listing<ImageEntry>>,
+    pub(crate) images: ReadState<Arc<Listing<ImageEntry>>>,
     /// The rows of the containers, as the settings name and group them.
-    container_rows: Vec<ListRow>,
+    container_rows: ShownRows,
     /// The rows of the images.
-    image_rows: Vec<ListRow>,
+    image_rows: ShownRows,
     /// The names of the groups of containers that are closed (CONTAINERS-025).
     closed_container_groups: BTreeSet<String>,
     /// The names of the groups of images that are closed.
@@ -106,8 +107,8 @@ impl ContainersService {
             image_tab: DetailTab::Labels,
             containers: ReadState::default(),
             images: ReadState::default(),
-            container_rows: Vec::new(),
-            image_rows: Vec::new(),
+            container_rows: ShownRows::default(),
+            image_rows: ShownRows::default(),
             closed_container_groups: BTreeSet::new(),
             closed_image_groups: BTreeSet::new(),
             container_selection: None,
@@ -169,8 +170,8 @@ impl ContainersService {
     /// Returns the rows of the selected list, top down.
     pub(crate) fn rows(&self) -> &[ListRow] {
         match self.list_tab {
-            ListTab::Containers => &self.container_rows,
-            ListTab::Images => &self.image_rows,
+            ListTab::Containers => &self.container_rows.rows,
+            ListTab::Images => &self.image_rows.rows,
         }
     }
 
@@ -399,8 +400,9 @@ impl ContainersService {
         let of_row = self.containers.value.as_ref().and_then(|listing| listing.position_of_row(argument));
         let position = of_row.map_or_else(|| self.container_named(argument).map(|(position, _)| position), Ok)?;
         let (before, from) = self.container_entries().split_at_checked(position).unwrap_or_default();
-        let selection =
-            from.first().map(|entry| Selection::Container { id: entry.id.clone(), twins_before: before.iter().filter(|earlier| earlier.id == entry.id).count() });
+        let selection = from
+            .first()
+            .map(|entry| Selection::Container { id: entry.id.clone(), twins_before: before.iter().filter(|earlier| earlier.id == entry.id).count() });
         self.select(ListTab::Containers, selection, context);
         Ok(())
     }
@@ -562,10 +564,8 @@ impl ContainersService {
                     RunningRead::start("container list", run, true, |output| read_listing_with_second_values(&output.output, ContainerEntry::from_line));
                 let guard = running.take_guard();
                 let task = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-                    let answer = running.answer().await;
-                    if service.update(task_context, |this, update_context| this.take_containers(request, answer, update_context)).is_err() {
-                        tracing::debug!("the containers were listed after the window was gone");
-                    }
+                    let answer = running.answer().await.map(Arc::new);
+                    Self::take_list(&service, tab, answer, rows_of_containers, |this, taken| this.containers.finish(request, taken), task_context).await;
                 });
                 self.containers.wait_with(task, guard);
             }
@@ -575,10 +575,8 @@ impl ContainersService {
                 let mut running = RunningRead::start("image list", run, true, |output| read_listing(&output.output, ImageEntry::from_json));
                 let guard = running.take_guard();
                 let task = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-                    let answer = running.answer().await;
-                    if service.update(task_context, |this, update_context| this.take_images(request, answer, update_context)).is_err() {
-                        tracing::debug!("the images were listed after the window was gone");
-                    }
+                    let answer = running.answer().await.map(Arc::new);
+                    Self::take_list(&service, tab, answer, rows_of_images, |this, taken| this.images.finish(request, taken), task_context).await;
                 });
                 self.images.wait_with(task, guard);
             }
@@ -591,32 +589,46 @@ impl ContainersService {
         self.are_details_stale = tab == self.list_tab;
     }
 
-    /// Takes the answer of the read `request` of the containers.
-    fn take_containers(&mut self, request: u64, answer: Result<Listing<ContainerEntry>, EngineError>, context: &mut Context<'_, Self>) {
-        if !self.containers.finish(request, answer) {
-            return;
+    /// Takes `answer`, that of a read of the list `tab`: `make` makes the rows of what was listed in the background, and `finish` hands the answer to the
+    /// read, which says whether it is the one that is waited for. The list and its rows show together, so that no row stands for an entry of another list.
+    /// When a group was opened or closed or a setting changed while the rows were made, they are made again.
+    async fn take_list<Entry: Send + Sync + 'static>(
+        service: &WeakEntity<Self>,
+        tab: ListTab,
+        answer: Result<Arc<Listing<Entry>>, EngineError>,
+        make: RowMaker<Entry>,
+        finish: impl Fn(&mut Self, Result<Arc<Listing<Entry>>, EngineError>) -> bool,
+        task_context: &mut AsyncApp,
+    ) {
+        loop {
+            let Ok(look) = service.read_with(task_context, |this, app| this.current_look(tab, app)) else { break };
+            let rows = match &answer {
+                Ok(listing) => {
+                    let (listing, making_look) = (Arc::clone(listing), look.clone());
+                    task_context.background_spawn(async move { make(&listing.entries, &making_look) }).await
+                }
+                Err(_) => Vec::new(),
+            };
+            let is_taken = service.update(task_context, |this, context| {
+                let is_current = this.current_look(tab, context) == look;
+                if is_current && finish(this, answer.clone()) {
+                    *this.shown_rows(tab) = ShownRows { rows, look, making: None };
+                    this.follow_list(tab, context);
+                }
+                is_current
+            });
+            match is_taken {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(_) => break,
+            }
         }
-        self.container_selection = self.container_selection.take().filter(|selection| self.is_there(selection));
-        self.take_list(ListTab::Containers, context);
+        tracing::debug!("a list was read after the window was gone");
     }
 
-    /// Takes the answer of the read `request` of the images.
-    fn take_images(&mut self, request: u64, answer: Result<Listing<ImageEntry>, EngineError>, context: &mut Context<'_, Self>) {
-        if !self.images.finish(request, answer) {
-            return;
-        }
-        self.image_selection = self.image_selection.take().filter(|selection| self.is_there(selection));
-        self.take_list(ListTab::Images, context);
-    }
-
-    /// Returns whether what `selection` stands for is listed. Whether a group is there is seen when the rows are made.
-    fn is_there(&self, selection: &Selection) -> bool {
-        matches!(selection, Selection::Group(_)) || self.entry_selected_by(selection).is_some()
-    }
-
-    /// Shows the list `tab`, which has just been read or could not be, and lets the details follow.
-    fn take_list(&mut self, tab: ListTab, context: &mut Context<'_, Self>) {
-        self.make_rows(tab, context);
+    /// Lets the selection and the details follow the list `tab`, which has just been read or could not be.
+    fn follow_list(&mut self, tab: ListTab, context: &mut Context<'_, Self>) {
+        self.drop_missing_selection(tab);
         if self.are_details_stale && tab == self.list_tab {
             self.are_details_stale = false;
             self.forget_details();
@@ -625,26 +637,77 @@ impl ContainersService {
         context.notify();
     }
 
-    /// Makes the rows of the list `tab` anew from what was read last and from the settings (CONTAINERS-092). A selected group that is gone is not selected
-    /// any more.
-    fn make_rows(&mut self, tab: ListTab, context: &mut Context<'_, Self>) {
-        match tab {
-            ListTab::Containers => {
-                let is_grouped = SettingsRegistry::get(context, &GROUP_BY_COMPOSE_PROJECT);
-                let format = clean_line(&SettingsRegistry::get(context, &DISPLAY_STRING_FORMAT), LINE_LIMIT);
-                self.container_rows = container_rows(self.container_entries(), &self.closed_container_groups, is_grouped, &format);
-            }
-            ListTab::Images => self.image_rows = image_rows(self.image_entries(), &self.closed_image_groups),
-        }
+    /// Selects nothing in the list `tab` when what is selected in it is not there any more.
+    fn drop_missing_selection(&mut self, tab: ListTab) {
         let (selection, rows) = match tab {
-            ListTab::Containers => (&mut self.container_selection, &self.container_rows),
-            ListTab::Images => (&mut self.image_selection, &self.image_rows),
+            ListTab::Containers => (self.container_selection.as_ref(), &self.container_rows.rows),
+            ListTab::Images => (self.image_selection.as_ref(), &self.image_rows.rows),
         };
-        if let Some(Selection::Group(name)) = selection
-            && !rows.iter().any(|row| row.kind == RowKind::Group && row.text == *name)
-        {
-            *selection = None;
+        let is_there = selection.is_none_or(|selected| match selected {
+            Selection::Group(name) => rows.iter().any(|row| row.kind == RowKind::Group && row.text == *name),
+            Selection::Container { .. } | Selection::Image { .. } => self.entry_selected_by(selected).is_some(),
+        });
+        if !is_there {
+            match tab {
+                ListTab::Containers => self.container_selection = None,
+                ListTab::Images => self.image_selection = None,
+            }
         }
+    }
+
+    /// Returns the rows of the list `tab`, to change them.
+    const fn shown_rows(&mut self, tab: ListTab) -> &mut ShownRows {
+        match tab {
+            ListTab::Containers => &mut self.container_rows,
+            ListTab::Images => &mut self.image_rows,
+        }
+    }
+
+    /// Returns the look that the rows of the list `tab` should have now: which groups are closed, and what the settings say.
+    fn current_look(&self, tab: ListTab, app: &App) -> RowLook {
+        match tab {
+            ListTab::Containers => RowLook {
+                closed: self.closed_container_groups.clone(),
+                is_grouped: SettingsRegistry::get(app, &GROUP_BY_COMPOSE_PROJECT),
+                format: clean_line(&SettingsRegistry::get(app, &DISPLAY_STRING_FORMAT), LINE_LIMIT),
+            },
+            ListTab::Images => RowLook { closed: self.closed_image_groups.clone(), ..RowLook::default() },
+        }
+    }
+
+    /// Makes the rows of the list `tab` anew in the background from what was read last, when they should look different now (CONTAINERS-092). The rows that
+    /// are there stay until then. Rows that are being made for an earlier look are given up. A selected group that is gone then is not selected any more.
+    fn make_rows(&mut self, tab: ListTab, context: &mut Context<'_, Self>) {
+        let look = self.current_look(tab, context);
+        if self.shown_rows(tab).look == look {
+            return;
+        }
+        let making_look = look.clone();
+        let made = match tab {
+            ListTab::Containers => {
+                let Some(listing) = self.containers.value.clone() else { return };
+                context.background_spawn(async move { rows_of_containers(&listing.entries, &making_look) })
+            }
+            ListTab::Images => {
+                let Some(listing) = self.images.value.clone() else { return };
+                context.background_spawn(async move { rows_of_images(&listing.entries, &making_look) })
+            }
+        };
+        let making = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            let rows = made.await;
+            let shown = service.update(task_context, |this, update_context| {
+                this.shown_rows(tab).rows = rows;
+                this.drop_missing_selection(tab);
+                this.follow_selection(update_context);
+                update_context.notify();
+            });
+            if shown.is_err() {
+                tracing::debug!("the rows of a list were made after the window was gone");
+            }
+        });
+        let shown = self.shown_rows(tab);
+        shown.look = look;
+        shown.making = Some(making);
     }
 
     /// Makes the details those of the selected row of the selected list, and reads what the selected tab shows of them when that is not there
@@ -763,11 +826,9 @@ impl ContainersService {
         }
     }
 
-    /// Names and groups the containers anew when a setting has changed, without asking the engine (CONTAINERS-092).
+    /// Names and groups the containers anew when a setting that they follow has changed, without asking the engine (CONTAINERS-092).
     fn follow_settings(&mut self, context: &mut Context<'_, Self>) {
         self.make_rows(ListTab::Containers, context);
-        self.follow_selection(context);
-        context.notify();
     }
 
     /// Checks that the selected list has a group called `name`.
@@ -784,6 +845,19 @@ impl ContainersService {
 
 /// What the window says while something is read for the first time (CONTAINERS-016).
 const READING_TEXT: &str = "Reading from the container engine...";
+
+/// Makes the rows of a list of what the client listed, for a look.
+type RowMaker<Entry> = fn(&[Entry], &RowLook) -> Vec<ListRow>;
+
+/// Returns the rows of the containers `entries` that look as `look` says.
+fn rows_of_containers(entries: &[ContainerEntry], look: &RowLook) -> Vec<ListRow> {
+    container_rows(entries, &look.closed, look.is_grouped, &look.format)
+}
+
+/// Returns the rows of the images `entries` that look as `look` says.
+fn rows_of_images(entries: &[ImageEntry], look: &RowLook) -> Vec<ListRow> {
+    image_rows(entries, &look.closed)
+}
 
 /// Makes the content of a detail tab of what the client printed.
 type DetailReader = fn(&ClientOutput) -> Result<DetailContent, EngineError>;

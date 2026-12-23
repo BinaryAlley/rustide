@@ -40,7 +40,13 @@ impl EngineError {
     pub(crate) fn client_error(&self) -> Option<&str> {
         match self {
             Self::Failed { client_error } if !client_error.is_empty() => Some(client_error),
-            Self::Failed { .. } | Self::NoClient | Self::NoNamedClient { .. } | Self::TimedOut | Self::TooMuchOutput | Self::NotUnderstood | Self::RefusedName => None,
+            Self::Failed { .. }
+            | Self::NoClient
+            | Self::NoNamedClient { .. }
+            | Self::TimedOut
+            | Self::TooMuchOutput
+            | Self::NotUnderstood
+            | Self::RefusedName => None,
         }
     }
 }
