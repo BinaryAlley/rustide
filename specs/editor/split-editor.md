@@ -238,17 +238,145 @@ split made by dragging; the capture does not show a split in half.
 
 ## Open questions
 
+The answers marked **Observed 2026-12-23** were seen in Visual Studio 2022 on Windows, in a window of 1920 × 1040 px
+(maximized) at 100% display scale unless a smaller window is named, with a sample solution of our own and a C# file of
+344 lines. The editor stood at a zoom of 90% (the operator's own value, left as it was) and showed a row of reference
+hints above every member, so a line with its hint took 27 px. In the maximized window the navigation bar's row lies at
+y 93 to 114 of the captures, the text begins at y 115 and the editor ends at y 983. The captures named are kept in
+`plan/inspiration/observer-2026-12-23/`.
+
 1. Does the Window menu list Split and Remove Split at the same time, one of them disabled, or one in place of the
    other? A capture of the menu in both states would settle it, and the rows' place in the menu.
+   **Observed 2026-12-23:** One in place of the other. The row is the second of the menu, below "New Window" and above
+   a separator that is followed by "Float", "Dock" and "Auto Hide". While the editor is one pane it reads "Split" (the
+   p is the access key); while it is split, the same row with the same icon reads "Remove Split". Neither has a
+   shortcut beside it. Captures 2026-12-23-17-33-51.png (one pane) and 2026-12-23-17-47-54.png (split). This matches
+   the decision in SPLIT-004.
 2. Where does the new upper pane start: at the top of the document, as its caret at line 1 suggests, or at the lines
    the editor showed?
+   **Observed 2026-12-23:** At the lines the editor showed, not at the top of the document. After Window > Split in an
+   editor whose topmost line was line 134, cut off by the upper edge (caret on line 150), the new upper pane showed
+   the text from line 135 on, and its position box said Ln: 134, Ch: 1: its caret is at the start of the topmost
+   line of the view, also when only a sliver of that line is in view. The same in three more tries: topmost line 36,
+   box Ln: 36, Ch: 1; topmost line 39, box Ln: 39, Ch: 1; topmost line 32 with one row of pixels in view, box Ln: 32,
+   Ch: 1. The new pane's text stood 12 to 24 px higher than the editor's had: it lays out its rows of reference
+   hints afresh, and they are drawn a moment later (inferred). Captures 2026-12-23-17-36-44.png (before, with the
+   menu open), 2026-12-23-17-37-08.png and 2026-12-23-17-46-16.png.
+   *Differs from SPLIT-005*, which starts the new pane at the beginning of the document with its caret at line 1,
+   character 1. (The operator's capture, with Ln: 1, Ch: 1 in the upper bar, fits both if that editor stood at the
+   start of its file.)
+   The lower pane, the editor as it was, kept its first line too (2026-12-23-17-46-16.png), with one exception: where
+   its caret's line would no longer be in view, because the pane is lower than the editor was, it scrolled just far
+   enough for that line to be its last one (caret on line 150, which had been in the middle of the editor: the lower
+   pane scrolled by 16 px and showed lines 135 to 150; in a low window, caret on line 40: lines 38 to 40 instead of
+   36 to 40). SPLIT-005 says only that it keeps its scroll position.
 3. Which keys go to the other pane in the operator's profile, where F6 and Shift+F6 build?
+   **Observed 2026-12-23:** Not found. F6 in a split editor started a build of the solution, as the spec says: the
+   status bar said that a build had started and the Output window slid into view with the focus. No row of the Window
+   menu goes to the other pane. The keyboard page of the options was not opened, so the question stays open; a click
+   into the other pane is the way that was seen to work (answer 13).
 4. Is the zoom one for both panes, or one per pane as the two zoom boxes could mean? *Answered (operator,
    2026-12-23):* one per pane (SPLIT-022).
 5. Are collapsed regions one state for both panes, or one per pane?
 6. Which pane stays after Window > Remove Split: the one with the focus, or always the same one?
+   **Observed 2026-12-23:** The one with the focus. With the focus in the upper pane (first line 113, caret Ln: 120,
+   Ch: 5; the lower pane at line 250), Remove Split left one pane with first line 113 and the caret at Ln: 120, Ch: 5.
+   Captures 2026-12-23-17-51-47.png (before) and 2026-12-23-17-51-58.png (after). With the focus in the lower pane
+   (first line 33, caret Ln: 40, Ch: 5; the upper pane's caret at Ln: 32, Ch: 1), it left first line 33 and the caret
+   at Ln: 40, Ch: 5. Captures 2026-12-23-17-46-16.png (before; the divider was dragged upward in between) and
+   2026-12-23-17-48-09.png (after). This matches the decision in SPLIT-018.
 7. What does a double click on the divider do, and does the split button come back anywhere while the editor is
    split?
 8. The pointer shape over the split button and over the divider.
+   **Observed 2026-12-23, for the divider:** The up-and-down resize shape, over a band 6 px high: y 533 to 538 where
+   the upper pane's bottom bar ends at y 532 and the lower pane's text begins at y 539 (5 rows of #1F1F1F and one of
+   #1E1E1E in the capture). Directly above it, over the upper pane's bottom bar, the pointer is the arrow; directly
+   below it, over the lower pane's text, the text shape. In a window only 325 px high the band was the lower 5 px
+   (y 176 to 180) of a divider drawn 6 px high, and the arrow reached one row into it.
+   This matches SPLIT-016 and SPLIT-008. The split button was not looked at.
 9. With different zooms in the two panes, how high is the empty room of a peek view in the pane that does not show
    the view: the same rows, as here, or the same height in pixels, which would take rows of its own for each pane?
+10. After Window > Split, which pane has the caret and the keyboard focus, and where does the divider stand?
+    **Observed 2026-12-23:** The lower pane, the editor as it was. Its position box kept the caret (Ln: 150, Ch: 5),
+    its caret was drawn, and the Down key pressed next moved that caret (Ln: 151) while the upper box stayed at
+    Ln: 134, Ch: 1. This matches SPLIT-005.
+    The divider is not put in the middle of the room below the navigation bar. The lower pane, with its bottom bar,
+    got exactly half of the editor's height counted from the top of the navigation bar's row; the other half holds
+    the navigation bar's row (22 px), the upper pane and the divider (6 px), so the upper pane is 28 px lower than the
+    lower one (27 px where the height is odd). Measured three times: editor 891 px high, lower pane 445 px, upper
+    pane 418 px (maximized window); 174 px, 87 px and 59 px (window 325 px high); 80 px, 40 px and 12 px (window
+    231 px high). Captures
+    2026-12-23-17-37-08.png, 2026-12-23-17-48-36.png and 2026-12-23-17-50-32.png.
+    *Differs from SPLIT-002 and SPLIT-004* in what the two halves are: there both panes get the same height.
+11. What does a press and release on the divider do when the pointer does not move?
+    **Observed 2026-12-23:** Nothing. Captures taken before the press, while the button was held for 0.7 s and after
+    the release are the same pixel for pixel, but for the caret's blinking; the divider gets no highlight while
+    pressed. The pointer kept the resize shape throughout. The keyboard focus stayed in the pane that had it: the Down
+    key afterwards moved that pane's caret. Seen in the maximized window and in windows 325 px and 231 px high.
+    Captures 2026-12-23-17-38-35.png, 2026-12-23-17-38-37.png and 2026-12-23-17-38-38.png. This matches the edge case
+    "A press on the split button or on the divider" and SPLIT-003's reading that a press without a drag does nothing.
+12. A window so low that the editor has room for only a few lines: can the editor be split, and what does the divider
+    do there?
+    **Observed 2026-12-23:** It can always be split, and the divider behaves there as everywhere else.
+    - Window 325 px high, the editor's text 135 px (5 lines with their hints): Window > Split was enabled and split
+      it as in answer 10: upper pane 42 px of text and its bar of 17 px, divider, lower pane 70 px of text and its
+      bar. Capture 2026-12-23-17-48-36.png.
+    - Window 231 px high, the editor's text 41 px (one line and a half): Window > Split split it all the same. The
+      upper pane then had no text at all, only the upper 12 px of its bottom bar, cut off; the lower pane had 23 px
+      of text. Capture 2026-12-23-17-50-32.png.
+    - A drag of the divider moved it exactly as far as the pointer moved, and it stayed there on release: 22 px down,
+      then 60 px up, which left the upper pane 4 px of text above its bar; in the lowest window 15 px down. It never
+      jumped to the middle and nothing stopped it. Captures 2026-12-23-17-49-43.png, 2026-12-23-17-49-46.png and
+      2026-12-23-17-50-55.png.
+    - A mere press did nothing (answer 11).
+    *Differs from SPLIT-016*, which keeps each pane at a least height of 48 px during a drag, *and from the edge case
+    "An editor too low for two panes of the least height"*, in which a drag puts the divider in the middle: the
+    product has no least height (see also answer 14).
+13. A context menu is open in one pane: what does a key that would move the focus, or any other shortcut, do, and
+    what does a click in the other pane do?
+    **Observed 2026-12-23:** While the context menu is open, the keys go to the menu and no shortcut runs, so the
+    focus cannot be moved to the other pane by the keyboard. F6, which in this profile builds (answer 3), did
+    nothing: the menu stayed open and no build started. Ctrl+G did nothing either (no Go To Line box), and Esc then
+    closed the menu. The menu is as tall as it needs and lies over both panes and the divider where it does not fit
+    in one. A click in the text of the other pane closed the menu and in the same click put that pane's caret where
+    the pointer was and gave it the focus. Captures 2026-12-23-17-40-07.png (menu opened in the lower pane),
+    2026-12-23-17-40-15.png (after F6), 2026-12-23-17-40-42.png (after the click in the upper pane) and
+    2026-12-23-17-40-59.png (after Ctrl+G with a menu of the upper pane).
+    SPLIT-015 says the menu belongs to the pane with the focus; what happens to it when a command moves the focus
+    meanwhile, as an agent's command can, has no counterpart in the product for a person.
+14. Dragging the divider to the top edge and to the bottom edge: how far does it go, when is the split removed, which
+    pane stays, and with which scroll position and caret?
+    **Observed 2026-12-23:**
+    - **No least height.** The divider follows the pointer all the way, and the panes are resized while the button
+      is held. A pane that gets lower loses its text first and then its bottom bar from the top. Released with 16 px
+      of text left in the upper pane, with only its bottom bar left, and with only 5 px of that bar left, the split
+      stayed as it was dropped each time. Captures 2026-12-23-17-46-22.png, 2026-12-23-17-46-56.png and
+      2026-12-23-17-47-24.png.
+    - **A pane that is squeezed keeps its caret in view**: it scrolls so that the caret's line stays its last line
+      (upper pane with the caret on line 39 and the divider dragged up: lines 34 to 39; lower pane with the caret on
+      line 248 and the divider dragged down: lines 243 to 248). The other pane keeps its first line and shows more
+      lines at the end where the divider frees them. Captures 2026-12-23-17-42-34.png and 2026-12-23-17-44-21.png.
+    - **At the top** the divider goes on above the text: with the pointer in the navigation bar's row, the divider
+      and the lower pane lay over that row (divider at y 98 to 102, pointer at y 100). Capture
+      2026-12-23-17-42-39.png. **At the bottom** it stops at the editor's lower edge (y 978 to 983) while the pointer
+      is further down. Capture 2026-12-23-17-44-32.png.
+    - **The split is removed** when the button is released there, where one pane has no height left. The split
+      button is back in the navigation bar's row afterwards.
+    - **The pane that had the focus stays, at either edge**, the same as with Remove Split (answer 6):
+
+      | Focus in | Dragged to | What was left |
+      |---|---|---|
+      | upper pane (first line 33, caret Ln: 39, Ch: 33) | top | caret Ln: 39, Ch: 33; first line 39 |
+      | lower pane (first line 242, caret Ln: 248, Ch: 33) | top | caret Ln: 248, Ch: 33; first line 242 |
+      | lower pane (caret Ln: 248, Ch: 33) | bottom | caret Ln: 248, Ch: 33; first line 248 |
+      | upper pane (first line 33, caret Ln: 40, Ch: 5) | bottom | caret Ln: 40, Ch: 5; first line 33 |
+
+      Where the pane with the focus is the one that was squeezed away (rows 1 and 3), the line of its caret is the
+      first line of the editor afterwards, which follows from the squeezing above; where it is the other pane, its
+      lines and its caret are as they were. The other pane's caret and place are gone.
+      Captures 2026-12-23-17-42-01.png and 2026-12-23-17-42-40.png (row 1), 2026-12-23-17-43-40.png and
+      2026-12-23-17-43-55.png (row 2), 2026-12-23-17-44-18.png and 2026-12-23-17-44-35.png (row 3),
+      2026-12-23-17-45-33.png and 2026-12-23-17-45-42.png (row 4).
+    *Differs from SPLIT-017*, in which a drag to the top always leaves the lower pane and a drag to the bottom the
+    upper one, and in which the split goes as soon as a pane would be lower than the least height; *and from
+    SPLIT-016* (the least height, as in answer 12).
