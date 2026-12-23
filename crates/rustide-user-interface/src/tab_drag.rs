@@ -6,7 +6,8 @@ use gpui::{Bounds, Pixels, Point};
 
 use crate::pointer_capture::DRAG_THRESHOLD;
 
-/// A press on a document tab, which becomes a drag along the strip once the pointer has moved a few pixels.
+/// A press on a document tab, which becomes a drag along the strip once the pointer has moved a few pixels. From then on the strip shows the tab in the place
+/// of the tab that the pointer came onto last.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TabDrag {
     /// The dragged tab's document.
@@ -15,11 +16,11 @@ pub(crate) struct TabDrag {
     start: Point<Pixels>,
     /// The tab's index in tab order when the press began.
     original_index: usize,
-    /// Where the other tabs were drawn when the press began, in tab order.
-    others: Vec<Bounds<Pixels>>,
     /// The places the tab may land on: it stays on its side of the boundary between pinned and unpinned tabs.
     allowed: RangeInclusive<usize>,
-    /// Where the tab would land, once the press has become a drag.
+    /// Where the other tabs were when the press became a drag, before any of them changed places with the dragged one.
+    first_places: Vec<OtherTab>,
+    /// Where the tab stands now, once the press has become a drag.
     target: Option<usize>,
 }
 
@@ -32,11 +33,28 @@ pub(crate) enum TabDragStep {
     LeftTheStrip,
 }
 
+/// The tabs as the strip shows them during a drag. Hidden tabs are not among them.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct ShownTabs {
+    /// Where the dragged tab is drawn.
+    pub(crate) dragged: Option<Bounds<Pixels>>,
+    /// The other tabs, in tab order.
+    pub(crate) others: Vec<OtherTab>,
+}
+
+/// A tab beside the dragged one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct OtherTab {
+    /// Its place among the other tabs in tab order, hidden ones included. The drag does not change it.
+    pub(crate) index: usize,
+    /// Where it is drawn.
+    pub(crate) bounds: Bounds<Pixels>,
+}
+
 impl TabDrag {
-    /// Starts watching a press at `start` on the tab of `path`, at `original_index` in tab order. `others` are where
-    /// the other tabs were drawn, in tab order, and `allowed` the places the tab may land on.
-    pub(crate) const fn new(path: PathBuf, start: Point<Pixels>, original_index: usize, others: Vec<Bounds<Pixels>>, allowed: RangeInclusive<usize>) -> Self {
-        Self { path, start, original_index, others, allowed, target: None }
+    /// Starts watching a press at `start` on the tab of `path`, at `original_index` in tab order. `allowed` are the places the tab may land on.
+    pub(crate) const fn new(path: PathBuf, start: Point<Pixels>, original_index: usize, allowed: RangeInclusive<usize>) -> Self {
+        Self { path, start, original_index, allowed, first_places: Vec::new(), target: None }
     }
 
     /// Returns the dragged tab's document.
@@ -44,7 +62,7 @@ impl TabDrag {
         &self.path
     }
 
-    /// Returns where the tab would land, once the press has become a drag.
+    /// Returns where the tab stands now in tab order, once the press has become a drag.
     pub(crate) const fn target(&self) -> Option<usize> {
         self.target
     }
@@ -54,43 +72,49 @@ impl TabDrag {
         self.target.filter(|target| *target != self.original_index)
     }
 
-    /// Follows the pointer to `position`. The press becomes a drag once the pointer has moved far enough; a pointer
-    /// further than `strip_height` above or below the press ends the drag along the strip.
-    pub(crate) fn follow(&mut self, position: Point<Pixels>, strip_height: f32) -> TabDragStep {
+    /// Follows the pointer to `position`, over the strip that shows the tabs as `shown` says. The press becomes a drag once the pointer has moved far enough; a
+    /// pointer further than `strip_height` above or below the press ends the drag along the strip.
+    pub(crate) fn follow(&mut self, position: Point<Pixels>, strip_height: f32, shown: &ShownTabs) -> TabDragStep {
         let vertical = f32::from((position.y - self.start.y).abs());
         if vertical > strip_height {
             return TabDragStep::LeftTheStrip;
         }
         let moved = f32::from((position.x - self.start.x).abs()).max(vertical);
-        if self.target.is_some() || moved >= DRAG_THRESHOLD {
-            let index = drop_index(&self.others, position);
-            self.target = Some(index.clamp(*self.allowed.start(), *self.allowed.end()));
+        if self.target.is_none() && moved < DRAG_THRESHOLD {
+            return TabDragStep::Continues;
         }
+        if self.target.is_none() {
+            self.first_places.clone_from(&shown.others);
+        }
+        let place = self.place_at(position, self.target.unwrap_or(self.original_index), shown);
+        self.target = Some(place.clamp(*self.allowed.start(), *self.allowed.end()));
         TabDragStep::Continues
     }
-}
 
-/// Returns where the other tabs than a pressed one, which is pinned when `is_pinned`, were drawn, in tab order. Each of `others` is whether that tab is pinned,
-/// and where it was drawn unless it is hidden.
-///
-/// Hidden tabs have no place, so they are left out, with one exception: with a row of their own (DOCWELL-027) pinned tabs can be hidden while unpinned ones are
-/// shown, and they come before those in tab order. For an unpinned tab they therefore count as standing where the last pinned tab that is drawn does.
-pub(crate) fn other_tab_bounds(others: impl Iterator<Item = (bool, Option<Bounds<Pixels>>)>, is_pinned: bool) -> Vec<Bounds<Pixels>> {
-    let mut bounds: Vec<Bounds<Pixels>> = Vec::new();
-    for (is_other_pinned, drawn_at) in others {
-        let hidden_before_the_unpinned = if is_other_pinned && !is_pinned { bounds.last().copied() } else { None };
-        bounds.extend(drawn_at.or(hidden_before_the_unpinned));
+    /// Returns where the tab, which stands at `current`, stands once the pointer is at `position`: in the place of the tab there, or after the last tab of the
+    /// row when the pointer is in the free space behind it.
+    fn place_at(&self, position: Point<Pixels>, current: usize, shown: &ShownTabs) -> usize {
+        let tops = || shown.others.iter().map(|other| other.bounds.top()).chain(shown.dragged.map(|dragged| dragged.top()));
+        let above_the_pointer = tops().filter(|top| *top <= position.y).reduce(Pixels::max);
+        let Some(row_top) = above_the_pointer.or_else(|| tops().reduce(Pixels::min)) else { return current };
+        let is_reached = |bounds: &Bounds<Pixels>| bounds.top() == row_top && bounds.left() <= position.x && position.x < bounds.right();
+        if shown.dragged.as_ref().is_some_and(is_reached) {
+            return current;
+        }
+        let mut in_row = shown.others.iter().filter(|other| other.bounds.top() == row_top);
+        if let Some(other) = in_row.clone().find(|other| is_reached(&other.bounds)) {
+            let is_before = other.index < current;
+            let have_changed_places = is_before != (other.index < self.original_index);
+            // A wide tab is still under the pointer after the change. Without this they would change back at the next movement.
+            let is_on_its_first_place = self.first_places.iter().any(|first| first.index == other.index && is_reached(&first.bounds));
+            return match (have_changed_places && is_on_its_first_place, is_before) {
+                (true, _) => current,
+                (false, true) => other.index,
+                (false, false) => other.index + 1,
+            };
+        }
+        in_row.next_back().filter(|last| last.bounds.right() <= position.x).map_or(current, |last| last.index + 1)
     }
-    bounds
-}
-
-/// Returns where a tab dropped at `pointer` lands among the other tabs, drawn at `others` in tab order: after every tab
-/// of the rows above the pointer's row, and after the tabs of its row whose middle is left of the pointer.
-pub(crate) fn drop_index(others: &[Bounds<Pixels>], pointer: Point<Pixels>) -> usize {
-    let first_top = others.iter().map(Bounds::top).reduce(|first, top| if top < first { top } else { first });
-    let Some(first_top) = first_top else { return 0 };
-    let row_top = others.iter().map(Bounds::top).filter(|top| *top <= pointer.y).fold(first_top, |row_top, top| if top > row_top { top } else { row_top });
-    others.iter().filter(|bounds| bounds.top() < row_top || (bounds.top() == row_top && bounds.center().x < pointer.x)).count()
 }
 
 #[cfg(test)]

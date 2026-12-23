@@ -1616,3 +1616,92 @@ fn render_when_a_tab_is_double_clicked_should_only_activate_its_document() {
         assert_eq!(context.read(|app| StatusMessage::text(app)), status, "{case}: no message");
     }
 }
+
+/// Covers DOCWELL-025: nothing moves over the tab's own place; on a neighbor, the two change places at once, each whole and without a gap.
+#[test]
+fn render_when_a_dragged_tab_comes_onto_its_neighbor_should_change_places_with_it_at_once() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (documents, _created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
+    let mut window = open_window(&mut context, &documents);
+    let press = tab_bounds(&mut window, "a.txt").expect("the first tab is drawn").origin + point(px(12.0), px(10.0));
+    let places = |shown: &mut VisualTestContext| ["a.txt", "b.txt", "c.txt"].map(|name| tab_bounds(shown, name).unwrap_or_default());
+    let move_to = |shown: &mut VisualTestContext, x: Pixels| {
+        shown.simulate_mouse_move(point(x, press.y), Some(MouseButton::Left), Modifiers::none());
+        shown.run_until_parked();
+    };
+    window.simulate_mouse_down(press, MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
+    let pressed = places(&mut window);
+
+    // Act
+    move_to(&mut window, pressed[0].right() - px(2.0));
+    let on_its_own_place = places(&mut window);
+    move_to(&mut window, pressed[1].left() + px(2.0));
+    let on_the_neighbor = places(&mut window);
+    window.simulate_mouse_up(point(pressed[1].left() + px(2.0), press.y), MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
+
+    // Assert
+    let is_close = |left: Pixels, right: Pixels| (left - right).abs() < px(1.0);
+    let gap = pressed[1].left() - pressed[0].right();
+    assert_eq!(on_its_own_place, pressed, "nothing moves while the pointer is on the tab's own place");
+    let [dragged, neighbor, last] = on_the_neighbor;
+    assert!(is_close(neighbor.left(), pressed[0].left()), "the neighbor stands where the dragged tab was: {on_the_neighbor:?}");
+    assert!(is_close(dragged.left() - neighbor.right(), gap), "the dragged tab follows it without a gap: {on_the_neighbor:?}");
+    assert!(is_close(last.left(), pressed[2].left()), "the tab after them stays: {on_the_neighbor:?}");
+    assert_eq!(places(&mut window), on_the_neighbor, "releasing leaves the tabs as they are shown");
+    assert_eq!(tabs(&context, &documents).0, vec![file("b.txt"), file("a.txt"), file("c.txt")]);
+}
+
+/// Covers DOCWELL-025: a wide neighbor is still under the pointer after the change; it does not change back at the next movement, only when the pointer
+/// returns.
+#[test]
+fn render_when_a_tab_is_dragged_onto_a_wide_neighbor_should_not_change_to_and_fro() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (documents, _created) = documents(&context).expect("the commands are new");
+    let wide = format!("{}.txt", "customer".repeat(3));
+    open_all(&context, &["a.txt".to_owned(), wide.clone(), "c.txt".to_owned()]);
+    let mut window = open_window(&mut context, &documents);
+    let press = tab_bounds(&mut window, "a.txt").expect("the first tab is drawn").origin + point(px(12.0), px(10.0));
+    window.simulate_mouse_down(press, MouseButton::Left, Modifiers::none());
+    window.run_until_parked();
+    let edge = tab_bounds(&mut window, &wide).expect("the wide tab is drawn").left();
+
+    // Act
+    let is_after: Vec<bool> = [2.0, 3.0, 2.0, 1.0, -10.0]
+        .into_iter()
+        .map(|distance| {
+            window.simulate_mouse_move(point(edge + px(distance), press.y), Some(MouseButton::Left), Modifiers::none());
+            window.run_until_parked();
+            let mut left = |name: &str| tab_bounds(&mut window, name).unwrap_or_default().left();
+            left("a.txt") > left(&wide)
+        })
+        .collect();
+
+    // Assert
+    assert_eq!(is_after, [true, true, true, true, false]);
+}
+
+/// Covers DOCWELL-025: pinned tabs change places among themselves.
+#[test]
+fn render_when_a_pinned_tab_is_dragged_onto_another_pinned_one_should_change_places_with_it() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (documents, _created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
+    for name in ["a.txt", "b.txt"] {
+        run(&context, PIN_TAB, Some(&file(name)));
+    }
+    let mut window = open_window(&mut context, &documents);
+    let first = tab_bounds(&mut window, "a.txt").expect("the first pinned tab is drawn");
+    let second = tab_bounds(&mut window, "b.txt").expect("the second pinned tab is drawn");
+
+    // Act
+    drag(&mut window, second.center(), point(second.center().x - px(8.0), second.center().y), point(first.right() - px(3.0), first.center().y));
+
+    // Assert
+    assert_eq!(tabs(&context, &documents).0, vec![file("b.txt"), file("a.txt"), file("c.txt")]);
+}

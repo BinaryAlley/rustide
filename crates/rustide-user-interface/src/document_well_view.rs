@@ -23,7 +23,7 @@ use crate::{
     document_well_settings::PINNED_TABS_HAVE_THEIR_OWN_ROW,
     icon,
     pointer_capture::cancellable_pointer_capture,
-    tab_drag::{TabDrag, TabDragStep, other_tab_bounds},
+    tab_drag::{OtherTab, ShownTabs, TabDrag, TabDragStep},
     tab_list_popup::{TabListEvent, TabListPopup},
     tab_measurer::TabMeasurer,
     tab_strip_layout::{StripRoom, TabSlot, TabStripLayout},
@@ -135,26 +135,35 @@ impl DocumentWellView {
     fn press_tab(&mut self, path: &Path, position: Point<Pixels>, context: &mut Context<'_, Self>) {
         let well = self.documents.read(context);
         let Some((original_index, pressed)) = well.tabs().enumerate().find(|(_, tab)| tab.entry.path() == path) else { return };
-        let drawn = self.tab_bounds.borrow();
-        let others = well.tabs().filter(|tab| tab.entry.path() != path).map(|tab| (tab.is_pinned, drawn.get(tab.entry.path()).copied()));
-        let pinned_others = others.clone().filter(|(is_pinned, _)| *is_pinned).count();
-        let others = other_tab_bounds(others, pressed.is_pinned);
-        let allowed = if pressed.is_pinned { 0..=pinned_others } else { pinned_others..=others.len().max(pinned_others) };
-        drop(drawn);
-        self.drag = Some(TabDrag::new(path.to_path_buf(), position, original_index, others, allowed));
+        let pinned_others = well.tabs().filter(|tab| tab.is_pinned && tab.entry.path() != path).count();
+        let allowed = if pressed.is_pinned { 0..=pinned_others } else { pinned_others..=well.tabs().count() - 1 };
+        self.drag = Some(TabDrag::new(path.to_path_buf(), position, original_index, allowed));
         context.notify();
+    }
+
+    /// Returns where the last frame drew the tab of `dragged` and the others.
+    fn shown_tabs(&self, dragged: &Path, context: &Context<'_, Self>) -> ShownTabs {
+        let drawn = self.tab_bounds.borrow();
+        let others = self.documents.read(context).tabs().filter(|tab| tab.entry.path() != dragged).enumerate();
+        ShownTabs {
+            dragged: drawn.get(dragged).copied(),
+            others: others.filter_map(|(index, tab)| Some(OtherTab { index, bounds: *drawn.get(tab.entry.path())? })).collect(),
+        }
     }
 
     /// Follows the pointer while a tab is pressed or dragged; a pointer that leaves the strip vertically ends the drag
     /// along the strip, leaving the tab where it was.
     fn drag_moved(&mut self, position: Point<Pixels>, context: &mut Context<'_, Self>) {
         let strip_height = ActiveTheme::of(context).metrics.document_tab_height.get();
+        let Some(shown) = self.drag.as_ref().map(|drag| self.shown_tabs(drag.path(), context)) else { return };
         let Some(drag) = self.drag.as_mut() else { return };
         let before = drag.target();
-        if drag.follow(position, strip_height) == TabDragStep::LeftTheStrip {
+        if drag.follow(position, strip_height, &shown) == TabDragStep::LeftTheStrip {
             self.drag = None;
             context.notify();
         } else if drag.target() != before {
+            // Until the next frame nothing is where the last one drew it.
+            self.tab_bounds.borrow_mut().clear();
             context.notify();
         }
     }
@@ -177,7 +186,7 @@ impl DocumentWellView {
         }
     }
 
-    /// Returns the tabs in the order the strip shows them: tab order, with a dragged tab at the place it would land.
+    /// Returns the tabs in the order the strip shows them: tab order, with a dragged tab where it has changed places to (DOCWELL-025).
     fn measure_tabs(&mut self, theme: &Theme, window: &Window, context: &Context<'_, Self>) -> Vec<DocumentTab> {
         let well = self.documents.read(context);
         let active_path = well.active().map(DocumentEntry::path);
