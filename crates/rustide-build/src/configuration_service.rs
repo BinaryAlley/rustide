@@ -82,6 +82,9 @@ const STARTUP_PROJECT_ARGUMENT: &str = "project";
 /// What the agent explanation of a removal says.
 const REMOVE_EXPLANATION: &str =
     "Removing a configuration or platform asks a question first and loses settings that used to belong to it, so an agent needs Delete Files.";
+/// What an agent is told about a project whose path nobody has followed yet, shortly after the solution opened (BUILDCONFIG-065).
+const UNREAD_PROJECT_REFUSAL: &str =
+    "This did not run. Rustide is still finding out where this project file lies, and AI agents cannot change it before that. Try again in a moment.";
 /// The answer that removes the name.
 const REMOVE_ANSWER: QuestionAnswer = QuestionAnswer { id: "remove", permissions: &[&DELETE_FILES], is_default: false, is_way_out: false };
 /// The default answer and the way out: Cancel (BUILDCONFIG-046).
@@ -334,6 +337,9 @@ pub(crate) struct ConfigurationService {
     has_chosen_startup_project: bool,
     /// The configuration model of the open solution, or `None` while none is open.
     pub(crate) model: Option<ConfigurationModel>,
+    /// Where the path of each project file of the open solution led when the project was read, for what an agent may change (BUILDCONFIG-065). A project
+    /// that was not read yet is missing.
+    project_destinations: HashMap<PathBuf, PathDestination>,
     /// The task that reads the project configurations of the open solution.
     project_configurations_task: Option<Task<()>>,
     /// The task that loads the remembered pairs.
@@ -401,6 +407,7 @@ impl ConfigurationService {
                 chosen_startup_project: None,
                 has_chosen_startup_project: false,
                 model: None,
+                project_destinations: HashMap::new(),
                 project_configurations_task: None,
                 remembered_load_task: None,
                 open_list: None,
@@ -498,6 +505,7 @@ impl ConfigurationService {
                 self.new_configuration = None;
                 self.new_platform = None;
                 self.edit = None;
+                self.project_destinations = HashMap::new();
                 self.project_configurations_task = None;
                 self.close_all_dialogs(context);
                 refresh_window_overlays(context);
@@ -526,6 +534,7 @@ impl ConfigurationService {
         let (configuration, platform) = (model.active_configuration.clone(), model.active_platform.clone());
         let project_paths: Vec<PathBuf> = model.projects.iter().map(|project| project.path.clone()).collect();
         self.model = Some(model);
+        self.project_destinations = HashMap::new();
         self.has_chosen_pair = false;
         self.open_list = None;
         self.spawn_project_configuration_reads(project_paths, context);
@@ -584,28 +593,43 @@ impl ConfigurationService {
         changed
     }
 
-    /// Reads the configurations and platforms of the projects at `paths` in the background, and updates the model when they arrive.
+    /// Reads the configurations and platforms of the projects at `paths` in the background, finds out there where the paths lead, and updates the model when
+    /// they arrive.
     fn spawn_project_configuration_reads(&mut self, paths: Vec<PathBuf>, context: &mut Context<'_, Self>) {
         if paths.is_empty() {
             return;
         }
-        let read =
-            context.background_spawn(async move { paths.into_iter().map(|path| (path.clone(), ProjectConfigurations::read(&path))).collect::<Vec<_>>() });
+        let read = context.background_spawn(async move {
+            let destinations: HashMap<PathBuf, PathDestination> = paths.iter().map(|path| (path.clone(), PathDestination::of(path))).collect();
+            let own: HashMap<PathBuf, ProjectConfigurations> = paths
+                .into_iter()
+                .map(|path| {
+                    let configurations = ProjectConfigurations::read(&path);
+                    (path, configurations)
+                })
+                .collect();
+            (own, destinations)
+        });
         let task = context.spawn(async move |service, task_context| {
-            let own = read.await;
-            if service.update(task_context, |this, update_context| this.take_project_configurations(own, update_context)).is_err() {
+            let (own, destinations) = read.await;
+            if service.update(task_context, |this, update_context| this.take_project_configurations(&own, destinations, update_context)).is_err() {
                 tracing::debug!("the projects' configurations arrived after the configuration service was gone");
             }
         });
         self.project_configurations_task = Some(task);
     }
 
-    /// Updates the projects' own configurations when their files were read.
-    fn take_project_configurations(&mut self, own: Vec<(PathBuf, ProjectConfigurations)>, context: &mut Context<'_, Self>) {
+    /// Updates the projects' own configurations when their files were read, and keeps where their paths led then.
+    fn take_project_configurations(
+        &mut self,
+        own: &HashMap<PathBuf, ProjectConfigurations>,
+        destinations: HashMap<PathBuf, PathDestination>,
+        context: &mut Context<'_, Self>,
+    ) {
         self.project_configurations_task = None;
         let Some(model) = &mut self.model else { return };
-        let own: HashMap<PathBuf, ProjectConfigurations> = own.into_iter().collect();
-        model.apply_project_configurations(&own);
+        self.project_destinations = destinations;
+        model.apply_project_configurations(own);
         refresh_window_overlays(context);
         context.notify();
     }
@@ -662,7 +686,7 @@ impl ConfigurationService {
         } else {
             let mut changed = model.clone();
             change(&mut changed)?;
-            check_change(&access, model, &changed)?;
+            check_change(&access, &self.project_destinations, model, &changed)?;
             *model = changed;
         }
         let after = (model.active_configuration.clone(), model.active_platform.clone());
@@ -1653,26 +1677,41 @@ fn opened(dialog: Result<Option<ModalDialog>, DialogError>) -> Option<ModalDialo
 }
 
 /// Checks whether `access` lets the solution or project file at `path` be changed. The one place that decides it, for the commands that change the model,
-/// the dialogs, the question before a removal and its answer, and the save (BUILDCONFIG-054, BUILDCONFIG-065). It goes by the name of the file and asks
-/// no disk; the save asks the disk as well, right before it writes.
+/// the dialogs, the question before a removal and its answer, and the save (BUILDCONFIG-054, BUILDCONFIG-065). It goes by the name of the file and, once
+/// that was found out, by `destination`, where the name leads. It asks no disk itself.
 ///
 /// # Errors
 ///
 /// Returns why it does not, as the sentence that an agent gets.
-fn check_may_change_file(access: &FileAccess, path: &Path) -> Result<(), String> {
-    access.check(path, None)
+fn check_may_change_file(access: &FileAccess, path: &Path, destination: Option<&PathDestination>) -> Result<(), String> {
+    access.check(path, None)?;
+    destination.map_or(Ok(()), |followed| access.check(path, Some(followed)))
 }
 
-/// Checks that `access` lets every file be changed that holds what differs between `current` and `changed`, the model after a change.
+/// Checks that `access` lets every file be changed that holds what differs between `current` and `changed`, the model after a change. A project file is
+/// refused to an agent until `destinations` says where its path leads. The solution file goes by its name: it lies in the solution's folder.
 ///
 /// # Errors
 ///
 /// Returns which files it does not, and why, as the message of the command that is refused as a whole (BUILDCONFIG-065).
-fn check_change(access: &FileAccess, current: &ConfigurationModel, changed: &ConfigurationModel) -> Result<(), String> {
+fn check_change(
+    access: &FileAccess,
+    destinations: &HashMap<PathBuf, PathDestination>,
+    current: &ConfigurationModel,
+    changed: &ConfigurationModel,
+) -> Result<(), String> {
+    if access.is_unrestricted() {
+        return Ok(());
+    }
+    let check = |path: &Path| {
+        let destination = destinations.get(path);
+        check_may_change_file(access, path, destination)?;
+        if destination.is_some() || path == changed.solution_path { Ok(()) } else { Err(UNREAD_PROJECT_REFUSAL.to_owned()) }
+    };
     let refusals: Vec<String> = changed
         .files_changed_since(current)
         .into_iter()
-        .filter_map(|path| check_may_change_file(access, path).err().map(|refusal| format!("{} cannot be changed: {refusal}", path.display())))
+        .filter_map(|path| check(path).err().map(|refusal| format!("{} cannot be changed: {refusal}", path.display())))
         .collect();
     if refusals.is_empty() { Ok(()) } else { Err(refusals.join("; ")) }
 }
@@ -1702,7 +1741,7 @@ impl SavedFiles {
 fn save_model_files(model: &ConfigurationModel, saves: &rustide_workspace::SolutionSaves, access: &FileAccess, only: Option<&[PathBuf]>) -> SavedFiles {
     let followed = (!access.is_unrestricted()).then(|| access.with_followed_folders());
     let check = |path: &Path| {
-        let by_name = check_may_change_file(access, path);
+        let by_name = check_may_change_file(access, path, None);
         let on_disk = by_name.and_then(|()| followed.as_ref().map_or(Ok(()), |disk| disk.check(path, Some(&PathDestination::of(path)))));
         on_disk.map_err(|refusal| format!("{} could not be saved: {refusal}", path.display()))
     };
@@ -2543,7 +2582,7 @@ impl ConfigurationService {
         let mut trial = model.clone();
         remove_requested(&mut trial, &request)?;
         // An agent gets no question about what it may not do (BUILDCONFIG-065).
-        check_change(&FileAccess::now(context), model, &trial)?;
+        check_change(&FileAccess::now(context), &self.project_destinations, model, &trial)?;
         let entity = context.entity();
         let origin = CommandDispatcher::origin(context);
         let title = match request.kind {
@@ -2594,7 +2633,7 @@ impl ConfigurationService {
         if remove_requested(&mut trial, request).is_err() {
             return Ok(());
         }
-        check_change(&FileAccess::now(app), model, &trial)
+        check_change(&FileAccess::now(app), &self.project_destinations, model, &trial)
     }
 
     /// Removes a configuration or platform after the question was answered Remove. The access is checked here as well, since the facts can change while a
@@ -2613,3 +2652,7 @@ fn remove_requested(model: &mut ConfigurationModel, request: &RemovalRequest) ->
         EditKind::Platforms => model.remove_platform(request.target.as_deref(), &request.name, request.remove_from_projects),
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/configuration_service.rs"]
+mod tests;

@@ -30,6 +30,9 @@ const SOLUTION_WITH_A_PROJECT_OUTSIDE: &str = "<Solution>\n  <Configurations>\n 
     <Platform Name=\"Any CPU\" />\n    <Platform Name=\"x64\" />\n  </Configurations>\n  <Project Path=\"App/App.csproj\" />\n  \
     <Project Path=\"../Outside/Tools/Tools.csproj\" />\n</Solution>\n";
 
+/// A command on the way to a button of a dialog, with its name-and-value pairs.
+type Step = (&'static str, &'static [(&'static str, &'static str)]);
+
 /// Opens the solution `Shop` with the project App in its folder and the project Tools in the folder `Outside` beside it. The files are removed with the
 /// first value.
 fn shop_with_a_project_outside() -> (SolutionOnDisk, ConfigShell) {
@@ -37,6 +40,17 @@ fn shop_with_a_project_outside() -> (SolutionOnDisk, ConfigShell) {
     let tools = files.path(TOOLS).to_string_lossy().into_owned();
     let projects = [("App/App.csproj", PROJECT), (tools.as_str(), PROJECT)];
     let shell = ConfigShell::with_folder(&files.solution_folder(), SOLUTION_WITH_A_PROJECT_OUTSIDE, &projects, None);
+    (files, shell)
+}
+
+/// Opens the solution `Shop` with the project App in its folder and the project Tools in the folder `Linked` of it, which is a link to a folder outside. The
+/// files are removed with the first value.
+fn shop_with_a_project_behind_a_link() -> (SolutionOnDisk, ConfigShell) {
+    let files = SolutionOnDisk::new();
+    files.write(TOOLS, PROJECT);
+    files.link_folder("Shop/Linked", "Outside/Tools");
+    let solution = SOLUTION_WITH_A_PROJECT_OUTSIDE.replace("../Outside/Tools/Tools.csproj", "Linked/Tools.csproj");
+    let shell = ConfigShell::with_folder(&files.solution_folder(), &solution, &[("App/App.csproj", PROJECT), ("Linked/Tools.csproj", PROJECT)], None);
     (files, shell)
 }
 
@@ -214,6 +228,51 @@ fn edit_remove_when_an_agent_removes_in_the_dialog_of_a_project_outside_its_fold
     assert!(is_refused_naming(&removed, "Tools.csproj"), "{removed:?}");
     assert_eq!(question_number(&shell), None, "a refused command asks nothing");
     assert_eq!(configurations_of(&shell, "Tools"), ["Debug", "Release"]);
+}
+
+/// Covers BUILDCONFIG-065 for the dialogs and a link: OK in the New dialogs, and Rename and Remove in the Edit dialogs, are refused to an agent for a project
+/// behind a link that leads outside. No question opens, the project keeps its names, and the dialog that a person filled in stays open as it was, so that the
+/// person can still press the button.
+#[test]
+fn confirm_rename_and_remove_when_an_agent_uses_the_dialogs_of_a_project_behind_a_link_should_be_refused_and_leave_them_as_they_were() {
+    // Arrange
+    let configurations = "build.manager-choose-project-configuration";
+    let platforms = "build.manager-choose-project-platform";
+    let set_new_configuration: [Step; 1] = [("build.new-configuration-set-name", &[("value", "Final")])];
+    let set_new_platform: [Step; 1] = [("build.new-platform-set-name", &[("value", "Final")])];
+    let select_release: [Step; 1] = [("build.edit-select", &[("name", "Release")])];
+    let select_x64: [Step; 1] = [("build.edit-select", &[("name", "x64")])];
+    let [start_rename, set_name]: [Step; 2] = [("build.edit-start-rename", &[]), ("build.edit-set-name", &[("value", "Final")])];
+    let rename_release = [select_release[0], start_rename, set_name];
+    let rename_x64 = [select_x64[0], start_rename, set_name];
+    let cases: [(&'static str, &str, &[Step], &'static str); 6] = [
+        (configurations, "<New...>", &set_new_configuration, "build.new-configuration-confirm"),
+        (platforms, "<New...>", &set_new_platform, "build.new-platform-confirm"),
+        (configurations, "<Edit...>", &rename_release, "build.edit-apply-rename"),
+        (platforms, "<Edit...>", &rename_x64, "build.edit-apply-rename"),
+        (configurations, "<Edit...>", &select_release, "build.edit-remove"),
+        (platforms, "<Edit...>", &select_x64, "build.edit-remove"),
+    ];
+
+    for (choose, row, steps, press) in cases {
+        let (_files, shell) = shop_with_a_project_behind_a_link();
+        let tools = shell.path_of("Linked/Tools.csproj").to_string_lossy().into_owned();
+        let mut opened =
+            vec![run_for(&shell, PERSON, &[], "build.configuration-manager", &[]), run_for(&shell, PERSON, &[], choose, &[("project", &tools), ("name", row)])];
+        opened.extend(steps.iter().map(|(command, pairs)| run_for(&shell, PERSON, &[], command, pairs)));
+        let before = shell.state("build.configuration-manager");
+
+        // Act
+        let by_the_agent = run_for(&shell, AGENT, &[DELETE_FILES.name], press, &[]);
+
+        // Assert
+        let after = (question_number(&shell), shell.state("build.configuration-manager"));
+        let by_the_person = run_for(&shell, PERSON, &[], press, &[]);
+        assert!(opened.iter().all(|outcome| *outcome == CommandOutcome::Completed), "{choose}, {press}: {opened:?}");
+        assert!(is_refused_naming(&by_the_agent, "Tools.csproj"), "{choose}, {press}: {by_the_agent:?}");
+        assert_eq!(after, (None, before), "{choose}, {press}: a question opened, or the dialog or the project changed");
+        assert!(matches!(by_the_person, CommandOutcome::Completed | CommandOutcome::Asked { .. }), "{choose}, {press}: {by_the_person:?}");
+    }
 }
 
 /// Covers BUILDCONFIG-066 and QUESTION-022: the check of an agent's answer is about its folders only. When the name in the question is gone meanwhile, no
