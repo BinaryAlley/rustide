@@ -604,6 +604,39 @@ fn edit_dialog_when_commands_run_should_rename_and_ask_before_removing() {
     assert_eq!(dialog_in(&after_remove, "edit", "canRemove"), json!(false), "the last configuration cannot be removed");
 }
 
+/// Covers BUILD-031 for Rename in an Edit dialog that was open when the build started: the new name is not applied while the build runs, the command says why,
+/// and the dialog stays as it was, so that the name can be applied when the build has ended.
+#[test]
+fn edit_apply_rename_when_a_build_runs_should_fail_and_rename_nothing_until_it_has_ended() {
+    // Arrange
+    let shell = BuildShell::new().expect("the shell can be set up");
+    let steps: [(&'static str, &[(&str, &str)]); 5] = [
+        ("build.configuration-manager", &[]),
+        ("build.manager-choose-solution-configuration", &[("name", "<Edit...>")]),
+        ("build.edit-select", &[("name", "Release")]),
+        ("build.edit-start-rename", &[]),
+        ("build.edit-set-name", &[("value", "Final")]),
+    ];
+    let opened: Vec<CommandOutcome> = steps.iter().map(|(command, arguments)| run_with(&shell, command, arguments)).collect();
+    let mut build = shell.start_build().expect("the build starts");
+    let read = || (manager(&shell), configurations(&shell));
+    let before = read();
+
+    // Act
+    let during = shell.run("build.edit-apply-rename");
+
+    // Assert
+    let after = read();
+    build.send_response(rustide_host_protocol::BuildOutcome::Succeeded, [0; 4]).expect("the engine reads");
+    let end = shell.wait_for_end();
+    let afterwards = shell.run("build.edit-apply-rename");
+    assert!(opened.iter().all(|outcome| *outcome == CommandOutcome::Completed), "{opened:?}");
+    assert!(matches!(&during, CommandOutcome::Failed { message } if message.contains("A build is running")), "{during:?}");
+    assert_eq!(after, before);
+    assert_eq!((end.as_str(), afterwards), ("succeeded", CommandOutcome::Completed));
+    assert_eq!(configurations(&shell).get("configurations"), Some(&json!(["Debug", "Final"])));
+}
+
 /// Covers BUILDCONFIG-033, BUILDCONFIG-044, BUILDCONFIG-045, BUILDCONFIG-046 and BUILDCONFIG-061: the Edit Platform dialog, project Edit dialogs and the direct
 /// rename and remove commands work the same, and removal asks the question with the platform's title.
 #[test]

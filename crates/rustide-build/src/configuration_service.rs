@@ -11,9 +11,7 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Bounds, Context, Entity, Global, Pixels, SharedString, Subscription, Task};
-use rustide_commands::{
-    AgentAccess, Command, CommandArguments, CommandId, CommandParameter,MenuCommandRow, MenuItem, ParameterKind, PermissionNeed,
-};
+use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind, PermissionNeed};
 use rustide_platform::{PathDestination, is_same_path};
 use rustide_text::{ByteOffset, TextEdit};
 use rustide_theme::LogicalPixels;
@@ -1502,6 +1500,7 @@ impl ConfigurationService {
 
     /// Applies the rename box of the Edit dialog (BUILDCONFIG-045).
     fn apply_rename(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_may_change(context)?;
         let state = self.edit.clone().ok_or_else(|| "The Edit dialog is not open.".to_owned())?;
         let renaming = state.renaming.ok_or_else(|| "No name is being renamed.".to_owned())?;
         self.change_model(context, |model| match state.kind {
