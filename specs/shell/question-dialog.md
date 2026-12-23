@@ -191,7 +191,10 @@ The contract for features, an extension point (AGENTS.md rule 57). All of it is 
   answer would change a file outside the folders it may use (MCPOPTIONS-059). Then `window.answer-question` fails with the
   feature's reason, nothing is done, and the question stays open as it was, under the same number, so that the person can
   still answer it. The feature is asked on behalf of the one for whom things would go on after the answer. The way out is
-  never refused. What a permission forbids is checked before (QUESTION-062).
+  never refused. What a permission forbids is checked before (QUESTION-062). A person whose answer is refused sees the
+  reason in the status bar, as after every command that fails, and the dialog stays. When the feature takes the question
+  back while it is asked about an answer, the answer fails, whatever the feature says about it: the message says that the
+  question is no longer open. That answer never reaches a question that was asked meanwhile.
 - **QUESTION-063** (stage 1) — **Commands that ask.** A command that does something dangerous, such as deleting, needs
   its permission when it is run, so without it no question opens (GITBASE-087). A command that is harmless but can meet
   a question, such as closing a document, runs, and the question opens; the answers then need what QUESTION-062 says. No
