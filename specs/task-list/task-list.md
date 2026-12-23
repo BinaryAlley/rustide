@@ -185,7 +185,7 @@ a service that Rustide does not have yet; each such requirement says what is mis
   TASKLIST-041 does (documented). Without a selection they take the first or the last one; at an end they begin again
   at the other (inferred, FINDFILES-035). Tasks in a collapsed group are passed over, and so is a task whose file no
   editor can open. When no task is left, nothing happens and the status bar says so: "The Task List shows no task."
-  (decision, our words).
+  (decision, our words), unless that would tell automation of tasks that it is not given (TASKLIST-075).
 - **TASKLIST-043** (stage 1) — **Copy**, Ctrl+C in the list (observed in the context menu, with its icon), writes one
   line for each selected task to the clipboard, in the order shown: the cells of the columns shown, with tabs between
   them, the priority as its word (decision). It is disabled while no task is selected.
@@ -197,7 +197,7 @@ a service that Rustide does not have yet; each such requirement says what is mis
   activating it records a place for it, with the task selected last, and going to a task from it records the window
   with that task, then the document at the task's line. Going back to the window's place selects the task again if
   it is still listed. Next Task and Previous Task without activating the window record only the place in the
-  document.
+  document. A task that automation does not give is not recorded with the window's place (TASKLIST-074).
 
 ### Automation
 
@@ -230,15 +230,18 @@ a service that Rustide does not have yet; each such requirement says what is mis
 
   The id of a task is given by the state. It stays the same while the task stays in its file, also when its line
   moves, and is not used again while Rustide runs. An id or a name that is not known is refused with a message, and so
-  is an argument that is missing or has no such value (AGENTS.md rule 30). The tasks of files open to agents and the
+  is an argument that is missing or has no such value (AGENTS.md rule 30). It is the command that refuses, so a tool
+  that an agent calls without its arguments answers with what the command says, as it does for a value that there is
+  not; for that no argument is declared as required, and the description of each says when it must be given
+  (decision, 2026-12-23; open question 11). The tasks of files open to agents and the
   others are numbered apart, so that the ids which automation gives tell nothing about the other tasks
   (TASKLIST-064); a task gets a new id when its file changes sides.
 - **TASKLIST-062** (stage 1) — **State `task-list.window`**: what a person sees of the window, without the tasks of
   files that are not open to agents (TASKLIST-064): the toolbar with each control's command, tooltip, whether it is
   enabled and `isImplemented` (NOTDONE-006), the scope and the text of the search box, the columns, the sorting, the
-  grouping, the rows on the screen with the text of each cell, the text of an empty list, and the context menu while
-  it is open, with its check marks. The rows are given only while the window is shown, as for the Error List
-  (ERRORLIST-064).
+  grouping, rows with the text of each cell (TASKLIST-072), the text of an empty list, and the context menu while
+  it is open, with its check marks (TASKLIST-073). The rows are given only while the window is shown, as for the
+  Error List (ERRORLIST-064).
 - **TASKLIST-063** (stage 1) — **Permissions for agents** (ADR 0006). Reading both states and every command of
   TASKLIST-061 is harmless: they change what is shown, go to a place within the limits of TASKLIST-065, or write
   the clipboard (MCPOPTIONS-060). No command of the Task List changes or deletes a file, runs a program or asks a
@@ -257,6 +260,9 @@ a service that Rustide does not have yet; each such requirement says what is mis
     row of a group, and the text of an empty list. A group without a task that is given is not given.
     `filesLeftOut` counts the files of TASKLIST-010 that are not open to agents, without their names. `isLooking`
     says whether Rustide looks at any file.
+  - **Nothing else that automation reads tells of those tasks either**: not which rows the state of the window
+    gives (TASKLIST-072), not the marks of its context menu (TASKLIST-073), not the navigation history
+    (TASKLIST-074) and not the status bar (TASKLIST-075).
   - **The states do not know who reads them**, so they give the same to everybody: to an agent that was given
     folders of its own, which does not get the tasks of the files in those unless they lie in the solution's folder,
     and to a person's own tools.
@@ -274,7 +280,8 @@ a service that Rustide does not have yet; each such requirement says what is mis
   none of them. `view.next-task` and `view.previous-task` go through the tasks that are given, and when there is none
   they say that no task is shown. Going to a task that is given opens its file as opening a file always does; when
   that is refused, `task-list.open-entry` fails with the sentence that opening gives and selects nothing, and
-  `view.next-task` and `view.previous-task` pass over the task. A person's commands act on every task.
+  `view.next-task` and `view.previous-task` pass over the task. Where only the disk can tell whether the file may
+  be opened, it is asked first (TASKLIST-076). A person's commands act on every task.
 - **TASKLIST-066** (stage 1) — **The tokens are the user's** (OPTIONS-081; decision). No agent can change
   `task-list.tokens`, by `options.change-setting` or in any other way, because a token decides which lines of which
   files the list shows. The columns, the grouping and whatever else the commands of TASKLIST-061 change are for
@@ -285,6 +292,48 @@ a service that Rustide does not have yet; each such requirement says what is mis
   path leads through a link to somewhere else; a setting `task-list.tokens` that somebody wrote by hand with no
   tokens, with a thousand of them, with names that are empty, very long, the same twice or made of white space; and
   a text of the search box that is very long or has characters that mean something in patterns.
+- **TASKLIST-072** (stage 1) — **The rows that automation gets** (TASKLIST-062, TASKLIST-064; decision, 2026-12-23).
+  The rows of `task-list.window` are those of the window as it would be without the tasks that are not given: the
+  list of the rows given, which are the tasks given and, with groups, each group that has one, in the order shown.
+  Which rows a person has on the screen does not count, because that depends on the other tasks: on how many of them
+  stand between two rows given, and on how far the window scrolled to show a selected row. So the state gives the
+  first 200 rows of that list (the number of LONGSTATE-011). When the list has more and the row selected last is
+  one of it and stands further down, the 200 rows end with that row, as a list scrolls just as far as it takes to
+  show a row. `rowCount` is the number of rows of that list, and `firstRow` the position in it of the first row
+  given, counted from 0, so that a part of the list does not look like all of it (AGENTS.md rule 30). The rows are
+  the same whether a main window draws the list or none does, and whoever made the window show. While the window
+  is hidden no row is given (TASKLIST-062), and `rowCount` says how many there are.
+- **TASKLIST-073** (stage 1) — **Copy in the context menu of the state** (TASKLIST-043, TASKLIST-062, TASKLIST-064;
+  decision, 2026-12-23). In the context menu that `task-list.window` gives, Copy is enabled while a task that
+  automation gives is selected and disabled otherwise, also while a person has selected other tasks: an enabled row
+  would tell that one of those is selected. The menu that a person opens goes by every selected task, as the
+  person's Copy does.
+- **TASKLIST-074** (stage 1) — **The navigation history holds no task that is not given** (TASKLIST-045, TASKLIST-064,
+  NAVHIST-041; decision, 2026-12-23). Automation reads the history with the item of each place, and the ids of the
+  tasks that are not given count them (TASKLIST-061). So a place of the window is recorded with the task selected
+  last only when automation gives that task; otherwise it is recorded as a place without a task. Going back to such
+  a place shows the window and leaves the selection as it is. The place in the document that a person went to is
+  recorded as for every document.
+- **TASKLIST-075** (stage 1) — **The status bar after a person's Next Task or Previous Task** (TASKLIST-042,
+  TASKLIST-064; decision, 2026-12-23). Automation reads the status bar: in the state `shell.status-bar`, and with
+  the result of each command that an agent runs. After a person's command the sentence of TASKLIST-042 says that
+  the list which the person sees has no task to go to. While automation is not given every task of that list, the
+  sentence would tell it that the scope and the search show none of the others. So a person's command says it only
+  while automation gives every task: no file is left out (`filesLeftOut` is 0), and every file was checked since
+  the folders changed last. Otherwise nothing happens and the status bar stays as it is. An agent's command says
+  the sentence whenever no task that is given is left (TASKLIST-065).
+- **TASKLIST-076** (stage 1) — **An agent's command asks the disk before it goes to a task** (TASKLIST-065,
+  TASKLIST-067; AGENTS.md rule 24; decision, 2026-12-23). A link can lead somewhere else than it did when the list
+  looked at its file. So before `task-list.open-entry`, `view.next-task` or `view.previous-task` opens a file for an
+  agent, a background thread finds out where the path of the file leads now and whether the agent may use the file
+  there (MCPOPTIONS-055). The command has returned by then, with the result that it ran. When the agent may use
+  the file, it is opened and the task selected (TASKLIST-041). When it may not, nothing is opened and nothing
+  selected: after `task-list.open-entry` the status bar says why, in the sentence that opening the file would give
+  the agent, and `view.next-task` and `view.previous-task` pass over the task and try the one after it, each file
+  once. What can be refused without the disk is refused at once, as the result of the command: an id that is not
+  known, and a path whose name alone is closed to the agent. The commands of agents that go to a task take effect
+  one after the other, in the order in which they ran, so each begins at the task that the one before it selected.
+  A person's command asks nothing and goes at once, since a person may use every file.
 
 ### Settings
 
@@ -347,9 +396,16 @@ main window.
 - **The window is hidden**: looking goes on, and the commands and the state `task-list.entries` work; the rows of
   `task-list.window` are not given.
 - **An agent shows the window**, with View > Task List or by showing the tool window: the window lists every task
-  for the person, and the agent still reads only the tasks of TASKLIST-064.
+  for the person, and the agent still reads only the tasks of TASKLIST-064. The state gives the same rows before a
+  main window has drawn the list as after (TASKLIST-072).
 - **A person has selected tasks that automation does not give**: the states do not show them, and a command of an
-  agent that selects another task unselects them like any other.
+  agent that selects another task unselects them like any other. Copy in the context menu of the state stays
+  disabled (TASKLIST-073), and the navigation history records the window without a task (TASKLIST-074).
+- **A person scrolls the window**: the rows of the state stay the same (TASKLIST-072).
+- **A link leads somewhere else by the time an agent goes to a task** of the file behind it: the command returns,
+  nothing is opened and nothing selected, and no state shows what is behind the link (TASKLIST-076).
+- **A person runs Next Task while the search finds nothing and files are left out**: nothing happens, and the
+  status bar keeps what it said (TASKLIST-075).
 - **No solution is open**: no file is open to agents, so automation gives no task of the open documents, and the
   window shows them all.
 
@@ -381,3 +437,21 @@ main window.
 7. Automation gives the tasks of the files in the solution's folder only (TASKLIST-064), also to an agent that was
    given folders of its own, because a state does not know who reads it. Default: as written. Should a state be told
    its reader, so that each agent gets the tasks of its own folders too?
+8. The rows of the state do not follow a person's scrolling (TASKLIST-072), because every rule that follows it lets
+   an agent count the rows that it is not given: it selects a task, the window scrolls to it, and the rows that are
+   given around it say how many others stand between them. Default: as written. Is it enough that the state shows
+   the row selected last?
+9. Going back to a place of the window does not select a task again that automation does not give (TASKLIST-074).
+   Default: as written. Keeping the task for the person and out of the state needs a history whose places hold
+   something that its state does not give, which is a change of NAVHIST-024 for every tool window.
+10. A person's Next Task says nothing in the status bar while files are left out (TASKLIST-075). Default: as written.
+    Saying it to the person alone needs a status text that automation does not read, which the status bar does not
+    have.
+11. A tool of the Task List that is called without an argument it needs answers with the command's refusal
+    (TASKLIST-061), where the tools of other features answer with an error of the protocol, because their commands
+    declare such an argument as required. Default: as written, for the Task List alone. Which of the two should
+    every feature do?
+12. While a person works in the Task List, Copy of the Edit menu is enabled by what the person has selected
+    (MENUBAR-030), and the state of the menu bar says so, also for tasks that automation does not give. Default:
+    left as it is: the menu bar is the shell's, and its state does not know who reads it. Should a state of the
+    shell say what an agent's command would find?
