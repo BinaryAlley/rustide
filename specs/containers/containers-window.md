@@ -78,8 +78,10 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
 - **CONTAINERS-017** (stage 1) — **A client that the user names** (decision, open question 1). When the environment
   variable `RUSTIDE_CONTAINER_CLIENT` is set while Rustide starts, its value is the only program that Rustide tries as
   the client, as a path or as a name. `docker` and `podman` are then not looked for, also not when the named program
-  cannot be started or the value is empty: the window then says that no client was found, in the same words as always
-  (CONTAINERS-115). When the variable is not set, the lookup is that of CONTAINERS-011. The variable is read once, when
+  cannot be started or the value is empty: the window then says that no client was found, and names the program that was
+  tried in place of the two that were not (CONTAINERS-016, CONTAINERS-115). The value stands there cleaned and cut as
+  CONTAINERS-113 says for a text of one line; one that is empty then counts as an empty value. When the variable is not
+  set, the lookup is that of CONTAINERS-011. The variable is read once, when
   Rustide starts, in the desktop program and in `rustide-cli` alike, and no command, setting or state changes what it
   said. The tests that start Rustide as a program set it to a program that does not exist, so that none of them can
   run the client that is installed on the computer.
@@ -107,7 +109,11 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   Any other answer is dropped, and its program is ended as soon as the newer read starts (decision).
 - **CONTAINERS-015** (stage 1) — **Never on the UI thread.** Programs are started, read and ended on threads of their
   own. Showing the window, selecting, scrolling and every command return at once, whatever the client does (AGENTS.md
-  rule 24).
+  rule 24). What the client printed is read there too, and the rows of a list are named, grouped and sorted in the
+  background: when a list arrives, when a group is opened or closed, and when a setting of CONTAINERS-092 changes. The
+  list keeps its rows until the new ones are there, and a list counts as `read` (CONTAINERS-121) only when it shows its
+  rows. Rows that were made for a list, for closed groups or for settings that are no longer the current ones are
+  dropped. A change of any other setting makes no rows anew (decision).
 - **CONTAINERS-016** (stage 1) — **What the window says** in place of a list, in the dimmer gray of THEMEDARK-019, in
   our own words (decision):
 
@@ -115,6 +121,8 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   |---|---|
   | reading, nothing shown yet | "Reading from the container engine..." |
   | no client can be started | "No container engine client was found. Rustide looks for the programs docker and podman." |
+  | the client that `RUSTIDE_CONTAINER_CLIENT` names cannot be started | "No container engine client was found. RUSTIDE_CONTAINER_CLIENT names the program my-client, and Rustide looks for no other." |
+  | `RUSTIDE_CONTAINER_CLIENT` is set and empty | "No container engine client was found. RUSTIDE_CONTAINER_CLIENT is set but names no program, and Rustide looks for no other." |
   | the client ended with an error | "The container engine did not answer. It may not be running." and, below it, what the client wrote as its error (CONTAINERS-113) |
   | the client took too long | "The container engine's client did not answer in time, so Rustide ended it." |
   | the client printed too much | "The container engine's client printed more than Rustide reads, so nothing is shown." |
@@ -135,7 +143,10 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   is on (CONTAINERS-090), the containers with that label stand in a group named after the label's value
   (CONTAINERS-026), one group for each value, sorted by name. All other containers, and all containers while the
   setting is off, stand in the group "Other Containers", which comes last (observed for the group; the Compose groups
-  are public documentation, their order a decision). A group without containers is not shown. The group "Solution
+  are public documentation, their order a decision). A project whose name begins with "Other Containers", whatever
+  spaces stand before it, has " (Compose project)" behind its name as the name of its group, so that no project can look
+  like the group of the other containers or be taken for it: the two are two groups in the list, in the state, in the
+  selection and for the commands (decision). A group without containers is not shown. The group "Solution
   Containers" of the product is not there, because Rustide starts no containers for projects yet (public
   documentation; open question 3).
 - **CONTAINERS-022** (stage 1) — **A container's row** shows a glyph for its state and one text. The text is the image
@@ -185,7 +196,10 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   (decision). The client is asked as it lists by default, so intermediate images are not shown (decision).
 - **CONTAINERS-034** (stage 1) — Selection, opening and closing of groups and the text while nothing is selected
   ("Select an image to see its details.") are as for containers (CONTAINERS-024, CONTAINERS-025). The selected image is
-  kept over reads by its identifier and its name.
+  kept over reads by its identifier and its name. The client can list an image several times without a tag, once for
+  each name that it was pulled under; these rows look the same, and each is a row of its own that can be selected. Of
+  rows with the same identifier and the same name, the one at the same place among them stays selected; when there are
+  fewer than that, nothing is (decision). The same holds for containers that are listed with the same identifier.
 
 ### The detail tabs
 
@@ -312,7 +326,9 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   after the other: while one runs, the others are disabled (CONTAINERS-052). Each has a number, which its command
   returns, and the window's state keeps the last twenty with how they ended, so that an agent can read the result
   (decision, as GITBASE-030). The status bar says what runs ("Stopping web-shop...") and how it ended ("Stopped
-  web-shop.") (decision).
+  web-shop.") (decision). A question of CONTAINERS-063 to CONTAINERS-066 can still be open when another action starts.
+  The answer `remove` then fails with "Another action on the container engine is still running.", nothing is done, and
+  the question stays open, so that the answer can be given again when that action has ended (QUESTION-070, decision).
 - **CONTAINERS-071** (stage 2) — **When an action fails**, the status bar says which one, such as "Could not stop
   web-shop.", and the state of the action keeps what the client wrote as its error, cleaned as CONTAINERS-113 says.
   The message of the client is passed through; Rustide adds no guess of its own (AGENTS.md rule 15). The lists are read
@@ -454,6 +470,14 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   | there is no argument and no image is selected | "No image is selected." |
   | the selected list has no group of that name | "The list of containers has no group called shop." or "The list of images has no group called shop." |
   | a command that only selects a row, or opens and closes a group, got no argument | "The argument container is missing.", with the name of the argument |
+
+  `containers.select-container` and `containers.select-image` also accept the identifier of a row, which no two rows of a
+  list share: the identifier of the container or image, `#`, and the number of the row among the rows of the list with
+  that identifier, from 1 on in the order in which the client listed them, such as `sha256:0a1b...#2`. It is looked at
+  before the other two. A click selects with it, so it selects the row that was clicked, whatever else has its name or
+  its identifier. The commands that act on the engine or copy do not accept it, because after the next read the number
+  can belong to another row: they act on the selected row, or on one that its name or its identifier tells apart
+  (decision).
 - **CONTAINERS-105** (stage 1) — **What Rustide hands to the client** is checked first, whoever asked: a container is
   named by its identifier, which must be 12 to 64 characters of `0`-`9` and `a`-`f`; an image by its name, which must
   be at most 512 characters of letters, digits and `. _ - / : @`, beginning with a letter or digit. Anything else is
@@ -571,8 +595,15 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   scroll, so their size does not slow the window (AGENTS.md rule 24). The states give rows in parts (CONTAINERS-121).
   When a list had more, the sentence "The container engine listed more than Rustide shows." stands below its rows, and
   the state `containers.window` holds it in the field `notice`, which is null otherwise; `rowCount` counts the rows
-  that are shown, groups included, not those that were left out.
-- **CONTAINERS-115** (stage 1) — **No client.** When neither program can be started, the window says so
+  that are shown, groups included, not those that were left out. What the client printed behind the first row that is
+  left out is not looked at any more (decision).
+
+  When a table of a detail tab had more, "Rustide shows only the first 10,000 rows." stands below it, and for a log, of
+  which the last lines are kept, "Rustide shows only the last 10,000 lines." The state `containers.details` holds that
+  sentence in its field `notice`, which is null otherwise, also while the rows themselves are withheld (CONTAINERS-103).
+  A log that is longer than Rustide reads says so in its last row (CONTAINERS-111) and needs no sentence below it for
+  that (decision).
+- **CONTAINERS-115** (stage 1) — **No client.** When no program that Rustide tries can be started, the window says so
   (CONTAINERS-016) and every action that gets as far as starting the client fails with the same sentence. A command
   that cannot run for another reason says that reason first (CONTAINERS-052). Nothing is retried by itself.
 - **CONTAINERS-116** (stage 1) — **No engine, or a client that fails.** A client that ends with an error code makes
@@ -613,7 +644,9 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   `clientError` holds what the client wrote as its error (CONTAINERS-016), or null. The field `operations` of
   `containers.window` lists the last twenty actions, the newest first, each with its `number`, its command as
   `action`, the name of what it acts on as `target`, its `state` (`running`, `done` or `failed`) and, when it failed,
-  why as `message`. A command that started an action returns that number as its operation, so whoever ran it finds its
+  why as `message`. A row of a container or an image whose identifier another row of the list has too holds the
+  identifier of the row (CONTAINERS-104) as `rowId`, and so does `selected` for such a row; the others have no such field.
+  A command that started an action returns that number as its operation, so whoever ran it finds its
   action by the number. The answer to a question is given with the command of the shell, which returns no number
   (QUESTION-061): the action that the answer `remove` started is in `operations` when that command has returned,
   as the newest one. Who reads a state makes no difference to what it gives (CONTAINERS-103).
