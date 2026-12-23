@@ -31,6 +31,7 @@ mod symbol_navigation;
 mod symbol_navigation_for_agents;
 mod symbol_navigation_hostile_answers;
 mod symbol_navigation_sweep;
+mod symbol_results_commands;
 mod symbol_results_window;
 mod text_editor;
 mod text_from_disk;
