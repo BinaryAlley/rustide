@@ -178,7 +178,7 @@ over it and its tooltip open, and with its drop-down list open). They hold for e
   label), so tabs do not change width when their buttons appear (inferred).
 - **MAINWIN-024** — The active document tab is filled with its tab color, with black label text, and shows two
   buttons after its label: a pin (a pushpin lying on its side) and a close cross, both black. It runs from the top of
-  the strip down into the bottom line.
+  the strip down into the bottom line. *Revised (2026-12-24):* not while a tool window has the focus (DOCWELL-010).
 - **MAINWIN-025** — An inactive document tab starts 1 px lower than the active one. It shows, at its left, a 4 px
   vertical stripe in its tab color running the full height of the strip, then a 1 px gap, then a dark gray fill
   (THEMEDARK-038) with the label in a dimmer gray. It shows no buttons at rest.
@@ -187,7 +187,8 @@ over it and its tooltip open, and with its drop-down list open). They hold for e
 - **MAINWIN-027** — A document with unsaved changes has a "*" after its name in the tab label, for example
   "Customer.cs*".
 - **MAINWIN-028** — At the right end of the document tab strip are two glyph buttons: a tab list menu (a short
-  horizontal bar over a small downward triangle) and a small gear for tab well options (inferred).
+  horizontal bar over a small downward triangle) and a small gear for tab well options (inferred). *Revised
+  (2026-12-24):* the bar is there only while a document has no tab in the strip (DOCWELL-015).
 
 ### Document area
 

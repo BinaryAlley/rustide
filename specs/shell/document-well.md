@@ -5,7 +5,8 @@ Observer: agent session, 2026-12-17; revised by a second agent session, 2026-12-
 list open, and the tab strip in several rows) and the operator's review of Rustide's first document well (marked
 **operator**); revised by an agent session, 2026-12-18, from the capture of the options page and the operator's decision
 on the defaults (tab widths, tab colors, pinned tabs); revised by an agent session, 2026-12-21, from four captures of
-the navigation bar and its drop-down lists (the bar closed, and its project, type and member lists open)
+the navigation bar and its drop-down lists (the bar closed, and its project, type and member lists open);
+  revised by an agent session, 2026-12-24, from the observations of 2026-12-23 that answer the open questions
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/customizing-window-layouts-in-visual-studio (page dated
 2026-10-30); https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio (page dated
@@ -56,8 +57,10 @@ drop-downs".
   4 px gap of frame background between neighbors. The space after the last tab, up to the buttons at the right end,
   is plain frame background (capture; MAINWIN-023).
 - **DOCWELL-004** — Tabs keep their order as documents are switched: activating a tab does not move it (capture: the
-  active tab is the first one while others are open to its right; inferred as a rule). Where a newly opened document's
-  tab goes is an open question (question 1).
+  active tab is the first one while others are open to its right; inferred as a rule).
+  *Revised (2026-12-24; before, where a new tab goes was open):* a newly opened document's tab takes the first place,
+  or with pinned tabs the first place after them, whichever tab was active (observed, questions 1 and 13). **Later
+  stage:** Rustide still adds a new tab at the right end of the tab order.
 - **DOCWELL-005** — The active tab is filled with its tab color (DOCWELL-013) over the full 22 px, so that it joins
   the line under the strip. Its label is black and bold (DOCWELL-024), starts 8 px from the tab's left edge, and is
   vertically centered.
@@ -67,7 +70,11 @@ drop-downs".
   4 px are a stripe in its tab color running from the top of the strip down into the line; then 1 px of frame
   background; then a dark gray fill (THEMEDARK-038), 19 px tall. Its label, in the dimmer gray of THEMEDARK-038,
   starts 4 px into the fill. Room for the two buttons is kept after the label (about 43 px), but no buttons are drawn
-  while the pointer is elsewhere (capture; MAINWIN-025).
+  while the pointer is elsewhere (capture; MAINWIN-025), except the pin of a pinned tab (DOCWELL-011).
+  *Revised (2026-12-24; before, how it looks under the pointer was open):* while the pointer is over an inactive tab,
+  its fill and its label are lighter (THEMEDARK-038), and it shows both buttons, the pin and the close cross, at the
+  places they have on the active tab; its stripe stays (observed, question 3). They work as on the active tab, without
+  making the tab the active one (observed for the pin, question 4; inferred for the close button).
 - **DOCWELL-007** — The tab label is the document's file name in the UI font, at the same size as tool window titles
   (capital letters 9 px tall) (capture).
 - **DOCWELL-008** — **Tab width.** A tab is as wide as its label needs, with the room for its buttons, but within two
@@ -97,15 +104,24 @@ drop-downs".
 - **DOCWELL-009** — A document with unsaved changes shows "*" right after its name in the tab label, also when the
   name is shortened (capture; MAINWIN-027). Visual Studio also offers a larger dot as the marker, as an option (public
   documentation); Rustide shows "*" (inferred default).
-- **DOCWELL-010** — The active tab always shows its close button; clicking it closes that document, the same as
-  EDITOR-081 does for the active document (capture for the button; the action follows from the glyph, inferred).
-  Whether an inactive tab shows its close button while the pointer is over it is open (question 3).
-- **DOCWELL-011** — The active tab always shows its pin button. Clicking it pins the document; clicking it on a pinned
-  tab unpins it. Where pinned tabs go is DOCWELL-026 (operator). The pin shows the state, as that of a tool window does
-  (DOCK-002): **lying on its side while the document is not pinned, upright while it is** (operator, 2026-12-19; the
-  first as captured). What else is different in a pinned tab is open (question 4).
+- **DOCWELL-010** — The active tab shows its close button while the user works in the document; clicking it closes that
+  document, the same as EDITOR-081 does for the active document (capture for the button; the action follows from the
+  glyph, inferred). *Revised (2026-12-24; before, the active tab always showed it):* **while a tool window has the
+  focus, the active tab does not show it**; it is back when the document has the focus again, or while the pointer is
+  over the tab (observed, question 3). Its place stays empty meanwhile, so the tab keeps its width. An inactive tab
+  shows it only while the pointer is over the tab (DOCWELL-006).
+- **DOCWELL-011** — The active tab shows its pin button when it shows its close button (DOCWELL-010). Clicking it pins
+  the document; clicking it on a pinned tab unpins it. Where pinned tabs go is DOCWELL-026 (operator). The pin shows the
+  state, as that of a tool window does (DOCK-002): **lying on its side while the document is not pinned, upright while
+  it is** (operator, 2026-12-19; the first as captured). *Revised (2026-12-24; before, the active tab always showed its
+  pin, and what else is different in a pinned tab was open):* while a tool window has the focus, the active tab shows
+  no pin (observed, question 3), and **an inactive tab that is pinned always shows its upright pin**, without the close
+  cross while the pointer is elsewhere (observed, question 4). So a pinned tab keeps its pin also while it is the active
+  one and a tool window has the focus (decision; not observed).
 - **DOCWELL-012** — Clicking a tab makes its document the active one: its tab takes the active look (DOCWELL-005) and
   its view fills the well (inferred).
+- **DOCWELL-049** — A click with the middle mouse button on a tab closes its document, and an inactive tab closed so
+  leaves the active one active (observed 2026-12-23, question 11).
 - **DOCWELL-013** — **Tab colors.** A tab can have a tab color, used for the active fill, the inactive stripe, the
   stripe in the tab list (DOCWELL-030) and, for the active tab, the line under the strip. What decides it is the setting
   `document-well.color-tabs-by` (options page, "Colorize document tabs by:"; public documentation for the choices),
@@ -155,9 +171,13 @@ drop-downs".
 - **DOCWELL-041** — The state of each document names its tab color, for example `teal`, or null, so that agents can read
   what the user sees (AGENTS.md rule 61; decision).
 - **DOCWELL-014** — Dragging a document by its tab moves it with the dock guides for documents, which allow docking
-  only within the document area; Ctrl while dragging moves it without docking; Ctrl + double-click on a tab toggles
-  between floating and its last docked place (public documentation; DOCK-026, DOCK-027, DOCK-029). A drag that stays
-  within the strip reorders the tabs instead (DOCWELL-025).
+  only within the document area; Ctrl while dragging moves it without docking (public documentation; DOCK-026,
+  DOCK-027, DOCK-029). A drag that stays within the strip reorders the tabs instead (DOCWELL-025).
+  *Revised (2026-12-24; before, only Ctrl + double-click floated a document):* **a plain double-click on a tab floats
+  its document** in a window of its own (observed, question 11); Ctrl + double-click toggles between floating and its
+  last docked place (public documentation).
+  **Later stage:** documents cannot float in Rustide yet. Until they can, a double-click on a tab, with or without Ctrl,
+  does what its first click does, making the document the active one, and nothing else happens or shows.
 
 ### Active label, reordering and pinning
 
@@ -168,14 +188,24 @@ drop-downs".
   width follows its bold label, so a tab may grow slightly when it becomes active (inferred); its label is shortened by
   DOCWELL-008's rule measured in the bold weight.
 - **DOCWELL-025** — The user reorders tabs by dragging a tab along the strip (operator: "tab headers should be
-  rearrangeable"). Pressing on a tab activates it; once the pointer has moved a few pixels, the tab follows the pointer
-  horizontally, and the other tabs shift aside to open a gap where it would land; releasing drops it into the gap
-  (inferred; the look during the drag is open, question 5). Dragging the tab vertically out of the strip by more than
-  about a tab's height turns the drag into the docking drag of DOCWELL-014 (inferred). Esc during the drag puts the tab
-  back (inferred). A drag never crosses the boundary between pinned and unpinned tabs: an unpinned tab stops at the
-  first place after the last pinned tab, and a pinned tab stays among the pinned tabs (public documentation, for the
-  keyboard way of moving tabs in a newer version: "movement preserves the boundary between pinned and unpinned tabs";
-  whether pinned tabs can be reordered among themselves is open, question 13).
+  rearrangeable"). *Revised (2026-12-24; before, the tab followed the pointer and the others opened a gap for it):*
+  Pressing on a tab activates it. **While the pointer is over the tab's own place, nothing moves; as soon as it has come
+  onto another tab, the dragged tab stands in that tab's place**, and that tab, with those between the two, has moved up
+  by one: neighbors change places. Every tab is drawn whole in its place in the row; none is drawn under the pointer,
+  there is no gap and no marker. Releasing leaves the order as it is shown (observed, question 5).
+  - A tab that is wider than the dragged one is still under the pointer after the two have changed places. They change
+    back only when the pointer returns to where that tab did not stand before, so that they do not change to and fro at
+    every movement (decision).
+  - Between two tabs nothing moves; in the free space after the last tab of a row, the dragged tab takes the place after
+    that tab (decision).
+  - Dragging the tab vertically out of the strip by more than about a tab's height turns the drag into the docking drag
+    of DOCWELL-014 (inferred). **Later stage:** until documents can float, it ends the drag, and the tab is back in the
+    place it had. Esc during the drag puts the tab back (inferred).
+  - A drag never crosses the boundary between pinned and unpinned tabs. Pinned tabs change places among themselves in
+    the same way (observed, question 13), and stay among the pinned tabs (public documentation, for the keyboard way of
+    moving tabs in a newer version: "movement preserves the boundary between pinned and unpinned tabs"). An unpinned tab
+    stops at the first place after the last pinned tab; in the product, an unpinned tab that comes onto a pinned one
+    leaves the strip and floats (observed, question 5), which belongs to the later stage of DOCWELL-014.
 - **DOCWELL-026** — Pinned tabs come first, before every unpinned tab, in the order they were pinned: pinning a tab
   moves it to the end of the pinned group, right after the tab pinned before it (operator: "pin items should go before
   unpinned ones, in the order they were pinned"). Unpinning a tab moves it to the start of the unpinned tabs, right
@@ -196,8 +226,12 @@ drop-downs".
 ### Right end of the strip
 
 - **DOCWELL-015** — At the right end of the strip are two glyph buttons on the frame background, in light gray
-  (THEMEDARK-063): first a tab list button (a short horizontal bar over a small downward triangle, 8 px wide), then
-  9 px further a small gear (10 px wide), ending 1 px before the well's right border (capture; MAINWIN-028).
+  (THEMEDARK-063): first a tab list button (a small downward triangle), then 9 px further a small gear (10 px wide),
+  ending 1 px before the well's right border (capture; MAINWIN-028). *Revised (2026-12-24; before, the bar stood over
+  the triangle at all times):* **while every document has a tab in the strip, the glyph of the tab list button is the
+  triangle alone; while at least one has none, a short bar stands over it**, 8 × 2 px, 2 px above the triangle
+  (observed, question 7). So the button tells whether tabs are left out; agents read the same from the hidden tabs in
+  the state (DOCWELL-038).
 - **DOCWELL-016** — The tab list button opens a list of all open documents; choosing one activates it (public
   documentation: the chevron at the right of the tab well shows the full list). Ctrl+Alt+Down opens the same list from
   the keyboard (public documentation). The button is shown whenever the strip has tabs, not only when some are hidden
@@ -237,10 +271,18 @@ drop-downs".
   while the strip's order is not alphabetical). Hidden documents look the same as visible ones (capture; the product
   can show them in italics as an option, public documentation; Rustide gets it as a setting, see
   ../options/settings-index.md).
-- **DOCWELL-032** — The active document's row is highlighted: filled with the tab color from the stripe to 2 px
-  before the list's right border, its name in black, in the regular weight (capture). Moving the pointer over a row
-  highlights that row instead, the same way (inferred). The Up and Down keys move the highlight, Enter chooses the highlighted row, and
-  typing a letter moves the highlight to the next name starting with it (inferred).
+- **DOCWELL-032** — The active document's row is filled with the tab color from the stripe to 2 px before the list's
+  right border, its name in black, in the regular weight (capture). *Revised (2026-12-24; before, a row under the
+  pointer looked like that instead of the active one's):* **the row under the pointer is marked in another way, and the
+  active document's row keeps its look meanwhile**: it has a frame of 1 px around a lighter fill (THEMEDARK-064), 22 px
+  tall with the frame, from the stripe to 2 px before the list's right border, and a close cross near its right end,
+  whose middle is 13 px before the frame's right line (observed, question 16).
+  - There is one mark. It is on the active document's row when the list opens; the pointer moves it to the row it comes
+    onto, the Up and Down keys move it, and typing a letter moves it to the next name starting with that letter. Enter
+    chooses the marked row (inferred). It looks the same wherever it came from (decision).
+  - On the active document's row the mark shows only as the close cross (decision).
+  - Clicking the close cross closes the list and that document, as the close button of its tab does: with unsaved
+    changes it asks first (decision; the cross was not clicked in the product).
 - **DOCWELL-033** — Choosing a row closes the list and activates that document. If its tab was hidden, the tab is
   brought into the strip: it takes the place just before the strip's overflow point, and the least recently used
   unpinned tab that no longer fits becomes hidden instead (inferred from public documentation describing the same
@@ -281,8 +323,9 @@ drop-downs".
 ### Empty well
 
 - **DOCWELL-019** — With no document open, the strip has no tabs and the well shows only the frame background
-  (inferred; MAINWIN-030). Whether the line under the strip and the right-end buttons are still drawn is open
-  (question 8).
+  (observed; MAINWIN-030). *Revised (2026-12-24; before, it was open whether the line and the buttons are drawn):*
+  there is no line under the strip, no tab list button, no gear (observed, question 8) and no border (THEMEDARK-046)
+  around the well.
 
 ### Navigation bar
 
@@ -503,8 +546,9 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
   start of the strip and becomes visible (inferred from DOCWELL-026).
 - Closing a pinned tab: the tabs after it in the pinned group move up; the pin order of the rest is kept (inferred).
 - Dragging a tab while the strip shows several rows: the tab can be dropped into any row; tabs reflow (inferred).
-- Two documents with the same file name in different folders: not observed (question 10). In the tab list they sort
-  next to each other (inferred).
+- Two documents with the same file name in different folders: both tabs and both rows of the tab list have the file
+  name and nothing more, and the rows stand next to each other. The tooltip of a tab, which starts with the file's full
+  path, tells them apart (observed 2026-12-23, question 10).
 
 ## Out of scope
 

@@ -112,7 +112,9 @@ Measured on a capture of the whole main window and one of the open File menu (se
 - **THEMEDARK-037** — Document tab color of C# files: teal #2AA0A4, the Teal of THEMEDARK-290. A tab color fills the
   active document tab, draws the 2 px line under the document tab strip while its tab is the active one, and the 4 px
   stripe at the left of each inactive tab. Active tab label and its buttons, on every tab color: black #000000.
-- **THEMEDARK-038** — Inactive document tab fill: #2E2E2E. Its label: about #B2B2B2.
+- **THEMEDARK-038** — Inactive document tab fill: #2E2E2E. Its label: about #B2B2B2. *Added (2026-12-24):* under the
+  pointer (DOCWELL-006) the fill is #3D3D3D (observed 2026-12-23) and the label near-white, #FAFAFA (observed as
+  near-white; the value is that of THEMEDARK-005).
 - **THEMEDARK-039** — Title text of a tool window pane that is not active: about #B2B2B2 (an active pane's title is
   near-white, THEMEDARK-005).
 - **THEMEDARK-040** — Auto-hidden tool window tab: label about #B2B2B2, bar #383838.
@@ -174,10 +176,14 @@ so their true colors may be slightly brighter.
 - **THEMEDARK-062** — Navigation bar background: #424242. Drop-down box fill: #383838; text #FAFAFA; arrow #D6D6D6.
   Split button fill #2E2E2E, glyph #D6D6D6.
 - **THEMEDARK-063** — Buttons at the right end of the document tab strip (tab list, gear, the "<<" item's glyph):
-  #D6D6D6.
+  #D6D6D6. *Added (2026-12-24):* the bar over the triangle of the tab list button (DOCWELL-015) is 8 × 2 px, 2 px above
+  the triangle, in the same color (observed 2026-12-23), and black while the button is pressed (THEMEDARK-065).
 - **THEMEDARK-064** — Document tab list (DOCWELL-029 to DOCWELL-032): border #424242; fill #2E2E2E; shadow along the
   right and bottom sides #161616, #181818, #1B1B1B (3 px, outermost lightest); names near-white, brightest #D6D6D6; C#
-  file type glyph green, brightest #84DC84; highlighted row fill the tab color (THEMEDARK-037) with a black name.
+  file type glyph green, brightest #84DC84; the active document's row filled in the tab color (THEMEDARK-037) with a
+  black name. *Revised (2026-12-24; before, that was the look of any highlighted row):* the marked row (DOCWELL-032)
+  has the fill #3D3D3D and the 1 px frame #707070 of a highlighted menu row (THEMEDARK-048), and a close cross in
+  near-white, #FAFAFA, whose middle is 13 px before the frame's right line (observed 2026-12-23).
 - **THEMEDARK-065** — A tab strip button while its menu or list is open (pressed): fill #FAFAFA, glyph #000000.
 
 ### Code coloring
@@ -774,6 +780,7 @@ kept for this feature and not used yet.
 | Options window, THEMEDARK-240 to THEMEDARK-248 | as listed | not measured; taken from the controls they name, THEMEDARK-248 decided |
 | File operations, THEMEDARK-280 to THEMEDARK-283 | as listed | THEMEDARK-280 and THEMEDARK-281: pixels of our own captures; the others taken from the controls they name |
 | Document tab colors, THEMEDARK-290 | as listed | teal: pixel runs, operator's captures; the others: center pixel of each swatch in a published screenshot |
+| Document tabs and the tab list under the pointer, the additions of 2026-12-24 to THEMEDARK-038, THEMEDARK-063 and THEMEDARK-064 | as listed | the observer's captures of 2026-12-23 (see the open questions of `specs/shell/document-well.md`); the label under the pointer was seen, not measured |
 | Change marks, THEMEDARK-291 | as listed | blue and dark stripes: pixel columns, operator's capture; green #107C10 and red #DF6262: pixel runs of the operator's capture of the product, 2026-12-21 |
 | Search box in the editor, THEMEDARK-324 to THEMEDARK-327 | as listed | pixel runs, operator's captures; the opacity of THEMEDARK-324 calculated from the two values, which agree in all three channels |
 | Area that a search is limited to, THEMEDARK-328 | as listed | pixel runs, operator's capture; the opacity is calculated from a second capture, where the fill lies over the frame of the current line. The border lies between pixels in most places; the value is that of a fully covered pixel |
