@@ -20,6 +20,10 @@ use crate::{
     running_client::{RunningClient, end},
 };
 
+/// How long the other output of a client is waited for that was ended because it printed too much. It closes with the client, unless a program that the client
+/// left behind holds it open.
+const CUT_OUTPUT_WAIT: Duration = Duration::from_secs(10);
+
 /// One run of the container engine's client: which programs to try, with which arguments, and what it is kept to (CONTAINERS-010).
 #[derive(Debug, Clone)]
 pub(crate) struct ClientRun {
@@ -68,31 +72,36 @@ impl ClientRun {
     /// [`EngineError::TooMuchOutput`] when it was ended because it printed too much, and [`EngineError::Failed`] with its error text when it ended with an
     /// error code, was ended from outside or was ended through `running`.
     pub(crate) fn finish(&self, running: &RunningClient) -> Result<ClientOutput, EngineError> {
-        let deadline = Instant::now() + self.time_limit;
+        let mut deadline = Instant::now() + self.time_limit;
         let (program, parts) = self.start(running)?;
         let (mut output, mut error_output, mut status) = (None, None, None);
         let mut was_cut = false;
-        while output.is_none() || error_output.is_none() || status.is_none() {
+        while output.is_none() || error_output.is_none() || (status.is_none() && !was_cut) {
+            let mut is_beyond = false;
             match parts.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Ok(ClientPart::Output(bytes, is_too_much)) => {
-                    was_cut |= is_too_much;
+                    is_beyond = is_too_much;
                     output = Some(bytes);
                 }
                 Ok(ClientPart::ErrorOutput(bytes, is_too_much)) => {
-                    was_cut |= is_too_much;
+                    is_beyond = is_too_much;
                     error_output = Some(bytes);
                 }
                 Ok(ClientPart::Ended(ended)) => status = Some(ended),
+                Err(RecvTimeoutError::Timeout) if was_cut => break,
                 Err(RecvTimeoutError::Timeout) => {
                     end(&program);
                     return Err(EngineError::TimedOut);
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
             }
-            if was_cut {
-                // The client may be waiting for somebody to read the rest, which nobody does.
-                end(&program);
-                break;
+            if is_beyond && !was_cut {
+                // The client was ended, which closes its other output, so that what it printed there arrives as well.
+                was_cut = true;
+                if !self.keeps_cut_output {
+                    break;
+                }
+                deadline = deadline.min(Instant::now() + CUT_OUTPUT_WAIT);
             }
         }
         let (output, error_output) = (output.unwrap_or_default(), error_output.unwrap_or_default());
@@ -112,12 +121,13 @@ impl ClientRun {
                 Ok((program, streams)) => {
                     let (sender, parts) = mpsc::channel();
                     let (output_limit, error_limit) = (self.output_limit, self.error_limit);
+                    let (printing, complaining) = (Arc::clone(&program), Arc::clone(&program));
                     watch("container client output", &sender, move || {
-                        let (bytes, is_too_much) = read_limited(streams.stdout, output_limit);
+                        let (bytes, is_too_much) = read_limited(streams.stdout, output_limit, &printing);
                         ClientPart::Output(bytes, is_too_much)
                     });
                     watch("container client errors", &sender, move || {
-                        let (bytes, is_too_much) = read_limited(streams.stderr, error_limit);
+                        let (bytes, is_too_much) = read_limited(streams.stderr, error_limit, &complaining);
                         ClientPart::ErrorOutput(bytes, is_too_much)
                     });
                     let waiting = Arc::clone(&program);
@@ -143,15 +153,20 @@ fn watch(name: &str, sender: &Sender<ClientPart>, work: impl FnOnce() -> ClientP
     }
 }
 
-/// Reads `stream` to its end, but at most `limit` bytes, and returns them with whether there were more.
-fn read_limited(stream: Option<impl Read>, limit: usize) -> (Vec<u8>, bool) {
+/// Reads `stream`, an output of `program`, to its end, but at most `limit` bytes, and returns them with whether there were more. When there were, `program` is
+/// ended: it may be waiting for somebody to read the rest, which nobody does.
+fn read_limited(stream: Option<impl Read>, limit: usize, program: &ProcessTree) -> (Vec<u8>, bool) {
     let mut bytes = Vec::new();
-    let Some(stream) = stream else { return (bytes, false) };
+    let Some(mut stream) = stream else { return (bytes, false) };
     let one_more = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
-    if let Err(error) = stream.take(one_more).read_to_end(&mut bytes) {
+    if let Err(error) = stream.by_ref().take(one_more).read_to_end(&mut bytes) {
         tracing::debug!(%error, "the container engine's client could not be read to its end");
     }
     let is_too_much = bytes.len() > limit;
+    if is_too_much {
+        // The stream is still open here. A client whose output closes first writes about that to its error output, which would look like its container's.
+        end(program);
+    }
     bytes.truncate(limit);
     (bytes, is_too_much)
 }

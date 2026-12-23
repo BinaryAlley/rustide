@@ -161,6 +161,24 @@ fn finish_when_the_run_keeps_what_was_cut_should_return_the_output_up_to_the_lim
     assert_eq!((String::from_utf8_lossy(&read.output).into_owned(), read.was_cut), ("0123456789012345678901234".to_owned(), true));
 }
 
+/// Covers CONTAINERS-111: when one output of a log is cut, what the client printed to the other one before that is kept as it is, and nothing is added to it.
+#[test]
+fn finish_when_one_output_is_cut_should_keep_the_other_one() {
+    // Arrange
+    let program = FakeEngineProgram::new().expect("the program can be written");
+    let long = "0123456789".repeat(10_000);
+    program.answer("container logs", FakeEngineAnswer::printing(long).with_error_output("a warning\n")).expect("the answer can be written");
+    let keeping = ClientRun { keeps_cut_output: true, ..run(vec![program.client()], &["container", "logs"], 25) };
+
+    // Act
+    let output = keeping.finish(&RunningClient::default());
+
+    // Assert
+    let read = output.expect("what was read is kept");
+    assert_eq!((read.output.len(), read.was_cut), (25, true));
+    assert_eq!(String::from_utf8_lossy(&read.error_output).trim_end(), "a warning");
+}
+
 /// Covers CONTAINERS-014 and CONTAINERS-118: a read that was ended starts no program.
 #[test]
 fn finish_when_the_run_was_ended_before_it_began_should_start_no_program() {
