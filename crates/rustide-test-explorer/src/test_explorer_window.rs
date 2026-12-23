@@ -1,6 +1,6 @@
 //! The [`TestExplorerWindow`] type and the registration of the Test Explorer (specs/test/test-explorer.md).
 
-use std::rc::Rc;
+use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
@@ -9,19 +9,23 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockingService, GroupPlace, ListRows as _, MenuPopup,
-    MenuPopupEvent, NavigationService, RegistrationError, RowExpansion, SelectionChange, SolutionService, StateRegistry, ToolWindowEntry, ToolWindowId,
-    ToolWindowNavigation, menu_rows_state, moving_line, register_tool_window, to_color, to_pixels, tool_window, tool_window_toolbar, toolbar_state,
+    ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockingService, FileAccess, GroupPlace, ListRows as _,
+    MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, RowExpansion, SelectionChange, SolutionService, StateRegistry, ToolWindowEntry,
+    ToolWindowId, ToolWindowNavigation, menu_rows_state, moving_line, open_main_at_place, register_tool_window, to_color, to_pixels, tool_window,
+    tool_window_toolbar, toolbar_state,
 };
+use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
 
 use crate::{
     TestExplorerOptions, TestExplorerService,
     open_menu::OpenMenu,
+    result_text::ResultTexts,
+    stack_trace::{ShownStackTrace, StackTraceLine},
     test_columns::test_content,
     test_commands::{
-        CLOSE_MENU, COLLAPSE, EXPAND, GO_TO_TEST, OPEN_CONTEXT_MENU, OPEN_OPTIONS_MENU, OPEN_PLAYLIST_MENU, OPEN_RUN_MENU, SELECT, TEST_EXPLORER_KEY_CONTEXT,
-        options_handler, register_implemented, register_test_menu, show_command,
+        CLOSE_MENU, COLLAPSE, EXPAND, GO_TO_STACK_ENTRY, GO_TO_TEST, OPEN_CONTEXT_MENU, OPEN_OPTIONS_MENU, OPEN_PLAYLIST_MENU, OPEN_RUN_MENU, SELECT,
+        TEST_EXPLORER_KEY_CONTEXT, options_handler, register_implemented, register_test_menu, show_command,
     },
     test_counter::TestCounter,
     test_details::TestDetails,
@@ -45,9 +49,14 @@ const LIST_SHARE: f32 = 0.52;
 /// What stands in place of the rows while the open solution has no tests (TESTEXP-013).
 const NO_TESTS: &str = "No tests were found: add a test project to the solution, or build the solution.";
 
+/// What Go To Stack Trace Entry says when its argument `entry` is missing or is no number.
+const NO_ENTRY: &str = "The command needs entry: the place of a line among the lines of the stack trace, the first being 0, in digits.";
+
 /// Adds the Test Explorer to `app`: its commands, the rows of the Test menu, the tool window in `docking`, which View > Test Explorer shows, and the
 /// states `test-explorer.window`, `test-explorer.tests` and `test-explorer.run`. The tests of the solution that is open in `solution` are found and run as
-/// `options` say, and what that writes goes to the output "Tests", which is there from the moment when tests are first looked for or run.
+/// `options` say, and what that writes goes to the output "Tests", which is there from the moment when tests are first looked for or run. One of the
+/// commands is Run Tests of the text editor's context menu, `editor.run-tests`, which the editor lists as not implemented until this is called
+/// (TESTEXP-031).
 ///
 /// # Errors
 ///
@@ -71,7 +80,7 @@ pub fn register_test_explorer(
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Test Explorer's window: its toolbar with each control's command, tooltip, whether it is enabled and whether it is implemented; the status line with the numbers of warnings and errors at its right end, and its progress line (moving, growing or null); the counters, each with its name (all, passed, failed, skipped or notRun), its number and its tooltip; the columns; the rows on the screen with the text of each column; the text in place of rows; how many rows are selected; the details of the one selected row, where a text is given as far as it is kept and a field beside it says whether it was cut; and the open menu with its rows. The state test-explorer.tests holds all rows.",
+        "The Test Explorer's window: its toolbar with each control's command, tooltip, whether it is enabled and whether it is implemented; the status line with the numbers of warnings and errors at its right end, and its progress line (moving, growing or null); the counters, each with its name (all, passed, failed, skipped or notRun), its number and its tooltip; the columns; the rows on the screen with the text of each column; the text in place of rows; how many rows are selected; the details of the one selected row, where a text is given as far as it is kept and a field beside it says whether it was cut, and stackTraceLines lists the lines of a test's stack trace that are shown, each with its text, the file and the line it names and whether it is a link, which test.go-to-stack-entry opens by its place in that list; and the open menu with its rows. The state test-explorer.tests holds all rows.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -119,6 +128,8 @@ struct TestExplorerWindow {
     has_asked_for_frame: bool,
     /// Where the buttons that menus hang from were drawn.
     buttons: MenuButtons,
+    /// The lines of the stack trace that the details showed last, which are the same in the window, in its state and for the command that opens one.
+    stack_trace: ShownStackTrace,
     /// The focus handle of the whole window.
     focus_handle: FocusHandle,
     /// The subscriptions to the tests, the solution and the list control.
@@ -155,6 +166,7 @@ impl TestExplorerWindow {
             context_menu_position: None,
             has_asked_for_frame: false,
             buttons: MenuButtons::default(),
+            stack_trace: ShownStackTrace::default(),
             focus_handle,
             _subscriptions: subscriptions,
         };
@@ -176,13 +188,41 @@ impl TestExplorerWindow {
                 this.set_open_menu(Some(menu), context)
             })
         });
+        let with_stack_trace = window.clone();
+        let go_to_stack_entry: CommandHandler = Rc::new(move |arguments, handler_app| {
+            let (path, position) = with_stack_trace.read(handler_app).stack_entry_place(arguments, handler_app)?;
+            FileAccess::now(handler_app).check(&path, None)?;
+            open_main_at_place(&path, Some(position..position), handler_app)
+        });
         vec![
             (OPEN_RUN_MENU, opening(Some(OpenMenu::Run))),
             (OPEN_PLAYLIST_MENU, opening(Some(OpenMenu::Playlist))),
             (OPEN_OPTIONS_MENU, opening(Some(OpenMenu::Options))),
             (OPEN_CONTEXT_MENU, open_context_menu),
             (CLOSE_MENU, opening(None)),
+            (GO_TO_STACK_ENTRY, go_to_stack_entry),
         ]
+    }
+
+    /// Returns the lines of the stack trace that the details show for the result with `texts`: a line is a link while its file belongs to the open
+    /// solution (TESTEXP-052).
+    fn stack_trace_lines(&self, texts: Option<&Arc<ResultTexts>>, app: &App) -> Arc<[StackTraceLine]> {
+        self.stack_trace.lines(texts, self.solution.read(app).tree().as_ref())
+    }
+
+    /// Returns the file and the place that `test.go-to-stack-entry` goes to: those of the line that the argument `entry` names among the lines of the
+    /// stack trace that the details show of the test the command acts on.
+    ///
+    /// # Errors
+    ///
+    /// Returns what to tell whoever ran the command when `entry` names no line, or the line is no link.
+    fn stack_entry_place(&self, arguments: &CommandArguments, app: &App) -> Result<(PathBuf, SourcePosition), String> {
+        let entry = arguments.get("entry").filter(|text| text.bytes().all(|byte| byte.is_ascii_digit())).and_then(|text| text.parse::<usize>().ok());
+        let entry = entry.ok_or_else(|| NO_ENTRY.to_owned())?;
+        let lines = self.stack_trace_lines(self.service.read(app).result_texts_of(arguments)?, app);
+        let line = lines.get(entry).ok_or_else(|| format!("The stack trace has no line {entry}: it shows {} lines.", lines.len()))?;
+        let (file, number) = line.link().ok_or_else(|| "That line of the stack trace names no file of the solution, so it is no link.".to_owned())?;
+        Ok((file.to_path_buf(), SourcePosition { line: number, column: None }))
     }
 
     /// Opens `menu` in place of the open one, or closes the open one. The menu is drawn when the window is.
@@ -347,6 +387,8 @@ impl TestExplorerWindow {
         toolbar.extend(controls(toolbar_state(&view_items(self.open_menu, &self.buttons, &ActiveTheme::of(app).metrics, app), app)));
         let counters: Vec<Value> = TestCounter::all(service.rows()).into_iter().map(TestCounter::state).collect();
         let open_menu = self.open_menu.map(|menu| json!({ "kind": menu.name(), "rows": menu_rows_state(&menu.rows(), app) }));
+        let details = TestDetails::of(service);
+        let stack_trace = self.stack_trace_lines(details.texts(), app);
         json!({
             "toolbar": toolbar,
             "statusLine": run.status_line(app),
@@ -357,7 +399,7 @@ impl TestExplorerWindow {
             "rows": rows,
             "message": list.message().map(SharedString::as_ref),
             "selectedCount": service.selection().count(),
-            "details": TestDetails::of(service).state(&toolbar_state(&details_items(app), app)),
+            "details": details.state(&toolbar_state(&details_items(app), app), &stack_trace),
             "openMenu": open_menu,
         })
     }
@@ -412,6 +454,7 @@ impl Render for TestExplorerWindow {
         let metrics = &theme.metrics;
         let counters = TestCounter::all(self.service.read(context).rows());
         let details = TestDetails::of(self.service.read(context));
+        let stack_trace = self.stack_trace_lines(details.texts(), context);
         let is_cancel_shown = self.run.read(context).is_cancel_shown();
         let toolbar = tool_window_toolbar(run_items((self.open_menu, is_cancel_shown), &self.buttons, context), context)
             .child(TestCounter::render_all(&counters, &theme, window))
@@ -425,7 +468,7 @@ impl Render for TestExplorerWindow {
             .min_w_0()
             .h_full()
             .child(div().id("test-explorer-details-toolbar").flex_none().child(tool_window_toolbar(details_items(context), context)))
-            .child(div().id("test-explorer-details-text").flex_1().min_h_0().overflow_y_scroll().child(details.render(&theme, window, context)));
+            .child(div().id("test-explorer-details-text").flex_1().min_h_0().overflow_y_scroll().child(details.render(&stack_trace, &theme, window, context)));
         div()
             .id("test-explorer-window")
             .key_context(TEST_EXPLORER_KEY_CONTEXT)

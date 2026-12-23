@@ -9,6 +9,9 @@ use rustide_user_interface::{CommandDispatcher, CommandHandler, GroupPlace, Menu
 /// The key context of the window, in which the shortcuts of its list work.
 pub(crate) const TEST_EXPLORER_KEY_CONTEXT: &str = "TestExplorer";
 
+/// The key context of a text editor, in which the shortcut of [`RUN_AT_CARET`] works. The editor names it, and a feature does not reach into the editor.
+const EDITOR_KEY_CONTEXT: &str = "Editor";
+
 /// View > Test Explorer and Test > Test Explorer.
 pub(crate) const SHOW_TEST_EXPLORER: CommandId = CommandId::new("view.test-explorer");
 /// Selects rows of the list.
@@ -29,6 +32,8 @@ pub(crate) const CLEAR_ALL_RESULTS_IN_VIEW: CommandId = CommandId::new("test.cle
 pub(crate) const CLEAR_ALL_RESULTS: CommandId = CommandId::new("test.clear-all-results");
 /// Opens the source of the selected test.
 pub(crate) const GO_TO_TEST: CommandId = CommandId::new("test.go-to-test");
+/// Opens the file that a line of the stack trace of the selected test names, at its line (TESTEXP-052).
+pub(crate) const GO_TO_STACK_ENTRY: CommandId = CommandId::new("test.go-to-stack-entry");
 /// Opens the menu of the Run button.
 pub(crate) const OPEN_RUN_MENU: CommandId = CommandId::new("test.open-run-menu");
 /// Opens the menu of the Options button.
@@ -55,6 +60,8 @@ pub(crate) const RUN_FAILED: CommandId = CommandId::new("test.run-failed");
 pub(crate) const RUN_NOT_RUN: CommandId = CommandId::new("test.run-not-run");
 /// Runs the tests that passed.
 pub(crate) const RUN_PASSED: CommandId = CommandId::new("test.run-passed");
+/// Runs the tests at the caret of the active document: Run Tests of the editor's context menu (TESTEXP-031, EDCTX-001).
+pub(crate) const RUN_AT_CARET: CommandId = CommandId::new("editor.run-tests");
 /// Cancels the run, or finding tests.
 pub(crate) const CANCEL: CommandId = CommandId::new("test.cancel");
 
@@ -124,11 +131,22 @@ const FOLD_PARAMETERS: &[CommandParameter] = &[
 /// The arguments of a command that acts on a row or on the selected ones.
 const ROW_PARAMETERS: &[CommandParameter] = &[ROW];
 
+/// The arguments of [`GO_TO_STACK_ENTRY`].
+const STACK_ENTRY_PARAMETERS: &[CommandParameter] = &[
+    ROW,
+    CommandParameter {
+        name: "entry",
+        description: "Which line of the stack trace: its place among stackTraceLines in the details of the state test-explorer.window, the first being 0. The line must be a link.",
+        kind: ParameterKind::Text,
+        is_required: true,
+    },
+];
+
 /// The page of the options window that holds the settings of tests (OPTTEST-001).
 const OPTIONS_PAGE: &str = "test.general";
 
 /// The commands that are built, each with what an agent needs for it: nothing, but for the one that no agent can run.
-const IMPLEMENTED: [Command; 15] = [
+const IMPLEMENTED: [Command; 16] = [
     Command::new(SELECT, "Select Test").with_parameters(SELECT_PARAMETERS),
     Command::new(EXPAND, "Expand").with_shortcut("Ctrl+Right Arrow").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_parameters(FOLD_PARAMETERS),
     Command::new(COLLAPSE, "Collapse").with_shortcut("Ctrl+Left Arrow").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_parameters(FOLD_PARAMETERS),
@@ -138,6 +156,7 @@ const IMPLEMENTED: [Command; 15] = [
     Command::new(CLEAR_ALL_RESULTS_IN_VIEW, "Clear All Test Results In View").with_shortcut("Shift+Del").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT),
     Command::new(CLEAR_ALL_RESULTS, "Clear All Test Results").with_shortcut("Ctrl+R, Del"),
     Command::new(GO_TO_TEST, "Go To Test").with_shortcut("F12").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_parameters(ROW_PARAMETERS),
+    Command::new(GO_TO_STACK_ENTRY, "Go To Stack Trace Entry").with_parameters(STACK_ENTRY_PARAMETERS),
     Command::new(OPEN_RUN_MENU, "Open Run Menu"),
     Command::new(OPEN_OPTIONS_MENU, "Open Options Menu"),
     Command::new(OPEN_PLAYLIST_MENU, "Open Playlist File").with_icon("open-playlist-file"),
@@ -159,7 +178,7 @@ const RUN_PARAMETERS: &[CommandParameter] = &[
 
 /// The commands that start a run, each with what an agent needs for it (TESTEXP-113), and the one that cancels, which is harmless. A run goes on after
 /// its command has returned (TESTEXP-110).
-pub(crate) const RUNNING: [Command; 8] = [
+pub(crate) const RUNNING: [Command; 9] = [
     Command::new(RUN_ALL, "Run All Tests").with_shortcut("Ctrl+R, A").with_icon("run-all-tests-in-view").with_agent_access(RUNS_PROGRAMS),
     Command::new(RUN_ALL_IN_VIEW, "Run All Tests In View")
         .with_shortcut("Ctrl+R, V")
@@ -180,6 +199,11 @@ pub(crate) const RUNNING: [Command; 8] = [
     Command::new(RUN_NOT_RUN, "Run Not Run Tests").with_shortcut("Ctrl+R, N").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_agent_access(RUNS_PROGRAMS),
     Command::new(RUN_PASSED, "Run Passed Tests").with_shortcut("Ctrl+R, P").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_agent_access(RUNS_PROGRAMS),
     Command::new(REPEAT_LAST_RUN, "Repeat Last Run").with_shortcut("Ctrl+R, L").with_icon("repeat-last-run").with_agent_access(RUNS_PROGRAMS),
+    Command::new(RUN_AT_CARET, "Run Tests")
+        .with_shortcut("Ctrl+R, T")
+        .with_shortcut_context(EDITOR_KEY_CONTEXT)
+        .with_icon("run-tests")
+        .with_agent_access(RUNS_PROGRAMS),
     Command::new(CANCEL, "Cancel").with_icon("cancel-build"),
 ];
 

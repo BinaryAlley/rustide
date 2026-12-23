@@ -5,14 +5,16 @@
 
 use std::{
     cell::{Cell, RefCell},
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
 
 use gpui::{App, AppContext as _, Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, TestAppContext, VisualTestContext, px, size};
 use rustide_commands::{Command, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_editor::StructureProvider;
 use rustide_host_protocol::MessageToHost;
 use rustide_test_explorer::{
     TestExplorerOptions, TestExplorerService, TestItem, TestReport, TestState,
@@ -20,11 +22,12 @@ use rustide_test_explorer::{
     register_test_explorer,
 };
 use rustide_testkit::Override;
+use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, CommandHandler, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, MainWindow, OptionsEntry,
     OutputService, SolutionBuildEvent, SolutionBuilds, SolutionService, StartingCommandHandler, StatePart, StateRegistry, StatusMessage, install_key_bindings,
-    register_docking_commands, register_document_editor, register_options_entry, register_shell_commands, register_shell_states,
+    open_main_at_place, register_docking_commands, register_document_editor, register_options_entry, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{
     HostLaunchOptions, OutputText,
@@ -213,6 +216,11 @@ impl TestExplorerShell {
 
     /// Opens a solution as `origin` does. Nothing is read from disk.
     pub(crate) fn open_solution_as(&mut self, origin: CommandOrigin) {
+        drop(self.open_solution_and_keep_the_load(origin));
+    }
+
+    /// Opens a solution as `origin` does, and returns its load, through which a test changes what the projects hold. Nothing is read from disk.
+    pub(crate) fn open_solution_and_keep_the_load(&mut self, origin: CommandOrigin) -> SampleSolutionLoad {
         let load = SampleSolutionLoad::new();
         let events = load.load();
         let solution = self.solution.clone();
@@ -223,6 +231,7 @@ impl TestExplorerShell {
         });
         load.finish_everything();
         self.context.run_until_parked();
+        load
     }
 
     /// Opens the solution file at `path` as a person does, and waits until it has loaded, for `limit` at most.
@@ -519,6 +528,41 @@ impl TestExplorerShell {
     /// Returns what the status bar says.
     pub(crate) fn status_bar(&self) -> String {
         self.context.read(|app| StatusMessage::text(app).to_string())
+    }
+
+    /// Opens the file at `path`, which need not exist, and returns its view.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the file does not open, which makes the test fail.
+    #[expect(clippy::expect_used, reason = "a document that does not open must fail the test that needs it")]
+    pub(crate) fn open_document(&mut self, path: &str) -> Entity<SampleDocument> {
+        let opened = self.context.update(|app| open_main_at_place(Path::new(path), None, app));
+        self.context.run_until_parked();
+        assert_eq!(opened, Ok(()), "{path} does not open");
+        self.opened.borrow().last().cloned().expect("the editor of the shell made a view")
+    }
+
+    /// Opens the file at `path`, which need not exist, and gives its document `text`, whose declarations `structure` knows.
+    pub(crate) fn open_document_with(&mut self, path: &str, text: &str, structure: Option<Arc<dyn StructureProvider>>) {
+        let view = self.open_document(path);
+        view.update(&mut self.context, |document, context| document.set_text(text, structure, context));
+        self.context.run_until_parked();
+    }
+
+    /// Puts the caret of the document that was opened last in the line `line`, `column` bytes in, both counted from 0.
+    ///
+    /// # Panics
+    ///
+    /// Panics when no document was opened, which makes the test fail.
+    #[expect(clippy::expect_used, reason = "a caret without a document must fail the test that puts it")]
+    pub(crate) fn put_caret(&mut self, line: usize, column: usize) {
+        let view = self.opened.borrow().last().cloned().expect("a document was opened");
+        view.update(&mut self.context, |document, context| {
+            document.caret = TextPosition::new(LineIndex::new(line), ByteOffset::new(column));
+            context.notify();
+        });
+        self.context.run_until_parked();
     }
 
     /// Returns the path of the active document and the line before its caret, counted from 0.

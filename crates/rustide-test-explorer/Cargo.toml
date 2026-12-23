@@ -16,9 +16,11 @@ async-channel.workspace = true
 gpui.workspace = true
 parking_lot.workspace = true
 rustide-commands.workspace = true
+rustide-editor.workspace = true
 rustide-host-protocol.workspace = true
 rustide-platform.workspace = true
 rustide-testkit = { workspace = true, optional = true }
+rustide-text.workspace = true
 rustide-theme.workspace = true
 rustide-user-interface.workspace = true
 rustide-workspace.workspace = true
@@ -27,9 +29,10 @@ tracing.workspace = true
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+rustide-editor = { workspace = true, features = ["fixtures"] }
+rustide-language.workspace = true
 rustide-test-explorer = { path = ".", features = ["fixtures"] }
 rustide-testkit.workspace = true
-rustide-text.workspace = true
 rustide-workspace = { workspace = true, features = ["fixtures"] }
 tempfile.workspace = true
 

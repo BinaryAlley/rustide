@@ -1,6 +1,6 @@
 //! The [`TestExplorerService`] type.
 
-use std::{mem, path::PathBuf, rc::Rc};
+use std::{mem, path::PathBuf, rc::Rc, sync::Arc};
 
 use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::{
     TestItem, TestReport,
+    result_text::ResultTexts,
     test_commands::{
         CLEAR_ALL_RESULTS, CLEAR_ALL_RESULTS_IN_VIEW, CLEAR_RESULTS, COLLAPSE, COLLAPSE_ALL, EXPAND, EXPAND_ALL, GO_TO_TEST, NOTHING_TO_ACT_ON, OPEN_TEST_LOG,
         RUNS_TESTS, SELECT,
@@ -236,6 +237,21 @@ impl TestExplorerService {
         let test = row.test.as_ref().ok_or_else(|| format!("{} is a group, not a test.", row.name))?;
         let (path, line) = test.source.clone().ok_or_else(|| format!("The source of {} is not known.", test.fully_qualified_name))?;
         Ok((path, SourcePosition { line, column: None }))
+    }
+
+    /// Returns the texts of the result of the test that `test.go-to-stack-entry` acts on: the one of the row that a command with `arguments` acts on.
+    /// `None` when the test has no result.
+    ///
+    /// # Errors
+    ///
+    /// Returns what to tell whoever ran the command when it acts on no row, on several, or on a group.
+    pub(crate) fn result_texts_of(&self, arguments: &CommandArguments) -> Result<Option<&Arc<ResultTexts>>, String> {
+        let rows = self.rows_of(arguments)?;
+        let [row] = rows.as_slice() else { return Err("Go To Stack Trace Entry needs one selected test.".to_owned()) };
+        if row.test.is_none() {
+            return Err(format!("{} is a group, not a test.", row.name));
+        }
+        Ok(row.texts.as_ref())
     }
 
     /// Returns the long state `test-explorer.tests`: the rows of `part` with all that the list shows of each (TESTEXP-112).

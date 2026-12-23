@@ -12,6 +12,7 @@ use crate::{
     run_selection::{RunScope, RunSelection, TestName},
     run_tally::RunTally,
     test_model::TestModel,
+    test_place::TestPlace,
     test_progress::TestProgress,
     test_rows::{RowKind, TestRow, TestRows},
 };
@@ -493,6 +494,136 @@ fn select_when_a_scope_names_tests_should_return_those_tests() {
     assert_eq!(named(by_name), Some(vec![name_of(&adds)]));
     assert!(by_no_name.is_empty());
     assert_eq!(same, earlier);
+}
+
+/// The file of the class `ScoreTests` in the tests of places.
+const SCORE_FILE: &str = "/shop/Shop.Tests/ScoreTests.cs";
+
+/// Returns a test of the namespace `namespace` and the class `class` of [`PROJECT`], whose method is `method` and whose source is in `file`.
+fn test_at(fixture: &mut TestItemFixture, namespace: Option<&str>, class: &str, method: &str, file: Option<&str>) -> TestItem {
+    fixture.create_with(TestItemOverrides {
+        project_path: Override::Fixed(PathBuf::from(PROJECT)),
+        target_framework: Override::Fixed("net11.0".to_owned()),
+        namespace_name: Override::Fixed(namespace.map(str::to_owned)),
+        class_name: Override::Fixed(Some(class.to_owned())),
+        method_name: Override::Fixed(Some(method.to_owned())),
+        name: Override::Fixed(method.to_owned()),
+        source: Override::Fixed(file.map(|path| (PathBuf::from(path), 10))),
+        ..TestItemOverrides::default()
+    })
+}
+
+/// Returns the place in the file `file` at which the caret is in the method `method_name` of the type `type_name`, as far as these are given.
+fn place_in(file: &str, type_name: Option<&str>, method_name: Option<&str>) -> RunScope {
+    RunScope::Place(TestPlace { file: PathBuf::from(file), type_name: type_name.map(str::to_owned), method_name: method_name.map(str::to_owned) })
+}
+
+/// Returns a model with tests in two files: in [`SCORE_FILE`] two cases of `ScoreTests.Counts`, `ScoreTests.Starts_at_zero`, a test of the class `Inner`
+/// inside `ScoreTests` and one of the class `ScoreTestsMore`; elsewhere `CartTests.Counts`, a test of a class `ScoreTests` without a namespace, and a test
+/// whose source nobody knows. Returns the tests in this order too.
+fn model_with_tests_in_files() -> (TestModel, [TestItem; 8]) {
+    let mut fixture = TestItemFixture::default();
+    let orders = Some("Shop.Tests.Orders");
+    let tests = [
+        TestItem { name: "Counts(points: 1)".to_owned(), ..test_at(&mut fixture, orders, "ScoreTests", "Counts", Some(SCORE_FILE)) },
+        TestItem { name: "Counts(points: 2)".to_owned(), ..test_at(&mut fixture, orders, "ScoreTests", "Counts", Some(SCORE_FILE)) },
+        test_at(&mut fixture, orders, "ScoreTests", "Starts_at_zero", Some(SCORE_FILE)),
+        test_at(&mut fixture, orders, "ScoreTests+Inner", "Counts", Some(SCORE_FILE)),
+        test_at(&mut fixture, orders, "ScoreTestsMore", "Counts", Some(SCORE_FILE)),
+        test_at(&mut fixture, orders, "CartTests", "Counts", Some("/shop/Shop.Tests/CartTests.cs")),
+        test_at(&mut fixture, None, "ScoreTests", "Counts", Some("/shop/Shop.Tests/Other.cs")),
+        test_at(&mut fixture, orders, "PriceTests", "Counts", None),
+    ];
+    let mut model = TestModel::default();
+    model.replace_tests(tests.to_vec());
+    (model, tests)
+}
+
+/// Returns the names of `tests`, sorted, as [`named`] returns those of a selection.
+fn names_of(tests: &[&TestItem]) -> Vec<TestName> {
+    let mut names: Vec<TestName> = tests.iter().map(|test| name_of(test)).collect();
+    names.sort();
+    names
+}
+
+/// Covers TESTEXP-031: a place in a method names the tests of that method of that class, every case of it, and no test of the same name elsewhere.
+#[test]
+fn select_when_a_place_is_in_a_test_method_should_return_every_case_of_that_method_only() {
+    // Arrange
+    let (mut model, [first_case, second_case, _starts, inner, ..]) = model_with_tests_in_files();
+
+    // Act
+    let of_the_method = model.select(&place_in(SCORE_FILE, Some("Shop.Tests.Orders.ScoreTests"), Some("Counts")));
+    let of_the_inner_method = model.select(&place_in(SCORE_FILE, Some("Shop.Tests.Orders.ScoreTests.Inner"), Some("Counts")));
+
+    // Assert
+    assert_eq!(named(of_the_method), Some(names_of(&[&first_case, &second_case])));
+    assert_eq!(named(of_the_inner_method), Some(names_of(&[&inner])), "a class inside a class is written with a plus sign by the test frameworks");
+}
+
+/// Covers TESTEXP-031: a place in a class and in no test method names the tests of that class and of the classes inside it, wherever their sources are,
+/// and none of a class whose name only begins like it or that is in another namespace.
+#[test]
+fn select_when_a_place_is_in_no_test_method_should_return_the_tests_of_the_class_and_of_the_classes_inside_it() {
+    // Arrange
+    let (mut model, [first_case, second_case, starts, inner, _more, _cart, without_namespace, _unknown]) = model_with_tests_in_files();
+    let of_the_class = Some(names_of(&[&first_case, &second_case, &starts, &inner]));
+
+    // Act
+    let outside_a_method = model.select(&place_in(SCORE_FILE, Some("Shop.Tests.Orders.ScoreTests"), None));
+    let in_a_method_without_tests = model.select(&place_in(SCORE_FILE, Some("Shop.Tests.Orders.ScoreTests"), Some("Helper")));
+    let in_a_class_without_namespace = model.select(&place_in("/shop/Shop.Tests/Other.cs", Some("ScoreTests"), None));
+
+    // Assert
+    assert_eq!(named(outside_a_method), of_the_class);
+    assert_eq!(named(in_a_method_without_tests), of_the_class);
+    assert_eq!(named(in_a_class_without_namespace), Some(names_of(&[&without_namespace])));
+}
+
+/// Covers TESTEXP-031: a place outside of a class, or in a class without tests, names the tests whose source is in the file, however the path of the file
+/// is written. A file without tests names none, and a test whose source nobody knows is in no file.
+#[test]
+fn select_when_a_place_is_in_no_class_with_tests_should_return_the_tests_of_the_file() {
+    // Arrange
+    let (mut model, [first_case, second_case, starts, inner, more, ..]) = model_with_tests_in_files();
+    let of_the_file = Some(names_of(&[&first_case, &second_case, &starts, &inner, &more]));
+    let written_differently = if cfg!(windows) { "\\shop\\Shop.Tests\\scoretests.cs" } else { "/shop//Shop.Tests/./ScoreTests.cs" };
+
+    // Act
+    let outside_a_class = model.select(&place_in(SCORE_FILE, None, None));
+    let in_a_class_without_tests = model.select(&place_in(SCORE_FILE, Some("Shop.Tests.Orders.Unrelated"), Some("Counts")));
+    let by_another_spelling = model.select(&place_in(written_differently, None, None));
+    let in_a_file_without_tests = model.select(&place_in("/shop/Shop.Tests/Prices.cs", Some("Shop.Tests.Orders.Prices"), None));
+    let in_no_file = model.select(&place_in("", None, None));
+
+    // Assert
+    assert_eq!(named(outside_a_class), of_the_file);
+    assert_eq!(named(in_a_class_without_tests), of_the_file);
+    assert_eq!(named(by_another_spelling), of_the_file);
+    assert!(in_a_file_without_tests.is_empty() && in_no_file.is_empty());
+}
+
+/// Covers TESTEXP-031: type parameters are no part of a name. A test framework writes a class with them as its name and their number, and the place has
+/// the name alone.
+#[test]
+fn select_when_a_class_has_type_parameters_should_take_its_name_without_their_number() {
+    // Arrange
+    let mut fixture = TestItemFixture::default();
+    let in_the_box = test_at(&mut fixture, Some("Shop"), "Box`1", "Holds", Some("/shop/Box.cs"));
+    let inside_the_box = test_at(&mut fixture, Some("Shop"), "Box`1+Lid`2", "Closes", Some("/shop/Box.cs"));
+    let in_the_boxes = test_at(&mut fixture, Some("Shop"), "Boxes", "Holds", Some("/shop/Boxes.cs"));
+    let mut model = TestModel::default();
+    model.replace_tests(vec![in_the_box.clone(), inside_the_box.clone(), in_the_boxes]);
+
+    // Act
+    let of_the_method = model.select(&place_in("/shop/Box.cs", Some("Shop.Box"), Some("Holds")));
+    let of_the_class = model.select(&place_in("/shop/Box.cs", Some("Shop.Box"), None));
+    let of_the_class_inside = model.select(&place_in("/shop/Box.cs", Some("Shop.Box.Lid"), None));
+
+    // Assert
+    assert_eq!(named(of_the_method), Some(names_of(&[&in_the_box])));
+    assert_eq!(named(of_the_class), Some(names_of(&[&in_the_box, &inside_the_box])));
+    assert_eq!(named(of_the_class_inside), Some(names_of(&[&inside_the_box])));
 }
 
 /// Covers TESTEXP-033, TESTEXP-024 and TESTEXP-130: the tests of a run wait, then run, then have their result, and the groups above them show that; the

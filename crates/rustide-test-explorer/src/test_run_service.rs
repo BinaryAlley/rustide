@@ -23,9 +23,10 @@ use crate::{
     ended_run::{EndedRun, RunEnding},
     run_selection::{RunScope, RunSelection},
     run_tally::RunTally,
-    test_commands::{CANCEL, REPEAT_LAST_RUN, RUN, RUN_FAILED, RUN_NOT_RUN, RUN_PASSED, RUNNING},
+    test_commands::{CANCEL, REPEAT_LAST_RUN, RUN, RUN_AT_CARET, RUN_FAILED, RUN_NOT_RUN, RUN_PASSED, RUNNING},
     test_host_run::{EndOnDrop, TestHostEnding, TestHostEvent, TestHostOutput, TestHostRequest, TestHostRun},
     test_model::TestModel,
+    test_place::CaretPlace,
 };
 
 /// The name of the output that finding and running tests write to (TESTEXP-037).
@@ -54,6 +55,9 @@ const CANCEL_BUILD: CommandId = CommandId::new("build.cancel");
 
 /// The solution file with the configuration and the platform that a host is asked about.
 type SolutionTarget = (String, Option<String>, Option<String>);
+
+/// What picks the tests of a run out of all tests, where the tests are asked: on a background thread.
+type TestSelector = Box<dyn FnOnce(&mut TestModel) -> RunSelection + Send>;
 
 /// What a run, or finding tests, is doing (TESTEXP-112).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -341,6 +345,18 @@ impl TestRunService {
         }
     }
 
+    /// Returns what picks the tests that the command `id` with `arguments` is to run out of the tests as they are when it is asked. For the tests at the
+    /// caret (TESTEXP-031) the caret and its text are taken here, on the UI thread, and the declarations around it are looked for where the tests are
+    /// asked, on a background thread, since that reads the whole text (AGENTS.md rule 24).
+    fn selector_of(&self, id: CommandId, arguments: &CommandArguments, app: &App) -> Result<TestSelector, String> {
+        if id == RUN_AT_CARET {
+            let caret = CaretPlace::of_active_document(app)?;
+            return Ok(Box::new(move |model| model.select(&RunScope::Place(caret.test_place()))));
+        }
+        let scope = self.scope_of(id, arguments, app)?;
+        Ok(Box::new(move |model| model.select(&scope)))
+    }
+
     /// Returns the next serial of work.
     const fn next_serial(&mut self) -> u64 {
         self.last_serial = self.last_serial.saturating_add(1);
@@ -372,7 +388,7 @@ impl TestRunService {
         if self.is_running() {
             return Err("Tests are running already.".to_owned());
         }
-        let scope = self.scope_of(id, arguments, context)?;
+        let select = self.selector_of(id, arguments, context)?;
         let build_number = match CommandDispatcher::run(BUILD_SOLUTION, &CommandArguments::default(), context) {
             CommandOutcome::Started { operation } => Some(operation),
             CommandOutcome::Failed { message } => return Err(message),
@@ -382,7 +398,7 @@ impl TestRunService {
         };
         // Tests that are only being found give way: the build replaces the files that they are found in.
         self.give_up_active(context);
-        let asked = self.tests.read(context).ask(move |model| model.select(&scope));
+        let asked = self.tests.read(context).ask(select);
         self.last_number = self.last_number.saturating_add(1);
         let mut work = ActiveWork::new(self.next_serial(), Some(self.last_number), RunPhase::Building);
         work.build_number = build_number;

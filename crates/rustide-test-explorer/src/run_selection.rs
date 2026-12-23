@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use rustide_host_protocol::TestProjectSelection;
 
-use crate::TestState;
+use crate::{TestState, test_place::TestPlace};
 
 /// What names a test among all: its project, the framework and its identifier.
 pub(crate) type TestName = (PathBuf, String, String);
@@ -22,6 +22,8 @@ pub(crate) enum RunScope {
     Names(Vec<String>),
     /// The tests of an earlier run.
     Same(RunSelection),
+    /// The tests at this place of a source file: those of the method around it, or else of its class, or else of its file (TESTEXP-031).
+    Place(TestPlace),
 }
 
 /// Which tests a run covers.

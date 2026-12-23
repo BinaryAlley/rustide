@@ -66,7 +66,8 @@ fn answer_request_when_reading_the_context_menu_should_list_its_commands_and_omi
         ("edit.go-to-implementation", "Go To Implementation", Some("Ctrl+F12"), true),
         ("edit.peek-definition", "Peek Definition", Some("Alt+F12"), true),
         ("edit.quick-actions", "Quick Actions and Refactorings...", Some("Ctrl+."), false),
-        ("editor.run-tests", "Run Tests", Some("Ctrl+R, T"), false),
+        ("editor.run-tests", "Run Tests", Some("Ctrl+R, T"), true),
+        ("editor.debug-tests", "Debug Tests", Some("Ctrl+R, Ctrl+T"), false),
     ];
     for (id, label, shortcut, is_implemented) in expected_commands {
         let found = find_command(id).expect("the command is registered");

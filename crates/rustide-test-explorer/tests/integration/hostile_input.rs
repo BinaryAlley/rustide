@@ -8,6 +8,7 @@ use rustide_test_explorer::{
     fixtures::{TestItemFixture, TestItemOverrides},
 };
 use rustide_testkit::Override;
+use rustide_workspace::fixtures::SampleSolutionLoad;
 use serde_json::{Value, json};
 
 use crate::test_explorer_shell::{EXPAND_ALL, GO_TO_TEST, PROJECT, SELECT, TestExplorerShell, report_of, sample_tests, text_in};
@@ -106,4 +107,69 @@ fn run_when_the_arguments_are_hostile_should_fail_and_change_nothing() {
     assert_eq!((shell.names(), shell.selected()), before);
     assert_eq!(shell.active_document(), None);
     assert_eq!(shell.window_state("openMenu"), Value::Null);
+}
+
+/// Covers TESTEXP-052, TESTEXP-130 and AGENTS.md rule 30: a stack trace of very many lines or of one very long line, with places that are none, with
+/// control characters or with a file outside of the solution is shown as far as it is kept, has no link, and nothing of it can be opened.
+#[test]
+fn report_when_a_stack_trace_is_hostile_should_show_no_link_and_open_nothing() {
+    // Arrange
+    let tests = sample_tests();
+    let mut shell = TestExplorerShell::with_sample_tests().expect("the shell can be set up");
+    let _window = shell.open_window();
+    let outside = if cfg!(windows) { "C:/Windows/win.ini" } else { "/etc/passwd" };
+    let traces = [
+        "   at Shop.Cart.Add()\n".repeat(50_000),
+        format!("   at Shop.Cart.Add() in {}:line 14", "x".repeat(100_000)),
+        format!("   at Shop.Cart.Add() in {outside}:line 1"),
+        format!("   at Shop.Cart.Add() in {outside}/../../../../{outside}:line 1"),
+        format!("   at Shop.Cart.Add() in {outside}:line 4294967296"),
+        format!("   at Shop.Cart.Add() in \u{0}{outside}\u{0}:line \u{202e}1"),
+        format!("\u{202e}   at Shop.Cart.Add() in {outside}:line 1\u{2028}   at Shop.Cart.Add() in {outside}:line 2"),
+        "   at ".to_owned() + &"(".repeat(5_000) + &")".repeat(5_000),
+        "   at Shop.Cart.Add() in :line 1\n   at Shop.Cart.Add() in ::::line 1\n   at  () in :line".to_owned(),
+        "\n\n\r\n\n".to_owned(),
+    ];
+
+    for trace in traces {
+        // Act
+        shell.report(vec![TestReport { stack_trace: Some(trace.clone()), ..report_of(&tests, "Counts(points: 2)", TestState::Failed, 1, None) }]);
+        shell.select("Counts(points: 2)", "only");
+        let details = shell.window_state("details");
+        let lines = details.get("stackTraceLines").and_then(Value::as_array).cloned();
+        let opened = shell.run("test.go-to-stack-entry", &[("entry", "0")]);
+
+        // Assert
+        let start: String = trace.chars().take(40).collect();
+        assert!(lines.is_some(), "the details list no lines for {start:?}");
+        let lines = lines.unwrap_or_default();
+        assert!(lines.len() <= 4_096, "{} lines are shown of {start:?}", lines.len());
+        assert!(lines.iter().all(|line| line.get("isLink") == Some(&json!(false))), "a line of {start:?} is a link");
+        assert!(matches!(&opened, CommandOutcome::Failed { message } if !message.is_empty()), "{start:?}: {opened:?}");
+    }
+    assert_eq!(shell.active_document(), None);
+}
+
+/// Covers TESTEXP-052 and AGENTS.md rule 30: an `entry` that is no place of a line fails with a sentence and opens nothing, although a line could be opened.
+#[test]
+fn go_to_stack_entry_when_the_entry_is_hostile_should_fail_and_open_nothing() {
+    // Arrange
+    let tests = sample_tests();
+    let shell = TestExplorerShell::with_sample_tests().expect("the shell can be set up");
+    let file = SampleSolutionLoad::new().project_file("Sample.Library", "Services/OrderService.cs");
+    let trace = format!("   at Sample.Library.Services.OrderService.Total() in {}:line 14", file.display());
+    shell.report(vec![TestReport { stack_trace: Some(trace), ..report_of(&tests, "Counts(points: 2)", TestState::Failed, 1, None) }]);
+    shell.select("Counts(points: 2)", "only");
+    let huge = "9".repeat(10_000);
+    let entries = ["18446744073709551616", huge.as_str(), " 0", "0 ", "0x0", "0.0", "1e0", "\u{ff10}", "0\u{0}", "0\n1", "../0", "zero"];
+
+    for entry in entries {
+        // Act
+        let outcome = shell.run("test.go-to-stack-entry", &[("entry", entry)]);
+
+        // Assert
+        assert!(matches!(&outcome, CommandOutcome::Failed { message } if !message.is_empty()), "{entry:?}: {outcome:?}");
+    }
+    assert_eq!(shell.active_document(), None);
+    assert_eq!(shell.run("test.go-to-stack-entry", &[("entry", "0")]), CommandOutcome::Completed, "the line can be opened");
 }

@@ -28,7 +28,7 @@ const CANCEL: &str = "test.cancel";
 ///
 /// Panics when the shell cannot be set up, which makes the test fail.
 #[expect(clippy::expect_used, reason = "a shell that cannot be set up must fail the test that needs it")]
-fn shell_with_found_tests() -> (TestExplorerShell, Vec<TestItem>) {
+pub(crate) fn shell_with_found_tests() -> (TestExplorerShell, Vec<TestItem>) {
     let mut shell = TestExplorerShell::new().expect("the shell can be set up");
     let tests = sample_tests();
     shell.open_solution_with(&tests);
@@ -36,14 +36,14 @@ fn shell_with_found_tests() -> (TestExplorerShell, Vec<TestItem>) {
 }
 
 /// Returns the identifiers of the tests of `tests` that the list names with one of `names`, sorted.
-fn identifiers_of(tests: &[TestItem], names: &[&str]) -> Vec<String> {
+pub(crate) fn identifiers_of(tests: &[TestItem], names: &[&str]) -> Vec<String> {
     let mut identifiers: Vec<String> = names.iter().map(|name| test_named(tests, name).identifier.clone()).collect();
     identifiers.sort();
     identifiers
 }
 
 /// Returns whether the run that goes on in `shell` has ended, also for the rows of the list.
-fn has_ended(shell: &TestExplorerShell) -> bool {
+pub(crate) fn has_ended(shell: &TestExplorerShell) -> bool {
     shell.wait_until(|waiting| waiting.run_state("isRunning") == json!(false))
 }
 
@@ -53,7 +53,7 @@ fn has_ended(shell: &TestExplorerShell) -> bool {
 ///
 /// Panics when the host is not listened to or the run does not end in time, which makes the test fail.
 #[expect(clippy::expect_used, reason = "a host that is not listened to must fail the test that plays it")]
-fn play_run(shell: &TestExplorerShell, tests: &[TestItem], names: &[&str], outcome: TestOutcome) -> MessageToHost {
+pub(crate) fn play_run(shell: &TestExplorerShell, tests: &[TestItem], names: &[&str], outcome: TestOutcome) -> MessageToHost {
     let (mut process, request) = shell.next_host();
     let all = names.iter().map(|name| result_of(test_named(tests, name), outcome, None)).collect();
     process.send(&run_started(u32::try_from(names.len()).unwrap_or(u32::MAX))).expect("the host is listened to");

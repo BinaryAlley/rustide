@@ -1,20 +1,30 @@
 //! The [`TestDetails`] type: what the Test Explorer says of the one selected row (TESTEXP-050 to TESTEXP-053).
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use gpui::{
-    App, Div, Font, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
+    AnyElement, App, Div, Font, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 use rustide_commands::CommandArguments;
 use rustide_theme::Theme;
 use rustide_user_interface::{CommandDispatcher, editor_font, icon, to_color};
 use serde_json::{Value, json};
 
-use crate::{TestExplorerService, TestState, result_text::ResultText, test_commands::GO_TO_TEST, test_duration::duration_text, test_rows::TestRow};
+use crate::{
+    TestExplorerService, TestState,
+    result_text::{ResultText, ResultTexts},
+    stack_trace::StackTraceLine,
+    test_commands::{GO_TO_STACK_ENTRY, GO_TO_TEST},
+    test_duration::duration_text,
+    test_rows::TestRow,
+};
 
 /// The debug selector of the link to the source of the test, which only tests use.
 const SOURCE_LINK: &str = "test-explorer-details-source";
+
+/// The identifier of a line of the stack trace that is a link, and the start of its debug selector, which ends in the line's place among the lines shown.
+const STACK_ENTRY_LINK: &str = "test-explorer-details-stack-entry";
 
 /// The states in the order in which the details of a group list them: that of their names (TESTEXP-053).
 const OUTCOME_ORDER: [TestState; 4] = [TestState::Failed, TestState::NotRun, TestState::Passed, TestState::Skipped];
@@ -47,9 +57,17 @@ impl TestDetails {
         }
     }
 
+    /// Returns the texts of the result of the test that the details show, or `None` when they show no test or the test has no result.
+    pub(crate) const fn texts(&self) -> Option<&Arc<ResultTexts>> {
+        match self {
+            Self::Test(row) => row.texts.as_ref(),
+            Self::Empty | Self::Group(_) => None,
+        }
+    }
+
     /// Returns the details as the window's state has them, with their buttons as `toolbar`. A text is given as far as it is kept, and a field beside it says
-    /// whether it was cut (TESTEXP-130).
-    pub(crate) fn state(&self, toolbar: &Value) -> Value {
+    /// whether it was cut (TESTEXP-130). `stack_trace` are the lines of the stack trace that the details show of a test (TESTEXP-052).
+    pub(crate) fn state(&self, toolbar: &Value, stack_trace: &[StackTraceLine]) -> Value {
         match self {
             Self::Empty => json!({ "kind": "empty", "toolbar": toolbar }),
             Self::Test(row) => {
@@ -60,7 +78,7 @@ impl TestDetails {
                 let texts = row.texts.as_deref();
                 let text_of = |text: Option<&ResultText>| text.map(|kept| kept.text.to_string());
                 let is_cut = |text: Option<&ResultText>| text.is_some_and(|kept| kept.is_cut);
-                let (message, stack_trace, standard_output) = (
+                let (message, stack_trace_text, standard_output) = (
                     texts.and_then(|all| all.message.as_ref()),
                     texts.and_then(|all| all.stack_trace.as_ref()),
                     texts.and_then(|all| all.standard_output.as_ref()),
@@ -76,8 +94,9 @@ impl TestDetails {
                     "duration": row.duration_microseconds.map(duration_text),
                     "message": text_of(message),
                     "isMessageCut": is_cut(message),
-                    "stackTrace": text_of(stack_trace),
-                    "isStackTraceCut": is_cut(stack_trace),
+                    "stackTrace": text_of(stack_trace_text),
+                    "isStackTraceCut": is_cut(stack_trace_text),
+                    "stackTraceLines": stack_trace.iter().map(stack_line_state).collect::<Vec<Value>>(),
                     "standardOutput": text_of(standard_output),
                     "isStandardOutputCut": is_cut(standard_output),
                 })
@@ -97,13 +116,13 @@ impl TestDetails {
         }
     }
 
-    /// Returns the details below their buttons, as they are drawn.
-    pub(crate) fn render(&self, theme: &Theme, window: &Window, app: &mut App) -> Div {
+    /// Returns the details below their buttons, as they are drawn, with `stack_trace` as the lines of the stack trace of a test (TESTEXP-052).
+    pub(crate) fn render(&self, stack_trace: &[StackTraceLine], theme: &Theme, window: &Window, app: &mut App) -> Div {
         let code = editor_font(&theme.fonts, window, app);
         let content = div().flex().flex_col().p(px(theme.metrics.test_explorer_details_inset.get())).text_color(to_color(theme.colors.text_primary));
         match self {
             Self::Empty => content,
-            Self::Test(row) => render_test(row, content, &code, theme, window),
+            Self::Test(row) => render_test(row, stack_trace, content, &code, theme, window),
             Self::Group(row) => render_group(row, content, &code, theme, window),
         }
     }
@@ -152,8 +171,8 @@ fn heading(text: &'static str, theme: &Theme) -> Div {
     line(theme).font_weight(FontWeight::BOLD).child(text)
 }
 
-/// Adds the details of the test `row` to `content`.
-fn render_test(row: &TestRow, content: Div, code: &Font, theme: &Theme, window: &Window) -> Div {
+/// Adds the details of the test `row` to `content`, with `stack_trace` as the lines of its stack trace.
+fn render_test(row: &TestRow, stack_trace: &[StackTraceLine], content: Div, code: &Font, theme: &Theme, window: &Window) -> Div {
     let test = row.test.as_deref();
     let name = test.map_or_else(|| row.name.clone(), |found| found.fully_qualified_name.clone());
     let source = test.and_then(|found| found.source.as_ref()).map(|(path, source_line)| {
@@ -170,23 +189,29 @@ fn render_test(row: &TestRow, content: Div, code: &Font, theme: &Theme, window: 
         .duration_microseconds
         .map(|microseconds| line(theme).child(icon("test-waiting", window)).child("Duration:").child(number(duration_text(microseconds), code, theme)));
     let texts = row.texts.as_deref();
-    let sections = [
-        ("Message:", texts.and_then(|all| all.message.as_ref())),
-        ("Stack Trace:", texts.and_then(|all| all.stack_trace.as_ref())),
-        ("Standard Output:", texts.and_then(|all| all.standard_output.as_ref())),
-    ];
+    let text_section = |label: &'static str, text: Option<&ResultText>| {
+        text.map(|kept| {
+            let lines = kept.text.lines().map(|shown| text_line(SharedString::from(shown.to_owned())).into_any_element());
+            render_section(label, lines, kept.is_cut, code, theme)
+        })
+    };
+    let stack_trace_section = texts.and_then(|all| all.stack_trace.as_ref()).map(|kept| {
+        let lines = stack_trace.iter().enumerate().map(|(entry, shown)| stack_line(entry, shown, theme));
+        render_section("Stack Trace:", lines, kept.is_cut, code, theme)
+    });
     content
         .child(heading("Test Detail Summary", theme))
         .child(line(theme).child(icon(row.state.icon(row.is_outdated), window)).child(name))
         .children(source)
         .children(duration)
-        .children(sections.into_iter().filter_map(|(label, text)| Some(render_text(label, text?, code, theme))))
+        .children(text_section("Message:", texts.and_then(|all| all.message.as_ref())))
+        .children(stack_trace_section)
+        .children(text_section("Standard Output:", texts.and_then(|all| all.standard_output.as_ref())))
 }
 
-/// Returns the section `label` of the details with the lines of `text` in the editor's font, unchanged (TESTEXP-051), and a note when the text was cut.
-fn render_text(label: &'static str, text: &ResultText, code: &Font, theme: &Theme) -> Div {
-    let lines = text.text.lines().map(|shown| div().flex_none().whitespace_nowrap().child(SharedString::from(shown.to_owned())));
-    let note = text.is_cut.then(|| div().flex_none().text_color(to_color(theme.colors.text_secondary)).child(CUT_NOTE));
+/// Returns the section `label` of the details with `lines` in the editor's font, and a note when the text that they are of was cut (TESTEXP-130).
+fn render_section(label: &'static str, lines: impl Iterator<Item = AnyElement>, is_cut: bool, code: &Font, theme: &Theme) -> Div {
+    let note = is_cut.then(|| div().flex_none().text_color(to_color(theme.colors.text_secondary)).child(CUT_NOTE));
     div()
         .flex()
         .flex_col()
@@ -194,6 +219,40 @@ fn render_text(label: &'static str, text: &ResultText, code: &Font, theme: &Them
         .child(line(theme).child(label))
         .child(div().flex().flex_col().font(code.clone()).text_size(px(theme.fonts.editor_size.get())).children(lines))
         .children(note)
+}
+
+/// Returns the line `text` of a text of the test framework, unchanged (TESTEXP-051).
+fn text_line(text: SharedString) -> Div {
+    div().flex_none().whitespace_nowrap().child(text)
+}
+
+/// Returns the line `shown` of the stack trace, which is the line `entry` among those shown: a link in the theme's color of links that opens its file
+/// when it is one, and plain text otherwise (TESTEXP-052).
+fn stack_line(entry: usize, shown: &StackTraceLine, theme: &Theme) -> AnyElement {
+    let text = text_line(shown.text.clone());
+    if shown.link().is_none() {
+        return text.into_any_element();
+    }
+    text.id((STACK_ENTRY_LINK, entry))
+        .debug_selector(move || format!("{STACK_ENTRY_LINK}-{entry}"))
+        .cursor_pointer()
+        .text_color(to_color(theme.colors.link_text))
+        .on_click(move |_, _, click_app| {
+            click_app.defer(move |app| drop(CommandDispatcher::run(GO_TO_STACK_ENTRY, &CommandArguments::default().with("entry", entry.to_string()), app)));
+        })
+        .into_any_element()
+}
+
+/// Returns the line `shown` of the stack trace as the window's state lists it: its text, the file and the line that it names, and whether it is a link.
+fn stack_line_state(shown: &StackTraceLine) -> Value {
+    let place = shown.place.as_ref();
+    let text: &str = &shown.text;
+    json!({
+        "text": text,
+        "file": place.map(|(file, _)| file.display().to_string()),
+        "line": place.map(|(_, line)| *line),
+        "isLink": shown.is_link,
+    })
 }
 
 /// Adds the details of the group `row` to `content`.

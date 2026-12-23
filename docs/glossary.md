@@ -466,6 +466,12 @@ this list (see `docs/technical/templates/RustConventions.md`).
   and runs them; it has a number that no other run has while Rustide runs.
 - **Run scope**: what a command says of the tests to run, before anybody has looked which those are (`RunScope`); the
   **run selection** is the tests it turned out to be (`RunSelection`), which Repeat Last Run uses again.
+- **Test place**: a place in a source file as the tests are asked for it: the file, the type around the place and the
+  method around it (`TestPlace`). It comes from the **caret place**, the caret of a document with the text it is in
+  (`CaretPlace`), and names the tests that Run Tests runs in the editor.
+- **Stack trace line**: a line of the stack trace of a failed test, as the details show it (`StackTraceLine`). An
+  **entry** is a line that names a method; it has a **place** when it also names a file and a line, and is a **link**
+  when that file belongs to the open solution.
 - **Tally**: how far a run is, counted from the rows of the list: how many of its tests passed, failed and were skipped
   (`RunTally`).
 - **Test process**: the host in its test mode (`HostLaunchOptions::for_tests`, `TestSession`), started to find or to run

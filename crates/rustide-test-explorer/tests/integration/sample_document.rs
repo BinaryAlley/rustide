@@ -1,10 +1,15 @@
-//! [`SampleDocument`]: a document editor's view that only has a caret.
+//! [`SampleDocument`]: a document editor's view that only has a caret, and a text when a test gives it one.
 
-use std::path::{Path, PathBuf};
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use gpui::{App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Styled as _, Task, Window, div};
-use rustide_text::{ByteOffset, LineIndex, TextPosition};
-use rustide_user_interface::DocumentView;
+use gpui::{App, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Render, SharedString, Styled as _, Task, Window, div};
+use rustide_editor::{StructureProvider, TextMarks};
+use rustide_text::{Bias, ByteOffset, LineIndex, TextPosition, TextSnapshot, TextVersion};
+use rustide_user_interface::{CornerBox, DocumentView, ScrollPlace, TextMarkKind, TextSurface, TextSurfaceFocus, TextSurfaceHandle};
 use serde_json::Value;
 
 /// A document view for any file, which shows nothing and remembers where its caret was put.
@@ -15,12 +20,23 @@ pub(crate) struct SampleDocument {
     pub(crate) focus_handle: FocusHandle,
     /// Where its caret is.
     pub(crate) caret: TextPosition,
+    /// Its text, once a test has given it one. Until then it is like a document whose file is still being read.
+    text: Option<TextSnapshot>,
+    /// What knows the declarations of its text, when a test has given it that.
+    structure: Option<Arc<dyn StructureProvider>>,
 }
 
 impl SampleDocument {
-    /// Creates the view of the file at `path`, with the caret at its start.
+    /// Creates the view of the file at `path`, with the caret at its start and no text.
     pub(crate) fn new(path: PathBuf, context: &Context<'_, Self>) -> Self {
-        Self { path, focus_handle: context.focus_handle(), caret: TextPosition::new(LineIndex::new(0), ByteOffset::new(0)) }
+        Self { path, focus_handle: context.focus_handle(), caret: TextPosition::new(LineIndex::new(0), ByteOffset::new(0)), text: None, structure: None }
+    }
+
+    /// Gives the document `text`, whose declarations `structure` knows.
+    pub(crate) fn set_text(&mut self, text: &str, structure: Option<Arc<dyn StructureProvider>>, context: &mut Context<'_, Self>) {
+        self.text = Some(TextSnapshot::new(text, TextVersion::new(1)));
+        self.structure = structure;
+        context.notify();
     }
 }
 
@@ -70,4 +86,53 @@ impl DocumentView for SampleDocument {
     fn line_text(&self, _line: LineIndex) -> Option<String> {
         Some(" ".repeat(80))
     }
+
+    fn text_snapshot(&self) -> Option<TextSnapshot> {
+        self.text.clone()
+    }
+
+    fn text_surface(view: &Entity<Self>) -> Option<TextSurfaceHandle> {
+        Some(TextSurfaceHandle::new(view))
+    }
+}
+
+/// Only what a feature reads of a text is here: the text, the caret and what knows the declarations. Nothing is drawn, so nothing is in view, marked or
+/// scrolled.
+impl TextSurface for SampleDocument {
+    fn text_snapshot(&self) -> Option<TextSnapshot> {
+        self.text.clone()
+    }
+
+    fn map_offset(&self, offset: ByteOffset, _version: TextVersion, _bias: Bias) -> Option<ByteOffset> {
+        Some(offset)
+    }
+
+    fn selected_range(&self) -> Option<Range<ByteOffset>> {
+        let caret = self.text.as_ref()?.offset_of(self.caret);
+        Some(caret..caret)
+    }
+
+    fn structure_provider(&self) -> Option<Arc<dyn StructureProvider>> {
+        self.structure.clone()
+    }
+
+    fn visible_range(&self) -> Option<Range<ByteOffset>> {
+        None
+    }
+
+    fn select_range(&mut self, _range: Range<ByteOffset>, _context: &mut Context<'_, Self>) {}
+
+    fn show_range(&mut self, _range: Range<ByteOffset>, _context: &mut Context<'_, Self>) {}
+
+    fn scroll_place(&self) -> ScrollPlace {
+        ScrollPlace::new(0.0, 0.0)
+    }
+
+    fn scroll_to_place(&mut self, _place: ScrollPlace, _context: &mut Context<'_, Self>) {}
+
+    fn set_marks(&mut self, _kind: &'static TextMarkKind, _marks: Option<TextMarks>, _context: &mut Context<'_, Self>) {}
+
+    fn set_corner_box(&mut self, _corner_box: Option<CornerBox>, _context: &mut Context<'_, Self>) {}
+
+    fn focus(&mut self, _target: TextSurfaceFocus, _context: &mut Context<'_, Self>) {}
 }

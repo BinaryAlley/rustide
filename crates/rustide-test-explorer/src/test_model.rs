@@ -3,12 +3,13 @@
 use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash as _, Hasher as _},
-    mem,
+    iter, mem,
     path::PathBuf,
     sync::Arc,
 };
 
 use rustide_host_protocol::{DiscoveredTest, TestOutcome, TestResult};
+use rustide_platform::is_same_path;
 use rustide_user_interface::RowExpansion;
 
 use crate::{
@@ -16,6 +17,7 @@ use crate::{
     result_text::ResultTexts,
     run_selection::{RunScope, RunSelection, TestName},
     run_tally::RunTally,
+    test_place::TestPlace,
     test_progress::TestProgress,
     test_rows::{RowKind, TestRow, TestRows},
 };
@@ -82,6 +84,17 @@ struct TreeNode {
     end: usize,
     /// The test, for a row that is one.
     entry: Option<usize>,
+}
+
+/// How the class of a test stands to a type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TypeRelation {
+    /// The class is the type.
+    Same,
+    /// The class is inside the type, however deep.
+    Inside,
+    /// The class is another one.
+    Other,
 }
 
 /// What a row knows of the tests it stands for.
@@ -337,8 +350,33 @@ impl TestModel {
                 chosen.dedup();
                 chosen
             }
+            RunScope::Place(place) => self.entries_at(place),
         };
         RunSelection::Tests(places.into_iter().filter_map(|place| self.entries.get(place)).map(|entry| test_name(&entry.item)).collect())
+    }
+
+    /// Returns where the tests at `place` are among the tests: those of the method around it, every case of it; or else, when no test is one of that
+    /// method, those of the type around it and of the types inside that one; or else those whose source is in the file (TESTEXP-031).
+    fn entries_at(&self, place: &TestPlace) -> Vec<usize> {
+        let (mut of_the_method, mut of_the_type) = (Vec::new(), Vec::new());
+        for (position, entry) in self.entries.iter().enumerate() {
+            let relation = place.type_name.as_deref().map_or(TypeRelation::Other, |type_name| type_relation(&entry.item, type_name));
+            if relation == TypeRelation::Other {
+                continue;
+            }
+            of_the_type.push(position);
+            if relation == TypeRelation::Same && place.method_name.is_some() && entry.item.method_name == place.method_name {
+                of_the_method.push(position);
+            }
+        }
+        if !of_the_method.is_empty() {
+            return of_the_method;
+        }
+        if !of_the_type.is_empty() {
+            return of_the_type;
+        }
+        let is_in_the_file = |entry: &TestEntry| entry.item.source.as_ref().is_some_and(|(file, _)| is_same_path(file, &place.file));
+        self.entries.iter().enumerate().filter(|(_, entry)| is_in_the_file(entry)).map(|(position, _)| position).collect()
     }
 
     /// Begins to run the tests of `selection` in the run `number`: each of them waits for its turn, and its result so far is outdated until the run brings
@@ -532,6 +570,30 @@ impl TestModel {
 /// Returns what names `test` among all tests.
 fn test_name(test: &TestItem) -> TestName {
     (test.project_path.clone(), test.target_framework.clone(), test.identifier.clone())
+}
+
+/// Returns how the class of `test` stands to the type with the full name `type_name`, which is written with dots and without type parameters. A test
+/// framework writes a class inside a class after a plus sign, and a class with type parameters with a backtick and their number: `Box`1+Lid`2` in the
+/// namespace `Shop` is the type `Shop.Box.Lid`. Nothing is copied to compare the two, since every test is asked.
+fn type_relation(test: &TestItem, type_name: &str) -> TypeRelation {
+    let Some(class_name) = test.class_name.as_deref() else { return TypeRelation::Other };
+    let namespace = test.namespace_name.as_deref().filter(|name| !name.is_empty());
+    let mut is_in_number = false;
+    let class = class_name.chars().filter_map(|character| {
+        let is_skipped = character == '`' || (is_in_number && character.is_ascii_digit());
+        is_in_number = is_skipped;
+        (!is_skipped).then_some(if character == '+' { '.' } else { character })
+    });
+    let mut written = namespace.into_iter().flat_map(|name| name.chars().chain(iter::once('.'))).chain(class);
+    let mut wanted = type_name.chars();
+    loop {
+        match (wanted.next(), written.next()) {
+            (None, None) => return TypeRelation::Same,
+            (None, Some('.')) => return TypeRelation::Inside,
+            (Some(asked), Some(found)) if asked == found => {}
+            (None | Some(_), _) => return TypeRelation::Other,
+        }
+    }
 }
 
 /// Returns the test that a host named as `test` for the project and framework `pair`.
