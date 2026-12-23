@@ -9,6 +9,11 @@ use std::{
 
 use rustide_platform::hide_console_window;
 
+use crate::{
+    clean_text::{LINE_LIMIT, clean_line},
+    error::EngineError,
+};
+
 /// The names of the client programs that Rustide looks for, in this order (CONTAINERS-011).
 const CLIENT_NAMES: [&str; 2] = ["docker", "podman"];
 
@@ -19,17 +24,27 @@ const CLIENT_VARIABLE: &str = "RUSTIDE_CONTAINER_CLIENT";
 /// runs is found.
 ///
 /// It is started without a shell, with its arguments as a list, without a console window and without input, so that it can neither ask anything nor wait for
-/// an answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// an answer. Two clients are equal when they are the same program, whoever named it.
+#[derive(Debug, Clone)]
 pub struct ContainerEngineClient {
     /// The program's path, or its name, which is then looked for where the operating system looks for programs.
     path: PathBuf,
+    /// Whether the environment variable named the program, so that the window names it when it cannot be started (CONTAINERS-017).
+    is_from_variable: bool,
 }
+
+impl PartialEq for ContainerEngineClient {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path
+    }
+}
+
+impl Eq for ContainerEngineClient {}
 
 impl ContainerEngineClient {
     /// Creates the client at `path`.
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self { path: path.into(), is_from_variable: false }
     }
 
     /// Returns the clients that a terminal would run, in the order in which Rustide tries them (CONTAINERS-011).
@@ -46,7 +61,16 @@ impl ContainerEngineClient {
     /// Returns the clients that Rustide tries when the variable that names the client holds `named`: that program alone, whether it is a path, a name or
     /// nothing at all, and the installed ones when the variable is not set.
     pub(crate) fn from_variable(named: Option<OsString>) -> Vec<Self> {
-        named.map_or_else(Self::installed, |program| vec![Self::new(program)])
+        named.map_or_else(Self::installed, |program| vec![Self { is_from_variable: true, ..Self::new(program) }])
+    }
+
+    /// Returns what to say when none of `clients` can be started: the program that the environment variable names, cleaned, when it named one, and
+    /// otherwise the programs that Rustide looks for (CONTAINERS-016, CONTAINERS-113).
+    pub(crate) fn missing(clients: &[Self]) -> EngineError {
+        match clients.iter().find(|client| client.is_from_variable) {
+            Some(client) => EngineError::NoNamedClient { program: clean_line(&client.path.to_string_lossy(), LINE_LIMIT) },
+            None => EngineError::NoClient,
+        }
     }
 
     /// Returns the command that runs the client with `arguments`, with no input and with both of its outputs piped.

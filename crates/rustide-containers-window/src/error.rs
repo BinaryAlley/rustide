@@ -9,6 +9,12 @@ pub(crate) enum EngineError {
     /// None of the client programs can be started (CONTAINERS-115).
     #[error("No container engine client was found. Rustide looks for the programs docker and podman.")]
     NoClient,
+    /// The only client that Rustide tries, the one that the environment variable names, cannot be started (CONTAINERS-017).
+    #[error("No container engine client was found. RUSTIDE_CONTAINER_CLIENT {}, and Rustide looks for no other.", named_client(.program))]
+    NoNamedClient {
+        /// What the variable names, cleaned (CONTAINERS-113). It may be empty.
+        program: String,
+    },
     /// The client ended with an error code, or was ended from outside (CONTAINERS-116, CONTAINERS-117).
     #[error("The container engine did not answer. It may not be running.")]
     Failed {
@@ -34,7 +40,12 @@ impl EngineError {
     pub(crate) fn client_error(&self) -> Option<&str> {
         match self {
             Self::Failed { client_error } if !client_error.is_empty() => Some(client_error),
-            Self::Failed { .. } | Self::NoClient | Self::TimedOut | Self::TooMuchOutput | Self::NotUnderstood | Self::RefusedName => None,
+            Self::Failed { .. } | Self::NoClient | Self::NoNamedClient { .. } | Self::TimedOut | Self::TooMuchOutput | Self::NotUnderstood | Self::RefusedName => None,
         }
     }
+}
+
+/// Returns what the environment variable that names the client does when its value is `program`.
+fn named_client(program: &str) -> String {
+    if program.is_empty() { "is set but names no program".to_owned() } else { format!("names the program {program}") }
 }

@@ -2,6 +2,7 @@
 //! CONTAINERS-110, CONTAINERS-111, CONTAINERS-115 to CONTAINERS-117).
 
 use std::{
+    ffi::OsString,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -193,4 +194,28 @@ fn finish_when_the_run_was_ended_before_it_began_should_start_no_program() {
     // Assert
     assert_eq!(output.err(), Some(EngineError::Failed { client_error: String::new() }), "a run that was ended fails without a text of the client");
     assert_eq!(program.calls().expect("the runs can be read"), Vec::<String>::new());
+}
+
+/// Covers CONTAINERS-016 and CONTAINERS-017: when the client that the environment variable names cannot be started, the run names that program, cleaned, and
+/// not the two that Rustide did not look for.
+#[test]
+fn finish_when_the_client_that_the_variable_names_cannot_be_started_should_name_that_program() {
+    // Arrange
+    let named = "No container engine client was found. RUSTIDE_CONTAINER_CLIENT names the program this-program-does-not-exist-anywhere, and Rustide looks for no other.";
+    let unnamed = "No container engine client was found. RUSTIDE_CONTAINER_CLIENT is set but names no program, and Rustide looks for no other.";
+    let cases = [
+        ("a program", "this-program-does-not-exist-anywhere", named),
+        ("a program with characters for a terminal", "this-program-\u{1b}[31mdoes-not-exist-\u{202e}anywhere", named),
+        ("nothing", "", unnamed),
+        ("only what cleaning removes", "\u{1b}[31m\u{202e}", unnamed),
+    ];
+
+    for (case, value, expected) in cases {
+        // Act
+        let clients = ContainerEngineClient::from_variable(Some(OsString::from(value)));
+        let output = run(clients, &["container", "ls"], 1_024).finish(&RunningClient::default());
+
+        // Assert
+        assert_eq!(output.err().map(|error| error.to_string()).as_deref(), Some(expected), "case: {case}");
+    }
 }
