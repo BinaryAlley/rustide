@@ -307,7 +307,8 @@ y 93 to 114 of the captures, the text begins at y 115 and the editor ends at y 9
     pane 418 px (maximized window); 174 px, 87 px and 59 px (window 325 px high); 80 px, 40 px and 12 px (window
     231 px high). Captures
     2026-12-23-17-37-08.png, 2026-12-23-17-48-36.png and 2026-12-23-17-50-32.png.
-    *Differs from SPLIT-002 and SPLIT-004* in what the two halves are: there both panes get the same height.
+    *Differs from SPLIT-004* in what the two halves are: it takes them from SPLIT-002, where both panes get the same
+    height. The double click on the split button itself (SPLIT-002) was not tried.
 11. What does a press and release on the divider do when the pointer does not move?
     **Observed 2026-12-23:** Nothing. Captures taken before the press, while the button was held for 0.7 s and after
     the release are the same pixel for pixel, but for the caret's blinking; the divider gets no highlight while
