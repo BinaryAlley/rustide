@@ -186,6 +186,12 @@ The contract for features, an extension point (AGENTS.md rule 57). All of it is 
   Save" needs both, so the prompt before exiting is a kind of its own, `documents.save-changes-before-exit`. The check
   comes first, at the place ADR 0006 names,
   and a refused answer leaves the question open.
+- **QUESTION-070** (stage 1) — **An answer that cannot be carried out leaves the question open** (decision, 2026-12-23).
+  Whoever answers, the feature that asked can refuse the answer before the question closes, for example because an agent's
+  answer would change a file outside the folders it may use (MCPOPTIONS-059). Then `window.answer-question` fails with the
+  feature's reason, nothing is done, and the question stays open as it was, under the same number, so that the person can
+  still answer it. The feature is asked on behalf of the one for whom things would go on after the answer. The way out is
+  never refused. What a permission forbids is checked before (QUESTION-062).
 - **QUESTION-063** (stage 1) — **Commands that ask.** A command that does something dangerous, such as deleting, needs
   its permission when it is run, so without it no question opens (GITBASE-087). A command that is harmless but can meet
   a question, such as closing a document, runs, and the question opens; the answers then need what QUESTION-062 says. No
