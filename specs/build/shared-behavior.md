@@ -76,7 +76,8 @@ both R1 and R2.
 - **BUILDBASE-004** (stage 1) — **A build never takes the keyboard focus.** Windows that a build brings forward
   (BUILD-050, BUILD-051) become the selected tab of their group, and slide out if they are auto-hidden. Typing in the editor goes on (decision). In the
   product an auto-hidden Output window slides out when a build starts and takes the focus, so what is typed then is lost
-  (observed).
+  (observed). There is one exception: when the build of a test run fails, the Error List takes the focus (TESTEXP-032 of
+  [../test/test-explorer.md](../test/test-explorer.md)).
 - **BUILDBASE-005** (stage 1) — **Places in the navigation history.** Going from a message or an entry to its line is a
   jump (NAVHIST-020). Output and Error List take part as Solution Explorer does: activating one records a place for it,
   and opening a line from it records the window with what was selected, then the document at the line (NAVHIST-024).

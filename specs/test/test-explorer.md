@@ -264,6 +264,19 @@ Each stage is useful alone, after the ones before it.
   outdated from then on (TESTEXP-025, decision). A build that somebody cancelled with the build's own Cancel counts the same, which is
   why the sentence says that the build did not succeed; Cancel of the Test Explorer during the build ends the run as
   cancelled (decision). Without a feature that builds, the tests run from the files as they are (decision).
+  - **While it builds and runs, no window comes to the front** and the focus stays where it is: the Test Explorer stays in
+    front from the click to the end of the run (observed 2026-12-23, open question 16). The build chooses its output in the
+    Output window (BUILD-050), but does not show that window, whatever the setting that shows it when a build starts says.
+    A build that somebody starts by itself shows it as before.
+  - **When its build fails**, the Error List comes to the front, also over the Test Explorer, and takes the keyboard focus.
+    No message box appears, and the Output window stays where it is (observed 2026-12-23, open question 17). This is the one
+    exception to BUILDBASE-004. While the setting that shows the Error List when a build fails is off, nothing comes to the
+    front (decision). While the user works in another program or answers a dialog, the Error List comes to the front of its
+    group and leaves the focus where it is (decision).
+  - **A run that an agent starts** takes neither the focus nor the front from the person (decision): when its build fails,
+    the Error List comes to the front of its group without the focus, as after a build, and stays where it is when it would
+    cover, or slide in, the window that the person works in. The status line and the status bar say what happened all the
+    same.
 - **TESTEXP-033** (stage 1) — **Results appear as they arrive**: each test's row, the groups above it, the counters, the
   details and the status line (observed). The window stays usable meanwhile (AGENTS.md rule 24).
 - **TESTEXP-034** (stage 1) — **Cancel** stops the test processes at once (observed: within 1.5 s). Tests that finished
@@ -274,7 +287,8 @@ Each stage is useful alone, after the ones before it.
 - **TESTEXP-036** (stage 1) — **A test process that ends by itself or hangs** does not harm Rustide: the tests not yet
   finished are shown as failed with a message that says the process ended, and Cancel always works (decision).
 - **TESTEXP-037** (stage 1) — The run's whole output goes to the Output window as an output named "Tests" (OUTPUT-010;
-  decision).
+  decision). A run neither shows the Output window nor chooses this output in it: after a run that built, the output of the
+  build is the chosen one (observed 2026-12-23, open question 16).
 - **TESTEXP-038** (stage 1) — **Tests are found and run outside the frontend and outside the language services**, each
   time in a host process of its own that the frontend only talks to over the host protocol (TESTEXP-120), like a build
   (BUILDBASE-020, BUILDBASE-021). Nothing on the UI thread waits for it. Coloring, the completion list and loading
@@ -819,8 +833,7 @@ to THEMEDARK-307).
       the group at once, over the Test Explorer, without giving it the focus; it first showed the output that was
       chosen ("Tests") and then changed to "Build". Captures 2026-12-23-18-13-38.png and 2026-12-23-18-13-44.png.
       The option that decides whether a build shows the Output window was not looked at.
-    This matches TESTEXP-037 (an output named "Tests"). No requirement says yet that a run leaves the Output window
-    where it is; TESTEXP-032 could say so.
+    TESTEXP-032 and TESTEXP-037 say this now.
 17. A run whose build fails, in the same arrangement: what comes to the front, and what does the Test Explorer say?
     **Observed 2026-12-23** (as in 16; the changed source file called a method that does not exist):
     - **The Error List comes to the front of the tab group, over the Test Explorer, and gets the focus** (its title
@@ -838,8 +851,8 @@ to THEMEDARK-307).
       got three lines for this run: the sentence of the status line, a line that names the option which changes
       this behavior (in the options under Projects and Solutions, Build and Run: what to do on a run when the build
       has errors), and the first sentence once more. Captures 2026-12-23-18-15-09.png and 2026-12-23-18-15-35.png.
-    This matches TESTEXP-032. Not in it: the Error List takes the keyboard focus, and the aborted run counts as one
-    warning at the right of the status line (see open question 7).
+    TESTEXP-032 says this now. Not in it: the aborted run counts as one warning at the right of the status line (see open
+    question 7).
 18. Which red do the links of a stack trace have (TESTEXP-052)? None was measured, the theme has no red for links,
     and red text means not implemented in Rustide (THEMEDARK-108). Default: the theme's link color (THEMEDARK-177),
     like the link of the source line.
