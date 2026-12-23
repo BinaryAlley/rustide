@@ -11,6 +11,7 @@ use std::{
 
 use async_channel::Sender;
 use gpui::{App, AppContext as _, Context, Entity, Subscription};
+use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::LaunchRequest;
 use rustide_host_protocol::StartTarget;
 use rustide_user_interface::{
@@ -148,7 +149,9 @@ impl StartService {
         self.start_target_of(&project, &name, context)?;
         let build_number = self.build.update(context, BuildService::build_solution)?;
         self.last_number = self.last_number.saturating_add(1);
-        self.starts.push_front(StartRecord { number: self.last_number, kind, project, name, solution_path, build_number, state: StartState::Building });
+        let origin = CommandDispatcher::origin(context);
+        let state = StartState::Building;
+        self.starts.push_front(StartRecord { number: self.last_number, kind, project, name, solution_path, build_number, origin, state });
         self.starts.truncate(RECENT_START_COUNT);
         Self::tell(context);
         Ok(self.last_number)
@@ -205,7 +208,7 @@ impl StartService {
     /// Starts the program of the start `number` as its kind says, with the start target that is known now (STARTBAR-022).
     fn start_program(&mut self, number: u64, context: &mut Context<'_, Self>) {
         let Some(start) = self.starts.iter().find(|start| start.number == number) else { return };
-        let (kind, project, name) = (start.kind, start.project.clone(), start.name.clone());
+        let (kind, project, name, origin) = (start.kind, start.project.clone(), start.name.clone(), start.origin);
         let target = match self.start_target_of(&project, &name, context) {
             Ok(target) => target,
             Err(reason) => return self.give_up(number, reason, context),
@@ -222,7 +225,7 @@ impl StartService {
                     is_limited_to_user_code: true,
                     should_step_over_properties: true,
                 };
-                self.start_debugging(DebugStart { number, project, name, launch, connect: self.debugger_starter() }, context);
+                self.start_debugging(DebugStart { number, project, name, launch, connect: self.debugger_starter() }, origin, context);
             }
         }
     }
@@ -233,12 +236,13 @@ impl StartService {
         Box::new(move || connect())
     }
 
-    /// Begins the debugging session of `start`, which starts the debugger and hands it the program (DEBUGRUN-020). What comes of it, the service of
-    /// the session tells ([`Self::follow_debugger`]).
-    fn start_debugging(&mut self, start: DebugStart, context: &mut Context<'_, Self>) {
+    /// Begins the debugging session of `start` for `origin`, which starts the debugger and hands it the program (DEBUGRUN-020). What comes of it, the
+    /// service of the session tells ([`Self::follow_debugger`]).
+    fn start_debugging(&mut self, start: DebugStart, origin: CommandOrigin, context: &mut Context<'_, Self>) {
         let number = start.number;
         let debug = self.debug.clone();
-        match debug.update(context, |service, service_context| service.begin(start, service_context)) {
+        let begun = CommandDispatcher::run_for(context, origin, |app| debug.update(app, |service, service_context| service.begin(start, service_context)));
+        match begun {
             Ok(()) => {
                 if let Some(waiting) = self.starts.iter_mut().find(|waiting| waiting.number == number) {
                     waiting.state = StartState::Starting;
@@ -385,6 +389,8 @@ struct StartRecord {
     solution_path: PathBuf,
     /// The number of the build that the start waits for or has waited for.
     build_number: u64,
+    /// For whom it was started. The session that follows the build is begun for the same one (DEBUGRUN-081).
+    origin: CommandOrigin,
     /// How far it has come.
     state: StartState,
 }

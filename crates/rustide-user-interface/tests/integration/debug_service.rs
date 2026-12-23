@@ -10,13 +10,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{Context, Entity, Hsla, TestAppContext, VisualTestContext};
+use gpui::{App, Context, Entity, Hsla, TestAppContext, VisualTestContext};
+use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::{
     AdapterRequest, DebuggedThreadId, LaunchRequest,
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
 };
 use rustide_theme::Theme;
-use rustide_user_interface::{DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, OutputService, StatusMessage, to_color};
+use rustide_user_interface::{
+    CommandDispatcher, DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, OutputService, StatusMessage, to_color,
+};
 use rustide_workspace::{DebugStepKind, PausedFrames};
 use serde_json::{Value, json};
 
@@ -316,6 +319,35 @@ fn pause_resume_and_step_when_the_session_is_in_the_state_for_them_should_ask_th
         assert!(debugged.wait_until(|waiting| waiting.session().get("pauseCount") == Some(&json!(count))), "{kind:?}: {}", debugged.session());
         assert_eq!((debugged.session().get("state"), debugged.session().get("pauseReason")), (Some(&json!("paused")), Some(&json!("step"))));
         assert!(program.requests().contains(&request), "requests: {:?}", program.requests());
+    }
+}
+
+/// Covers DEBUGRUN-081: a file at a pause is opened for whoever let the program run last in a session that an agent began, and for the person in one that a
+/// person began, whoever stepped since. Asking for a pause lets nothing run, and without a session it is for nobody in particular.
+#[test]
+fn pauses_for_when_a_session_was_begun_should_name_who_let_the_program_run_last_or_the_person_whose_session_it_is() {
+    let (person, agent) = (CommandOrigin::User, CommandOrigin::Agent(None));
+    for (begun_for, stepped_for, expected) in [(agent, agent, agent), (agent, person, person), (person, agent, person), (person, person, person)] {
+        // Arrange
+        let debugged = DebuggedShell::new().expect("the shell can be set up");
+        let pauses_for = || debugged.shell.context.read(|app| debugged.service.read(app).pauses_for());
+        let without_session = pauses_for();
+        let start = start(&debugged.fake_adapter, 1, true);
+        let begun = debugged.shell.context.update(|app| {
+            CommandDispatcher::run_for(app, begun_for, |origin_app| debugged.service.update(origin_app, |service, context| service.begin(start, context)))
+        });
+        let has_paused = debugged.wait_for_state("paused");
+        let at_first = pauses_for();
+
+        // Act
+        let stepping = debugged.shell.context.update(|app| {
+            let step = |origin_app: &mut App| debugged.service.update(origin_app, |service, context| service.step(DebugStepKind::Over, context));
+            CommandDispatcher::run_for(app, stepped_for, step)
+        });
+
+        // Assert
+        assert_eq!((begun, has_paused, stepping), (Ok(()), true, Ok(())), "{begun_for:?}, {stepped_for:?}");
+        assert_eq!((without_session, at_first, pauses_for()), (CommandOrigin::Rustide, begun_for, expected), "{begun_for:?}, {stepped_for:?}");
     }
 }
 

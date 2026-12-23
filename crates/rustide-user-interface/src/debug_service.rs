@@ -3,6 +3,7 @@
 use std::{fmt, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::{ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, PauseReason};
 use rustide_workspace::{
     DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, OutputEntry,
@@ -11,7 +12,7 @@ use rustide_workspace::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    DebugPhase, DebugProgress, DebugServiceError, DebugStart, ExitFinisher, ExitWork, OutputService, StateRegistry, StatusMessage,
+    CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, ExitFinisher, ExitWork, OutputService, StateRegistry, StatusMessage,
     refresh_main_window_overlays, register_exit_work,
 };
 
@@ -41,6 +42,9 @@ impl Global for MainDebug {}
 ///   the program runs or is paused before the debugger said so (rule 30). What the debugger refuses is told in the status bar.
 /// - Whoever shows something of the session observes the service's entity, which notifies on every change, and reads it: [`DebugService::phase`] for what
 ///   enables commands, [`DebugService::progress_of`] for the start that began a session. How the last start ended stays known until the next session is begun.
+/// - The service remembers for whom the session was begun and for whom the program was let run last. A feature that opens a file because the program has paused
+///   there does so for the one that [`DebugService::pauses_for`] names, and keeps the file from an agent that may not use it (DEBUGRUN-081). So whoever begins
+///   a session later than the command that asked for it does it on behalf of whoever ran that command ([`CommandDispatcher::run_for`]).
 /// - The state `debug.session` tells the session to agents (DEBUGRUN-076). The output "Debug" gets what the program writes and what the debugger reports, and
 ///   is chosen when a session is begun (DEBUGRUN-006, DEBUGRUN-025). The service registers it when the first session is begun, so a Rustide in which nothing is
 ///   debugged has no output of this name.
@@ -75,6 +79,10 @@ struct DebugRun {
     session: DebugSession,
     /// Whether the debugger has said that the program runs or is paused.
     has_run: bool,
+    /// For whom the session was begun.
+    begun_for: CommandOrigin,
+    /// For whom the program was let run last: by the start, or by a step or Continue since.
+    let_run_for: CommandOrigin,
 }
 
 impl DebugService {
@@ -129,6 +137,15 @@ impl DebugService {
         matches!(session.state(), DebugSessionState::Paused { .. }).then(|| (session.pause_count(), session.frames()))
     }
 
+    /// Returns on whose behalf a feature opens the file in which the program has paused (DEBUGRUN-081): in a session that was begun for an agent, the one for
+    /// whom the program was let run last, and in every other session the one it was begun for, whoever stepped since. Without a session it is Rustide.
+    pub fn pauses_for(&self) -> CommandOrigin {
+        self.run.as_ref().map_or(CommandOrigin::Rustide, |run| match run.begun_for {
+            CommandOrigin::Agent(_) => run.let_run_for,
+            CommandOrigin::User | CommandOrigin::Rustide => run.begun_for,
+        })
+    }
+
     /// Returns how far the session of the start `number` has come; `None` when that start has no session and is not the one whose session ended last.
     pub fn progress_of(&self, number: u64) -> Option<DebugProgress> {
         if let Some(run) = self.run.as_ref().filter(|run| run.number == number) {
@@ -171,7 +188,8 @@ impl DebugService {
                 }
             }
         });
-        self.run = Some(DebugRun { _following: following, number, project, name, session, has_run: false });
+        let begun_for = CommandDispatcher::origin(context);
+        self.run = Some(DebugRun { _following: following, number, project, name, session, has_run: false, begun_for, let_run_for: begun_for });
         self.last_outcome = None;
         self.apply(number, step, context);
         Self::tell(context);
@@ -184,7 +202,7 @@ impl DebugService {
     ///
     /// Returns [`DebugServiceError::NoSession`] without a session, and what [`DebugSession::resume`] returns when the session cannot do it.
     pub fn resume(&mut self, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
-        self.command(DebugSession::resume, context)
+        self.let_run(DebugSession::resume, context)
     }
 
     /// Asks the debugger to pause the running program (DEBUGRUN-024).
@@ -202,7 +220,7 @@ impl DebugService {
     ///
     /// Returns [`DebugServiceError::NoSession`] without a session, and what [`DebugSession::step`] returns when the session cannot do it.
     pub fn step(&mut self, kind: DebugStepKind, context: &mut Context<'_, Self>) -> Result<(), DebugServiceError> {
-        self.command(|session| session.step(kind), context)
+        self.let_run(|session| session.step(kind), context)
     }
 
     /// Ends the session, the debugger and the program at once and without a question (DEBUGRUN-022).
@@ -253,6 +271,19 @@ impl DebugService {
     fn tell(context: &mut Context<'_, Self>) {
         refresh_main_window_overlays(context);
         context.notify();
+    }
+
+    /// Runs `command`, which lets the paused program run, on the session, and keeps for whom, when the session took it.
+    fn let_run(
+        &mut self,
+        command: impl FnOnce(&mut DebugSession) -> Result<DebugSessionStep, DebugSessionError>,
+        context: &mut Context<'_, Self>,
+    ) -> Result<(), DebugServiceError> {
+        self.command(command, context)?;
+        if let Some(run) = &mut self.run {
+            run.let_run_for = CommandDispatcher::origin(context);
+        }
+        Ok(())
     }
 
     /// Runs `command` on the session.

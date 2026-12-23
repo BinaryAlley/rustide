@@ -1,14 +1,20 @@
 //! The [`NextStatementService`] type: showing where a paused program is (DEBUGRUN-040, DEBUGRUN-043, DEBUGRUN-044, DEBUGRUN-045).
 
-use std::{rc::Rc, sync::Arc};
+use std::{fs, path::Path, rc::Rc, sync::Arc};
 
-use gpui::{App, AppContext as _, Context, Entity, EntityId, Subscription};
+use gpui::{App, AppContext as _, Context, Entity, EntityId, Subscription, Task};
 use rustide_editor::TextMarks;
-use rustide_user_interface::{DebugService, DocumentWell, RegistrationError, StateRegistry, StatusMessage, TextMarkKind, TextSurfaceHandle, open_at_place};
+use rustide_platform::can_be_local_file;
+use rustide_user_interface::{
+    CommandDispatcher, DebugService, DocumentWell, FileAccess, RegistrationError, StateRegistry, StatusMessage, TextMarkKind, TextSurfaceHandle, open_at_place,
+};
 use rustide_workspace::PausedFrames;
 use serde_json::{Map, Value, json};
 
 use crate::next_statement::NextStatement;
+
+/// Why the file of a statement is not opened when the path that the debugger tells is not that of an ordinary file on this computer (DEBUGRUN-081).
+const NO_ORDINARY_FILE: &str = "the path that the debugger gives is not that of an ordinary file on this computer";
 
 /// The mark of the statement that a paused program runs next: a yellow fill behind it, black text over it, and the arrow of Show Next Statement in the
 /// margin beside its line (DEBUGRUN-040). It lies over the marks of a search, so that the black text always stands on the yellow fill.
@@ -79,17 +85,68 @@ impl NextStatementService {
     /// Shows `statement` of the pause `number`: brings its document to the front with the caret where the statement begins and marks it there, or says
     /// in the status bar why nothing is marked (DEBUGRUN-040, DEBUGRUN-044).
     fn show(&mut self, number: u64, statement: Result<NextStatement, String>, context: &mut Context<'_, Self>) {
-        let obstacle = statement.as_ref().ok().and_then(|told| {
-            let start = told.start();
-            let refusal = open_at_place(&self.documents, told.path(), Some(start..start), context).err()?;
-            Some(format!("The next statement is in {}, which cannot be opened: {}.", told.file_name(), refusal.trim_end_matches('.')))
-        });
-        let shown = ShownPause { number, statement, looked_at: None, marked: None, obstacle };
+        let looking = statement.as_ref().ok().map(|told| self.look_at_file(told, context));
+        let (opening, obstacle) = match looking {
+            Some(Ok(task)) => (Some(task), None),
+            Some(Err(obstacle)) => (None, Some(obstacle)),
+            None => (None, None),
+        };
+        let shown = ShownPause { number, statement, looked_at: None, marked: None, obstacle, _opening: opening };
         if let Some(reason) = shown.reason() {
             StatusMessage::set(context, reason.to_owned());
         }
         self.shown = Some(shown);
         self.mark(context);
+    }
+
+    /// Finds out whether the file of `statement` may be opened, and returns the task that opens it then. The path is a word of another program: its name
+    /// decides first, and for a name that no ordinary file on this computer can have neither the disk nor the network is asked. What is there is looked up on
+    /// a background thread (AGENTS.md rule 24). An agent that is behind the pause gets no file that is closed to it (DEBUGRUN-081, MCPOPTIONS-055).
+    ///
+    /// # Errors
+    ///
+    /// Returns why the file is not opened, as a sentence for the user, when the name tells it.
+    fn look_at_file(&self, statement: &NextStatement, context: &mut Context<'_, Self>) -> Result<Task<()>, String> {
+        let path = statement.path();
+        if !can_be_local_file(path) {
+            return Err(not_opened(statement, NO_ORDINARY_FILE));
+        }
+        let origin = self.debug.read(context).pauses_for();
+        let access = FileAccess::of(context, origin);
+        // What is open already is no secret from agents (MCPOPTIONS-059).
+        let is_open = self.documents.read(context).find(path).is_some();
+        if !is_open {
+            access.check(path, None).map_err(|refusal| not_opened(statement, &refusal))?;
+        }
+        let told = statement.clone();
+        let looked_up = path.to_path_buf();
+        let looking = context.background_executor().spawn(async move {
+            check_is_file(&looked_up)?;
+            if is_open { Ok(()) } else { access.check_on_disk(&looked_up) }
+        });
+        Ok(context.spawn(async move |service, task_context| {
+            let found = looking.await;
+            let opening = service.update(task_context, |this, update_context| {
+                let start = told.start();
+                let opened = found.and_then(|()| {
+                    CommandDispatcher::run_for(update_context, origin, |app| open_at_place(&this.documents, told.path(), Some(start..start), app))
+                });
+                if let Err(refusal) = opened {
+                    this.tell_obstacle(not_opened(&told, &refusal), update_context);
+                }
+                this.mark(update_context);
+            });
+            if opening.is_err() {
+                tracing::debug!("the file of the next statement was found after Rustide had let go of the debugging session");
+            }
+        }))
+    }
+
+    /// Keeps `obstacle` as why the statement of the pause has no mark, and says so in the status bar.
+    fn tell_obstacle(&mut self, obstacle: String, context: &mut Context<'_, Self>) {
+        let Some(shown) = &mut self.shown else { return };
+        StatusMessage::set(context, obstacle.clone());
+        shown.obstacle = Some(obstacle);
     }
 
     /// Gives the mark to the statement's document, if it is open and was not asked yet. A document that is still being read gets the mark once it has
@@ -121,10 +178,7 @@ impl NextStatementService {
                     StatusMessage::take_back(context, &earlier);
                 }
             }
-            Err(reason) => {
-                StatusMessage::set(context, reason.clone());
-                shown.obstacle = Some(reason);
-            }
+            Err(reason) => self.tell_obstacle(reason, context),
         }
     }
 
@@ -155,6 +209,8 @@ struct ShownPause {
     /// Why the statement has no mark, though the debugger told where it is; `None` while it has one, and when it has none only because the user has
     /// closed its document.
     obstacle: Option<String>,
+    /// Looks at the statement's file and opens it, until that is done; it is given up with the pause.
+    _opening: Option<Task<()>>,
 }
 
 impl ShownPause {
@@ -176,6 +232,24 @@ fn statement_of(frames: &PausedFrames) -> Option<Result<NextStatement, String>> 
             Some(frames.first().map_or_else(no_frame, NextStatement::of_frame))
         }
         PausedFrames::Refused { reason } => Some(Err(reason.clone())),
+    }
+}
+
+/// Returns the sentence that says that the file of `statement` is not opened because of `cause`.
+fn not_opened(statement: &NextStatement, cause: &str) -> String {
+    format!("The next statement is in {}, which cannot be opened: {}.", statement.file_name(), cause.trim_end_matches('.'))
+}
+
+/// Checks that nothing but a file is at `path`, which can be the path of one. When nothing is there or nobody can say what, the document that is opened says
+/// why it cannot be read. This reads the disk, so it belongs on a background thread.
+///
+/// # Errors
+///
+/// Returns that it is no file, such as a folder.
+fn check_is_file(path: &Path) -> Result<(), String> {
+    match fs::metadata(path) {
+        Ok(metadata) if !metadata.is_file() => Err(NO_ORDINARY_FILE.to_owned()),
+        Ok(_) | Err(_) => Ok(()),
     }
 }
 
