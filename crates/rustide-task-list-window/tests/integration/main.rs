@@ -4,6 +4,7 @@ mod agent_commands;
 mod agent_going;
 mod agent_limits;
 mod agent_probes;
+mod automation_view;
 mod changing_sides;
 mod finding_tasks;
 mod grouping;

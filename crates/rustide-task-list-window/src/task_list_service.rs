@@ -116,6 +116,9 @@ pub(crate) struct TaskListService {
     edits: Arc<PendingEdits>,
     /// The rows that are selected (TASKLIST-040).
     selection: ListSelection<TaskRows>,
+    /// The row among those that automation gives which was selected or turned around last (TASKLIST-065). A row that is not given leaves it as it
+    /// is, so that what automation reads does not tell what a person does with those rows.
+    given_current: Option<TaskRowKey>,
     /// What finds the tasks in a text, with the tokens of now.
     finder: Arc<TokenFinder>,
     /// What gives the new tasks their ids.
@@ -209,6 +212,7 @@ impl TaskListService {
             folder_changes_checked: 0,
             edits: Arc::default(),
             selection: ListSelection::default(),
+            given_current: None,
             finder: Arc::new(TokenFinder::new(&SettingsRegistry::get(context, &TOKENS_SETTING), 0)),
             ids: Arc::default(),
             scope: TaskScope::default(),
@@ -462,15 +466,32 @@ impl TaskListService {
     }
 
     /// Returns the position, among the rows of `origin`, of the row that Next Task and Previous Task go on from: the one selected last, if it is shown
-    /// there (TASKLIST-042).
+    /// there (TASKLIST-042). For an agent it is the row given that was selected last, whatever happened to the other rows since (TASKLIST-065).
     pub(crate) fn current_position(&self, origin: CommandOrigin) -> Option<usize> {
-        let rows = self.rows_of(origin);
-        self.selection.current(rows).and_then(|key| rows.position(key))
+        match origin {
+            CommandOrigin::Agent(_) => self.given_current().and_then(|key| self.given_rows.position(key)),
+            CommandOrigin::User | CommandOrigin::Rustide => self.selection.current(&self.rows).and_then(|key| self.rows.position(key)),
+        }
     }
 
     /// Returns whether a task that the rows of `origin` show is selected, so that Copy has something to write (TASKLIST-043).
     pub(crate) fn has_selected_task(&self, origin: CommandOrigin) -> bool {
         self.selected_positions(self.rows_of(origin)).next().is_some()
+    }
+
+    /// Returns the task that a place of the window in the navigation history is recorded with: the task given that was selected last, while it is
+    /// selected (TASKLIST-074). Automation reads the history, so it holds no other task, and nothing of what happens to the other tasks.
+    pub(crate) fn given_task_selected_last(&self) -> Option<u64> {
+        match self.given_current().filter(|key| self.selection.contains(*key))? {
+            TaskRowKey::Task(id) => Some(id),
+            TaskRowKey::Group(_) => None,
+        }
+    }
+
+    /// Returns whether automation gives every task that a person's window has: every file was checked since the folders of the agents changed last, and
+    /// none is left out. Only then may the status bar, which automation reads, say what the person's window shows (TASKLIST-075).
+    pub(crate) fn gives_every_task(&self) -> bool {
+        self.are_folders_checked() && self.given_rows.list().files_left_out == 0
     }
 
     /// Puts a line for each selected task on the clipboard, in the order shown: the cells of the columns shown with tabs between them, the priority as its
@@ -537,6 +558,13 @@ impl TaskListService {
         self.selection.contains(key) && self.rows.position(key).is_some()
     }
 
+    /// Returns the row that the commands of agents go on from: the row given that was selected or turned around last, while a row given is selected
+    /// (TASKLIST-065). It goes by the rows given alone, as if the others were not there.
+    fn given_current(&self) -> Option<TaskRowKey> {
+        let key = self.given_current.filter(|key| self.given_rows.position(*key).is_some())?;
+        self.selection.keys().any(|selected| self.given_rows.position(selected).is_some()).then_some(key)
+    }
+
     /// Returns the positions in `rows` of the selected tasks that these show, in no particular order.
     fn selected_positions(&self, rows: &TaskRows) -> impl Iterator<Item = usize> {
         let tasks = self.selection.keys().filter(|key| matches!(key, TaskRowKey::Task(_)));
@@ -547,6 +575,9 @@ impl TaskListService {
     /// an agent selects holds only tasks that automation gives (TASKLIST-065).
     fn select(&mut self, key: TaskRowKey, (change, origin): (SelectionChange, CommandOrigin), context: &mut Context<'_, Self>) {
         let rows = self.rows_of(origin).clone();
+        if self.given_rows.position(key).is_some() {
+            self.given_current = Some(key);
+        }
         let replaced = self.selection.select(&rows, key, change);
         drop_in_background(replaced, context);
         context.notify();

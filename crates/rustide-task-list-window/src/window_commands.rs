@@ -390,9 +390,23 @@ pub(crate) fn context_menu(app: &App) -> Vec<MenuItem> {
     ]
 }
 
+/// Returns the context menu as the state of the window gives it (TASKLIST-073): that of [`context_menu`], with Copy disabled while no task that automation
+/// gives is selected, whatever a person has selected. An enabled row would tell that one of the other tasks is selected.
+pub(crate) fn given_context_menu(service: &TaskListService, app: &App) -> Vec<MenuItem> {
+    let mut items = context_menu(app);
+    if !service.has_selected_task(CommandOrigin::Agent(None)) {
+        for item in &mut items {
+            if matches!(item, MenuItem::Command(COPY)) {
+                *item = MenuItem::DisabledCommand(COPY);
+            }
+        }
+    }
+    items
+}
+
 /// Goes to the task after the one selected last, or to the one before it unless `is_forward`, in the order shown, and selects it (TASKLIST-042). For an
 /// agent these are the tasks that automation gives (TASKLIST-065), and the disk is asked before a file opens (TASKLIST-076). A task whose file cannot be
-/// opened is passed over. When no task is left the status bar says so.
+/// opened is passed over. When no task is left the status bar says so, unless that would tell automation of tasks that it is not given (TASKLIST-075).
 fn go_beside(service: &Entity<TaskListService>, documents: &Entity<DocumentWell>, is_forward: bool, app: &mut App) {
     let runs_for = origin(app);
     let (rows, from) = {
@@ -427,7 +441,10 @@ fn go_beside(service: &Entity<TaskListService>, documents: &Entity<DocumentWell>
             }
         }
     }
-    StatusMessage::set(app, NO_TASK_SHOWN);
+    // Automation reads the status bar, and the sentence is about the list that the person sees.
+    if service.read(app).gives_every_task() {
+        StatusMessage::set(app, NO_TASK_SHOWN);
+    }
 }
 
 /// Opens the file of the task `id` with the caret at the task, and selects the task, on behalf of whoever runs this (TASKLIST-041).

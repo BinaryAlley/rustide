@@ -24,7 +24,8 @@ use crate::{
     task_token::TOKENS_SETTING,
     task_view::{GROUPING_SETTING, GroupColumn, TaskScope},
     window_commands::{
-        COPY, OPEN_ENTRY, SEARCH, SELECT_ENTRY, SET_SCOPE, SORT, TASK_LIST_KEY_CONTEXT, TOGGLE_GROUP, UNSORTED, context_menu, register_commands, show_command,
+        COPY, OPEN_ENTRY, SEARCH, SELECT_ENTRY, SET_SCOPE, SORT, TASK_LIST_KEY_CONTEXT, TOGGLE_GROUP, UNSORTED, context_menu, given_context_menu,
+        register_commands, show_command,
     },
 };
 
@@ -74,7 +75,7 @@ pub fn register_task_list_window(
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Task List's window: its toolbar, the scope, the text of the search box, the columns, the sorting, the grouping, the rows on the screen with the text of each column, the text in place of rows, and the context menu of a task or a heading. Tasks of files that not every AI agent may use are left out. The state task-list.entries holds all the others.",
+        "The Task List's window: its toolbar, the scope, the text of the search box, the columns, the sorting, the grouping, up to 200 rows with the text of each column, the number of rows (rowCount) and the position of the first one given (firstRow), the text in place of rows, and the context menu of a task or a heading. The rows are the first ones, or those that end with the row selected last, wherever the window is scrolled to. Tasks of files that not every AI agent may use are left out. The state task-list.entries holds all the others.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -89,11 +90,15 @@ pub fn register_task_list_window(
     Ok(())
 }
 
-/// Returns how `window` takes part in the navigation history: with the task selected last, by its id (NAVHIST-024).
+/// Returns how `window` takes part in the navigation history: with the task selected last, by its id (NAVHIST-024), when automation gives that task
+/// (TASKLIST-074).
 fn navigation(window: &Entity<TaskListWindow>) -> ToolWindowNavigation {
     let (selected, selecting) = (window.clone(), window.clone());
     ToolWindowNavigation {
-        selected_item: Rc::new(move |reader_app| selected.read(reader_app).selected_task(reader_app).map(|id| id.to_string())),
+        selected_item: Rc::new(move |reader_app| {
+            let service = selected.read(reader_app).service.read(reader_app);
+            service.given_task_selected_last().map(|id| id.to_string())
+        }),
         select_item: Rc::new(move |item, select_app| {
             let id: u64 = item.parse().map_err(|_| format!("{item} is not the id of a task"))?;
             run_on_row(SELECT_ENTRY, ("entry", item.to_owned()), Some(SelectionChange::Only), select_app);
@@ -208,15 +213,6 @@ impl TaskListWindow {
             }
         });
         context.notify();
-    }
-
-    /// Returns the task that was selected last, when it still is and is shown.
-    fn selected_task(&self, app: &App) -> Option<u64> {
-        let service = self.service.read(app);
-        match service.selection().current_selected(service.rows())? {
-            TaskRowKey::Task(id) => Some(id),
-            TaskRowKey::Group(_) => None,
-        }
     }
 
     /// Shows only the tasks with `text`, by the command for it. It runs after the current update.
@@ -359,18 +355,20 @@ impl TaskListWindow {
         div().flex_none().capture_key_down(context.listener(Self::toolbar_key_down)).child(tool_window_toolbar(items, context))
     }
 
-    /// Returns what a person sees of the window, without the tasks that automation does not give (TASKLIST-062, TASKLIST-064). Rows are on the screen
-    /// only while the window is.
+    /// Returns what a person sees of the window, without the tasks that automation does not give (TASKLIST-062, TASKLIST-064). Rows are given only
+    /// while the window is shown.
     fn state(&self, app: &App) -> Value {
         let (list, service) = (self.list.read(app), self.service.read(app));
         let is_scope_list_open = self.scope_list.is_some();
         let items = toolbar_items(service, &ActiveTheme::of(app).metrics, |scope_box, search_box| (scope_box.open_when(is_scope_list_open), search_box));
-        let in_view = if self.docking.read(app).is_shown(TASK_LIST_WINDOW) { list.rows_on_screen(app) } else { 0..0 };
+        let is_shown = self.docking.read(app).is_shown(TASK_LIST_WINDOW);
         let shown_columns = TaskColumn::shown(&SettingsRegistry::get(app, &COLUMNS_SETTING));
-        // Of the rows on the screen, automation gives those that it has too, and each group with the number of its tasks that it gives (TASKLIST-064).
+        // The rows are those of the window as it would be without the tasks that automation does not give. Which rows a person has on the screen would
+        // tell of those tasks, so it does not count (TASKLIST-072).
         let given = service.given_rows();
-        let given_position = |position: usize| given.position(list.rows().key_at(position)?);
-        let rows: Vec<Value> = in_view.filter_map(|position| row_state(service, (given, given_position(position)?), &shown_columns)).collect();
+        let in_state = given.rows_in_state(service.current_position(CommandOrigin::Agent(None)));
+        let shown_positions = in_state.clone().filter(|_| is_shown);
+        let rows: Vec<Value> = shown_positions.filter_map(|position| row_state(service, (given, position), &shown_columns)).collect();
         json!({
             "toolbar": toolbar_state(&items, app),
             "scope": service.scope().name(),
@@ -379,8 +377,10 @@ impl TaskListWindow {
             "sorting": service.sorting().map(|sorting| json!({ "column": sorting.column, "direction": sorting.direction.name() })),
             "grouping": SettingsRegistry::get(app, &GROUPING_SETTING).map(GroupColumn::name),
             "rows": rows,
+            "rowCount": given.row_count(),
+            "firstRow": in_state.start,
             "message": service.given_message(app),
-            "contextMenu": menu_rows_state(&context_menu(app), app),
+            "contextMenu": menu_rows_state(&given_context_menu(service, app), app),
             "isContextMenuOpen": self.context_menu.is_some(),
             "isScopeListOpen": is_scope_list_open,
         })

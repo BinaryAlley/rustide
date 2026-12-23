@@ -53,6 +53,20 @@ impl Tasks {
         files.add_project("Alpha", &["Shop/Alpha/First.cs"]);
         files.add_project("Beta", &["Outside/Hidden.cs"]);
         files.add_project("Gamma", &["Shop/Gamma/Last.cs"]);
+        Self::of(files)
+    }
+
+    /// Sets up the service with a solution open whose only file lies in the solution's folder, so that every file is open to agents. Nobody has asked for
+    /// the list yet.
+    fn within_the_folder() -> Result<Self, String> {
+        let mut files = SolutionOnDisk::new();
+        files.write("Shop/Alpha/First.cs", "// TODO: first\n");
+        files.add_project("Alpha", &["Shop/Alpha/First.cs"]);
+        Self::of(files)
+    }
+
+    /// Sets up the service with the solution `files` open. Nobody has asked for the list yet.
+    fn of(files: SolutionOnDisk) -> Result<Self, String> {
         let context = TestAppContext::single();
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let (solution, service) = context.update(|app| {
@@ -281,4 +295,87 @@ fn follow_folders_when_the_solution_closes_should_take_back_what_automation_give
     // Assert
     assert_eq!((at_once, is_looking), ((3, 0), json!(true)), "nothing is given while the files are checked again");
     assert_eq!(tasks.read(|service| (texts(service.rows()).len(), texts(service.given_rows()).len())), (0, 0), "the tasks of the solution went with it");
+}
+
+/// Covers TASKLIST-075: automation gives every task only while no file is left out and every file was checked since the folders changed last.
+#[test]
+fn gives_every_task_when_a_file_is_left_out_or_the_folders_have_changed_should_say_no() {
+    // Arrange
+    let with_a_file_outside = Tasks::new().expect("the service can be set up");
+    let within_the_folder = Tasks::within_the_folder().expect("the service can be set up");
+    with_a_file_outside.ask(PERSON);
+    within_the_folder.ask(PERSON);
+
+    // Act
+    let once_looked = (with_a_file_outside.read(TaskListService::gives_every_task), within_the_folder.read(TaskListService::gives_every_task));
+    within_the_folder.context.update(|app| within_the_folder.solution.update(app, SolutionService::close));
+    let while_checked_again = within_the_folder.read(TaskListService::gives_every_task);
+    within_the_folder.settle();
+
+    // Assert
+    assert_eq!(once_looked, (false, true), "a file outside the solution's folder is left out");
+    assert!(!while_checked_again, "which files are open to agents is not known while their folders have changed");
+    assert!(within_the_folder.read(TaskListService::gives_every_task), "every file was checked again");
+}
+
+/// Covers TASKLIST-074: a place of the window is recorded with the task given that was selected last, while it is selected, and with none otherwise.
+/// Selecting a task that is not given changes nothing of it, unless that unselects the task.
+#[test]
+fn given_task_selected_last_when_a_person_selects_tasks_that_are_not_given_should_go_by_the_tasks_given_alone() {
+    // Arrange
+    let tasks = Tasks::new().expect("the service can be set up");
+    tasks.ask(PERSON);
+    let [first, hidden, last] = tasks.ids().expect("the window has the three tasks");
+    let selected_last = || tasks.read(TaskListService::given_task_selected_last);
+    let select = |id: u64, change: (SelectionChange, CommandOrigin)| {
+        tasks.change(|service, context| service.select_task(id, change, context)).expect("the task is there for the one who selects it");
+        selected_last()
+    };
+
+    // Act
+    let with_nothing_selected = selected_last();
+    let with_one_given = select(first, (SelectionChange::Only, PERSON));
+    let with_another_added = select(hidden, (SelectionChange::Toggle, PERSON));
+    let with_the_first_turned_off = select(first, (SelectionChange::Toggle, PERSON));
+    let with_the_last = select(last, (SelectionChange::Only, AGENT));
+    let with_only_another = select(hidden, (SelectionChange::Only, PERSON));
+    tasks.context.update(|app| SettingsRegistry::set(app, &GROUPING_SETTING, Some(GroupColumn::Project)));
+    tasks.settle();
+    tasks.change(|service, context| service.select_group("Alpha", (SelectionChange::Only, PERSON), context)).expect("the window has the group");
+
+    // Assert
+    assert_eq!((with_nothing_selected, with_one_given), (None, Some(first)));
+    assert_eq!(with_another_added, Some(first), "a task that is not given is not recorded, and the one given stays");
+    assert_eq!(with_the_first_turned_off, None, "the task given that was selected last is not selected any more");
+    assert_eq!((with_the_last, with_only_another), (Some(last), None));
+    assert_eq!(selected_last(), None, "the row of a group is no task");
+}
+
+/// Covers TASKLIST-065 and TASKLIST-072: for an agent the row to go on from is the row given that was selected or turned around last, while a row
+/// given is selected. What a person does with a row that is not given changes it only by unselecting the rows given.
+#[test]
+fn current_position_when_a_person_turns_a_row_that_is_not_given_should_stay_for_an_agent_where_it_was() {
+    // Arrange
+    let tasks = Tasks::new().expect("the service can be set up");
+    tasks.ask(PERSON);
+    let [first, hidden, last] = tasks.ids().expect("the window has the three tasks");
+    let positions = || tasks.read(|service| (service.current_position(AGENT), service.current_position(PERSON)));
+    let select = |id: u64, change: SelectionChange| {
+        tasks.change(|service, context| service.select_task(id, (change, PERSON), context)).expect("the window has the task");
+        positions()
+    };
+
+    // Act
+    let with_nothing_selected = positions();
+    let with_the_last = select(last, SelectionChange::Only);
+    let with_another_added = select(hidden, SelectionChange::Toggle);
+    let with_the_first_added = select(first, SelectionChange::Toggle);
+    let with_the_first_turned_off = select(first, SelectionChange::Toggle);
+    let with_only_another = select(hidden, SelectionChange::Only);
+
+    // Assert
+    assert_eq!((with_nothing_selected, with_the_last), ((None, None), (Some(1), Some(2))));
+    assert_eq!(with_another_added, (Some(1), Some(1)), "the agent goes on from the last task, and the person from the one between");
+    assert_eq!((with_the_first_added, with_the_first_turned_off), ((Some(0), Some(0)), (Some(0), Some(0))), "a row that was turned around counts");
+    assert_eq!(with_only_another, (None, Some(1)), "no row given is selected any more");
 }

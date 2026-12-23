@@ -3,11 +3,12 @@
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
+    ops::Range,
     sync::Arc,
 };
 
 use rustide_text::TextVersion;
-use rustide_user_interface::{ListRows, SortValue};
+use rustide_user_interface::{ListRows, SortValue, StatePart};
 use rustide_workspace::{DocumentEdit, SourcePosition};
 
 use crate::{
@@ -337,6 +338,15 @@ impl TaskRows {
             TaskRow::Task { task, place, .. } => Some((task, place)),
             TaskRow::Group(_) => None,
         })
+    }
+
+    /// Returns the positions of the rows that the state of the window gives of these, which are the rows that automation gives (TASKLIST-072): the first
+    /// [`StatePart::DEFAULT_COUNT`], or, when the row at `selected_last` stands further down, as many that end with that row. Where a person's window is
+    /// scrolled to does not count, since that would tell of the rows that are not given.
+    pub(crate) fn rows_in_state(&self, selected_last: Option<usize>) -> Range<usize> {
+        let count = self.row_count();
+        let end = selected_last.map_or(0, |position| position.saturating_add(1)).clamp(count.min(StatePart::DEFAULT_COUNT), count);
+        end.saturating_sub(StatePart::DEFAULT_COUNT)..end
     }
 }
 

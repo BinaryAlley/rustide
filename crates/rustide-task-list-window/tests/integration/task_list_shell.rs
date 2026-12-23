@@ -230,7 +230,7 @@ impl TaskListShell {
         self.state(WINDOW_STATE).get(field).cloned().unwrap_or_default()
     }
 
-    /// Returns the rows on the screen, top down.
+    /// Returns the rows that the state of the window gives, top down.
     pub(crate) fn rows(&self) -> Vec<Value> {
         self.window_state("rows").as_array().cloned().unwrap_or_default()
     }

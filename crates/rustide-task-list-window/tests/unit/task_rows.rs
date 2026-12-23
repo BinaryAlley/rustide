@@ -423,3 +423,43 @@ fn contains_ignoring_capitals_when_texts_differ_in_capitals_should_find_the_text
     // Assert
     assert_eq!(found, cases.map(|(_, _, expected)| expected));
 }
+
+/// Returns the rows of `count` tasks of one file, each on a line of its own, in the order of the list.
+fn many_rows(count: u32) -> TaskRows {
+    let file = Arc::new(TaskFile::new(&path_of("app", "Cart.cs"), None));
+    let task = |line: u32| Task {
+        id: u64::from(line),
+        file: Arc::clone(&file),
+        found: FoundTask { token: "TODO".into(), priority: TaskPriority::Normal, description: format!("TODO: {line}").into(), line, column: 4 },
+    };
+    let tasks = Arc::new(TaskList::new((1..=count).map(task), 0, 0));
+    let arrangement = Arc::new(Arrangement::new(&tasks, &view()));
+    TaskRows::new(tasks, arrangement, Arc::default())
+}
+
+/// Covers TASKLIST-072: of a list with no more rows than a state gives, the state gives them all, whichever was selected last.
+#[test]
+fn rows_in_state_when_the_list_has_no_more_rows_than_a_state_gives_should_be_all_of_them() {
+    // Arrange
+    let (none, few, full) = (many_rows(0), many_rows(5), many_rows(200));
+
+    // Act
+    let parts = [none.rows_in_state(None), few.rows_in_state(None), few.rows_in_state(Some(4)), full.rows_in_state(None), full.rows_in_state(Some(199))];
+
+    // Assert
+    assert_eq!(parts, [0..0, 0..5, 0..5, 0..200, 0..200]);
+}
+
+/// Covers TASKLIST-072: of a longer list the state gives the first 200 rows, or, when the row selected last stands further down, the 200 that end with it.
+#[test]
+fn rows_in_state_when_the_list_is_longer_should_be_the_first_rows_or_those_that_end_with_the_row_selected_last() {
+    // Arrange
+    let long = many_rows(450);
+    let selected_last = [None, Some(0), Some(199), Some(200), Some(320), Some(449), Some(9_999)];
+
+    // Act
+    let parts = selected_last.map(|position| long.rows_in_state(position));
+
+    // Assert
+    assert_eq!(parts, [0..200, 0..200, 0..200, 1..201, 121..321, 250..450, 250..450]);
+}
