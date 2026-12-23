@@ -164,6 +164,10 @@ pub struct ThemeColors {
     pub document_tab_active_text: ThemeColor,
     /// The document well's border (THEMEDARK-046).
     pub document_well_border: ThemeColor,
+    /// The bar over the triangle of the tab list button, as light as the other glyphs of the buttons there (THEMEDARK-063, DOCWELL-015).
+    pub tab_strip_button_glyph: ThemeColor,
+    /// The same bar while the button is pressed (THEMEDARK-065, DOCWELL-028).
+    pub tab_strip_button_pressed_glyph: ThemeColor,
     /// The fill behind a document tab strip button while its list is open: the pressed look (THEMEDARK-065, DOCWELL-028).
     pub tab_strip_button_pressed_fill: ThemeColor,
     /// The fill of the document tab list (THEMEDARK-064, DOCWELL-029).

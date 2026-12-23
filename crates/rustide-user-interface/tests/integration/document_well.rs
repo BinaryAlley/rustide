@@ -1557,3 +1557,34 @@ fn open_when_a_document_is_not_a_file_should_keep_it_without_a_tab_color() {
     assert_eq!(closed, CommandOutcome::Completed);
     assert_eq!(paths, vec![file("a.txt")]);
 }
+
+/// Covers DOCWELL-015: a bar stands over the triangle of the tab list button only while a document has no tab in the strip.
+#[test]
+fn render_when_tabs_are_left_out_should_show_a_bar_over_the_triangle_of_the_tab_list_button() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (documents, _created) = documents(&context).expect("the commands are new");
+    open_all(&context, &many_names(3));
+    let mut window = open_window(&mut context, &documents);
+    let bar = |shown: &mut VisualTestContext| shown.debug_bounds("document-tab-list-bar");
+
+    // Act
+    let while_all_fit = bar(&mut window);
+    open_all(&context, &many_names(40));
+    window.run_until_parked();
+    let while_some_are_hidden = bar(&mut window);
+    let button = window.debug_bounds("document-tab-list").expect("the tab list button is drawn");
+    run_with(&context, SET_TAB_LAYOUT, &[("layout", "multiple-rows")]);
+    window.run_until_parked();
+    let in_several_rows = bar(&mut window);
+
+    // Assert
+    assert_eq!(while_all_fit, None, "every tab fits");
+    let shown = while_some_are_hidden.expect("some tabs do not fit");
+    assert!(
+        button.contains(&shown.origin) && shown.right() <= button.right() && shown.bottom() < button.center().y,
+        "above the triangle: {shown:?} in {button:?}"
+    );
+    assert!((shown.center().x - button.center().x).abs() < px(1.0) && shown.size.width > shown.size.height, "over its middle: {shown:?} in {button:?}");
+    assert_eq!(in_several_rows, None, "every tab shows in rows");
+}

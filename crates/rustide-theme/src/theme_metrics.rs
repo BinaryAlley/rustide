@@ -181,6 +181,12 @@ pub struct ThemeMetrics {
     pub document_tab_row_gap: LogicalPixels,
     /// The side of the square behind a tab strip button while its list is open (DOCWELL-028).
     pub tab_strip_pressed_button: LogicalPixels,
+    /// The width of the bar over the triangle of the tab list button (THEMEDARK-063, DOCWELL-015).
+    pub tab_list_bar_width: LogicalPixels,
+    /// The height of that bar (THEMEDARK-063).
+    pub tab_list_bar_height: LogicalPixels,
+    /// The space above that bar in the square of the button, which leaves 2 px between it and the triangle (THEMEDARK-063).
+    pub tab_list_bar_top: LogicalPixels,
     /// A row of the document tab list (DOCWELL-030).
     pub document_tab_list_row_height: LogicalPixels,
     /// The fill inside the tab list's border before the row stripes, and around the rows (DOCWELL-030).

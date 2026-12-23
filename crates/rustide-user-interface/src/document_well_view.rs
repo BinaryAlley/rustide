@@ -278,8 +278,25 @@ impl DocumentWellView {
             .collect()
     }
 
-    /// Returns the tab list button, pressed while the list is open (DOCWELL-016, DOCWELL-028), and the gear.
-    fn render_end_buttons(&self, is_tab_list_open: bool, theme: &Theme, window: &Window) -> AnyElement {
+    /// Returns the bar over the triangle of the tab list button, which says that some documents have no tab in the strip (DOCWELL-015).
+    fn render_tab_list_bar(is_tab_list_open: bool, theme: &Theme) -> AnyElement {
+        let colors = &theme.colors;
+        let metrics = &theme.metrics;
+        let width = metrics.tab_list_bar_width.get();
+        div()
+            .debug_selector(|| "document-tab-list-bar".to_owned())
+            .absolute()
+            .top(px(metrics.tab_list_bar_top.get()))
+            .left(px((metrics.tab_strip_pressed_button.get() - width) / 2.0))
+            .w(px(width))
+            .h(px(metrics.tab_list_bar_height.get()))
+            .bg(to_color(if is_tab_list_open { colors.tab_strip_button_pressed_glyph } else { colors.tab_strip_button_glyph }))
+            .into_any_element()
+    }
+
+    /// Returns the tab list button, pressed while the list is open (DOCWELL-016, DOCWELL-028) and with a bar while some tabs are left out (DOCWELL-015), and
+    /// the gear.
+    fn render_end_buttons(&self, is_tab_list_open: bool, are_tabs_hidden: bool, theme: &Theme, window: &Window) -> AnyElement {
         let metrics = &theme.metrics;
         let pressed = metrics.tab_strip_pressed_button.get();
         let recorded = Rc::clone(&self.tab_list_button);
@@ -295,6 +312,7 @@ impl DocumentWellView {
             .h(px(pressed))
             .when(is_tab_list_open, |button| button.bg(to_color(theme.colors.tab_strip_button_pressed_fill)))
             .child(icon("dropdown-arrow", window))
+            .children(are_tabs_hidden.then(|| Self::render_tab_list_bar(is_tab_list_open, theme)))
             .child(canvas(move |bounds, _, _| recorded.set(Some(bounds)), |_, (), _, _| {}).absolute().top_0().left_0().size_full())
             .tooltip(TooltipView::builder("Tab List"))
             .on_click(|_, _, app| run_command(TAB_LIST, &CommandArguments::default(), app));
@@ -444,7 +462,7 @@ impl Render for DocumentWellView {
         self.tab_bounds.borrow_mut().clear();
         let line_color =
             tabs.iter().find(|tab| tab.state().is_active).map(|tab| tab.state().color.map_or(theme.colors.accent, |color| color.value(&theme.colors)));
-        let end_buttons = (!tabs.is_empty()).then(|| self.render_end_buttons(is_tab_list_open, &theme, window));
+        let end_buttons = (!tabs.is_empty()).then(|| self.render_end_buttons(is_tab_list_open, !layout.hidden.is_empty(), &theme, window));
         let rows = self.render_rows(&tabs, &layout, end_buttons, window, context);
         let strip = self.render_strip(rows, line_color, layout_mode, window, context);
         let listener = self.drag.is_some().then(|| Self::render_drag_listener(context));

@@ -123,6 +123,8 @@ fn dark_theme_when_called_should_set_the_document_tab_list_apart_from_the_frame(
     assert!(colors.document_tab_list_border.brightness() > colors.document_tab_list_fill.brightness(), "THEMEDARK-064");
     assert!(colors.document_tab_list_fill.brightness() > colors.document_tab_list_shadow.brightness(), "THEMEDARK-064");
     assert!(colors.tab_strip_button_pressed_fill.brightness() > colors.document_tab_list_text.brightness(), "THEMEDARK-065: the pressed fill is near-white");
+    assert!(colors.tab_strip_button_glyph.brightness() > colors.frame_background.brightness(), "THEMEDARK-063: light gray on the frame");
+    assert!(colors.tab_strip_button_pressed_glyph.brightness() < colors.tab_strip_button_pressed_fill.brightness(), "THEMEDARK-065: black when pressed");
 }
 
 #[test]
@@ -137,6 +139,9 @@ fn dark_theme_when_called_should_size_the_document_tab_list_and_rows() {
         metrics.document_tab_list_inset.get() + metrics.document_tab_stripe.get() + metrics.document_tab_list_glyph_gap.get() + metrics.icon_size.get();
     assert!(metrics.document_tab_list_name_left.get() > glyph_end, "DOCWELL-030: the names start after the glyph");
     assert!(metrics.document_tab_height > metrics.tab_strip_pressed_button, "DOCWELL-028: the pressed square fits in the strip");
+    assert!(metrics.tab_list_bar_width < metrics.tab_strip_pressed_button, "DOCWELL-015: the bar fits in the button");
+    assert!(metrics.tab_list_bar_height < metrics.tab_list_bar_width, "THEMEDARK-063: the bar is flat");
+    assert!(metrics.tab_list_bar_top.get() + metrics.tab_list_bar_height.get() < metrics.tab_strip_pressed_button.get() / 2.0, "DOCWELL-015: above the middle");
     assert!(metrics.document_tab_row_gap < metrics.document_tab_line, "DOCWELL-035");
     assert!(metrics.document_tab_list_shadow > metrics.document_tab_row_gap);
 }
