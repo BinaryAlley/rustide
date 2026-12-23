@@ -11,6 +11,17 @@ use crate::{
     debugging_shell::{BREAK_ALL, CONTINUE, DebuggingShell, SESSION_COMMANDS, START, STEP_OVER, STOP_DEBUGGING, asked_of_debugger, is_refused},
 };
 
+/// The commands of the Debug menu (DEBUGRUN-013) that will start, stop, pause or move a program and are not those of a session.
+const PLANNED_COMMANDS: [&str; 7] = [
+    "debug.detach-all",
+    "debug.terminate-all",
+    "debug.restart",
+    "debug.performance-profiler",
+    "debug.relaunch-performance-profiler",
+    "debug.attach-to-process",
+    "debug.reattach-to-process",
+];
+
 /// Covers DEBUGRUN-078 and DEBUGRUN-073: each command of a session names Run Programs, and nothing else, from the moment it is registered.
 #[test]
 fn session_commands_when_registered_should_each_need_run_programs() {
@@ -25,6 +36,31 @@ fn session_commands_when_registered_should_each_need_run_programs() {
         // Assert
         assert_eq!(command.map(|registered| registered.agent_access), Some(runs_programs), "command: {id}");
     }
+}
+
+/// Covers DEBUGRUN-084 (ADR 0006): each command of the Debug menu that will start, stop, pause or move a program names Run Programs from the moment it is
+/// registered, also while it does nothing yet, and an agent without the permission is refused. The two of the profiler start the program that they measure.
+///
+/// What is wrong: the two of the profiler are registered as harmless.
+#[test]
+fn planned_commands_that_move_a_program_when_registered_should_each_need_run_programs() {
+    // Arrange
+    let runs_programs = AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]);
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+    let mut wrong = Vec::new();
+
+    for id in PLANNED_COMMANDS {
+        // Act
+        let command = debugging.shell.context.read(|app| CommandDispatcher::command(app, CommandId::new(id)));
+        let outcome = debugging.run_as_agent(id);
+
+        // Assert
+        let access = command.map(|registered| registered.agent_access);
+        if access != Some(runs_programs) || !is_refused(&outcome) {
+            wrong.push(format!("{id}: {access:?}, {outcome:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "commands that an agent may run without {}:\n{}", RUN_PROGRAMS.name, wrong.join("\n"));
 }
 
 /// Covers DEBUGRUN-078 and DEBUGRUN-073: without a session, each command is refused to an agent for whom Run Programs is off, also those that are not
