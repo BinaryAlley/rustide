@@ -7,14 +7,14 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, ParameterKind};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
 use rustide_editor::{DisplayRow, EditorModel};
 use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation};
 use rustide_text::{ByteOffset, LineIndex, TextVersion};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, FileAccess, Setting, SettingsRegistry, TooltipView, icon, main_document_well, open_at_place, text_width, to_color,
-    to_pixels,
+    ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, Setting, SettingsRegistry, TooltipView, icon, main_document_well, open_at_place, text_width,
+    to_color, to_pixels,
 };
 use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
@@ -94,6 +94,8 @@ struct PeekQuestion {
     line: LineIndex,
     /// The pane of a split editor that had the focus; `None` in an editor of one pane.
     pane: Option<SplitPane>,
+    /// Who asked.
+    origin: CommandOrigin,
 }
 
 /// What the strip above the peek view shows (PEEK-009, PEEK-010).
@@ -257,7 +259,12 @@ impl EditorView {
             Some(document) => document.find_symbol_locations(&snapshot, position, SymbolRelation::Definition),
             None => return Err(format!("No language service finds symbols in {}.", self.file_path().display())),
         };
-        let asked = PeekQuestion { version, line: snapshot.line_of(position), pane: self.split().map(EditorSplit::focused) };
+        let asked = PeekQuestion {
+            version,
+            line: snapshot.line_of(position),
+            pane: self.split().map(EditorSplit::focused),
+            origin: CommandDispatcher::origin(context),
+        };
         let task = context.spawn(async move |view, task_context| {
             let answer = request.await;
             let resolved = view.update(task_context, |this, update_context| {
@@ -273,10 +280,10 @@ impl EditorView {
         Ok(())
     }
 
-    /// Takes `answer` to what was `asked`. An answer for another text is dropped (PEEK-003). The first place is shown in the peek view, or the status bar
-    /// says why nothing is (PEEK-015, PEEK-019).
+    /// Takes `answer` to what was `asked`. An answer for another text is dropped, and so is one for an AI agent whose connection has ended (PEEK-003). The
+    /// first place is shown in the peek view, or the status bar says why nothing is (PEEK-015, PEEK-019).
     fn finish_peek(&mut self, asked: PeekQuestion, answer: Result<SymbolLocations, LanguageServiceError>, access: FileAccess, context: &mut Context<'_, Self>) {
-        if self.model().is_none_or(|model| model.version() != asked.version) {
+        if self.model().is_none_or(|model| model.version() != asked.version) || AgentConnections::has_ended(context, asked.origin) {
             return;
         }
         match answer {

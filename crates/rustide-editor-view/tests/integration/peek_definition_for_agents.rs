@@ -13,7 +13,7 @@ use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOr
 use rustide_language::{SymbolRelation, fixtures::FakeLanguageService};
 use rustide_testkit::link_folder;
 use rustide_text::ByteOffset;
-use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, StateRegistry, StatusMessage};
+use rustide_user_interface::{AgentConnections, AgentFolders, CommandDispatcher, FolderPlace, StateRegistry, StatusMessage};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -334,6 +334,37 @@ fn peek_definition_when_the_answer_arrives_after_the_command_of_the_agent_return
     assert_eq!(status_of(&view), Some("failed"), "{view}");
     assert!(view["editor"].to_string().contains(OUTSIDE), "the editor inside says why: {view}");
     assert_eq!(shell.lines_given_away(), Vec::<&str>::new());
+}
+
+/// Covers PEEK-003: an answer that comes after the connection of the agent has ended is dropped: no view opens, a view that a person has open gets no
+/// further definition, and the status bar says nothing, also of a symbol without a definition.
+#[test]
+fn peek_definition_when_the_connection_of_the_agent_ends_before_the_answer_should_drop_the_answer() {
+    for (case, has_view, is_found) in [("no view is open", false, true), ("a person has a view open", true, true), ("nothing is found", false, false)] {
+        // Arrange
+        let shell = AgentShell::new().expect("the shell can be set up");
+        shell.fixture.context.update(|app| AgentConnections::connect(app, CONNECTION));
+        if has_view {
+            shell.peek_for(CommandOrigin::User, &shell.inside("Target.cs"));
+        }
+        let status_text = || shell.fixture.context.read(|app| StatusMessage::text(app).as_ref().to_owned());
+        let calls_before = shell.service.symbol_location_calls().len();
+        shell.service.hold_symbol_locations();
+        shell.peek_for(AGENT, &shell.inside("Deeper.cs"));
+        if !is_found {
+            shell.service.set_symbol_locations(SymbolRelation::Definition, Vec::new());
+        }
+        let before = (shell.view_for(CommandOrigin::User), shell.documents_as_they_are(), status_text());
+
+        // Act
+        shell.fixture.context.update(|app| AgentConnections::end(app, CONNECTION));
+        shell.service.answer_symbol_locations(calls_before);
+        shell.fixture.settle();
+
+        // Assert
+        assert_eq!(before.0.is_object(), has_view, "case: {case}");
+        assert_eq!((shell.view_for(CommandOrigin::User), shell.documents_as_they_are(), status_text()), before, "case: {case}");
+    }
 }
 
 /// What happens around the peek view of an agent on `Vault.cs`.
