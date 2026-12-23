@@ -1125,14 +1125,15 @@ fn remove_image_when_the_name_has_512_allowed_characters_should_hand_it_to_the_c
 }
 
 /// Covers CONTAINERS-106 (with CONTAINERS-020, CONTAINERS-064 and CONTAINERS-067): whatever a user does in the window, Rustide runs the client only with
-/// the commands of the feature, and gives them nothing but an identifier or a name of the list: no folder, no file, no address, and no force but for
-/// pruning and for removing a container.
+/// the command lines of the feature, and gives them nothing but an identifier or a name of the list: no folder, no file, no address, and no force but for
+/// pruning and for removing a container. The listing of containers gets its template as one argument, the sixth, although the template holds a space.
 #[test]
 fn window_commands_when_a_user_does_everything_should_run_the_client_only_as_the_feature_lists_it() {
     // Arrange
     let shell = shown_shell(false);
+    let template = "{{json .}} {{json (.Label `com.docker.compose.project`)}}";
     let allowed = [
-        "container ls --all --no-trunc --format json".to_owned(),
+        format!("container ls --all --no-trunc --format {template}"),
         "image ls --no-trunc --format json".to_owned(),
         format!("container inspect {WEB_SHOP_ID}"),
         format!("container inspect {DATABASE_ID}"),
@@ -1164,9 +1165,13 @@ fn window_commands_when_a_user_does_everything_should_run_the_client_only_as_the
     // Assert
     let others: Vec<String> = calls(&shell).into_iter().filter(|run| !allowed.contains(run)).collect();
     let changes: Vec<String> = changing_calls(&shell).iter().map(|run| run.split(' ').take(2).collect::<Vec<&str>>().join(" ")).collect();
+    let runs = shell.engine.argument_lists().expect("the runs of the fake client can be read");
+    let listings: Vec<&Vec<String>> = runs.iter().filter(|run| run.iter().take(2).eq(["container", "ls"])).collect();
     assert_eq!(others, Vec::<String>::new());
     assert_eq!(changes, ["container stop", "container start", "container rm", "container prune", "image rm", "image prune"]);
     assert!(!calls_of(&shell, "container inspect").is_empty() && !calls_of(&shell, "image history").is_empty(), "the details were read");
+    assert!(!listings.is_empty(), "the containers were listed");
+    assert!(listings.iter().all(|run| **run == ["container", "ls", "--all", "--no-trunc", "--format", template]), "{listings:?}");
 }
 
 /// Covers CONTAINERS-106 (with CONTAINERS-080): the log is asked for by the container's identifier, with its last 1,000 lines and their times, and with
