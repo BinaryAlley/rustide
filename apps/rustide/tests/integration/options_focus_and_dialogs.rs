@@ -2,11 +2,15 @@
 //! which the user types nor put a dialog over the window. A person's actions come from [`EditShell::run`] and the keyboard, an agent's from
 //! [`answer_request`], which is the one way in.
 
-use std::{collections::BTreeMap, error::Error};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    error::Error,
+};
 
 use gpui::{Modifiers, VisualTestContext};
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome, answer_request};
-use rustide_user_interface::SettingsRegistry;
+use rustide_commands::CommandOrigin;
+use rustide_user_interface::{CommandDispatcher, READ_THE_CLIPBOARD, SettingsRegistry};
 use serde_json::{Value, json};
 
 use crate::edit_shell::EditShell;
@@ -79,6 +83,22 @@ fn run_as_an_agent(shell: &EditShell, id: &str) -> RunOutcome {
     }
 }
 
+/// Runs the command `id` without arguments as an agent for which the user has switched on Read the Clipboard and no other permission.
+fn run_as_an_agent_that_reads_the_clipboard(shell: &EditShell, id: &str) -> RunOutcome {
+    let request = AutomationRequest::RunCommand { command: id.to_owned(), arguments: BTreeMap::new() };
+    let response = shell.context.update(|app| {
+        let names_on = BTreeSet::from([READ_THE_CLIPBOARD.name]);
+        CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names_on, |agent_app| answer_request(request, agent_app))
+    });
+    shell.context.run_until_parked();
+    match response {
+        AutomationResponse::CommandRun { outcome } => outcome,
+        AutomationResponse::Commands { .. } | AutomationResponse::States { .. } | AutomationResponse::State { .. } | AutomationResponse::Error { .. } => {
+            RunOutcome::UnknownCommand
+        }
+    }
+}
+
 /// Covers OPTIONS-082. Undo, Redo, Delete and Cut of an agent act on the number box in which the user types, and what they leave in it becomes the user's
 /// choice, which OK then puts in force.
 #[test]
@@ -111,6 +131,28 @@ fn answer_request_when_an_agents_command_goes_by_the_focus_in_a_number_box_shoul
         }
     }
     assert_eq!(reached, Vec::<String>::new(), "commands of an agent have acted on the box of the user");
+}
+
+/// Covers OPTIONS-082. Paste of an agent that may read the clipboard puts what is on it into the number box in which the user types, and not into the
+/// document, where it goes while the window is closed.
+#[test]
+fn answer_request_when_an_agent_that_reads_the_clipboard_pastes_with_the_focus_in_a_number_box_should_paste_into_the_document() {
+    // Arrange
+    let shell = workbench().expect("the workbench opens");
+    let mut options = open_options(&shell).expect("a person can open the window");
+    let is_typed = type_item_count(&mut options, "7") && shown_item_count(&shell) == json!(7);
+    shell.copy_to_clipboard("3");
+    let (window_before, text_before) = (shell.state("options.window"), shell.text());
+
+    // Act
+    let outcome = run_as_an_agent_that_reads_the_clipboard(&shell, "edit.paste");
+    options.run_until_parked();
+
+    // Assert
+    assert!(is_typed, "the user's typing reaches the box");
+    assert_eq!(shell.state("options.window"), window_before, "the paste ended as {outcome:?}, and the box holds {}", shown_item_count(&shell));
+    assert!(matches!(outcome, RunOutcome::Completed { .. }), "the paste ended as {outcome:?}");
+    assert_eq!(shell.text().len(), text_before.len() + 1, "the document holds what was on the clipboard: {:?}", shell.text());
 }
 
 /// Covers OPTIONS-005. Go To Line of an agent opens its dialog over the options window, where it takes the keys that the user types.

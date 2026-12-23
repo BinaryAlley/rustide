@@ -677,3 +677,23 @@ fn key_down_when_text_with_a_tab_is_pasted_should_keep_the_tab() {
     let [tab, space] = [1..2, 3..4].map(|range| fixture.place_of(range).expect("the text is drawn").size.width);
     assert!((tab - space * 4.0).abs() < px(1.0), "tab: {tab:?}, space: {space:?}");
 }
+
+/// Covers OPTIONS-082: a field is for everybody until its owner says that it is the user's alone, and the user goes on typing in it then.
+#[test]
+fn for_user_only_when_called_should_make_the_field_one_that_is_for_the_user_only() {
+    // Arrange
+    let fixture = FieldFixture::new("1");
+    let was_for_user_only = fixture.field.read_with(&fixture.window, |field, _| field.is_for_user_only());
+    let mut context = TestAppContext::single();
+
+    // Act
+    let window_handle = context.add_window(|_, field_context| TextField::new("1", STYLE, field_context).for_user_only());
+
+    // Assert
+    let mut window = VisualTestContext::from_window(window_handle.into(), &context);
+    let field = window_handle.root(&mut window).expect("the window holds the field");
+    window.update(|opened, app| opened.focus(&field.focus_handle(app), app));
+    window.simulate_input("2");
+    let (is_for_user_only, text) = field.read_with(&window, |kept, _| (kept.is_for_user_only(), kept.text().to_owned()));
+    assert_eq!((was_for_user_only, is_for_user_only, text.as_str()), (false, true, "12"));
+}

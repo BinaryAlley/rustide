@@ -66,10 +66,10 @@ struct NumberField {
 
 impl NumberField {
     /// Creates the field for the number of `setting`, which shows `text`. What is typed changes the setting in the window at once; Enter presses OK and Esc
-    /// closes the window, as everywhere in it (OPTENV-024).
+    /// closes the window, as everywhere in it (OPTENV-024). The field is for the user only, as the whole window is (OPTIONS-082).
     fn new(setting: &'static str, text: &str, context: &mut Context<'_, OptionsDialog>) -> Self {
         let style = dialog_text_field_style(context);
-        let field = context.new(|field_context| TextField::new(text, style, field_context).keeping_focus());
+        let field = context.new(|field_context| TextField::new(text, style, field_context).keeping_focus().for_user_only());
         let subscription = context.subscribe(&field, move |_, changed, event: &TextFieldEvent, dialog_context| match event {
             TextFieldEvent::Changed => {
                 let typed = changed.read(dialog_context).text().to_owned();

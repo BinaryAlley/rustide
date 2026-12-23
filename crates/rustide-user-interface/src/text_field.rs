@@ -74,6 +74,15 @@ enum FocusAfterKey {
     Keep,
 }
 
+/// Whose commands act on a field while it is the text field in use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CommandReach {
+    /// Those of everybody who may run them.
+    Everybody,
+    /// Those of the user only, as in a window that agents must not reach into.
+    UserOnly,
+}
+
 /// A change the user made to the text, kept so that it can be taken back and made again: a step of the field's history
 /// (UNDOREDO-012).
 struct FieldStep {
@@ -141,6 +150,8 @@ pub struct TextField {
     pub(crate) previous_focus: Option<FocusHandle>,
     /// Whether Enter and Esc leave the focus in the field.
     focus_after_key: FocusAfterKey,
+    /// Whose commands act on the field while it is the text field in use.
+    command_reach: CommandReach,
 }
 
 impl EventEmitter<TextFieldEvent> for TextField {}
@@ -194,6 +205,7 @@ impl TextField {
             is_dragging: false,
             previous_focus: None,
             focus_after_key: FocusAfterKey::GiveBack,
+            command_reach: CommandReach::Everybody,
         }
     }
 
@@ -203,6 +215,20 @@ impl TextField {
     pub const fn keeping_focus(mut self) -> Self {
         self.focus_after_key = FocusAfterKey::Keep;
         self
+    }
+
+    /// Returns the field as one for the user only, for a window that agents must not reach into, such as the options window (OPTIONS-082). A command that an
+    /// agent runs and that acts on the text field in use then acts as if the user did not work in this field ([`crate::EditTarget`]). The user's keys and
+    /// commands act on it as on any other field.
+    #[must_use]
+    pub const fn for_user_only(mut self) -> Self {
+        self.command_reach = CommandReach::UserOnly;
+        self
+    }
+
+    /// Returns whether the field is for the user only ([`Self::for_user_only`]).
+    pub const fn is_for_user_only(&self) -> bool {
+        matches!(self.command_reach, CommandReach::UserOnly)
     }
 
     /// Selects the text in `range`, given as byte offsets, with the caret at its end, so that typing replaces it. What lies outside the text is left out, and

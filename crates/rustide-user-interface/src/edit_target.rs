@@ -3,10 +3,12 @@
 use std::ops::Range;
 
 use gpui::{App, Entity, SharedString};
+use rustide_commands::CommandOrigin;
 use serde_json::{Value, json};
 
 use crate::{
-    DocumentEntry, TextField, ToolWindowEditCommands, UndoDirection, active_document, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
+    CommandDispatcher, DocumentEntry, TextField, ToolWindowEditCommands, UndoDirection, active_document, text_field_in_use::TextFieldInUse,
+    tool_window_in_use::ToolWindowInUse,
 };
 
 /// What an editing command acts on when it is not told which document: the text field, the document or the tool window the user works in.
@@ -25,8 +27,11 @@ pub enum EditTarget {
 impl EditTarget {
     /// Returns what Cut, Copy, Paste, Delete, Select All and commands like them act on (MENUBAR-030): the text field in use, else the tool window
     /// in use, where such a command means the items selected there, else the active document; `None` with nothing open.
+    ///
+    /// For a command that an agent runs, a text field that is for the user only ([`TextField::for_user_only`]) is not in use: the command acts on what it
+    /// would act on if the user did not work in that field (OPTIONS-082).
     pub fn current(app: &App) -> Option<Self> {
-        match TextFieldInUse::current(app) {
+        match Self::text_field(app) {
             Some(field) => Some(Self::TextField(field)),
             None => match ToolWindowInUse::current(app) {
                 Some(tool_window) => Some(Self::ToolWindow(ToolWindowEditCommands::of_tool_window(app, tool_window))),
@@ -36,9 +41,16 @@ impl EditTarget {
     }
 
     /// Returns what Undo and Redo act on (UNDOREDO-010): the text field in use, or the active document, also while the user works elsewhere in a tool window;
-    /// `None` with nothing open. It is never a tool window, which has no steps.
+    /// `None` with nothing open. It is never a tool window, which has no steps. An agent's command never gets a text field that is for the user only, as
+    /// [`Self::current`] says.
     pub(crate) fn with_history(app: &App) -> Option<Self> {
-        TextFieldInUse::current(app).map(Self::TextField).or_else(|| active_document(app).map(Box::new).map(Self::Document))
+        Self::text_field(app).map(Self::TextField).or_else(|| active_document(app).map(Box::new).map(Self::Document))
+    }
+
+    /// Returns the text field in use, as the command that runs now may know it: none for an agent's command while the field is for the user only.
+    fn text_field(app: &App) -> Option<Entity<TextField>> {
+        let is_for_agent = matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_));
+        TextFieldInUse::current(app).filter(|field| !(is_for_agent && field.read(app).is_for_user_only()))
     }
 
     /// Returns how many steps can be undone, or redone.
@@ -101,3 +113,7 @@ impl EditTarget {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/edit_target.rs"]
+mod tests;
