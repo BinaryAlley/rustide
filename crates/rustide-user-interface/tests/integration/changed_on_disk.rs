@@ -635,7 +635,7 @@ fn follow_changed_files_when_an_agent_loads_from_disk_should_load_only_the_docum
     let mut shell = QuietShell::new();
     let connection = AgentConnectionId::new(1);
     let given = shell.folder.path().join("given");
-    fs::create_dir(&given).expect("the folder is created");
+    fs::create_dir_all(&given).expect("the folder is created");
     let (inside, outside) = (given.join("inside.txt"), shell.folder.path().join("outside.txt"));
     shell.shell.context.update(|app| AgentFolders::give(app, connection, vec![FolderPlace::new(given.clone())]));
     let [inside_view, outside_view] = [&inside, &outside].map(|path| {
