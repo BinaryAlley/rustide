@@ -6,10 +6,7 @@ use std::{ops::Range, path::Path, sync::Arc};
 use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, point, px, size};
 use rustide_commands::CommandOutcome;
 use rustide_editor::{NavigationOutline, fixtures::FakeNavigationProvider};
-use rustide_language::{
-    CompletionItemKind, InheritanceMarginItem, InheritanceRelationship, InheritanceTarget,
-    fixtures::FakeLanguageService,
-};
+use rustide_language::{CompletionItemKind, InheritanceMarginItem, InheritanceRelationship, InheritanceTarget, fixtures::FakeLanguageService};
 use rustide_text::LineIndex;
 use rustide_theme::Theme;
 use serde_json::{Value, json};
@@ -137,19 +134,10 @@ fn is_csharp(path: &Path) -> bool {
 fn split_with_inheritance() -> Result<SurfaceShell, String> {
     let mut shell = SurfaceShell::new("notes.txt", "notes\n")?;
     let service = Arc::new(FakeLanguageService::default());
-    let base = InheritanceTarget {
-        relationship: InheritanceRelationship::BaseType,
-        name: "BaseArtist".to_owned(),
-        kind: CompletionItemKind::Class,
-        place: None,
-    };
-    let artist = InheritanceMarginItem {
-        line: LineIndex::new(0),
-        name: "Artist".to_owned(),
-        kind: CompletionItemKind::Class,
-        title: None,
-        targets: vec![base],
-    };
+    let base =
+        InheritanceTarget { relationship: InheritanceRelationship::BaseType, name: "BaseArtist".to_owned(), kind: CompletionItemKind::Class, place: None };
+    let artist =
+        InheritanceMarginItem { line: LineIndex::new(0), name: "Artist".to_owned(), kind: CompletionItemKind::Class, title: None, targets: vec![base] };
     service.inherit(vec![artist]);
     shell.fixture.classify_csharp_semantically_with(&service);
     shell.fixture.open("Lines.cs", &numbered_lines(200))?;
@@ -416,6 +404,55 @@ fn pane_when_clicked_while_the_context_menu_of_the_other_pane_is_open_should_clo
         assert_eq!(is_context_menu_open(&shell.fixture), Some(is_open_after), "case: {case}");
         assert_eq!(split_at(&shell.fixture, "/focusedPane"), json!("upper"), "case: {case}");
         assert!(caret_and_top(&shell.fixture, UPPER).0 > Some(1), "case: {case}: the caret is where the click was");
+    }
+}
+
+/// Covers SPLIT-015: after a click that closed the context menu of the other pane, the keyboard is where the click put it: in the text of the clicked pane,
+/// or in the menu that the right button opened there.
+#[test]
+fn pane_when_clicked_while_the_context_menu_of_the_other_pane_is_open_should_have_the_keyboard() {
+    for (case, button, is_typed) in [("the left button", MouseButton::Left, true), ("the right button", MouseButton::Right, false)] {
+        // Arrange
+        let mut shell = SurfaceShell::new("notes.txt", &numbered_lines(200)).expect("the window can be opened");
+        shell.run(SPLIT, &[]);
+        shell.draw();
+        let in_upper = in_text_of(&mut shell, "editor-pane-upper");
+        let in_lower = bounds(&mut shell, "editor-pane-lower").center();
+        click(&mut shell, MouseButton::Right, in_lower);
+        click(&mut shell, button, in_upper);
+
+        // Act
+        shell.window.simulate_input("typed");
+        shell.window.simulate_keystrokes("escape");
+        shell.draw();
+
+        // Assert
+        assert_eq!(shell.fixture.text().contains("typed"), is_typed, "case: {case}");
+        assert_eq!(is_context_menu_open(&shell.fixture), Some(false), "case: {case}: Esc closed the menu that had the keyboard");
+    }
+}
+
+/// Covers SPLIT-013 and SPLIT-015: a click in the bottom bar of the other pane, while the context menu is open, closes the menu and gives that pane the focus,
+/// whose caret stays; one on the divider only closes the menu.
+#[test]
+fn pane_when_its_bottom_bar_is_clicked_while_the_context_menu_of_the_other_pane_is_open_should_get_the_focus() {
+    for (case, is_on_divider, focused) in [("the bottom bar", false, "upper"), ("the divider", true, "lower")] {
+        // Arrange
+        let mut shell = split_with_two_carets(false).expect("the window can be opened");
+        let divider = bounds(&mut shell, "editor-split-divider");
+        let in_lower = bounds(&mut shell, "editor-pane-lower").center();
+        click(&mut shell, MouseButton::Right, in_lower);
+        let was_open = is_context_menu_open(&shell.fixture);
+        // At the left, where the menu is not.
+        let place = point(divider.left() + px(20.0), if is_on_divider { divider.center().y } else { divider.top() - px(8.0) });
+
+        // Act
+        click(&mut shell, MouseButton::Left, place);
+
+        // Assert
+        assert_eq!((was_open, is_context_menu_open(&shell.fixture)), (Some(true), Some(false)), "case: {case}");
+        assert_eq!(split_at(&shell.fixture, "/focusedPane"), json!(focused), "case: {case}");
+        assert_eq!(caret_and_top(&shell.fixture, UPPER).0, Some(7), "case: {case}: the caret of the upper pane stays");
     }
 }
 

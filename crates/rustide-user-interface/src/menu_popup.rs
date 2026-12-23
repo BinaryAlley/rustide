@@ -16,7 +16,7 @@ use crate::{
     ActiveTheme, CommandDispatcher, MenuChoice, MenuGeometry, MenuRowShape, RowHighlight, TooltipView, icon_of_size,
     menu_group::visible_rows,
     menu_place::{menu_place, submenu_place},
-    popup_layer::{Popup, PopupFocus, popup_backdrop, popup_panel},
+    popup_layer::{Popup, PopupFocus, PressBeside, popup_backdrop, popup_panel},
     text_measure::text_width,
     to_color, to_pixels,
     triangle::triangle,
@@ -82,6 +82,8 @@ pub struct MenuPopup {
     is_beside_text: bool,
     /// The zoom of the text that the menu lies over, when it belongs to something that has that zoom (QUICKFIND-039).
     zoom: ZoomLevel,
+    /// What the owner does with a press beside the menu, if it wants to know of it.
+    press_beside: Option<PressBeside>,
 }
 
 /// What a menu popup shows.
@@ -167,6 +169,7 @@ impl MenuPopup {
             scroll: UniformListScrollHandle::new(),
             is_beside_text: false,
             zoom: ZoomLevel::default(),
+            press_beside: None,
         }
     }
 
@@ -219,6 +222,7 @@ impl MenuPopup {
             scroll,
             is_beside_text,
             zoom: ZoomLevel::default(),
+            press_beside: None,
         }
     }
 
@@ -230,6 +234,13 @@ impl MenuPopup {
             *minimum_width = box_width.into();
             *name = box_name;
         }
+        self
+    }
+
+    /// Returns the menu as one that hands a press beside it on to `press_beside`, once it has closed. Without this, such a press only closes the menu.
+    #[must_use]
+    pub fn handing_on(mut self, press_beside: PressBeside) -> Self {
+        self.press_beside = Some(press_beside);
         self
     }
 
@@ -702,9 +713,13 @@ impl Render for MenuPopup {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let theme = ActiveTheme::of(context).over_text_at(self.zoom.factor());
         let entity = context.entity().downgrade();
-        let backdrop = popup_backdrop(window, move |_, mouse_window, app| {
+        let press_beside = self.press_beside.clone();
+        let backdrop = popup_backdrop(window, move |event, mouse_window, app| {
             if entity.update(app, |this, mouse_context| this.dismiss(mouse_window, mouse_context)).is_err() {
                 tracing::debug!("the menu closed before its backdrop was pressed");
+            }
+            if let Some(owner) = &press_beside {
+                owner.hand_on(event, mouse_window, app);
             }
         });
         let mut root = div().id("menu-popup").track_focus(self.focus.handle()).on_key_down(context.listener(Self::key_down)).child(backdrop);

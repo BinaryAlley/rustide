@@ -9,7 +9,7 @@ use gpui::{
 };
 use rustide_language::{InheritanceMarginItem, InheritanceRelationship, InheritanceTarget};
 use rustide_theme::{LogicalPixels, Theme};
-use rustide_user_interface::{ActiveTheme, PopupFocus, RowHighlight, icon_of_size, popup_backdrop, popup_panel, text_width, to_color};
+use rustide_user_interface::{ActiveTheme, PopupFocus, PressBeside, RowHighlight, icon_of_size, popup_backdrop, popup_panel, text_width, to_color};
 
 use crate::{
     completion_popup::{POPUP_PRIORITY, icon_name},
@@ -283,6 +283,8 @@ pub(crate) struct InheritanceMenu {
     rows_width: Option<f32>,
     /// The list's own focus, and what held the focus before it opened.
     focus: PopupFocus,
+    /// What the editor does with a press beside the list.
+    press_beside: PressBeside,
 }
 
 impl EventEmitter<InheritanceMenuEvent> for InheritanceMenu {}
@@ -318,10 +320,17 @@ struct RowDraw<'a, 'ctx> {
 }
 
 impl InheritanceMenu {
-    /// Creates the list of `rows` whose top left corner is at `origin`, and gives it the focus.
-    pub(crate) fn new(generation: u64, rows: Vec<InheritanceMenuRow>, origin: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
+    /// Creates the list of `rows` whose top left corner is at `origin`, and gives it the focus. A press beside it closes it and goes on to `press_beside`.
+    pub(crate) fn new(
+        generation: u64,
+        rows: Vec<InheritanceMenuRow>,
+        origin: Point<Pixels>,
+        press_beside: PressBeside,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) -> Self {
         let focus = PopupFocus::take(window, context);
-        Self { generation, rows, origin, highlight: RowHighlight::default(), scroll_row: 0, visible_rows: 1, rows_width: None, focus }
+        Self { generation, rows, origin, highlight: RowHighlight::default(), scroll_row: 0, visible_rows: 1, rows_width: None, focus, press_beside }
     }
 
     /// Returns which opening of the list this is.
@@ -692,10 +701,12 @@ impl Render for InheritanceMenu {
         let layout = self.layout(&theme, window);
         let panel = self.render_panel(&layout, &theme, window, context);
         let entity = context.entity().downgrade();
-        let backdrop = popup_backdrop(window, move |_, press_window, app| {
+        let press_beside = self.press_beside.clone();
+        let backdrop = popup_backdrop(window, move |event, press_window, app| {
             if entity.update(app, |this, popup_context| this.dismiss(press_window, popup_context)).is_err() {
                 tracing::debug!("the inheritance margin list closed before its backdrop was pressed");
             }
+            press_beside.hand_on(event, press_window, app);
         });
         div()
             .id("inheritance-menu-popup")

@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc};
 use gpui::{App, KeyDownEvent, Keystroke, Modifiers, MouseButton, TestAppContext, point, px};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
 use rustide_theme::Theme;
-use rustide_user_interface::{CommandDispatcher, CommandHandler, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, StatusMessage, TopLevelMenu};
+use rustide_user_interface::{CommandDispatcher, CommandHandler, MenuChoice, MenuPopup, MenuPopupEvent, MenuStrip, PressBeside, StatusMessage, TopLevelMenu};
 
 /// Registers the commands the test menus use.
 fn register_commands(app: &mut App) -> Result<(), CommandError> {
@@ -75,6 +75,35 @@ fn render_when_clicked_outside_should_close() {
 
     // Assert
     assert_eq!(events.borrow().as_slice(), [MenuPopupEvent::Dismissed]);
+}
+
+/// Covers SPLIT-015: a press beside a menu that hands it on reaches the owner of the menu, with its button and its place, after the menu gave the focus back.
+#[test]
+fn handing_on_when_pressed_beside_the_menu_should_close_it_and_then_tell_its_owner() {
+    for button in [MouseButton::Left, MouseButton::Right] {
+        // Arrange
+        let mut context = TestAppContext::single();
+        context.update(register_commands).expect("the ids are new");
+        let previous_focus = context.update(|app| app.focus_handle());
+        let opener_focus = previous_focus.clone();
+        let presses = Rc::new(RefCell::new(Vec::new()));
+        let recorded = Rc::clone(&presses);
+        let owner = PressBeside::new(move |event, window, _| recorded.borrow_mut().push((event.button, event.position, previous_focus.is_focused(window))));
+        let (_popup, window) = context.add_window_view(move |window, popup_context| {
+            window.focus(&opener_focus, popup_context);
+            MenuPopup::new(items(), point(px(10.0), px(10.0)), window, popup_context).handing_on(owner)
+        });
+        window.run_until_parked();
+        let (inside, beside) = (point(px(80.0), row_middle(10.0, 1, 1)), point(px(900.0), px(700.0)));
+
+        // Act
+        window.simulate_mouse_down(inside, button, Modifiers::none());
+        window.simulate_mouse_down(beside, button, Modifiers::none());
+        window.run_until_parked();
+
+        // Assert
+        assert_eq!(presses.borrow().as_slice(), [(button, beside, true)], "only the press beside the menu");
+    }
 }
 
 #[test]

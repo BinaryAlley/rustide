@@ -1,6 +1,8 @@
 //! What every popup shown over the window shares: the focus it takes while open and gives back when it closes, the
 //! backdrop that closes it when the user presses outside it, and the panel it is drawn on.
 
+use std::{fmt, rc::Rc};
+
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, EventEmitter, FocusHandle, Global, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
     ParentElement as _, Render, Styled as _, WeakFocusHandle, Window, anchored, deferred, div, point, px,
@@ -51,6 +53,29 @@ impl PopupFocus {
         if let Some(previous_focus) = &self.previous_focus {
             window.focus(previous_focus, app);
         }
+    }
+}
+
+/// What the owner of a popup does with a press beside it, which has just closed the popup and given the focus back: a popup covers the whole window, so
+/// nothing under it hears of the press.
+#[derive(Clone)]
+pub struct PressBeside(Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>);
+
+impl PressBeside {
+    /// Creates what calls `on_press` with the press.
+    pub fn new(on_press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> Self {
+        Self(Rc::new(on_press))
+    }
+
+    /// Hands `event` on to the owner.
+    pub fn hand_on(&self, event: &MouseDownEvent, window: &mut Window, app: &mut App) {
+        (self.0)(event, window, app);
+    }
+}
+
+impl fmt::Debug for PressBeside {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("PressBeside").finish_non_exhaustive()
     }
 }
 

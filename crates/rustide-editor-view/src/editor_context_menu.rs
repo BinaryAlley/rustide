@@ -153,7 +153,8 @@ impl EditorView {
     pub(crate) fn defer_open_context_menu(position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
         let view = context.weak_entity();
         window.defer(context, move |deferred_window, app| {
-            let popup = app.new(|popup_context| MenuPopup::new(editor_context_menu(), position, deferred_window, popup_context));
+            let Ok(press_beside) = view.update(app, |_, view_context| Self::press_beside_menus(view_context)) else { return };
+            let popup = app.new(|popup_context| MenuPopup::new(editor_context_menu(), position, deferred_window, popup_context).handing_on(press_beside));
             let Ok(()) = view.update(app, |editor, view_context| {
                 let subscription = view_context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
                     MenuPopupEvent::Dismissed => {

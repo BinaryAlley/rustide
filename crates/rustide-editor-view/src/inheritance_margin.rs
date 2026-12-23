@@ -632,7 +632,8 @@ impl EditorView {
                     return;
                 }
                 deferred_window.focus(&editor.focus_handle, editor_context);
-                let popup = editor_context.new(|popup_context| InheritanceMenu::new(generation, rows, origin, deferred_window, popup_context));
+                let press_beside = Self::press_beside_menus(editor_context);
+                let popup = editor_context.new(|popup_context| InheritanceMenu::new(generation, rows, origin, press_beside, deferred_window, popup_context));
                 let subscription = editor_context.subscribe(&popup, |this: &mut Self, _, event: &InheritanceMenuEvent, event_context| {
                     this.inheritance_menu_event(event, event_context);
                 });

@@ -3,11 +3,11 @@
 
 use std::{cell::Cell, mem, rc::Rc};
 
-use gpui::{App, Bounds, Context, Entity, Pixels, Subscription};
+use gpui::{App, Bounds, Context, Entity, MouseButton, MouseDownEvent, Pixels, Point, Subscription, Window, px};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
 use rustide_editor::{Selection, Selections, ZoomLevel};
 use rustide_text::{LineIndex, TextSnapshot};
-use rustide_user_interface::{ActiveTheme, CommandDispatcher, GroupPlace, MenuGroup, TextField, TextSurfaceFocus, register_menu_group};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, GroupPlace, MenuGroup, PressBeside, TextField, TextSurfaceFocus, register_menu_group};
 use serde_json::{Value, json};
 
 use crate::{
@@ -250,6 +250,47 @@ impl EditorView {
         if was_open.contains(&true) {
             self.wanted_focus = Some(TextSurfaceFocus::Text);
         }
+    }
+
+    /// Returns what this editor does with a press beside its context menu or its list of the inheritance margin.
+    pub(crate) fn press_beside_menus(context: &Context<'_, Self>) -> PressBeside {
+        let editor = context.weak_entity();
+        PressBeside::new(move |event, window, app| {
+            if editor.update(app, |view, view_context| view.press_in_other_pane(event, window, view_context)).is_err() {
+                tracing::debug!("the editor closed before the press beside its menu");
+            }
+        })
+    }
+
+    /// Does with a press that closed a menu of the pane with the focus what it does without the menu, when it is in the other pane: that pane gets the focus,
+    /// and in its text the press goes on as every press there (SPLIT-015). A press in the same pane has only closed the menu (EDCTX-005).
+    fn press_in_other_pane(&mut self, event: &MouseDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some((other, is_in_text)) = self.other_pane_at(event.position, context) else { return };
+        self.focus_pane(other, context);
+        // The press puts the keyboard where it belongs, which may be a menu that it opens.
+        self.wanted_focus = None;
+        match event.button {
+            MouseButton::Left if is_in_text => self.pointer_down(event, window, context),
+            MouseButton::Right if is_in_text => self.pointer_down_secondary(event, window, context),
+            MouseButton::Left | MouseButton::Right | MouseButton::Middle | MouseButton::Navigate(_) => {}
+        }
+    }
+
+    /// Returns the pane without the focus when `position` in the window is in it, and whether it is in its text or beside that, in its vertical scroll bar.
+    fn other_pane_at(&self, position: Point<Pixels>, app: &App) -> Option<(SplitPane, bool)> {
+        let metrics = &ActiveTheme::of(app).metrics;
+        let split = self.split.as_ref()?;
+        let (text, (top, height)) = (split.kept.text_bounds.get()?, split.area.get()?);
+        let splitter = metrics.splitter_width.get();
+        let divider = top + px((f32::from(height) - splitter) * split.upper_share);
+        let other = split.focused.other();
+        let (pane_top, pane_bottom) = match other {
+            SplitPane::Upper => (top, divider),
+            SplitPane::Lower => (divider + px(splitter), top + height),
+        };
+        let right = text.right() + px(metrics.editor_scroll_bar_width.get());
+        let is_inside = position.x >= text.left() && position.x < right && position.y >= pane_top && position.y < pane_bottom;
+        is_inside.then(|| (other, position.y < text.bottom()))
     }
 
     /// Returns the pane that the editor's own fields are about right now, or `None` while the editor is one pane.
