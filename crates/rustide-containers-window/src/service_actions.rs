@@ -112,7 +112,10 @@ impl ContainersService {
     }
 
     /// Asks the question of `action` while `confirmation` is on, and starts `action` at once otherwise. Returns the number of the action that started.
+    /// An action that names something in a way that Rustide does not hand to the client fails before its question: nobody is asked about what cannot
+    /// be done (CONTAINERS-105).
     fn ask_or_begin(&mut self, action: EngineAction, confirmation: &Setting<bool>, context: &mut Context<'_, Self>) -> Result<Option<u64>, String> {
+        action.arguments().map_err(|error| error.to_string())?;
         let stopped = if action == EngineAction::PruneContainers { self.stopped_containers(context) } else { Vec::new() };
         let question = question_before(&action, &stopped, CommandDispatcher::origin(context)).filter(|_| SettingsRegistry::get(context, confirmation));
         let Some(question) = question else { return self.begin(action, context).map(Some) };

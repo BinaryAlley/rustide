@@ -14,11 +14,12 @@ const SHORTEST_TIME: usize = 20;
 
 /// Returns the lines of a log: those of `output`, what the container wrote to its output, and of `error_output`, what it wrote to its error output, in one
 /// order by the time that the client wrote before each line, and without that time. Lines of the same time keep their order, the output first; a line
-/// without a time stays behind the one before it. When `was_cut` says that the client printed more than was read, the last row says so.
+/// without a time stays behind the one before it. When `was_cut` says that the client printed more than was read, the last row says so, and the line of
+/// each output at which reading stopped is left out: half a time is no time, and half a line no line (CONTAINERS-111).
 pub(crate) fn read_log(output: &[u8], error_output: &[u8], was_cut: bool) -> DetailTable {
     let (output, error_output) = (String::from_utf8_lossy(output), String::from_utf8_lossy(error_output));
-    let mut lines = timed_lines(&output);
-    lines.extend(timed_lines(&error_output));
+    let mut lines = timed_lines(whole_lines(&output, was_cut));
+    lines.extend(timed_lines(whole_lines(&error_output, was_cut)));
     // The sort is stable, so lines of the same time stay as they were written.
     lines.sort_by(|left, right| left.0.cmp(right.0));
     let first = lines.len().saturating_sub(ROW_LIMIT);
@@ -27,6 +28,12 @@ pub(crate) fn read_log(output: &[u8], error_output: &[u8], was_cut: bool) -> Det
         rows.push(vec![TOO_LONG_NOTICE.to_owned()]);
     }
     DetailTable { rows, has_more: was_cut || first > 0 }
+}
+
+/// Returns the lines of `text` that are whole when the client `was_cut` off: without the last one when no line break ends it, because that is where
+/// reading stopped. A client that was not cut off has written every line that it meant to.
+fn whole_lines(text: &str, was_cut: bool) -> &str {
+    if was_cut { text.rsplit_once('\n').map_or("", |(whole, _)| whole) } else { text }
 }
 
 /// Returns each line of `text` with the time before it, or with the time of the line before when it has none.

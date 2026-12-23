@@ -44,7 +44,8 @@ fn from_json_when_fields_are_missing_or_of_another_type_should_read_what_is_ther
     let id = container_id('b');
     let cases = [
         ("only an identifier", json!({ "ID": id }), ("", "", "", None)),
-        ("the identifier under its other spelling", json!({ "Id": id, "Names": ["first", "second"], "State": "exited" }), ("first", "", "exited", None)),
+        ("the identifier under its other spelling", json!({ "Id": id, "Names": "first,second", "State": "exited" }), ("first", "", "exited", None)),
+        ("names as a list", json!({ "ID": id, "Names": ["first", "second"], "State": "exited" }), ("", "", "exited", None)),
         ("fields of the wrong type", json!({ "ID": id, "Names": 7, "Image": null, "State": ["running"], "Labels": 9 }), ("", "", "", None)),
         ("a name with the slash of a description", json!({ "ID": id, "Names": "/web-shop,/other/web" }), ("web-shop", "", "", None)),
     ];

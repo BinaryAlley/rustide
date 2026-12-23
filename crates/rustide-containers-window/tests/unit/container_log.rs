@@ -82,6 +82,61 @@ fn read_log_when_there_is_nothing_or_the_client_was_cut_off_should_be_empty_or_e
 
     // Assert
     assert!(empty.rows.is_empty() && !empty.has_more);
-    assert_eq!(lines(&cut.rows), ["whole line", "cut of", TOO_LONG_NOTICE]);
+    assert_eq!(lines(&cut.rows), ["whole line", TOO_LONG_NOTICE]);
     assert!(cut.has_more);
+}
+
+/// Covers CONTAINERS-111: the line at which reading stopped is left out of each output, wherever in the line that was, so that half a time never counts as
+/// a time and half a line never as a line.
+#[test]
+fn read_log_when_the_client_was_cut_off_inside_a_line_should_leave_that_line_out() {
+    // Arrange
+    let cases = [
+        ("inside the date", "2026-12-"),
+        ("inside the time", "2026-12-22T10:00:00.0000"),
+        ("behind the time", "2026-12-22T10:00:00.000000000Z"),
+        ("inside the text", "2026-12-22T10:00:00.000000000Z cut of"),
+        ("in a line without a time", "cut of"),
+    ];
+
+    for (case, last) in cases {
+        let output = [log_line(1, "first"), log_line(3, "third"), last.to_owned()].concat();
+        let error_output = [log_line(2, "second"), last.to_owned()].concat();
+
+        // Act
+        let log = read_log(output.as_bytes(), error_output.as_bytes(), true);
+
+        // Assert
+        assert_eq!(lines(&log.rows), ["first", "second", "third", TOO_LONG_NOTICE], "case: {case}");
+        assert!(log.has_more, "case: {case}");
+    }
+}
+
+/// Covers CONTAINERS-111: a last line that its line break ends is whole, and an output that is nothing but half a line gives no row.
+#[test]
+fn read_log_when_the_client_was_cut_off_at_the_end_of_a_line_should_keep_every_line() {
+    // Arrange
+    let output = [log_line(1, "first"), log_line(2, "second")].concat();
+
+    // Act
+    let whole = read_log(output.as_bytes(), b"", true);
+    let half_a_line = read_log(b"2026-12-22T10:00:01.000000000Z cut of", b"", true);
+
+    // Assert
+    assert_eq!(lines(&whole.rows), ["first", "second", TOO_LONG_NOTICE]);
+    assert_eq!(lines(&half_a_line.rows), [TOO_LONG_NOTICE]);
+}
+
+/// Covers CONTAINERS-080 and CONTAINERS-111: a last line without a line break is a line like any other while the client was not cut off.
+#[test]
+fn read_log_when_nothing_was_cut_off_should_keep_a_last_line_without_a_line_break() {
+    // Arrange
+    let output = [log_line(1, "first"), "2026-12-22T10:00:02.000000000Z second".to_owned()].concat();
+
+    // Act
+    let log = read_log(output.as_bytes(), b"last words", false);
+
+    // Assert
+    assert_eq!(lines(&log.rows), ["last words", "first", "second"]);
+    assert!(!log.has_more);
 }

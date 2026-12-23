@@ -40,8 +40,7 @@ impl ContainerEntry {
         }
         let first_name = match object.get("Names") {
             Some(Value::String(names)) => names.split(',').next().map(str::to_owned),
-            Some(Value::Array(names)) => names.first().and_then(Value::as_str).map(str::to_owned),
-            Some(Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_)) | None => None,
+            Some(Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) | None => None,
         };
         let name = first_name.map_or_default(|name| clean_line(name.trim_start_matches('/'), LINE_LIMIT));
         Some(Self {

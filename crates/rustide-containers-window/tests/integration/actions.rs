@@ -5,7 +5,7 @@ use std::time::Duration;
 use rustide_commands::CommandOutcome;
 use rustide_containers_window::{
     EngineLimits,
-    fixtures::{FakeEngineAnswer, container_id, image_id},
+    fixtures::{FakeEngineAnswer, container_id, container_line, image_id, image_line},
 };
 use serde_json::{Value, json};
 
@@ -282,4 +282,29 @@ fn actions_when_one_runs_should_be_refused_until_it_has_ended() {
     assert!(matches!(second, CommandOutcome::Failed { .. }), "{second:?}");
     assert_eq!(ended["message"], json!("The container engine's client did not answer in time, so Rustide ended it."));
     assert_eq!(is_enabled(&shell.state(WINDOW_STATE), "containers.start"), json!(true));
+}
+
+/// Covers CONTAINERS-105: Remove of a row whose identifier or name Rustide does not pass on fails with the sentence of the spec, and nobody is asked about
+/// it first.
+#[test]
+fn remove_when_the_row_is_named_in_a_way_that_is_not_passed_on_should_fail_before_its_question() {
+    // Arrange
+    let refusal = "The container engine named something in a way that Rustide does not pass on.";
+    let shell = ContainersShell::with_samples().expect("the shell can be set up");
+    shell.answer("container ls", container_line("--not-an-identifier", "builder", "sample/builder:3.1", "exited", &[]));
+    shell.answer("image ls", image_line(&image_id('a'), "sample/web shop", "1.0"));
+    shell.show();
+
+    // Act
+    let container = shell.run("containers.remove", &[("container", "builder")]);
+    let question_about_the_container = shell.question();
+    shell.run_and_wait("containers.show-images", &[], WINDOW_STATE);
+    let image = shell.run("containers.remove-image", &[("image", &image_id('a'))]);
+    let question_about_the_image = shell.question();
+
+    // Assert
+    assert_eq!(container, CommandOutcome::Failed { message: refusal.to_owned() });
+    assert_eq!(image, CommandOutcome::Failed { message: refusal.to_owned() });
+    assert_eq!((question_about_the_container["id"].clone(), question_about_the_image["id"].clone()), (Value::Null, Value::Null));
+    assert_eq!((shell.calls_of("container rm"), shell.calls_of("image rm")), (Vec::<String>::new(), Vec::<String>::new()));
 }
