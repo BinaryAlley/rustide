@@ -9,7 +9,7 @@ use rustide_workspace::HostLaunchOptions;
 use tempfile::TempDir;
 
 use crate::{
-    ClosedFolder, ClosedFolders, CommandDispatcher, DocumentWell, FileAccess, GIT_FOLDER_REFUSAL, SolutionService, StatusMessage,
+    AgentFolders, ClosedFolder, ClosedFolders, CommandDispatcher, DocumentWell, FileAccess, FolderPlace, GIT_FOLDER_REFUSAL, SolutionService, StatusMessage,
     file_access::UNKNOWN_PLACE_REFUSAL, register_shell_commands, settings_registry::SETTINGS_FOLDER_REFUSAL,
 };
 
@@ -93,6 +93,37 @@ fn check_when_an_agent_asks_should_refuse_closed_files_with_their_sentence() {
         }
         assert!(!access.is_unrestricted(), "case: {origin:?}");
     }
+}
+
+/// Covers MCPOPTIONS-055 and MCPOPTIONS-059 for whoever asks what somebody else may use: the answer is the one that they get themselves, with the folders of
+/// their own connection, whoever is in force, and that one stays in force.
+#[test]
+fn of_when_somebody_else_is_in_force_should_answer_as_for_the_one_asked_about() {
+    // Arrange
+    let shell = ClosedShell::new().expect("the folders can be made");
+    let given = tempfile::tempdir().expect("a folder can be made");
+    let connection = AgentConnectionId::new(3);
+    shell.context.update(|app| AgentFolders::give(app, connection, vec![FolderPlace::new(given.path())]));
+    let mut files = shell.files().map(|(path, _)| path).to_vec();
+    files.push(given.path().join("notes.txt"));
+    let answers = |access: &FileAccess| files.iter().map(|path| access.check(path, None)).collect::<Vec<_>>();
+    let origins = [AGENT, CommandOrigin::Agent(None), CommandOrigin::User, CommandOrigin::Rustide];
+    for (asked_about, in_force) in origins.into_iter().flat_map(|asked_about| origins.map(|in_force| (asked_about, in_force))) {
+        let expected = shell.access_of(asked_about);
+
+        // Act
+        let (access, still_in_force) = shell.context.update(|app| {
+            CommandDispatcher::run_for(app, in_force, |origin_app| (FileAccess::of(origin_app, asked_about), CommandDispatcher::origin(origin_app)))
+        });
+
+        // Assert
+        assert_eq!(answers(&access), answers(&expected), "case: {asked_about:?} while {in_force:?} is in force");
+        assert_eq!(access.is_unrestricted(), !matches!(asked_about, CommandOrigin::Agent(_)), "case: {asked_about:?} while {in_force:?} is in force");
+        assert_eq!(still_in_force, in_force);
+    }
+    let of_others = shell.context.read(|app| FileAccess::of(app, CommandOrigin::Agent(None)));
+    let of_the_agent = shell.context.read(|app| FileAccess::of(app, AGENT));
+    assert_ne!(answers(&of_others), answers(&of_the_agent), "only one of them was given the other folder");
 }
 
 /// Covers SOLSTATE-006 for every folder with the name, however it is spelled and whether or not it is there.

@@ -15,8 +15,8 @@ use rustide_commands::CommandOrigin;
 use rustide_editor_view::StructureProviders;
 use rustide_text::TextVersion;
 use rustide_user_interface::{
-    AgentFolders, ClosedFolders, ColumnSorting, CommandDispatcher, DocumentEdits, DocumentEditsEvent, DocumentEntry, DocumentWell, FileAccess, ListRows as _,
-    ListSelection, SelectionChange, SettingsRegistry, SolutionService, StatePart, drop_in_background,
+    AgentFolders, ClosedFolders, ColumnSorting, DocumentEdits, DocumentEditsEvent, DocumentEntry, DocumentWell, FileAccess, ListRows as _, ListSelection,
+    SelectionChange, SettingsRegistry, SolutionService, StatePart, drop_in_background,
 };
 use rustide_workspace::SolutionTree;
 use serde_json::{Value, json};
@@ -790,7 +790,7 @@ impl TaskListService {
         let entries = self.documents.read(context).documents();
         let documents = entries.into_iter().map(|entry| OpenDocument { path: entry.path().to_path_buf(), text: entry.text_snapshot(context) }).collect();
         // What every agent may use is what one may use that was given no folders of its own, as it is now.
-        let agents = CommandDispatcher::run_for(context, CommandOrigin::Agent(None), |agent_app| FileAccess::now(agent_app));
+        let agents = FileAccess::of(context, CommandOrigin::Agent(None));
         TaskScan {
             files,
             documents,

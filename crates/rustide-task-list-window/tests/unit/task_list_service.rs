@@ -1,13 +1,13 @@
 //! Unit tests for [`TaskListService`]: the tasks that it keeps for a person's window and those that it keeps for automation, and on which of them its
 //! functions act for a person and for an agent.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
-use gpui::{AppContext as _, Context, Entity, TestAppContext};
+use gpui::{App, AppContext as _, Context, Entity, TestAppContext};
 use rustide_commands::CommandOrigin;
 use rustide_editor::fixtures::FakeStructureProvider;
 use rustide_editor_view::{LanguageSupport, register_language};
-use rustide_user_interface::{DocumentWell, ListRows as _, SelectionChange, SettingsRegistry, SolutionService, StatePart};
+use rustide_user_interface::{CommandDispatcher, DocumentWell, ListRows as _, SelectionChange, SettingsRegistry, SolutionService, StatePart};
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
 
@@ -182,6 +182,35 @@ fn ask_when_a_person_asks_after_an_agent_should_read_the_other_files_for_the_win
     assert_eq!(tasks.read(|service| (texts(service.given_rows()), service.reads_everything())), (both.to_vec(), true), "an agent's asking takes nothing back");
     assert_eq!((left_out_for_agents, entries_field(&tasks, "filesLeftOut"), entries_field(&tasks, "entryCount")), (json!(1), json!(1), json!(2)));
     assert_eq!(tasks.read(|service| (texts(service.rows_of(AGENT)).len(), texts(service.rows_of(PERSON)).len())), (2, 3));
+}
+
+/// Leaves work for the end of the update that leaves such work again, `steps` times, and notes in `origins` who is behind each of them.
+fn note_later_origins(app: &mut App, steps: usize, origins: &Rc<RefCell<Vec<CommandOrigin>>>) {
+    let Some(steps_left) = steps.checked_sub(1) else { return };
+    let origins = Rc::clone(origins);
+    app.defer(move |later_app| {
+        origins.borrow_mut().push(CommandDispatcher::origin(later_app));
+        note_later_origins(later_app, steps_left, &origins);
+    });
+}
+
+/// Covers MCPOPTIONS-055 from the other side: a look through the files asks what agents may use, but no agent is behind it. So what a person's work leaves in
+/// the same update never counts as an agent's, however often it leaves work again.
+#[test]
+fn ask_when_a_person_asks_should_put_no_agent_behind_the_rest_of_the_update() {
+    // Arrange
+    let tasks = Tasks::new().expect("the service can be set up");
+    let origins: Rc<RefCell<Vec<CommandOrigin>>> = Rc::default();
+    let steps = CommandDispatcher::LATER_STEPS_KEPT_APART * 2;
+
+    // Act
+    tasks.context.update(|app| {
+        tasks.service.update(app, |service, context| service.ask(PERSON, context));
+        note_later_origins(app, steps, &origins);
+    });
+
+    // Assert
+    assert_eq!(*origins.borrow(), vec![CommandOrigin::Rustide; steps]);
 }
 
 /// Covers TASKLIST-065: for an agent a task that automation does not give is not there, and a range that it selects holds only the tasks given.

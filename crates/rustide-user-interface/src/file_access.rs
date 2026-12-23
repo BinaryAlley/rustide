@@ -37,7 +37,13 @@ pub struct FileAccess {
 impl FileAccess {
     /// Returns what the one may do on whose behalf something happens right now.
     pub fn now(app: &App) -> Self {
-        let limits = match CommandDispatcher::origin(app) {
+        Self::of(app, CommandDispatcher::origin(app))
+    }
+
+    /// Returns what `origin` may do at this moment, whoever something happens for right now. For whoever asks what somebody else may use without doing
+    /// anything for them, as a list does that shows agents less than a person.
+    pub fn of(app: &App, origin: CommandOrigin) -> Self {
+        let limits = match origin {
             CommandOrigin::Agent(connection) => {
                 Some(AgentLimits { usable_folders: AgentFolders::of(app, connection), closed_folders: ClosedFolders::all(app) })
             }
