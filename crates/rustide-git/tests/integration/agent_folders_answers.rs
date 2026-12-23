@@ -5,11 +5,11 @@
 use gpui::Entity;
 use rustide_commands::CommandOutcome;
 use rustide_git::COMMIT;
-use rustide_user_interface::StateRegistry;
+use rustide_user_interface::{DISCARD_UNSAVED_WORK, StateRegistry};
 use serde_json::{Value, json};
 
 use crate::{
-    agent_folders::{OUTSIDE_REFUSAL, run_as_agent, window_above_the_solution},
+    agent_folders::{OUTSIDE_REFUSAL, described, path_in_repository, run_as_agent, window_above_the_solution},
     changes_window::{ChangesWindow, modified},
     git_shell::{FakeDocumentView, work_path},
 };
@@ -111,5 +111,50 @@ fn answer_question_when_an_agent_saves_for_a_persons_command_and_every_document_
         assert_eq!(unsaved(&changes, &documents), [false, false], "case: {command}");
         assert!(changes.git.shell.next_operation().is_some(), "case: {command}: the command did not go on");
         assert_eq!(question(&changes).get("id"), Some(&Value::Null), "case: {command}");
+    }
+}
+
+/// Covers GITBASE-085, "Answers", and QUESTION-062: an agent for whom Discard Unsaved Work is on answers Undo to a person's question about a file outside its
+/// folders. The answer fails, nothing is undone, and the question is open as it was under its number, so that the person's Undo to that number works.
+#[test]
+fn answer_question_when_an_agent_answers_a_persons_undo_of_a_file_outside_its_folders_should_fail_and_keep_the_question_under_its_number() {
+    // Arrange
+    let mut changes = window_with_a_file_inside_and_one_outside();
+    changes.run("git.undo-changes", &[("path", &path_in_repository("Other/outside.txt"))]);
+    let asked = question(&changes);
+
+    // Act
+    let outcome = answer_as_agent(&changes, &[DISCARD_UNSAVED_WORK.name], &asked, "undo");
+
+    // Assert
+    assert_eq!((asked.get("kind"), asked.get("causedBy")), (Some(&json!("git.undo-changes")), Some(&json!("user"))), "{asked}");
+    assert!(changes.git.shell.next_operation().is_none(), "the agent's answer undid the file outside its folders");
+    assert_eq!(question(&changes), asked, "the question is not open as it was");
+    assert_eq!(outcome, refused());
+    changes.run("window.answer-question", &[("question", &number_of(&asked)), ("answer", "undo")]);
+    let operation = changes.git.shell.next_operation().map(|started| described(started.operation()));
+    assert_eq!(operation.as_deref(), Some("undo Other/outside.txt"));
+}
+
+/// Covers GITBASE-085, "Answers", with GITBASE-051: the question whether a document is saved before a person's Undo Changes of a file outside the agent's
+/// folders. An agent's Save and Don't Save fail, the document stays unsaved, and the question is open as it was under its number.
+#[test]
+fn answer_question_when_an_agent_answers_the_saving_question_of_a_persons_undo_outside_its_folders_should_fail_and_keep_the_question_under_its_number() {
+    for answer in ["save", "dont-save"] {
+        // Arrange
+        let mut changes = window_with_a_file_inside_and_one_outside();
+        let documents = [open(&mut changes, "Other/outside.txt", true)];
+        changes.run("git.undo-changes", &[("path", &path_in_repository("Other/outside.txt"))]);
+        let asked = question(&changes);
+
+        // Act
+        let outcome = answer_as_agent(&changes, &[DISCARD_UNSAVED_WORK.name], &asked, answer);
+
+        // Assert
+        assert_eq!((asked.get("kind"), asked.get("causedBy")), (Some(&json!("git.save-before-undo")), Some(&json!("user"))), "case: {answer}: {asked}");
+        assert_eq!(unsaved(&changes, &documents), [true], "case: {answer}: the document was saved for the agent");
+        assert!(changes.git.shell.next_operation().is_none(), "case: {answer}: Git was started for the agent");
+        assert_eq!(question(&changes), asked, "case: {answer}: the question is not open as it was");
+        assert_eq!(outcome, refused(), "case: {answer}");
     }
 }
