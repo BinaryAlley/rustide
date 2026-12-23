@@ -22,6 +22,7 @@ mod debugging_frame_paths;
 mod debugging_hostile_debugger;
 mod debugging_limits;
 mod debugging_other_solutions;
+mod debugging_output_for_agents;
 mod debugging_session_of_the_user;
 mod debugging_shell;
 mod debugging_window_closing;
