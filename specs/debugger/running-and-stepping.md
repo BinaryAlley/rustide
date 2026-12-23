@@ -223,7 +223,9 @@ The stages are shared by the three specs of this folder.
   not white space (decision). When the document is closed and opened again while the program is paused, it gets the
   mark again. Nothing is marked, and the status bar says why, when the newest frame has no source file (open
   question 2; the page of DEBUGRUN-024 comes with the Call Stack), when the debugger refuses to list the frames or
-  lists none, when the file cannot be opened as text, or when the file has no such line.
+  lists none, when the file cannot be opened as text, or when the file has no such line. The status bar says so only
+  as long as it is true: when the program runs on, the session ends, or the statement gets its mark after all, the
+  sentence goes, unless the status bar shows something else by then (decision).
 - **DEBUGRUN-045** (stage 1) — **The next statement for agents** (decision): the state `debug.next-statement`. While
   the program is paused and the debugger has told the place, it has `path` and `line`, `column` when the debugger
   told it, and `endLine` and `endColumn` when it told the end, all as the debugger counts them, from one; and
