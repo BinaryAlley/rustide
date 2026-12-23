@@ -9,7 +9,7 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use crate::{
     CommandDispatcher, CommandHandler, DefaultPlace, DockTarget, DockingEvent, DockingService, FloatingBounds, ModalDialog, Monitor, MonitorId,
     NavigationService, RegisteredToolWindow, Setting, SettingsRegistry, StateRegistry, ToolWindowEditCommands, ToolWindowEntry, ToolWindowId, ToolWindowText,
-    WindowActivation, dock_node::FLOATING_ORIGIN, document_commands::activating, document_editors::activate_again, save_service::SaveService,
+    WindowActivation, dock_node::FLOATING_ORIGIN, document_commands::activating, document_editors::activate_again, save_service::SaveService, share_argument,
     tool_window_in_use::ToolWindowInUse,
 };
 
@@ -461,16 +461,6 @@ fn resolve_tool_window(docking: &Entity<DockingService>, arguments: &CommandArgu
         Some(text) => service.find(text).ok_or_else(|| format!("no tool window is called {text}")),
         None => service.active().ok_or_else(|| "no tool window is active".to_owned()),
     }
-}
-
-/// Returns the `share` argument of a command that moves a splitter, which keeps it within its limits.
-///
-/// # Errors
-///
-/// Returns what is wrong when it is left out or no number.
-fn share_argument(arguments: &CommandArguments) -> Result<f32, String> {
-    let share = arguments.get("share").unwrap_or_default().parse::<f32>().ok().filter(|share| share.is_finite());
-    share.ok_or_else(|| "share must be a number between 0.05 and 0.95".to_owned())
 }
 
 /// Reads a split path: child indexes separated by `/`, empty for the root.

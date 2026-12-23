@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::{
     DockLayout, DockNode, DockSplit, FloatingBounds, FloatingGroup, GroupId, SplitAxis, SplitChild, ToolWindowGroup, ToolWindowId, dock_node::FLOATING_ORIGIN,
-    stored_place::StoredPlace,
+    share_number, stored_place::StoredPlace,
 };
 
 /// Where the tool windows are, as the file of the window layout has it (ADR 0008, point 4). Nothing in it refers to anything by a number.
@@ -218,7 +218,7 @@ fn stored_node(node: &DockNode, layout: &DockLayout) -> StoredNode {
         }),
         DockNode::Split(split) => {
             let total: f32 = split.children.iter().map(|child| child.weight).sum();
-            let stored_child = |child: &SplitChild| StoredChild { share: to_share(child.weight / total), node: stored_node(&child.node, layout) };
+            let stored_child = |child: &SplitChild| StoredChild { share: share_number(child.weight / total), node: stored_node(&child.node, layout) };
             let axis = match split.axis {
                 SplitAxis::Row => StoredAxis::Row,
                 SplitAxis::Column => StoredAxis::Column,
@@ -240,11 +240,6 @@ fn stored_floating_group(floating: &FloatingGroup, can_choose_places: bool) -> S
 /// Returns the names of `windows`.
 fn names<'window>(windows: impl IntoIterator<Item = &'window ToolWindowId>) -> Vec<String> {
     windows.into_iter().map(ToString::to_string).collect()
-}
-
-/// Returns `share` with the fewest digits that still give the same weight, so that 0.77 is not 0.7699999809 in the file.
-fn to_share(share: f32) -> f64 {
-    share.to_string().parse().unwrap_or_else(|_| f64::from(share))
 }
 
 /// Returns `share` as a weight; one that is too small for that gives zero.

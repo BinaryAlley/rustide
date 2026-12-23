@@ -196,6 +196,7 @@ mod single_line;
 mod solution_builds;
 mod solution_explorer_provider;
 mod solution_service;
+mod splitter_share;
 mod state_part;
 mod state_registry;
 mod status_bar;
@@ -442,6 +443,7 @@ pub use solution_explorer_provider::{
     register_solution_explorer_provider,
 };
 pub use solution_service::SolutionService;
+pub use splitter_share::{share_argument, share_number};
 pub use state_part::StatePart;
 pub use state_registry::{LongStateReader, StateReader, StateRegistry};
 pub use status_bar_group::{StatusBarGroup, StatusBarItemsReader, StatusBarSide, register_status_bar_group};
