@@ -19,6 +19,7 @@ mod git_folder_over_mcp;
 mod git_over_mcp;
 mod git_while_exiting;
 mod hostile_input;
+mod later_work_over_mcp;
 mod mcp_server;
 mod mcp_session;
 mod mcp_switch;
