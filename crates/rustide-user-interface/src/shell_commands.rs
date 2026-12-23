@@ -21,6 +21,7 @@ use crate::{
     options_window::OptionsWindow,
     question_commands::register_question_commands,
     recent_solutions::{RECENT_SOLUTIONS_MENU, register_recent_solutions},
+    solution_during_session::{check_no_program_is_debugged, keep_solution_from_shell_commands},
     stopping_before_closing::{close_solution_or_ask_to_stop, exit_or_ask_to_stop, register_stopping_questions},
     tools_menu::{register_tools_menu_commands, tools_menu},
     undo_commands::{register_undo_commands, undo_toolbar_group},
@@ -151,17 +152,20 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
         }
         CommandDispatcher::register_placeholder(app, command)?;
     }
+    keep_solution_from_shell_commands(app);
     StatusMessage::set(app, StatusMessage::READY);
     Ok(())
 }
 
 /// Opens the solution at `path`, unless it is closed to the agent that wants it (GITBASE-098, MCPOPTIONS-054). [`SolutionService::open`] also follows links,
-/// and says in the status bar when one leads to a closed folder.
+/// and says in the status bar when one leads to a closed folder. A dialog or a look at the disk can come before this, so a debugging session that began
+/// meanwhile is noticed here (DEBUGRUN-080).
 ///
 /// # Errors
 ///
-/// Returns why an agent may not open it.
+/// Returns why an agent may not open it, or that a program is being debugged.
 pub(crate) fn open_solution_at(solution: &Entity<SolutionService>, path: PathBuf, app: &mut App) -> Result<(), String> {
+    check_no_program_is_debugged(app)?;
     FileAccess::now(app).check(&path, None)?;
     solution.update(app, |service, context| service.open(path, context));
     Ok(())

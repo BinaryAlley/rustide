@@ -197,6 +197,7 @@ mod side_scroll;
 mod single_line;
 mod slid_out_place;
 mod solution_builds;
+mod solution_during_session;
 mod solution_explorer_provider;
 mod solution_service;
 mod splitter_drag;
@@ -444,6 +445,7 @@ pub use shell_states::{menu_rows_state, register_shell_states};
 pub use shown_line::ShownLine;
 pub use single_line::single_line;
 pub use solution_builds::{SolutionBuildEvent, SolutionBuilds};
+pub use solution_during_session::{check_no_program_is_debugged, keep_solution_during_session};
 pub use solution_explorer_provider::{
     ChangedFilesFn, ContextMenuRowsFn, FileStatusFn, ObserveFn, SolutionExplorerProvider, SolutionExplorerProviders, TreeMenuNode,
     register_solution_explorer_provider,

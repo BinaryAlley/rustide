@@ -17,7 +17,7 @@ use rustide_workspace::{
 
 use crate::{
     AgentFolders, DebugService, ErrorListService, FileAccess, FolderPlace, LanguageHost, LanguageKnowledge, NavigationService, OpenSolutionSaves,
-    OutputService, RecentSolutions, StatusMessage, UnfinishedSaves, drop_in_background,
+    OutputService, RecentSolutions, StatusMessage, UnfinishedSaves, check_no_program_is_debugged, drop_in_background,
 };
 
 /// How many events of a load the UI thread applies before it turns to input and painting, when many arrive at once.
@@ -185,7 +185,8 @@ impl SolutionService {
             let checked = check.await;
             let opened = service.update(task_context, |this, update_context| {
                 this.access_task = None;
-                match checked {
+                // A debugging session can have begun while the disk was asked (DEBUGRUN-080).
+                match checked.and_then(|()| check_no_program_is_debugged(update_context)) {
                     Ok(()) => this.start(path, true, update_context),
                     Err(refusal) => StatusMessage::set(update_context, refusal),
                 }

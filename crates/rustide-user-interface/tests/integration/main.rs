@@ -102,6 +102,7 @@ mod shell_states;
 mod slid_out_size;
 mod slid_out_view;
 mod solution_builds;
+mod solution_during_session;
 mod solution_explorer_provider;
 mod solution_service;
 mod solution_service_added_items;

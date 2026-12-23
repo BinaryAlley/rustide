@@ -25,7 +25,7 @@ use crate::{
 pub(crate) const RECENT_SOLUTIONS_MENU: &str = "Recent Projects and Solutions";
 
 /// Opens the solution at a place of the list (RECENTSLN-007).
-const OPEN_RECENT_SOLUTION: CommandId = CommandId::new("file.open-recent-solution");
+pub(crate) const OPEN_RECENT_SOLUTION: CommandId = CommandId::new("file.open-recent-solution");
 
 /// The input of [`OPEN_RECENT_SOLUTION`].
 const PLACE_PARAMETERS: &[CommandParameter] = &[CommandParameter {
