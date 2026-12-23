@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-git`.
 
+mod agent_folders;
 mod branches_operations;
 mod branches_questions;
 mod branches_reading;
