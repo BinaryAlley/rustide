@@ -23,6 +23,7 @@ mod peek_definition_and_its_document;
 mod peek_definition_followed_text;
 mod peek_definition_for_agents;
 mod peek_definition_in_split_editor;
+mod peek_definition_shared_with_agents;
 mod prepared_changes;
 mod reference_hints;
 mod selected_text;
