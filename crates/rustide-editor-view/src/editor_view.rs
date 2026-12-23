@@ -1033,7 +1033,11 @@ impl EditorView {
                 if self.embedded().is_some() {
                     self.fit_embedded(&ActiveTheme::of(context).metrics);
                 }
-                self.refresh_semantics(context);
+                // What follows the caret would take that of the pane without the focus for the document's while the wheel zooms that one (SPLIT-022). The
+                // lines that came into view there are looked at when the editor is drawn again.
+                if self.holds_focused_pane() {
+                    self.refresh_semantics(context);
+                }
                 context.notify();
                 return Ok(());
             }
