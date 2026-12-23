@@ -418,8 +418,8 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   given), the text of Details, which repeats the environment and the command line, the lines of the log, and the names
   and contents of files inside a container. While it is off, each of these is absent and the field `withheld` says so,
   with the sentence "Withheld from AI agents. The user can allow it with Read Container Contents in Tools > Options >
-  MCP > Dangerous Actions." (decision, open question 2). No command of the feature puts withheld text anywhere else an
-  agent could read, such as the clipboard or a document.
+  MCP > Dangerous Actions." (operator, 2026-12-23; ADR 0006, point 6; open question 2). No command of the feature
+  puts withheld text anywhere else an agent could read, such as the clipboard or a document.
 
   The permission counts at each read of the state, by what is in force at that moment, and no read of a state runs
   the client. `withheld` holds the sentence whenever a container or an image is selected and the selected tab is
@@ -715,17 +715,24 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
    - **Scripts as clients** (CONTAINERS-018). A `docker.cmd` or `docker.bat` on the path is not found, because only
      `.exe` files are found by name. Should Rustide look for those endings itself?
 2. **What an agent reads** (CONTAINERS-103). Built: names, images, states, ports, volumes and labels are given;
-   environment values, Details, logs and files need Read Container Contents. ADR 0006 says in point 6 that permissions
-   do not limit what agents read, and MCPOPTIONS-026 that no feature adds a limit of its own; this is the first state
-   that withholds something, as MCPOPTIONS-060 does for the clipboard by having no state at all. Is a permission for
-   reading wanted, or should these be withheld from agents always, or given always? Because no command names the
-   permission, the page of the dangerous actions counts it as needed for what agents read (MCPOPTIONS-025), which is a
-   rule this spec added. Labels and volume paths can hold private text as well and are given. A state is the same
-   whoever reads it, so the user's own tools that read states get no more than an agent while the permission is off
-   (CONTAINERS-103); the other way would be to tell readers apart, which automation does not do for states today.
-   When another Rustide switches the permission off, this one learns it when an agent next runs a command, because
-   the settings file is consulted before commands only (MCPOPTIONS-044); until then a read here still gives the
-   values. Should a read of a state that withholds consult the file as well?
+   environment values, Details, logs and files need Read Container Contents. This is the first state that withholds
+   something, as MCPOPTIONS-060 does for the clipboard by having no state at all. Is a permission for reading wanted,
+   or should these be withheld from agents always, or given always? *Answered (operator, 2026-12-23):* a permission.
+   Whatever is sensitive is an option of the user for agents, off by default, and that holds for reading as it does
+   for acting. ADR 0006 says so in point 6 since that day: content that can hold secrets and does not come from the
+   folders an agent may use, such as the environment values, the details and the logs of a container, needs a
+   permission for reading it, which only the user turns on. While it is off an agent gets none of that content and is
+   told what is withheld and which permission it needs, and the window on the screen shows the user everything all the
+   same. So Read Container Contents stands as built (CONTAINERS-100, CONTAINERS-103), and so does the rule that the
+   page of the dangerous actions counts a permission as needed when it guards what agents read, although no command
+   names it (MCPOPTIONS-025). The answer leaves three things open:
+   - Labels and volume paths can hold private text as well and are given. Do they count as sensitive content too?
+   - A state is the same whoever reads it, so the user's own tools that read states get no more than an agent while
+     the permission is off (CONTAINERS-103); the other way would be to tell readers apart, which automation does not
+     do for states today. Is that wanted?
+   - When another Rustide switches the permission off, this one learns it when an agent next runs a command, because
+     the settings file is consulted before commands only (MCPOPTIONS-044); until then a read here still gives the
+     values. Should a read of a state that withholds consult the file as well?
 3. **Solution containers** (CONTAINERS-021, CONTAINERS-050). Built: every container is in a Compose group or in "Other
    Containers", the filter is always "Show All Containers", and "Show Only Solution Containers" is red. What should
    count as a container of the solution before Rustide starts containers itself: those of a Compose project whose file
