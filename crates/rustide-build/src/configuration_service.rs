@@ -3,7 +3,7 @@
 
 use std::{
     array,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     iter, mem,
     path::{Path, PathBuf},
     rc::Rc,
@@ -11,15 +11,17 @@ use std::{
 };
 
 use gpui::{App, AppContext as _, Bounds, Context, Entity, Global, Pixels, SharedString, Subscription, Task};
-use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind, PermissionNeed};
-use rustide_platform::is_same_path;
+use rustide_commands::{
+    AgentAccess, Command, CommandArguments, CommandId, CommandOrigin, CommandParameter, MenuCommandRow, MenuItem, ParameterKind, PermissionNeed,
+};
+use rustide_platform::{PathDestination, is_same_path};
 use rustide_text::{ByteOffset, TextEdit};
 use rustide_theme::LogicalPixels;
 use rustide_user_interface::{
     ActiveTheme, ChangedFileLister, ChangedFileSaver, ChangedFilesHook, ColumnSorting, CommandDispatcher, CommandEnablement, CommandHandler, DELETE_FILES,
-    DebugService, DialogError, GroupPlace, ModalDialog, OpenSolutionSaves, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService,
-    RegistrationError, SolutionService, SortValue, StatePart, StateRegistry, ToolbarButton, ToolbarButtonBounds, ToolbarDropDownBox, ToolbarGroup, ToolbarItem,
-    register_changed_files, register_toolbar_group,
+    DebugService, DialogError, FileAccess, GroupPlace, ModalDialog, OpenSolutionSaves, Question, QuestionAnswer, QuestionItem, QuestionKind, QuestionService,
+    RegistrationError, SolutionService, SortValue, StatePart, StateRegistry, StatusMessage, ToolbarButton, ToolbarButtonBounds, ToolbarDropDownBox,
+    ToolbarGroup, ToolbarItem, register_changed_files, register_toolbar_group,
 };
 use rustide_workspace::{
     FileChange, KnownText, ProjectConfigurations, ProjectState, RememberedConfiguration, RememberedConfigurationsFile, SolutionEntry, SolutionFile, TextFile,
@@ -644,6 +646,32 @@ impl ConfigurationService {
             .any(|path| matches!(session.project_state(&path), Some(ProjectState::Loaded(project)) if project.is_web_project))
     }
 
+    /// Changes the model with `change` on behalf of whoever runs the command now, and follows the active pair when that changed it. An agent's change is
+    /// tried on a copy first: when it would change a solution or project file that the agent may not change, it is refused as a whole and the model stays
+    /// as it was (BUILDCONFIG-065). Every command that changes what a file holds comes here.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing changed: no solution is open, `change` failed, or a file is not the agent's to change.
+    fn change_model(&mut self, context: &mut Context<'_, Self>, change: impl FnOnce(&mut ConfigurationModel) -> Result<(), String>) -> Result<(), String> {
+        let access = FileAccess::now(context);
+        let model = self.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
+        let before = (model.active_configuration.clone(), model.active_platform.clone());
+        if access.is_unrestricted() {
+            change(model)?;
+        } else {
+            let mut changed = model.clone();
+            change(&mut changed)?;
+            check_change(&access, model, &changed)?;
+            *model = changed;
+        }
+        let after = (model.active_configuration.clone(), model.active_platform.clone());
+        if before != after {
+            self.after_pair_changed(&after.0, &after.1, context);
+        }
+        Ok(())
+    }
+
     /// Chooses the solution configuration `name` (BUILDCONFIG-060).
     fn choose_configuration(&mut self, name: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_may_change(context)?;
@@ -1214,7 +1242,8 @@ impl ConfigurationService {
     }
 
     /// Starts writing the changed solution and project files in the background, those in `only` or all when it is `None`, or returns `None` when nothing
-    /// in that scope is unsaved (BUILDCONFIG-052).
+    /// in that scope is unsaved (BUILDCONFIG-052). They are written for whoever runs the command now, whose access goes along to the background: a file
+    /// that an agent may not change is left out and stays changed, and the task ends with that file and the reason (BUILDCONFIG-054).
     fn begin_save(service: &Entity<Self>, app: &mut App, only: Option<&[PathBuf]>) -> Option<Task<Result<(), String>>> {
         let snapshot = service.read(app).model.clone()?;
         let is_wanted = |path: &Path| is_same_path_in_scope(path, only);
@@ -1225,37 +1254,36 @@ impl ConfigurationService {
         }
         let only = only.map(<[PathBuf]>::to_vec);
         let saved_snapshot = snapshot.clone();
-        let finish_scope = only.clone();
+        let access = FileAccess::now(app);
         service.update(app, |_, context| {
             let saves = OpenSolutionSaves::now(context);
-            let writing = context.background_spawn(async move { save_model_files(&snapshot, &saves, only.as_deref()) });
+            let writing = context.background_spawn(async move { save_model_files(&snapshot, &saves, &access, only.as_deref()) });
             Some(context.spawn(async move |this_service, task_context| {
-                let result = writing.await;
+                let saved = writing.await;
                 if this_service
                     .update(task_context, |this, update_context| {
-                        this.finish_save(&saved_snapshot, &result, finish_scope.as_deref());
+                        this.finish_save(&saved_snapshot, &saved.written);
                         update_context.notify();
                     })
                     .is_err()
                 {
                     tracing::debug!("a configuration save ended after the configuration service was gone");
                 }
-                result
+                if saved.failures.is_empty() { Ok(()) } else { Err(saved.failures.join("; ")) }
             }))
         })
     }
 
-    /// Clears the saved files' dirty marks when they were written from the snapshot that is still current, for the files in `only` or all when it is `None`.
-    fn finish_save(&mut self, snapshot: &ConfigurationModel, result: &Result<(), String>, only: Option<&[PathBuf]>) {
-        if result.is_err() {
-            return;
-        }
+    /// Clears the dirty marks of the files `written` when they were written from the snapshot that is still current. A file that was not written keeps
+    /// its mark, also when others were (BUILDCONFIG-054).
+    fn finish_save(&mut self, snapshot: &ConfigurationModel, written: &[PathBuf]) {
         let Some(model) = &mut self.model else { return };
-        if model.revision == snapshot.revision && is_same_path_in_scope(&model.solution_path, only) {
+        let written: HashSet<&Path> = written.iter().map(PathBuf::as_path).collect();
+        if model.revision == snapshot.revision && written.contains(model.solution_path.as_path()) {
             model.is_solution_dirty = false;
         }
         for project in &mut model.projects {
-            if is_same_path_in_scope(&project.path, only)
+            if written.contains(project.path.as_path())
                 && let Some(saved) = snapshot.projects.iter().find(|saved| saved.path == project.path)
                 && project.own == saved.own
             {
@@ -1362,8 +1390,8 @@ impl ConfigurationService {
             _ => match (target, kind) {
                 (None, EditKind::Configurations) => self.choose_configuration(name, context),
                 (None, EditKind::Platforms) => self.choose_platform(name, context),
-                (Some(path), EditKind::Configurations) => self.set_project_field(&path, Some(name), None),
-                (Some(path), EditKind::Platforms) => self.set_project_field(&path, None, Some(name)),
+                (Some(path), EditKind::Configurations) => self.set_project_field(&path, Some(name), None, context),
+                (Some(path), EditKind::Platforms) => self.set_project_field(&path, None, Some(name), context),
             },
         }
     }
@@ -1377,17 +1405,19 @@ impl ConfigurationService {
     }
 
     /// Changes a project's configuration or platform in the active pair, keeping the other.
-    fn set_project_field(&mut self, path: &Path, configuration: Option<&str>, platform: Option<&str>) -> Result<(), String> {
-        let model = self.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
-        let current = model.selection_for(path);
-        model.set_project_context(path, configuration.unwrap_or(&current.configuration), platform.unwrap_or(&current.platform), current.is_built)
+    fn set_project_field(&mut self, path: &Path, configuration: Option<&str>, platform: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.change_model(context, |model| {
+            let current = model.selection_for(path);
+            model.set_project_context(path, configuration.unwrap_or(&current.configuration), platform.unwrap_or(&current.platform), current.is_built)
+        })
     }
 
     /// Switches a project's Build check in the active pair (BUILDCONFIG-035).
-    fn toggle_build(&mut self, path: &Path) -> Result<(), String> {
-        let model = self.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
-        let current = model.selection_for(path);
-        model.set_project_context(path, &current.configuration, &current.platform, !current.is_built)
+    fn toggle_build(&mut self, path: &Path, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.change_model(context, |model| {
+            let current = model.selection_for(path);
+            model.set_project_context(path, &current.configuration, &current.platform, !current.is_built)
+        })
     }
 
     /// Sorts the Configuration Manager's grid by `column`, cycling upwards, downwards and back to alphabetical order (BUILDCONFIG-031).
@@ -1425,17 +1455,11 @@ impl ConfigurationService {
         self.check_may_change(context)?;
         let state = self.new_configuration.clone().ok_or_else(|| "The New Configuration dialog is not open.".to_owned())?;
         let copy_from = (state.copy_from != COPY_EMPTY).then_some(state.copy_from.as_str());
-        let model = self.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
-        let before = (model.active_configuration.clone(), model.active_platform.clone());
-        match &state.target {
-            None => model.create_configuration(&state.name, copy_from, state.create_in_projects)?,
-            Some(path) => model.create_project_configuration(path, &state.name, copy_from, state.create_in_projects)?,
-        }
-        let after = (model.active_configuration.clone(), model.active_platform.clone());
+        self.change_model(context, |model| match &state.target {
+            None => model.create_configuration(&state.name, copy_from, state.create_in_projects),
+            Some(path) => model.create_project_configuration(path, &state.name, copy_from, state.create_in_projects),
+        })?;
         self.new_configuration = None;
-        if before != after {
-            self.after_pair_changed(&after.0, &after.1, context);
-        }
         Ok(())
     }
 
@@ -1444,17 +1468,11 @@ impl ConfigurationService {
         self.check_may_change(context)?;
         let state = self.new_platform.clone().ok_or_else(|| "The New Platform dialog is not open.".to_owned())?;
         let copy_from = (state.copy_from != COPY_EMPTY).then_some(state.copy_from.as_str());
-        let model = self.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
-        let before = (model.active_configuration.clone(), model.active_platform.clone());
-        match &state.target {
-            None => model.create_platform(&state.name, copy_from, state.create_in_projects)?,
-            Some(path) => model.create_project_platform(path, &state.name, copy_from, state.create_in_projects)?,
-        }
-        let after = (model.active_configuration.clone(), model.active_platform.clone());
+        self.change_model(context, |model| match &state.target {
+            None => model.create_platform(&state.name, copy_from, state.create_in_projects),
+            Some(path) => model.create_project_platform(path, &state.name, copy_from, state.create_in_projects),
+        })?;
         self.new_platform = None;
-        if before != after {
-            self.after_pair_changed(&after.0, &after.1, context);
-        }
         Ok(())
     }
 
@@ -1462,25 +1480,15 @@ impl ConfigurationService {
     fn apply_rename(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
         let state = self.edit.clone().ok_or_else(|| "The Edit dialog is not open.".to_owned())?;
         let renaming = state.renaming.ok_or_else(|| "No name is being renamed.".to_owned())?;
-        let model = self.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
-        let before = (model.active_configuration.clone(), model.active_platform.clone());
-        let result = match state.kind {
+        self.change_model(context, |model| match state.kind {
             EditKind::Configurations => model.rename_configuration(state.target.as_deref(), &renaming.original, &renaming.text),
             EditKind::Platforms => model.rename_platform(state.target.as_deref(), &renaming.original, &renaming.text),
-        };
-        result?;
-        let after = match &self.model {
-            Some(current_model) => (current_model.active_configuration.clone(), current_model.active_platform.clone()),
-            None => (String::new(), String::new()),
-        };
+        })?;
         if let Some(edit) = &mut self.edit {
             edit.selected = Some(renaming.text);
             edit.renaming = None;
         }
         self.normalize_edit();
-        if before != after {
-            self.after_pair_changed(&after.0, &after.1, context);
-        }
         Ok(())
     }
 
@@ -1644,22 +1652,68 @@ fn opened(dialog: Result<Option<ModalDialog>, DialogError>) -> Option<ModalDialo
     dialog.inspect_err(|error| tracing::debug!(%error, "a dialog of the configurations has no window")).ok().flatten()
 }
 
-/// Writes the changed solution and project files of `model` from what their fresh texts hold, those in `only` or all when it is `None`
-/// (BUILDCONFIG-050, BUILDCONFIG-053).
-fn save_model_files(model: &ConfigurationModel, saves: &rustide_workspace::SolutionSaves, only: Option<&[PathBuf]>) -> Result<(), String> {
-    let mut failures = Vec::new();
-    if model.is_solution_dirty
-        && is_same_path_in_scope(&model.solution_path, only)
-        && let Err(error) = save_solution_file(model, saves)
-    {
-        failures.push(error);
-    }
-    for project in model.projects.iter().filter(|project| project.is_dirty() && is_same_path_in_scope(&project.path, only)) {
-        if let Err(error) = save_project_file(project, saves) {
-            failures.push(error);
+/// Checks whether `access` lets the solution or project file at `path` be changed. The one place that decides it, for the commands that change the model,
+/// the dialogs, the question before a removal and its answer, and the save (BUILDCONFIG-054, BUILDCONFIG-065). It goes by the name of the file and asks
+/// no disk; the save asks the disk as well, right before it writes.
+///
+/// # Errors
+///
+/// Returns why it does not, as the sentence that an agent gets.
+fn check_may_change_file(access: &FileAccess, path: &Path) -> Result<(), String> {
+    access.check(path, None)
+}
+
+/// Checks that `access` lets every file be changed that holds what differs between `current` and `changed`, the model after a change.
+///
+/// # Errors
+///
+/// Returns which files it does not, and why, as the message of the command that is refused as a whole (BUILDCONFIG-065).
+fn check_change(access: &FileAccess, current: &ConfigurationModel, changed: &ConfigurationModel) -> Result<(), String> {
+    let refusals: Vec<String> = changed
+        .files_changed_since(current)
+        .into_iter()
+        .filter_map(|path| check_may_change_file(access, path).err().map(|refusal| format!("{} cannot be changed: {refusal}", path.display())))
+        .collect();
+    if refusals.is_empty() { Ok(()) } else { Err(refusals.join("; ")) }
+}
+
+/// What a save of the solution and project files did.
+#[derive(Debug, Default)]
+struct SavedFiles {
+    /// The files that hold the model's changes now.
+    written: Vec<PathBuf>,
+    /// For each file that does not, the message that names it and says why.
+    failures: Vec<String>,
+}
+
+impl SavedFiles {
+    /// Takes in how saving the file at `path` went.
+    fn record(&mut self, path: &Path, result: Result<(), String>) {
+        match result {
+            Ok(()) => self.written.push(path.to_path_buf()),
+            Err(failure) => self.failures.push(failure),
         }
     }
-    if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) }
+}
+
+/// Writes the changed solution and project files of `model` from what their fresh texts hold, those in `only` or all when it is `None`
+/// (BUILDCONFIG-050, BUILDCONFIG-053). A file that `access` refuses is not written: by its name, or by where the disk says that the name leads now, since
+/// a link can lead out of the folders that an agent may use (BUILDCONFIG-054). This reads and writes the disk, so it belongs on a background thread.
+fn save_model_files(model: &ConfigurationModel, saves: &rustide_workspace::SolutionSaves, access: &FileAccess, only: Option<&[PathBuf]>) -> SavedFiles {
+    let followed = (!access.is_unrestricted()).then(|| access.with_followed_folders());
+    let check = |path: &Path| {
+        let by_name = check_may_change_file(access, path);
+        let on_disk = by_name.and_then(|()| followed.as_ref().map_or(Ok(()), |disk| disk.check(path, Some(&PathDestination::of(path)))));
+        on_disk.map_err(|refusal| format!("{} could not be saved: {refusal}", path.display()))
+    };
+    let mut saved = SavedFiles::default();
+    if model.is_solution_dirty && is_same_path_in_scope(&model.solution_path, only) {
+        saved.record(&model.solution_path, check(&model.solution_path).and_then(|()| save_solution_file(model, saves)));
+    }
+    for project in model.projects.iter().filter(|project| project.is_dirty() && is_same_path_in_scope(&project.path, only)) {
+        saved.record(&project.path, check(&project.path).and_then(|()| save_project_file(project, saves)));
+    }
+    saved
 }
 
 /// Writes the solution file, replacing only its configuration sections (BUILDCONFIG-053).
@@ -1912,7 +1966,7 @@ fn register_configuration_commands(app: &mut App, service: &Entity<Configuration
         Some(handler(service, |this, arguments, context| {
             this.check_may_change(context)?;
             let project = PathBuf::from(arguments.get("project").ok_or_else(|| "The command needs a project path.".to_owned())?);
-            this.toggle_build(&project)
+            this.toggle_build(&project, context)
         })),
     )?;
     CommandDispatcher::register(
@@ -1952,8 +2006,7 @@ fn register_model_commands(app: &mut App, service: &Entity<ConfigurationService>
             let configuration = arguments.get("configuration").ok_or_else(|| "The command needs a configuration.".to_owned())?;
             let platform = arguments.get("platform").ok_or_else(|| "The command needs a platform.".to_owned())?;
             let is_built = parse_bool(arguments.get("build").unwrap_or("true"))?;
-            let model = this.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
-            model.set_project_context(&project, configuration, platform, is_built)
+            this.change_model(context, |model| model.set_project_context(&project, configuration, platform, is_built))
         })),
     )?;
     for (command, label, kind) in
@@ -1968,18 +2021,12 @@ fn register_model_commands(app: &mut App, service: &Entity<ConfigurationService>
                 let project = arguments.get("project").map(PathBuf::from);
                 let copy_from = arguments.get("copyFrom");
                 let create_in_projects = parse_bool(arguments.get("createInProjects").unwrap_or("false"))?;
-                let model = this.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
-                let before = (model.active_configuration.clone(), model.active_platform.clone());
-                match (&project, kind) {
-                    (None, EditKind::Configurations) => model.create_configuration(name, copy_from, create_in_projects)?,
-                    (None, EditKind::Platforms) => model.create_platform(name, copy_from, create_in_projects)?,
-                    (Some(path), EditKind::Configurations) => model.create_project_configuration(path, name, copy_from, create_in_projects)?,
-                    (Some(path), EditKind::Platforms) => model.create_project_platform(path, name, copy_from, create_in_projects)?,
-                }
-                let after = (model.active_configuration.clone(), model.active_platform.clone());
-                if before != after {
-                    this.after_pair_changed(&after.0, &after.1, context);
-                }
+                this.change_model(context, |model| match (&project, kind) {
+                    (None, EditKind::Configurations) => model.create_configuration(name, copy_from, create_in_projects),
+                    (None, EditKind::Platforms) => model.create_platform(name, copy_from, create_in_projects),
+                    (Some(path), EditKind::Configurations) => model.create_project_configuration(path, name, copy_from, create_in_projects),
+                    (Some(path), EditKind::Platforms) => model.create_project_platform(path, name, copy_from, create_in_projects),
+                })?;
                 this.normalize_edit();
                 Ok(())
             })),
@@ -1996,16 +2043,10 @@ fn register_model_commands(app: &mut App, service: &Entity<ConfigurationService>
                 let old_name = arguments.get("oldName").ok_or_else(|| "The command needs the old name.".to_owned())?;
                 let name = arguments.get("name").ok_or_else(|| "The command needs a new name.".to_owned())?;
                 let project = arguments.get("project").map(PathBuf::from);
-                let model = this.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
-                let before = (model.active_configuration.clone(), model.active_platform.clone());
-                match kind {
-                    EditKind::Configurations => model.rename_configuration(project.as_deref(), old_name, name)?,
-                    EditKind::Platforms => model.rename_platform(project.as_deref(), old_name, name)?,
-                }
-                let after = (model.active_configuration.clone(), model.active_platform.clone());
-                if before != after {
-                    this.after_pair_changed(&after.0, &after.1, context);
-                }
+                this.change_model(context, |model| match kind {
+                    EditKind::Configurations => model.rename_configuration(project.as_deref(), old_name, name),
+                    EditKind::Platforms => model.rename_platform(project.as_deref(), old_name, name),
+                })?;
                 this.normalize_edit();
                 Ok(())
             })),
@@ -2500,10 +2541,9 @@ impl ConfigurationService {
     fn ask_removal(&mut self, request: RemovalRequest, context: &mut Context<'_, Self>) -> Result<(), String> {
         let Some(model) = &self.model else { return Err("There is no open solution.".to_owned()) };
         let mut trial = model.clone();
-        match request.kind {
-            EditKind::Configurations => trial.remove_configuration(request.target.as_deref(), &request.name, request.remove_from_projects)?,
-            EditKind::Platforms => trial.remove_platform(request.target.as_deref(), &request.name, request.remove_from_projects)?,
-        }
+        remove_requested(&mut trial, &request)?;
+        // An agent gets no question about what it may not do (BUILDCONFIG-065).
+        check_change(&FileAccess::now(context), model, &trial)?;
         let entity = context.entity();
         let origin = CommandDispatcher::origin(context);
         let title = match request.kind {
@@ -2531,35 +2571,41 @@ impl ConfigurationService {
         let asked = request;
         QuestionService::ask(context, question, move |answer, answer_app| {
             if answer == REMOVE_ANSWER.id {
-                let service_for_answer = entity.downgrade();
-                let applied = service_for_answer.upgrade().is_some_and(|service| {
-                    Self::update_command(&service, answer_app, |this, command_context| this.remove_now(&asked, command_context)).is_ok()
-                });
-                if !applied {
-                    tracing::warn!("a configuration or platform was to be removed after the build service was gone");
-                }
+                Self::remove_or_ask_again(&entity, asked, origin, answer_app);
             }
         })
         .map(drop)
         .map_err(|error| error.to_string())
     }
 
+    /// Removes what `request` names after the question was answered Remove, on behalf of whoever counts as doing that now. When nothing is removed, the
+    /// status bar says why. When that happens to an agent which answered the question of `asking`, somebody else, the question is asked again for
+    /// `asking`, who can still answer it (BUILDCONFIG-066).
+    fn remove_or_ask_again(service: &Entity<Self>, request: RemovalRequest, asking: CommandOrigin, app: &mut App) {
+        let Err(reason) = Self::update_command(service, app, |this, context| this.remove_now(&request, context)) else { return };
+        StatusMessage::set(app, reason);
+        if CommandDispatcher::origin(app) == asking {
+            return;
+        }
+        let asked_again =
+            CommandDispatcher::run_for(app, asking, |asking_app| Self::update_command(service, asking_app, |this, context| this.ask_removal(request, context)));
+        if let Err(error) = asked_again {
+            tracing::debug!(error, "the question before a removal is not asked again");
+        }
+    }
+
     /// Removes a configuration or platform after the question was answered Remove.
     fn remove_now(&mut self, request: &RemovalRequest, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let model = self.model.as_mut().ok_or_else(|| "There is no open solution.".to_owned())?;
-        let before = (model.active_configuration.clone(), model.active_platform.clone());
-        match request.kind {
-            EditKind::Configurations => model.remove_configuration(request.target.as_deref(), &request.name, request.remove_from_projects)?,
-            EditKind::Platforms => model.remove_platform(request.target.as_deref(), &request.name, request.remove_from_projects)?,
-        }
-        let after = match &self.model {
-            Some(current_model) => (current_model.active_configuration.clone(), current_model.active_platform.clone()),
-            None => (String::new(), String::new()),
-        };
+        self.change_model(context, |model| remove_requested(model, request))?;
         self.normalize_edit();
-        if before != after {
-            self.after_pair_changed(&after.0, &after.1, context);
-        }
         Ok(())
+    }
+}
+
+/// Takes out of `model` the configuration or platform that `request` names.
+fn remove_requested(model: &mut ConfigurationModel, request: &RemovalRequest) -> Result<(), String> {
+    match request.kind {
+        EditKind::Configurations => model.remove_configuration(request.target.as_deref(), &request.name, request.remove_from_projects),
+        EditKind::Platforms => model.remove_platform(request.target.as_deref(), &request.name, request.remove_from_projects),
     }
 }

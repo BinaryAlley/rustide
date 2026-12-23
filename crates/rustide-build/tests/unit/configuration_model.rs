@@ -687,3 +687,87 @@ fn set_project_context_when_a_project_name_is_unknown_should_list_the_projects_n
     let platform_message = unknown_platform.expect_err("Nope is not a platform");
     assert!(platform_message.contains("App") && platform_message.contains("Nope") && platform_message.contains("x64"), "{platform_message}");
 }
+
+/// Covers BUILDCONFIG-065: the active pair is in no file, and a project's context, a solution configuration without project configurations and a renamed
+/// solution configuration are in the solution file only.
+#[test]
+fn files_changed_since_when_only_the_solution_holds_the_change_should_name_no_project_file() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (earlier, app, _) = standard_model(folder.path());
+    let solution = folder.path().join("Demo.slnx");
+    let [mut activated, mut mapped, mut created, mut renamed] = [(); 4].map(|()| earlier.clone());
+    activated.set_active("Release", "x64").expect("the solution has the pair");
+    mapped.set_project_context(&app, "Release", "x64", false).expect("the project has the names");
+    created.create_configuration("Staging", Some("Release"), false).expect("the name is allowed");
+    renamed.rename_configuration(None, "Release", "Final").expect("the name is allowed");
+
+    // Act
+    let changed = [&earlier, &activated, &mapped, &created, &renamed].map(|model| model.files_changed_since(&earlier));
+
+    // Assert
+    let only_the_solution = vec![solution.as_path()];
+    assert_eq!(changed, [Vec::new(), Vec::new(), only_the_solution.clone(), only_the_solution.clone(), only_the_solution]);
+}
+
+/// Covers BUILDCONFIG-065: a change of one project's names is in that project's file and in no other project's.
+#[test]
+fn files_changed_since_when_one_project_got_or_lost_a_name_should_name_its_file_and_no_other_project() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (earlier, app, lib) = standard_model(folder.path());
+    let [mut created, mut with_platform, mut renamed, mut removed] = [(); 4].map(|()| earlier.clone());
+    created.create_project_configuration(&app, "Staging", None, false).expect("the name is allowed");
+    with_platform.create_project_platform(&app, "ARM64", None, true).expect("the name is allowed");
+    renamed.rename_platform(Some(&app), "x64", "AMD64").expect("the name is allowed");
+    removed.remove_configuration(Some(&app), "Release", false).expect("another configuration remains");
+
+    for (case, model) in [("created", &created), ("with a platform", &with_platform), ("renamed", &renamed), ("removed", &removed)] {
+        // Act
+        let changed = model.files_changed_since(&earlier);
+
+        // Assert
+        assert!(changed.contains(&app.as_path()), "case: {case}, changed: {changed:?}");
+        assert!(!changed.contains(&lib.as_path()), "case: {case}, changed: {changed:?}");
+    }
+}
+
+/// Covers BUILDCONFIG-065: a change for the whole solution that reaches into the projects is in every project file that it reaches, and in none without
+/// the option that does so.
+#[test]
+fn files_changed_since_when_a_change_of_the_solution_reaches_into_the_projects_should_name_every_project_file() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (earlier, app, lib) = standard_model(folder.path());
+    let solution = folder.path().join("Demo.slnx");
+    let [mut created, mut with_platform, mut removed, mut removed_from_solution] = [(); 4].map(|()| earlier.clone());
+    created.create_configuration("Staging", None, true).expect("the name is allowed");
+    with_platform.create_platform("ARM64", None, true).expect("the name is allowed");
+    removed.remove_configuration(None, "Release", true).expect("another configuration remains");
+    removed_from_solution.remove_configuration(None, "Release", false).expect("another configuration remains");
+
+    // Act
+    let changed = [&created, &with_platform, &removed, &removed_from_solution].map(|model| model.files_changed_since(&earlier));
+
+    // Assert
+    let all = vec![solution.as_path(), app.as_path(), lib.as_path()];
+    assert_eq!(changed, [all.clone(), all.clone(), all, vec![solution.as_path()]]);
+}
+
+/// Covers BUILDCONFIG-065: what was changed before does not count again. A project's new name after another change of the solution file is in the project
+/// file only, and a project that somebody else changed before is not named for a change of another one.
+#[test]
+fn files_changed_since_when_the_earlier_model_has_unsaved_changes_should_name_only_what_changed_since() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let (mut earlier, app, lib) = standard_model(folder.path());
+    earlier.create_project_configuration(&lib, "Staging", None, false).expect("the name is allowed");
+    let mut later = earlier.clone();
+    later.create_project_configuration(&app, "Staging", None, false).expect("the name is allowed");
+
+    // Act
+    let changed = later.files_changed_since(&earlier);
+
+    // Assert
+    assert_eq!(changed, [app.as_path()]);
+}

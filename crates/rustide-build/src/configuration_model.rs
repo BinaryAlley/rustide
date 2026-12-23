@@ -593,6 +593,20 @@ impl ConfigurationModel {
         self.is_solution_dirty || self.projects.iter().any(ModelProject::is_dirty)
     }
 
+    /// Returns the paths of the files that hold what differs between this model and `earlier`, the model that this one was made from: the solution file
+    /// first, then the project files in the order of the projects (BUILDCONFIG-065). The solution file holds the solution's names and what each project is
+    /// built as; it also counts when only this model marks it as unsaved. A project file holds the project's own names. The active pair is in no file.
+    pub(crate) fn files_changed_since(&self, earlier: &Self) -> Vec<&Path> {
+        let is_solution_changed = self.configurations != earlier.configurations
+            || self.platforms != earlier.platforms
+            || self.mappings != earlier.mappings
+            || (self.is_solution_dirty && !earlier.is_solution_dirty);
+        let solution = is_solution_changed.then_some(self.solution_path.as_path());
+        // No change adds, removes or reorders projects, so the two lists go side by side.
+        let projects = self.projects.iter().zip(&earlier.projects).filter(|(now, before)| now != before).map(|(now, _)| now.path.as_path());
+        solution.into_iter().chain(projects).collect()
+    }
+
     /// Returns the spelling of the project's name in class, or an error listing what the project has.
     fn project_canonical(project: &ModelProject, kind: NameKind, name: &str) -> Result<String, String> {
         let names = kind.names(&project.own);
