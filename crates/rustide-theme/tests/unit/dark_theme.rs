@@ -1077,5 +1077,7 @@ fn dark_theme_when_called_should_size_the_parts_of_the_test_explorer() {
     assert!((metrics.test_explorer_status_height.get() - 24.0).abs() < f32::EPSILON, "TESTEXP-004");
     assert!(metrics.test_explorer_status_height.get() >= metrics.list_row_height.get(), "the status line holds a line of text");
     assert!((metrics.test_explorer_details_border.get() - 3.0).abs() < f32::EPSILON, "TESTEXP-001");
+    assert!((metrics.test_explorer_list_fraction - 0.52).abs() < f32::EPSILON, "TESTEXP-001");
+    assert!((metrics.test_explorer_narrow_width.get() - 700.0).abs() < f32::EPSILON, "TESTEXP-001");
     assert!(metrics.test_explorer_details_inset.get() > metrics.list_cell_inset.get(), "TESTEXP-050: the details stand further in than a list's text");
 }

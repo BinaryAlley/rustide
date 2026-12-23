@@ -582,6 +582,8 @@ const fn dark_metrics() -> ThemeMetrics {
         test_explorer_search_box_width: LogicalPixels::new(246.0),
         test_explorer_status_height: LogicalPixels::new(24.0),
         test_explorer_details_border: LogicalPixels::new(3.0),
+        test_explorer_list_fraction: 0.52,
+        test_explorer_narrow_width: LogicalPixels::new(700.0),
         test_explorer_details_inset: LogicalPixels::new(8.0),
         value_filter_gap: LogicalPixels::new(6.0),
         value_filter_inset: LogicalPixels::new(6.0),

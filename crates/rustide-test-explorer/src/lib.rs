@@ -5,6 +5,7 @@
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 
+mod details_split;
 mod ended_run;
 mod open_menu;
 mod result_text;

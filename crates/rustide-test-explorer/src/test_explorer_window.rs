@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::{
     TestExplorerOptions, TestExplorerService,
+    details_split::DetailsSplit,
     open_menu::OpenMenu,
     result_text::ResultTexts,
     stack_trace::{ShownStackTrace, StackTraceLine},
@@ -43,8 +44,6 @@ const PLACE: DefaultPlace = DefaultPlace::BelowDocuments(GroupPlace::new(500));
 /// The state of the window.
 const WINDOW_STATE: &str = "test-explorer.window";
 
-/// The part of the window's width that the list takes; the details take the rest (TESTEXP-001).
-const LIST_SHARE: f32 = 0.52;
 
 /// What stands in place of the rows while the open solution has no tests (TESTEXP-013).
 const NO_TESTS: &str = "No tests were found: add a test project to the solution, or build the solution.";
@@ -118,6 +117,8 @@ struct TestExplorerWindow {
     docking: Entity<DockingService>,
     /// The list control.
     list: Entity<ColumnList<TestRows>>,
+    /// How the window is divided between the list and the details.
+    split: DetailsSplit,
     /// The menu that is open, as the commands left it. It is open also while the window is not drawn.
     open_menu: Option<OpenMenu>,
     /// The open menu as it is drawn, with the subscription to its events. It follows `open_menu` when the window is drawn.
@@ -145,7 +146,8 @@ impl TestExplorerWindow {
         context: &mut Context<'_, Self>,
     ) -> Self {
         let focus_handle = context.focus_handle();
-        let columns = test_content(&ActiveTheme::of(context).metrics);
+        let metrics = ActiveTheme::of(context).metrics;
+        let columns = test_content(&metrics);
         let rows = service.read(context).rows().clone();
         let (selecting, list_focus) = (service.clone(), focus_handle.clone());
         let list = context.new(|_| ColumnList::new("test-explorer", columns, rows, move |app| selecting.read(app).selection(), list_focus));
@@ -161,6 +163,7 @@ impl TestExplorerWindow {
             solution: solution.clone(),
             docking: docking.clone(),
             list,
+            split: DetailsSplit::new(&metrics),
             open_menu: None,
             popup: None,
             context_menu_position: None,
@@ -464,9 +467,7 @@ impl Render for TestExplorerWindow {
             .id("test-explorer-details")
             .flex()
             .flex_col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
+            .size_full()
             .child(div().id("test-explorer-details-toolbar").flex_none().child(tool_window_toolbar(details_items(context), context)))
             .child(div().id("test-explorer-details-text").flex_1().min_h_0().overflow_y_scroll().child(details.render(&stack_trace, &theme, window, context)));
         div()
@@ -479,16 +480,7 @@ impl Render for TestExplorerWindow {
             .on_key_down(context.listener(Self::key_down))
             .child(toolbar)
             .child(status_line)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h_0()
-                    .child(div().w(relative(LIST_SHARE)).h_full().flex_none().child(self.list.clone()))
-                    .child(div().w(px(metrics.test_explorer_details_border.get())).h_full().flex_none().bg(to_color(theme.colors.pane_border)))
-                    .child(details_pane),
-            )
+            .child(self.split.render(self.list.clone().into_any_element(), details_pane.into_any_element(), &theme, context))
             .children(self.popup.as_ref().map(|(_, popup, _)| popup.clone()))
     }
 }

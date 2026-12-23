@@ -458,6 +458,10 @@ pub struct ThemeMetrics {
     pub test_explorer_status_height: LogicalPixels,
     /// The border between the Test Explorer's list and its details (TESTEXP-001).
     pub test_explorer_details_border: LogicalPixels,
+    /// The list's part of the room that the Test Explorer's list and details have together, until the user drags the border between them (TESTEXP-006).
+    pub test_explorer_list_fraction: f32,
+    /// The width of the Test Explorer from which on its details stand beside the list, and not below it (TESTEXP-001).
+    pub test_explorer_narrow_width: LogicalPixels,
     /// The space between the sides of the Test Explorer's details and what stands in them (TESTEXP-050).
     pub test_explorer_details_inset: LogicalPixels,
     /// The space between the check box and the text of a row in the list of a column's values (FINDFILES-086).
