@@ -721,7 +721,11 @@ to THEMEDARK-307).
 - **A case whose arguments contain line breaks or are very long**: one line, cut off with "..." (inferred).
 - **A test that reports several results in one run**, such as cases that are known only while it runs: it shows the
   worst of them, failed before skipped before passed, the sum of their durations and their messages one after another
-  (inferred).
+  (inferred). The host cannot know which case is the last one, so such a test stays running until the tests of its
+  project and target framework are done, and a run that is cancelled before gives it no result (decision, 2026-12-23;
+  showing its cases while the run goes on would need the protocol to carry them). A result counts as a case's when it
+  carries a name of its own that differs from its test's (observed with xunit.v3); a later result under the test's own
+  name is told in the "Tests" output only.
 - **A test project that has not been built**: its tests are not known yet; the tests it had stay in the list until a
   build shows otherwise, and the "Tests" output names the project (decision).
 
