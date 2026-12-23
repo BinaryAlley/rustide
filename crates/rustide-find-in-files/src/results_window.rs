@@ -399,9 +399,13 @@ impl ResultsWindow {
     }
 
     /// Returns what a person sees of the window (FINDFILES-062): the toolbar with what its boxes say, the line that repeats the search, the columns, the rows
-    /// on the screen, and the last line, with the files above it that a replacement could not change. Rows are on the screen only while the window is.
+    /// on the screen, and the last line, with the files above it that a replacement could not change. Rows are on the screen only while the window is. Of
+    /// results that are withheld from whoever reads the state it says only that.
     pub(crate) fn state(&self, app: &App) -> Value {
         let (list, set) = (self.list.read(app), self.set.read(app));
+        if let Err(withheld) = set.check_reading(app) {
+            return json!({ "withheld": withheld });
+        }
         let in_view = if self.docking.read(app).is_shown(self.tool_window) { list.rows_on_screen(app) } else { 0..0 };
         let rows: Vec<Value> = in_view.filter_map(|position| row_state(set, (list.rows(), position), self.is_text)).collect();
         json!({

@@ -109,7 +109,7 @@ pub(crate) fn status_bar_state(app: &App) -> Value {
         .collect();
     let command = StatusMessage::command(app);
     present_fields(json!({
-        "standingText": StatusMessage::standing_text(app).as_deref(),
+        "standingText": StatusMessage::standing_text_for_reader(app).as_deref(),
         "text": StatusMessage::text(app).as_ref(),
         "command": command.map(CommandId::as_str),
         "isImplemented": command.map(|id| CommandDispatcher::is_implemented(app, id)),

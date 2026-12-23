@@ -285,8 +285,8 @@ pub use agent_connections::{AgentAcceptance, AgentConnections};
 pub use agent_folders::AgentFolders;
 pub use agent_permission_entry::AgentPermissionEntry;
 pub use agent_permissions::{
-    AgentPermissions, CHANGE_CLOSED_FILES, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, READ_THE_CLIPBOARD, RENAME_AND_MOVE_FILES,
-    RUN_PROGRAMS,
+    AgentPermissions, CHANGE_CLOSED_FILES, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD,
+    RENAME_AND_MOVE_FILES, RUN_PROGRAMS,
 };
 pub use asset_folder_source::AssetFolderSource;
 pub use background_drop::{BackgroundDrop, drop_in_background};

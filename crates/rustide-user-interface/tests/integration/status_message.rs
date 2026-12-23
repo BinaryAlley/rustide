@@ -1,8 +1,8 @@
 //! Integration tests for [`StatusMessage`]: the command that a click on the message runs.
 
 use gpui::{point, px};
-use rustide_commands::CommandId;
-use rustide_user_interface::StatusMessage;
+use rustide_commands::{CommandId, CommandOrigin};
+use rustide_user_interface::{CommandDispatcher, READ_PROGRAM_OUTPUT, StateRegistry, StatusMessage};
 use serde_json::{Value, json};
 
 use crate::{
@@ -115,6 +115,38 @@ fn set_standing_text_when_messages_come_should_stay_in_front_of_them() {
     status_bar.window.run_until_parked();
     assert_eq!(status_bar.window.debug_bounds("status-bar-message").map(|place| place.left()), Some(alone.left()));
     assert_eq!(status_bar.state(), json!({ "text": MESSAGE }));
+}
+
+/// Covers DEBUGRUN-082: a number that tells something of a sensitive text is withheld from an agent without the permission, also after another message has
+/// come. A person reads it, and the next text in its place is no secret because of it.
+#[test]
+fn set_standing_text_about_when_an_agent_reads_the_status_bar_should_withhold_it_without_the_permission() {
+    // Arrange
+    let status_bar = StatusBarShell::new(|_| Vec::new(), |_| Vec::new()).expect("the shell can be set up");
+    let read_as_agent = |names_on: &[&'static str]| {
+        let names_on = names_on.iter().copied().collect();
+        status_bar.shell.context.update(|app| {
+            CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names_on, |agent_app| {
+                StateRegistry::states(agent_app)
+                    .into_iter()
+                    .filter_map(|(id, _)| StateRegistry::read(agent_app, id))
+                    .map(|state| state.to_string())
+                    .collect::<String>()
+            })
+        })
+    };
+
+    // Act
+    status_bar.shell.context.update(|app| StatusMessage::set_standing_text_about(app, Some("3 of 17".into()), Some(&READ_PROGRAM_OUTPUT)));
+    show_message(&status_bar, None);
+    let (withheld, allowed, of_a_person) = (read_as_agent(&[]), read_as_agent(&[READ_PROGRAM_OUTPUT.name]), status_bar.state());
+    status_bar.shell.context.update(|app| StatusMessage::set_standing_text(app, Some("3 of 17".into())));
+
+    // Assert
+    assert!(!withheld.contains("3 of 17") && withheld.contains(MESSAGE), "{withheld}");
+    assert!(allowed.contains("3 of 17"), "{allowed}");
+    assert_eq!(of_a_person, json!({ "standingText": "3 of 17", "text": MESSAGE }));
+    assert!(read_as_agent(&[]).contains("3 of 17"), "a text that is about nothing sensitive is withheld");
 }
 
 /// Covers QUICKFIND-013 and MAINWIN-048: where room is short the message is cut off, and what stands in front of it is not.

@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui::App;
+use rustide_commands::AgentPermission;
 use rustide_user_interface::{DocumentEntry, DocumentWell, TextMarkKind, TextSurfaceHandle, ToolWindowId, ToolWindowText};
 
 use crate::box_place::BoxPlace;
@@ -124,9 +125,16 @@ impl SearchedText {
                 entry.text_surface(app)?.ok_or_else(|| "This document shows no text that can be searched.".to_owned())
             }
             Self::ToolWindow(id) => {
-                let text = ToolWindowText::of_tool_window(app, *id).filter(|text| text.name(app).is_some());
-                Ok(text.ok_or("The tool window shows no text.")?.surface().clone())
+                let text = ToolWindowText::of_tool_window(app, *id).filter(|text| text.name(app).is_some()).ok_or("The tool window shows no text.")?;
+                text.check_reading(app)?;
+                Ok(text.surface().clone())
             }
         }
+    }
+
+    /// Returns what an agent needs to read what was found in the text, or `None` when the text is not sensitive (DEBUGRUN-082). Whether an agent may use a
+    /// document goes by its path instead.
+    pub(crate) fn permission(&self, app: &App) -> Option<&'static AgentPermission> {
+        ToolWindowText::of_tool_window(app, self.tool_window()?)?.permission(app)
     }
 }

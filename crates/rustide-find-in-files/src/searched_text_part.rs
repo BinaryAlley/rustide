@@ -6,9 +6,10 @@ use std::{
 };
 
 use gpui::{App, SharedString};
+use rustide_commands::AgentPermission;
 use rustide_text::{Bias, ByteOffset, TextSnapshot};
 use rustide_text_search::SearchedParts;
-use rustide_user_interface::{DocumentEntry, TextSurfaceHandle, ToolWindowId, ToolWindowText};
+use rustide_user_interface::{AgentPermissions, DocumentEntry, TextSurfaceHandle, ToolWindowId, ToolWindowText};
 
 use crate::{
     file_to_search::{FileToSearch, TextSource},
@@ -30,6 +31,8 @@ pub(crate) struct SearchedTextPart {
     text: TextSnapshot,
     /// Where the part is in it, or `None` for all of it, however long it gets.
     parts: Option<SearchedParts>,
+    /// What an agent needs to read what was found in it, if it is the sensitive text of a tool window (DEBUGRUN-082).
+    permission: Option<&'static AgentPermission>,
 }
 
 /// What a text belongs to.
@@ -50,19 +53,30 @@ impl SearchedTextPart {
     pub(crate) fn of_document(entry: &DocumentEntry, parts: SearchedParts, label: &str, app: &App) -> Result<Self, String> {
         let surface = entry.text_surface(app)?.ok_or("The document shows no text that can be searched.")?;
         let text = surface.text_snapshot(app).ok_or("The document shows no text that can be searched.")?;
-        Ok(Self { owner: TextOwner::Document(entry.path().to_path_buf()), label: label.into(), surface, text, parts: Some(parts) })
+        Ok(Self { owner: TextOwner::Document(entry.path().to_path_buf()), label: label.into(), surface, text, parts: Some(parts), permission: None })
     }
 
     /// Creates the part at `parts` of the text that the tool window with the identifier `id` shows now, or all of it, which is called `label`.
     ///
     /// # Errors
     ///
-    /// Returns that it shows none.
+    /// Returns that it shows none, or that it is withheld from the agent that asks.
     pub(crate) fn of_tool_window(id: &str, parts: Option<SearchedParts>, label: &str, app: &App) -> Result<Self, String> {
-        let shown = ToolWindowText::all(app).find(|(tool_window, _)| tool_window.as_str() == id);
-        let known = shown.and_then(|(tool_window, text)| Some((tool_window, text.name(app)?, text.surface().clone(), text.surface().text_snapshot(app)?)));
-        let (tool_window, name, surface, text) = known.ok_or("The tool window shows no text that can be searched.")?;
-        Ok(Self { owner: TextOwner::ToolWindow(tool_window, name), label: label.into(), surface, text, parts })
+        const NO_TEXT: &str = "The tool window shows no text that can be searched.";
+        let (tool_window, shown) = ToolWindowText::all(app).find(|(tool_window, _)| tool_window.as_str() == id).ok_or(NO_TEXT)?;
+        shown.check_reading(app)?;
+        let (name, text) = shown.name(app).zip(shown.surface().text_snapshot(app)).ok_or(NO_TEXT)?;
+        let (surface, permission) = (shown.surface().clone(), shown.permission(app));
+        Ok(Self { owner: TextOwner::ToolWindow(tool_window, name), label: label.into(), surface, text, parts, permission })
+    }
+
+    /// Checks whether whoever asks right now may read what was found in the text, also when the tool window shows another one by now.
+    ///
+    /// # Errors
+    ///
+    /// Returns what an agent gets in place of it.
+    pub(crate) fn check_reading(&self, app: &App) -> Result<(), String> {
+        self.permission.map_or(Ok(()), |needed| AgentPermissions::check_reading(app, needed))
     }
 
     /// Returns what the place is called.
@@ -82,7 +96,7 @@ impl SearchedTextPart {
     ///
     /// # Errors
     ///
-    /// Returns that the text is gone, after which nobody knows that.
+    /// Returns that the text is gone, after which nobody knows that, or that it is withheld from the agent that asks.
     pub(crate) fn moved(&self, app: &App) -> Result<Self, String> {
         let gone = match self.owner {
             TextOwner::Document(_) => "The document whose part was searched was closed, so the part cannot be found any more.",
@@ -92,14 +106,15 @@ impl SearchedTextPart {
         let version = self.text.version();
         let moved = |parts: &SearchedParts| parts.moved(|place, bias| self.surface.map_offset(place, version, bias, app)).ok_or(gone);
         let parts = self.parts.as_ref().map(moved).transpose()?;
-        let owner = match &self.owner {
-            TextOwner::Document(path) => TextOwner::Document(path.clone()),
+        let (owner, permission) = match &self.owner {
+            TextOwner::Document(path) => (TextOwner::Document(path.clone()), None),
             TextOwner::ToolWindow(id, _) => {
-                let name = ToolWindowText::of_tool_window(app, *id).and_then(|shown| shown.name(app)).ok_or(gone)?;
-                TextOwner::ToolWindow(*id, name)
+                let shown = ToolWindowText::of_tool_window(app, *id).ok_or(gone)?;
+                shown.check_reading(app)?;
+                (TextOwner::ToolWindow(*id, shown.name(app).ok_or(gone)?), shown.permission(app))
             }
         };
-        Ok(Self { owner, label: Arc::clone(&self.label), surface: self.surface.clone(), text, parts })
+        Ok(Self { owner, label: Arc::clone(&self.label), surface: self.surface.clone(), text, parts, permission })
     }
 
     /// Returns where the part is in the text as it is now, or `None` for all of it.

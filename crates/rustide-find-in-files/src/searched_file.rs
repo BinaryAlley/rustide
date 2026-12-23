@@ -159,7 +159,7 @@ pub(crate) fn text_of(file: &FileToSearch, access: &SearchAccess, edited_files: 
     if let TextSource::Closed(reason) = &file.source {
         return unread(reason.clone());
     }
-    // What a tool window shows is in no file, and everybody can read it there.
+    // What a tool window shows is in no file, and whether it may be read was asked when the search was planned.
     if let (true, TextSource::Document(text) | TextSource::Part(text, _)) = (file.is_of_tool_window(), &file.source) {
         return CurrentText { text: FileText::Text(text.to_text()), first_edit: None, destination: Some(PathDestination::by_name(&file.path)) };
     }

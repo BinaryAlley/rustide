@@ -526,7 +526,8 @@ All of this is decision, 2026-12-19, except where marked.
   only, because an agent's search takes its own options and leaves the user's alone (FINDFILES-064; decision, 2026-12-19).
 - **FINDFILES-062** (stage 1) — **State**: the search with its options, whether it is still running, the numbers, and
   the matches with path, line, column and text, as a long state
-  ([../shell/reading-long-state.md](../shell/reading-long-state.md)).
+  ([../shell/reading-long-state.md](../shell/reading-long-state.md)). Results that come from an output which is withheld
+  from the agent that reads (OUTPUT-063) are left out with their numbers, and `withheld` says so.
 - **FINDFILES-063** (stage 1) — **Permissions for agents**: finding is harmless, within the folders of AGENTS.md rule
   63. Replacing in open documents is harmless, since Undo takes it back. Replacing in closed files writes them at once,
   unseen, and can be taken back only until Rustide is closed, so it needs the permission Change Closed Files

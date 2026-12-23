@@ -16,7 +16,7 @@ use rustide_containers_window::{READ_CONTAINER_CONTENTS, REMOVE_CONTAINERS_AND_I
 use rustide_git::COMMIT;
 use rustide_user_interface::{
     CHANGE_CLOSED_FILES, CommandDispatcher, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, QuestionKind, QuestionService,
-    READ_THE_CLIPBOARD, RUN_PROGRAMS,
+    READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD, RUN_PROGRAMS,
 };
 use rustide_workspace::HostLaunchOptions;
 
@@ -1197,7 +1197,7 @@ fn create_when_called_should_list_every_permission_a_command_names() {
 #[test]
 fn create_when_called_should_list_the_permissions_in_the_order_of_the_page() {
     // Arrange
-    let shared = [DISCARD_UNSAVED_WORK, DELETE_FILES, PUSH, OPEN_SOLUTIONS, RUN_PROGRAMS, EXIT_RUSTIDE, READ_THE_CLIPBOARD, COMMIT];
+    let shared = [DISCARD_UNSAVED_WORK, DELETE_FILES, PUSH, OPEN_SOLUTIONS, RUN_PROGRAMS, READ_PROGRAM_OUTPUT, EXIT_RUSTIDE, READ_THE_CLIPBOARD, COMMIT];
     let of_the_containers_window = [RUN_CONTAINERS, REMOVE_CONTAINERS_AND_IMAGES, READ_CONTAINER_CONTENTS];
     let not_needed_yet = ["Rename and Move Files", "Change Closed Files"];
 

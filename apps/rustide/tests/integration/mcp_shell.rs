@@ -52,7 +52,7 @@ pub(crate) struct Permission {
 }
 
 /// The permissions in the order of the page: Rustide's own groups, and below them the group of the Containers window (MCPOPTIONS-022, CONTAINERS-100).
-pub(crate) const PERMISSIONS: [Permission; 13] = [
+pub(crate) const PERMISSIONS: [Permission; 14] = [
     Permission {
         group: "Your Files",
         name: "Discard Unsaved Work",
@@ -108,6 +108,13 @@ pub(crate) const PERMISSIONS: [Permission; 13] = [
         setting: "mcp.allow-run-programs",
         risk: "run any program on this computer, with everything you are allowed to do",
         description: "Agents may build, run, test and debug, install packages, open a terminal and open web addresses. A program can do everything you can do on this computer, even what the other switches on this page forbid. Switch this on only if you trust the agent and the solution.",
+    },
+    Permission {
+        group: "Programs",
+        name: "Read Program Output",
+        setting: "mcp.allow-read-program-output",
+        risk: "read what a debugged program writes, such as a password",
+        description: "Agents may read what a program writes while it is debugged. That can hold passwords and other private text.",
     },
     Permission {
         group: "Rustide",

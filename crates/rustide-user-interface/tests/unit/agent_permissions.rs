@@ -3,11 +3,11 @@
 use std::{collections::BTreeSet, fs, rc::Rc};
 
 use gpui::TestAppContext;
-use rustide_commands::{AgentAccess, AgentPermission, Command, CommandError, CommandId, PermissionNeed};
+use rustide_commands::{AgentAccess, AgentPermission, Command, CommandError, CommandId, CommandOrigin, PermissionNeed};
 use rustide_platform::fixtures::{SaveStep, start_whole_file};
 use serde_json::Value;
 
-use super::{AgentPermissions, DELETE_FILES, PUSH, register_agent_permissions};
+use super::{AgentPermissions, DELETE_FILES, PUSH, READ_PROGRAM_OUTPUT, register_agent_permissions};
 use crate::{AgentPermissionEntry, CommandDispatcher, GroupPlace};
 
 /// A permission of a feature that Rustide does not know.
@@ -131,6 +131,27 @@ fn is_mcp_on_in_folder_when_the_save_of_the_settings_was_cut_off_should_go_by_th
             // Assert
             assert_eq!(is_on, is_on_now, "{step:?}");
         }
+    }
+}
+
+/// Covers DEBUGRUN-082: what is kept from agents is withheld from an agent without the permission only, which is told the name of the permission.
+#[test]
+fn check_reading_when_an_agent_asks_without_the_permission_should_name_it() {
+    let (agent, person) = (CommandOrigin::Agent(None), CommandOrigin::User);
+    let cases = [(agent, false, false), (agent, true, true), (person, false, true), (CommandOrigin::Rustide, false, true)];
+    for (origin, is_on, may_read) in cases {
+        // Arrange
+        let context = TestAppContext::single();
+        context.update(register_agent_permissions).expect("the names are new");
+        let names_on = if is_on { BTreeSet::from([READ_PROGRAM_OUTPUT.name]) } else { BTreeSet::new() };
+
+        // Act
+        let checked = context
+            .update(|app| CommandDispatcher::run_with_permissions(app, origin, names_on, |asked| AgentPermissions::check_reading(asked, &READ_PROGRAM_OUTPUT)));
+
+        // Assert
+        assert_eq!(checked.is_ok(), may_read, "{origin:?}, {is_on}");
+        assert!(checked.err().is_none_or(|told| told.contains(READ_PROGRAM_OUTPUT.name)), "{origin:?}, {is_on}");
     }
 }
 

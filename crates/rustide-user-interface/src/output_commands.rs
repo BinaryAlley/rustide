@@ -66,7 +66,12 @@ pub(crate) fn register_output_commands(app: &mut App, documents: &Entity<Documen
 
 /// Opens the place that the message in the line `line` of the chosen output names, or that of the caret's line without one, marks the line, and shows the
 /// message in the status bar (OUTPUT-050, OUTPUT-053, OUTPUT-056).
+///
+/// # Errors
+///
+/// Returns why nothing was opened. To an agent that may not read the output that is always the same, whatever the output holds (DEBUGRUN-082).
 fn go_to_message(line: Option<&str>, documents: &Entity<DocumentWell>, app: &mut App) -> Result<(), String> {
+    OutputService::check_chosen(app)?;
     let index = match line {
         Some(text) => text.parse::<usize>().map_err(|_| format!("line must be a whole number from 0, not \"{text}\""))?,
         None => OutputService::caret_line(app).ok_or_else(|| "The output has no lines.".to_owned())?,

@@ -91,8 +91,9 @@ impl ResultSet {
     ///
     /// # Errors
     ///
-    /// Returns that there is none.
+    /// Returns that there is none, or that the results are withheld from the agent that copies.
     pub(crate) fn copy_selected(&self, app: &App) -> Result<(), String> {
+        self.check_reading(app)?;
         let rows = self.results.rows();
         let shown = self.selection.keys().filter(|key| rows.is_shown_result(*key));
         // They are copied as they stand in the list.
@@ -147,7 +148,7 @@ impl ResultSet {
     fn check_result(&self, position: usize, app: &App) -> Result<(), String> {
         let listed = self.results.at(position).ok_or_else(|| NO_RESULT.to_owned())?;
         if listed.file.is_of_tool_window() {
-            return Ok(());
+            return self.check_reading(app);
         }
         SearchAccess::check_for(&FileAccess::now(app), &listed.file.path, &listed.file.destination)
     }

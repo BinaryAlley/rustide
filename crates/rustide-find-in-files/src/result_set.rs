@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use gpui::{AppContext as _, Context, EventEmitter, Subscription, Task};
+use gpui::{App, AppContext as _, Context, EventEmitter, Subscription, Task};
 use rustide_commands::CommandOrigin;
 use rustide_text::TextSnapshot;
 use rustide_text_search::TextPattern;
@@ -256,6 +256,15 @@ impl ResultSet {
             | SearchPlace::OpenDocuments
             | SearchPlace::Document(_) => None,
         })
+    }
+
+    /// Checks whether whoever asks right now may read the results: not an agent while some of them are from a text that is withheld from it (DEBUGRUN-082).
+    ///
+    /// # Errors
+    ///
+    /// Returns what an agent gets in place of them.
+    pub(crate) fn check_reading(&self, app: &App) -> Result<(), String> {
+        self.searched_tool_windows().try_for_each(|part| part.check_reading(app))
     }
 
     /// Empties the results for those of a replacement.

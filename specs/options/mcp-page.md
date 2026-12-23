@@ -148,6 +148,7 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
   | Push | "send your work to a server, where others see it, and delete what is there" |
   | Open Solutions | "open and close solutions, which can run programs on this computer" |
   | Run Programs | "run any program on this computer, with everything you are allowed to do" |
+  | Read Program Output | "read what a debugged program writes, such as a password" |
   | Exit Rustide | "close Rustide while you are working" |
   | Read the Clipboard | "read what you copied, also in other programs, such as a password" |
   | Run Containers | "start and stop containers, which run programs on this computer" |

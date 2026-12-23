@@ -547,7 +547,7 @@ impl FindInFiles {
         StateRegistry::register_long(
             app,
             RESULTS_STATE,
-            "The results of Find in Files in the window that was used last: those from firstResult on out of resultCount, in the order of their files, each a matching line with its id, path, line and column of the first match counted from 1, text, whether that is only a part of the line, the matches in it as highlights in bytes, and whether it is selected; the search they belong to with its operation, status (running, finished or stopped), text, options and place, or null when there is none; the numbers of matching lines, matching files, searched files and unread files; up to 1000 of the unread files, each with the reason; after Replace All also the new text and whether it takes over capitals, the numbers of replacements and of files that could not be changed, and up to 1000 of these files, each with the reason; and whether there were more results than are kept.",
+            "The results of Find in Files in the window that was used last: those from firstResult on out of resultCount, in the order of their files, each a matching line with its id, path, line and column of the first match counted from 1, text, whether that is only a part of the line, the matches in it as highlights in bytes, and whether it is selected; the search they belong to with its operation, status (running, finished or stopped), text, options and place, or null when there is none; the numbers of matching lines, matching files, searched files and unread files; up to 1000 of the unread files, each with the reason; after Replace All also the new text and whether it takes over capitals, the numbers of replacements and of files that could not be changed, and up to 1000 of these files, each with the reason; and whether there were more results than are kept. When some are from an output that is kept from AI agents, there are none, their number is null, and withheld says so and names the permission that the user can switch on.",
             Rc::new(move |reader_app, part| listed.read(reader_app).results_state(part, reader_app)),
         )?;
         let shown = service.clone();
@@ -811,9 +811,14 @@ impl FindInFiles {
         }
     }
 
-    /// Returns the state of the results in the window that was used last, with those of `part` (FINDFILES-062).
+    /// Returns the state of the results in the window that was used last, with those of `part` (FINDFILES-062), or that they are withheld from whoever reads
+    /// it.
     pub(crate) fn results_state(&self, part: StatePart, app: &App) -> Value {
-        self.used_last.read(app).state(part)
+        let set = self.used_last.read(app);
+        match set.check_reading(app) {
+            Ok(()) => set.state(part),
+            Err(withheld) => json!({ "withheld": withheld, "results": [], "firstResult": part.start(), "resultCount": null }),
+        }
     }
 
     /// Returns the state of what the next search does (FINDFILES-003, FINDFILES-062).

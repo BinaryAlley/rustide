@@ -6,8 +6,9 @@ use gpui::{App, AppContext as _, Context, Entity, SharedString, Subscription};
 use rustide_commands::{CommandError, CommandId};
 use rustide_text_search::SearchOption;
 use rustide_user_interface::{
-    DocumentEntry, DocumentWell, DocumentWellEvent, ExpressionTarget, FileSearches, GroupPlace, NewText, OptionsEntry, OptionsItem, OptionsPage,
-    OptionsSetting, RegistrationError, SettingsRegistry, SharedSearch, SolutionService, StateRegistry, StatusMessage, ToolWindowText, register_options_page,
+    AgentPermissions, DocumentEntry, DocumentWell, DocumentWellEvent, ExpressionTarget, FileSearches, GroupPlace, NewText, OptionsEntry, OptionsItem,
+    OptionsPage, OptionsSetting, RegistrationError, SettingsRegistry, SharedSearch, SolutionService, StateRegistry, StatusMessage, ToolWindowText,
+    register_options_page,
 };
 use serde_json::{Map, Value, json};
 
@@ -128,12 +129,16 @@ impl QuickFind {
         self.searches.values().find(|search| search.read(app).incremental.is_some()).cloned()
     }
 
-    /// Returns the state of the incremental search that runs, or null when none does or when it is in a document that whoever reads it may not use.
+    /// Returns the state of the incremental search that runs, or null when none does or when it is in a text that whoever reads it may not use.
     fn incremental_state(&self, app: &App) -> Value {
         let documents = self.documents.read(app).documents();
         let is_closed_to_reader = |path| documents.iter().any(|entry| entry.path() == path && entry.check_access(app).is_err());
         let search = self.incremental_search(app).map(|running| running.read(app));
-        search.filter(|running| !running.text.path().is_some_and(is_closed_to_reader)).and_then(|running| running.incremental_state(app)).unwrap_or_default()
+        let is_withheld = |text: &SearchedText| text.permission(app).is_some_and(|needed| AgentPermissions::check_reading(app, needed).is_err());
+        search
+            .filter(|running| !running.text.path().is_some_and(is_closed_to_reader) && !is_withheld(&running.text))
+            .and_then(|running| running.incremental_state(app))
+            .unwrap_or_default()
     }
 
     /// Returns the active document, if one is open.
@@ -219,7 +224,8 @@ impl QuickFind {
     fn show_number(&self, context: &mut Context<'_, Self>) {
         let search = self.numbered_text(context).and_then(|text| self.searches.get(&text));
         let number = search.and_then(|used| used.read(context).look(context)).map(|look| look.number_text());
-        StatusMessage::set_standing_text(context, number.filter(|text| !text.is_empty()).map(SharedString::from));
+        let permission = search.and_then(|used| used.read(context).text.permission(context));
+        StatusMessage::set_standing_text_about(context, number.filter(|text| !text.is_empty()).map(SharedString::from), permission);
     }
 
     /// Tells `search` whether Find in Files still does something for its box.
@@ -235,13 +241,19 @@ impl QuickFind {
         self.last_operation
     }
 
-    /// Returns the state of the boxes: an entry for each open document that whoever reads it may use, and one for each tool window that shows a text.
+    /// Returns the state of the boxes: an entry for each open document that whoever reads it may use, and one for each tool window that shows a text. When that
+    /// text is withheld from the reader, the entry says only that (DEBUGRUN-082).
     fn boxes_state(&self, app: &App) -> Value {
         let documents = self.documents.read(app).documents();
         let usable = documents.into_iter().filter(|entry| entry.check_access(app).is_ok());
         let of_documents = usable.map(|entry| self.box_state(&entry.into(), ("path", &entry.path().display().to_string()), app));
-        let of_tool_windows =
-            ToolWindowText::all(app).filter_map(|(id, text)| Some(self.box_state(&SearchedText::ToolWindow(id), (id.as_str(), &text.name(app)?), app)));
+        let of_tool_windows = ToolWindowText::all(app).filter_map(|(id, text)| {
+            let name = text.name(app)?;
+            Some(match text.check_reading(app) {
+                Ok(()) => self.box_state(&SearchedText::ToolWindow(id), (id.as_str(), &name), app),
+                Err(withheld) => Value::Object(Map::from_iter([(id.as_str().to_owned(), name.as_ref().into()), ("withheld".to_owned(), withheld.into())])),
+            })
+        });
         of_documents.chain(of_tool_windows).collect()
     }
 
@@ -325,7 +337,7 @@ pub fn register_quick_find(app: &mut App, documents: &Entity<DocumentWell>) -> R
     StateRegistry::register(
         app,
         BOXES_STATE,
-        "The box of Quick Find of each open document, and of the Output window while that shows an output: the path of the document, or the name of the output as output, whether the box is open, its text, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, whether the box has the row for the new text, the new text, whether that takes over the capitals of what it replaces, the place that is searched, the places to choose from, each with its name, what the box calls it and whether it is implemented, where the part of the document is that is searched, from start to end in bytes, or null when it is all of it, the width of the box, the list that is open (earlier-texts, earlier-new-texts, text-expressions, new-text-expressions, find-next or places) or null, the rows of an open list of expressions, each with its text and an explanation, or null, the number of matches in the document in words as the status bar shows it for the box that was used last, or null when there is none, that number itself, which is null while they are counted and 1000000 when there are more, whether that is all of them, which match is selected, counted from 1, whether a line moves in the box because something that was started in it takes longer, what is wrong with the text or null, the tooltip of each control that the box shows, by the name of the control, or null while the box is closed, and the last Find Next, Find Previous, Replace Next or Replace All with its operation, status (running, found or not-found), message and how many matches it replaced, or null when there was none. While the box is closed, texts and options are those that were used last.",
+        "The box of Quick Find of each open document, and of the Output window while that shows an output: the path of the document, or the name of the output as output, whether the box is open, its text, whether capitals and small letters differ, whether only whole words match, whether the text is a regular expression, whether the box has the row for the new text, the new text, whether that takes over the capitals of what it replaces, the place that is searched, the places to choose from, each with its name, what the box calls it and whether it is implemented, where the part of the document is that is searched, from start to end in bytes, or null when it is all of it, the width of the box, the list that is open (earlier-texts, earlier-new-texts, text-expressions, new-text-expressions, find-next or places) or null, the rows of an open list of expressions, each with its text and an explanation, or null, the number of matches in the document in words as the status bar shows it for the box that was used last, or null when there is none, that number itself, which is null while they are counted and 1000000 when there are more, whether that is all of them, which match is selected, counted from 1, whether a line moves in the box because something that was started in it takes longer, what is wrong with the text or null, the tooltip of each control that the box shows, by the name of the control, or null while the box is closed, and the last Find Next, Find Previous, Replace Next or Replace All with its operation, status (running, found or not-found), message and how many matches it replaced, or null when there was none. While the box is closed, texts and options are those that were used last. The entry of an output that is kept from AI agents has only output and withheld, which says so and names the permission that the user can switch on.",
         Rc::new(move |reader_app| quick_find.read(reader_app).boxes_state(reader_app)),
     )
     .map_err(duplicate)

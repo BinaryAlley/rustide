@@ -346,7 +346,9 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   - F3 goes by where the focus is, which is the active document when it is in neither of them (QUICKFIND-011), and Esc gives
     it back to the output. The steps of agents always go through the active document.
   - The entry in the state has `output`, the name of the output, instead of `path`. It is there while an output is shown;
-    its `places` are as everywhere, and "Current window" is `current-window`.
+    its `places` are as everywhere, and "Current window" is `current-window`. When the output is withheld from an agent
+    (OUTPUT-063), the entry has only `output` and `withheld`, and neither the status bar, nor the navigation history, nor
+    the results of Find All tell that agent what was found in it or how much.
   - The text of the output offers the same as that of the editor, so that one box serves both (AGENTS.md rule 58).
 - **QUICKFIND-037** (stage 3) — **Incremental search in detail** (observed, 2026-12-20, where nothing else is said):
   - **The box shows it**: the keys open the box of Quick Find with its first row only, empty, with the hint "Find..." and

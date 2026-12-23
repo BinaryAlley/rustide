@@ -10,7 +10,7 @@ use rustide_workspace::{DocumentEdit, NavigationHistory, NavigationPlace};
 use serde_json::{Value, json};
 
 use crate::{
-    CommandDispatcher, DocumentEdits, DocumentEntry, DocumentWell, DocumentWellEvent, SHOW_TOOL_WINDOW, ToolWindowId, ToolWindowNavigation,
+    CommandDispatcher, DocumentEdits, DocumentEntry, DocumentWell, DocumentWellEvent, SHOW_TOOL_WINDOW, ToolWindowId, ToolWindowNavigation, ToolWindowText,
     tool_window_in_use::ToolWindowInUse,
 };
 
@@ -298,8 +298,12 @@ impl NavigationService {
                             .get(&ToolWindowId::new(tool_window))
                             .map_or_else(|| SharedString::from(*tool_window), |known| known.title.clone());
                         let text = place.row_text(&title, "");
+                        // The item of a line in a sensitive output tells how much there is (DEBUGRUN-082).
+                        let id = ToolWindowId::new(tool_window);
+                        let told_item =
+                            selected_item.as_ref().map(|item| ToolWindowText::check_item(app, id, item).map_or_else(|withheld| withheld, |()| item.clone()));
                         let state =
-                            json!({ "kind": "toolWindow", "toolWindow": tool_window, "selectedItem": selected_item, "text": text, "isCurrent": is_current });
+                            json!({ "kind": "toolWindow", "toolWindow": tool_window, "selectedItem": told_item, "text": text, "isCurrent": is_current });
                         NavigationRow { text, is_current, state }
                     }
                 }

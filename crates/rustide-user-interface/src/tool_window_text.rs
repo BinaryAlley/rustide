@@ -3,11 +3,15 @@
 use std::{collections::BTreeMap, fmt, rc::Rc};
 
 use gpui::{App, Global, SharedString};
+use rustide_commands::AgentPermission;
 
-use crate::{TextSurfaceHandle, ToolWindowId, ToolWindowInUse};
+use crate::{AgentPermissions, TextSurfaceHandle, ToolWindowId, ToolWindowInUse};
 
 /// Returns the name of the text that a tool window shows, or `None` while it shows none.
 type TextName = Rc<dyn Fn(&App) -> Option<SharedString>>;
+
+/// Returns what an agent needs to read the text that a tool window shows, or the one that was there when the window's navigation told this item.
+type TextPermission = Rc<dyn Fn(Option<&str>, &App) -> Option<&'static AgentPermission>>;
 
 /// The text that a tool window shows and that features can search, such as the chosen output of the Output window (QUICKFIND-036).
 ///
@@ -19,12 +23,17 @@ type TextName = Rc<dyn Fn(&App) -> Option<SharedString>>;
 ///   nothing to search. It notifies its view when that changes.
 /// - While the user works in the tool window and it has a text, the commands of such features are about that text, and about the active document otherwise
 ///   ([`Self::in_use`]). What an agent does is always about the active document.
+/// - A tool window whose text can be sensitive says which permission an agent needs for the one that is there ([`Self::with_permission`]). A feature that gives
+///   an agent something of the text, how much there is of it or what was found in it asks [`Self::check_reading`] first, and keeps the [`Self::permission`]
+///   with what it found, because the tool window can show another text by the time an agent reads that.
 #[derive(Clone)]
 pub struct ToolWindowText {
     /// The text.
     surface: TextSurfaceHandle,
     /// What it is called.
     name: TextName,
+    /// What an agent needs to read it.
+    permission: TextPermission,
 }
 
 impl fmt::Debug for ToolWindowText {
@@ -42,7 +51,39 @@ impl Global for RegisteredTexts {}
 impl ToolWindowText {
     /// Creates the text that `surface` shows, which is called what `name` returns.
     pub fn new(surface: TextSurfaceHandle, name: impl Fn(&App) -> Option<SharedString> + 'static) -> Self {
-        Self { surface, name: Rc::new(name) }
+        Self { surface, name: Rc::new(name), permission: Rc::new(|_, _| None) }
+    }
+
+    /// Returns it with `permission` telling what an agent needs to read the text: the one that is there now, or, given an item that the tool window's
+    /// navigation has told ([`crate::ToolWindowNavigation::selected_item`]), the one that the item is in. Without this everybody may read every text.
+    #[must_use]
+    pub fn with_permission(mut self, permission: impl Fn(Option<&str>, &App) -> Option<&'static AgentPermission> + 'static) -> Self {
+        self.permission = Rc::new(permission);
+        self
+    }
+
+    /// Returns what an agent needs to read the text that is there now, or `None` when everybody may.
+    pub fn permission(&self, app: &App) -> Option<&'static AgentPermission> {
+        (self.permission)(None, app)
+    }
+
+    /// Checks whether whoever asks right now may read the text that is there now.
+    ///
+    /// # Errors
+    ///
+    /// Returns what an agent gets in place of the text ([`AgentPermissions::check_reading`]).
+    pub fn check_reading(&self, app: &App) -> Result<(), String> {
+        self.permission(app).map_or(Ok(()), |needed| AgentPermissions::check_reading(app, needed))
+    }
+
+    /// Checks whether whoever asks right now may read `item`, which the navigation of the tool window `id` has told: it can say how long a text is.
+    ///
+    /// # Errors
+    ///
+    /// Returns what an agent gets in place of it.
+    pub(crate) fn check_item(app: &App, id: ToolWindowId, item: &str) -> Result<(), String> {
+        let permission = Self::of_tool_window(app, id).and_then(|text| (text.permission)(Some(item), app));
+        permission.map_or(Ok(()), |needed| AgentPermissions::check_reading(app, needed))
     }
 
     /// Returns the text.

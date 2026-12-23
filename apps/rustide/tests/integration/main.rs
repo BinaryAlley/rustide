@@ -45,6 +45,7 @@ mod quick_find_border;
 mod quick_find_order;
 mod quick_find_output;
 mod quick_find_places;
+mod quick_find_sensitive_output;
 mod start_or_exit;
 mod symbol_results_over_mcp;
 mod task_list_and_agents;

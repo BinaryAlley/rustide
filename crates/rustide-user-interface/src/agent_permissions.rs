@@ -4,7 +4,7 @@ use std::{collections::BTreeSet, path::Path};
 
 use async_channel::Receiver;
 use gpui::{App, Global, Task};
-use rustide_commands::{AgentAccess, AgentPermission, CommandError};
+use rustide_commands::{AgentAccess, AgentPermission, CommandError, CommandOrigin};
 use rustide_workspace::SettingsFile;
 use serde_json::{Value, json};
 
@@ -65,6 +65,12 @@ pub const RUN_PROGRAMS: AgentPermission = AgentPermission {
     description: "Agents may build, run, test and debug, install packages, open a terminal and open web addresses. A program can do everything you can do on this computer, even what the other switches on this page forbid. Switch this on only if you trust the agent and the solution.",
 };
 
+/// Reading what a debugged program writes (DEBUGRUN-082).
+pub const READ_PROGRAM_OUTPUT: AgentPermission = AgentPermission {
+    name: "Read Program Output",
+    description: "Agents may read what a program writes while it is debugged. That can hold passwords and other private text.",
+};
+
 /// Closing the program the user works in.
 pub const EXIT_RUSTIDE: AgentPermission = AgentPermission {
     name: "Exit Rustide",
@@ -78,7 +84,7 @@ pub const READ_THE_CLIPBOARD: AgentPermission = AgentPermission {
 };
 
 /// The permissions that Rustide has itself, with their places on the page.
-const ENTRIES: [AgentPermissionEntry; 9] = [
+const ENTRIES: [AgentPermissionEntry; 10] = [
     entry(DISCARD_UNSAVED_WORK, "Your Files", 100, "mcp.allow-discard-unsaved-work", "throw away work you have not saved or committed"),
     entry(DELETE_FILES, "Your Files", 200, "mcp.allow-delete-files", "delete and replace files and projects"),
     entry(RENAME_AND_MOVE_FILES, "Your Files", 300, "mcp.allow-rename-and-move-files", "rename and move files and projects"),
@@ -86,6 +92,7 @@ const ENTRIES: [AgentPermissionEntry; 9] = [
     entry(PUSH, "Git", 200, "mcp.allow-push", "send your work to a server, where others see it, and delete what is there"),
     entry(OPEN_SOLUTIONS, "Programs", 100, "mcp.allow-open-solutions", "open and close solutions, which can run programs on this computer"),
     entry(RUN_PROGRAMS, "Programs", 200, "mcp.allow-run-programs", "run any program on this computer, with everything you are allowed to do"),
+    entry(READ_PROGRAM_OUTPUT, "Programs", 300, "mcp.allow-read-program-output", "read what a debugged program writes, such as a password"),
     entry(EXIT_RUSTIDE, "Rustide", 100, "mcp.allow-exit-rustide", "close Rustide while you are working"),
     entry(READ_THE_CLIPBOARD, "Rustide", 200, "mcp.allow-read-the-clipboard", "read what you copied, also in other programs, such as a password"),
 ];
@@ -98,7 +105,8 @@ const ENTRIES: [AgentPermissionEntry; 9] = [
 ///   commands name it in their [`AgentAccess`]. It gets a check box on the page Dangerous Actions of the options window, off at first and in the
 ///   not-implemented red until a command that works needs it, and a line with its risk in the question of Enable All.
 /// - A feature that keeps something from being read by agents while a permission of its own is off, such as a part of a state it registers, says so once with
-///   [`AgentPermissions::need_for_reading`]. The permission then counts as needed, so that the user can switch it on, although no command names it.
+///   [`AgentPermissions::need_for_reading`]. The permission then counts as needed, so that the user can switch it on, although no command names it. An output
+///   of the Output window needs none of this: it names its permission when it is registered ([`crate::OutputService::register_sensitive`]).
 /// - Only the user switches a permission on or off, in the options window or in the settings file. No function offers it to a feature (MCPOPTIONS-050).
 /// - [`CommandDispatcher::run`] checks the permissions of every command that an agent is behind. A feature checks nothing itself.
 ///
@@ -163,6 +171,20 @@ impl AgentPermissions {
     /// Returns whether agents may do what `permission` covers.
     pub fn is_on(app: &App, permission: &AgentPermission) -> bool {
         Self::names_on(app).contains(permission.name)
+    }
+
+    /// Checks whether whoever asks right now may read what is kept from agents while `permission` is off. Only an agent may not, so a person is never affected.
+    /// The answer holds for this moment only: it is asked again at each read.
+    ///
+    /// # Errors
+    ///
+    /// Returns what an agent gets in place of what is kept from it. It names the permission.
+    pub fn check_reading(app: &App, permission: &AgentPermission) -> Result<(), String> {
+        let is_for_an_agent = matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_));
+        if is_for_an_agent && !Self::is_on(app, permission) {
+            return Err(format!("Withheld from AI agents. The user can allow it with {} in Tools > Options > MCP > Dangerous Actions.", permission.name));
+        }
+        Ok(())
     }
 
     /// Returns the names of all permissions that are on.

@@ -2,8 +2,8 @@
 
 use std::{fs, path::Path};
 
-use rustide_commands::CommandOutcome;
-use rustide_user_interface::{OutputService, StatePart, StateRegistry};
+use rustide_commands::{CommandOrigin, CommandOutcome};
+use rustide_user_interface::{CommandDispatcher, OutputService, READ_THE_CLIPBOARD, StatePart, StateRegistry, register_mcp};
 use rustide_workspace::{FilePlace, OutputEntry, OutputMessage, OutputText, Severity};
 use serde_json::{Value, json};
 
@@ -70,6 +70,48 @@ fn register_when_the_name_is_taken_should_refuse_it() {
     first.append([plain("still there")]);
     shell.settle();
     assert_eq!(shown(&shell).2, json!(1));
+}
+
+/// Covers DEBUGRUN-082 for every feature: an output is withheld from agents because it was registered so, with the permission that it names, and another one
+/// is not. The permission counts as needed at once, and a name that is taken is refused as without one.
+#[test]
+fn register_sensitive_when_an_agent_reads_the_output_should_withhold_it_until_its_permission_is_on() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    shell.context.update(register_mcp).expect("the names are new");
+    let register_private = |name| shell.context.update(|app| OutputService::register_sensitive(app, name, &READ_THE_CLIPBOARD));
+    let private = register_private("Private").expect("the name is new");
+    let public = register(&shell, "Public").expect("the name is new");
+    let taken = register_private("Public").map(|_| ());
+    private.append([plain("a password")]);
+    public.append([plain("nothing private")]);
+    shell.settle();
+    let read_with = |name: &str, names_on: &[&'static str]| {
+        shell.run("output.select-source", &[("name", name)]);
+        let names_on = names_on.iter().copied().collect();
+        shell.context.update(|app| {
+            CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names_on, |agent_app| StateRegistry::read(agent_app, "output.text"))
+        })
+    };
+
+    // Act
+    let [withheld, with_another, allowed, of_the_other] =
+        [("Private", vec![]), ("Private", vec!["Read Program Output"]), ("Private", vec![READ_THE_CLIPBOARD.name]), ("Public", vec![])]
+            .map(|(name, names_on)| read_with(name, &names_on).unwrap_or_default());
+
+    // Assert
+    assert_eq!(taken, Err("Public"));
+    let permissions = shell.state("mcp.permissions");
+    let is_needed = |entry: &Value| entry.get("name") == Some(&json!(READ_THE_CLIPBOARD.name)) && entry.get("isImplemented") == Some(&json!(true));
+    assert!(permissions.as_array().is_some_and(|entries| entries.iter().any(is_needed)), "{permissions}");
+    assert_eq!(with_another, withheld, "another permission does not count");
+    assert_eq!((withheld.get("selected"), withheld.get("lines"), withheld.get("lineCount")), (Some(&json!("Private")), Some(&json!([])), Some(&Value::Null)));
+    assert!(withheld.get("withheld").and_then(Value::as_str).is_some_and(|told| told.contains(READ_THE_CLIPBOARD.name)), "{withheld}");
+    for (state, text) in [(allowed, "a password"), (of_the_other, "nothing private")] {
+        assert!(state.get("withheld").is_none() && state.to_string().contains(text), "{state}");
+    }
+    let permission_of = |name: &str| shell.context.update(|app| OutputService::global(app).read(app).permission_of(name));
+    assert_eq!((permission_of("Private"), permission_of("Public"), permission_of("Unknown")), (Some(&READ_THE_CLIPBOARD), None, None));
 }
 
 /// Covers OUTPUT-061 for choosing the output.

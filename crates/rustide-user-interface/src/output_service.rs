@@ -3,12 +3,13 @@
 use std::{collections::BTreeMap, fmt, rc::Rc, time::Duration};
 
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, Global, Task};
+use rustide_commands::AgentPermission;
 use rustide_text::LineEnding;
 use rustide_workspace::{FilePlace, OutputLimits, OutputLine, OutputLineKind, OutputSnapshot, OutputText};
 use serde_json::{Value, json};
 
 use crate::{
-    DocumentEdits, DocumentEditsEvent, OutputPlace, OutputReading, OutputViewport, StatePart, StateReader, StateRegistry, drop_in_background,
+    AgentPermissions, DocumentEdits, DocumentEditsEvent, OutputPlace, OutputReading, OutputViewport, StatePart, StateReader, StateRegistry, drop_in_background,
     error_list_service::severity_name,
 };
 
@@ -36,6 +37,12 @@ impl Global for MainOutput {}
 ///   starts work the user asked for may choose its own with [`OutputService::choose`], before or after it writes.
 /// - A feature whose messages name places empties its output when the work that reports them begins. Places follow the edits made from then on, also those made
 ///   before the message arrives (OUTPUT-052).
+/// - A feature whose output can hold what is private, such as what a program writes, registers it with [`OutputService::register_sensitive`] and names the
+///   permission that agents need to read it. That is all it does: while the permission is off, the state `output.text`, the commands of the Output window and
+///   the searches in it give an agent neither the text nor how much there is, and say that it is withheld and what the permission is called. An agent can still
+///   choose the output, and people notice nothing. The permission is registered like any other ([`AgentPermissions::register`]). A feature that registers its
+///   output only when it first writes says at start-up that the permission is needed ([`AgentPermissions::need_for_reading`]), so that the user can switch it
+///   on before.
 /// - Closing the solution empties every output and takes it off the list. The feature keeps its [`OutputText`] and can write again.
 ///
 /// The user interface thread does the same little work however much is written: at most once a frame it looks at how many lines there are.
@@ -78,6 +85,8 @@ struct RegisteredOutput {
     is_listed: bool,
     /// How the user reads it.
     reading: OutputReading,
+    /// What an agent needs to read it, if it can hold what is private.
+    permission: Option<&'static AgentPermission>,
 }
 
 impl OutputService {
@@ -87,7 +96,18 @@ impl OutputService {
     ///
     /// Returns the name when an output with it is already registered.
     pub fn register(app: &mut App, name: &'static str) -> Result<OutputText, &'static str> {
-        Self::global(app).update(app, |this, context| this.add(name, context))
+        Self::global(app).update(app, |this, context| this.add(name, None, context))
+    }
+
+    /// Registers the output `name`, which can hold what is private, and returns the text to write to. An agent gets nothing of the text while `permission` is
+    /// off, which counts as needed from now on (DEBUGRUN-082).
+    ///
+    /// # Errors
+    ///
+    /// Returns the name when an output with it is already registered.
+    pub fn register_sensitive(app: &mut App, name: &'static str, permission: &'static AgentPermission) -> Result<OutputText, &'static str> {
+        AgentPermissions::need_for_reading(app, permission);
+        Self::global(app).update(app, |this, context| this.add(name, Some(permission), context))
     }
 
     /// Lists and chooses the output `name`, as a feature does when it starts work that writes there (BUILD-050). Returns whether there is such an output.
@@ -116,7 +136,32 @@ impl OutputService {
         self.chosen
     }
 
-    /// Returns the lines of the chosen output, which are none without one, and how the user reads them.
+    /// Returns what an agent needs to read the output `name`, or `None` when that is not sensitive or not there.
+    pub fn permission_of(&self, name: &str) -> Option<&'static AgentPermission> {
+        self.outputs.get(name)?.permission
+    }
+
+    /// Checks whether whoever asks right now may read the chosen output (DEBUGRUN-082).
+    ///
+    /// # Errors
+    ///
+    /// Returns what an agent gets in place of the text ([`AgentPermissions::check_reading`]).
+    fn check_reading(&self, app: &App) -> Result<(), String> {
+        let permission = self.chosen.and_then(|name| self.permission_of(name));
+        permission.map_or(Ok(()), |needed| AgentPermissions::check_reading(app, needed))
+    }
+
+    /// Checks whether whoever runs a command right now may read the chosen output of `app` (DEBUGRUN-082).
+    ///
+    /// # Errors
+    ///
+    /// Returns what an agent gets in place of the text.
+    pub(crate) fn check_chosen(app: &App) -> Result<(), String> {
+        app.try_global::<MainOutput>().map_or(Ok(()), |main| main.0.read(app).check_reading(app))
+    }
+
+    /// Returns the lines of the chosen output, which are none without one, and how the user reads them. This is for what a person sees: what gives something
+    /// of it to an agent asks for the permission first ([`Self::permission_of`]).
     pub fn chosen_text(&self) -> (OutputSnapshot, OutputReading) {
         let chosen = self.chosen.and_then(|name| self.outputs.get(name));
         let snapshot = chosen.map_or_else(OutputSnapshot::default, |output| output.text.snapshot());
@@ -186,9 +231,9 @@ impl OutputService {
         Some(PlacedMessage { place: FilePlace { line: position.line, column: position.column, ..named }, summary, line: index, snapshot })
     }
 
-    /// Returns whether the caret is on a line that names a place in a file.
+    /// Returns whether the caret is on a line that names a place in a file. An agent that may not read the output learns only that when it goes there.
     pub(crate) fn is_caret_on_place(app: &App) -> bool {
-        Self::caret_line(app).is_some_and(|line| Self::placed_message(app, line).is_some())
+        Self::check_chosen(app).is_err() || Self::caret_line(app).is_some_and(|line| Self::placed_message(app, line).is_some())
     }
 
     /// Marks `message` of the chosen output as the one whose place was opened last (OUTPUT-053).
@@ -205,17 +250,23 @@ impl OutputService {
         app.try_global::<MainOutput>().is_some_and(|main| main.0.read(app).outputs.values().any(|output| output.is_listed))
     }
 
-    /// Returns whether text is selected in the chosen output.
+    /// Returns whether text is selected in the chosen output. An agent that may not read the output learns only that when it copies.
     pub(crate) fn has_selection(app: &App) -> bool {
-        app.try_global::<MainOutput>().is_some_and(|main| {
-            let (snapshot, reading) = main.0.read(app).chosen_text();
-            reading.selection(&snapshot).is_some()
-        })
+        Self::check_chosen(app).is_err()
+            || app.try_global::<MainOutput>().is_some_and(|main| {
+                let (snapshot, reading) = main.0.read(app).chosen_text();
+                reading.selection(&snapshot).is_some()
+            })
     }
 
     /// Puts the selected text on the clipboard as it was written, without the terminal sequences it came with (OUTPUT-030). A very long one is there a moment
     /// later.
+    ///
+    /// # Errors
+    ///
+    /// Returns that no text is selected, or that the output is withheld from the agent that copies.
     pub(crate) fn copy(app: &mut App) -> Result<(), String> {
+        Self::check_chosen(app)?;
         let (snapshot, reading) = Self::global(app).read(app).chosen_text();
         let (start, end) = reading.selection(&snapshot).ok_or_else(|| "No text is selected in the output.".to_owned())?;
         let mut size = 0_usize;
@@ -246,7 +297,7 @@ impl OutputService {
         StateRegistry::register_long(
             app,
             "output.text",
-            "The text of the Output window: the names of the outputs that were written to, the one that is chosen, and its lines from firstLine on out of lineCount, each with its text, whether that was cut because it is very long, the number of its project, its kind with where that comes from (data, or null when nothing is known and it counts as buildText), and for a message its severity and the place it names. When older lines were removed, removedLineCount says how many, and so does the first line. Then how the user reads it: isFollowing says whether new lines scroll into view, isWrapping whether long lines go on in the next row, firstVisibleLine which line is at the top, caret where the caret is, and openedLine which line's place was opened last. Lines and characters are counted from 0. While there is an Output window, toolbar and contextMenu list its controls.",
+            "The text of the Output window: the names of the outputs that were written to, the one that is chosen, and its lines from firstLine on out of lineCount, each with its text, whether that was cut because it is very long, the number of its project, its kind with where that comes from (data, or null when nothing is known and it counts as buildText), and for a message its severity and the place it names. When older lines were removed, removedLineCount says how many, and so does the first line. Then how the user reads it: isFollowing says whether new lines scroll into view, isWrapping whether long lines go on in the next row, firstVisibleLine which line is at the top, caret where the caret is, and openedLine which line's place was opened last. Lines and characters are counted from 0. While there is an Output window, toolbar and contextMenu list its controls. When the chosen output is kept from AI agents, withheld says so and names the permission that the user can switch on; there are no lines then, and what would tell how many there are is null.",
             Rc::new(move |reader_app, part| service.read(reader_app).state(part, reader_app)),
         )
     }
@@ -276,8 +327,8 @@ impl OutputService {
         app.try_global::<MainOutput>().into_iter().flat_map(|main| main.0.read(app).outputs.values()).map(|output| &output.text)
     }
 
-    /// Adds the output `name` and follows what is written to it.
-    fn add(&mut self, name: &'static str, context: &mut Context<'_, Self>) -> Result<OutputText, &'static str> {
+    /// Adds the output `name`, which an agent reads only with `permission` if there is one, and follows what is written to it.
+    fn add(&mut self, name: &'static str, permission: Option<&'static AgentPermission>, context: &mut Context<'_, Self>) -> Result<OutputText, &'static str> {
         if self.outputs.contains_key(name) {
             return Err(name);
         }
@@ -291,7 +342,8 @@ impl OutputService {
                 task_context.background_executor().timer(TAKE_OVER_INTERVAL).await;
             }
         });
-        self.outputs.insert(name, RegisteredOutput { _following: following, text: text.clone(), is_listed: false, reading: OutputReading::default() });
+        let output = RegisteredOutput { _following: following, text: text.clone(), is_listed: false, reading: OutputReading::default(), permission };
+        self.outputs.insert(name, output);
         Ok(text)
     }
 
@@ -317,13 +369,43 @@ impl OutputService {
         }
     }
 
-    /// Returns the outputs and the lines of `part` of the chosen one. The work for it depends on the number of those lines only (LONGSTATE-030).
+    /// Returns the outputs and the lines of `part` of the chosen one, as far as whoever reads the state may read them, with what the window adds.
     fn state(&self, part: StatePart, app: &App) -> Value {
+        let mut state = match self.check_reading(app) {
+            Ok(()) => self.text_state(part),
+            Err(withheld) => self.withheld_state(part, &withheld),
+        };
+        if let (Some(fields), Some(Value::Object(of_window))) = (state.as_object_mut(), self.window_state.as_ref().map(|reader| reader(app))) {
+            fields.extend(of_window);
+        }
+        state
+    }
+
+    /// Returns the outputs and what an agent gets in place of the text of the chosen one, which says `withheld`: nothing in it depends on the text.
+    fn withheld_state(&self, part: StatePart, withheld: &str) -> Value {
+        json!({
+            "outputs": self.listed_names(),
+            "selected": self.chosen,
+            "withheld": withheld,
+            "lines": [],
+            "firstLine": part.start(),
+            "lineCount": null,
+            "removedLineCount": null,
+            "isFollowing": null,
+            "isWrapping": false,
+            "firstVisibleLine": null,
+            "caret": null,
+            "openedLine": null,
+        })
+    }
+
+    /// Returns the outputs and the lines of `part` of the chosen one. The work for it depends on the number of those lines only (LONGSTATE-030).
+    fn text_state(&self, part: StatePart) -> Value {
         let (snapshot, reading) = self.chosen_text();
         let caret = reading.caret(&snapshot);
         let character = snapshot.line(caret.line).and_then(|line| line.text.get(..caret.offset)).map_or(0, |before| before.chars().count());
         let lines: Vec<Value> = (part.start()..snapshot.line_count()).take(part.count()).filter_map(|index| snapshot.line(index)).map(line_state).collect();
-        let mut state = json!({
+        json!({
             "outputs": self.listed_names(),
             "selected": self.chosen,
             "lines": lines,
@@ -335,11 +417,7 @@ impl OutputService {
             "firstVisibleLine": reading.scroll(&snapshot).line,
             "caret": { "line": caret.line, "character": character },
             "openedLine": reading.opened_line(&snapshot),
-        });
-        if let (Some(fields), Some(Value::Object(of_window))) = (state.as_object_mut(), self.window_state.as_ref().map(|reader| reader(app))) {
-            fields.extend(of_window);
-        }
-        state
+        })
     }
 }
 

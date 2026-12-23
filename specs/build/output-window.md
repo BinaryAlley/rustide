@@ -179,7 +179,10 @@ chooses which one to see. Stages, the meaning of the sources and the rules for a
   enabled and `isImplemented` (NOTDONE-006).
 - **OUTPUT-063** (stage 1) — **Permissions for agents**: reading, choosing the output, going to messages and wrapping
   are harmless. Clearing needs Discard Unsaved Work, since the text cannot be brought back. Saving to a new file is
-  harmless, and over a file that exists it needs Delete Files (ADR 0006, BUILDBASE-055).
+  harmless, and over a file that exists it needs Delete Files (ADR 0006, BUILDBASE-055). An output that can hold private
+  text, such as "Debug" (DEBUGRUN-082), names a permission of its own for reading it. While that is off, an agent gets no
+  line of the output, no number that tells how much there is, and no copy; going to a message always fails with the same
+  words. The state has `withheld` then, which says so and names the permission. Choosing the output stays harmless.
 
 ## Icons
 

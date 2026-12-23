@@ -82,14 +82,14 @@ pub(crate) fn register_results_windows(service: &Entity<FindInFiles>, docking: &
     StateRegistry::register(
         app,
         RESULTS_WINDOW_STATE,
-        "The window with results of Find in Files that was used last, as the user sees it: its toolbar, the line that repeats the search, the columns, the rows on the screen, the files that a replacement could not change, each with the reason, the last line with the numbers, and whether a line moves because a search, a replacement or the making of the rows still goes on. sorting is the column that the rows are sorted by with its direction, up or down, or null. columnFilters are the columns of which some values are hidden, and columnFilter is the open list of the values of one, with its rows on the screen, or null. A row is a group, which is a folder or a file with its number of matching lines, or a result. The state find-in-files.results holds all results.",
+        "The window with results of Find in Files that was used last, as the user sees it: its toolbar, the line that repeats the search, the columns, the rows on the screen, the files that a replacement could not change, each with the reason, the last line with the numbers, and whether a line moves because a search, a replacement or the making of the rows still goes on. sorting is the column that the rows are sorted by with its direction, up or down, or null. columnFilters are the columns of which some values are hidden, and columnFilter is the open list of the values of one, with its rows on the screen, or null. A row is a group, which is a folder or a file with its number of matching lines, or a result. The state find-in-files.results holds all results. Of results that are kept from AI agents it has only withheld, which says so and names the permission that the user can switch on.",
         Rc::new(move |reader_app| windows.read(reader_app).used_last_state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
     StateRegistry::register(
         app,
         RESULTS_WINDOWS_STATE,
-        "The windows with results of Find in Files, in the order of their numbers: each with its number, its tool window, its title, whether its results are kept when something else is searched for, whether it was used last, and its toolbar, where isEnabled says what can be done in that window. The commands of Find in Files act on that one, and the other states of the results show it.",
+        "The windows with results of Find in Files, in the order of their numbers: each with its number, its tool window, its title, whether its results are kept when something else is searched for, whether it was used last, and its toolbar, where isEnabled says what can be done in that window. The commands of Find in Files act on that one, and the other states of the results show it. The toolbar is null while the results are kept from AI agents.",
         Rc::new(move |reader_app| listed.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })
@@ -227,7 +227,8 @@ impl ResultsWindows {
                 "title": title(set.search.as_ref()),
                 "isKept": set.is_kept,
                 "isUsedLast": window.set == *used_last,
-                "toolbar": window.view.read(app).toolbar_state(app),
+                // What is enabled there tells whether something was found.
+                "toolbar": set.check_reading(app).is_ok().then(|| window.view.read(app).toolbar_state(app)),
             })
         };
         json!({ "windows": self.windows.iter().filter(|window| window.set.read(app).is_open).map(of_window).collect::<Vec<_>>() })

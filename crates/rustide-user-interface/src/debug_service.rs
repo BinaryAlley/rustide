@@ -12,8 +12,8 @@ use rustide_workspace::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, ExitFinisher, ExitWork, OutputService, StateRegistry, StatusMessage,
-    refresh_main_window_overlays, register_exit_work,
+    AgentPermissions, CommandDispatcher, DebugPhase, DebugProgress, DebugServiceError, DebugStart, ExitFinisher, ExitWork, OutputService, READ_PROGRAM_OUTPUT,
+    StateRegistry, StatusMessage, refresh_main_window_overlays, register_exit_work,
 };
 
 /// The name of the output that gets what the debugged program writes and what the debugger reports (DEBUGRUN-025).
@@ -47,7 +47,7 @@ impl Global for MainDebug {}
 ///   a session later than the command that asked for it does it on behalf of whoever ran that command ([`CommandDispatcher::run_for`]).
 /// - The state `debug.session` tells the session to agents (DEBUGRUN-076). The output "Debug" gets what the program writes and what the debugger reports, and
 ///   is chosen when a session is begun (DEBUGRUN-006, DEBUGRUN-025). The service registers it when the first session is begun, so a Rustide in which nothing is
-///   debugged has no output of this name.
+///   debugged has no output of this name. An agent reads that output only with the permission Read Program Output (DEBUGRUN-082).
 ///
 /// The service registers no command. The commands of a session belong to the feature that starts programs, which runs them through this service
 /// (DEBUGRUN-075).
@@ -101,6 +101,8 @@ impl DebugService {
             Self { output: None, run: None, last_end: None, last_outcome: None, _quit: quit }
         });
         app.set_global(MainDebug(service.clone()));
+        // The output comes with the first session, and the user can switch its permission on before (DEBUGRUN-082).
+        AgentPermissions::need_for_reading(app, &READ_PROGRAM_OUTPUT);
         let ended = service.clone();
         let finish: ExitFinisher = Rc::new(move |finish_app| {
             ended.update(finish_app, Self::end_everything);
@@ -172,7 +174,7 @@ impl DebugService {
             return Err(if run.session.has_begun() { DebugServiceError::SessionExists { state } } else { DebugServiceError::DebuggerStarting });
         }
         if self.output.is_none() {
-            self.output = Some(OutputService::register(context, DEBUG_OUTPUT).unwrap_or_else(|name| {
+            self.output = Some(OutputService::register_sensitive(context, DEBUG_OUTPUT, &READ_PROGRAM_OUTPUT).unwrap_or_else(|name| {
                 tracing::error!("another feature has taken the output {name}, so what the debugger reports is shown nowhere");
                 OutputText::new(OutputLimits::default())
             }));

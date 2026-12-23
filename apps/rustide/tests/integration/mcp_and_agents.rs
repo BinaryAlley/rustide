@@ -56,7 +56,7 @@ fn with_choosing_user(names: &[&str]) -> Result<McpShell, String> {
 }
 
 /// Returns the names of all permissions.
-fn all_names() -> [&'static str; 13] {
+fn all_names() -> [&'static str; 14] {
     PERMISSIONS.map(|permission| permission.name)
 }
 
