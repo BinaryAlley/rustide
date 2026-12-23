@@ -413,41 +413,204 @@ scale (100%, MAINWIN measurements; inferred).
 2. Partly answered by a published documentation screenshot: the menu of a docked window, DOCK-020 and DOCK-021.
    Still open: the menu of a floating window, of an auto-hidden window, and of a window docked as a tabbed document.
    Please capture each open, in the product, at 100% display scaling, so sizes can be measured.
+   **Observed 2026-12-23** (100% display scale, dark theme):
+   - **A window slid into view** (hidden, not pinned): the same five rows as DOCK-021, with other rows disabled:
+     "Float"; "Dock"; "Dock as Tabbed Document"; "Auto Hide", disabled; "Close" with its cross and "Shift+Esc". Opened
+     by a click on the button of a Solution Explorer slid out from the right strip, the menu was 284 px wide and
+     116 px high (x 1631 to 1914, y 90 to 205: five rows of 22 px, and 3 px of border and fill above and below); its
+     upper border is the row of pixels below the title bar's button row, and as it had no room to the right of the
+     button it lay with its right side at the right edge of the screen, over the strip of tabs. The button shows the
+     light square while the menu is open (DOCK-020). Capture 2026-12-23-18-48-02.png.
+   - **A floating window:** "Float", disabled; "Dock"; "Dock as Tabbed Document"; "Auto Hide", disabled; "Close" with
+     its cross and "Shift+Esc". Opened by Alt+-, with the access keys underlined (F, K, T, A, C). Capture
+     2026-12-23-19-03-57.png (the window's title bar lay above the screen then, see answer 29, so the menu stands at
+     the upper left corner of what was visible of the window; where it stands below the button was not captured).
+   - **A tool window docked as a tabbed document:** four rows and no icon: "Float"; "Float All"; "Dock"; "Auto Hide",
+     disabled. There is no "Dock as Tabbed Document" and no "Close" in it. Opened by Alt+-, it hangs below the left
+     end of the window's tab. Capture 2026-12-23-19-05-10.png. The tab itself looks like the tab of a document
+     without a tab color (DOCWELL-040), and it was placed before the tab of the one document that was open
+     (2026-12-23-19-04-29.png).
+   - **What the rows did.** "Dock as Tabbed Document", chosen for the floating Output window, made it a tab among the
+     documents. "Dock", chosen there, put it back into the docked group it had been dragged out of, at its former
+     place among that group's tabs (fifth of six) and in view (2026-12-23-19-05-57.png). After each of the two the
+     status bar named the window as docked.
 3. Partly answered: tool windows drag by the title bar (DOCK-026). Still open: how far must the pointer move before a
    drag starts? Dragging the title bar of a docked group drags only the window in view (DOCK-057).
+   **Observed 2026-12-23** (title bar of the docked Solution Explorer, in a pane with two more tabs; the left button
+   held, the pointer moved to the left one pixel at a time with a third of a second at each): nothing changed during
+   the first 4 px; with the fifth pixel the drag had begun: the pane left its place, the window floated under the
+   pointer, and the dock targets showed. A press without a move, and a move of up to 4 px, drag nothing. Only the
+   horizontal direction was tried.
+   *Differs from DOCK-057:* the drag by the title bar took the **whole group** out, not only the window in view. The
+   pane at the right was gone at once and the documents took its room (2026-12-23-18-49-23.png), and dropped on the
+   left edge target the pane there held all three windows with their tabs in the same order and the same one in view
+   (2026-12-23-18-51-48.png). Dragging one window out by its tab is in answer 29.
 4. How does a dock target look while the pointer is over it? (In the capture the hovered target was under the drop
    preview.)
+   **Observed 2026-12-23:** a target under the pointer always lies inside its own drop preview, so it is seen through
+   the preview's tint, like everything else there; where the cross lies partly outside the preview, the two looks can
+   be compared in one picture. Under the same tint the glyph of the hovered target is brighter than that of the
+   target beside it (#ADA6DD against #8D86BD; the tint taken off, that is about #D6D6D6 against the #A0A0A0 of a
+   target at rest), and its border is a little lighter (#524B82 against #4D467D; about #3E3E3E against #353535). Its
+   fill is that of the others. The cross and the edge targets are drawn above the preview and above the dragged
+   window. Capture 2026-12-23-18-50-31.png (the inner left target of the cross over the documents is hovered) and
+   2026-12-23-18-49-56.png (the right edge target).
 5. Answered by the operator: it floats where it was dropped (DOCK-043).
 6. Partly answered: Ctrl + double-click toggles floating and docked (DOCK-029). Still open: what does a plain
    double-click on a docked or floating title bar do?
+   **Observed 2026-12-23:**
+   - **Floating title bar, plain double-click:** the floating window is maximized. It fills the work area of its
+     display (1920 × 1040 px on the primary one, above the task bar), covering the main window, and its middle
+     title bar button changes from the square with the thick upper edge to two overlapping squares. A second
+     double-click on the title bar gives it its former place and size back. Capture 2026-12-23-19-07-31.png
+     (maximized) and 2026-12-23-19-07-55.png (back).
+   - **Floating title bar, Ctrl + double-click:** the window went back into the docked group it came from, at its
+     former place among the tabs (DOCK-029). Once seen: the window in view in that group afterwards was the one that
+     had been in view before (Call Hierarchy), not the one that came back (Output), where the "Dock" row of the
+     menu had put Output in view (answer 2). Capture 2026-12-23-19-08-54.png.
+   - **Docked title bar, plain double-click:** not tried.
 7. When dropped on an edge or outer target, how big is the new pane (fixed size, half, or the window's previous size)?
+   **Observed 2026-12-23** (the dragged group had been docked at the right, 448 px wide over the full height; while
+   dragged it floated 448 × 914 px; main window 1920 × 1040 px; the document area then reached from x 6 to x 1913 and
+   from y 71 to y 984):
+   - **Edge targets of the main window: the width the dragged window has.** Over the right edge target the preview
+     reached from x 1472 to x 1919 (448 px) and from y 65 to y 990, the whole height between the toolbars and the
+     bottom strip (2026-12-23-18-49-56.png). Over the left edge target it reached from x 0 to x 447 (448 px;
+     2026-12-23-18-51-42.png). Dropped there, the pane's border lines stood at x 6 and x 435, so the pane is 430 px
+     wide, with the 6 px margin of the main window before it and the 6 px splitter after it, and the documents begin
+     at x 442 (2026-12-23-18-51-48.png). The pane has the whole height, y 71 to y 984 with its tabs below. So the
+     preview shows the dragged window's width counted from the window's edge, and the pane that results is 18 px
+     narrower than the window was.
+   - **At most half.** A group that was docked along the top over the whole width (1908 px) and was then dragged
+     onto the right edge target became a pane from x 960 to x 1913, half of the main window's 1920 px
+     (2026-12-23-18-59-53.png). Along the top the same: answer 28. So an edge target gives the dragged window's
+     width or height, but not more than half of the area between the edges.
+   - **Outer targets of the cross over the documents: the same width, beside the documents.** Over the outer left
+     target the preview reached from x 6 to x 453 (448 px) and from y 71 to y 984, the height of the document area
+     only (2026-12-23-18-50-34.png). Not dropped there.
+   - **Inner targets of the cross over the documents: half of the document area.** Inner left: x 6 to x 959 (954 of
+     1908 px), full height of the area; inner top: y 71 to y 527 (457 of 914 px), full width
+     (2026-12-23-18-50-31.png and 2026-12-23-18-50-32.png). Not dropped there.
+   - The preview's border is 5 px of #3F3F3F to #404040 inside these rectangles, and its fill over the editor's
+     #1E1E1E measures #3F386F, as recorded.
 8. Partly answered: clicking the tab brings the window into view, hovering only if the user wants it, and losing focus
    hides it again (DOCK-032, DOCK-033). Still open: how long after the pointer rests on the tab does it slide out, how
    long after focus leaves does it hide, and is there an animation? Please record a short video.
+   **Observed 2026-12-23**, only what single pictures can show: with the operator's settings, resting the pointer on
+   a tab for a second slid nothing out; the tab only took its look under the pointer (answer 17). A window was fully
+   in view in a picture taken 1.2 s after the click on its tab, and fully gone in one taken 1 s after the click that
+   sent it back. Whether it moves in between, and how long that takes, stays open: no video was taken.
 9. Partly answered: 6 px gap of frame background (DOCK-019). Still open: the pointer shape over a splitter, whether it
    highlights, and the minimum pane size.
+   **Observed 2026-12-23** (the gap between the documents and a pane docked at the right, x 954 to 959; main window
+   1920 × 1040 px, 100% display scale):
+   - **Pointer.** The left-and-right resize shape over x 955 to 959, which is 5 of the gap's 6 px; the arrow on the
+     first pixel of the gap and on the border lines at both sides. (Round 1 saw the same for the gap above a pane
+     docked at the bottom: the up-and-down shape over 5 of its 6 rows, answer 21.)
+   - **Highlight.** None while the pointer rests on it. While the button is held on it the gap turns black-grey
+     (#0F0F0F where it is #1F1F1F), over its 6 px and the whole length of the splitter. During the drag the panes
+     keep their sizes and a line of the same 6 px and the same #0F0F0F follows the pointer; on release the panes take
+     the new sizes. Captures 2026-12-23-19-00-29.png (pressed) and 2026-12-23-19-00-38.png (during the drag).
+   - **Least size.** Dragged to the right edge of the main window, the line stopped at x 1878 to 1883, and the pane
+     was 30 px wide afterwards (border lines at x 1884 and x 1913). Its content is cut off at that width; no title
+     and no tab label fit, only the first title bar button. Capture 2026-12-23-19-00-39.png. How small the document
+     area can get was not tried.
 10. Tab overflow: what happens when a tab group has more tabs than fit?
+    **Observed 2026-12-23** (the group of Solution Explorer, Git Changes and Notifications, made 154 px wide by its
+    splitter): all tabs stay, and all get narrower together. The three shared the pane's width in equal parts of about
+    51 px, and each label was cut at its end with three dots ("Soluti...", "Git C...", "Notifi..."). There is no
+    button for the tabs that do not fit, no scrolling and no second row. At 30 px (answer 9) no label shows at all.
+    Capture 2026-12-23-19-01-06.png. With more than three tabs it was not tried.
 11. Answered by the public documentation: the layout is kept across restarts (DOCK-035).
 12. Partly answered: what Reset Window Layout does (DOCK-036). Still open: does it ask for confirmation? Please
     capture any prompt.
+    Not answered 2026-12-23: the Observer must not reset the operator's layout, so the row was not chosen.
 13. Is there a focus border or other mark when a tool window has keyboard focus, beyond the accent line?
+    **Observed 2026-12-23:** no. The pane's border lines are the same #3D3D3D with and without the focus, and nothing
+    is drawn around the pane or its content. What changes in the title bar is what DOCK-003 and DOCK-018 have: the
+    2 px accent line under the upper border line, the grip dots, and the title in near-white. Captures
+    2026-12-23-19-08-54.png (the docked group at the bottom has the focus) and 2026-12-23-19-05-57.png (it has not).
+    Marks inside a window's content (a selected row, a caret) were not looked at.
 14. When a closed tool window is shown again from the View menu, does it come back where it was before it was closed
     (docked, floating or auto-hidden, same size)? Please close Solution Explorer while it is floating, reopen it from
     the View menu, and capture the result; then the same while it is auto-hidden.
+    **Observed 2026-12-23**, for a floating window: yes. Output, floating alone at a place of its own, 1458 × 403 px,
+    was closed by the cross of its title bar and shown again by View > Output: it came back floating, at the same
+    place and with the same size, with the focus. Captures 2026-12-23-19-08-05.png (closed) and
+    2026-12-23-19-08-34.png (shown again). The Solution Explorer was not used for it, since closing it would have
+    brought another window of its group into view. For a hidden window: see answer 30.
 15. Please capture the current Window menu open: the published screenshot behind DOCK-037 is of an older version.
     It lists both "Hide" (Window menu) and "Close" (window position menu, DOCK-021); is that still so?
+    **Observed 2026-12-23:** no "Hide" any more; the Window menu has "Close" with "Shift+Esc" in its place. The menu
+    has other rows depending on what has the focus (rows in their order, `|` for a separator line):
+    - **A docked tool window has the focus:** "New Window" and "Split", both disabled | "Float"; "Dock", disabled;
+      "Dock as Tabbed Document"; "Auto Hide"; "Close" with a cross icon and "Shift+Esc" | "Pin Tab", disabled |
+      "Save Window Layout"; "Apply Window Layout" with a submenu; "Manage Window Layouts"; "Reset Window Layout" |
+      "Show Sidebar Tabs", checked; "Auto Hide All"; "Close All Tabs"; "Close Document Tabs"; "Restore Closed Tab"
+      with "Ctrl+K, Ctrl+Z", disabled | one numbered row for each open document, the active one checked
+      ("1 Vessel.cs"); "Windows...". Capture 2026-12-23-19-09-17.png.
+    - **A document has the focus:** "New Window"; "Split" | "Float"; "Dock", disabled; "Auto Hide", disabled |
+      "Pin Tab"; "Set Tab Color" with a submenu | the four layout rows | the same five rows from "Show Sidebar Tabs"
+      to "Restore Closed Tab" | the numbered documents; "Windows...". There is neither "Dock as Tabbed Document" nor
+      "Close" in it. Capture 2026-12-23-19-09-22.png.
+    - **No document open and no tool window with the focus** (right after the start): "New Window" and "Split",
+      disabled | "Float", "Dock", "Auto Hide" and "Close" with "Shift+Esc", all four disabled | "Pin Tab", disabled |
+      the four layout rows | "Show Sidebar Tabs", checked; "Auto Hide All"; "Close All Tabs", "Close Document Tabs" and
+      "Restore Closed Tab", all three disabled | "Windows...". Capture 2026-12-23-18-34-30.png.
+    Icons stand before "New Window", "Split", "Close", "Pin Tab", "Close All Tabs" and "Close Document Tabs" only.
+    *Differs from DOCK-037* in the rows named there: no "Hide"; "Close All Documents" is not there, "Close All Tabs"
+    and "Close Document Tabs" are; and the rows for saved layouts, "Show Sidebar Tabs", "Restore Closed Tab", the
+    numbered documents and "Windows..." are not in DOCK-037.
 16. Partly answered: in the auto-hide capture, the whole right-hand group (Solution Explorer, Git Changes,
     Notifications) shows as tabs on the right edge (DOCK-041), which again points to the whole group being hidden.
     Still open: was that one Auto Hide or pin click on the group, with the default settings, or three separate ones?
     Please auto-hide one window of a group with default settings and capture the result.
+    **Observed 2026-12-23** (the operator's settings; the option that governs it was not looked at, so this is not
+    known to be the default): one click on the pin of the docked Solution Explorer, which shared its pane with Git
+    Changes and Notifications, hid all three; the right strip then showed "Solution Explorer", "Git Changes",
+    "Notifications" from top to bottom, the order of the group's tabs (2026-12-23-18-44-14.png). One click on the pin
+    of the Solution Explorer slid into view docked all three again, at the place and width the group had before
+    (2026-12-23-18-48-21.png). The same was seen for the group of six at the bottom (answer 21).
 17. How does an auto-hidden tab look when the pointer is over it, and while its window is slid into view (the bar
     color, the label color, any fill)? Please capture both, at 100% display scaling.
+    **Observed 2026-12-23** (bottom strip of six hidden windows, 100% display scale, dark theme):
+    - **Under the pointer** the tab's bar takes the accent color (#7160E8 where it is #383838 at rest; same place and
+      size, 6 px high and as long as the label) and its label turns near-white (#FAFAFA where it is #B2B2B2 at rest).
+      There is no fill and no border, and the pointer stays an arrow. Capture 2026-12-23-18-39-08.png (the pointer
+      rests on "Task List").
+    - **While its window is slid into view** the tab has no mark of its own: with the pointer elsewhere its bar is
+      #383838 and its label #B2B2B2, like every other tab of the strip (capture 2026-12-23-18-38-54.png: Output is in
+      view and has the focus, the pointer is over the editor). Right after the click that slid the window out, the tab
+      shows the look above only because the pointer still rests on it (capture 2026-12-23-18-36-37.png).
 18. On the left edge, which way does the label turn: does it also read top to bottom, or bottom to top? Is there a
     top auto-hide strip, and how does it look? Please auto-hide a window docked on the left and capture the edge.
+    **Observed 2026-12-23** (the group of the Solution Explorer docked at the left edge and hidden there by its pin):
+    - **Left edge.** The label reads top to bottom there as well: it is turned the same way as on the right edge, a
+      quarter turn clockwise, so on the left the tops of the letters face the document well and the baseline faces
+      the window's outer edge. The strip is the mirror of the right one in its measures: 31 px wide (x 0 to 30, the
+      document well's border line at x 31), the bar at the outer side (x 0 to 5, #383838), 6 px of strip, the label
+      line 12 px across (x 12 to 23), then 7 px of strip to the inner edge. The tabs begin at the top of the strip
+      (y 71) and are as long and as far apart as on the right: 90 px, 12 px bare, 64 px, 12 px bare, 68 px for
+      "Solution Explorer", "Git Changes", "Notifications". Capture 2026-12-23-18-52-19.png.
+    - **Top edge:** see answer 28.
 19. Is the order of tabs on an edge the order in which windows were hidden (DOCK-041 infers that), or a fixed order?
     When a window is pinned back and later hidden again, where does its tab go?
+    **Observed 2026-12-23:** the order on an edge is the order of the tabs of the hidden group, not the order of
+    hiding. A group hidden as a whole shows its tabs in the order of its tab strip, and pinned back and hidden again
+    it shows them in that order again (seen at the right edge, at the bottom edge and, after the group was docked
+    there, at the left and top edges: 2026-12-23-18-44-14.png, 2026-12-23-18-52-19.png, 2026-12-23-18-57-23.png).
+    A single window that was closed while hidden and shown again came back at its former place among the tabs
+    (second of six), not at the end (answer 30). Not seen: two separate groups hidden at the same edge, so whether a
+    group hidden later comes after the tabs already there (DOCK-041) stays inferred.
 20. When an edge has no auto-hidden windows, does its strip disappear and give its 31 px to the dock area? When the
     tabs are longer than the edge, what happens (clipping, scrolling, an overflow button)?
+    **Observed 2026-12-23**, the first half: yes. With the group at the right hidden, the right strip is 31 px wide
+    (x 1889 to 1919) and the document well's border line stands at x 1888 (2026-12-23-18-44-14.png). With the group
+    docked again and nothing hidden at the right, there is no strip: the pane's border line stands at x 1913 and only
+    the 6 px margin of the main window follows (2026-12-23-18-48-21.png). So 25 px go back to the panes, and the
+    remaining 6 px are the margin that is there on every side. The same on the left edge: no strip before a group was
+    hidden there (the pane's border line at x 6), 31 px with it (2026-12-23-18-51-48.png and 2026-12-23-18-52-19.png).
+    The second half (more tabs than the edge is long) was not tried.
 21. Does the slid-out window cover the document well from the edge of the strip, and how wide or tall is it (its
     docked size)? Please capture an auto-hidden window slid into view. Is there a gap of frame background at its inner
     edge, as beside a docked pane (DOCK-019)? DOCK-060 has a splitter there that is not drawn.
@@ -519,3 +682,160 @@ scale (100%, MAINWIN measurements; inferred).
       afterwards the status bar says that the layout was applied.
     *Differs from DOCK-060*, in which the size belongs to the hidden tab group, lasts only until the program exits and
     is not kept with the layout (DOCK-049).
+23. Does resizing the docked tab group change the height that its windows slide out to once the group is hidden
+    again? (Left open in answer 22.)
+    **Observed 2026-12-23** (same window and layout as in answer 21, six windows hidden as one group on the bottom
+    strip): no. Output slid into view 224 px high and the Error List 297 px. Pinned, the group was docked 287 px high
+    (border lines at y 703 and y 989); the splitter above it was dragged 100 px upward, which made the docked group
+    387 px high (y 603 to 989). Hidden again by the pin, Output slid into view 224 px high and the Error List 297 px
+    high, as before. Captures 2026-12-23-18-37-08.png (docked, resized), 2026-12-23-18-37-55.png and
+    2026-12-23-18-38-07.png (slid into view afterwards). So the docked height and the heights of the windows slid
+    into view are kept apart in both directions (answer 22 has the other one).
+24. What are the least and the greatest height of a window slid into view from the bottom strip?
+    **Observed 2026-12-23** (main window maximized, 1920 × 1040 px; the area that holds the panes reaches from y 71,
+    the upper edge of the row of document tabs, to y 990, which is 920 px):
+    - **Least: its title bar alone.** The upper edge of Output was dragged down to the strip of tabs (the pointer went
+      to y 986). The line that follows the pointer during the drag (answer 21) stopped at y 961 to 963 and went no
+      further; released, the window was 27 px high (border lines at y 964 and y 990): the upper border line, the 2 px
+      accent line, the title bar with its title and its three buttons, and the lower border line. None of its content
+      is left. It stays in view and keeps the focus, and it can be dragged larger again from the same edge. Captures
+      2026-12-23-18-38-21.png (during the drag) and 2026-12-23-18-38-27.png.
+    - **Greatest: the area less 17 px.** The upper edge was dragged up into the toolbar (the pointer went to y 70,
+      above the area). The line stopped at y 85 to 87; released, the window was 903 px high (y 88 to 990), with its
+      3 px strip above it at y 85 to 87. Of the documents and of the Solution Explorer docked at the right only the
+      uppermost 14 px stay visible (y 71 to 84: the upper part of the row of document tabs and of the Solution
+      Explorer's title bar). Captures 2026-12-23-18-39-40.png (during the drag) and 2026-12-23-18-39-41.png.
+    *Differs from DOCK-060*, which has at least 5% and at most 95% of the area: 27 px is 2.9% of the 920 px, and
+    903 px is 98.2%. What was seen fits fixed limits in pixels (the title bar; 14 px of what lies behind plus the
+    strip) rather than shares, but only this one size of the main window was measured.
+25. What happens to a window slid into view from the bottom strip when the main window gets lower than it?
+    **Observed 2026-12-23:** it stays in view, keeps the focus, and is shown only as high as the greatest height of
+    answer 24 allows in the smaller window; its own height is not changed by that and is back as soon as there is
+    room again.
+    - Output was 903 px high in the maximized window. With the main window made 695 px high (not maximized; the area
+      that holds the panes then reaches from y 72 to y 644 of the window, 573 px), Output showed 556 px high (y 89 to
+      644), which is the area less 17 px, as in answer 24. Maximized again it was 903 px high again. Captures
+      2026-12-23-18-40-42.png and 2026-12-23-18-41-00.png.
+    - Given 489 px (y 502 to 990) and the main window made 455 px high (area 333 px, y 72 to 404), Output showed 316 px
+      high (y 89 to 404), again the area less 17 px; maximized again it was 489 px high. Captures
+      2026-12-23-18-41-14.png, 2026-12-23-18-41-18.png and 2026-12-23-18-41-25.png.
+    Not tried: a main window so low that not even the title bar of the window slid into view has room.
+26. Does a window slid into view slide back when the focus goes to another tool window, to a document, to a menu?
+    What else sends it back, and what leaves it in view?
+    **Observed 2026-12-23** (Output slid into view from the bottom strip, 489 px high, with the focus; one document
+    open; the Solution Explorer docked at the right):
+    - **It slides back** on a click into the text of the document (2026-12-23-18-42-50.png); on a click on the title
+      bar of the docked Solution Explorer, which then has the accent line of the active tool window
+      (2026-12-23-18-42-00.png); on Esc, after which the document has the focus (2026-12-23-18-42-30.png); and on a
+      click on its own tab on the strip (2026-12-23-18-43-05.png), a third click bringing it out again
+      (2026-12-23-18-43-07.png).
+    - **It stays in view**, with the accent line of the active tool window on its title bar, while a menu of the
+      menu bar is open (Edit, opened by a click) and after that menu is closed with Esc (first Esc: the menu closes
+      and its title stays highlighted; second Esc: the menu bar is left); on a click on an empty part of the toolbar
+      row; on a click on the bare part of the strip of tabs, beside the tabs; while the pointer rests on another tab
+      of the strip; and while the main window is resized (answer 25). Captures 2026-12-23-18-41-43.png (menu open),
+      2026-12-23-18-41-46.png (menu closed), 2026-12-23-18-42-48.png (toolbar), 2026-12-23-18-43-03.png (strip).
+    - **The focus after a second click on its tab.** The window slid back, but the document did not get the focus:
+      its tab showed neither the pin nor the close button, which it shows while the document has the focus, and the
+      Down key afterwards moved neither the caret of the document (the line number in the row below the text stayed)
+      nor the selection in the Solution Explorer; nothing on the screen changed (2026-12-23-18-43-31.png and
+      2026-12-23-18-43-32.png are equal pixel for pixel). *Differs from DOCK-044*, which sends the focus to the active
+      document when a window slides back. After Esc the document does have it.
+    Not tried: the focus going to a floating tool window, to a dialog, or to another program.
+27. How does a window slid into view from the right or the left edge differ from one at the bottom: where is its
+    splitter, how wide is it, and what does it cover?
+    **Observed 2026-12-23** (main window maximized, 1920 × 1040 px, 100% display scale; the group of the Solution
+    Explorer hidden at the right edge by its pin, the group of six at the bottom still hidden; the document well's
+    border lines then stand at x 6 and x 1888, y 984 at the bottom, and its tab row begins at y 71):
+    - **Right edge: where it stands.** The Solution Explorer slid into view with border lines at x 1507 and x 1894 and
+      at y 71 and y 984: 388 px wide and as high as the document well. Its outer border line stands 6 px outside the
+      well's (x 1894 against x 1888), directly beside the 25 px of the strip that hold the labels (x 1895 to 1919); in
+      the same way the lower border line of a window at the bottom stands at y 990, 6 px below the well's, directly
+      above the 25 px of the bottom strip. Neither takes the margin toward the other strip: the window at the right
+      ends at y 984 and does not reach down to y 990, and with the right strip there the window at the bottom reaches
+      from x 6 to x 1888 only. Its width is its own: docked, the same group was 448 px wide (x 1466 to 1913). Its pin
+      lies on its side, and it shows no tabs of its group. Capture 2026-12-23-18-44-45.png (right) and
+      2026-12-23-18-47-13.png (bottom, with the right strip).
+    - **Right edge: the splitter** is at the inner side, left of the window: a strip 3 px wide in the frame background
+      (#1F1F1F, x 1504 to 1506) over the whole height of the window, then the window's border line (x 1507). The
+      pointer has the left-and-right resize shape over x 1504 to 1507 (4 px: the strip and the border line), the shape
+      of what lies there one pixel further left, and the arrow from x 1508 on; so in the title bar's height as in the
+      middle of the window. Dragging shows the same half-transparent dark line, 3 px wide, that follows the pointer,
+      and the window takes the new width on release (as answer 21 has it for the bottom).
+    - **Right edge: least and greatest width.** Dragged toward the strip the line stopped at x 1865 to 1867, and the
+      window was 27 px wide afterwards (border lines at x 1868 and x 1894), the same 27 px as the least height at the
+      bottom (answer 24); its content is simply cut off at that width (2026-12-23-18-45-41.png, during the drag, and
+      2026-12-23-18-45-42.png). Dragged to the left edge of the main window the line stopped at x 20 to 22, and the
+      window was 1872 px wide (x 23 to 1894): the width between the well's left border line and the strip of labels
+      (x 6 to 1894, 1889 px) less 17 px, of which 14 px of the document well stay visible and 3 px are the strip; the
+      same rule as for the greatest height (2026-12-23-18-46-28.png and 2026-12-23-18-46-33.png).
+    - **Left edge.** The same group, docked at the left edge and hidden there, slid into view with border lines at
+      x 25 and x 409 and at y 71 and y 984: 385 px wide (docked it was 430 px, x 6 to 435), its outer border line
+      again directly beside the 25 px of the strip that hold the labels (x 0 to 24). Capture 2026-12-23-18-52-59.png.
+    - **Left edge: the splitter is wider.** At the inner side, right of the window's border line (x 409), lies a strip
+      **6 px** wide in the frame background (x 410 to 415) over the whole height, where the right and the bottom edge
+      have 3 px. The pointer has the left-and-right resize shape over exactly these 6 px (x 410 to 415) and not over
+      the border line: the arrow up to x 409, and the shape of what lies there from x 416 on. The line that follows
+      the pointer during a drag is 6 px wide here and lighter (the editor's #1E1E1E shows as #171717 through it, where
+      the 3 px line shows it as #0F0F0F).
+    - **Left edge: greatest width.** Dragged to the right edge of the main window the line stopped at x 1894 to 1899,
+      and the window was 1869 px wide (x 25 to 1893): the width from the strip of labels to the border line of the
+      documents at the right (x 25 to 1913, 1889 px) less 20 px, of which 14 px of what lies behind stay visible and
+      6 px are the strip. Captures 2026-12-23-18-53-54.png and 2026-12-23-18-53-55.png. The least width was not tried
+      at the left.
+    - **The widths are kept apart from the docked width** here too: after the window at the right had been 27 px,
+      1872 px and again 388 px wide while slid into view, its pin docked the group 448 px wide, as before
+      (2026-12-23-18-48-21.png).
+    *Differs from DOCK-060* as answers 21 and 24 say, and in this: the splitter is not as wide at every edge (3 px at
+    the bottom and the right, 6 px at the left), and the limits are the same count of pixels at every edge (27 px
+    least; greatest so that 14 px stay visible beyond the splitter), not shares.
+28. Is there a strip of tabs at the top edge, and how does a window slide into view from it? (The second half of
+    question 18.)
+    **Observed 2026-12-23** (the group of the Solution Explorer dragged by its title bar onto the top edge target of
+    the main window, then hidden by its pin):
+    - **Docked along the top** the group took the whole width (x 6 to 1913) under the toolbars, from y 71 down to its
+      tabs, whose upper line stood at y 503; the row of document tabs began at y 530. The preview before the drop
+      reached from y 65 to y 527: 463 px, half of the 926 px between the toolbars and the bottom strip (y 65 to 990),
+      although the dragged window was higher than that (914 px). So along the top the new pane did not get the
+      dragged window's height, where at the left and right it got its width; half is the upper limit, as answer 7
+      has it for the right edge too. Captures 2026-12-23-18-56-38.png (preview) and 2026-12-23-18-56-44.png.
+    - **The top strip** is the mirror of the bottom one: the tabs stand in one row from the left (x 6), each as long
+      as its label, 12 px apart, with horizontal labels. The bar is at the outer side, toward the toolbars: y 65 to 70
+      (6 px, #383838), then 6 px of strip, the label line 12 px across (y 77 to 88, capitals from y 77, baseline at
+      y 85), then 7 px of strip; the row of document tabs begins at y 96, 25 px lower than without the strip (y 71).
+      Capture 2026-12-23-18-57-23.png.
+    - **Slid into view from the top** the Solution Explorer had its border lines at y 90 and y 386 (297 px high) and
+      at x 6 and x 1913; its upper border line stands directly below the 25 px of the strip that hold the labels, as
+      at the other edges. The splitter is below it: a strip 3 px high in the frame background (y 387 to 389). The
+      pointer has the up-and-down resize shape over exactly these 3 px; on the border line above (y 386) it is the
+      arrow. Capture 2026-12-23-18-57-56.png.
+    - **The zone of the resize pointer at the four edges**, as scanned one pixel at a time: bottom, the 3 px strip and
+      the border line beside it (4 px); right, the same (4 px); top, the 3 px strip alone; left, the 6 px strip alone.
+29. What does dragging a tool window by its tab in a docked group do, as against dragging by the title bar
+    (DOCK-057)?
+    **Observed 2026-12-23** (the group of six docked at the bottom, 1454 × 387 px, Output in view; its tab was
+    pressed and pulled straight up, one pixel at a time):
+    - **Only that window comes out.** Output left the group and floated alone; the five others stayed docked, and the
+      tab that had stood after it (Call Hierarchy) was in view. So the tab takes one window, and the title bar the
+      whole group (answer 3). Capture 2026-12-23-19-06-58.png (during the drag) and 2026-12-23-19-07-00.png.
+    - **How far.** Nothing came out during the first 30 px; with the thirty-first (the pointer then 21 px above the
+      upper line of the row of tabs, which stands at y 989) the window floated and the dock targets showed. A first
+      try that stopped after 12 px pulled nothing out (2026-12-23-19-02-33.png). What a move along the row of tabs
+      does was not tried.
+    - **Where it floats.** While it is dragged, the floating window shows one tab at its lower edge, with the label
+      cut short ("Outp..."), and that tab is what stays under the pointer: the window hangs above the pointer, not
+      below it. Dropped away from every target the window stays there, without the tab, with the title bar of a
+      floating window (DOCK-010), 1458 × 403 px for a pane that had been 1454 × 387 px. Dropped with the pointer at
+      y 300, the window therefore reached from above the upper edge of the screen down to y 310, and its title bar
+      could not be reached with the pointer; it was brought back with Alt+- and the menu (answer 2). Capture
+      2026-12-23-19-02-41.png.
+30. What does the close button of a window slid into view close, and where does the window come back from the View
+    menu? (The second half of question 14.)
+    **Observed 2026-12-23** (the group of six hidden at the bottom; Task List, the second tab, slid into view 297 px
+    high; the operator's settings):
+    - **The cross closed that one window only.** Its tab left the strip, the other five tabs moved up, and no window
+      was in view. Capture 2026-12-23-19-10-37.png.
+    - **View > Task List brought it back hidden at the same edge**, with its tab again second of six, and slid into
+      view at its former height of 297 px, with the focus. Capture 2026-12-23-19-11-07.png.
+    So a closed window comes back in the state it was closed in: floating at its place and size (answer 14), or
+    hidden at its edge and at its place among the tabs.
