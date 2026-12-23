@@ -181,7 +181,8 @@ fn create_with_debugger_when_called_should_register_the_built_in_features_and_st
 }
 
 /// Covers CONTAINERS-090 and CONTAINERS-102: the four settings that switch a question of the Containers window off are on at first and for the user only,
-/// so that no agent can take a question away; the two that only change what the list shows are harmless for agents.
+/// so that no agent can take a question away. The other two only change what the list shows: the grouping is harmless for agents, and the display format,
+/// which no control of a page shows yet (CONTAINERS-091), is given without a page and for the user only until it has one.
 #[test]
 fn answer_request_when_the_settings_are_read_should_leave_the_questions_of_the_containers_window_to_the_user() {
     // Arrange
@@ -192,7 +193,7 @@ fn answer_request_when_the_settings_are_read_should_leave_the_questions_of_the_c
         ("containers.confirm-before-pruning-images", serde_json::json!(true), true),
         ("containers.confirm-before-removing-a-container", serde_json::json!(true), true),
         ("containers.confirm-before-removing-an-image", serde_json::json!(true), true),
-        ("containers.display-string-format", serde_json::json!(""), false),
+        ("containers.display-string-format", serde_json::json!(""), true),
         ("containers.group-by-compose-project", serde_json::json!(true), false),
     ];
 
@@ -200,14 +201,19 @@ fn answer_request_when_the_settings_are_read_should_leave_the_questions_of_the_c
     let settings = read_state(&context, "options.settings");
 
     // Assert
+    let entry_of = |name: &str| {
+        let is_named = |entry: &&serde_json::Value| entry.get("name").and_then(serde_json::Value::as_str) == Some(name);
+        settings.as_array().into_iter().flatten().find(is_named).cloned().unwrap_or_default()
+    };
     assert!(created.is_ok(), "created: {created:?}");
     for (name, default, is_for_user_only) in cases {
-        let is_named = |entry: &&serde_json::Value| entry.get("name").and_then(serde_json::Value::as_str) == Some(name);
-        let entry = settings.as_array().into_iter().flatten().find(is_named).cloned().unwrap_or_default();
+        let entry = entry_of(name);
         assert_eq!(entry.get("default"), Some(&default), "{name}: {entry}");
         assert_eq!(entry.get("value"), Some(&default), "{name}: {entry}");
         assert_eq!(entry.get("isForUserOnly"), Some(&serde_json::json!(is_for_user_only)), "{name}: {entry}");
     }
+    let display_format = entry_of("containers.display-string-format");
+    assert_eq!(display_format.get("page").filter(|page| !page.is_null()), None, "the display format has a page: {display_format}");
 }
 
 #[test]
