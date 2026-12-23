@@ -22,9 +22,9 @@ use rustide_host_protocol::{DocumentChange, HostReadyNotification, MessageFromHo
 use crate::{HostConnection, LanguageHostClient, LanguageHostEvent, WorkspaceError};
 
 /// How long the fake waits for something a client should do before it reports that it did not happen. It only guards
-/// against a test hanging, and is generous enough that a correct client always makes it; no test asserts how long
-/// anything takes.
-const DEFAULT_WAIT_LIMIT: Duration = Duration::from_secs(10);
+/// against a test hanging, and is generous enough that a correct client always makes it, on a machine that is busy with
+/// other work too; no test asserts how long anything takes.
+const DEFAULT_WAIT_LIMIT: Duration = Duration::from_secs(120);
 
 /// A language host that the test plays. Each [`LanguageHostClient`] made by [`FakeLanguageHost::client`] connects to it
 /// over in-memory pipes, and every host such a client starts arrives as a [`FakeHostProcess`], through which the test
