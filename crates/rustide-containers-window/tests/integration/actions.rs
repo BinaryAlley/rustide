@@ -9,7 +9,7 @@ use rustide_containers_window::{
 };
 use serde_json::{Value, json};
 
-use crate::containers_shell::{ContainersShell, WINDOW_STATE, sample_containers};
+use crate::containers_shell::{ContainersShell, WINDOW_STATE, rows_of, sample_containers};
 
 /// Returns whether the control of `command` in the toolbar that `state` shows is enabled.
 fn is_enabled(state: &Value, command: &str) -> Value {
@@ -307,4 +307,28 @@ fn remove_when_the_row_is_named_in_a_way_that_is_not_passed_on_should_fail_befor
     assert_eq!(image, CommandOutcome::Failed { message: refusal.to_owned() });
     assert_eq!((question_about_the_container["id"].clone(), question_about_the_image["id"].clone()), (Value::Null, Value::Null));
     assert_eq!((shell.calls_of("container rm"), shell.calls_of("image rm")), (Vec::<String>::new(), Vec::<String>::new()));
+}
+
+/// Covers CONTAINERS-104 (edge case "A question is open and the list is read again") with CONTAINERS-119: the answer `remove` acts on the container
+/// that the question was asked about, also when another container has its name by then.
+#[test]
+fn remove_when_the_list_was_read_again_before_the_answer_should_remove_what_was_asked_about() {
+    // Arrange
+    let shell = ContainersShell::with_samples().expect("the shell can be set up");
+    shell.show();
+    let asked = shell.run("containers.remove", &[("container", "builder")]);
+    shell.answer("container ls", container_line(&container_id('e'), "builder", "sample/build-tools:latest", "exited", &[]));
+    shell.run_and_wait("containers.refresh", &[], WINDOW_STATE);
+    let listed_by_then: Vec<Value> = rows_of(&shell.state(WINDOW_STATE)).iter().filter(|row| row["kind"] == "container").map(|row| row["id"].clone()).collect();
+
+    // Act
+    let answered = shell.answer_question(&asked, "remove");
+    assert!(shell.wait_until(|waiting| waiting.state(WINDOW_STATE)["operations"][0]["state"] == "done"), "the container is removed in time");
+
+    // Assert
+    assert!(matches!(asked, CommandOutcome::Asked { .. }), "{asked:?}");
+    assert_eq!(listed_by_then, [json!(container_id('e'))]);
+    assert_eq!(answered, CommandOutcome::Completed);
+    assert_eq!(shell.calls_of("container rm"), [format!("container rm {}", container_id('c'))]);
+    assert_eq!(shell.state(WINDOW_STATE)["operations"][0]["target"], json!("builder"));
 }

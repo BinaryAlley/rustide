@@ -133,6 +133,16 @@ impl ContainersShell {
             .unwrap_or_default()
     }
 
+    /// Returns the value of the state `id` as the user's own automation reads it: a read that names no agent, with the permissions as the user's settings
+    /// have them. It gets no more than an agent gets (CONTAINERS-103). For a long state this is its first part of up to 1,000 rows; it is `null` when the
+    /// state is not registered.
+    pub(crate) fn state_as_user(&self, id: &str) -> Value {
+        let part = StatePart::new(None, Some(StatePart::MAXIMUM_COUNT));
+        self.context
+            .update(|app| if StateRegistry::is_long(app, id) { StateRegistry::read_part(app, id, part) } else { StateRegistry::read(app, id) })
+            .unwrap_or_default()
+    }
+
     /// Lets the application work until `is_met` holds, and returns whether that happened in time. The client runs in the background, so real time passes.
     pub(crate) fn wait_until(&self, is_met: impl Fn(&Self) -> bool) -> bool {
         let deadline = Instant::now() + WAIT_LIMIT;

@@ -207,3 +207,22 @@ fn details_when_another_container_is_selected_should_be_read_for_that_one() {
     assert_eq!(other["subject"], json!(container_id('c')));
     assert_eq!(shell.calls_of("container inspect"), [container_id('a'), container_id('c')].map(|id| format!("container inspect {id}")));
 }
+
+/// Covers CONTAINERS-103: a state is the same whoever reads it. A read that names no agent gets no more than an agent for which no permission is on, and
+/// both get less than an agent that may read what is inside containers.
+#[test]
+fn environment_when_read_without_the_name_of_an_agent_should_give_what_an_agent_without_the_permission_gets() {
+    // Arrange
+    let shell = ContainersShell::with_samples().expect("the shell can be set up");
+    shell.show();
+    let allowed = shell.select_container("web-shop");
+
+    // Act
+    let (without_agent, for_agent) = (shell.state_as_user(DETAILS_STATE), shell.state(DETAILS_STATE));
+
+    // Assert
+    assert_eq!(without_agent, for_agent);
+    assert_eq!(without_agent["rows"][0], json!({ "name": "SHOP_NAME" }));
+    assert!(without_agent["withheld"].is_string(), "{without_agent}");
+    assert_eq!((allowed["rows"][0].clone(), allowed["withheld"].clone()), (json!({ "name": "SHOP_NAME", "value": "Sample Shop" }), Value::Null));
+}

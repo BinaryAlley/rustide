@@ -61,7 +61,7 @@ fn group_by_compose_project_when_switched_off_should_put_every_container_into_on
     assert_eq!(shell.row_texts().first().map(String::as_str), Some("shop"));
 }
 
-/// Covers CONTAINERS-090: every setting is registered with the default of the spec.
+/// Covers CONTAINERS-090: every setting is registered with the default of the spec, and agents read of each who may change it.
 #[test]
 fn settings_when_registered_should_have_the_defaults_of_the_spec() {
     // Arrange
@@ -93,5 +93,6 @@ fn settings_when_registered_should_have_the_defaults_of_the_spec() {
     assert_eq!(described(expected[2]), json!([true, page, "Confirm before removing a container", true]));
     assert_eq!(described(expected[3]), json!([true, page, "Confirm before removing an image", true]));
     assert_eq!(described(GROUP_BY_COMPOSE_PROJECT), json!([true, page, "Group containers by the Compose project", false]));
-    assert_eq!(described(DISPLAY_STRING_FORMAT)[0], json!(""), "the format is empty until the user writes one into the settings file");
+    // The format has no control yet, so no page says that agents may change it: it has no page and is for the user only until then.
+    assert_eq!(described(DISPLAY_STRING_FORMAT), json!(["", null, null, true]));
 }

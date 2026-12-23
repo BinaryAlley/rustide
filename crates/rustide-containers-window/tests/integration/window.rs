@@ -242,3 +242,25 @@ fn click_when_on_the_refresh_button_should_read_the_list_again() {
     assert!(was_clicked, "the Refresh button is drawn");
     assert!(shell.wait_for(WINDOW_STATE), "the list is read in time");
 }
+
+/// Covers CONTAINERS-103: the window on the screen is drawn from what the client printed and not from the state, so it shows the user the lines of a log
+/// of which every state gives none while Read Container Contents is off.
+#[test]
+fn click_when_on_the_logs_tab_should_draw_the_lines_that_the_state_withholds() {
+    // Arrange
+    let mut shell = ContainersShell::with_samples().expect("the shell can be set up");
+    let mut window = shell.open_window();
+    click(&mut window, WEB_SHOP_ROW);
+    assert!(shell.wait_for(DETAILS_STATE), "the details are read in time");
+
+    // Act
+    let was_clicked = click(&mut window, "containers.show-logs-tab");
+    assert!(shell.wait_for(DETAILS_STATE), "the log is read in time");
+
+    // Assert
+    let state = shell.state_as_user(DETAILS_STATE);
+    assert!(was_clicked, "the Logs tab is drawn");
+    assert_eq!((state["status"].clone(), state["rows"].clone()), (json!("read"), json!([])), "the state gives no line of the log: {state}");
+    assert!(state["withheld"].is_string(), "the state says that the lines are withheld: {state}");
+    assert!(bounds_of(&mut window, "containers-details-row-0-text").is_some(), "the first line of the log is drawn for the user");
+}
