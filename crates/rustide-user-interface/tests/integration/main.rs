@@ -82,6 +82,7 @@ mod question_checks;
 mod question_commands;
 mod question_dialog;
 mod question_service;
+mod queued_work;
 mod quiet_moments;
 mod recent_solutions;
 mod refused_answers;
