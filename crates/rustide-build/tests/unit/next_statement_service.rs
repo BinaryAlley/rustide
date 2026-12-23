@@ -6,6 +6,10 @@ use rustide_theme::Theme;
 
 use crate::next_statement_service::NEXT_STATEMENT;
 
+#[cfg(windows)]
+#[path = "next_statement_on_another_computer.rs"]
+mod on_another_computer;
+
 /// Covers DEBUGRUN-040 and AGENTS.md rule 16: the mark has the fill and the text color that the theme has for the next statement, and its arrow is an
 /// icon that was drawn, the one of Show Next Statement.
 #[test]
