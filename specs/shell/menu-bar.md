@@ -449,9 +449,50 @@ access key underlines inside a drop-down; the View menu's submenus open.
    use and record our names in docs/feature-names.md. *Answered for row 6, Team Explorer (operator, 2026-12-18):* it is
    left out (MENUBAR-024).
 4. Please capture the Find Results, Other Windows and Toolbars submenus open.
+   **Observed 2026-12-24:** Two of the three, opened from the View menu with a C# document active.
+   - **Other Windows:** Command Window (Ctrl+W, A), Data Sources (Shift+Alt+D); separator; Load Test Runs; separator; a
+     window for database operations, Containers (Ctrl+K, Ctrl+O), a search window of a cloud monitoring service, Resource
+     Explorer, Endpoints Explorer, Web Publish Activity, Task Runner Explorer (Ctrl+Alt+Bkspce), Package Manager Console,
+     Stack Trace Explorer (Ctrl+E, Ctrl+S), the window of a code coverage extension, Browser Link Dashboard, Document
+     Outline (Ctrl+W, U), a window for tunnels to a cloud service, Resource View (Ctrl+W, R), F# Interactive (Ctrl+Alt+F),
+     C# Interactive; separator; Code Metrics Results. Every row but C# Interactive has an icon. Which rows are there depends
+     on what is installed. Capture 2026-12-24-00-42-33.png.
+   - **Toolbars:** one row for each toolbar, in alphabetical order, without icons and shortcuts, a check mark in the icon
+     column of each toolbar that is shown (Standard and Text Editor): a cloud monitoring service, Build, Compare Files,
+     Debug, Debug Location, tunnels, Dialog Editor, Formatting, HTML Source Editing, Image Editor, Layout, Query Designer,
+     Ribbon Editor, Source Control, a second source control service, Standard, Table Designer, Text Editor, View Designer,
+     Web One Click Publish, XML Editor; separator; "Customize...". The same menu opens by a right click on the toolbar.
+     Captures 2026-12-24-00-42-36.png and 2026-12-24-00-38-56.png (right click, with its end).
+   - **Find Results** was not in the View menu at all. No search had been run in this session, so the row probably comes
+     with the first results (inferred); a search was not run, because it would change what the operator's search window
+     remembers. That submenu stays open.
+   *Differs from MENUBAR-024*, where row 22 is always there.
 5. (Observed, 2026-12-18: with no solution open the product's menu strip has no Build and no Test menu.) The capture
    shows the View menu with a code document active. Which rows change with no solution or no document open (for example
    Open and Open With...)?
+   **Observed 2026-12-24:** Rows go away, others stay and are disabled.
+
+   | Menu | Document active | No document, project selected in Solution Explorer | No solution |
+   |---|---|---|---|
+   | View: Open, Open With... | there | not there | not there |
+   | View: Navigate Backward | enabled | enabled | disabled |
+   | View: Property Pages | disabled | enabled | disabled |
+   | View: all other rows | as MENUBAR-024 | the same | the same |
+   | Edit: Go To Base and the rows after Select All but Advanced and Bookmarks | not looked at here | not there | not there |
+   | Edit: Undo, Redo, both global rows, Select All | not looked at here | disabled | disabled |
+   | Edit: clipboard rows | not looked at here | Cut, Paste, Remove; no Copy | Cut, Copy, Paste, Delete, all disabled |
+   | File: Add | not looked at here | there | not there |
+   | File: Close | not looked at here | disabled | disabled |
+   | File: Close Solution | not looked at here | enabled | disabled |
+   | File: Save | not looked at here | names the project, enabled | "Save Selected Items", disabled |
+   | File: Save ... As, Page Setup, Print | not looked at here | disabled | disabled |
+   | File: Save All | not looked at here | enabled | enabled |
+
+   So the rows about a file go by what is selected in the window with the focus, not only by the active document. Without a
+   solution the menu strip has no Build and no Test menu, as seen before. Captures 2026-12-24-00-42-19.png (document),
+   2026-12-24-00-43-17.png, 2026-12-24-00-43-21.png and 2026-12-24-00-43-25.png (no document), 2026-12-24-00-43-55.png,
+   2026-12-24-00-43-59.png and 2026-12-24-00-44-03.png (no solution).
+   *Differs from MENUBAR-021* only in the wording for a selected project, which FILECMD-023 already covers.
 6. The Edit menu capture shows Ctrl+E, V for Duplicate; Rustide has Ctrl+D, from the public list of default shortcuts
    (EDITOR-106). Which one should Rustide have, or both? Default: both, and the menu shows Ctrl+E, V
    (MENUBAR-029).
