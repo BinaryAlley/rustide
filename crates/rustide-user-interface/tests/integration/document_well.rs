@@ -1732,3 +1732,22 @@ fn render_when_no_document_is_open_should_show_the_frame_background_only() {
     assert_eq!(with_a_document, (true, true, true));
     assert_eq!(drawn(&mut window), (false, false, false), "empty again");
 }
+
+/// Covers DOCWELL-049: a click with the middle button closes the document of an inactive tab, and the active document stays the active one.
+#[test]
+fn render_when_an_inactive_tab_is_clicked_with_the_middle_button_should_close_only_its_document() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (documents, _created) = documents(&context).expect("the commands are new");
+    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
+    let mut window = open_window(&mut context, &documents);
+    let inactive = tab_bounds(&mut window, "a.txt").expect("the first tab is drawn").center();
+
+    // Act
+    window.simulate_mouse_down(inactive, MouseButton::Middle, Modifiers::none());
+    window.simulate_mouse_up(inactive, MouseButton::Middle, Modifiers::none());
+    window.run_until_parked();
+
+    // Assert
+    assert_eq!(tabs(&context, &documents), (vec![file("b.txt"), file("c.txt")], Some(file("c.txt"))));
+}
