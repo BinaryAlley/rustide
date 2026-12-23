@@ -111,7 +111,8 @@ fn session_when_the_debugger_ends_while_a_command_waits_for_its_answer_should_en
 
         // Act
         let outcome = debugging.shell.run(command);
-        let is_asked = program.wait_for_request(|request| request.command() == unanswered).is_some();
+        // The application has to work while the request is waited for: Break All asks for the threads first, and asks to pause when their answer is in.
+        let is_asked = debugging.shell.wait_until(|_| program.requests().iter().any(|request| request.command() == unanswered));
         debugging.shell.settle();
         let while_waiting = debugging.session();
         program.crash();

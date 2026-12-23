@@ -141,14 +141,15 @@ impl DebuggingShell {
         })
     }
 
-    /// Waits until the session is in `state`, and returns whether it got there in time.
+    /// Waits until the session is in `state`, and returns whether it got there in time. The state follows what the debugger says on a thread of its own,
+    /// so the wait is as patient as every wait for another thread.
     pub(crate) fn wait_for_session(&self, state: &str) -> bool {
-        self.shell.wait_until_shown(|waiting| waiting.state("debug.session").get("state") == Some(&json!(state)))
+        self.shell.wait_until(|waiting| waiting.state("debug.session").get("state") == Some(&json!(state)))
     }
 
     /// Waits until the session stands still after its pause number `pause_count`, and returns whether it got there in time.
     pub(crate) fn wait_for_pause(&self, pause_count: u64) -> bool {
-        self.shell.wait_until_shown(|waiting| {
+        self.shell.wait_until(|waiting| {
             let session = waiting.state("debug.session");
             session.get("state") == Some(&json!("paused")) && session.get("pauseCount") == Some(&json!(pause_count))
         })
@@ -205,7 +206,7 @@ impl DebuggingShell {
     /// Returns what did not happen.
     pub(crate) fn start_running(&self) -> Result<FakeDebuggedProgram, String> {
         let (_, program) = self.start_with(START)?;
-        let is_running = self.shell.wait_until_shown(|waiting| {
+        let is_running = self.shell.wait_until(|waiting| {
             let session = waiting.state("debug.session");
             session.get("state") == Some(&json!("running")) && session.get("processId").is_some()
         });
