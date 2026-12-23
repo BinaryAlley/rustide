@@ -586,7 +586,7 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
    six documents without room had no tab and no item standing for them. Capture 2026-12-23-19-20-25.png.
    - **The tab list button tells that tabs are left out.** While every tab has room, its glyph is the small
      downward triangle alone; while at least one document has no tab, a short bar stands over the triangle (8 × 2 px,
-     1 px above it). *Differs from DOCWELL-015*, which gives the bar at all times. Captures 2026-12-23-19-16-36.png
+     2 px above it). *Differs from DOCWELL-015*, which gives the bar at all times. Captures 2026-12-23-19-16-36.png
      (five tabs, triangle alone) and 2026-12-23-19-36-32.png (bar and triangle).
 8. Please capture the document well with every document closed.
    **Observed 2026-12-23:** with no document open the well is frame background and nothing else: no line where the
@@ -620,7 +620,8 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
       the other display. Its tab left the strip, a hidden document's tab took the freed room, and the tab list of
       the main window no longer named it. *Differs from DOCWELL-014*, which floats a document on Ctrl + double
       click; whether Ctrl changes anything was not tried. Capture 2026-12-23-19-22-42.png (the strip afterwards;
-      the floating window itself was not captured).
+      the floating window itself was not captured). "Close All Tabs" of the main window's strip (answer 17) closed
+      the floating document with the others, and its window went away.
 12. In the multi-row capture, the tab alone at the right end of the last row shows two glyph buttons and a brighter
     label. Is it a preview tab (DOCWELL-023), and what does its first glyph (a small box with a raised corner) do?
     **Observed 2026-12-23:** yes, that is how a preview tab looks and where it stands (answer 9). Its first glyph
@@ -658,7 +659,8 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
     **Observed 2026-12-23:**
     - **The row under the pointer** is marked, but not as the active row is: it gets a 1 px frame (#707070) around
       a lighter fill (#3D3D3D), 22 px tall with its frame, from the stripe to 2 px before the list's border, and a
-      close cross in near-white near its right end (4 px wide, ending 12 px before the frame). The active
+      close cross in near-white (#FAFAFA) near its right end, its middle 13 px before the frame's right line. The
+      active
       document's row keeps its fill in the tab color and its black name meanwhile. *Differs from DOCWELL-032*,
       which lets the pointer's row look like the active one. Captures 2026-12-23-19-20-44.png (pointer elsewhere)
       and 2026-12-23-19-20-47.png (pointer on a row). The cross was not clicked.
@@ -682,3 +684,6 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
     Rows with a glyph before the label: the save row, "Close All Tabs", "Close Document Tabs", "Copy Full Path",
     "Pin Tab" and the two rows for a new document group. The groups are parted by separator lines as listed. The
     menu of a pinned tab, of a file with unsaved changes and of a preview tab were not looked at.
+    - **"Close All Tabs"** was chosen once, with 19 saved documents open, two of them pinned and one floating in a
+      window of its own: all of them closed, the pinned and the floating one too, nothing was asked, and the well
+      was left empty as in answer 8 (2026-12-23-19-40-57.png).
