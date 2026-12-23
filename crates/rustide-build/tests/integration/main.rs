@@ -14,6 +14,7 @@ mod debug_menu;
 mod debugging;
 mod debugging_agent_access;
 mod debugging_closing;
+mod debugging_closing_edges;
 mod debugging_commands;
 mod debugging_controls;
 mod debugging_limits;
