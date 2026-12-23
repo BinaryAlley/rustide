@@ -37,6 +37,7 @@ mod path_dialogs;
 mod peek_definition;
 mod peek_definition_for_agents;
 mod quick_find;
+mod quick_find_and_agents;
 mod quick_find_block;
 mod quick_find_border;
 mod quick_find_order;
