@@ -1,7 +1,6 @@
 //! The [`StackTraceLine`] and [`ShownStackTrace`] types.
 
 use std::{
-    cell::RefCell,
     collections::HashMap,
     path::{Path, PathBuf},
     ptr,
@@ -9,6 +8,7 @@ use std::{
 };
 
 use gpui::SharedString;
+use parking_lot::Mutex;
 use rustide_workspace::SolutionTree;
 
 use crate::result_text::{ResultText, ResultTexts};
@@ -88,12 +88,14 @@ fn place_in(rest: &str) -> Option<(PathBuf, u32)> {
     Some((file.to_path_buf(), line))
 }
 
-/// The lines of the stack trace that the details showed last. They are kept for as long as they are asked for the same result and the same solution, so
-/// that drawing the window does not ask the solution about every file again, which takes longer the more projects there are.
+/// The lines of the stack trace that the details showed last. They are kept for as long as they are asked for the same result and the same solution.
+///
+/// Asking the solution about every file takes longer the more projects there are, so a background thread does that with [`Self::lines`], and the user interface
+/// shows what [`Self::shown`] returns meanwhile.
 #[derive(Debug, Default)]
 pub(crate) struct ShownStackTrace {
     /// What was asked for last, and the answer.
-    kept: RefCell<Option<KeptLines>>,
+    kept: Mutex<Option<KeptLines>>,
 }
 
 /// The lines of one stack trace, with what they were found for.
@@ -112,13 +114,27 @@ impl ShownStackTrace {
     /// `tree`. They are looked for again only when the texts or the tree are others than the last time.
     pub(crate) fn lines(&self, texts: Option<&Arc<ResultTexts>>, tree: Option<&Arc<SolutionTree>>) -> Arc<[StackTraceLine]> {
         let Some(texts) = texts.filter(|all| all.stack_trace.is_some()) else { return Arc::default() };
-        let mut kept = self.kept.borrow_mut();
-        if let Some(same) = kept.as_ref().filter(|last| last.is_for(texts, tree)) {
+        if let Some(same) = self.kept.lock().as_ref().filter(|last| last.is_for(texts, tree)) {
             return Arc::clone(&same.lines);
         }
+        // The lock is not held while the solution is asked, because the user interface takes it.
         let lines: Arc<[StackTraceLine]> = StackTraceLine::of_texts(Some(texts), tree.map(Arc::as_ref)).into();
-        *kept = Some(KeptLines { texts: Arc::clone(texts), tree: tree.map(Arc::downgrade), lines: Arc::clone(&lines) });
+        *self.kept.lock() = Some(KeptLines { texts: Arc::clone(texts), tree: tree.map(Arc::downgrade), lines: Arc::clone(&lines) });
         lines
+    }
+
+    /// Returns the lines to show of the stack trace among `texts` right now, without asking the solution about a file: those found last for these texts,
+    /// although the solution may have changed since, or else the lines without a link.
+    pub(crate) fn shown(&self, texts: Option<&Arc<ResultTexts>>) -> Arc<[StackTraceLine]> {
+        let Some(texts) = texts else { return Arc::default() };
+        let found = self.kept.lock().as_ref().filter(|last| Arc::ptr_eq(&last.texts, texts)).map(|last| Arc::clone(&last.lines));
+        found.unwrap_or_else(|| StackTraceLine::of_texts(Some(texts), None).into())
+    }
+
+    /// Returns whether [`Self::lines`] has nothing to look for: it was asked last for `texts` and the solution with the tree `tree`, or there is no stack
+    /// trace.
+    pub(crate) fn is_found(&self, texts: &Arc<ResultTexts>, tree: Option<&Arc<SolutionTree>>) -> bool {
+        texts.stack_trace.is_none() || self.kept.lock().as_ref().is_some_and(|last| last.is_for(texts, tree))
     }
 }
 

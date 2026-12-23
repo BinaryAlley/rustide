@@ -218,3 +218,31 @@ fn lines_when_asked_again_should_look_again_only_for_another_result_or_another_s
     assert!(!Arc::ptr_eq(&without_a_solution, &for_another_result) && without_a_solution == for_another_result, "another result is looked at anew");
     assert!(nothing.0.is_empty() && nothing.1.is_empty());
 }
+
+/// Covers TESTEXP-052 and AGENTS.md rule 24: what is shown right now never asks the solution: the lines without a link until somebody has looked for the
+/// links, and those found last for the same result while the solution is another one.
+#[test]
+fn shown_when_the_links_were_not_looked_for_should_give_the_lines_without_them() {
+    // Arrange
+    let load = SampleSolutionLoad::new();
+    let file = load.project_file("Sample.Library", "Services/OrderService.cs");
+    let trace = format!("   at Sample.Library.Services.OrderService.Total() in {}:line 14", file.display());
+    let (texts, other_texts) = (Arc::new(ResultTexts::new(None, Some(&trace), None)), Arc::new(ResultTexts::new(None, Some(&trace), None)));
+    let without_a_trace = Arc::new(ResultTexts::new(Some("Expected 2 but was 1."), None, None));
+    let (tree, other_tree) = (Arc::new(load.tree()), Arc::new(load.tree_with_files("Sample.Library", &["customer.json"])));
+    let shown = ShownStackTrace::default();
+    let is_link = |lines: &Arc<[StackTraceLine]>| lines.first().map(|line| line.is_link);
+
+    // Act
+    let before = (is_link(&shown.shown(Some(&texts))), shown.is_found(&texts, Some(&tree)));
+    let found = shown.lines(Some(&texts), Some(&tree));
+    let after = (Arc::ptr_eq(&found, &shown.shown(Some(&texts))), shown.is_found(&texts, Some(&tree)));
+    let is_found_for_others = (shown.is_found(&texts, Some(&other_tree)), shown.is_found(&texts, None), shown.is_found(&other_texts, Some(&tree)));
+
+    // Assert
+    assert_eq!(before, (Some(false), false));
+    assert_eq!((is_link(&found), after), (Some(true), (true, true)));
+    assert_eq!(is_found_for_others, (false, false, false), "another solution or another result has to be looked at");
+    assert_eq!(is_link(&shown.shown(Some(&other_texts))), Some(false));
+    assert!(shown.shown(None).is_empty() && shown.shown(Some(&without_a_trace)).is_empty() && shown.is_found(&without_a_trace, Some(&tree)));
+}

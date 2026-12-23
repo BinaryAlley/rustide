@@ -1,6 +1,10 @@
 //! The [`TestExplorerWindow`] type and the registration of the Test Explorer (specs/test/test-explorer.md).
 
-use std::{path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
@@ -21,8 +25,7 @@ use crate::{
     TestExplorerOptions, TestExplorerService,
     details_split::DetailsSplit,
     open_menu::OpenMenu,
-    result_text::ResultTexts,
-    stack_trace::{ShownStackTrace, StackTraceLine},
+    stack_trace::ShownStackTrace,
     test_columns::test_content,
     test_commands::{
         CLOSE_MENU, COLLAPSE, EXPAND, FILTER_BY_STATE, GO_TO_STACK_ENTRY, GO_TO_TEST, MOVE_DETAILS_BORDER, OPEN_CONTEXT_MENU, OPEN_OPTIONS_MENU,
@@ -128,8 +131,10 @@ struct TestExplorerWindow {
     has_asked_for_frame: bool,
     /// Where the buttons that menus hang from were drawn.
     buttons: MenuButtons,
-    /// The lines of the stack trace that the details showed last, which are the same in the window, in its state and for the command that opens one.
-    stack_trace: ShownStackTrace,
+    /// The lines of the stack trace that the details show, which are the same in the window, in its state and for the command that opens one.
+    stack_trace: Arc<ShownStackTrace>,
+    /// Whether a background thread is asking the solution which of the lines are links. One does at a time.
+    is_finding_links: bool,
     /// The focus handle of the whole window.
     focus_handle: FocusHandle,
     /// The subscriptions to the tests, the solution and the list control.
@@ -157,7 +162,7 @@ impl TestExplorerWindow {
             context.observe(&run, |_, _, context| context.notify()),
             context.subscribe(&list, |this, _, event: &ColumnListEvent<u64>, context| this.handle_list_event(*event, context)),
         ];
-        let window = Self {
+        let mut window = Self {
             service,
             run,
             solution: solution.clone(),
@@ -169,7 +174,8 @@ impl TestExplorerWindow {
             context_menu_position: None,
             has_asked_for_frame: false,
             buttons: MenuButtons::default(),
-            stack_trace: ShownStackTrace::default(),
+            stack_trace: Arc::default(),
+            is_finding_links: false,
             focus_handle,
             _subscriptions: subscriptions,
         };
@@ -218,10 +224,33 @@ impl TestExplorerWindow {
         ]
     }
 
-    /// Returns the lines of the stack trace that the details show for the result with `texts`: a line is a link while its file belongs to the open
-    /// solution (TESTEXP-052).
-    fn stack_trace_lines(&self, texts: Option<&Arc<ResultTexts>>, app: &App) -> Arc<[StackTraceLine]> {
-        self.stack_trace.lines(texts, self.solution.read(app).tree().as_ref())
+    /// Finds out on a background thread which lines of the stack trace that the details show are links, unless that is known: those whose file belongs to the
+    /// open solution (TESTEXP-052). Afterwards it looks again, because another result or another solution may be shown by then.
+    fn find_links(&mut self, context: &mut Context<'_, Self>) {
+        if self.is_finding_links {
+            return;
+        }
+        let details = TestDetails::of(self.service.read(context));
+        let Some(texts) = details.texts().map(Arc::clone) else { return };
+        let tree = self.solution.read(context).tree();
+        if self.stack_trace.is_found(&texts, tree.as_ref()) {
+            return;
+        }
+        self.is_finding_links = true;
+        let stack_trace = Arc::clone(&self.stack_trace);
+        let finding = context.background_spawn(async move { drop(stack_trace.lines(Some(&texts), tree.as_ref())) });
+        let showing = context.spawn(async move |window, task_context| {
+            finding.await;
+            let shown = window.update(task_context, |this, update_context| {
+                this.is_finding_links = false;
+                this.find_links(update_context);
+                update_context.notify();
+            });
+            if shown.is_err() {
+                tracing::debug!("the Test Explorer was gone before the links of a stack trace were found");
+            }
+        });
+        showing.detach();
     }
 
     /// Returns the file and the place that `test.go-to-stack-entry` goes to: those of the line that the argument `entry` names among the lines of the
@@ -233,10 +262,17 @@ impl TestExplorerWindow {
     fn stack_entry_place(&self, arguments: &CommandArguments, app: &App) -> Result<(PathBuf, SourcePosition), String> {
         let entry = arguments.get("entry").filter(|text| text.bytes().all(|byte| byte.is_ascii_digit())).and_then(|text| text.parse::<usize>().ok());
         let entry = entry.ok_or_else(|| NO_ENTRY.to_owned())?;
-        let lines = self.stack_trace_lines(self.service.read(app).result_texts_of(arguments)?, app);
+        let lines = self.stack_trace.shown(self.service.read(app).result_texts_of(arguments)?);
         let line = lines.get(entry).ok_or_else(|| format!("The stack trace has no line {entry}: it shows {} lines.", lines.len()))?;
-        let (file, number) = line.link().ok_or_else(|| "That line of the stack trace names no file of the solution, so it is no link.".to_owned())?;
-        Ok((file.to_path_buf(), SourcePosition { line: number, column: None }))
+        // What is shown may not know yet whether this is a link, so the solution is asked about this one file.
+        let tree = self.solution.read(app).tree();
+        let is_in_solution = |file: &Path| tree.as_ref().is_some_and(|solution| solution.contains_file(solution.root(), file));
+        let (file, number) = line
+            .place
+            .clone()
+            .filter(|(file, _)| is_in_solution(file))
+            .ok_or_else(|| "That line of the stack trace names no file of the solution, so it is no link.".to_owned())?;
+        Ok((file, SourcePosition { line: number, column: None }))
     }
 
     /// Opens `menu` in place of the open one, or closes the open one. The menu is drawn when the window is.
@@ -252,10 +288,11 @@ impl TestExplorerWindow {
     }
 
     /// Shows the tests as they are now.
-    fn refresh(&self, context: &mut Context<'_, Self>) {
+    fn refresh(&mut self, context: &mut Context<'_, Self>) {
         let rows = self.service.read(context).rows().clone();
         let message = self.message(&rows, context).map(SharedString::from);
         self.list.update(context, |list, list_context| list.set_rows(rows, message, list_context));
+        self.find_links(context);
         context.notify();
     }
 
@@ -406,7 +443,7 @@ impl TestExplorerWindow {
         let counters = with_mark(TestCounter::all(service.rows()).into_iter().map(TestCounter::state).collect(), FILTER_BY_STATE, app);
         let open_menu = self.open_menu.map(|menu| json!({ "kind": menu.name(), "rows": menu_rows_state(&menu.rows(), app) }));
         let details = TestDetails::of(service);
-        let stack_trace = self.stack_trace_lines(details.texts(), app);
+        let stack_trace = self.stack_trace.shown(details.texts());
         let details_place = match self.split.axis(&ActiveTheme::of(app).metrics) {
             SplitAxis::Row => "right",
             SplitAxis::Column => "below",
@@ -478,7 +515,7 @@ impl Render for TestExplorerWindow {
         let metrics = &theme.metrics;
         let counters = TestCounter::all(self.service.read(context).rows());
         let details = TestDetails::of(self.service.read(context));
-        let stack_trace = self.stack_trace_lines(details.texts(), context);
+        let stack_trace = self.stack_trace.shown(details.texts());
         let is_cancel_shown = self.run.read(context).is_cancel_shown();
         let toolbar = tool_window_toolbar(run_items((self.open_menu, is_cancel_shown), &self.buttons, context), context)
             .child(TestCounter::render_all(&counters, &theme, window, context))

@@ -2,12 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
-use rustide_commands::{CommandOrigin, CommandOutcome};
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_test_explorer::{TestReport, TestState};
+use rustide_user_interface::{CommandDispatcher, StateRegistry};
 use rustide_workspace::fixtures::SampleSolutionLoad;
 use serde_json::{Value, json};
 
-use crate::test_explorer_shell::{TestExplorerShell, click, report_of, sample_tests, selector, text_in};
+use crate::test_explorer_shell::{SELECT, TestExplorerShell, WINDOW_STATE, click, report_of, sample_tests, selector, text_in};
 
 /// The command that opens the file of a line of the stack trace: of the line `entry` among those shown, for the selected test or the one that `row` names.
 const GO_TO_STACK_ENTRY: &str = "test.go-to-stack-entry";
@@ -67,8 +68,12 @@ fn shell_with_trace(trace: &str) -> TestExplorerShell {
 
 /// Returns the lines of the stack trace that the details show, as the window's state lists them: the text, the file, the line and whether it is a link.
 fn shown_lines(shell: &TestExplorerShell) -> Vec<(String, Value, Value, Value)> {
+    lines_in(&shell.window_state("details"))
+}
+
+/// Returns the lines of the stack trace that `details` list, which are the details in a state of the window, as [`shown_lines`] does.
+fn lines_in(details: &Value) -> Vec<(String, Value, Value, Value)> {
     let field = |line: &Value, name: &str| line.get(name).cloned().unwrap_or_default();
-    let details = shell.window_state("details");
     let lines = details.get("stackTraceLines").and_then(Value::as_array).cloned().unwrap_or_default();
     lines.iter().map(|line| (text_in(line, "text"), field(line, "file"), field(line, "line"), field(line, "isLink"))).collect()
 }
@@ -187,6 +192,34 @@ fn click_when_a_line_of_the_stack_trace_is_a_link_should_open_its_file() {
     // Assert
     assert_eq!(drawn_as_links, [true, true, false, false, false]);
     assert_eq!(shell.active_document(), Some((solution_file("Sample.Library", "Services/OrderService.cs"), 13)));
+}
+
+/// Covers TESTEXP-052 and AGENTS.md rule 24: a result that is shown for the first time shows its lines at once, as plain text until the solution was asked
+/// about their files on another thread, and a line can be opened before that.
+#[test]
+fn window_state_when_a_stack_trace_is_shown_for_the_first_time_should_show_its_lines_before_the_solution_was_asked() {
+    // Arrange
+    let tests = sample_tests();
+    let shell = TestExplorerShell::with_sample_tests().expect("the shell can be set up");
+    shell.report(vec![TestReport { stack_trace: Some(trace_lines().join("\n")), ..report_of(&tests, FAILED, TestState::Failed, 1_000, None) }]);
+    let row = shell.key_of(FAILED);
+
+    // Act
+    let (at_once, opened) = shell.context.update(|app| {
+        CommandDispatcher::run(CommandId::new(SELECT), &CommandArguments::default().with("row", row), app);
+        let state = StateRegistry::read(app, WINDOW_STATE).unwrap_or_default();
+        let opened = CommandDispatcher::run(CommandId::new(GO_TO_STACK_ENTRY), &CommandArguments::default().with("entry", "0"), app);
+        (state.get("details").map(lines_in).unwrap_or_default(), opened)
+    });
+    shell.context.run_until_parked();
+    let soon = shown_lines(&shell);
+
+    // Assert
+    let is_link = |lines: &[(String, Value, Value, Value)]| lines.iter().map(|line| line.3 == json!(true)).collect::<Vec<bool>>();
+    assert_eq!(is_link(&at_once), [false; 5], "the solution was asked on the user interface thread");
+    assert_eq!(is_link(&soon), [true, true, false, false, false]);
+    assert!(at_once.iter().map(|line| &line.0).eq(soon.iter().map(|line| &line.0)), "the texts stay");
+    assert_eq!((opened, shell.active_document()), (CommandOutcome::Completed, Some((solution_file("Sample.Library", "Services/OrderService.cs"), 13))));
 }
 
 /// Covers TESTEXP-052: whether a line is a link follows the solution. When a project does not hold the file any more, the line is plain text, in the state
