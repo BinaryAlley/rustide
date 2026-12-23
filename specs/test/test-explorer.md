@@ -681,3 +681,65 @@ to THEMEDARK-307).
     Explorer only. Which keys should Remove Parameters have when it is built?
 14. Should a group be unfolded when it is shown for the first time (TESTEXP-020)? With many thousands of tests the
     list then starts long. Default: unfolded.
+15. Where does the Test Explorer open when it is shown for the first time?
+    **Observed 2026-12-23** (Visual Studio 2022, main window of 1920 × 1040 px, maximized, 100% display scale, a
+    sample solution of our own with a library and an xunit test project of five tests; the window layout was the
+    operator's; captures in `plan/inspiration/observer-2026-12-23/`): Test > Test Explorer (Ctrl+E, T) opened it as a
+    floating window of its own, 1546 × 912 px, on the second display, alone in that window. That is the place this
+    layout remembers for it (open question 1 says that the operator's floats), so it is not the answer for a layout
+    that has never shown the window: that place could not be seen, because the layout must not be reset. The list
+    held the five tests as not run, found without a build in this session. Capture 2026-12-23-18-08-51.png (the
+    floating window) and 2026-12-23-18-07-02.png (the Test menu open).
+16. A run that has to build first, with the Test Explorer and the Output window in the same tab group: which of the
+    two is in front during and after the run, and which output does the Output window show?
+    **Observed 2026-12-23** (as in 15; the Test Explorer was dragged into the tab group docked at the bottom, which
+    held the Output window and the Error List among others, and was the tab in front; a source file of the test
+    project was changed on disk; the run was started with the first button of the Test Explorer's toolbar, which
+    runs all tests):
+    - **The Test Explorer stays in front, with the focus, from the click to the end of the run.** The Output window
+      does not come to the front at any time, and no other window does. Captures 2026-12-23-18-11-45.png,
+      2026-12-23-18-11-48.png, 2026-12-23-18-11-52.png, 2026-12-23-18-11-55.png, 2026-12-23-18-12-00.png and
+      2026-12-23-18-12-07.png, in the order of the run.
+    - **What the Test Explorer shows meanwhile.** Its status line says first that it waits for the build, then that
+      the tests were found, with their number and the time that took, then that the run finished, with the numbers of
+      tests, of passed, failed and skipped ones and the time. While it runs, the button that cancels is enabled and
+      the run buttons are disabled, and a short line in the accent color moves below the status line. The main
+      window's status bar turns to the accent color and says that a build started, and at the end repeats the
+      sentence of the finished run. During the build the tab of the Error List reads "Error List ...".
+    - **The Output window, looked at after the run** by a click on its tab, shows the output "Build" with the text of
+      the test project's build. Before the run, in a session in which nothing had been built, its list had no output
+      chosen and the window was empty. So the build of a run chooses "Build" in the Output window without showing
+      the window. Capture 2026-12-23-18-12-45.png (the colors of the text and the framed lines at its end come from
+      an extension of the operator's installation, not from the product).
+    - **The run's own text is in the output "Tests"**, which the run does not choose: one line that the tests were
+      found, one about the run settings, the lines of the test adapter and the line of the finished run. It is not
+      emptied when a run starts: after the next run the text of this one still stood above. The list of outputs
+      held "Build", "Build Order", "Package Manager", "Source Control - Git" and "Tests", and two more that belong
+      to an extension and a service of the operator's installation. Captures 2026-12-23-18-13-00.png (the list
+      open) and 2026-12-23-18-13-14.png.
+    - **For comparison, a build that the user starts.** With the Test Explorer in front of the same group and the
+      focus in the editor, Build Solution (F6 in the operator's profile) brought the Output window to the front of
+      the group at once, over the Test Explorer, without giving it the focus; it first showed the output that was
+      chosen ("Tests") and then changed to "Build". Captures 2026-12-23-18-13-38.png and 2026-12-23-18-13-44.png.
+      The option that decides whether a build shows the Output window was not looked at.
+    This matches TESTEXP-037 (an output named "Tests"). No requirement says yet that a run leaves the Output window
+    where it is; TESTEXP-032 could say so.
+17. A run whose build fails, in the same arrangement: what comes to the front, and what does the Test Explorer say?
+    **Observed 2026-12-23** (as in 16; the changed source file called a method that does not exist):
+    - **The Error List comes to the front of the tab group, over the Test Explorer, and gets the focus** (its title
+      bar has the accent line). It was there in the first capture, about 1.5 s after the click, with the compiler's
+      error in its list. No message box and no other window appears, and the Output window stays behind. Captures
+      2026-12-23-18-14-09.png (before the click), 2026-12-23-18-14-11.png, 2026-12-23-18-14-14.png and
+      2026-12-23-18-14-44.png.
+    - **The main window's status bar** says in one sentence that the test run is given up because the build failed
+      and that the build's output has more.
+    - **The Test Explorer**, shown again by a click on its tab, has the same sentence in its status line. The results
+      of the run before are all still there and drawn as before (five passed, with their durations); the counters
+      are unchanged; the run buttons are enabled again. At the right of the status line the number of warnings went
+      from 0 to 1, the number of errors stayed 0. Capture 2026-12-23-18-15-04.png.
+    - **The Output window**, looked at afterwards, shows "Build" with the failed build's text. The output "Tests"
+      got three lines for this run: the sentence of the status line, a line that names the option which changes
+      this behavior (in the options under Projects and Solutions, Build and Run: what to do on a run when the build
+      has errors), and the first sentence once more. Captures 2026-12-23-18-15-09.png and 2026-12-23-18-15-35.png.
+    This matches TESTEXP-032. Not in it: the Error List takes the keyboard focus, and the aborted run counts as one
+    warning at the right of the status line (see open question 7).
