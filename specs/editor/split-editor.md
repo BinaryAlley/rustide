@@ -2,7 +2,8 @@
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
 Observer: the operator's captures of 2026-12-22, read by an agent session; revised on 2026-12-23 by an agent session
-from the operator's answer to open question 4, that each pane has its own zoom
+from what the operator said about the zoom: each pane has its own (open question 4), a new pane starts at the level of
+the pane it was split from, and the pane that remains keeps its level
 Sources: three operator-provided captures of the text editor (not kept in the repository): the editor in one pane with the
 split button, the pointer on that button with its tooltip, and the editor split in two panes;
 https://learn.microsoft.com/en-us/visualstudio/ide/customizing-window-layouts-in-visual-studio (page dated 2026-10-30,
@@ -115,15 +116,13 @@ repeated here.
     of the zoom list and `editor.set-zoom` (EDITOR-042).
   - **The box in the upper right corner**, which has the zoom of the text it lies over (QUICKFIND-039), has that of
     the pane with the focus, the pane it is in (SPLIT-015) (inferred).
-- **SPLIT-023** — **The zoom of a new pane** (decision; the operator did not say, open question 9). When the editor is
-  split, the new upper pane (SPLIT-005) starts at the level of the pane it was split from: the editor as it was,
-  which keeps that level as the lower pane. The reason: a split then changes the size of nothing on the screen, and
-  someone who enlarged the text to read it gets a second pane they can read as well. The other choice, 100% as in a
-  newly opened document (EDITOR-043), would shrink or enlarge half of the editor at the moment of the split.
-- **SPLIT-024** — **The zoom after the split is removed** (decision; the operator did not say, open question 10). The
-  pane that stays (SPLIT-017, SPLIT-018) keeps its level, as it keeps its carets, selections and scroll position, and
-  the other pane's level is forgotten with them. The reason: the text that stays on the screen stays as large as it
-  is, and the level follows the rule of everything else that a pane has of its own.
+- **SPLIT-023** — **The zoom of a new pane** (operator, 2026-12-23). When the editor is split, the new upper pane
+  (SPLIT-005) starts at the level of the pane it was split from: the editor as it was, which keeps that level as the
+  lower pane. So a split changes the size of nothing on the screen: the new pane does not start at 100%, the level
+  of a newly opened document (EDITOR-043).
+- **SPLIT-024** — **The zoom after the split is removed** (operator, 2026-12-23). The pane that stays (SPLIT-017,
+  SPLIT-018) keeps the level it had, as it keeps its carets, selections and scroll position, and the other pane's
+  level is forgotten with them.
 
 ### Moving the divider and removing the split
 
@@ -218,7 +217,7 @@ split made by dragging; the capture does not show a split in half.
 - **A level that is refused** (EDITOR-042: outside 20 to 400, or no whole number) changes the zoom of neither pane.
 - **A peek view in a split editor whose panes have different zooms** (PEEK-020): its room is as many rows as the view
   takes at the zoom of the pane that shows it (PEEK-004). The other pane shows the same rows empty (PEEK-021), as
-  high as its own zoom makes them (decision; open question 11). When the split is removed and the other pane stays,
+  high as its own zoom makes them (decision; open question 9). When the split is removed and the other pane stays,
   the room becomes as many rows as the view takes at that pane's zoom.
 - **A press on the split button or on the divider** leaves the keyboard focus where it is, as a press on a toolbar
   button does (decision): typing goes on in the pane that has the focus.
@@ -248,9 +247,5 @@ split made by dragging; the capture does not show a split in half.
 7. What does a double click on the divider do, and does the split button come back anywhere while the editor is
    split?
 8. The pointer shape over the split button and over the divider.
-9. Which zoom does the new upper pane start with when the editor is split: that of the editor as it was, as here
-   (SPLIT-023), or 100%?
-10. Which zoom remains when the split is removed: that of the pane that stays, as here (SPLIT-024), or the one the
-    editor had before it was split?
-11. With different zooms in the two panes, how high is the empty room of a peek view in the pane that does not show
-    the view: the same rows, as here, or the same height in pixels, which would take rows of its own for each pane?
+9. With different zooms in the two panes, how high is the empty room of a peek view in the pane that does not show
+   the view: the same rows, as here, or the same height in pixels, which would take rows of its own for each pane?
