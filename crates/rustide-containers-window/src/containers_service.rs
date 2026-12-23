@@ -86,7 +86,7 @@ pub(crate) struct ContainersService {
 }
 
 impl ContainersService {
-    /// Creates the service, which reads nothing until the window is shown in `docking` or a command asks for a list.
+    /// Creates the service, which reads nothing until the window is shown in `docking`.
     pub(crate) fn new(docking: &Entity<DockingService>, context: &mut Context<'_, Self>) -> Self {
         let subscriptions = vec![
             context.observe(docking, |this, docking, context| this.follow_docking(&docking, context)),
@@ -284,10 +284,11 @@ impl ContainersService {
         texts
     }
 
-    /// Selects the list `tab`, and reads it when that was never done (CONTAINERS-012).
+    /// Selects the list `tab`, and reads it when that was never done. Before the window was ever shown nothing is read: showing it reads the list that is
+    /// selected then (CONTAINERS-012).
     pub(crate) fn select_list_tab(&mut self, tab: ListTab, context: &mut Context<'_, Self>) {
         self.list_tab = tab;
-        if self.list_status(tab) == ReadStatus::NotRead {
+        if self.was_shown && self.list_status(tab) == ReadStatus::NotRead {
             self.read_list(tab, context);
         }
         self.follow_selection(context);
