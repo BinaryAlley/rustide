@@ -184,7 +184,8 @@ Each requirement names its **stage** (the stages of options-window.md) and its s
 - **MCPOPTIONS-043** (stage 1) — **The result of a refused command** names the permission and the way to it (ADR 0006),
   for example "This did not run. It needs the permission Push, which is off for AI agents. Only the user can turn it on,
   in Tools > Options > MCP > Dangerous Actions." With two missing, it names both. The text is the same for every
-  feature.
+  feature. It names the permissions that are missing and no other: one that the command needs and that is on is not
+  named, because the text says of each permission in it that it is off (decision).
 - **MCPOPTIONS-044** (stage 1) — **Several Rustides.** They share one settings file, and agents may be working in one
   without a window. Switching MCP or a permission off must reach them all: before a dangerous command runs for an agent, the
   settings file is consulted, in the background, and if it holds the permission as off, the command is refused even if

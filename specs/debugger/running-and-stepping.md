@@ -161,6 +161,15 @@ The stages are shared by the three specs of this folder.
   request stays without an answer for 20 seconds (decision: the pinned debugger gives up a request of its own accord
   after 15 seconds and says so). The debugger's process, and the program if the debugger started it, are ended then. A
   message is at most 16 MiB long; a longer one counts as breaking down, and is not read.
+  - **Where the user is told** (decision): in the status bar and in the Output source "Debug" (DEBUGRUN-025), with one
+    line that names the project and gives the reason; in Output it is an error. An agent reads the same reason as the
+    `reason` of `lastEnd` in `debug.session` (DEBUGRUN-076), or of the start in `debug.starts` when there was no session
+    (DEBUGRUN-077). These are the places that tell every other end of a session, so a failure is not told elsewhere.
+  - **What is not breaking down** (decision): a message of the protocol that Rustide has no use for. An answer to a
+    request that does not wait, because Rustide never sent it, has its answer already or has cancelled it
+    (DEBUGRUN-027), is dropped. An event that Rustide does not know is passed over: the protocol gets new ones, and
+    debuggers add their own. What the debugger asks of Rustide is refused. Each time the session goes on, and a request
+    that still waits keeps its 20 seconds: a debugger that only reports does not answer.
 - **DEBUGRUN-027** (stage 1) — **A request that is no longer wanted** is cancelled at the debugger, and an answer that
   comes all the same is dropped (decision; AGENTS.md rule 26 asks the same of the language host).
   - **What is no longer wanted** (decision): what Rustide asked about a pause that is over, which is the frames of the
@@ -188,6 +197,18 @@ The stages are shared by the three specs of this folder.
   ends in a way that asks nothing (EXITING-014, EXITING-021), or when the solution of the session is closed in another
   way, such as by opening another one: then the debugger and the program are ended with what closes, as by Stop
   Debugging.
+  - **The answers** (decision): their ids are `stop` and `cancel`, as the ids of other questions name what the answer
+    does (QUESTION-050).
+  - **While there is a session** (decision) is from the moment the session begins until it has ended (DEBUGRUN-076),
+    so also while it is `starting`: the debugger has the program by then.
+  - **As by Stop Debugging** (decision) says that nothing tells the two apart afterwards: `debug.session` has a
+    `lastEnd` whose `how` is `stopped`, the Output says that debugging was stopped, and nothing is left of the debugger
+    (DEBUGRUN-029). A debugger that was still being started is ended in the same way and leaves no `lastEnd`, because
+    there was no session (open question 6).
+  - **What giving the answer returns** (decision): what the answer to any question returns (QUESTION-061). After Stop
+    Debugging that is the outcome of what goes on: the next question when one opens (QUESTION-064), and otherwise that
+    it is done. `debug.session` tells that the session has ended, and the state of the solution or of the exit what
+    became of the rest.
 - **DEBUGRUN-029** (stage 1) — **Nothing is left of an ended session** (decision). However a session ends
   (DEBUGRUN-022, DEBUGRUN-023, DEBUGRUN-026, DEBUGRUN-028), Rustide ends the debugger's process by force, with
   everything the debugger started, and then waits until the debugger's process is gone. So no debugger runs on, and
@@ -265,6 +286,11 @@ The stages are shared by the three specs of this folder.
   message of the debugger is at most 16 MiB long, DEBUGRUN-026, and a program that calls itself without end pauses
   with far more frames than fit into one). When the debugger refuses to list the frames, the Call Stack says so with
   the debugger's words instead of staying empty (decision; AGENTS.md rule 30).
+  - **A debugger that lists what it was not asked for** (decision): of more than 1,000 frames Rustide keeps the newest
+    1,000 and drops the rest, so that the bound holds whatever the debugger does. The total is the debugger's word, and
+    Rustide does not correct it: the Call Stack says how many frames it does not list only when the total is larger
+    than the number it lists, so a total that cannot be right says nothing. A total that is no count of frames, such as
+    a negative one or one with a fraction, is no message of the protocol (DEBUGRUN-026).
 
 ### Exceptions
 
@@ -340,7 +366,10 @@ The stages are shared by the three specs of this folder.
   one of `exited` (the program ended by itself), `stopped` (Stop Debugging, in whatever state the session was) and
   `debuggerFailed` (DEBUGRUN-026); the `exitCode` only for `exited`, when the debugger told it; and the `reason`, as a
   sentence, only for `debuggerFailed`. No state says `running` or `paused` before the debugger said so (AGENTS.md
-  rule 30): when the debugger refuses what a command asked, the state stays as it was.
+  rule 30): when the debugger refuses what a command asked, the state stays as it was. The debugger tells the exit code
+  in its event that the program has exited. When it says that debugging is over without that event, the session ended
+  as `exited` without an `exitCode`. An event that the program has exited which holds no exit code is no message of
+  the protocol, which requires the code there (decision; DEBUGRUN-026).
 - **DEBUGRUN-077** (stage 1) — **A start under the debugger in `debug.starts`** (STARTBAR-043): `withDebugger` is true.
   It is `starting` until the debugger says that the program runs, `running` while the session runs or is paused, and
   `ended` with the session, with the `exitCode` when the program ended by itself. When the debugger cannot be started
