@@ -283,9 +283,11 @@ a service that Rustide does not have yet; each such requirement says what is mis
   `task-list.select-entry` with the id of one are refused in the words for an id that is not known, and so are
   `task-list.toggle-group` and `task-list.select-entry` with the name of a group that has no task given. A range that
   an agent selects holds only tasks that are given, and selecting does not need the other selected tasks to be
-  given. A selected task that is not given counts as not selected for an agent: a range that would begin at one
-  holds the named task alone, and `view.next-task` and `view.previous-task` begin as with nothing selected, at the
-  first task given and at the last one. `task-list.copy` writes the selected tasks that are given, and says that no task is selected when there is
+  given. For an agent the other tasks are not there, selected or not: `view.next-task` and `view.previous-task` go
+  on from the row given that was selected or turned around last, while a row given is selected, whatever a person
+  did with another row since; otherwise they begin at the first task given and at the last one. A range of an agent
+  begins at the row that was selected last in another way, and holds the named task alone when that row is not
+  given (open question 16). `task-list.copy` writes the selected tasks that are given, and says that no task is selected when there is
   none of them. `view.next-task` and `view.previous-task` go through the tasks that are given, and when there is none
   they say that no task is shown. Going to a task that is given opens its file as opening a file always does; when
   that is refused, `task-list.open-entry` fails with the sentence that opening gives and selects nothing, and
@@ -307,9 +309,10 @@ a service that Rustide does not have yet; each such requirement says what is mis
   list of the rows given, which are the tasks given and, with groups, each group that has one, in the order shown.
   Which rows a person has on the screen does not count, because that depends on the other tasks: on how many of them
   stand between two rows given, and on how far the window scrolled to show a selected row. So the state gives the
-  first 200 rows of that list (the number of LONGSTATE-011). When the list has more and the row selected last is
-  one of it and stands further down, the 200 rows end with that row, as a list scrolls just as far as it takes to
-  show a row. `rowCount` is the number of rows of that list, and `firstRow` the position in it of the first row
+  first 200 rows of that list (the number of LONGSTATE-011). When the list has more and the row that an agent's
+  Next Task would go on from (TASKLIST-065) stands further down, the 200 rows end with that row, as a list scrolls
+  just as far as it takes to show a row. That row goes by the rows given alone, so selecting a row that is not
+  given does not move the rows of the state. `rowCount` is the number of rows of that list, and `firstRow` the position in it of the first row
   given, counted from 0, so that a part of the list does not look like all of it (AGENTS.md rule 30). The rows are
   the same whether a main window draws the list or none does, and whoever made the window show. While the window
   is hidden no row is given (TASKLIST-062), and `rowCount` says how many there are.
@@ -320,9 +323,10 @@ a service that Rustide does not have yet; each such requirement says what is mis
   person's Copy does.
 - **TASKLIST-074** (stage 1) — **The navigation history holds no task that is not given** (TASKLIST-045, TASKLIST-064,
   NAVHIST-041; decision, 2026-12-23). Automation reads the history with the item of each place, and the ids of the
-  tasks that are not given count them (TASKLIST-061). So a place of the window is recorded with the task selected
-  last only when automation gives that task; otherwise it is recorded as a place without a task. Going back to such
-  a place shows the window and leaves the selection as it is. The place in the document that a person went to is
+  tasks that are not given count them (TASKLIST-061). So a place of the window is recorded with the task given that
+  was selected last, while it is selected, and as a place without a task otherwise: a task that is not given is
+  never recorded, and selecting one changes nothing of what is recorded for the others. Going back to a place
+  without a task shows the window and leaves the selection as it is. The place in the document that a person went to is
   recorded as for every document.
 - **TASKLIST-075** (stage 1) — **The status bar after a person's Next Task or Previous Task** (TASKLIST-042,
   TASKLIST-064; decision, 2026-12-23). Automation reads the status bar: in the state `shell.status-bar`, and with
@@ -475,3 +479,7 @@ main window.
     folders change" (TASKLIST-064) does not happen yet. Default: nothing to do until folders can be opened again.
 15. No setting of the Task List is harmless for `options.change-setting` (TASKLIST-066). Default: as written, since
     the commands do the same. Should `task-list.columns` and `task-list.grouping` be declared as harmless in stage 2?
+16. A range of an agent begins at the row that anybody selected last in another way (TASKLIST-065). After a person
+    selected or turned around a row that is not given, it holds the named task alone, and an agent could tell from
+    that what the person did last. Default: as written. A beginning of its own for the rows given needs a
+    selection that keeps two of them, which is a change of the selection that every list shares.
