@@ -100,6 +100,18 @@ Each stage is useful alone, after the ones before it.
 - **TESTEXP-005** (stage 1) — **Progress line**: while building, finding or running, a 2 px line runs along the lower
   edge of the status line. With a known number of tests it grows from the left; before that a piece of it moves from
   left to right (observed; which of the two when is inferred).
+- **TESTEXP-006** (stage 1) — **The border between the list and the details** in detail (decision):
+  - **Where it is.** Side by side it stands between the two and is dragged to the left and right. While the window is
+    narrower than 700 px and the details are below the list (TESTEXP-001), it lies between them and is dragged up and
+    down. Over it the pointer has the shape for resizing in that direction, as over a splitter between docked panes.
+  - **Dragging** makes the border follow the pointer, and each step runs the command `test.move-details-border` with
+    `share`, the list's part of the room that the list and the details have together: of their width side by side, of
+    their height one below the other. The share is kept between 0.05 and 0.95, as for a splitter between docked panes.
+    A value that is no number is refused and changes nothing. Esc ends the drag where the border is (DOCK-059).
+  - **One share for both arrangements.** A window that gets narrow or wide keeps its share. It is 0.52 at first, is
+    kept while Rustide runs, also while the window is closed, and is not remembered when Rustide starts again.
+  - **State**: `test-explorer.window` has `listShare`, the share, and `detailsPlace`, which is `right` or `below`, as
+    the window was drawn last, and `right` before it was drawn.
 
 ### Finding tests
 
@@ -288,7 +300,9 @@ Each stage is useful alone, after the ones before it.
   and a click takes the state out of the list or puts it back: "30504 passed tests. Shift+click hides or shows them."
   (observed for what the tooltips say, operator's captures of 2026-12-22, 2026-12-22-15-33-41.png to
   2026-12-22-15-34-20.png; that the sentence comes with the click is a decision of the operator, 2026-12-23: a tooltip
-  does not promise what does nothing yet, AGENTS.md rule 30).
+  does not promise what does nothing yet, AGENTS.md rule 30). A click on a counter runs `test.filter-by-state`. Until
+  stage 2 that command is registered as not implemented, so the counters are marked as NOTDONE-003 says, the number in
+  the red, and `isImplemented` of each counter in the state is `false` (decision).
 - **TESTEXP-041** (stage 2) — A click on a state's counter shows only its tests; Shift and click takes a state out or
   puts it back; a click on the first counter shows all (observed; the last inferred). The counters of the states shown
   have a frame in the accent color (observed). With a filter each counter shows how many of its tests are in view:
@@ -306,7 +320,9 @@ Each stage is useful alone, after the ones before it.
   `=` before a text asks for exactly that text (public documentation).
 - **TESTEXP-045** (stage 2) — **Sorting.** A click on a heading sorts the rows within each group: upwards, downwards,
   and with the third click by name again (observed). The heading shows an arrow (observed). Shift and click adds a
-  second heading (public documentation).
+  second heading (public documentation). A click on a heading runs `test.sort`. Until stage 2 that command is
+  registered as not implemented, so the names in the headings are drawn in the red of NOTDONE-004, and `isImplemented`
+  of each column in the state is `false` (decision).
 - **TESTEXP-046** (stage 2) — **A filter on a column.** The heading under the pointer and the sorted one have a filter
   button that opens a list of the column's values with check boxes (observed for the button; the rest public
   documentation).
@@ -488,7 +504,7 @@ Each stage is useful alone, after the ones before it.
 
   | State | Holds |
   |---|---|
-  | `test-explorer.window` | the toolbar with each button's command, tooltip, whether it is enabled and `isImplemented` (NOTDONE-006); the status line; the counters; the columns; the selection; the details as they are shown; an open menu with its rows |
+  | `test-explorer.window` | the toolbar with each button's command, tooltip, whether it is enabled and `isImplemented` (NOTDONE-006); the status line; the counters and the columns, each with `isImplemented`; the selection; the details as they are shown; where they stand and the list's share (TESTEXP-006); an open menu with its rows |
   | `test-explorer.tests` | a long state: the rows of the list in their order, groups and tests alike, each with its key, by which a command names the row (TESTEXP-110), its level, name, kind, number of tests for a group, state, whether outdated, duration, first line of the message, and for a test its fully qualified name, project, target framework, file and line; beside each of these texts, whether it was cut (TESTEXP-130) |
   | `test-explorer.run` | whether tests are being found or run; the run's number; what it is doing (building, finding, running); how many tests it covers and how many have finished; how the last run ended, with its numbers and its time; the warnings and errors of the status line |
 
@@ -504,9 +520,9 @@ Each stage is useful alone, after the ones before it.
   | `editor.run-tests`, `editor.debug-tests`, `solution-explorer.run-tests`, `solution-explorer.debug-tests` | Run Programs, as before |
   | `test.cancel` | harmless |
   | `test.clear-results`, `test.clear-all-results-in-view`, `test.clear-all-results` | harmless: the tests can be run again |
-  | `view.test-explorer`, `test.select`, `test.expand`, `test.collapse`, `test.expand-all`, `test.collapse-all`, `test.open-run-menu`, `test.open-options-menu`, `test.open-playlist-menu`, `test.open-context-menu`, `test.close-menu` | harmless |
+  | `view.test-explorer`, `test.select`, `test.expand`, `test.collapse`, `test.expand-all`, `test.collapse-all`, `test.open-run-menu`, `test.open-options-menu`, `test.open-playlist-menu`, `test.open-context-menu`, `test.close-menu`, `test.move-details-border` | harmless |
   | `test.go-to-test`, `test.go-to-stack-entry` | harmless; refused for a file an agent may not open (TESTEXP-115) |
-  | `test.clear-all-filters`, `test.group-by`, `test.search`, `test.toggle-wrap-text` | harmless; they change only what the window shows |
+  | `test.clear-all-filters`, `test.filter-by-state`, `test.sort`, `test.group-by`, `test.search`, `test.toggle-wrap-text` | harmless; they change only what the window shows |
   | `test.options` | never: it opens the options window (OPTIONS-080) |
   | `test.toggle-auto-detect-run-settings`, `test.select-run-settings-file`, `test.toggle-run-after-build`, `test.toggle-run-in-parallel`, `test.set-processor-architecture-auto`, `test.set-processor-architecture-x86`, `test.set-processor-architecture-x64`, `test.set-processor-architecture-arm64` | not decided before stage 4: they decide what later runs do |
   | `test.toggle-play-sound`, `test.open-playlist-file`, `test.add-to-playlist`, `test.open-test-log` | not decided before stage 4 |
