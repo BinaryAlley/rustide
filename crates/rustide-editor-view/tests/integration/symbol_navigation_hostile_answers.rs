@@ -9,7 +9,7 @@ use std::{
 
 use rustide_commands::CommandOutcome;
 use rustide_language::{DescriptionPart, SymbolLocation, SymbolRelation, fixtures::FakeLanguageService};
-use rustide_user_interface::{StateRegistry, StatusMessage};
+use rustide_user_interface::{StatePart, StateRegistry, StatusMessage};
 use serde_json::{Value, json};
 
 use crate::editor_fixture::EditorFixture;
@@ -180,8 +180,8 @@ fn go_to_implementation_when_the_text_changed_before_the_answer_should_show_no_r
     assert_eq!(state.get("tabTitle"), Some(&json!("Find Symbol Results")), "the window keeps the name it is registered with");
 }
 
-/// Covers GODEF-004, GODEF-014 and AGENTS.md rule 46: an answer with thousands of places lists every place in the state, in its groups, and the window
-/// draws only the rows in view.
+/// Covers GODEF-004, GODEF-014 and AGENTS.md rule 46: an answer with thousands of places lists every place in the state, in its groups and read in parts,
+/// and the window draws only the rows in view.
 #[test]
 fn go_to_implementation_when_the_answer_holds_thousands_of_places_should_list_them_all_and_draw_only_the_rows_in_view() {
     // Arrange
@@ -203,11 +203,13 @@ fn go_to_implementation_when_the_answer_holds_thousands_of_places_should_list_th
 
     // Assert
     let state = results_state(&fixture);
+    let last = StatePart::new(Some(MANY - 1), None);
+    let end = fixture.context.read(|app| StateRegistry::read_part(app, "symbol-results.window", last)).unwrap_or(Value::Null);
     let count_of = |field: &str| state.get(field).and_then(Value::as_array).map_or(0, Vec::len);
     assert_eq!(outcome, CommandOutcome::Completed);
-    assert_eq!(count_of("locations"), MANY);
+    assert_eq!(state.get("locationCount"), Some(&json!(MANY)));
     assert_eq!(state.pointer("/groups/0/count"), Some(&json!(MANY)));
-    assert_eq!(state.pointer(&format!("/locations/{}/code", MANY - 1)), Some(&json!(format!("class Shelf{}", MANY - 1))), "the order of the answer is kept");
+    assert_eq!(end.pointer("/locations/0/code"), Some(&json!(format!("class Shelf{}", MANY - 1))), "the order of the answer is kept");
     assert_eq!(state.pointer("/rows/0/code"), Some(&json!(format!("Miscellaneous Files ({MANY})"))));
     assert!((2..MANY / 10).contains(&count_of("rows")), "only the rows in view are drawn: {} of {MANY}", count_of("rows"));
 }
