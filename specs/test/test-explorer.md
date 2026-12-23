@@ -208,7 +208,27 @@ Each stage is useful alone, after the ones before it.
   other rows have none. Repeat Last Run and Debug Last Run are dimmed before the first run of the session (observed,
   operator's captures of 2026-12-22, 2026-12-22-15-28-46.png and 2026-12-22-15-30-21.png).
 - **TESTEXP-031** (stage 1) — **Ctrl+R, T in the editor** runs the test at the caret, all tests of the class when the
-  caret is in no method, and all of the file outside of a class (public documentation in part; inferred).
+  caret is in no method, and all of the file outside of a class (public documentation in part; inferred). It is the
+  command `editor.run-tests`, the row Run Tests of the editor's context menu (EDCTX-001), which the Test Explorer
+  brings, and it starts a run like every other (TESTEXP-032, TESTEXP-035, TESTEXP-110, TESTEXP-111). In detail
+  (decision):
+  - **Where the caret is** comes from the text of the active document as it is now, saved or not: from the types and
+    members that the navigation bar lists for it (DOCWELL-042). They are worked out off the UI thread.
+  - **Which tests are there** comes from the tests that were found (TESTEXP-010), by their names and their files; the
+    line that a test framework reports for a test is not used, since it says where a method begins and not where it
+    ends. A test belongs to a method when its class with its namespace has the full name of the method's type and its
+    method has the method's name; every case of the method belongs to it. A test belongs to a class when its class
+    is that class or a class inside it. A test belongs to the file when its source is in it.
+  - **The run takes the innermost** of method, class and file around the caret that holds a test. So a caret in a
+    method that is no test runs the tests of its class, and a document whose types nobody knows runs the tests of
+    its file.
+  - When none of the three holds a test, the run ends at once as one without tests (as TESTEXP-110 says of names
+    that no test has).
+  - A test that was written after the tests were last found is not known yet, so the run does not cover it until
+    tests are found in source text (TESTEXP-012, stage 3): it is found after the build of the run, and the next run
+    covers it.
+  - Without an active document that shows text the command fails and says so. It can run while a solution is open
+    and no run is going on, like Run (TESTEXP-035).
 - **TESTEXP-032** (stage 1) — **What a run does**, in this order (observed): changed documents are saved and the chosen
   tests' projects are built as [../build/building.md](../build/building.md) says; the tests are found again; they run.
   If the build fails, nothing runs, all results stay as they were, the Error List opens and both the status line and the
@@ -297,7 +317,27 @@ Each stage is useful alone, after the ones before it.
   2026-12-22-15-29-00.png). A test whose source is not known has no source line (inferred).
 - **TESTEXP-052** (stage 1) — **Stack trace**: entries in files of the solution are red links with the line and open the
   file there; others are plain text (observed; opening inferred). Parts inside the test framework are left out
-  (observed).
+  (observed). In detail (decision):
+  - **An entry** is a line of the stack trace that names a method and, after it, possibly a file and a line, as .NET
+    writes it: `at Shop.Cart.Add(Int32 price) in C:\shop\Shop\Cart.cs:line 14`. The words before the method, before
+    the file and before the number are the runtime's and differ with its language, so nothing depends on them. Every
+    other line is plain text.
+  - **A link** is an entry whose file belongs to the open solution: a file of one of its projects, or of the solution
+    itself. A file that merely lies in the solution's folder, or anywhere else, makes no link. The whole line is the
+    link, written as the test framework wrote it (TESTEXP-051), so it holds the number of the line.
+  - **Left out** are the entries whose method is in a namespace of a test framework or of the test platform: `Xunit`,
+    `NUnit`, `Microsoft.VisualStudio.TestTools`, `Microsoft.VisualStudio.TestPlatform` and `Microsoft.TestPlatform`.
+    What the runtime itself wrote of how the test was called stays, as plain text (open question 19).
+  - **The color** of a link is the theme's link color (THEMEDARK-177), in which the link of the source line is drawn
+    too. The theme has no red for links, and red text means not implemented in Rustide (THEMEDARK-108), so the red
+    is left open until it is measured and decided (open question 18).
+  - **Opening** is the command `test.go-to-stack-entry`, which a click on a link runs. It takes `entry`, the place of
+    the line among the lines shown, the first being 0, and `row` as Go To Test does. It opens the file with the caret
+    on the line, in the same way as Go To Test (TESTEXP-027). For a line that is no link it fails and says so, and
+    for an agent it is refused as TESTEXP-115 says.
+  - **State**: the details list the lines shown as `stackTraceLines`, each with its `text`, its `file` and `line`
+    when it names them, and `isLink`. `stackTrace` stays the whole text as far as it is kept (TESTEXP-130), which the
+    lines are taken from.
 - **TESTEXP-053** (stage 1) — **For a group** (observed): the heading "Group Summary", its name, "Tests in group:" with
   the number, "Total Duration:", and under "Outcomes" one line with glyph and number for each state that occurs. The
   heading is bold; a clock stands before "Total Duration:"; the numbers, the duration and the outcome lines, such as
@@ -436,7 +476,7 @@ Each stage is useful alone, after the ones before it.
   | `test.cancel` | harmless |
   | `test.clear-results`, `test.clear-all-results-in-view`, `test.clear-all-results` | harmless: the tests can be run again |
   | `view.test-explorer`, `test.select`, `test.expand`, `test.collapse`, `test.expand-all`, `test.collapse-all`, `test.open-run-menu`, `test.open-options-menu`, `test.open-playlist-menu`, `test.open-context-menu`, `test.close-menu` | harmless |
-  | `test.go-to-test` | harmless; refused for a file an agent may not open (TESTEXP-115) |
+  | `test.go-to-test`, `test.go-to-stack-entry` | harmless; refused for a file an agent may not open (TESTEXP-115) |
   | `test.clear-all-filters`, `test.group-by`, `test.search`, `test.toggle-wrap-text` | harmless; they change only what the window shows |
   | `test.options` | never: it opens the options window (OPTIONS-080) |
   | `test.toggle-auto-detect-run-settings`, `test.select-run-settings-file`, `test.toggle-run-after-build`, `test.toggle-run-in-parallel`, `test.set-processor-architecture-auto`, `test.set-processor-architecture-x86`, `test.set-processor-architecture-x64`, `test.set-processor-architecture-arm64` | not decided before stage 4: they decide what later runs do |
@@ -448,10 +488,10 @@ Each stage is useful alone, after the ones before it.
   is opened, which an agent may do only with **Open Solutions**, whose text says that a solution decides what runs when
   it is opened, and after a build or as part of a run, which need **Run Programs** (decision; open question 10). It
   never builds in order to find tests, and no command of an agent that is harmless starts it.
-- **TESTEXP-115** (stage 1) — **Files an agent may open.** `test.go-to-test` and the links of the details are refused
-  for an agent when the file is outside the solution's folder and the folders passed on the command line, whatever its
-  permissions (AGENTS.md rule 63, BUILDBASE-053). The file's path and line can still be read in the state, as a person
-  reads them in the window.
+- **TESTEXP-115** (stage 1) — **Files an agent may open.** `test.go-to-test`, `test.go-to-stack-entry` and the links of
+  the details, which run them, are refused for an agent when the file is outside the solution's folder and the folders
+  passed on the command line, whatever its permissions (AGENTS.md rule 63, BUILDBASE-053). The file's path and line can
+  still be read in the state, as a person reads them in the window.
 
 ## The language host protocol
 
@@ -743,3 +783,9 @@ to THEMEDARK-307).
       has errors), and the first sentence once more. Captures 2026-12-23-18-15-09.png and 2026-12-23-18-15-35.png.
     This matches TESTEXP-032. Not in it: the Error List takes the keyboard focus, and the aborted run counts as one
     warning at the right of the status line (see open question 7).
+18. Which red do the links of a stack trace have (TESTEXP-052)? None was measured, the theme has no red for links,
+    and red text means not implemented in Rustide (THEMEDARK-108). Default: the theme's link color (THEMEDARK-177),
+    like the link of the source line.
+19. What exactly does the product leave out of a stack trace (TESTEXP-052)? Default: only the entries whose method is
+    in a namespace of a test framework or of the test platform. What the runtime wrote of how the test was called,
+    below the test's own method, stays as plain text.
