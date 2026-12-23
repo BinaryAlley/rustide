@@ -72,6 +72,20 @@ fn dark_when_called_should_size_the_boxes_of_the_options_pages() {
     assert_eq!(theme.colors.options_wrong_input_border, theme.colors.options_new_mark, "THEMEDARK-244 is one color");
 }
 
+/// Covers THEMEDARK-248: how thick the outline of a control on an options page is, and how far the frame of a group stays away from its heading.
+#[test]
+fn dark_when_called_should_measure_the_outline_of_a_control_and_the_space_around_a_heading_on_the_options_pages() {
+    // Act
+    let theme = Theme::dark();
+
+    // Assert
+    let metrics = &theme.metrics;
+    assert_eq!((metrics.options_control_outline, metrics.options_group_heading_padding), (LogicalPixels::new(1.0), LogicalPixels::new(2.0)));
+    let between_the_outlines = metrics.options_row_height.get() - 2.0 * metrics.options_control_outline.get();
+    assert!(between_the_outlines >= metrics.options_check_box_size.get(), "a check box fits between the outline above it and the one below");
+    assert!(metrics.options_group_heading_padding < metrics.options_group_heading_start, "the frame is drawn before the heading");
+}
+
 /// Covers QUICKFIND-039: what a box over a text is drawn with grows and shrinks with the text, but its kept width and everything else stay as they are.
 #[test]
 fn over_text_at_when_given_a_factor_should_scale_only_what_the_box_is_drawn_with() {

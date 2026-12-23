@@ -673,6 +673,8 @@ const fn dark_metrics() -> ThemeMetrics {
         options_dependent_indent: LogicalPixels::new(20.0),
         options_group_inset: LogicalPixels::new(10.0),
         options_group_heading_start: LogicalPixels::new(8.0),
+        options_group_heading_padding: LogicalPixels::new(2.0),
+        options_control_outline: LogicalPixels::new(1.0),
         options_grip_size: LogicalPixels::new(12.0),
         options_box_height: LogicalPixels::new(21.0),
         options_number_box_width: LogicalPixels::new(30.0),

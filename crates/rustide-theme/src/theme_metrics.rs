@@ -640,6 +640,10 @@ pub struct ThemeMetrics {
     pub options_group_inset: LogicalPixels,
     /// The space between the left side of a group's frame and its heading.
     pub options_group_heading_start: LogicalPixels,
+    /// The space on either side of a group's heading in which its frame is not drawn (THEMEDARK-248).
+    pub options_group_heading_padding: LogicalPixels,
+    /// How thick the outline of the focused control on a page is, which is also the border of a box (THEMEDARK-245, THEMEDARK-248).
+    pub options_control_outline: LogicalPixels,
     /// The grip in the lower right corner of the options window.
     pub options_grip_size: LogicalPixels,
     /// How tall a number box and a drop-down box on a page of the options window are (THEMEDARK-341).

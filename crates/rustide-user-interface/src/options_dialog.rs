@@ -161,7 +161,9 @@ impl OptionsDialog {
             arguments: CommandArguments::default().with("setting", setting).with("value", entry.value),
         });
         let entries: Vec<MenuChoice> = entries.collect();
-        let origin = point(bounds.left(), bounds.bottom() - px(1.0));
+        // The list starts on the lower border of its box, so that the two share that line (THEMEDARK-248).
+        let outline = px(ActiveTheme::of(context).metrics.options_control_outline.get());
+        let origin = point(bounds.left(), bounds.bottom() - outline);
         let popup = context.new(|popup_context| MenuPopup::with_choices(entries, origin, window, popup_context).of_box(bounds.size.width, LIST_ENTRY_NAME));
         let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
             MenuPopupEvent::Dismissed => {

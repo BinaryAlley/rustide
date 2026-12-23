@@ -534,6 +534,10 @@ each is its own token.
 - **THEMEDARK-246** — Letters on a page that match the search: the fill of THEMEDARK-118, #006CBE, letters #FAFAFA.
 - **THEMEDARK-247** — MCP glyph in the status bar (MCPOPTIONS-016): the color of the status bar's other glyphs
   (THEMEDARK-047); its dot while a dangerous action is allowed: gold #FFE39E, the warning of THEMEDARK-184.
+- **THEMEDARK-248** — Two measures of a page that no capture gives (decision, 2026-12-23). The outline of THEMEDARK-245
+  and the border of a box are 1 px thick. A check box keeps the room for its outline while it has no focus, so its row
+  is as tall with the focus as without, and the list of a drop-down box starts on the lower border of its box, so that
+  the two share that line. The frame of a group stops 2 px before its heading and goes on 2 px after it.
 
 ### File operations in the tree
 
@@ -764,7 +768,7 @@ kept for this feature and not used yet.
 | Build system, THEMEDARK-200 to THEMEDARK-203, THEMEDARK-210 and THEMEDARK-211 | as listed | pixel runs for fills and lines, fully covered glyph pixels, operator's captures; most common pixels of published screenshots where marked |
 | Build system, the other values up to THEMEDARK-219 | as listed | not measured; taken from the controls they name |
 | Output coloring, THEMEDARK-220 to THEMEDARK-222 | as listed | not measured; contrast calculated with the formula for web pages (WCAG 2) |
-| Options window, THEMEDARK-240 to THEMEDARK-247 | as listed | not measured; taken from the controls they name |
+| Options window, THEMEDARK-240 to THEMEDARK-248 | as listed | not measured; taken from the controls they name, THEMEDARK-248 decided |
 | File operations, THEMEDARK-280 to THEMEDARK-283 | as listed | THEMEDARK-280 and THEMEDARK-281: pixels of our own captures; the others taken from the controls they name |
 | Document tab colors, THEMEDARK-290 | as listed | teal: pixel runs, operator's captures; the others: center pixel of each swatch in a published screenshot |
 | Change marks, THEMEDARK-291 | as listed | blue and dark stripes: pixel columns, operator's capture; green #107C10 and red #DF6262: pixel runs of the operator's capture of the product, 2026-12-21 |

@@ -428,7 +428,9 @@ impl PageRenderer<'_> {
         };
         let name = name_of(&shown.declared);
         let label = label_of(&shown.declared);
-        let (box_size, line_height) = (metrics.options_check_box_size, metrics.options_row_height.get() - 2.0);
+        // The outline above the label and the one below it belong to the row, with the focus and without it (THEMEDARK-248).
+        let outline_width = metrics.options_control_outline.get();
+        let (box_size, line_height) = (metrics.options_check_box_size, metrics.options_row_height.get() - 2.0 * outline_width);
         let box_name = format!("options-check-box-{name}");
         let square = outlined_check_box(shown.value == Some(true), box_name.clone(), (box_size, box_size), box_outline, box_mark)
             .debug_selector(move || box_name)
@@ -445,7 +447,7 @@ impl PageRenderer<'_> {
             .flex_row()
             .items_start()
             .gap(px(metrics.options_check_box_label_gap.get()))
-            .border_1()
+            .border(px(outline_width))
             .border_color(outline)
             .text_color(to_color(color))
             .line_height(px(line_height))
@@ -466,7 +468,8 @@ impl PageRenderer<'_> {
                 ShownHeading::CheckBox(check_box) => self.check_box(check_box),
             };
             let start = px(metrics.options_group_heading_start.get());
-            div().absolute().top(-half_line).left(start).px(px(2.0)).bg(to_color(self.theme.colors.dialog_fill)).child(contents)
+            let padding = px(metrics.options_group_heading_padding.get());
+            div().absolute().top(-half_line).left(start).px(padding).bg(to_color(self.theme.colors.dialog_fill)).child(contents)
         });
         let top = if heading.is_some() { half_line } else { px(0.0) };
         div()
