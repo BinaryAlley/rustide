@@ -54,8 +54,8 @@ pub(crate) const CANCEL_BUILD: &str = "build.cancel";
 /// How long a host that was asked to stop gets in these tests before it is ended by force.
 pub(crate) const CANCEL_LIMIT: Duration = Duration::from_millis(40);
 
-/// How long to wait for what a host brings. It only guards against a test hanging.
-const WAIT_LIMIT: Duration = Duration::from_secs(20);
+/// How long to wait for what a host brings. It only guards against a test hanging, also on a machine that is busy with other work.
+const WAIT_LIMIT: Duration = Duration::from_secs(120);
 
 /// The long state with the rows of the list (TESTEXP-112).
 pub(crate) const TESTS_STATE: &str = "test-explorer.tests";
