@@ -197,7 +197,7 @@ The stages are shared by the three specs of this folder.
   Debugging only with Run Programs (DEBUGRUN-078), and before an exit only with Exit Rustide as well (EXITING-020).
   Nothing is asked while a debugger is still being started and there is no session yet (DEBUGRUN-076), or when Rustide
   ends in a way that asks nothing (EXITING-014, EXITING-021), or when the solution of the session is closed in another
-  way, such as by opening another one: then the debugger and the program are ended with what closes, as by Stop
+  way, which no command does (DEBUGRUN-080): then the debugger and the program are ended with what closes, as by Stop
   Debugging.
   - **The answers** (decision): their ids are `stop` and `cancel`, as the ids of other questions name what the answer
     does (QUESTION-050).
@@ -388,7 +388,8 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-080** (stage 1) — **No other solution during a session** (observed 2026-12-23: the product dims these
   commands; decision for the rest). While there is a session, every command that would put another solution in the
   place of the open one is not enabled: opening a project, solution or folder, the entries of the recent ones, and
-  creating a new project as a new solution. Run all the same, by a person or an agent, with whatever arguments and
+  creating a new project as a new solution. Cloning a repository counts too as soon as it opens what it cloned; the
+  start window may show, and its entries run these commands. Run all the same, by a person or an agent, with whatever arguments and
   permissions, each fails with a message that says that a program is being debugged; nothing is opened or created, the
   open solution stays open, and the session goes on as it was. Closing the solution asks (DEBUGRUN-028). So no command
   ends a session but those that say so, and an agent ends one only with Run Programs (DEBUGRUN-078).
@@ -400,15 +401,16 @@ The stages are shared by the three specs of this folder.
   - **For an agent.** When an agent started the program or let it run on to this pause, in a session that no person
     started, opening the file counts as done by that agent (MCPOPTIONS-055): a file outside its folders or in a folder
     closed to agents (MCPOPTIONS-054, MCPOPTIONS-059) is not opened. The pause itself and the state `debug.session` are
-    the same as without that. In a session that a person started, the file is opened for the person.
+    the same as without that. In a session that a person started, the file is opened for the person. In one that an agent
+    started, whoever let the program run last counts: after a person's Continue or step it is opened for the person.
 - **DEBUGRUN-082** (stage 1) — **What a program writes is sensitive** (decision, 2026-12-23; ADR 0006, point 6). The
   output "Debug" holds what the debugged program writes and the paths of its modules, which can hold secrets. An agent
-  gets its text only while the permission **Read Program Output**, in the group of the permission Run Programs, is on;
-  it is off by default. While it is off, no state, command result or copy gives an agent any of that text or its length;
+  gets its text only while the permission **Read Program Output** (MCPOPTIONS-022), in the group of the permission Run
+  Programs, is on; it is off by default. While it is off, no state, command result, search or copy gives an agent any of that text or its length;
   what it gets instead says that the text is withheld and names the permission. The one line that tells the end of a
   session (DEBUGRUN-026) is in `debug.session` without the permission. A person is never affected.
 - **DEBUGRUN-083** (stage 1) — **The reason of a failed session is one short line** (decision, 2026-12-23). The words of
-  a debugger go into it with every line break and other control character replaced by a space, and are cut after 4,096
+  a debugger go into it with every line break (a carriage return with a line feed is one) and other control character replaced by a space, and are cut after 4,096
   characters. This holds for the status bar, the output "Debug", `debug.session` and `debug.starts` alike.
 - **DEBUGRUN-084** (stage 1) — The commands of DEBUGRUN-013 that are not implemented yet and will start, stop, pause or
   move a program name Run Programs from the moment they are registered (decision, 2026-12-23; ADR 0006).
@@ -553,6 +555,7 @@ arrangement of windows during the session was the operator's. The captures named
     title, a yellow warning triangle, one short question whether debugging is to be stopped, and the buttons Yes, which
     is the default, and No. No left the session as it was. Capture 2026-12-23-23-16-46.png. This matches DEBUGRUN-028,
     which has other words for the answers and says more.
+    *Decided (2026-12-23):* neither of the two; no other solution is opened during a session (DEBUGRUN-080).
 13. Which keys do Quick Watch... (DEBUGRUN-013) and the ten windows of DEBUGRUN-014 get whose captured shortcuts
     begin with Ctrl+D (Breakpoints, Parallel Stacks, Autos, Locals, Immediate, Call Stack, Threads, Modules, Processes,
     Registers)? In Rustide Ctrl+D by itself is Duplicate (EDITOR-106, with Ctrl+E, V as the shortcut that the menu
