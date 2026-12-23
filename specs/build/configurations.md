@@ -168,6 +168,18 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
 - **BUILDCONFIG-053** (stage 4) — A file that another program changed meanwhile is read again before writing, and only
   the changed parts are replaced. If that is not possible nothing is written, and the status bar names the file
   (decision).
+- **BUILDCONFIG-054** (stage 4) — **Saving for an agent** (decision, 2026-12-23; BUILDBASE-053, MCPOPTIONS-054,
+  MCPOPTIONS-059). A save that an agent starts writes the changed solution and project files that are in the folders
+  the agent may use, and leaves the others unwritten and still changed, whoever changed them. This holds for Save All,
+  for Save Selected Items, for the save before the agent's build (BUILD-024) and for the answer Save before the solution
+  closes.
+  - Where a file's path leads is looked up on disk right before the file is written, so a project that is reached
+    through a link leading outside is left out too.
+  - The result of Save All and of Save Selected Items is failed and names each file that its path shows to be outside,
+    with the sentence of MCPOPTIONS-059, as for a document that is left out (MCPOPTIONS-054). A file that only the disk
+    shows to be outside is named in the status bar once the save has ended (FILECMD-035).
+  - A file that was written no longer counts as changed, also when another one was left out or could not be written.
+  - When a file was left out before the solution closes, the solution stays open and the status bar names the file.
 
 ### Automation
 
@@ -199,6 +211,29 @@ Positions are main window coordinates as in MAINWIN-003, recovered from the boxe
   also has `sortColumn`, `sortDirection` (`up` or `down`, or null), `columnWidths` (the five widths in logical pixels)
   and `managerList` (the open list of the dialog, as `solutionConfiguration`, `solutionPlatform`, or an object naming
   the project and its configuration or platform list; null when none is open).
+- **BUILDCONFIG-065** (stage 4) — **A project outside the agent's folders** (decision, 2026-12-23; BUILDBASE-053,
+  MCPOPTIONS-059). The configurations and platforms of a project are written to its project file (BUILDCONFIG-050), so
+  changing them counts as changing that file, also before it is saved. An agent's command that would change them for a
+  project whose file is outside the folders the agent may use is refused: nothing changes, no question opens, and the
+  result is the sentence of MCPOPTIONS-059 with the path of the file. It does not matter how the agent reaches the
+  action (MCPOPTIONS-055): a command of BUILDCONFIG-061 that names the project, OK in a New dialog, or Rename and Remove
+  in an Edit dialog, also in a dialog that a person opened, which then stays open as it was.
+  - **A command for the whole solution** that would also change such a project is refused as a whole: it names the
+    project file and changes nothing, neither the solution nor the other projects. These are
+    `build.create-configuration` and `build.create-platform` with `createInProjects`, a removal with
+    `removeFromProjects`, and the same through the dialogs.
+  - **`build.set-project-context`** and the boxes of the grid change only the solution file (BUILDCONFIG-050), so an
+    agent may use them for every project, wherever its file lies.
+  - The solution file is checked in the same way. It lies in the solution's folder, which an agent may always use, so
+    only a folder that is closed to agents (MCPOPTIONS-054) can stand in the way.
+  - The check goes by the path of the file as the solution names it; the user interface does not ask the disk (AGENTS.md
+    rule 24). A link is followed when the file is written (BUILDCONFIG-054).
+- **BUILDCONFIG-066** (stage 4) — **An agent's answer is checked like its own command** (decision, 2026-12-23;
+  QUESTION-062). When an agent gives the answer Remove to the question of BUILDCONFIG-046 that somebody else caused,
+  removing goes on for that agent. If it would change a file outside the agent's folders (BUILDCONFIG-065), nothing is
+  removed, the status bar says why, and the same question is asked again for whoever caused it (QUESTION-022), so that
+  the person can still answer it. The agent's result says that a question is open and that nothing has been done
+  (QUESTION-064).
 
 ## Icons
 

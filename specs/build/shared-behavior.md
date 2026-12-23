@@ -167,7 +167,8 @@ both R1 and R2.
 - **BUILDBASE-053** (stage 1) — **Folders an agent may use.** A command that would open or write a file outside the
   solution's folder and the folders passed on the command line, such as opening a file of the .NET SDK named by a
   message, is refused for an agent, whatever its permissions (AGENTS.md rule 63). The message's text, path included, can
-  still be read.
+  still be read. What this means for a project that lies outside those folders is in BUILDCONFIG-054, BUILDCONFIG-065
+  and BUILDCONFIG-066 for its configurations, and in BUILD-024 for the save before a build (decision, 2026-12-23).
 - **BUILDBASE-054** (stage 1) — **Dangerous actions are off for agents** until the user turns them on by hand, which
   cannot be done yet (operator, 2026-12-18; AGENTS.md rule 63, ADR 0006). Building runs programs the solution names, so
   everything that builds, rebuilds, cleans or restores packages needs the permission **Run Programs**. Without it the

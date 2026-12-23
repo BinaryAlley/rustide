@@ -135,6 +135,11 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   reason (FILECMD-035), and nothing that is shown of the last build is removed (decision). The number the command has
   returned is not lost: `build.status` shows it as not started, with the reason. Cancelling while the files are being
   saved ends it as cancelled, and files that are saved by then stay saved (decision, 2026-12-18).
+- **BUILD-024** (stage 1) — **An agent's build and files outside its folders** (decision, 2026-12-23; BUILDBASE-053,
+  MCPOPTIONS-059). The save before a build is done for whoever builds. A changed solution or project file outside the
+  folders an agent may use is not written for it (BUILDCONFIG-054), so it counts as a file that cannot be saved, and the
+  agent's build does not start (BUILD-021): `build.status` shows it as not started, and the reason names the file with
+  the sentence of MCPOPTIONS-059. The other changed files are saved all the same.
 - **BUILD-022** (stage 1) — The user can go on editing and saving while a build runs. Whether the build still sees what
   is saved meanwhile depends on how far it is (inferred).
 - **BUILD-023** (stage 1) — **Packages are restored first** when they are missing or out of date, as part of the build
