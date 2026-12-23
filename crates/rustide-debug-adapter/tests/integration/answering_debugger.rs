@@ -6,7 +6,8 @@ use std::{collections::BTreeMap, time::Duration};
 use rustide_debug_adapter::{
     AdapterBreakpointId, AdapterRequest, AdapterResponse, BreakpointLine, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterClient, DebugAdapterError,
     DebugAdapterEvent, DebuggedThread, DebuggedThreadId, DebuggedVariable, LaunchRequest, OutputCategory, PauseReason, SourceFile, VariableScope,
-    VariableSetId, fixtures::FakeDebugAdapter,
+    VariableSetId,
+    fixtures::{FakeDebugAdapter, ReceivedMessage},
 };
 use serde_json::json;
 
@@ -253,6 +254,54 @@ fn wait_for_request_when_the_request_comes_should_return_it() {
     assert_eq!(disconnect, Some(AdapterRequest::Disconnect { should_end_program: true }));
     assert_eq!(answer, Some(Ok(AdapterResponse::Done)));
     assert!(format!("{program:?}").contains("Disconnect"), "the program shows its requests: {program:?}");
+}
+
+/// A debugger that the test takes over comes with what the client wrote to it so far, answers nothing more by itself, and says what the test makes it say.
+#[test]
+fn take_over_when_the_debugger_answers_by_itself_should_hand_it_to_the_test_with_what_it_received() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    let opened = ask(&fake_adapter, &client, AdapterRequest::initialize());
+    let program = fake_adapter.next_program().expect("the debugger that was started has a program");
+
+    // Act
+    let mut process = program.take_over().expect("the debugger is still there");
+    let received_before = process.received().to_vec();
+    let pending = client.request(AdapterRequest::Threads);
+    let received = process.receive_request();
+    let played = received.as_ref().map(|(sequence, _)| process.respond(*sequence, "threads", &json!({"threads": [{"id": 5, "name": "played"}]})).is_ok());
+
+    // Assert
+    assert_eq!(opened, Some(Ok(AdapterResponse::Done)));
+    assert!(
+        matches!(received_before.as_slice(), [ReceivedMessage::Request { request, .. }] if request == &AdapterRequest::initialize()),
+        "received before: {received_before:?}"
+    );
+    assert_eq!((received.map(|(_, request)| request), played), (Some(AdapterRequest::Threads), Some(true)));
+    let threads = AdapterResponse::Threads(vec![DebuggedThread { id: DebuggedThreadId::new(5), name: "played".to_owned() }]);
+    assert_eq!(fake_adapter.wait_for(pending), Some(Ok(threads)), "the answer is the one that the test gave");
+    assert_eq!(program.requests(), [AdapterRequest::initialize()], "the debugger answered nothing by itself after it was taken over");
+}
+
+/// A debugger that is gone cannot be taken over.
+#[test]
+fn take_over_when_the_debugger_is_gone_should_return_none() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::answering();
+    let client = fake_adapter.client();
+    let opened = ask(&fake_adapter, &client, AdapterRequest::initialize());
+    let program = fake_adapter.next_program().expect("the debugger that was started has a program");
+    program.crash();
+    let late = ask(&fake_adapter, &client, AdapterRequest::Threads);
+
+    // Act
+    let process = program.take_over();
+
+    // Assert
+    assert_eq!(opened, Some(Ok(AdapterResponse::Done)));
+    assert!(matches!(late, Some(Err(DebugAdapterError::AdapterStopped { .. }))), "answer: {late:?}");
+    assert!(process.is_none(), "a debugger that is gone was handed over: {process:?}");
 }
 
 #[test]

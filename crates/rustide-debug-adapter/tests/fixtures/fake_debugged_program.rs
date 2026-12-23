@@ -2,7 +2,10 @@
 
 use std::{
     fmt, mem,
-    sync::{Arc, mpsc::Sender},
+    sync::{
+        Arc,
+        mpsc::{self, Sender},
+    },
     time::{Duration, Instant},
 };
 
@@ -45,6 +48,8 @@ pub(crate) enum ProgramDirective {
     Exit(i64),
     /// The debugger ends without a word.
     Crash,
+    /// The debugger answers nothing more by itself and goes to the test, which plays it from here on.
+    HandOver(Sender<FakeAdapterProcess>),
 }
 
 /// The requests a debugger that answers by itself has received, and what tells a waiting test of a new one.
@@ -98,7 +103,16 @@ impl FakeDebuggedProgram {
         self.tell(ProgramDirective::Crash);
     }
 
-    /// Returns every request the debugger has received so far, oldest first.
+    /// Ends the debugger's answering by itself and returns it, so that the test plays it from here on, as a debugger that no longer does what it is asked:
+    /// what the client writes from then on stays without an answer unless the test gives one. The returned debugger holds every message the client has
+    /// written so far. A debugger is taken over once; `None` when it is gone already or does not come in time.
+    pub fn take_over(&self) -> Option<FakeAdapterProcess> {
+        let (taker, handed_over) = mpsc::channel();
+        self.tell(ProgramDirective::HandOver(taker));
+        handed_over.recv_timeout(self.wait_limit).ok()
+    }
+
+    /// Returns every request the debugger has received so far while it answered by itself, oldest first.
     pub fn requests(&self) -> Vec<AdapterRequest> {
         self.requests.0.lock().clone()
     }
@@ -147,6 +161,12 @@ pub(crate) fn serve(mut process: FakeAdapterProcess, behavior: &Mutex<FakeBehavi
                 answer(&mut process, behavior, sequence, &request, &mut program)
             }
             Served::Message(ReceivedMessage::Refusal { .. }) => Some(()),
+            Served::Directive(ProgramDirective::HandOver(taker)) => {
+                if taker.send(process).is_err() {
+                    tracing::trace!("the test no longer takes the fake debugger");
+                }
+                return;
+            }
             Served::Directive(directive) => follow(&mut process, directive),
             Served::Closed => None,
         };
@@ -317,6 +337,6 @@ fn follow(process: &mut FakeAdapterProcess, directive: ProgramDirective) -> Opti
             process.send_event("exited", &json!({"exitCode": exit_code})).ok()?;
             process.send_event("terminated", &json!({})).ok()
         }
-        ProgramDirective::Crash => None,
+        ProgramDirective::Crash | ProgramDirective::HandOver(_) => None,
     }
 }
