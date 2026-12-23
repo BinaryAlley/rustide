@@ -277,14 +277,17 @@ Each stage is useful alone, after the ones before it.
 
 ### Filtering, searching, sorting and grouping
 
-- **TESTEXP-040** (stage 1; clicking stage 2) — **Counters** show the number of all, passed, failed, skipped and not run
-  tests (observed). Those for skipped and not run are shown only while there are any; the others always (observed; a
-  failed counter of "0" beside the four others is in the operator's capture of 2026-12-22, 2026-12-22-15-28-36.png).
-  The counters stand side by side without a gap, each as wide as its number needs, and the number is written without
-  separators, such as "31641" (observed, same capture). The tooltip says the number and the state, and that Shift and
-  a click takes the state out of the list or puts it back, in our own words: "31641 tests" for the first, and for
-  the others "30504 passed tests. Shift+click hides or shows them." (observed for what the tooltips say, operator's
-  captures of 2026-12-22, 2026-12-22-15-33-41.png to 2026-12-22-15-34-20.png).
+- **TESTEXP-040** (stage 1; clicking, and what the tooltips say about it, stage 2) — **Counters** show the number of
+  all, passed, failed, skipped and not run tests (observed). Those for skipped and not run are shown only while there
+  are any; the others always (observed; a failed counter of "0" beside the four others is in the operator's capture of
+  2026-12-22, 2026-12-22-15-28-36.png). The counters stand side by side without a gap, each as wide as its number
+  needs, and the number is written without separators, such as "31641" (observed, same capture). The tooltip says the
+  number and the state, in our own words: "31641 tests" for the first, and "30504 passed tests" for the others. From
+  stage 2 on, when a click on a counter does something (TESTEXP-041), the tooltip of the others also says that Shift
+  and a click takes the state out of the list or puts it back: "30504 passed tests. Shift+click hides or shows them."
+  (observed for what the tooltips say, operator's captures of 2026-12-22, 2026-12-22-15-33-41.png to
+  2026-12-22-15-34-20.png; that the sentence comes with the click is a decision of the operator, 2026-12-23: a tooltip
+  does not promise what does nothing yet, AGENTS.md rule 30).
 - **TESTEXP-041** (stage 2) — A click on a state's counter shows only its tests; Shift and click takes a state out or
   puts it back; a click on the first counter shows all (observed; the last inferred). The counters of the states shown
   have a frame in the accent color (observed). With a filter each counter shows how many of its tests are in view:
@@ -448,8 +451,11 @@ Each stage is useful alone, after the ones before it.
 
 ### Other features
 
-- **TESTEXP-100** (stage 1) — Test Explorer offers what [code-coverage.md](code-coverage.md) lists under "What the Test
-  Explorer has to deliver", through extension points that name no feature (AGENTS.md rules 57 and 60).
+- **TESTEXP-100** (with stage 1 of [code-coverage.md](code-coverage.md); operator, 2026-12-23, before that stage 1) —
+  Test Explorer offers what [code-coverage.md](code-coverage.md) lists under "What the Test Explorer has to deliver",
+  through extension points that name no feature (AGENTS.md rules 57 and 60). It is built together with its first user
+  and not in stage 1 of the Test Explorer, because an extension point that nothing uses yet would be made for a need
+  that nobody has yet (AGENTS.md rule 35).
 
 ### Automation
 
