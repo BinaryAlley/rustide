@@ -1,6 +1,6 @@
 //! Hostile-input tests for [`rustide_containers_window::register_containers_window`]: output that no well-behaved client of a container engine prints, and
-//! clients that fail, never end or are not there (specs/containers/containers-window.md, CONTAINERS-014, CONTAINERS-016 and CONTAINERS-110 to
-//! CONTAINERS-119). Every test reads from the fake client of [`ContainersShell`]; none can reach a real one.
+//! clients that fail, never end or are not there (specs/containers/containers-window.md, CONTAINERS-014, CONTAINERS-016, CONTAINERS-026 and
+//! CONTAINERS-110 to CONTAINERS-119). Every test reads from the fake client of [`ContainersShell`]; none can reach a real one.
 
 use std::{collections::BTreeSet, time::Duration};
 
@@ -472,6 +472,37 @@ fn view_containers_when_a_field_has_the_wrong_type_should_show_the_row_without_i
         assert_eq!(column(&containers, "id"), [WEB_SHOP_ID], "case: {case}");
         assert_eq!(column(&containers, "text"), [format!("{WEB_SHOP_IMAGE} (0a1b2c3d4e5f)")], "case: {case}");
     }
+}
+
+/// Covers CONTAINERS-026 and CONTAINERS-112 (and the edge case of a label whose value holds a comma and the name of the Compose label): the project of a
+/// row comes from the value that the client prints behind the object of its line, and from nothing in the text of labels. A label whose value imitates
+/// the Compose label gives a container without a project none, moves a container of a project to no other one, and makes no group of the name it gives.
+#[test]
+fn view_containers_when_the_value_of_a_label_imitates_the_compose_label_should_leave_each_container_in_its_own_group() {
+    // Arrange
+    let shell = sample_shell();
+    let imitation = "x,com.docker.compose.project=evil";
+    let containers = [
+        (WEB_SHOP_ID, "without-a-project", format!("app={imitation}"), ""),
+        (DATABASE_ID, "imitation-first", format!("app={imitation},com.docker.compose.project=shop"), "shop"),
+        (OTHER_ID, "imitation-last", format!("com.docker.compose.project=store,zone={imitation}"), "store"),
+    ];
+    let line = |(id, name, labels, project): &(&str, &str, String, &str)| {
+        let object = json!({ "ID": id, "Image": WEB_SHOP_IMAGE, "Names": name, "State": "running", "Labels": labels });
+        format!("{object} {}", json!(project))
+    };
+    print(&shell, LIST_CONTAINERS, listing(&containers.iter().map(line).collect::<Vec<String>>()));
+
+    // Act
+    show_window(&shell);
+
+    // Assert
+    let window = shell.state(WINDOW_STATE);
+    let place = |row: &Value| if text(row, "/kind") == "group" { format!("group {}", text(row, "/text")) } else { text(row, "/id") };
+    let places: Vec<String> = rows(&shell, WINDOW_STATE).iter().map(place).collect();
+    assert_eq!(status(&shell, WINDOW_STATE), "read", "{window}");
+    assert_eq!(places, ["group shop", DATABASE_ID, "group store", OTHER_ID, "group Other Containers", WEB_SHOP_ID], "{window}");
+    assert!(!holds(&window, "evil"), "a project that only the value of another label names shows: {window}");
 }
 
 /// Covers CONTAINERS-112: output that is not UTF-8 is read with each wrong byte replaced, so the row with the wrong bytes shows, and so do the others.
