@@ -240,8 +240,14 @@ appearance is recorded here.
 
 1. In `Solution '<name>' (<n> of <m> projects)`, what does `n` count: loaded projects, or projects shown? Please
    capture a solution with one unloaded project.
+   **Observed 2026-12-23:** the projects that are loaded. With five projects, one of which cannot be loaded, the text
+   says 4 of 5; after unloading another by its menu it says 3 of 5, although all five rows are shown
+   (2026-12-23-23-25-37.png, 2026-12-23-23-33-31.png). *Differs from SETREE-012:* the solution row's text is in the
+   regular weight. The only bold text in the tree is the name of the startup project.
 2. Does the root solution row ever show a chevron? Can the user collapse the root? Please try double-clicking it and
    pressing Left Arrow on it.
+   **Observed 2026-12-23:** no chevron at any time. A double click on it and Left Arrow leave the tree as it
+   is; the root cannot be collapsed (2026-12-23-23-25-39.png, 2026-12-23-23-25-46.png).
 3. SETREE-032 records a selected row with no context menu, but its capture does not show where keyboard focus was.
    Please capture: a row selected with a click, so the tree has focus; the same row after clicking into the document
    area, so the tree has lost focus; and a hovered row with no selection. For comparison, a capture of another tool
@@ -249,26 +255,94 @@ appearance is recorded here.
    its selected row with a #383838 fill spanning the tree's width, no border and near-white text. Whether Solution
    Explorer's unfocused selection looks like that is not known. *Answered (2026-12-18), except for hover:* with focus the
    row looks as in SETREE-031; without it, it is filled #383838 with no border (THEMEDARK-122), like the other tree.
+   **Observed 2026-12-23 (hover):** a row under the pointer does not change at all, neither at once nor after 1.5
+   seconds (2026-12-23-23-25-51.png, 2026-12-23-23-25-53.png).
 4. How does multiple selection look (Ctrl+click, Shift+click)?
+   **Observed 2026-12-23:** every selected row has the full look of SETREE-031, fill and border; neighboring selected
+   rows are not joined, each keeps its own border. Ctrl+click adds a row; Shift+click selects from the row
+   clicked before it to this one, across kinds of node (a solution folder and three projects) (2026-12-23-23-25-48.png,
+   2026-12-23-23-25-49.png).
 5. Which mouse actions expand and collapse a node? *Answered (2026-12-18):* a click on the chevron always; a double
    click except on files, and on projects by default (SETREE-033, SETREE-034).
 6. Keyboard (Right and Left Arrow are decided, SETREE-034): what do numpad `+`, numpad `-`, numpad `*`, Home, End, Page
    Up and Page Down do? Does typing letters jump to a matching row (type to select), and how long is the typing pause
    before it restarts?
+   **Observed 2026-12-23:**
+   - Home and End select the first and the last row of the tree and scroll there.
+   - Page Down selects the row one page further (the selected row moved to the top and the new one stood at the bottom,
+     42 rows on) or the last row; Page Up from the last row selected the first row that was visible.
+   - Numpad `+` expands the node and numpad `-` collapses it. Numpad `*` expands the node and everything below it (tried
+     on a folder with five subfolders).
+   - Right Arrow on a file without children does nothing.
+   - Typing selects the next row, below the selected one, whose text begins with the letters typed, ignoring case, and goes
+     on from the top after the last row. Only visible rows count: nothing is expanded. Letters typed quickly add up; the
+     same letter again after the pause goes to the next match. The pause is between 0.5 and 0.7 seconds: a second letter
+     after 0.5 seconds was still added, after 0.7 seconds it began a new word.
+   (2026-12-23-23-28-04.png to 2026-12-23-23-28-13.png, 2026-12-23-23-28-27.png to 2026-12-23-23-30-00.png)
 7. Is there a horizontal scroll bar when names are wider than the tree, or is text only clipped?
+   **Observed 2026-12-23:** there is one, as soon as a visible row is wider than the tree: at the bottom, 17 px high like
+   the vertical one, with an arrow button at each end. The text is clipped at the edge without an ellipsis. Where both bars
+   show, the square between them is filled light gray (2026-12-23-23-27-57.png, 2026-12-23-23-28-05.png). *SETREE-014
+   names only the vertical bar.*
 8. Are expanded nodes and the scroll position restored when the solution is opened again?
+   **Observed 2026-12-23:** the expanded nodes are, for the most part: after an exit and a start with the same solution a
+   solution folder, its project, another project and a folder in it were expanded as before; the References node, which had
+   been expanded, was collapsed. The scroll position and the selection are not: the tree stood at its top, with the startup
+   project selected, where before it had been scrolled to its end with the last row selected. Show All Files of a project and
+   a hidden solution folder are remembered as well (before: 2026-12-23-23-49-32.png, 2026-12-23-23-49-49.png; after:
+   2026-12-23-23-51-12.png).
 9. How does the tree look with no solution open, and while a solution is loading?
+   **Observed 2026-12-23 (in part):** with no solution open the window has its title bar, the toolbar with only the wrench of
+   Properties at its left end, no search box, and below them an empty area in the background color, without any text
+   (2026-12-23-23-55-12.png). While a solution is loading: not seen, because the small sample was loaded before the window
+   could be captured. In the first moment afterwards the status glyphs were still missing and the names and icons were
+   already complete (2026-12-23-23-54-32.png).
 10. How do unloaded projects and projects that failed to load look (icon, text suffix)?
+    **Observed 2026-12-23:** both show the project's name with `(unloaded)` after it, in the same near-white as other rows.
+    The icon is not that of the kind of project but two overlapping light gray window outlines; for a project that failed to
+    load, a blue disc with a mark in it lies over the lower right corner, for one unloaded by the user it does not. Neither
+    has a status glyph.
+    - Both have a chevron. Expanding shows one row without an icon that repeats the text of the project. No
+      files are shown.
+    - The project that failed to load stands after all other projects, not in alphabetical order (Broken after Web; not
+      as SETREE-027 says). The one unloaded by the user was alone in its solution folder, so its order was not seen.
+    - *Differs from SETREE-034:* Enter on a project that failed to load expands or collapses it, and opens nothing.
+    (2026-12-23-23-32-18.png, 2026-12-23-23-33-31.png, 2026-12-23-23-34-05.png)
 11. Does a row show a tooltip on hover (for example the full path, or the full name when it is cut off)?
+    **Observed 2026-12-23:** only a row whose text is cut off: after a short time the full name appears in a tooltip over
+    the row, moved to the left as far as it must to fit on the display. Rows that show their whole text (solution, folders,
+    projects, files, a project that failed to load, a package that was not restored) show none, also after 3 seconds
+    (2026-12-23-23-31-43.png, 2026-12-23-23-30-59.png).
 12. Do numbers in names sort naturally (`File2` before `File10`) or character by character? Please capture a folder
     with `Item1`, `Item2` and `Item10`.
+    **Observed 2026-12-23:** character by character: `File1`, `File10`, `File2`; `Item1`, `Item10` to `Item19`, `Item2`,
+    `Item20`; the same for folders (`part10`, `part2`) (2026-12-23-23-27-57.png, 2026-12-23-23-28-04.png).
 13. Do files and folders that start with a dot, or with an underscore, sort before letters?
+    **Observed 2026-12-23:** yes, first the dot, then the underscore, then letters without regard to case: `.dotted.txt`,
+    `_scored.txt`, `alpha.txt`, `Beta.txt`. A leading hyphen does not count: `-dashed.txt` stands between `Beta.txt` and
+    `File1.txt`, where `dashed.txt` would be. A folder whose name begins with a dot is not in the tree of a .NET SDK-style
+    project, because such a project does not include it (2026-12-23-23-27-57.png).
 14. What does the corner badge on a C# file (a small page with an arrow) mean? Is it a file linked from outside the
     project folder?
+    **Observed 2026-12-23:** yes. A C# file added from a folder outside the project has it, over the lower left of its icon,
+    about 9 × 9 px, a white square with a dark arrow pointing up and to the right. The row shows the name given to the link
+    and stands among the project's files in alphabetical order (2026-12-23-23-26-57.png).
 15. What does the small blue arrow on a nested YAML file mean?
+    **Observed 2026-12-23 (in part):** a YAML file linked from outside has the same white square with the arrow as a C#
+    file (question 14). A small *blue* arrow was not seen on any file of this sample, so its meaning stays open.
 16. What do the four status glyphs mean (padlock, check, plus, disc)? Recorded only for later; source control is
     outside the milestone.
 17. A C# file in a Properties folder shows no chevron while other C# files do. Until code elements are supported,
     should Rustide show no chevron on any C# file? (Operator decision.)
+    **Observed 2026-12-23:** in the product every C# file of the sample had a chevron. The decision stays with the
+    operator.
 18. Does a classic (non-SDK-style) C# project show **References** instead of **Dependencies**? Please capture one.
+    **Observed 2026-12-23:** yes, **References**, as the first child and with the icon of Dependencies. It holds
+    **Analyzers** first and then the references directly, alphabetically, each with an icon of two small boxes joined by a
+    line; there are no groups for frameworks, packages and projects (2026-12-23-23-32-35.png). Other kinds of
+    reference in such a project were not tried.
 19. Does the Dependencies node look different when a package fails to restore (warning glyph)?
+    **Observed 2026-12-23:** yes. A yellow warning triangle with a dark exclamation mark, about 9 px wide, lies over the
+    lower right corner of the icon of **Dependencies**, of **Packages** and of the package itself. The texts stay as they
+    are: the package is `<name> (<version>)` with the version that was asked for. The project's own row shows nothing.
+    (2026-12-23-23-32-26.png, 2026-12-23-23-32-55.png)
