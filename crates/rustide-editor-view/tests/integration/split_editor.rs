@@ -936,6 +936,31 @@ fn zoom_list_when_the_other_pane_gets_the_focus_should_close() {
     assert_eq!(split_at(&shell.fixture, "/focusedPane"), json!("upper"));
 }
 
+/// Covers SPLIT-022 and SPLIT-018: when the split is removed and the pane whose zoom list is open is the one that goes, the list goes with it, and the
+/// keyboard is in the text of the pane that stays.
+#[test]
+fn zoom_list_when_its_pane_goes_with_the_split_should_close_and_leave_the_keyboard_in_the_text() {
+    // Arrange
+    let mut shell = SurfaceShell::new("notes.txt", &numbered_lines(200)).expect("the window can be opened");
+    shell.run(SPLIT, &[]);
+    shell.draw();
+    let in_box = zoom_box_of(&mut shell, "editor-pane-lower");
+    let arrow = point(bounds(&mut shell, "editor-pane-lower").left() + px(Theme::dark().metrics.zoom_box_width.get() - 4.0), in_box.y);
+    shell.window.simulate_click(arrow, Modifiers::none());
+    shell.draw();
+    let was_open = shell.window.debug_bounds("menu-0").is_some();
+
+    // Act
+    shell.run(REMOVE_SPLIT, &[("keep", "upper")]);
+    shell.window.simulate_input("typed ");
+    shell.draw();
+
+    // Assert
+    assert!(was_open, "the list of the lower pane's box opened");
+    assert_eq!(shell.window.debug_bounds("menu-0"), None, "the list went with its pane");
+    assert!(shell.fixture.text().starts_with("typed line 1"), "typing goes to the text, at the caret of the pane that stayed");
+}
+
 /// Covers SPLIT-022: what lies over the text, as the box in the upper right corner does, has the zoom of the pane with the focus.
 #[test]
 fn zoom_when_the_panes_have_different_zooms_should_be_that_of_the_pane_with_the_focus() {
