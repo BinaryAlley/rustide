@@ -366,6 +366,25 @@ All of this is a decision of 2026-12-18.
   path outside the solution's folder and the folders passed on the command line is refused (AGENTS.md rule 63), and so
   is one that names a folder containing such a changed file. Commands on the whole repository, such as Stage All and
   checkout, are allowed, and Commit All and pull are once GITBASE-087 allows them (operator, 2026-12-18).
+  - **By the path, not by what the command does** (decision, 2026-12-23). The commands that only change what is shown
+    are refused for such a path too: `git.select-change`, `git.toggle-changes-node`, View History
+    (`git.view-file-history`) and the other ways to ask for the history of a file. A command that is left to take its
+    path from the selected row names that row's path. The result is the sentence of MCPOPTIONS-059; nothing starts, no
+    question opens and the rows stay as they were. It is checked when the command runs, before anything is started or
+    asked, also for an operation that then waits behind another one (GITBASE-030).
+  - **Open** (decision, 2026-12-23). `git.open-changed-file` for such a file that a person has open goes to that
+    document and opens no file, as MCPOPTIONS-059 says for every way of opening. Otherwise it is refused.
+  - **`.gitignore`** (decision, 2026-12-23). A command that ignores a file in the agent's folders is refused when the
+    `.gitignore` that it would write (GITCHANGES-065) lies outside them, and the result names that file.
+  - **Another repository** (decision, 2026-12-23). `git.switch-repository` is refused for a repository whose top
+    folder lies outside the agent's folders.
+  - **Answers** (decision, 2026-12-23). An agent's answer to a question that a person caused, such as the one before
+    Undo Changes, is checked like a command of the agent itself: when it would change a file outside the agent's
+    folders, nothing is done and the question stays open for the person.
+  - **Commands that do nothing yet** answer that they are not implemented, as for everybody (GITBASE-070). Each gets
+    this check when it is implemented (decision, 2026-12-23).
+  - **Other spellings** (decision, 2026-12-23). A path that leads through the solution's folder and out of it again by
+    a parent segment (`..`) is outside, and gets the sentence of MCPOPTIONS-059 like every other.
 - **GITBASE-087** (stage 1) — **Dangerous Git actions are off for agents** unless the user has turned them on, which
   cannot be done yet (operator, 2026-12-18; AGENTS.md rule 63, ADR 0006). An agent that runs one gets a result that says
   that it did not run, which permission is missing and that only the user can turn it on; nothing changes and no
