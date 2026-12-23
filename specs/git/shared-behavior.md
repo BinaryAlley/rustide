@@ -379,15 +379,19 @@ All of this is a decision of 2026-12-18.
   - **`.gitignore`** (decision, 2026-12-23). A command that ignores a file in the agent's folders is refused when the
     `.gitignore` that it would write (GITCHANGES-065) lies outside them, and the result names that file.
   - **Another repository** (decision, 2026-12-23). `git.switch-repository` is refused for a repository whose top
-    folder lies outside the agent's folders.
+    folder lies outside the agent's folders. The repository of the open solution is the exception: an agent can always
+    switch back to it, also when its top folder lies above the solution's folder.
   - **Answers** (decision, 2026-12-23). An agent's answer to a question that a person caused, such as the one before
     Undo Changes, is checked like a command of the agent itself: when it would change a file outside the agent's
-    folders, nothing is done and the question stays open for the person. It is shown again as it was, under a new
-    number as a question whose facts have changed is (GITBASE-063), and the status bar says why nothing was done.
+    folders, nothing is done, the answer fails with the sentence of MCPOPTIONS-059, and the question stays open for the
+    person under its number (QUESTION-070). The same holds for the answer that saves changed documents before a
+    command goes on: it fails when it would save a document outside the agent's folders, and then none is saved.
   - **Commands that do nothing yet** answer that they are not implemented, as for everybody (GITBASE-070). Each gets
     this check when it is implemented (decision, 2026-12-23).
   - **Other spellings** (decision, 2026-12-23). A path that leads through the solution's folder and out of it again by
-    a parent segment (`..`) is outside, and gets the sentence of MCPOPTIONS-059 like every other.
+    a parent segment (`..`) is outside, and gets the sentence of MCPOPTIONS-059 like every other. So is a path that a
+    link leads outside: a command that changes something looks up on disk, in the background and before it starts, where
+    the path leads.
 - **GITBASE-087** (stage 1) — **Dangerous Git actions are off for agents** unless the user has turned them on, which
   cannot be done yet (operator, 2026-12-18; AGENTS.md rule 63, ADR 0006). An agent that runs one gets a result that says
   that it did not run, which permission is missing and that only the user can turn it on; nothing changes and no
