@@ -13,10 +13,10 @@ use crate::{
 #[test]
 fn list_and_prune_commands_when_made_should_be_the_fixed_command_lines() {
     // Arrange
-    let expected = ["container ls --all --no-trunc --format json", "image ls --no-trunc --format json", "container prune --force", "image prune --force"];
+    let expected = ["image ls --no-trunc --format json", "container prune --force", "image prune --force"];
 
     // Act
-    let made = [list_containers(), list_images(), prune_containers(), prune_images()].map(|arguments| arguments.join(" "));
+    let made = [list_images(), prune_containers(), prune_images()].map(|arguments| arguments.join(" "));
 
     // Assert
     assert_eq!(made, expected);
@@ -81,4 +81,15 @@ fn commands_that_name_something_when_the_name_could_be_an_option_should_refuse_i
     for arguments in made {
         assert_eq!(arguments, Err(EngineError::RefusedName));
     }
+}
+
+/// Covers CONTAINERS-106 and CONTAINERS-026: the containers are listed with the template as one argument, the sixth, although it holds spaces, braces,
+/// round brackets and backquotes.
+#[test]
+fn list_containers_when_made_should_give_the_template_as_its_sixth_argument() {
+    // Act
+    let made = list_containers();
+
+    // Assert
+    assert_eq!(made, ["container", "ls", "--all", "--no-trunc", "--format", "{{json .}} {{json (.Label `com.docker.compose.project`)}}"]);
 }

@@ -59,8 +59,8 @@ impl Agent {
         let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).map_err(|error| error.to_string())?;
         let engine = FakeEngineProgram::new().map_err(|error| error.to_string())?;
         let containers = [
-            container_line(&container_id('a'), "web-shop", "sample/web-shop:1.0", "running", "com.docker.compose.project=shop"),
-            container_line(&container_id('c'), "builder", "sample/build-tools:latest", "created", ""),
+            container_line(&container_id('a'), "web-shop", "sample/web-shop:1.0", "running", &[("com.docker.compose.project", "shop")]),
+            container_line(&container_id('c'), "builder", "sample/build-tools:latest", "created", &[]),
         ];
         let answers = [
             ("container ls", containers.concat()),

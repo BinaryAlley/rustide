@@ -24,7 +24,7 @@ use crate::{
     list_row::{ListRow, RowKind},
     list_rows::{container_rows, container_text, image_rows},
     list_tab::ListTab,
-    listing::{Listing, read_listing},
+    listing::{Listing, read_listing, read_listing_with_second_values},
     operation_log::OperationLog,
     read_state::ReadState,
     read_status::ReadStatus,
@@ -458,7 +458,8 @@ impl ContainersService {
             ListTab::Containers => {
                 let request = self.containers.begin();
                 let run = clients.read(engine_commands::list_containers());
-                let mut running = RunningRead::start("container list", run, true, |output| read_listing(&output.output, ContainerEntry::from_json));
+                let mut running =
+                    RunningRead::start("container list", run, true, |output| read_listing_with_second_values(&output.output, ContainerEntry::from_line));
                 let guard = running.take_guard();
                 let task = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
                     let answer = running.answer().await;

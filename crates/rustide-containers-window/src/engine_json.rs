@@ -2,12 +2,15 @@
 
 use std::mem;
 
-use serde_json::{Map, Value};
+use serde_json::{Deserializer, Map, Value};
 
 use crate::error::EngineError;
 
 /// How deep JSON may be nested to be read.
 pub(crate) const DEPTH_LIMIT: usize = 64;
+
+/// A line of a listing: the object that it begins with, and what stands behind the object on the line, without the spaces around that.
+pub(crate) type ObjectLine = (Map<String, Value>, String);
 
 /// Returns the value that `text` is as JSON, or `None` when it is no JSON or is nested deeper than [`DEPTH_LIMIT`].
 pub(crate) fn parse_value(text: &str) -> Option<Value> {
@@ -17,32 +20,40 @@ pub(crate) fn parse_value(text: &str) -> Option<Value> {
     serde_json::from_str(text).ok()
 }
 
-/// Returns the objects that the client printed as `output`: one on each line, or all in one list. Bytes that are no UTF-8 are replaced, and what is no object
-/// is left out.
+/// Returns the objects that the client printed as `output`, each with what stands behind it on its line, without the spaces around that: one object at
+/// the beginning of each line, or all in one list, in which nothing stands behind an object. Bytes that are no UTF-8 are replaced, and a line that does not
+/// begin with an object is left out. Output that begins like a list and is none is read line by line.
 ///
 /// # Errors
 ///
-/// Returns [`EngineError::NotUnderstood`] when the output has lines and nothing in it is an object.
-pub(crate) fn parse_objects(output: &[u8]) -> Result<Vec<Map<String, Value>>, EngineError> {
+/// Returns [`EngineError::NotUnderstood`] when the output has lines and none of them begins with an object.
+pub(crate) fn parse_lines(output: &[u8]) -> Result<Vec<ObjectLine>, EngineError> {
     let text = String::from_utf8_lossy(output);
     let text = text.trim();
-    let values: Vec<Value> = if text.starts_with('[') {
-        match parse_value(text) {
-            Some(Value::Array(values)) if values.is_empty() => return Ok(Vec::new()),
-            Some(Value::Array(values)) => values,
-            Some(_) | None => return Err(EngineError::NotUnderstood),
-        }
-    } else {
-        text.lines().filter_map(|line| parse_value(line.trim())).collect()
+    let lines: Vec<ObjectLine> = match text.starts_with('[').then(|| parse_value(text)).flatten() {
+        Some(Value::Array(values)) if values.is_empty() => return Ok(Vec::new()),
+        Some(Value::Array(values)) => values.into_iter().filter_map(object_of).map(|object| (object, String::new())).collect(),
+        Some(_) | None => text.lines().filter_map(parse_line).collect(),
     };
-    let objects: Vec<Map<String, Value>> = values
-        .into_iter()
-        .filter_map(|value| match value {
-            Value::Object(object) => Some(object),
-            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => None,
-        })
-        .collect();
-    if objects.is_empty() && !text.is_empty() { Err(EngineError::NotUnderstood) } else { Ok(objects) }
+    if lines.is_empty() && !text.is_empty() { Err(EngineError::NotUnderstood) } else { Ok(lines) }
+}
+
+/// Returns the objects that the client printed as `output`: one on each line, or all in one list. Bytes that are no UTF-8 are replaced, and a line that is
+/// no object, or that holds more than one, is left out.
+///
+/// # Errors
+///
+/// Returns [`EngineError::NotUnderstood`] when the output has lines and none of them is an object.
+pub(crate) fn parse_objects(output: &[u8]) -> Result<Vec<Map<String, Value>>, EngineError> {
+    let lines = parse_lines(output)?;
+    let has_lines = !lines.is_empty();
+    let objects: Vec<Map<String, Value>> = lines.into_iter().filter(|(_, behind)| behind.is_empty()).map(|(object, _)| object).collect();
+    if objects.is_empty() && has_lines { Err(EngineError::NotUnderstood) } else { Ok(objects) }
+}
+
+/// Returns the text that `behind` begins with as JSON, or `None` when it begins with anything else. Nothing behind that text is read.
+pub(crate) fn leading_text(behind: &str) -> Option<String> {
+    Deserializer::from_str(behind).into_iter::<String>().next()?.ok()
 }
 
 /// Returns the text that `object` holds under the first of `names` that holds a text. A field of another type counts as absent.
@@ -133,6 +144,23 @@ fn is_shallow(text: &str) -> bool {
         }
     }
     true
+}
+
+/// Returns the object that `line` begins with, when it is nested at most [`DEPTH_LIMIT`] deep, and what stands behind it on the line.
+fn parse_line(line: &str) -> Option<ObjectLine> {
+    let line = line.trim();
+    let mut values = Deserializer::from_str(line).into_iter::<Value>();
+    let Some(Ok(Value::Object(object))) = values.next() else { return None };
+    let (written, behind) = line.split_at_checked(values.byte_offset())?;
+    is_shallow(written).then(|| (object, behind.trim().to_owned()))
+}
+
+/// Returns the object that `value` is, or `None` when it is anything else.
+fn object_of(value: Value) -> Option<Map<String, Value>> {
+    match value {
+        Value::Object(object) => Some(object),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => None,
+    }
 }
 
 #[cfg(test)]

@@ -313,9 +313,9 @@ fn depth_of(row: &Value) -> usize {
 /// `shop`, and `builder`, which was made and never started and belongs to no project.
 pub(crate) fn sample_containers() -> String {
     [
-        container_line(&container_id('a'), "web-shop", "sample/web-shop:1.0", "running", "com.docker.compose.project=shop"),
-        container_line(&container_id('b'), "shop-database", "sample/database:15", "exited", "tier=data,com.docker.compose.project=shop"),
-        container_line(&container_id('c'), "builder", "sample/build-tools:latest", "created", ""),
+        container_line(&container_id('a'), "web-shop", "sample/web-shop:1.0", "running", &[("com.docker.compose.project", "shop")]),
+        container_line(&container_id('b'), "shop-database", "sample/database:15", "exited", &[("tier", "data"), ("com.docker.compose.project", "shop")]),
+        container_line(&container_id('c'), "builder", "sample/build-tools:latest", "created", &[]),
     ]
     .concat()
 }

@@ -4,12 +4,9 @@ use serde_json::{Map, Value};
 
 use crate::{
     clean_text::{LINE_LIMIT, clean_line},
-    engine_json::text_of,
+    engine_json::{leading_text, text_of},
     engine_names::checked_container_id,
 };
-
-/// The label that the Compose tool gives the containers of a project (CONTAINERS-021).
-const COMPOSE_PROJECT_LABEL: &str = "com.docker.compose.project";
 
 /// How many characters of an identifier stand for a container or an image without a name.
 pub(crate) const SHORT_ID_LENGTH: usize = 12;
@@ -27,13 +24,14 @@ pub(crate) struct ContainerEntry {
     pub(crate) image: String,
     /// Its state, as the client names it, such as `running` or `exited`.
     pub(crate) state: String,
-    /// The Compose project it belongs to, if it belongs to one.
+    /// The Compose project it belongs to, if it belongs to one: what the client gave as the value of the project's label (CONTAINERS-026).
     pub(crate) compose_project: Option<String>,
 }
 
 impl ContainerEntry {
     /// Returns the container that `object`, an object of the client's listing, describes, or `None` when it names no identifier (CONTAINERS-112). A field
-    /// of another type than expected counts as absent.
+    /// of another type than expected counts as absent. The container has no project: nothing in the object says which one it belongs to, because the
+    /// labels stand there as one text, in which the value of one label can look like another label (CONTAINERS-026).
     pub(crate) fn from_json(object: &Map<String, Value>) -> Option<Self> {
         let printed_id = text_of(object, &["ID", "Id"])?;
         let id = clean_line(printed_id, LINE_LIMIT);
@@ -52,8 +50,17 @@ impl ContainerEntry {
             name,
             image: text_of(object, &["Image"]).map_or_default(|image| clean_line(image, LINE_LIMIT)),
             state: text_of(object, &["State"]).map_or_default(|state| clean_line(state, LINE_LIMIT)),
-            compose_project: compose_project(object.get("Labels")),
+            compose_project: None,
         })
+    }
+
+    /// Returns the container that a line of the client's listing describes: `object` is the object that the line begins with, and `behind` what stands
+    /// behind it, which is the value of the Compose project's label as a JSON text (CONTAINERS-106). The object alone decides whether there is a
+    /// container. Its project is that text, cleaned and cut like a name; without such a text, or with an empty one, it has none, and nothing behind
+    /// the text is read (CONTAINERS-026, CONTAINERS-112).
+    pub(crate) fn from_line(object: &Map<String, Value>, behind: &str) -> Option<Self> {
+        let project = leading_text(behind).map(|project| clean_line(&project, LINE_LIMIT)).filter(|project| !project.trim().is_empty());
+        Self::from_json(object).map(|entry| Self { compose_project: project, ..entry })
     }
 
     /// Returns the name that stands for the container: its name, or the first twelve characters of its identifier when it has none.
@@ -89,19 +96,6 @@ impl ContainerEntry {
 /// Returns the first twelve characters of the identifier `id`, or all of it when it is shorter.
 pub(crate) fn short_id(id: &str) -> &str {
     id.char_indices().nth(SHORT_ID_LENGTH).map_or(id, |(end, _)| id.get(..end).unwrap_or(id))
-}
-
-/// Returns the Compose project that `labels` name, cleaned: the client prints the labels as one text of `name=value` with commas between them, or as an
-/// object.
-fn compose_project(labels: Option<&Value>) -> Option<String> {
-    let project = match labels? {
-        Value::String(labels) => {
-            labels.split(',').find_map(|label| label.split_once('=').filter(|(name, _)| *name == COMPOSE_PROJECT_LABEL)).map(|(_, value)| value)
-        }
-        Value::Object(labels) => labels.get(COMPOSE_PROJECT_LABEL).and_then(Value::as_str),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) => None,
-    }?;
-    Some(clean_line(project, LINE_LIMIT)).filter(|project| !project.trim().is_empty())
 }
 
 #[cfg(test)]

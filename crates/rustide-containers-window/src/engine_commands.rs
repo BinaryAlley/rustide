@@ -6,12 +6,17 @@ use crate::{
     error::EngineError,
 };
 
+/// The template that the client prints each container with: the object that it prints for the format `json`, a space, and the value of the label of
+/// the Compose project as a JSON text, which is empty for a container without that label (CONTAINERS-026, CONTAINERS-106). It is one argument of the
+/// client, with its spaces. The value comes from the client's own reading of the labels, so no other label can pass for it.
+const CONTAINER_LINE_TEMPLATE: &str = "{{json .}} {{json (.Label `com.docker.compose.project`)}}";
+
 /// How many lines of a log the client is asked for (CONTAINERS-080).
 const LOG_LINES: &str = "1000";
 
-/// Returns the arguments that list all containers, also those that do not run (CONTAINERS-020).
+/// Returns the arguments that list all containers, also those that do not run, each with the project it belongs to (CONTAINERS-020, CONTAINERS-026).
 pub(crate) fn list_containers() -> Vec<String> {
-    arguments(&["container", "ls", "--all", "--no-trunc", "--format", "json"])
+    arguments(&["container", "ls", "--all", "--no-trunc", "--format", CONTAINER_LINE_TEMPLATE])
 }
 
 /// Returns the arguments that list the images as the client lists them by default (CONTAINERS-033).

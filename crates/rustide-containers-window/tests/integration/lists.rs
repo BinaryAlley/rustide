@@ -1,16 +1,53 @@
 //! Tests of the two lists of the Containers window: when they are read, how they are grouped and named, and what stands in their place.
 
+use std::collections::BTreeSet;
+
 use rustide_commands::CommandOutcome;
-use rustide_containers_window::fixtures::{FakeEngineAnswer, container_id, container_line, image_id, image_line};
-use serde_json::{Value, json};
+use rustide_containers_window::{
+    EngineLimits,
+    fixtures::{FakeEngineAnswer, container_id, container_line, image_id, image_line},
+};
+use serde_json::{Deserializer, Value, json};
 
 use crate::containers_shell::{ContainersShell, DETAILS_STATE, WINDOW_STATE, rows_of, sample_containers};
 
 /// The arguments that the client gets to list the containers.
-const LIST_CONTAINERS: &str = "container ls --all --no-trunc --format json";
+const LIST_CONTAINERS: &str = "container ls --all --no-trunc --format {{json .}} {{json (.Label `com.docker.compose.project`)}}";
+
+/// The template that tells the client what to print for each container: one argument, although it holds spaces (CONTAINERS-106).
+const CONTAINER_LINE_TEMPLATE: &str = "{{json .}} {{json (.Label `com.docker.compose.project`)}}";
 
 /// The arguments that the client gets to list the images.
 const LIST_IMAGES: &str = "image ls --no-trunc --format json";
+
+/// Returns each listed container as the text of the group that it stands in and its name.
+fn containers_in_groups(shell: &ContainersShell) -> BTreeSet<(String, String)> {
+    let mut group = String::new();
+    let mut containers = BTreeSet::new();
+    for row in rows_of(&shell.state(WINDOW_STATE)) {
+        let text_of = |field: &str| row.get(field).and_then(Value::as_str).unwrap_or_default().to_owned();
+        if text_of("kind") == "group" {
+            group = text_of("text");
+        } else {
+            containers.insert((group.clone(), text_of("name")));
+        }
+    }
+    containers
+}
+
+/// Returns the text of labels in the object that `line`, a line of the client's listing of containers, begins with.
+fn label_text(line: &str) -> Option<String> {
+    let object = Deserializer::from_str(line).into_iter::<Value>().next()?.ok()?;
+    object.get("Labels").and_then(Value::as_str).map(str::to_owned)
+}
+
+/// Returns the line of a listing of containers for a container called `name`, the `number`th of its listing, with `behind` behind its object. The labels in
+/// the object name the Compose project `forged`, which must count for nothing (CONTAINERS-026).
+fn line_with(number: usize, name: &str, behind: &[u8]) -> Vec<u8> {
+    let labels = "com.docker.compose.project=forged";
+    let object = json!({ "ID": format!("{number:064x}"), "Names": name, "Image": "sample/web-shop:1.0", "State": "running", "Labels": labels });
+    [object.to_string().as_bytes(), behind, b"\n"].concat()
+}
 
 /// Covers CONTAINERS-012: nothing is read before the window is shown for the first time, and then only the selected list.
 #[test]
@@ -131,8 +168,8 @@ fn refresh_when_the_engine_has_other_containers_should_show_them_and_keep_the_se
     let shell = ContainersShell::with_samples().expect("the shell can be set up");
     shell.show();
     shell.select_container("web-shop");
-    let renamed = container_line(&container_id('a'), "web-shop-2", "sample/web-shop:1.0", "exited", "");
-    let other = container_line(&container_id('d'), "cache", "sample/cache:7", "running", "");
+    let renamed = container_line(&container_id('a'), "web-shop-2", "sample/web-shop:1.0", "exited", &[]);
+    let other = container_line(&container_id('d'), "cache", "sample/cache:7", "running", &[]);
 
     // Act
     shell.answer("container ls", [renamed, other.clone()].concat());
@@ -372,4 +409,145 @@ fn commands_that_change_nothing_in_the_engine_when_run_by_an_agent_should_work_a
     // Assert
     assert_eq!([shown, selected, refreshed], [CommandOutcome::Completed, CommandOutcome::Completed, CommandOutcome::Completed]);
     assert_eq!(shell.state(WINDOW_STATE)["selected"]["name"], json!("web-shop"));
+}
+
+/// Covers CONTAINERS-106 and CONTAINERS-010: the template of the listing reaches the client as one argument, although it holds spaces, braces, round
+/// brackets and backquotes.
+#[test]
+fn show_when_the_containers_are_listed_should_give_the_client_the_template_as_one_argument() {
+    // Arrange
+    let shell = ContainersShell::with_samples().expect("the shell can be set up");
+
+    // Act
+    shell.show();
+
+    // Assert
+    let runs = shell.engine.argument_lists().expect("the runs of the fake client can be read");
+    assert_eq!(runs, [["container", "ls", "--all", "--no-trunc", "--format", CONTAINER_LINE_TEMPLATE]]);
+}
+
+/// Covers CONTAINERS-026 and its edge case: the group of a row comes from the value that the client gives for exactly the Compose label. A comma and the
+/// name of that label inside the value of another label put a container into no project, although the client prints the same text of labels for it as for
+/// a container that has both labels.
+#[test]
+fn show_when_the_value_of_another_label_holds_the_compose_label_should_not_put_the_container_into_that_project() {
+    // Arrange
+    let forged = container_line(&container_id('a'), "forged", "sample/web-shop:1.0", "running", &[("app", "x,com.docker.compose.project=evil")]);
+    let honest = container_line(&container_id('b'), "honest", "sample/web-shop:1.0", "running", &[("app", "x"), ("com.docker.compose.project", "evil")]);
+    let shell = ContainersShell::new().expect("the shell can be set up");
+    shell.answer("container ls", [forged.as_str(), honest.as_str()].concat());
+
+    // Act
+    shell.show();
+
+    // Assert
+    assert_eq!(label_text(&forged), Some("app=x,com.docker.compose.project=evil".to_owned()));
+    assert_eq!(label_text(&forged), label_text(&honest), "the client prints the same text of labels for both");
+    assert_eq!(shell.row_texts(), ["evil", "  sample/web-shop:1.0 (honest)", "Other Containers", "  sample/web-shop:1.0 (forged)"]);
+}
+
+/// Covers CONTAINERS-112 and CONTAINERS-026: the object of a line alone decides whether there is a row, and the row has no project when nothing stands
+/// behind the object, when what stands there is no JSON text, and when the text is empty once it is cleaned.
+#[test]
+fn show_when_the_value_behind_an_object_is_missing_or_no_text_should_list_the_container_without_a_project() {
+    // Arrange
+    let deep = format!(" {}\"shop\"{}", "[".repeat(200), "]".repeat(200));
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("nothing", Vec::new()),
+        ("spaces", b"   ".to_vec()),
+        ("a number", b" 42".to_vec()),
+        ("null", b" null".to_vec()),
+        ("true", b" true".to_vec()),
+        ("a list", b" [\"shop\"]".to_vec()),
+        ("an object", b" {\"project\":\"shop\"}".to_vec()),
+        ("a word", b" shop".to_vec()),
+        ("a text that does not end", b" \"shop".to_vec()),
+        ("a text in single quotes", b" 'shop'".to_vec()),
+        ("an empty text", b" \"\"".to_vec()),
+        ("a text of spaces", b" \"   \"".to_vec()),
+        ("a text of what cleaning removes", b" \"\\u001b[31m\\u202e\"".to_vec()),
+        ("a list nested deeper than Rustide reads", deep.into_bytes()),
+        ("bytes that are no text", b" \xff\xfe".to_vec()),
+    ];
+    let output: Vec<u8> = cases.iter().enumerate().flat_map(|(number, (case, behind))| line_with(number, case, behind)).collect();
+    let shell = ContainersShell::new().expect("the shell can be set up");
+    shell.answer("container ls", output);
+
+    // Act
+    let shown = shell.show();
+
+    // Assert
+    let expected: BTreeSet<(String, String)> = cases.iter().map(|(case, _)| ("Other Containers".to_owned(), (*case).to_owned())).collect();
+    assert_eq!(shown["status"], json!("read"), "{shown}");
+    assert_eq!(containers_in_groups(&shell), expected);
+}
+
+/// Covers CONTAINERS-026 and CONTAINERS-112: the project of a row is the text behind the object, with wrong bytes replaced, cleaned and cut like a name
+/// (CONTAINERS-113), and nothing behind that text is read.
+#[test]
+fn show_when_a_text_stands_behind_an_object_should_take_the_project_from_it_and_read_nothing_behind_it() {
+    // Arrange
+    let long = format!(" \"{}\"", "p".repeat(2_000));
+    let cases: Vec<(&str, Vec<u8>, String)> = vec![
+        ("the text alone", b" \"shop\"".to_vec(), "shop".to_owned()),
+        ("no space before the text", b"\"shop\"".to_vec(), "shop".to_owned()),
+        ("spaces and a tab around the text", b"  \t \"shop\"  ".to_vec(), "shop".to_owned()),
+        ("another text behind it", b" \"shop\" \"other\"".to_vec(), "shop".to_owned()),
+        ("a word behind it", b" \"shop\" and more".to_vec(), "shop".to_owned()),
+        ("an object behind it", b" \"shop\"{\"ID\":\"ghost\"}".to_vec(), "shop".to_owned()),
+        ("half a text behind it", b" \"shop\" \"other".to_vec(), "shop".to_owned()),
+        ("an escape sequence in it", b" \"web\\u001b[31mshop\"".to_vec(), "webshop".to_owned()),
+        ("a character that turns the text around in it", " \"data\u{202e}base\"".as_bytes().to_vec(), "database".to_owned()),
+        ("a line break and a tab written in it", b" \"build\\n\\ttools\"".to_vec(), "build tools".to_owned()),
+        ("a wrong byte in it", b" \"ca\xffche\"".to_vec(), "ca\u{fffd}che".to_owned()),
+        ("more characters than a name keeps", long.into_bytes(), format!("{}...", "p".repeat(1_024))),
+        ("the text of two labels in it", b" \"a=b,com.docker.compose.project=c\"".to_vec(), "a=b,com.docker.compose.project=c".to_owned()),
+    ];
+    let output: Vec<u8> = cases.iter().enumerate().flat_map(|(number, (case, behind, _))| line_with(number, case, behind)).collect();
+    let shell = ContainersShell::new().expect("the shell can be set up");
+    shell.answer("container ls", output);
+
+    // Act
+    let shown = shell.show();
+
+    // Assert
+    let expected: BTreeSet<(String, String)> = cases.iter().map(|(case, _, project)| (project.clone(), (*case).to_owned())).collect();
+    assert_eq!(shown["status"], json!("read"), "{shown}");
+    assert_eq!(containers_in_groups(&shell), expected);
+}
+
+/// Covers CONTAINERS-112: a client that prints all containers as one list of objects, without a value behind each, gives rows without projects, whatever
+/// the labels of the objects say.
+#[test]
+fn show_when_the_client_prints_one_list_of_objects_should_list_the_containers_without_projects() {
+    // Arrange
+    let listed = json!([
+        { "Id": container_id('a'), "Names": "web-shop", "Image": "sample/web-shop:1.0", "State": "running", "Labels": { "com.docker.compose.project": "shop" } },
+        { "Id": container_id('b'), "Names": "builder", "Image": "sample/build-tools:latest", "State": "created", "Labels": "com.docker.compose.project=shop" },
+    ]);
+    let shell = ContainersShell::new().expect("the shell can be set up");
+    shell.answer("container ls", listed.to_string());
+
+    // Act
+    shell.show();
+
+    // Assert
+    assert_eq!(shell.row_texts(), ["Other Containers", "  sample/build-tools:latest (builder)", "  sample/web-shop:1.0 (web-shop)"]);
+}
+
+/// Covers CONTAINERS-111 with CONTAINERS-112: the value behind an object counts toward the size that Rustide reads, so a listing that it makes longer
+/// than that is thrown away as a whole.
+#[test]
+fn show_when_the_value_behind_an_object_makes_the_listing_longer_than_the_limit_should_show_nothing_of_it() {
+    // Arrange
+    let object = json!({ "ID": container_id('a'), "Names": "web-shop" });
+    let shell = ContainersShell::with_limits(EngineLimits { output_bytes: 4_096, ..EngineLimits::default() }).expect("the shell can be set up");
+    shell.answer("container ls", format!("{object} \"{}\"\n", "p".repeat(8_192)));
+
+    // Act
+    let shown = shell.show();
+
+    // Assert
+    assert_eq!((shown["status"].clone(), shown["rowCount"].clone()), (json!("failed"), json!(0)));
+    assert_eq!(shown["message"], json!("The container engine's client printed more than Rustide reads, so nothing is shown."));
 }

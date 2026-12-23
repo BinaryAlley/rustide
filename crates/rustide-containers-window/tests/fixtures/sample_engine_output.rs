@@ -13,15 +13,24 @@ pub fn image_id(digit: char) -> String {
     format!("sha256:{}", container_id(digit))
 }
 
+/// The label that the Compose tool gives the containers of a project, whose value the listing of containers prints behind each object.
+const COMPOSE_PROJECT_LABEL: &str = "com.docker.compose.project";
+
 /// Returns the line that the client's listing of containers prints for the container `id` called `name`, which was made from `image`, is in `state` and
-/// carries `labels`, written as `name=value` with commas between them.
-pub fn container_line(id: &str, name: &str, image: &str, state: &str, labels: &str) -> String {
+/// carries `labels`, each a name and its value. The line is what the template of the listing gives: the object that describes the container, in which the
+/// labels are one text of `name=value`, sorted, with commas between them, then a space, then the value of the label of the Compose
+/// project as a JSON text, which is empty for a container without that label.
+pub fn container_line(id: &str, name: &str, image: &str, state: &str, labels: &[(&str, &str)]) -> String {
+    let mut written: Vec<String> = labels.iter().map(|(label, value)| format!("{label}={value}")).collect();
+    written.sort_unstable();
+    let label_text = written.join(",");
+    let project = labels.iter().find(|(label, _)| *label == COMPOSE_PROJECT_LABEL).map_or("", |(_, value)| *value);
     let line = json!({
         "Command": "\"dotnet WebShop.dll\"",
         "CreatedAt": "2026-12-01 10:00:00 +0000 UTC",
         "ID": id,
         "Image": image,
-        "Labels": labels,
+        "Labels": label_text,
         "LocalVolumes": "0",
         "Mounts": "",
         "Names": name,
@@ -32,7 +41,7 @@ pub fn container_line(id: &str, name: &str, image: &str, state: &str, labels: &s
         "State": state,
         "Status": "Up 2 hours",
     });
-    format!("{line}\n")
+    format!("{line} {}\n", json!(project))
 }
 
 /// Returns the line that the client's listing of images prints for the image `id` with the name `repository` and the tag `tag`. An image without a name has
