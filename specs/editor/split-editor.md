@@ -275,9 +275,17 @@ y 93 to 114 of the captures, the text begins at y 115 and the editor ends at y 9
    status bar said that a build had started and the Output window slid into view with the focus. No row of the Window
    menu goes to the other pane. The keyboard page of the options was not opened, so the question stays open; a click
    into the other pane is the way that was seen to work (answer 13).
+   Looked at again later the same day: the Window menu of a split editor has no such row (2026-12-23-23-03-01.png), and
+   the keyboard page was left closed again.
 4. Is the zoom one for both panes, or one per pane as the two zoom boxes could mean? *Answered (operator,
    2026-12-23):* one per pane (SPLIT-022).
 5. Are collapsed regions one state for both panes, or one per pane?
+   **Observed 2026-12-23:** One per pane. In a split editor with nothing collapsed, collapsing the second method in the
+   lower pane left it expanded in the upper one, and collapsing the first method in the upper pane then left it expanded
+   in the lower one. Captures 2026-12-23-23-01-34.png and 2026-12-23-23-01-37.png. When the split was removed, the
+   remaining pane kept its own collapsed regions and the other pane's were gone (2026-12-23-23-01-50.png). A new pane
+   begins with the regions collapsed that are collapsed in the editor it is split from (2026-12-23-23-02-15.png).
+   *Differs from SPLIT-015*, in which the panes share which regions are collapsed.
 6. Which pane stays after Window > Remove Split: the one with the focus, or always the same one?
    **Observed 2026-12-23:** The one with the focus. With the focus in the upper pane (first line 113, caret Ln: 120,
    Ch: 5; the lower pane at line 250), Remove Split left one pane with first line 113 and the caret at Ln: 120, Ch: 5.
@@ -287,6 +295,14 @@ y 93 to 114 of the captures, the text begins at y 115 and the editor ends at y 9
    2026-12-23-17-48-09.png (after). This matches the decision in SPLIT-018.
 7. What does a double click on the divider do, and does the split button come back anywhere while the editor is
    split?
+   **Observed 2026-12-23:** A double click on the divider removes the split. The pane with the focus stays, as with
+   Remove Split (answer 6): with the focus in the upper pane (caret Ln: 1, Ch: 1) that pane was left, with its caret and
+   its collapsed regions (2026-12-23-23-01-37.png before, 2026-12-23-23-01-50.png after); with the focus in the lower
+   pane (caret Ln: 17, Ch: 39) the lower one was left with its caret (2026-12-23-23-02-15.png before,
+   2026-12-23-23-02-18.png after). The spec names no double click on the divider (it is out of scope there).
+   While the editor is split, no split button is shown anywhere: the upper pane's scroll bar takes its place in the
+   navigation bar's row, and the lower pane has none. It is back as soon as the split is removed. This matches
+   SPLIT-009.
 8. The pointer shape over the split button and over the divider.
    **Observed 2026-12-23, for the divider:** The up-and-down resize shape, over a band 6 px high: y 533 to 538 where
    the upper pane's bottom bar ends at y 532 and the lower pane's text begins at y 539 (5 rows of #1F1F1F and one of
@@ -294,6 +310,11 @@ y 93 to 114 of the captures, the text begins at y 115 and the editor ends at y 9
    below it, over the lower pane's text, the text shape. In a window only 325 px high the band was the lower 5 px
    (y 176 to 180) of a divider drawn 6 px high, and the arrow reached one row into it.
    This matches SPLIT-016 and SPLIT-008. The split button was not looked at.
+   **Observed 2026-12-23, for the split button:** The plain arrow, over the whole button and the scroll bar below it (x
+   1436 to 1460 and y 90 to 120 were gone over pixel by pixel), although the button can be dragged down. The button
+   brightens under the pointer (from #2E2E2E to #3D3D3D, its glyph from #D6D6D6 to #FAFAFA), and its tooltip shows after less than a second, below and right of the pointer.
+   Capture 2026-12-23-23-00-43.png. A single click on the button did nothing (2026-12-23-23-02-02.png), which matches
+   SPLIT-003.
 9. With different zooms in the two panes, how high is the empty room of a peek view in the pane that does not show
    the view: the same rows, as here, or the same height in pixels, which would take rows of its own for each pane?
 10. After Window > Split, which pane has the caret and the keyboard focus, and where does the divider stand?
@@ -309,6 +330,13 @@ y 93 to 114 of the captures, the text begins at y 115 and the editor ends at y 9
     2026-12-23-17-37-08.png, 2026-12-23-17-48-36.png and 2026-12-23-17-50-32.png.
     *Differs from SPLIT-004* in what the two halves are: it takes them from SPLIT-002, where both panes get the same
     height. The double click on the split button itself (SPLIT-002) was not tried.
+    **Observed 2026-12-23, the double click on the split button:** The same as Window > Split, to the pixel: in the
+    maximized window the upper pane with its bar took y 115 to 532 (418 px), the divider y 533 to 538, and the lower
+    pane with its bar y 539 to 983 (445 px). The lower pane kept the caret (Ln: 16, Ch: 5) and the keyboard focus, and
+    the upper pane's caret stood at Ln: 1, Ch: 1, the first line in view. In a second try the Down key, pressed three
+    times, moved the lower caret from Ln: 17 to Ln: 20 and left the upper one where it was. Captures
+    2026-12-23-23-01-18.png and 2026-12-23-23-02-59.png. *Differs from SPLIT-002*, where both panes get the
+    same height; here the upper one is 27 px lower.
 11. What does a press and release on the divider do when the pointer does not move?
     **Observed 2026-12-23:** Nothing. Captures taken before the press, while the button was held for 0.7 s and after
     the release are the same pixel for pixel, but for the caret's blinking; the divider gets no highlight while
