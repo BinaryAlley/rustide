@@ -717,7 +717,7 @@ fn render_when_the_tab_list_is_open_should_paint_its_rows_in_the_colors_of_the_t
 
     // Assert
     let list_fill = Some(to_color(Theme::dark().colors.document_tab_list_fill));
-    assert_eq!(highlighted, (tab_color("volt"), tab_color("volt")), "the row under the pointer");
+    assert_eq!(highlighted, (tab_color("volt"), Some(to_color(POINTED_FILL))), "the row under the pointer");
     assert_eq!(other, (tab_color("gray"), list_fill), "another row");
     assert_eq!(highlighted_without.1, Some(to_color(UNCOLORED_FILL)), "the row under the pointer, without a color");
     assert_ne!(highlighted_without.0, tab_color("volt"), "it has no stripe");
