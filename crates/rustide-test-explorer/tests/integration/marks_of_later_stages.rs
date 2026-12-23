@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui::{Bounds, Pixels, VisualTestContext};
+use gpui::{App, Bounds, Pixels, VisualTestContext};
 use rustide_commands::{Command, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{CommandDispatcher, to_color};
@@ -26,7 +26,7 @@ fn marks(shell: &TestExplorerShell, field: &str) -> Vec<Value> {
 fn implement(shell: &TestExplorerShell, command: &'static str) {
     let registered = shell.context.update(|app| CommandDispatcher::register(app, Command::new(CommandId::new(command), "Built"), Some(Rc::new(|_, _| Ok(())))));
     assert!(registered.is_ok(), "{command}: {registered:?}");
-    shell.context.update(|app| app.refresh_windows());
+    shell.context.update(App::refresh_windows);
     shell.context.run_until_parked();
 }
 

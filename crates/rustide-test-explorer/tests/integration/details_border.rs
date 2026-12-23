@@ -13,6 +13,7 @@ const BORDER: &str = "test-explorer-details-border";
 const MOVE: &str = "test.move-details-border";
 
 /// Returns the shell with tests, and its window, which is `width` wide.
+#[expect(clippy::expect_used, reason = "a shell that cannot be set up must fail the test that needs it")]
 fn open_with_width(width: f32) -> (TestExplorerShell, VisualTestContext) {
     let mut shell = TestExplorerShell::with_sample_tests().expect("the shell can be set up");
     let window = shell.open_window();
