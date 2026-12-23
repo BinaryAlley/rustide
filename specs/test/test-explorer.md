@@ -167,7 +167,20 @@ Each stage is useful alone, after the ones before it.
   shows the clock or the ring (observed).
 - **TESTEXP-025** (stage 1) — **Outdated results.** When a run has built a project again, the results of its tests that
   are not from this run are drawn as outdated, and stay so after the run (observed). Editing alone does not make results
-  outdated (observed). They keep their state, and filters treat them like others (inferred).
+  outdated (observed). They keep their state, and filters treat them like others (inferred). In detail (decision,
+  operator, 2026-12-23):
+  - **Built again** is a project that a build started and built with success. A project that the build left as up to
+    date (BUILD-011, BUILD-012), skipped or failed on is not built again: the files that its tests run from are those
+    of before.
+  - **Every build counts**, the one of a run and one that somebody started by command, and also one that failed or was
+    cancelled later on, for the projects that it had built again by then.
+  - **Who says so.** The feature that builds names the projects that a build built again when it tells the other
+    features that the build has ended (the contract is in the API documentation of `SolutionBuilds`, AGENTS.md rule
+    57). A feature that builds and cannot tell which projects it left as they were names every project that the build
+    covered.
+  - **What becomes outdated** are the results that the tests of these projects have at that moment, for whichever
+    target framework. The results that the run brings afterwards are new. A build that names no project makes nothing
+    outdated.
 - **TESTEXP-026** (stage 1) — Selection, keyboard and folding are as in the Solution Explorer tree
   ([../solution-explorer/tree.md](../solution-explorer/tree.md)) (inferred). Several rows can be selected with Ctrl and
   Shift (inferred). Ctrl+Right Arrow and Ctrl+Left Arrow expand and collapse a group with all groups in it (observed as
@@ -234,7 +247,8 @@ Each stage is useful alone, after the ones before it.
 - **TESTEXP-032** (stage 1) — **What a run does**, in this order (observed): changed documents are saved and the chosen
   tests' projects are built as [../build/building.md](../build/building.md) says; the tests are found again; they run.
   If the build fails, nothing runs, all results stay as they were, the Error List opens and both the status line and the
-  status bar say so (observed). A build that somebody cancelled with the build's own Cancel counts the same, which is
+  status bar say so (observed); only the results of a project that this build had built again before it failed are
+  outdated from then on (TESTEXP-025, decision). A build that somebody cancelled with the build's own Cancel counts the same, which is
   why the sentence says that the build did not succeed; Cancel of the Test Explorer during the build ends the run as
   cancelled (decision). Without a feature that builds, the tests run from the files as they are (decision).
 - **TESTEXP-033** (stage 1) — **Results appear as they arrive**: each test's row, the groups above it, the counters, the
