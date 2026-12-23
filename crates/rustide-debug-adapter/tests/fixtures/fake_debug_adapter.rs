@@ -30,9 +30,9 @@ use crate::{
 };
 
 /// How long the fake waits for something a client should do before it reports that it did not happen. It only guards
-/// against a test hanging, and is generous enough that a correct client always makes it; no test asserts how long
-/// anything takes.
-const DEFAULT_WAIT_LIMIT: Duration = Duration::from_secs(10);
+/// against a test hanging, and is generous enough that a correct client always makes it, on a machine that is busy with
+/// other work too; no test asserts how long anything takes.
+const DEFAULT_WAIT_LIMIT: Duration = Duration::from_secs(120);
 
 /// How long [`FakeDebugAdapter::wait_until`] lets pass before it looks again.
 const LOOK_INTERVAL: Duration = Duration::from_millis(5);
