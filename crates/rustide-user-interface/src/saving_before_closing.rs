@@ -186,13 +186,23 @@ fn save_changed_files_and_close(solution: &Entity<SolutionService>, app: &mut Ap
 ///
 /// Returns why nothing happened: a question or the options window is open.
 pub(crate) fn exit_or_ask(documents: &Entity<DocumentWell>, app: &mut App) -> Result<(), String> {
+    check_can_exit(app)?;
     let origin = CommandDispatcher::origin(app);
+    Leaving { documents: documents.clone(), document: None, origin }.leave_or_ask(app)
+}
+
+/// Checks that no dialog which waits for the user is in the way of exiting, or of a question before it. While one waits, nothing closes, and a user who
+/// wants to exit gets that dialog in front (OPTIONS-006).
+///
+/// # Errors
+///
+/// Returns why nothing happens: a question or the options window is open.
+pub(crate) fn check_can_exit(app: &mut App) -> Result<(), String> {
     let can_leave = QuestionService::check_can_ask(app).map_err(|error| error.to_string()).and_then(|()| OptionsWindow::check_closed(app));
-    if can_leave.is_err() && !matches!(origin, CommandOrigin::Agent(_)) {
+    if can_leave.is_err() && !matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_)) {
         ModalDialog::bring_last_to_front(app);
     }
-    can_leave?;
-    Leaving { documents: documents.clone(), document: None, origin }.leave_or_ask(app)
+    can_leave
 }
 
 impl Leaving {

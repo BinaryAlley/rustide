@@ -97,6 +97,7 @@ mod status_bar_message;
 mod status_bar_places;
 mod status_bar_shell;
 mod status_message;
+mod stopping_before_closing;
 mod taskbar_button;
 mod text_field_with_lines;
 mod text_surface_handle;

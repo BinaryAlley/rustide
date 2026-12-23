@@ -201,6 +201,7 @@ mod status_bar;
 mod status_bar_group;
 mod status_bar_item;
 mod status_message;
+mod stopping_before_closing;
 mod stored_main_window;
 mod stored_place;
 mod stored_tool_windows;

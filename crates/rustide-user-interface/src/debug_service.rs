@@ -115,6 +115,12 @@ impl DebugService {
         app.try_global::<MainDebug>().and_then(|main| main.0.read(app).session()).map_or(DebugPhase::Stopped, phase_of)
     }
 
+    /// Returns the name of the project whose program is being debugged, for what has to name it; `None` while there is no session, which includes the
+    /// time in which its debugger is being started (DEBUGRUN-028).
+    pub(crate) fn debugged_program(app: &App) -> Option<String> {
+        app.try_global::<MainDebug>().and_then(|main| main.0.read(app).shown_run()).map(|run| run.name.clone())
+    }
+
     /// Returns the number of the pause that the program is in, counted from one within the session, with what the debugger has told of the calls of
     /// the paused thread so far, the newest first; `None` while the program is not paused. The observers of the service are told when the debugger
     /// has listed the calls, so a feature that shows where the program is needs to ask the debugger nothing (DEBUGRUN-044, DEBUGRUN-050).

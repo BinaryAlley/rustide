@@ -65,18 +65,18 @@ fn start(fake_adapter: &FakeDebugAdapter, number: u64, should_stop_at_entry: boo
 }
 
 /// The shell with the debug service and a fake debugger for its sessions.
-struct DebuggedShell {
+pub(crate) struct DebuggedShell {
     /// The shell.
-    shell: FileCommandShell,
+    pub(crate) shell: FileCommandShell,
     /// The debugger that every session of the test gets.
-    fake_adapter: FakeDebugAdapter,
+    pub(crate) fake_adapter: FakeDebugAdapter,
     /// The service.
     service: Entity<DebugService>,
 }
 
 impl DebuggedShell {
     /// Sets up the shell, whose sessions get `fake_adapter`.
-    fn with_debugger(fake_adapter: FakeDebugAdapter) -> Result<Self, String> {
+    pub(crate) fn with_debugger(fake_adapter: FakeDebugAdapter) -> Result<Self, String> {
         let shell = FileCommandShell::new()?;
         shell.set_status(UNTOUCHED);
         let service = shell.context.update(DebugService::global);
@@ -84,7 +84,7 @@ impl DebuggedShell {
     }
 
     /// Sets up the shell with a debugger that answers by itself.
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Result<Self, String> {
         Self::with_debugger(FakeDebugAdapter::answering())
     }
 
@@ -94,14 +94,14 @@ impl DebuggedShell {
     }
 
     /// Begins the session of the start `number`.
-    fn begin(&self, number: u64, should_stop_at_entry: bool) -> Result<(), DebugServiceError> {
+    pub(crate) fn begin(&self, number: u64, should_stop_at_entry: bool) -> Result<(), DebugServiceError> {
         let start = start(&self.fake_adapter, number, should_stop_at_entry);
         self.command(|service, context| service.begin(start, context))
     }
 
     /// Begins the session of the start `number` and waits until the debugger has told the program's process; returns the program, or `None` when that
     /// did not happen.
-    fn begin_running(&self, number: u64) -> Option<FakeDebuggedProgram> {
+    pub(crate) fn begin_running(&self, number: u64) -> Option<FakeDebuggedProgram> {
         self.begin(number, false).ok()?;
         let is_running = self.wait_until(|waiting| waiting.session().get("state") == Some(&json!("running")) && waiting.session().get("processId").is_some());
         is_running.then(|| self.fake_adapter.next_program()).flatten()
@@ -114,17 +114,17 @@ impl DebuggedShell {
     }
 
     /// Lets the application work until `is_met` holds, and returns whether that happened in time.
-    fn wait_until(&self, is_met: impl Fn(&Self) -> bool) -> bool {
+    pub(crate) fn wait_until(&self, is_met: impl Fn(&Self) -> bool) -> bool {
         wait_on(&self.shell.context, || is_met(self))
     }
 
     /// Waits until the state `debug.session` says `state`.
-    fn wait_for_state(&self, state: &str) -> bool {
+    pub(crate) fn wait_for_state(&self, state: &str) -> bool {
         self.wait_until(|waiting| waiting.session().get("state") == Some(&json!(state)))
     }
 
     /// Returns the state `debug.session`.
-    fn session(&self) -> Value {
+    pub(crate) fn session(&self) -> Value {
         self.shell.state("debug.session")
     }
 
