@@ -49,8 +49,10 @@ const LATER_COMMANDS: [Command; 34] = [
     Command::new(DETACH_ALL, "Detach All").with_agent_access(RUNS_PROGRAMS),
     Command::new(TERMINATE_ALL, "Terminate All").with_agent_access(RUNS_PROGRAMS),
     Command::new(RESTART, "Restart").with_shortcut("Ctrl+Shift+F5").with_agent_access(RUNS_PROGRAMS),
-    Command::new(CommandId::new("debug.performance-profiler"), "Performance Profiler...").with_shortcut("Alt+F2"),
-    Command::new(CommandId::new("debug.relaunch-performance-profiler"), "Relaunch Performance Profiler").with_shortcut("Shift+Alt+F2"),
+    Command::new(CommandId::new("debug.performance-profiler"), "Performance Profiler...").with_shortcut("Alt+F2").with_agent_access(RUNS_PROGRAMS),
+    Command::new(CommandId::new("debug.relaunch-performance-profiler"), "Relaunch Performance Profiler")
+        .with_shortcut("Shift+Alt+F2")
+        .with_agent_access(RUNS_PROGRAMS),
     Command::new(CommandId::new("debug.attach-to-process"), "Attach to Process...").with_shortcut("Ctrl+Alt+P").with_agent_access(RUNS_PROGRAMS),
     Command::new(REATTACH_TO_PROCESS, "Reattach to Process").with_shortcut("Shift+Alt+P").with_agent_access(RUNS_PROGRAMS),
     Command::new(CommandId::new("debug.debug-dump-file"), "Debug Dump File"),
