@@ -69,7 +69,7 @@ fn modified(path: &str) -> ChangedFile {
 /// # Errors
 ///
 /// Returns why the repositories or the service could not be set up.
-fn shell_with_two_repositories(root: &Path) -> Result<(GitShell, PathBuf, PathBuf), String> {
+pub(crate) fn shell_with_two_repositories(root: &Path) -> Result<(GitShell, PathBuf, PathBuf), String> {
     let shop = repository_in(root, "Shop");
     let boutique = repository_in(root, "Boutique");
     let mut shell = GitShell::new().map_err(|error| error.to_string())?;
