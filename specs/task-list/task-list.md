@@ -63,7 +63,7 @@ a service that Rustide does not have yet; each such requirement says what is mis
   not-implemented red (AGENTS.md rule 30).
 - **TASKLIST-004** (stage 1) — **Rows** are those of the Error List: one line of text each, all of one height, text that
   does not fit ends with "...", no lines between rows (ERRORLIST-004; observed for the file names that are cut off).
-  The whole text of a description or a file's name shows in a tooltip (decision).
+  The tooltip of a description shows its whole text, and that of a file its full path (decision, revised 2026-12-23).
 - **TASKLIST-005** (stage 1) — **Empty texts**, as in the Error List (ERRORLIST-005; decision, our words): "Looking for
   task comments..." while the files are read for the first time and nothing is found yet, "No task comments." when
   everything is read and there is none, "No task matches the filters." when the scope or the search hides all of them.
@@ -95,7 +95,8 @@ a service that Rustide does not have yet; each such requirement says what is mis
   tokens, and the list follows without a restart (AGENTS.md rule 57).
 - **TASKLIST-014** (stage 1) — **Limits** (decision). A description is cut after 1,000 characters and ends with "..."
   then. At most 100,000 tasks are kept, the first ones in the order of TASKLIST-030; the state says that some are
-  left out (FINDFILES-041). A file that cannot be read as text has no tasks, and the state counts it; so does a file
+  left out (FINDFILES-041). Within one file, too, finding stops once there are more tasks than that, so that a file
+  made of task comments does not fill the memory (decision, 2026-12-23). A file that cannot be read as text has no tasks, and the state counts it; so does a file
   of more than 64 MiB, which is not read.
 
 ### Keeping the list up to date
@@ -107,8 +108,10 @@ a service that Rustide does not have yet; each such requirement says what is mis
   runs, also while the window is hidden.
 - **TASKLIST-021** (stage 1) — **Open documents** count as they are, with their unsaved text (decision). After an edit
   the document is looked through again a short while after the last key, from its snapshot; until then its tasks stay
-  on their lines, moved with the edits (AGENTS.md rule 25). Each answer carries the version of the snapshot it was
-  worked out for, and one for a text that has changed since is dropped, because a newer one is on its way.
+  on their lines, moved with the edits (AGENTS.md rule 25). Each answer belongs to
+  the snapshot it was worked out for. When the text has changed since, its tasks are moved forward with the edits
+  made since then, also with those made while the document was looked through for the first time, and they stand
+  there until the answer for the newer text comes (revised 2026-12-23).
 - **TASKLIST-022** (stage 1) — **Files that are not open** are read from the disk: when looking begins; a short
   while after the solution's tree has changed; and each time the command View > Task List runs (decision). Then only
   a file whose size or time of last change is another one than when it was read is read again. A file that another
@@ -121,6 +124,10 @@ a service that Rustide does not have yet; each such requirement says what is mis
   so the first look costs little more than reading the files. Only what changed is looked through again
   (TASKLIST-021, TASKLIST-022). Typing in a document never waits for the list (AGENTS.md rule 46). The list stays
   quick with 1,000 projects, with a file of 100,000 lines, and with 100,000 tasks.
+- **TASKLIST-025** (stage 1) — **A look can be stopped** (decision, 2026-12-23). When the solution closes while its
+  files are looked through, or when every file is to be looked through anew, the look that runs stops before the
+  next file, and nothing of what it found is shown. The new look does not wait for it. A look at single documents
+  stops for a look at every file too, which has them in it, but not the other way round.
 
 ### Order, columns, scope and search
 
