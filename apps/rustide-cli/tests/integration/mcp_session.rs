@@ -4,7 +4,7 @@ use std::{
     fs,
     io::{self, BufReader, Read as _, Write as _},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     rc::Rc,
     sync::{
         Arc,
@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 
 use crate::{
     mcp_switch::{context_with_mcp_on, write_settings},
+    rustide_cli_program::rustide_cli,
     workbench_over_mcp::{git_that_reads_nothing, open_solution_as_a_person, row_key, tool_call, tool_result},
 };
 
@@ -219,7 +220,7 @@ fn rustide_cli_when_its_input_ends_should_have_answered_and_written_the_settings
     // Arrange
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     write_settings(folder.path(), &json!({ "mcp.enabled": true })).expect("the settings can be written");
-    let mut process = Command::new(env!("CARGO_BIN_EXE_rustide-cli"))
+    let mut process = rustide_cli()
         .arg("mcp")
         .env("XDG_CONFIG_HOME", folder.path())
         .stdin(Stdio::piped())

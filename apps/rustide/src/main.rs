@@ -26,7 +26,7 @@ fn main() {
         RecentSolutions::start(app, configuration_folder());
         let bounds = main_window_bounds(app, true);
         let git_options = GitServiceOptions::for_installed_git(configuration_folder());
-        use_container_engine_clients(app, ContainerEngineClient::installed(), EngineLimits::default());
+        use_container_engine_clients(app, ContainerEngineClient::from_environment(), EngineLimits::default());
         start_desktop_or_exit(app, solution_path, &AutomationEndpoint::default_file(), bounds, git_options);
     });
 }

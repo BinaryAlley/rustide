@@ -2,8 +2,10 @@
 
 use std::{
     io::{self, Write as _},
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
+
+use crate::rustide_cli_program::rustide_cli;
 
 /// Runs `rustide-cli console` with `arguments`, presses Enter, and waits until it has ended.
 ///
@@ -11,7 +13,7 @@ use std::{
 ///
 /// Returns why it could not be run.
 fn run_console_host(arguments: &[&str]) -> io::Result<Output> {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_rustide-cli"));
+    let mut command = rustide_cli();
     command.arg("console").args(arguments).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut host = command.spawn()?;
     if let Some(mut input) = host.stdin.take() {

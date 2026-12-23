@@ -4,7 +4,7 @@ use std::{
     fs,
     io::{self, BufRead as _, BufReader, Write as _},
     path::Path,
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    process::{Child, ChildStdin, ChildStdout, Stdio},
     time::{Duration, Instant},
 };
 
@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::{
     mcp_switch::{RUSTIDE_FOLDER, write_settings},
+    rustide_cli_program::rustide_cli,
     workbench_over_mcp::{tool_call, tool_result},
 };
 
@@ -36,7 +37,7 @@ impl Session {
     /// Returns why it could not be started or does not answer.
     fn start(folder: &Path) -> io::Result<Self> {
         write_settings(&folder.join("configuration"), &json!({ "mcp.enabled": true }))?;
-        let mut command = Command::new(env!("CARGO_BIN_EXE_rustide-cli"));
+        let mut command = rustide_cli();
         command.args(["mcp", "--allow"]).arg(folder).env("XDG_CONFIG_HOME", folder.join("configuration"));
         let mut process = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
         let (Some(input), Some(output)) = (process.stdin.take(), process.stdout.take()) else { return Err(io::Error::other("the streams are piped")) };

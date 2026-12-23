@@ -6,7 +6,7 @@ use std::{
     io::{self, BufRead as _, BufReader, Read as _, Write as _},
     net::{Ipv4Addr, TcpListener},
     path::Path,
-    process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
+    process::{Child, ChildStdin, ChildStdout, ExitStatus, Stdio},
     sync::mpsc,
     thread,
     time::Duration,
@@ -18,7 +18,10 @@ use rustide_user_interface::SettingsRegistry;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::workbench_over_mcp::{tool_call, tool_result};
+use crate::{
+    rustide_cli_program::rustide_cli,
+    workbench_over_mcp::{tool_call, tool_result},
+};
 
 /// What the program says while MCP is off.
 const SWITCHED_OFF: &str = "MCP is switched off. Only the user can switch it on, in Tools > Options > MCP.";
@@ -84,7 +87,7 @@ impl Program {
     ///
     /// Returns why it could not be started.
     fn start(folder: &Path, arguments: &[&str]) -> io::Result<Self> {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_rustide-cli"));
+        let mut command = rustide_cli();
         command.arg("mcp").args(arguments).env("XDG_CONFIG_HOME", folder).env("XDG_RUNTIME_DIR", folder);
         command.env("RUSTIDE_DOTNET", "this-program-does-not-exist-anywhere");
         let mut process = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;

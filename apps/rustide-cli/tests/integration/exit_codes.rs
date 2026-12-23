@@ -3,12 +3,12 @@
 use std::{
     io,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 use serde_json::json;
 
-use crate::mcp_switch::write_settings;
+use crate::{mcp_switch::write_settings, rustide_cli_program::rustide_cli};
 
 /// Runs `rustide-cli mcp`, with MCP switched on in the settings, with `arguments` and an input that ends at once, and waits until it has ended. What it keeps
 /// for the user goes into `configuration_folder`.
@@ -18,7 +18,7 @@ use crate::mcp_switch::write_settings;
 /// Returns why it could not be run.
 fn run_session(arguments: &[&str], configuration_folder: &Path) -> io::Result<Output> {
     write_settings(configuration_folder, &json!({ "mcp.enabled": true }))?;
-    let mut command = Command::new(env!("CARGO_BIN_EXE_rustide-cli"));
+    let mut command = rustide_cli();
     command.arg("mcp").args(arguments).env("XDG_CONFIG_HOME", configuration_folder).env("RUSTIDE_DOTNET", "this-program-does-not-exist-anywhere");
     command.stdin(Stdio::null()).output()
 }

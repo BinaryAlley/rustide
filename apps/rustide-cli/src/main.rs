@@ -41,7 +41,7 @@ fn main() -> ExitCode {
     gpui_platform::headless().run(move |app: &mut App| {
         SettingsRegistry::start(app, configuration_folder());
         let git_options = GitServiceOptions::for_installed_git(configuration_folder());
-        use_container_engine_clients(app, ContainerEngineClient::installed(), EngineLimits::default());
+        use_container_engine_clients(app, ContainerEngineClient::from_environment(), EngineLimits::default());
         if let Err(message) = start_headless_mcp(app, arguments, git_options, BufReader::new(io::stdin()), io::stdout()) {
             // Quitting instead would end the process with success on macOS. Nothing has started yet that must be finished.
             process::exit(i32::from(fail(&message)));

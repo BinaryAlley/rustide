@@ -5,12 +5,14 @@
 use std::{
     io::Read as _,
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
 use rustide_platform::hide_console_window;
+
+use crate::rustide_cli_program::rustide_cli;
 
 /// How long a test waits for the program of the console host to have run.
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
@@ -46,7 +48,7 @@ fn main_when_run_with_window_should_give_the_program_the_console_and_leave_the_s
     // Arrange
     let folder = tempfile::tempdir().expect("a folder can be made");
     let mark = folder.path().join("ran.txt");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_rustide-cli"));
+    let mut command = rustide_cli();
     command.args(["console", "--window", "--", "cmd", "/c", "echo", "written-by-the-program&echo", "ran>"]).arg(&mark);
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     hide_console_window(&mut command);

@@ -6,7 +6,7 @@ use std::{
     fs,
     io::{self, BufRead as _, BufReader, Write as _},
     path::PathBuf,
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    process::{Child, ChildStdin, ChildStdout, Stdio},
     sync::mpsc,
     thread,
     time::Duration,
@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::{
     mcp_switch::write_settings,
+    rustide_cli_program::rustide_cli,
     workbench_over_mcp::{tool_call, tool_result},
 };
 
@@ -41,7 +42,7 @@ impl RustideProcess {
     ///
     /// Returns why it could not be started, that it ended, or that it does not show the repository.
     fn start(repository: &TestRepository) -> io::Result<Self> {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_rustide-cli"));
+        let mut command = rustide_cli();
         command.args([OsString::from("mcp"), OsString::from("--solution"), repository.path("Shop.slnx").into()]);
         repository.prepare(command.env("RUSTIDE_DOTNET", "this-program-does-not-exist-anywhere"));
         let configuration = command.get_envs().find(|(name, _)| *name == "XDG_CONFIG_HOME").and_then(|(_, value)| value).map(PathBuf::from);
