@@ -189,7 +189,7 @@ impl EditorView {
             Some(document) => document.find_symbol_locations(&snapshot, position, relation),
             None => return Err(format!("No language service finds symbols in {}.", self.file_path().display())),
         };
-        self.take_over_symbol_navigation(context);
+        Self::take_over_symbol_navigation(context);
         self.peek_definition_task = None;
         let origin = CommandDispatcher::origin(context);
         let task = context.spawn(async move |view, task_context| {
@@ -208,7 +208,7 @@ impl EditorView {
 
     /// Cancels the request for the places of a symbol that another editor has under way, and notes that the one of the window is this editor's from now
     /// on (GODEF-005). The answer to a cancelled request never arrives, so it moves nothing.
-    fn take_over_symbol_navigation(&mut self, context: &mut Context<'_, Self>) {
+    fn take_over_symbol_navigation(context: &mut Context<'_, Self>) {
         let asking = context.weak_entity();
         let earlier = context.try_global::<RequestingEditor>().map(|requesting| requesting.0.clone());
         if let Some(other) = earlier.filter(|other| *other != asking).and_then(|other| other.upgrade()) {
