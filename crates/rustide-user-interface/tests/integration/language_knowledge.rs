@@ -14,8 +14,9 @@ use rustide_text::{TextSnapshot, TextVersion};
 use rustide_user_interface::{LanguageHost, LanguageKnowledge, StatusMessage};
 use rustide_workspace::fixtures::{FakeHostProcess, FakeLanguageHost};
 
-/// How long to wait for something the application should do. It only guards against a test hanging; no test asserts how long anything takes.
-const WAIT_LIMIT: Duration = Duration::from_secs(20);
+/// How long to wait for something the application should do. It only guards against a test hanging, also on a machine that is busy with other work; no
+/// test asserts how long anything takes.
+const WAIT_LIMIT: Duration = Duration::from_secs(120);
 
 /// Counts how often observers of the global are told something from now on, for as long as the subscription is kept.
 fn count_changes(context: &TestAppContext) -> (Rc<Cell<usize>>, Subscription) {

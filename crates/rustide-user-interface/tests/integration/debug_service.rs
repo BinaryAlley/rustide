@@ -22,8 +22,9 @@ use serde_json::{Value, json};
 
 use crate::file_command_shell::{FileCommandShell, UNTOUCHED};
 
-/// How long a test waits for the fake debugger, which answers on a thread of its own.
-const WAIT_LIMIT: Duration = Duration::from_secs(10);
+/// How long a test waits for the fake debugger, which answers on a thread of its own. It only guards against a test hanging, also on a machine that is
+/// busy with other work; no test asserts how long anything takes.
+const WAIT_LIMIT: Duration = Duration::from_secs(120);
 
 /// The process of the program that the fake debugger starts.
 const PROCESS_ID: u32 = 4242;
