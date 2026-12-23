@@ -4,13 +4,13 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{Map, Value};
 
-use crate::{
-    engine_json::{parse_lines, parse_objects},
-    error::EngineError,
-};
+use crate::{engine_json::read_lines, error::EngineError};
 
 /// How many rows a list or a table shows at most (CONTAINERS-114).
 pub(crate) const ROW_LIMIT: usize = 10_000;
+
+/// How many entries of a listing are read: those that are shown, and one more that says that there are more.
+const READ_LIMIT: usize = ROW_LIMIT + 1;
 
 /// What the client listed: the containers or the images of the engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,8 +67,7 @@ pub(crate) trait ListedEntry {
 ///
 /// Returns [`EngineError::NotUnderstood`] when the output has lines and none of them gives an entry.
 pub(crate) fn read_listing<Entry: ListedEntry>(output: &[u8], read_entry: fn(&Map<String, Value>) -> Option<Entry>) -> Result<Listing<Entry>, EngineError> {
-    let objects = parse_objects(output)?;
-    listing_of(objects.iter().filter_map(read_entry).collect(), !objects.is_empty())
+    read_lines(output, READ_LIMIT, |object, behind| if behind.is_empty() { read_entry(&object) } else { None }).map(listing_of)
 }
 
 /// Returns the listing that the client printed as `output` with a second value behind the object of each line: `read_entry` turns an object and what
@@ -81,23 +80,15 @@ pub(crate) fn read_listing_with_second_values<Entry: ListedEntry>(
     output: &[u8],
     read_entry: fn(&Map<String, Value>, &str) -> Option<Entry>,
 ) -> Result<Listing<Entry>, EngineError> {
-    let lines = parse_lines(output)?;
-    listing_of(lines.iter().filter_map(|(object, behind)| read_entry(object, behind)).collect(), !lines.is_empty())
+    read_lines(output, READ_LIMIT, |object, behind| read_entry(&object, behind)).map(listing_of)
 }
 
-/// Returns the listing of `entries`, cut to [`ROW_LIMIT`]. `has_lines` says whether the client printed lines that could be read.
-///
-/// # Errors
-///
-/// Returns [`EngineError::NotUnderstood`] when there were lines and none of them gave an entry.
-fn listing_of<Entry: ListedEntry>(mut entries: Vec<Entry>, has_lines: bool) -> Result<Listing<Entry>, EngineError> {
-    if entries.is_empty() && has_lines {
-        return Err(EngineError::NotUnderstood);
-    }
+/// Returns the listing of `entries`, cut to [`ROW_LIMIT`].
+fn listing_of<Entry: ListedEntry>(mut entries: Vec<Entry>) -> Listing<Entry> {
     let has_more = entries.len() > ROW_LIMIT;
     entries.truncate(ROW_LIMIT);
     let row_numbers = numbers_of_shared(&entries);
-    Ok(Listing { entries, has_more, row_numbers })
+    Listing { entries, has_more, row_numbers }
 }
 
 /// Returns, for the position of each of `entries` whose identifier another one has too, its number among those, from 1 on.
@@ -108,3 +99,7 @@ fn numbers_of_shared<Entry: ListedEntry>(entries: &[Entry]) -> BTreeMap<usize, u
     }
     positions.into_values().filter(|shared| shared.len() > 1).flat_map(|shared| shared.into_iter().zip(1..)).collect()
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/listing.rs"]
+mod tests;

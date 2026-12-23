@@ -12,30 +12,53 @@ pub(crate) const DEPTH_LIMIT: usize = 64;
 /// A line of a listing: the object that it begins with, and what stands behind the object on the line, without the spaces around that.
 pub(crate) type ObjectLine = (Map<String, Value>, String);
 
+/// What was read of a JSON list.
+struct ListItems<Thing> {
+    /// What was made of its objects.
+    things: Vec<Thing>,
+    /// How many values of any kind were read of it.
+    value_count: usize,
+}
+
 /// Returns the value that `text` is as JSON, or `None` when it is no JSON or is nested deeper than [`DEPTH_LIMIT`].
 pub(crate) fn parse_value(text: &str) -> Option<Value> {
-    if !is_shallow(text) {
+    if !is_shallow(text, DEPTH_LIMIT) {
         return None;
     }
     serde_json::from_str(text).ok()
 }
 
-/// Returns the objects that the client printed as `output`, each with what stands behind it on its line, without the spaces around that: one object at
-/// the beginning of each line, or all in one list, in which nothing stands behind an object. Bytes that are no UTF-8 are replaced, and a line that does not
-/// begin with an object is left out. Output that begins like a list and is none is read line by line.
+/// Returns the first `limit` things that `read` makes of the objects that the client printed as `output`, each given with what stands behind it on its line,
+/// without the spaces around that: one object at the beginning of each line, or all in one list, in which nothing stands behind an object. `read` leaves out
+/// an object by returning `None`. Bytes that are no UTF-8 are replaced, and a line that does not begin with an object is left out. Output that begins like a
+/// list and is none is read line by line. Nothing behind the last thing that is returned is looked at (CONTAINERS-114).
+///
+/// # Errors
+///
+/// Returns [`EngineError::NotUnderstood`] when the output has lines and nothing was made of any of them.
+pub(crate) fn read_lines<Thing>(
+    output: &[u8],
+    limit: usize,
+    mut read: impl FnMut(Map<String, Value>, &str) -> Option<Thing>,
+) -> Result<Vec<Thing>, EngineError> {
+    let text = String::from_utf8_lossy(output);
+    let text = text.trim();
+    let listed = text.strip_prefix('[').and_then(|items| read_list(items, limit, &mut read));
+    let things = match listed {
+        Some(ListItems { value_count: 0, .. }) => return Ok(Vec::new()),
+        Some(ListItems { things, .. }) => things,
+        None => text.lines().filter_map(|line| parse_line(line).and_then(|(object, behind)| read(object, &behind))).take(limit).collect(),
+    };
+    if things.is_empty() && !text.is_empty() { Err(EngineError::NotUnderstood) } else { Ok(things) }
+}
+
+/// Returns the objects that the client printed as `output`, each with what stands behind it on its line, as [`read_lines`] reads them.
 ///
 /// # Errors
 ///
 /// Returns [`EngineError::NotUnderstood`] when the output has lines and none of them begins with an object.
 pub(crate) fn parse_lines(output: &[u8]) -> Result<Vec<ObjectLine>, EngineError> {
-    let text = String::from_utf8_lossy(output);
-    let text = text.trim();
-    let lines: Vec<ObjectLine> = match text.starts_with('[').then(|| parse_value(text)).flatten() {
-        Some(Value::Array(values)) if values.is_empty() => return Ok(Vec::new()),
-        Some(Value::Array(values)) => values.into_iter().filter_map(object_of).map(|object| (object, String::new())).collect(),
-        Some(_) | None => text.lines().filter_map(parse_line).collect(),
-    };
-    if lines.is_empty() && !text.is_empty() { Err(EngineError::NotUnderstood) } else { Ok(lines) }
+    read_lines(output, usize::MAX, |object, behind| Some((object, behind.to_owned())))
 }
 
 /// Returns the objects that the client printed as `output`: one on each line, or all in one list. Bytes that are no UTF-8 are replaced, and a line that is
@@ -116,8 +139,8 @@ fn start_line(lines: &mut Vec<String>, line: &mut String, depth: usize) {
     lines.push(mem::replace(line, "  ".repeat(depth)));
 }
 
-/// Returns whether the lists and objects of the JSON `text` are nested at most [`DEPTH_LIMIT`] deep. Brackets inside a text of the JSON do not count.
-fn is_shallow(text: &str) -> bool {
+/// Returns whether the lists and objects of the JSON `text` are nested at most `limit` deep. Brackets inside a text of the JSON do not count.
+fn is_shallow(text: &str, limit: usize) -> bool {
     let mut depth = 0_usize;
     let mut bytes = text.bytes();
     while let Some(byte) = bytes.next() {
@@ -135,7 +158,7 @@ fn is_shallow(text: &str) -> bool {
             }
             b'[' | b'{' => {
                 depth += 1;
-                if depth > DEPTH_LIMIT {
+                if depth > limit {
                     return false;
                 }
             }
@@ -152,14 +175,37 @@ fn parse_line(line: &str) -> Option<ObjectLine> {
     let mut values = Deserializer::from_str(line).into_iter::<Value>();
     let Some(Ok(Value::Object(object))) = values.next() else { return None };
     let (written, behind) = line.split_at_checked(values.byte_offset())?;
-    is_shallow(written).then(|| (object, behind.trim().to_owned()))
+    is_shallow(written, DEPTH_LIMIT).then(|| (object, behind.trim().to_owned()))
 }
 
-/// Returns the object that `value` is, or `None` when it is anything else.
-fn object_of(value: Value) -> Option<Map<String, Value>> {
-    match value {
-        Value::Object(object) => Some(object),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => None,
+/// Returns the first `limit` things that `read` makes of the objects in the JSON list whose text behind its first bracket is `items`, one value after the
+/// other. Returns `None` when that is no list, or is nested deeper than [`DEPTH_LIMIT`], as far as it was read.
+fn read_list<Thing>(items: &str, limit: usize, read: &mut impl FnMut(Map<String, Value>, &str) -> Option<Thing>) -> Option<ListItems<Thing>> {
+    let mut found = ListItems { things: Vec::new(), value_count: 0 };
+    if let Some(behind) = items.trim_start().strip_prefix(']') {
+        return behind.is_empty().then_some(found);
+    }
+    let mut rest = items;
+    loop {
+        let mut values = Deserializer::from_str(rest).into_iter::<Value>();
+        let value = values.next()?.ok()?;
+        let (written, behind) = rest.split_at_checked(values.byte_offset())?;
+        // The list itself is the first level.
+        if !is_shallow(written, DEPTH_LIMIT - 1) {
+            return None;
+        }
+        found.value_count += 1;
+        if let Value::Object(object) = value {
+            found.things.extend(read(object, ""));
+        }
+        if found.things.len() >= limit {
+            return Some(found);
+        }
+        let behind = behind.trim_start();
+        match behind.strip_prefix(',') {
+            Some(next) => rest = next,
+            None => return (behind == "]").then_some(found),
+        }
     }
 }
 

@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::{
-    engine_json::{DEPTH_LIMIT, indented, leading_text, parse_lines, parse_objects, parse_value, text_of},
+    engine_json::{DEPTH_LIMIT, indented, leading_text, parse_lines, parse_objects, parse_value, read_lines, text_of},
     error::EngineError,
 };
 
@@ -346,5 +346,50 @@ fn leading_text_when_the_text_does_not_begin_with_a_json_text_should_return_noth
 
         // Assert
         assert_eq!(text, None, "case: {case}");
+    }
+}
+
+/// Covers CONTAINERS-114: reading stops as soon as there are as many things as are asked for, on lines and in a list, and what is left out counts for nothing.
+#[test]
+fn read_lines_when_the_limit_is_reached_should_look_at_nothing_behind_it() {
+    // Arrange
+    let cases = [
+        ("lines", "{\"n\":1}\n{\"skip\":1}\n{\"n\":2}\n{\"n\":3}\n{\"n\":4}\n"),
+        ("a list", "[{\"n\":1}, {\"skip\":1}, 7, {\"n\":2} , {\"n\":3},{\"n\":4}]"),
+        ("a list that breaks behind the limit", "[{\"n\":1},{\"skip\":1},{\"n\":2},{\"n\":3},{\"n\""),
+    ];
+
+    for (case, output) in cases {
+        let mut read_count = 0;
+
+        // Act
+        let numbers = read_lines(output.as_bytes(), 2, |object, _| {
+            read_count += 1;
+            object.get("n").and_then(Value::as_u64)
+        });
+
+        // Assert
+        assert_eq!((numbers, read_count), (Ok(vec![1, 2]), 3), "case: {case}");
+    }
+}
+
+/// Covers CONTAINERS-112: what begins like a list and is none is read line by line, and what was read of it as a list does not count.
+#[test]
+fn read_lines_when_a_list_is_broken_should_read_the_lines_instead() {
+    // Arrange
+    let deep = format!("[{{\"n\":1}},{}{}]\n{{\"n\":2}}", "[".repeat(DEPTH_LIMIT), "]".repeat(DEPTH_LIMIT));
+    let cases = [
+        ("a list that does not end", "[{\"n\":1}\n{\"n\":2}".to_owned()),
+        ("something behind the list", "[{\"n\":1}] more\n{\"n\":2}".to_owned()),
+        ("a comma without a value", "[{\"n\":1},]\n{\"n\":2}".to_owned()),
+        ("a list nested deeper than the limit", deep),
+    ];
+
+    for (case, output) in cases {
+        // Act
+        let numbers = read_lines(output.as_bytes(), 10, |object, _| object.get("n").and_then(Value::as_u64));
+
+        // Assert
+        assert_eq!(numbers, Ok(vec![2]), "case: {case}");
     }
 }
