@@ -58,7 +58,10 @@ The stages are shared by the three specs of this folder.
   the program writes to its standard output and standard error goes to the Output window's source "Debug"
   (DEBUGRUN-025), in the order it comes, and the program gets no input: reading from its standard input finds it at its
   end. No console window opens. Start Without Debugging keeps its console window (STARTBAR-023). (decision: the debugger
-  starts the program itself and hands on what it writes, and has no way to start it in a window of ours.)
+  starts the program itself and hands on what it writes, and has no way to start it in a window of ours.) Text without
+  a line end, such as a question to the user, shows as it is when nothing has followed it for 100 ms, or when 65,536
+  characters of it are held, whichever comes first; what follows goes on in the same line. What is held is looked
+  through once, not again with every piece that comes (decision, 2026-12-24).
 
 ### Toolbar and menu
 
@@ -414,11 +417,21 @@ The stages are shared by the three specs of this folder.
   session (DEBUGRUN-026) is in `debug.session` without the permission. A person is never affected. Text of
   that output that a person's selection puts into a search box is withheld from an agent there as well, also as the last
   search, until the person types something else (decision, 2026-12-24).
+  - **Searches.** Such a text is never remembered among the earlier searches, in no state and in no settings file, so
+    that nothing has to be withheld later. What a search found in a withheld output, that it found nothing and that it
+    began again at the start, is withheld in the status bar and in every state, also after another output was chosen.
+    Whether there are results is not told either: a command that goes to a result fails for an agent with the words that
+    name the permission, whether the result exists or not, and whether such a command is enabled says nothing about them
+    (decision, 2026-12-24).
+  - **Why the program paused.** `pauseText` of `debug.session` can hold the message of an exception, which the program
+    wrote. It is withheld in the same way; `pauseReason` is always told (decision, 2026-12-24).
 - **DEBUGRUN-083** (stage 1) — **The reason of a failed session is one short line** (decision, 2026-12-23). The words of
   a debugger go into it with every line break (a carriage return with a line feed is one) and other control character
   replaced by a space, and are cut after 4,096 characters. This holds for the status bar, the output "Debug",
   `debug.session` and `debug.starts` alike. The words with which a debugger refuses a step, a pause or to go on are
-  cleaned and cut in the same way wherever they are told (decision, 2026-12-24).
+  cleaned and cut in the same way wherever they are told, and so is every other word of a debugger that Rustide tells in
+  one line: why it lists no frames, scopes or variables, what it says of a breakpoint, and the name of the process
+  (decision, 2026-12-24).
 - **DEBUGRUN-084** (stage 1) — The commands of DEBUGRUN-013 that are not implemented yet and will start, stop, pause or
   move a program name Run Programs from the moment they are registered (decision, 2026-12-23; ADR 0006).
 - **DEBUGRUN-079** (stage 1) — **Waiting, for an agent** (decision, until open question 5 is answered): an agent waits
