@@ -29,6 +29,7 @@ mod messages_and_entries;
 mod missing_files;
 mod one_document_for_a_file;
 mod options_and_agents;
+mod options_focus_and_dialogs;
 mod options_tree;
 mod output_window;
 mod path_dialogs;
