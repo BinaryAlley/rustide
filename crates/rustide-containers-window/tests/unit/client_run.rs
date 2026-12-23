@@ -1,7 +1,10 @@
 //! Unit tests for running the client of a container engine once, against a program that stands in for it (CONTAINERS-010, CONTAINERS-011,
 //! CONTAINERS-110, CONTAINERS-111, CONTAINERS-115 to CONTAINERS-117).
 
-use std::time::Duration;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use crate::{
     ContainerEngineClient,
@@ -60,6 +63,29 @@ fn finish_when_a_client_cannot_be_started_should_use_the_next_one_and_say_so_whe
     // Assert
     assert_eq!(second_used.map(|read| String::from_utf8_lossy(&read.output).trim_end().to_owned()), Ok("images".to_owned()));
     assert_eq!((none_there.err(), none_named.err()), (Some(EngineError::NoClient), Some(EngineError::NoClient)));
+}
+
+/// Covers CONTAINERS-017, CONTAINERS-018 and CONTAINERS-115: when the one client that is named cannot be started, the run says that there is no client,
+/// whatever it is named with: nothing, a name that no program has, or a script that is not where its name says. For such a script Windows would start
+/// its command interpreter, whose complaint is not the error of a client.
+#[test]
+fn finish_when_the_only_client_cannot_be_started_should_say_that_there_is_no_client() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder can be made");
+    let cases = [
+        ("nothing", PathBuf::new()),
+        ("a name that no program has", PathBuf::from("this-program-does-not-exist-anywhere")),
+        ("a script that is not in its folder", folder.path().join("missing-client.cmd")),
+        ("a script below a folder that is not there", Path::new("this-folder-does-not-exist-anywhere").join("sample-client.bat")),
+    ];
+
+    for (case, path) in cases {
+        // Act
+        let output = run(vec![ContainerEngineClient::new(path)], &["container", "ls"], 1_024).finish(&RunningClient::default());
+
+        // Assert
+        assert_eq!(output.err(), Some(EngineError::NoClient), "case: {case}");
+    }
 }
 
 /// Covers CONTAINERS-116: the client's error text is passed on, cleaned.

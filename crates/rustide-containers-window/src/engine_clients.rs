@@ -54,7 +54,7 @@ impl EngineClients {
 }
 
 /// Makes the Containers window of `app` read from the first of `clients` that can be started, and keep it to `limits`. The application calls this once with
-/// [`ContainerEngineClient::installed`]; until then there is no client, and the window says so (CONTAINERS-016).
+/// [`ContainerEngineClient::from_environment`]; until then there is no client, and the window says so (CONTAINERS-016).
 pub fn use_container_engine_clients(app: &mut App, clients: Vec<ContainerEngineClient>, limits: EngineLimits) {
     app.set_global(EngineClients { clients, limits });
 }
