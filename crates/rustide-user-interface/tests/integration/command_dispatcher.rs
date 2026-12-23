@@ -109,7 +109,7 @@ fn update_for_when_something_that_the_agents_command_dropped_is_released_should_
 
     // Act
     CommandDispatcher::update_for(&async_app, AGENT, move |app| {
-        let dropped = app.new(|_| ());
+        let dropped = app.new(|_| "something that the work drops");
         app.observe_release(&dropped, move |_, release_app| noted.borrow_mut().push(CommandDispatcher::origin(release_app))).detach();
     });
 
