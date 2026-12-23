@@ -12,7 +12,8 @@ use std::{
 use gpui::{App, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, VisualTestContext};
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_language::{DescriptionPart, SymbolLocation, SymbolLocations, SymbolRelation, fixtures::FakeLanguageService};
-use rustide_user_interface::{AgentConnections, AgentFolders, CommandDispatcher, FolderPlace, StateRegistry, StatusMessage};
+use rustide_user_interface::{AgentConnections, AgentFolders, CommandDispatcher, FolderPlace, SolutionService, StateRegistry, StatusMessage};
+use rustide_workspace::{SolutionFile, SolutionLoad, SolutionLoadEvent};
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -132,6 +133,29 @@ impl MeetingShell {
     fn status_text(&self) -> String {
         self.fixture.context.read(|app| StatusMessage::text(app).as_ref().to_owned())
     }
+
+    /// Opens a solution without projects whose file lies in the folder of the documents, which every agent may use from then on (MCPOPTIONS-059).
+    ///
+    /// # Errors
+    ///
+    /// Returns why the solution could not be opened.
+    fn open_solution(&self) -> Result<(), String> {
+        let file = SolutionFile::parse(&self.folder.join("Meeting.slnx"), "<Solution />").map_err(|error| error.to_string())?;
+        let solution = self.fixture.context.read(SolutionService::main).ok_or("the shell has no solution")?;
+        let (sender, events) = async_channel::unbounded();
+        let load = SolutionLoad::with_events(events);
+        self.fixture.context.update(|app| solution.update(app, |service, service_context| service.open_load(load, service_context)));
+        sender.try_send(SolutionLoadEvent::SolutionRead(file)).map_err(|error| error.to_string())?;
+        sender.try_send(SolutionLoadEvent::Finished).map_err(|error| error.to_string())?;
+        self.fixture.settle();
+        Ok(())
+    }
+
+    /// Returns whether the Find Symbol Results window is shown, as its state says.
+    fn is_showing_results(&self) -> bool {
+        let state = self.fixture.context.read(|app| StateRegistry::read(app, "symbol-results.window")).unwrap_or(Value::Null);
+        state.get("isShown") == Some(&Value::Bool(true))
+    }
 }
 
 /// Returns the place of the name that line 2 of the file `path` declares, with `code` as its label.
@@ -227,6 +251,33 @@ fn symbol_navigation_when_the_connection_of_the_agent_ends_before_the_answer_sho
             assert_eq!(shell.whereabouts(), before, "{command}, outside {is_outside}: nothing opens and nothing moves");
             assert_eq!(shell.lines_of_the_vault_given_away(), Vec::<&str>::new(), "{command}, outside {is_outside}: nothing shows a line of the file");
         }
+    }
+}
+
+/// Covers the edge case of GODEF-005 for an agent whose connection has ended: the answer that comes after the connection has ended is dropped, also when
+/// its place lies in the folder of the open solution, which the agent could still be taken to: nothing opens, nothing moves, no results are shown and
+/// the status bar says nothing of it.
+#[test]
+fn symbol_navigation_when_the_connection_of_the_agent_ends_before_an_answer_in_the_folder_of_the_solution_should_drop_the_answer() {
+    for command in ["edit.go-to-definition", "edit.go-to-base", "edit.go-to-implementation"] {
+        // Arrange
+        let shell = MeetingShell::new().expect("the shell can be set up");
+        shell.open_solution().expect("the solution opens");
+        let target = shell.target();
+        shell.service.hold_symbol_locations();
+        let asked = shell.run_for_the_agent(command, &[]);
+        let before = (shell.whereabouts(), shell.is_showing_results(), shell.status_text());
+
+        // Act
+        shell.fixture.context.update(|app| AgentConnections::end(app, CONNECTION));
+        shell.answer(0, &target);
+        let after = (shell.whereabouts(), shell.is_showing_results(), shell.status_text());
+        let opened_anew = shell.run_for_the_agent("file.open-file", &[("path", &target.to_string_lossy())]);
+
+        // Assert
+        assert_eq!(asked, CommandOutcome::Completed, "{command}");
+        assert_eq!(opened_anew, CommandOutcome::Completed, "{command}: the folder of the solution is one that an agent is taken into");
+        assert_eq!(after, before, "{command}: nothing opens, nothing moves, no results are shown and the status bar says nothing");
     }
 }
 

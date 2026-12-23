@@ -8,7 +8,7 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use rustide_editor::EditorModel;
 use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation};
 use rustide_text::{ByteOffset, TextVersion};
-use rustide_user_interface::{CommandDispatcher, Setting, SettingsRegistry, StatusMessage, main_document_well, open_at_name};
+use rustide_user_interface::{AgentConnections, CommandDispatcher, Setting, SettingsRegistry, StatusMessage, main_document_well, open_at_name};
 use rustide_workspace::SourcePosition;
 
 use crate::{
@@ -217,9 +217,9 @@ impl EditorView {
         context.set_global(RequestingEditor(asking));
     }
 
-    /// Takes `answer` about the text at `version`: an answer for another text is dropped (GODEF-005); Go To Definition and Go To Base go to the first place,
-    /// Go To Implementation shows every place in the Find Symbol Results window, or the status bar says why nothing was found. What the answer leads to is
-    /// done on behalf of `origin`, who ran the command.
+    /// Takes `answer` about the text at `version`: an answer for another text is dropped, and so is one for an AI agent whose connection has ended
+    /// (GODEF-005); Go To Definition and Go To Base go to the first place, Go To Implementation shows every place in the Find Symbol Results window, or the
+    /// status bar says why nothing was found. What the answer leads to is done on behalf of `origin`, who ran the command.
     pub(crate) fn finish_symbol_navigation(
         &mut self,
         relation: SymbolRelation,
@@ -228,7 +228,7 @@ impl EditorView {
         origin: CommandOrigin,
         context: &mut Context<'_, Self>,
     ) {
-        if self.model().is_none_or(|model| model.version() != version) {
+        if !self.follows_symbol_answer(version, origin, context) {
             return;
         }
         match answer {
@@ -248,6 +248,13 @@ impl EditorView {
             Err(LanguageServiceError::Outdated) => {}
             Err(error) => report(context, format!("{} failed: {error}", command_label(relation))),
         }
+    }
+
+    /// Returns whether an answer about the text at `version`, which was asked for on behalf of `origin`, is still followed. It is not when the text is
+    /// another one by now, and not when `origin` is an AI agent whose connection has ended: the window is the person's, and nobody is left to be taken
+    /// anywhere, also where every agent may go (GODEF-005).
+    fn follows_symbol_answer(&self, version: TextVersion, origin: CommandOrigin, app: &App) -> bool {
+        self.model().is_some_and(|model| model.version() == version) && !AgentConnections::has_ended(app, origin)
     }
 
     /// Goes to `location` on behalf of `origin`: brings its document to the front and selects the name there, with the caret at its start (GODEF-002,
