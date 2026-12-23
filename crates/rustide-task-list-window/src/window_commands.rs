@@ -1,12 +1,12 @@
 //! The commands of the Task List and its context menu (TASKLIST-044, TASKLIST-061). All of them work without a window. None of their arguments is declared
 //! as required: a command that misses one refuses with its own message, so that a tool which an agent calls without it answers as the command does.
 
-use std::{collections::HashSet, ops::Range, rc::Rc};
+use std::{collections::HashSet, ops::Range, path::PathBuf, rc::Rc};
 
-use gpui::{App, Context, Entity};
+use gpui::{App, AsyncApp, Context, Entity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
 use rustide_user_interface::{
-    ColumnSorting, CommandDispatcher, CommandHandler, DocumentWell, SelectionChange, SettingsRegistry, SortDirection, StatusMessage, open_at_place,
+    ColumnSorting, CommandDispatcher, CommandHandler, DocumentWell, FileAccess, SelectionChange, SettingsRegistry, SortDirection, StatusMessage, open_at_place,
 };
 use rustide_workspace::SourcePosition;
 
@@ -144,6 +144,72 @@ const GROUP_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     is_required: false,
 }];
 
+/// What a command of an agent that goes to a task is after (TASKLIST-076).
+#[derive(Debug)]
+enum AgentGoal {
+    /// The task with this id, whose file is at this path.
+    Task(u64, PathBuf),
+    /// The task beside the one selected last.
+    Beside {
+        /// Whether it is the task after that one, and not the one before it.
+        is_forward: bool,
+    },
+}
+
+/// What a command of an agent that goes to a task does after it has returned (TASKLIST-076).
+#[derive(Debug)]
+struct AgentStep {
+    /// The tasks.
+    service: Entity<TaskListService>,
+    /// Where the file of a task opens.
+    documents: Entity<DocumentWell>,
+    /// The files that the agent may use.
+    access: FileAccess,
+    /// The agent.
+    runs_for: CommandOrigin,
+}
+
+impl AgentStep {
+    /// Goes to the task `id`, whose file is at `path`, once a background thread has found that the agent may use the file that the path leads to now.
+    ///
+    /// # Errors
+    ///
+    /// Returns why nothing was opened and nothing selected: the sentence that the agent gets for the file, or what going to the task said.
+    async fn go_to(&self, id: u64, path: PathBuf, app: &AsyncApp) -> Result<(), String> {
+        let access = self.access.clone();
+        app.background_executor().spawn(async move { access.check_on_disk(&path) }).await?;
+        app.update(|open_app| CommandDispatcher::run_for(open_app, self.runs_for, |agent_app| go_to_task(&self.service, &self.documents, id, agent_app)))
+    }
+
+    /// Goes to the first task beside the one selected last that the agent can go to, forwards or backwards as `is_forward` says (TASKLIST-042). The
+    /// tasks and the one to begin at are those of now, after the steps before this one.
+    ///
+    /// # Errors
+    ///
+    /// Returns the sentence of the status bar for no task to go to.
+    async fn go_beside(&self, is_forward: bool, app: &AsyncApp) -> Result<(), String> {
+        let (rows, from) = app.update(|read_app| {
+            let tasks = self.service.read(read_app);
+            (tasks.rows_of(self.runs_for).clone(), tasks.current_position(self.runs_for))
+        });
+        // Each file that cannot be opened is tried once.
+        let mut refused: HashSet<&FileKey> = HashSet::new();
+        for (task, _) in rows.tasks_beside(from, is_forward) {
+            if refused.contains(&task.file.key) {
+                continue;
+            }
+            match self.go_to(task.id, task.file.path.clone(), app).await {
+                Ok(()) => return Ok(()),
+                Err(reason) => {
+                    tracing::debug!(reason, "a task was passed over");
+                    refused.insert(&task.file.key);
+                }
+            }
+        }
+        Err(NO_TASK_SHOWN.to_owned())
+    }
+}
+
 /// Returns the command that shows the window.
 pub(crate) const fn show_command() -> Command {
     Command::new(SHOW_TASK_LIST, "Task List").with_shortcut("Ctrl+W, T").with_more_shortcuts(&["Ctrl+\\, T"]).with_icon("task-list")
@@ -215,11 +281,13 @@ fn register_task_commands(app: &mut App, service: &Entity<TaskListService>, docu
     let opened_in = documents.clone();
     let open = asking(service, move |arguments, asked, handler_app| {
         let id = task_id(argument(arguments, "entry")?)?;
-        let runs_for = origin(handler_app);
-        let (path, place) = asked.read(handler_app).place_of(id, runs_for)?;
-        // A file that the one who runs this may not open is refused here, and then nothing is selected (TASKLIST-065).
-        open_at_place(&opened_in, &path, Some(caret_at(place)), handler_app)?;
-        asked.update(handler_app, |this, context| this.select_if_shown(id, runs_for, context));
+        let access = FileAccess::now(handler_app);
+        if access.is_unrestricted() {
+            return go_to_task(asked, &opened_in, id, handler_app);
+        }
+        // An id that is not known is refused at once. Whether the file may be opened is for the disk to say.
+        let (path, _) = asked.read(handler_app).place_of(id, origin(handler_app))?;
+        go_for_agent(asked, &opened_in, AgentGoal::Task(id, path), access, handler_app);
         Ok(())
     });
     CommandDispatcher::register(app, Command::new(OPEN_ENTRY, "Go To Task").with_parameters(ENTRY_PARAMETERS), Some(open))?;
@@ -323,14 +391,24 @@ pub(crate) fn context_menu(app: &App) -> Vec<MenuItem> {
 }
 
 /// Goes to the task after the one selected last, or to the one before it unless `is_forward`, in the order shown, and selects it (TASKLIST-042). For an
-/// agent these are the tasks that automation gives (TASKLIST-065). A task whose file cannot be opened is passed over. When no task is left the status bar
-/// says so.
+/// agent these are the tasks that automation gives (TASKLIST-065), and the disk is asked before a file opens (TASKLIST-076). A task whose file cannot be
+/// opened is passed over. When no task is left the status bar says so.
 fn go_beside(service: &Entity<TaskListService>, documents: &Entity<DocumentWell>, is_forward: bool, app: &mut App) {
     let runs_for = origin(app);
     let (rows, from) = {
         let tasks = service.read(app);
         (tasks.rows_of(runs_for).clone(), tasks.current_position(runs_for))
     };
+    let access = FileAccess::now(app);
+    if !access.is_unrestricted() {
+        // With no task given there is nothing to ask the disk for, and the agent is told at once.
+        if rows.tasks_beside(from, is_forward).next().is_none() {
+            StatusMessage::set(app, NO_TASK_SHOWN);
+        } else {
+            go_for_agent(service, documents, AgentGoal::Beside { is_forward }, access, app);
+        }
+        return;
+    }
     // Each file that cannot be opened is tried once.
     let mut refused: HashSet<&FileKey> = HashSet::new();
     for (task, place) in rows.tasks_beside(from, is_forward) {
@@ -350,6 +428,45 @@ fn go_beside(service: &Entity<TaskListService>, documents: &Entity<DocumentWell>
         }
     }
     StatusMessage::set(app, NO_TASK_SHOWN);
+}
+
+/// Opens the file of the task `id` with the caret at the task, and selects the task, on behalf of whoever runs this (TASKLIST-041).
+///
+/// # Errors
+///
+/// Returns why nothing was opened and nothing selected: no task has that id, which is so for an agent when automation does not give the task, or the one
+/// who runs this may not open the file (TASKLIST-065).
+fn go_to_task(service: &Entity<TaskListService>, documents: &Entity<DocumentWell>, id: u64, app: &mut App) -> Result<(), String> {
+    let runs_for = origin(app);
+    let (path, place) = service.read(app).place_of(id, runs_for)?;
+    open_at_place(documents, &path, Some(caret_at(place)), app)?;
+    service.update(app, |this, context| this.select_if_shown(id, runs_for, context));
+    Ok(())
+}
+
+/// Goes to `goal` for the agent that runs the command being handled, which may use the files that `access` allows (TASKLIST-076). The command returns
+/// first: the step waits for those of the commands of agents before it, and asks the disk on a background thread before a file opens. Its outcome comes
+/// too late for the command's, so the status bar says why it went nowhere.
+fn go_for_agent(service: &Entity<TaskListService>, documents: &Entity<DocumentWell>, goal: AgentGoal, access: FileAccess, app: &mut App) {
+    let (runs_for, opened_in) = (origin(app), documents.clone());
+    service.update(app, |this, context| {
+        this.chain_agent_step(|earlier| {
+            context.spawn(async move |asked, task_app| {
+                if let Some(earlier_step) = earlier {
+                    earlier_step.await;
+                }
+                let Some(tasks) = asked.upgrade() else { return };
+                let step = AgentStep { service: tasks, documents: opened_in, access, runs_for };
+                let outcome = match goal {
+                    AgentGoal::Task(id, path) => step.go_to(id, path, task_app).await,
+                    AgentGoal::Beside { is_forward } => step.go_beside(is_forward, task_app).await,
+                };
+                if let Err(reason) = outcome {
+                    task_app.update(|said_app| StatusMessage::set(said_app, reason));
+                }
+            })
+        });
+    });
 }
 
 /// Returns the empty selection before the token at `place`, which puts the caret there.

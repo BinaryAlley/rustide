@@ -144,6 +144,8 @@ pub(crate) struct TaskListService {
     is_scanning: bool,
     /// The pause after an edit.
     pause: Option<BackgroundTask<()>>,
+    /// What the last command of an agent that goes to a task still does, after those before it (TASKLIST-076).
+    agent_step: Option<BackgroundTask<()>>,
     /// Whether every file was looked through once.
     has_looked: bool,
     /// The subscriptions to the solution, the documents, the settings and the folders of the agents.
@@ -221,6 +223,7 @@ impl TaskListService {
             round: None,
             is_scanning: false,
             pause: None,
+            agent_step: None,
             has_looked: false,
             _subscriptions: subscriptions,
         }
@@ -450,6 +453,12 @@ impl TaskListService {
         let rows = self.rows_of(origin);
         let task = rows.list().task(id).ok_or_else(|| no_task(id))?;
         Ok((task.file.path.clone(), rows.place_of(task)))
+    }
+
+    /// Starts the next step of the commands of agents that go to a task. `start` is given the step before it, to wait for, and returns the new one, so
+    /// that these commands take effect one after the other, in the order in which they ran (TASKLIST-076).
+    pub(crate) fn chain_agent_step(&mut self, start: impl FnOnce(Option<BackgroundTask<()>>) -> BackgroundTask<()>) {
+        self.agent_step = Some(start(self.agent_step.take()));
     }
 
     /// Returns the position, among the rows of `origin`, of the row that Next Task and Previous Task go on from: the one selected last, if it is shown
