@@ -8,6 +8,10 @@
 # source was removed disappears from it too. Never edit the exported files by hand. Several images are rendered at the same
 # time into a folder beside it, which takes its place only when all are there, so a build that runs meanwhile never finds
 # half of the icons.
+# A source that holds no drawing renders without any error to images that show nothing, and the icon would be an empty
+# place in the window. So every exported image is looked at: when one has no visible pixel, the export stops, names every
+# such icon, and leaves the folder exported before as it is (STARTBAR-007). The images are read with System.Drawing,
+# which PowerShell has on Windows, where build/install-tools.ps1 installs PhotoCraft.
 # The program icon (MAINWIN-037) has its own sources in assets/icons/source/application/, drawn on a 256 x 256 grid. Each
 # is exported at the sizes Windows asks a program icon for and packed into assets/icons/exported/application/<name>.ico,
 # which the build scripts of the desktop app and the command-line app embed in their executables.
@@ -29,7 +33,38 @@ $photocraft = (Get-Command photocraft-cli -CommandType Application | Select-Obje
 # Half of the processors, so that the computer stays usable and a build beside it goes on.
 $maximumRunning = [Math]::Max(1, [Math]::Floor([Environment]::ProcessorCount / 2))
 
-# Waits until one of the renderings in `$Running` has ended, stops the script if it failed, and takes it off the list.
+Add-Type -AssemblyName System.Drawing
+# The rendered images that show nothing, each as the object that Export-Images was given for it.
+$emptyImages = New-Object System.Collections.ArrayList
+
+# Tells whether the image file at `$Path` shows nothing: every pixel of it is fully transparent.
+function Test-ImageIsEmpty {
+    param([string] $Path)
+    $bitmap = New-Object System.Drawing.Bitmap $Path
+    try {
+        $area = New-Object System.Drawing.Rectangle 0, 0, $bitmap.Width, $bitmap.Height
+        $pixels = $bitmap.LockBits($area, [System.Drawing.Imaging.ImageLockMode]::ReadOnly, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+        try {
+            $bytes = New-Object byte[] ($pixels.Stride * $pixels.Height)
+            [System.Runtime.InteropServices.Marshal]::Copy($pixels.Scan0, $bytes, 0, $bytes.Length)
+        }
+        finally {
+            $bitmap.UnlockBits($pixels)
+        }
+    }
+    finally {
+        # This also lets go of the file, which is moved with its folder at the end.
+        $bitmap.Dispose()
+    }
+    # A pixel is four bytes, and the last of them is its opacity.
+    for ($index = 3; $index -lt $bytes.Length; $index += 4) {
+        if ($bytes[$index] -ne 0) { return $false }
+    }
+    return $true
+}
+
+# Waits until one of the renderings in `$Running` has ended, stops the script if it failed, takes it off the list, and
+# notes its image when that shows nothing.
 function Wait-Rendering {
     param([System.Collections.ArrayList] $Running)
     $ended = $null
@@ -43,12 +78,16 @@ function Wait-Rendering {
     $ended.Process.Dispose()
     # PhotoCraft reports that it flattened the layers on its error output; that is expected for PNG output and is not a
     # failure by itself.
-    if ($exitCode -ne 0 -or -not (Test-Path -LiteralPath $ended.Output)) {
-        throw "PhotoCraft could not render $($ended.Output): exit code $exitCode. $errorText"
+    if ($exitCode -ne 0 -or -not (Test-Path -LiteralPath $ended.Image.Output)) {
+        throw "PhotoCraft could not render $($ended.Image.Output): exit code $exitCode. $errorText"
+    }
+    if (Test-ImageIsEmpty $ended.Image.Output) {
+        [void] $script:emptyImages.Add($ended.Image)
     }
 }
 
-# Renders images, each an object with the path of its Source, its Size in pixels and the path of its Output.
+# Renders images, each an object with the name of its Icon, the path of its Source, its Size in pixels and the path of
+# its Output.
 function Export-Images {
     param([object[]] $Images)
     $running = New-Object System.Collections.ArrayList
@@ -66,7 +105,7 @@ function Export-Images {
             $start.RedirectStandardError = $true
             $process = [System.Diagnostics.Process]::Start($start)
             [void] $process.StandardOutput.ReadToEndAsync()
-            [void] $running.Add([pscustomobject] @{ Process = $process; ErrorText = $process.StandardError.ReadToEndAsync(); Output = $image.Output })
+            [void] $running.Add([pscustomobject] @{ Process = $process; ErrorText = $process.StandardError.ReadToEndAsync(); Image = $image })
         }
         while ($running.Count -gt 0) {
             Wait-Rendering $running
@@ -93,7 +132,7 @@ foreach ($size in $iconSizes) {
     $sizeFolder = Join-Path $exportFolder "$size"
     New-Item -ItemType Directory -Force -Path $sizeFolder | Out-Null
     Export-Images @($sources | ForEach-Object {
-            [pscustomobject] @{ Source = $_.FullName; Size = $size; Output = Join-Path $sizeFolder "$($_.BaseName).png" }
+            [pscustomobject] @{ Icon = $_.BaseName; Source = $_.FullName; Size = $size; Output = Join-Path $sizeFolder "$($_.BaseName).png" }
         })
     Write-Host "Exported $($sources.Count) icons at $size pixels."
 }
@@ -139,11 +178,25 @@ $applicationFolder = Join-Path $exportFolder 'application'
 New-Item -ItemType Directory -Force -Path $applicationFolder | Out-Null
 foreach ($source in $applicationSources) {
     $images = @($applicationIconSizes | ForEach-Object {
-            [pscustomobject] @{ Source = $source.FullName; Size = $_; Output = Join-Path $applicationFolder "$($source.BaseName)-$_.png" }
+            [pscustomobject] @{
+                Icon = "application/$($source.BaseName)"; Source = $source.FullName; Size = $_
+                Output = Join-Path $applicationFolder "$($source.BaseName)-$_.png"
+            }
         })
     Export-Images $images
     $pngFiles = @($images | ForEach-Object { $_.Output })
     Write-IconFile -Path (Join-Path $applicationFolder "$($source.BaseName).ico") -Sizes $applicationIconSizes -PngFiles $pngFiles
+}
+
+# Nothing that shows nothing takes the place of the icons exported before (STARTBAR-007).
+if ($emptyImages.Count -gt 0) {
+    $emptyIcons = @($emptyImages | Group-Object Icon | Sort-Object Name | ForEach-Object {
+            $emptySizes = @($_.Group | ForEach-Object { $_.Size } | Sort-Object) -join ', '
+            "  $($_.Name) (at $emptySizes pixels)"
+        })
+    throw ("$($emptyIcons.Count) icon(s) were exported without a single visible pixel:`n" + ($emptyIcons -join "`n") +
+        "`nTheir sources in $sourceFolder hold nothing that shows. Draw them and export again. " +
+        'The icons exported before are left as they were.')
 }
 if (Test-Path $finalFolder) {
     Remove-Item -Recurse -Force $finalFolder

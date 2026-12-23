@@ -17,5 +17,7 @@
 # Intermediate build output of the language host's projects.
 /host/**/bin/
 /host/**/obj/
-# Icons generated from assets/icons/source/ by build/export-icons.ps1.
+# Icons generated from assets/icons/source/ by build/export-icons.ps1, and the folder beside them that it renders into,
+# which stays behind when the export stops with an error.
 /assets/icons/exported/
+/assets/icons/exported.new/
