@@ -28,6 +28,9 @@ const ENDS_AFTER_RUN_FILE: &str = "ends-after-run";
 /// The file whose presence makes a host read on, whatever it is told, until its input is closed.
 const READS_ON_FILE: &str = "reads-on";
 
+/// The file whose presence makes a host go on after its input was closed.
+const STAYS_ON_FILE: &str = "stays-on";
+
 /// The kinds of host, as the notes name them: the argument after the assembly, or `services` without one.
 const HOST_KINDS: [&str; 3] = ["services", "build", "test"];
 
@@ -60,6 +63,8 @@ const BATCH_PROGRAM: &str = concat!(
     "set \"hangup=\"\r\n",
     "set /p hangup=\r\n",
     "if defined hangup if exist \"%~dp0reads-on\" goto wait\r\n",
+    "if not exist \"%~dp0stays-on\" exit /b 0\r\n",
+    "ping -n 300 127.0.0.1 >nul\r\n",
 );
 
 /// The same program for the shell of the other platforms.
@@ -82,6 +87,7 @@ const SHELL_PROGRAM: &str = concat!(
     "while read -r hangup; do\n",
     "  if [ ! -f \"$folder/reads-on\" ]; then break; fi\n",
     "done\n",
+    "if [ -f \"$folder/stays-on\" ]; then sleep 300; fi\n",
 );
 
 /// A language host program that plays every kind of host a solution with tests needs, so that a test can open such a solution, find its tests and run them
@@ -89,7 +95,7 @@ const SHELL_PROGRAM: &str = concat!(
 ///
 /// - without one it is a host of the language services, which reports each project the test chose as an evaluated test project, as
 ///   [`crate::fixtures::FakeHostProgram`] reports its projects;
-/// - with `build` it is a build host, whose one build succeeds at once;
+/// - with `build` it is a build host, whose one build succeeds at once, or fails at once when the test says so;
 /// - with `test` it is a test host: it answers a request to find tests with the lines the test chose for that, and a request to run tests with the lines chosen
 ///   for that.
 ///
@@ -132,7 +138,7 @@ impl FakeTestHostProgram {
         let folder = tempfile::tempdir()?;
         fs::write(folder.path().join(READY_FILE), ready)?;
         fs::write(folder.path().join(EVALUATION_FILE), evaluation)?;
-        fs::write(folder.path().join(BUILD_FILE), successful_build(request_id)?)?;
+        fs::write(folder.path().join(BUILD_FILE), build_answer(request_id, BuildOutcome::Succeeded)?)?;
         for request in 1..=Self::LAST_REQUEST {
             for (name, lines) in [("discover", discovery), ("run", run)] {
                 let mut answer = String::new();
@@ -146,6 +152,15 @@ impl FakeTestHostProgram {
         fs::write(folder.path().join("host.cmd"), BATCH_PROGRAM)?;
         fs::write(folder.path().join("host.sh"), SHELL_PROGRAM)?;
         Ok(Self { folder })
+    }
+
+    /// Makes every build that is started from now on fail, with one error and without having built a project.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the write when this cannot be noted for the program.
+    pub fn fail_builds(&self) -> io::Result<()> {
+        fs::write(self.folder.path().join(BUILD_FILE), build_answer(RequestId::new(1), BuildOutcome::Failed)?)
     }
 
     /// Makes every test host that is started from now on end as soon as it has written its lines for a request to run tests, without waiting for anything:
@@ -166,6 +181,16 @@ impl FakeTestHostProgram {
     /// Returns the error of the write when this cannot be noted for the program.
     pub fn read_on(&self) -> io::Result<()> {
         fs::write(self.folder.path().join(READS_ON_FILE), "")
+    }
+
+    /// Makes every host that is started from now on go on after its input was closed, with another program that it starts for that: a host that only force
+    /// ends. It ends by itself after five minutes, so that a test that fails leaves nothing behind for good.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the write when this cannot be noted for the program.
+    pub fn stay_on(&self) -> io::Result<()> {
+        fs::write(self.folder.path().join(STAYS_ON_FILE), "")
     }
 
     /// Returns the options that start the program.
@@ -197,8 +222,8 @@ impl FakeTestHostProgram {
     }
 }
 
-/// Returns what a build host answers to the request `request_id`: a build of no project that succeeded.
-fn successful_build(request_id: RequestId) -> io::Result<String> {
+/// Returns what a build host answers to the request `request_id`: a build of no project that ended as `outcome`, with one error when it failed.
+fn build_answer(request_id: RequestId, outcome: BuildOutcome) -> io::Result<String> {
     let started = BuildStartedNotification {
         request_id,
         configuration: "Debug".to_owned(),
@@ -208,12 +233,12 @@ fn successful_build(request_id: RequestId) -> io::Result<String> {
     };
     let response = BuildSolutionResponse {
         request_id,
-        outcome: BuildOutcome::Succeeded,
+        outcome,
         succeeded_count: 0,
         failed_count: 0,
         up_to_date_count: 0,
         skipped_count: 0,
-        error_count: 0,
+        error_count: u32::from(outcome == BuildOutcome::Failed),
         warning_count: 0,
         duration_milliseconds: 100,
     };

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rustide_commands::CommandOutcome;
 use rustide_host_protocol::{CancelRequestNotification, MessageToHost, TestOutcome, TestOutputSeverity, TestRequestOutcome};
 use rustide_test_explorer::TestItem;
-use rustide_user_interface::SolutionBuildEvent;
+use rustide_user_interface::{OutputService, SolutionBuildEvent};
 use rustide_workspace::fixtures::FakeHostProcess;
 use serde_json::{Value, json};
 
@@ -257,6 +257,30 @@ fn run_when_the_solution_can_be_built_should_build_it_first_and_run_the_tests_wh
     assert_eq!(after_the_build, (json!("finding"), true));
     assert!(run_request(&request).is_some(), "{request:?}");
     assert_eq!(shell.last_run("ending"), json!("finished"));
+}
+
+/// Covers TESTEXP-032 and TESTEXP-037: the build of a run is marked as a step of it, so that the feature that builds leaves the windows alone, and a build
+/// that a person starts by itself is not. The run does not choose the output "Tests".
+#[test]
+fn run_when_it_builds_should_mark_the_build_as_a_step_and_leave_the_chosen_output() {
+    // Arrange
+    let (shell, tests) = shell_with_found_tests();
+    let builds = shell.add_build_commands().expect("the commands can be added");
+    shell.context.update(|app| OutputService::register(app, "Build").map(drop)).expect("nothing else has the name");
+    let is_chosen = shell.context.update(|app| OutputService::choose(app, "Build"));
+
+    // Act
+    shell.run(RUN_ALL, &[]);
+    shell.report_build(SolutionBuildEvent::Ended { number: 1, has_succeeded: true, rebuilt_project_paths: Arc::default() });
+    let names: Vec<&str> = tests.iter().map(|test| test.name.as_str()).collect();
+    play_run(&shell, &tests, &names, TestOutcome::Passed);
+    let chosen_after_the_run = shell.state("output.text").get("selected").cloned();
+    shell.run("build.build-solution", &[]);
+
+    // Assert
+    assert!(is_chosen);
+    assert_eq!(chosen_after_the_run, Some(json!("Build")));
+    assert_eq!(*builds.steps.borrow(), [true, false]);
 }
 
 /// Covers TESTEXP-032 and TESTEXP-004: when the build does not succeed, no test runs, and the status line and the status bar say why.

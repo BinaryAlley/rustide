@@ -1,13 +1,17 @@
 //! Behavior tests for the windows that a build brings forward (specs/build/building.md, BUILD-050 to BUILD-052, and BUILDBASE-004), with stand-ins for the
 //! Output window and the Error List. Every other test of this crate runs without those windows, which shows that building works without them.
 
-use rustide_commands::CommandArguments;
+use std::io;
+
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_host_protocol::BuildOutcome;
-use rustide_user_interface::{AUTO_HIDE, CLOSE_TOOL_WINDOW, DOCK_TOOL_WINDOW, FLOAT, SHOW_TOOL_WINDOW, Setting, SettingsRegistry, ToolWindowId};
+use rustide_user_interface::{
+    AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK_TOOL_WINDOW, FLOAT, SHOW_TOOL_WINDOW, Setting, SettingsRegistry, SolutionBuilds, ToolWindowId,
+};
 use serde_json::{Value, json};
 
 use crate::{
-    build_shell::{BUILD_SOLUTION, BuildShell, CANCEL},
+    build_shell::{BUILD_SOLUTION, BuildShell, CANCEL, PlayedBuild},
     stand_in_windows::{ERROR_LIST, EXPLORER, OUTPUT, add_windows, is_in_sight, window_in_use},
 };
 
@@ -133,6 +137,106 @@ fn build_when_the_window_in_use_is_covered_should_move_the_focus_to_the_one_show
 
     // Assert
     assert_eq!((after_start, after_failure), (true, true), "in use: {:?}", window_in_use(&shell));
+}
+
+/// Starts a build as the first step of a run of tests that `origin` started, and returns it as the host sees it.
+///
+/// # Errors
+///
+/// Returns what did not happen.
+fn start_build_of_run(shell: &BuildShell, origin: CommandOrigin) -> io::Result<PlayedBuild> {
+    let permissions = shell.context.read(|app| CommandDispatcher::permissions(app).iter().map(|permission| permission.name).collect());
+    let outcome = shell.context.update(|app| {
+        CommandDispatcher::run_with_permissions(app, origin, permissions, |origin_app| {
+            SolutionBuilds::as_step(origin_app, |step_app| CommandDispatcher::run(CommandId::new(BUILD_SOLUTION), &CommandArguments::default(), step_app))
+        })
+    });
+    shell.context.run_until_parked();
+    match outcome {
+        CommandOutcome::Started { .. } => shell.take_started_build(),
+        other @ (CommandOutcome::Completed
+        | CommandOutcome::Failed { .. }
+        | CommandOutcome::Asked { .. }
+        | CommandOutcome::NotImplemented { .. }
+        | CommandOutcome::Unknown) => Err(io::Error::other(format!("the build did not start: {other:?}"))),
+    }
+}
+
+/// Returns the name of the output that the Output window shows.
+fn chosen_output(shell: &BuildShell) -> Value {
+    shell.state("output.text").get("selected").cloned().unwrap_or_default()
+}
+
+/// Covers TESTEXP-032 of specs/test/test-explorer.md with BUILD-050: the build that a run of tests begins with chooses its output and shows no window, whoever
+/// started the run. When it fails, the Error List comes forward, with the focus when a person started the run and without it when an agent did. The build
+/// after it, which somebody starts by itself, shows the Output window again.
+#[test]
+fn build_when_it_is_a_step_of_a_test_run_should_show_only_the_error_list_and_only_when_it_fails() {
+    let agent = CommandOrigin::Agent(None);
+    let cases = [
+        (CommandOrigin::User, BuildOutcome::Failed, true, ERROR_LIST),
+        (CommandOrigin::User, BuildOutcome::Succeeded, false, EXPLORER),
+        (CommandOrigin::User, BuildOutcome::Cancelled, false, EXPLORER),
+        (agent, BuildOutcome::Failed, true, EXPLORER),
+        (agent, BuildOutcome::Succeeded, false, EXPLORER),
+    ];
+    for (origin, outcome, shows_error_list, in_use_at_the_end) in cases {
+        // Arrange
+        let shell = shell_with_windows().expect("the shell can be set up");
+        for id in [OUTPUT, ERROR_LIST] {
+            run_for(&shell, CLOSE_TOOL_WINDOW.as_str(), id);
+        }
+        let in_sight = || [OUTPUT, ERROR_LIST].map(|id| is_in_sight(&shell, id));
+
+        // Act
+        let mut build = start_build_of_run(&shell, origin).expect("the build starts");
+        shell.settle();
+        let while_running = (in_sight(), window_in_use(&shell), chosen_output(&shell));
+        build.send_response(outcome, [0, 1, 0, 0]).expect("the engine reads");
+        shell.wait_for_end();
+        shell.settle();
+        let at_the_end = (in_sight(), window_in_use(&shell));
+        run_for(&shell, SHOW_TOOL_WINDOW.as_str(), EXPLORER);
+        let _next = shell.start_build().expect("the next build starts");
+        let is_output_shown_next = shell.wait_until_shown(|waiting| is_in_sight(waiting, OUTPUT));
+
+        // Assert
+        let case = format!("{origin:?}, {outcome:?}");
+        assert_eq!(while_running, ([false, false], Some(EXPLORER), json!("Build")), "{case}");
+        assert_eq!(at_the_end, ([false, shows_error_list], Some(in_use_at_the_end)), "{case}");
+        assert!(is_output_shown_next, "{case}: a build by itself shows the Output window");
+    }
+}
+
+/// Covers TESTEXP-032: when the window that the person works in is a tab of the same group, the Error List comes in front of it after the failed build of
+/// their own run, and stays behind it after that of an agent's run. Nothing comes forward at all while the setting is off.
+#[test]
+fn build_when_the_build_of_a_test_run_fails_should_cover_the_window_in_use_only_for_the_person_who_ran_the_tests() {
+    let cases = [
+        ("a person's run", CommandOrigin::User, true, [true, false], ERROR_LIST),
+        ("an agent's run", CommandOrigin::Agent(None), true, [false, true], EXPLORER),
+        ("a person's run with the setting off", CommandOrigin::User, false, [false, true], EXPLORER),
+    ];
+    for (case, origin, is_setting_on, expected, in_use_at_the_end) in cases {
+        // Arrange
+        let shell = shell_with_windows().expect("the shell can be set up");
+        choose(&shell, SHOW_ERROR_LIST, is_setting_on);
+        let group = place_of(&shell, ERROR_LIST).0.expect("the Error List has a group");
+        let arguments = CommandArguments::default().with("toolWindow", EXPLORER.as_str()).with("target", format!("group:{group}:center"));
+        shell.run_with(DOCK_TOOL_WINDOW.as_str(), &arguments);
+        run_for(&shell, SHOW_TOOL_WINDOW.as_str(), EXPLORER);
+
+        // Act
+        let mut build = start_build_of_run(&shell, origin).expect("the build starts");
+        build.send_response(BuildOutcome::Failed, [0, 1, 0, 0]).expect("the engine reads");
+        let ended_as = shell.wait_for_end();
+        shell.settle();
+
+        // Assert
+        assert_eq!(ended_as, "failed", "{case}");
+        assert_eq!([ERROR_LIST, EXPLORER].map(|id| is_in_sight(&shell, id)), expected, "{case}");
+        assert_eq!(window_in_use(&shell), Some(in_use_at_the_end), "{case}");
+    }
 }
 
 /// Covers BUILD-051 with BUILDBASE-057: a build whose process ends unexpectedly has failed too, and its reason stands in the Error List.

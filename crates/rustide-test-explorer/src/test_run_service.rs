@@ -389,7 +389,9 @@ impl TestRunService {
             return Err("Tests are running already.".to_owned());
         }
         let select = self.selector_of(id, arguments, context)?;
-        let build_number = match CommandDispatcher::run(BUILD_SOLUTION, &CommandArguments::default(), context) {
+        // The build is a step of the run, so the windows stay as the run needs them (TESTEXP-032).
+        let built = SolutionBuilds::as_step(context, |app| CommandDispatcher::run(BUILD_SOLUTION, &CommandArguments::default(), app));
+        let build_number = match built {
             CommandOutcome::Started { operation } => Some(operation),
             CommandOutcome::Failed { message } => return Err(message),
             CommandOutcome::Asked { .. } => return Err("The build asks something first. Run the tests again when that is answered.".to_owned()),

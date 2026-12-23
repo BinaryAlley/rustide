@@ -113,6 +113,8 @@ const WINDOW_SIZE: (f32, f32) = (1600.0, 1600.0);
 pub(crate) struct FakeBuilds {
     /// The numbers of the builds that Build Solution started.
     pub(crate) started: Rc<RefCell<Vec<u64>>>,
+    /// Whether each of them was marked as a step of something else ([`SolutionBuilds::as_step`]).
+    pub(crate) steps: Rc<RefCell<Vec<bool>>>,
     /// How often Cancel ran.
     pub(crate) cancel_count: Rc<Cell<usize>>,
 }
@@ -314,11 +316,12 @@ impl TestExplorerShell {
     /// Returns why a command could not be registered.
     pub(crate) fn add_build_commands(&self) -> Result<FakeBuilds, String> {
         let builds = FakeBuilds::default();
-        let (starting, cancelling) = (Rc::clone(&builds.started), Rc::clone(&builds.cancel_count));
+        let (starting, steps, cancelling) = (Rc::clone(&builds.started), Rc::clone(&builds.steps), Rc::clone(&builds.cancel_count));
         self.context.update(|app| {
             let build: StartingCommandHandler = Rc::new(move |_: &CommandArguments, build_app: &mut App| {
                 let number = u64::try_from(starting.borrow().len()).unwrap_or(u64::MAX).saturating_add(1);
                 starting.borrow_mut().push(number);
+                steps.borrow_mut().push(SolutionBuilds::is_step(build_app));
                 SolutionBuilds::report(build_app, SolutionBuildEvent::Started { number });
                 Ok(number)
             });

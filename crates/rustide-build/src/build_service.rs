@@ -26,7 +26,7 @@ use crate::{
     build_state::BuildState,
     build_status_bar::{status_command, status_items, status_text},
     build_taskbar::taskbar_progress,
-    build_windows::{SHOW_ERROR_LIST_ON_FAILURE, SHOW_OUTPUT_WINDOW_ON_START, show_error_list, show_output_window},
+    build_windows::{BuildWindows, SHOW_ERROR_LIST_ON_FAILURE, SHOW_OUTPUT_WINDOW_ON_START},
     configuration_service::{self, ConfigurationService},
     debug_menu::register_debug_menu,
     maximum_parallel_projects::MAXIMUM_PARALLEL_PROJECTS,
@@ -106,6 +106,8 @@ pub(crate) struct BuildService {
 struct ActiveBuild {
     /// What is known of it.
     record: Arc<BuildRecord>,
+    /// How it treats the windows.
+    windows: BuildWindows,
     /// Its process, from the moment when the changed files are saved until the build has ended.
     run: Option<EndOnDrop>,
     /// Ends it by force when it was cancelled and has not ended in time.
@@ -119,9 +121,9 @@ struct ActiveBuild {
 }
 
 impl ActiveBuild {
-    /// Creates the build of `record`, which has no process yet and whose running time is shown by `clock`.
-    const fn new(record: Arc<BuildRecord>, clock: Task<()>) -> Self {
-        Self { record, run: None, limit: None, clock: Some(clock), shown_text: None, is_end_shown: false }
+    /// Creates the build of `record`, which has no process yet, treats the windows as `windows` says and whose running time is shown by `clock`.
+    const fn new(record: Arc<BuildRecord>, windows: BuildWindows, clock: Task<()>) -> Self {
+        Self { record, windows, run: None, limit: None, clock: Some(clock), shown_text: None, is_end_shown: false }
     }
 
     /// Returns whether the build runs and may be shown: its solution is still open.
@@ -308,7 +310,8 @@ impl BuildService {
         };
         let record = Arc::new(BuildRecord::new(self.last_number, solution_path, self.changes.clone()));
         self.retire_current(context);
-        self.current = Some(ActiveBuild::new(Arc::clone(&record), Self::show_running_time(Arc::clone(&record), context)));
+        let clock = Self::show_running_time(Arc::clone(&record), context);
+        self.current = Some(ActiveBuild::new(Arc::clone(&record), BuildWindows::of_started_build(context), clock));
         SolutionBuilds::report(context, SolutionBuildEvent::Started { number: self.last_number });
         self.show_status(true, context);
         let saving = save_changed_documents(&self.documents, context);
@@ -339,7 +342,7 @@ impl BuildService {
         }
         drop_in_background(self.output.clear(), context);
         OutputService::choose(context, SOURCE_NAME);
-        show_output_window(&self.docking, context);
+        build.windows.show_output_window(&self.docking, context);
         let run = BuildRun::start(Arc::clone(record), Arc::clone(&self.reporter), request, Arc::clone(&self.options.connect));
         build.run = Some(EndOnDrop::new(run));
         // Saving may have left a message of its own.
@@ -431,7 +434,7 @@ impl BuildService {
                 rebuilt_project_paths: build.record.rebuilt_project_paths(),
             };
             if shown.state == BuildState::Failed {
-                show_error_list(&self.docking, context);
+                build.windows.show_error_list(&self.docking, context);
             }
             // This is the one place that sees each build of an open solution end, and sees it once.
             SolutionBuilds::report(context, ended);
