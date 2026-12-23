@@ -332,3 +332,55 @@ fn remove_when_the_list_was_read_again_before_the_answer_should_remove_what_was_
     assert_eq!(shell.calls_of("container rm"), [format!("container rm {}", container_id('c'))]);
     assert_eq!(shell.state(WINDOW_STATE)["operations"][0]["target"], json!("builder"));
 }
+
+/// Covers CONTAINERS-070 and QUESTION-070: the answer `remove` that is given while another action runs fails with the reason and removes nothing, the way out
+/// still works then, and the question stays open under its number, so that the same answer removes the container once the other action has ended.
+#[test]
+fn remove_when_another_action_runs_at_the_answer_should_fail_and_leave_the_question_open() {
+    // Arrange
+    let shell = ContainersShell::with_samples().expect("the shell can be set up");
+    shell.engine.answer("container stop", FakeEngineAnswer::printing("").held()).expect("the answer can be written");
+    shell.show();
+    let asked = shell.run("containers.remove", &[("container", "builder")]);
+    let before = shell.question();
+    let stopping = shell.run("containers.stop", &[("container", "web-shop")]);
+    assert!(shell.wait_until(|waiting| waiting.engine.held_runs().is_ok_and(|runs| runs == 1)), "the other action runs");
+
+    // Act
+    let refused = shell.answer_question(&asked, "remove");
+    let after = shell.question();
+    let removed_meanwhile = shell.calls_of("container rm");
+    shell.engine.release().expect("the other action can be let go on");
+    shell.wait_for_operation(1);
+    let accepted = shell.answer_question(&asked, "remove");
+    shell.wait_for_operation(2);
+
+    // Assert
+    assert_eq!(stopping, CommandOutcome::Started { operation: 1 });
+    assert_eq!(refused, CommandOutcome::Failed { message: "Another action on the container engine is still running.".to_owned() });
+    assert_eq!((after, removed_meanwhile), (before, Vec::<String>::new()));
+    assert_eq!(accepted, CommandOutcome::Completed);
+    assert_eq!(shell.calls_of("container rm"), [format!("container rm {}", container_id('c'))]);
+}
+
+/// Covers QUESTION-070 with CONTAINERS-070: the way out of a question is taken also while another action runs.
+#[test]
+fn remove_when_another_action_runs_should_still_be_cancelled() {
+    // Arrange
+    let shell = ContainersShell::with_samples().expect("the shell can be set up");
+    shell.engine.answer("container stop", FakeEngineAnswer::printing("").held()).expect("the answer can be written");
+    shell.show();
+    let asked = shell.run("containers.remove", &[("container", "builder")]);
+    shell.run("containers.stop", &[("container", "web-shop")]);
+    assert!(shell.wait_until(|waiting| waiting.engine.held_runs().is_ok_and(|runs| runs == 1)), "the other action runs");
+
+    // Act
+    let cancelled = shell.answer_question(&asked, "cancel");
+
+    // Assert
+    let question = shell.question();
+    shell.engine.release().expect("the other action can be let go on");
+    shell.wait_for_operation(1);
+    assert_eq!((cancelled, question["id"].clone()), (CommandOutcome::Completed, Value::Null));
+    assert_eq!(shell.calls_of("container rm"), Vec::<String>::new());
+}

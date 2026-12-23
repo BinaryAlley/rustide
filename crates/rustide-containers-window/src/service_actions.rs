@@ -120,6 +120,14 @@ impl ContainersService {
         let question = question_before(&action, &stopped, CommandDispatcher::origin(context)).filter(|_| SettingsRegistry::get(context, confirmation));
         let Some(question) = question else { return self.begin(action, context).map(Some) };
         let service = context.weak_entity();
+        let checking = service.clone();
+        // Another action can have started while the question was open. The answer then fails and can be given again (QUESTION-070).
+        let check = move |answer: &'static str, check_app: &mut App| {
+            if answer != REMOVE_ANSWER.id {
+                return Ok(());
+            }
+            checking.read_with(check_app, |this, _| this.check_idle()).unwrap_or(Ok(()))
+        };
         // The action names what the list said when it was asked for, so the answer acts on that, whatever was read since.
         let answered = move |answer: &'static str, answer_app: &mut App| {
             if answer != REMOVE_ANSWER.id {
@@ -131,7 +139,7 @@ impl ContainersService {
                 Err(_) => tracing::debug!("a question was answered after the Containers window was gone"),
             }
         };
-        QuestionService::ask(context, question, answered).map_err(|error| error.to_string())?;
+        QuestionService::ask_with_check(context, question, check, answered).map_err(|error| error.to_string())?;
         Ok(None)
     }
 
