@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, AppContext as _, Context, Modifiers};
+use gpui::{App, AppContext as _, Context, Global, Modifiers, WeakEntity};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
 use rustide_editor::EditorModel;
 use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation};
@@ -103,6 +103,12 @@ impl GoToDefinitionClickModifier {
     }
 }
 
+/// The editor that made the last request of Go To Definition, Go To Base or Go To Implementation. The whole window has one such request under way at a time,
+/// so the next one cancels the request of this editor (GODEF-005).
+struct RequestingEditor(WeakEntity<EditorView>);
+
+impl Global for RequestingEditor {}
+
 /// Registers the commands, their shortcuts and the settings of going to a symbol's destinations (GODEF-001, GODEF-007).
 ///
 /// # Errors
@@ -167,14 +173,15 @@ impl EditorView {
         self.start_symbol_navigation_at(relation, position, context)
     }
 
-    /// Asks the language service where the symbol at `position` leads for `relation`, replacing a request under way.
+    /// Asks the language service where the symbol at `position` leads for `relation`, replacing the request under way: the one of this kind that any
+    /// editor of the window has, and the one of Peek Definition that this editor has (GODEF-005, PEEK-003).
     ///
     /// The answer comes after the command has returned, and what it leads to is done for whoever asks now: an agent is not taken into a file that it may not
     /// use (MCPOPTIONS-055, MCPOPTIONS-059).
     ///
     /// # Errors
     ///
-    /// Returns why no request could start: the file is not open, or its language has no service.
+    /// Returns why no request could start: the file is not open, or its language has no service. The request under way stays then.
     pub(crate) fn start_symbol_navigation_at(&mut self, relation: SymbolRelation, position: ByteOffset, context: &mut Context<'_, Self>) -> Result<(), String> {
         let snapshot = self.model().map(EditorModel::snapshot).ok_or_else(|| format!("{} is still loading.", self.file_path().display()))?;
         let version = snapshot.version();
@@ -182,6 +189,8 @@ impl EditorView {
             Some(document) => document.find_symbol_locations(&snapshot, position, relation),
             None => return Err(format!("No language service finds symbols in {}.", self.file_path().display())),
         };
+        self.take_over_symbol_navigation(context);
+        self.peek_definition_task = None;
         let origin = CommandDispatcher::origin(context);
         let task = context.spawn(async move |view, task_context| {
             let answer = request.await;
@@ -195,6 +204,17 @@ impl EditorView {
         });
         self.symbol_navigation_task = Some(task);
         Ok(())
+    }
+
+    /// Cancels the request for the places of a symbol that another editor has under way, and notes that the one of the window is this editor's from now
+    /// on (GODEF-005). The answer to a cancelled request never arrives, so it moves nothing.
+    fn take_over_symbol_navigation(&mut self, context: &mut Context<'_, Self>) {
+        let asking = context.weak_entity();
+        let earlier = context.try_global::<RequestingEditor>().map(|requesting| requesting.0.clone());
+        if let Some(other) = earlier.filter(|other| *other != asking).and_then(|other| other.upgrade()) {
+            other.update(context, |view, _| view.symbol_navigation_task = None);
+        }
+        context.set_global(RequestingEditor(asking));
     }
 
     /// Takes `answer` about the text at `version`: an answer for another text is dropped (GODEF-005); Go To Definition and Go To Base go to the first place,

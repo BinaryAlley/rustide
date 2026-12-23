@@ -244,8 +244,8 @@ impl EditorView {
         self.start_peek_at(position, access, context)
     }
 
-    /// Asks the language service for the definition of the symbol at `position`, to peek at it, replacing a request for a symbol's places that is under way
-    /// (PEEK-003).
+    /// Asks the language service for the definition of the symbol at `position`, to peek at it, replacing the requests that this editor has under way: the
+    /// one of Peek Definition and the one of Go To Definition, Go To Base or Go To Implementation (PEEK-003, GODEF-005). What other editors ask stays.
     ///
     /// # Errors
     ///
@@ -261,14 +261,15 @@ impl EditorView {
         let task = context.spawn(async move |view, task_context| {
             let answer = request.await;
             let resolved = view.update(task_context, |this, update_context| {
-                this.symbol_navigation_task = None;
+                this.peek_definition_task = None;
                 this.finish_peek(asked, answer, access, update_context);
             });
             if let Err(error) = resolved {
                 tracing::debug!(%error, "an editor closed before the definition to peek at arrived");
             }
         });
-        self.symbol_navigation_task = Some(task);
+        self.symbol_navigation_task = None;
+        self.peek_definition_task = Some(task);
         Ok(())
     }
 

@@ -153,8 +153,11 @@ pub struct EditorView {
     pub(crate) context_menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// Where a context menu was asked for by a right click, opened at the next drawing where a window is at hand.
     pub(crate) pending_context_menu: Option<Point<Pixels>>,
-    /// The request for the destinations of a symbol under way; dropping it cancels the request (GODEF-005).
+    /// The request of Go To Definition, Go To Base or Go To Implementation that this editor has under way; dropping it cancels the request. The whole
+    /// window has one at a time (GODEF-005).
     pub(crate) symbol_navigation_task: Option<Task<()>>,
+    /// The request of Peek Definition that this editor has under way; dropping it cancels the request (PEEK-003).
+    pub(crate) peek_definition_task: Option<Task<()>>,
     /// The caret's blinking.
     pub(crate) caret_blink: CaretBlink,
     /// The zoom box, where a zoom can be typed (EDITOR-042), and the subscription to what it reports.
@@ -399,6 +402,7 @@ impl EditorView {
                 context_menu: None,
                 pending_context_menu: None,
                 symbol_navigation_task: None,
+                peek_definition_task: None,
                 caret_blink: CaretBlink::default(),
                 zoom_field: Self::new_zoom_field(context),
                 wheel_zoom_notches: 0.0,
@@ -805,8 +809,8 @@ impl EditorView {
         context.notify();
     }
 
-    /// Gives the language document the current text when it changed since it was last given the text, and cancels the request for the places of a symbol
-    /// that was made for the text before (GODEF-005).
+    /// Gives the language document the current text when it changed since it was last given the text, and cancels the requests for the places of a symbol
+    /// that were made for the text before (GODEF-005, PEEK-003).
     fn update_language_document(&mut self) {
         let Some(model) = self.model() else { return };
         let snapshot = model.snapshot();
@@ -816,8 +820,9 @@ impl EditorView {
             return;
         }
         let change = model.changed_since(given_version).ok().flatten();
-        // Its answer would be for a text that is gone and could only be dropped, so the language service need not go on searching.
+        // Their answers would be for a text that is gone and could only be dropped, so the language service need not go on searching.
         self.symbol_navigation_task = None;
+        self.peek_definition_task = None;
         if let Some(semantics) = self.semantics.as_mut() {
             semantics.document.update(&snapshot, change);
             semantics.given_version = version;

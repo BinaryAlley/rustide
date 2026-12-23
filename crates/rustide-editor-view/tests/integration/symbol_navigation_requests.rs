@@ -7,7 +7,7 @@ use std::{path::Path, sync::Arc};
 
 use rustide_commands::CommandOutcome;
 use rustide_language::{SymbolLocation, SymbolLocations, SymbolRelation, fixtures::FakeLanguageService};
-use rustide_user_interface::StatusMessage;
+use rustide_user_interface::{StateRegistry, StatusMessage};
 use serde_json::Value;
 
 use crate::editor_fixture::EditorFixture;
@@ -46,6 +46,12 @@ fn shell_that_waits() -> Result<(EditorFixture, Arc<FakeLanguageService>, String
 /// Returns the text of the status bar.
 fn status_text(fixture: &EditorFixture) -> String {
     fixture.context.read(|app| StatusMessage::text(app).as_ref().to_owned())
+}
+
+/// Returns whether the Find Symbol Results window is shown, as its state says.
+fn are_results_shown(fixture: &EditorFixture) -> bool {
+    let state = fixture.context.read(|app| StateRegistry::read(app, "symbol-results.window")).unwrap_or(Value::Null);
+    state.get("isShown") == Some(&Value::Bool(true))
 }
 
 /// Covers PEEK-003, GODEF-005 and AGENTS.md rule 26: a change of the text cancels the request of Peek Definition that is under way, so that the language
@@ -142,4 +148,128 @@ fn navigate_backward_when_a_place_of_the_results_was_opened_should_return_to_whe
     assert_eq!((opened, outcome), (CommandOutcome::Completed, CommandOutcome::Completed));
     assert_eq!(after_opening, Some(target), "the place was opened");
     assert_eq!((fixture.active_path(), fixture.selection()), (Some(source), (12, 12)));
+}
+
+/// Covers GODEF-005: the whole window has one request of the three commands at a time, whichever command asks: one that starts in another document
+/// cancels the one under way, and the answer that still comes to that one opens no document and shows no results.
+#[test]
+fn symbol_navigation_when_another_document_has_a_request_under_way_should_cancel_it_and_move_nothing_by_its_late_answer() {
+    for command in ["edit.go-to-definition", "edit.go-to-base", "edit.go-to-implementation"] {
+        // Arrange
+        let (fixture, service, source, _) = shell_that_waits().expect("the shell can be set up");
+        let other = fixture.open("Other.cs", "class Other;\n").expect("the file opens");
+        let first = fixture.run(command, &[("path", &source)]);
+        let was_cancelled_before = service.is_symbol_locations_cancelled(0);
+
+        // Act
+        let second = fixture.run(command, &[]);
+        let is_first_cancelled = service.is_symbol_locations_cancelled(0);
+        service.answer_symbol_locations(0);
+        fixture.settle();
+
+        // Assert
+        assert_eq!((first, second), (CommandOutcome::Completed, CommandOutcome::Completed), "{command}");
+        assert!(!was_cancelled_before, "{command}: the request is under way until another one starts");
+        assert!(is_first_cancelled, "{command}: the request in the other document is cancelled when a new one starts");
+        assert!(!service.is_symbol_locations_cancelled(1), "{command}: the request that started last stays under way");
+        assert_eq!(fixture.active_path(), Some(other.to_string_lossy().into_owned()), "{command}: the answer to the older request opens nothing");
+        assert!(!are_results_shown(&fixture), "{command}: the answer to the older request shows no results");
+    }
+}
+
+/// Covers GODEF-005: a command that cannot start its request, because no language service serves its document, leaves the request that another document
+/// has under way as it is.
+#[test]
+fn symbol_navigation_when_the_request_cannot_start_should_leave_the_request_of_another_document_under_way() {
+    for command in ["edit.go-to-definition", "edit.go-to-base", "edit.go-to-implementation"] {
+        // Arrange
+        let (fixture, service, source, target) = shell_that_waits().expect("the shell can be set up");
+        fixture.open("Notes.txt", "Target\n").expect("the file opens");
+        let first = fixture.run(command, &[("path", &source)]);
+
+        // Act
+        let second = fixture.run(command, &[]);
+        let is_first_cancelled = service.is_symbol_locations_cancelled(0);
+        service.answer_symbol_locations(0);
+        fixture.settle();
+
+        // Assert
+        assert_eq!(first, CommandOutcome::Completed, "{command}");
+        assert!(matches!(second, CommandOutcome::Failed { .. }), "{command}: no language service serves the text file: {second:?}");
+        assert!(!is_first_cancelled, "{command}: nothing took the place of the request under way");
+        let has_arrived = if command == "edit.go-to-implementation" { are_results_shown(&fixture) } else { fixture.active_path() == Some(target) };
+        assert!(has_arrived, "{command}: the answer to the request under way is followed");
+    }
+}
+
+/// Covers GODEF-005: the document whose request was the one of the window can be closed, which cancels the request; the next request, in another
+/// document, starts and is answered as any other.
+#[test]
+fn symbol_navigation_when_the_document_with_the_request_under_way_was_closed_should_start_the_next_request() {
+    for command in ["edit.go-to-definition", "edit.go-to-base", "edit.go-to-implementation"] {
+        // Arrange
+        let (fixture, service, source, target) = shell_that_waits().expect("the shell can be set up");
+        fixture.open("Other.cs", "class Other;\n").expect("the file opens");
+        fixture.run(command, &[("path", &source)]);
+        let closed = fixture.run("window.close-document", &[("path", &source)]);
+        let is_first_cancelled = service.is_symbol_locations_cancelled(0);
+
+        // Act
+        let second = fixture.run(command, &[]);
+        service.answer_symbol_locations(1);
+        fixture.settle();
+
+        // Assert
+        assert_eq!((closed, second), (CommandOutcome::Completed, CommandOutcome::Completed), "{command}");
+        assert!(is_first_cancelled, "{command}: closing the document cancels its request");
+        let has_arrived = if command == "edit.go-to-implementation" { are_results_shown(&fixture) } else { fixture.active_path() == Some(target) };
+        assert!(has_arrived, "{command}: the answer to the next request is followed");
+    }
+}
+
+/// Covers PEEK-003 and GODEF-005: in the editor that asked, Go To Definition, Go To Base or Go To Implementation cancels the request of Peek Definition
+/// that is under way, and no view comes of the answer that still arrives.
+#[test]
+fn symbol_navigation_when_a_request_of_peek_definition_is_under_way_in_the_same_document_should_cancel_it() {
+    for command in ["edit.go-to-definition", "edit.go-to-base", "edit.go-to-implementation"] {
+        // Arrange
+        let (fixture, service, _, _) = shell_that_waits().expect("the shell can be set up");
+        let peeked = fixture.run("edit.peek-definition", &[]);
+
+        // Act
+        let asked = fixture.run(command, &[]);
+        let is_peek_cancelled = service.is_symbol_locations_cancelled(0);
+        service.answer_symbol_locations(0);
+        fixture.settle();
+
+        // Assert
+        assert_eq!((peeked, asked), (CommandOutcome::Completed, CommandOutcome::Completed), "{command}");
+        assert!(is_peek_cancelled, "{command}: the request of Peek Definition is cancelled when the command starts its own");
+        assert!(!service.is_symbol_locations_cancelled(1), "{command}: the request of the command stays under way");
+        assert_eq!(fixture.state().get("peekDefinition").cloned().unwrap_or(Value::Null), Value::Null, "{command}: no view opens");
+    }
+}
+
+/// Covers GODEF-005: in the editor that asked, Peek Definition cancels the request of Go To Definition, Go To Base or Go To Implementation that is
+/// under way, and the answer that still arrives moves nothing and shows no results.
+#[test]
+fn peek_definition_when_a_request_for_places_is_under_way_in_the_same_document_should_cancel_it() {
+    for command in ["edit.go-to-definition", "edit.go-to-base", "edit.go-to-implementation"] {
+        // Arrange
+        let (fixture, service, source, _) = shell_that_waits().expect("the shell can be set up");
+        let asked = fixture.run(command, &[]);
+
+        // Act
+        let peeked = fixture.run("edit.peek-definition", &[]);
+        let is_cancelled = service.is_symbol_locations_cancelled(0);
+        service.answer_symbol_locations(0);
+        fixture.settle();
+
+        // Assert
+        assert_eq!((asked, peeked), (CommandOutcome::Completed, CommandOutcome::Completed), "{command}");
+        assert!(is_cancelled, "{command}: the request of the command is cancelled when Peek Definition starts its own");
+        assert!(!service.is_symbol_locations_cancelled(1), "{command}: the request of Peek Definition stays under way");
+        assert_eq!(fixture.active_path(), Some(source), "{command}: the answer to the cancelled request opens nothing");
+        assert!(!are_results_shown(&fixture), "{command}: the answer to the cancelled request shows no results");
+    }
 }
