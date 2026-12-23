@@ -46,8 +46,8 @@ fn session_when_the_debugger_refuses_to_start_the_program_in_words_of_several_li
         assert!(text.contains(FIRST_WORDS), "{place} does not give the words of the debugger: {text:?}");
         assert!(!text.contains(['\n', '\r']), "{place} has more than one line: {text:?}");
     }
-    let without_the_project: Vec<&String> = lines.iter().filter(|line| line.contains("line") && !line.contains("Zeta")).collect();
-    assert!(without_the_project.is_empty(), "the output tells the end in more than one line: {lines:?}");
+    let has_line_without_the_project = lines.iter().any(|line| line.contains("line") && !line.contains("Zeta"));
+    assert!(!has_line_without_the_project, "the output tells the end in more than one line: {lines:?}");
 }
 
 /// Covers DEBUGRUN-026 with DEBUGRUN-076, at the level of a command: a debugger that leaves the request of a step without an answer does not answer. The

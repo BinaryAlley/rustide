@@ -1,7 +1,7 @@
 //! Behavior tests for the requirements in specs/debugger/running-and-stepping.md about a session whose solution is left by opening another one
 //! (DEBUGRUN-028, with open question 12), and about what an agent may do to a session that the user started (DEBUGRUN-073, DEBUGRUN-078; ADR 0006).
 
-use std::{collections::BTreeSet, fs};
+use std::{collections::BTreeSet, fs, io};
 
 use gpui::App;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
@@ -18,10 +18,14 @@ const OPEN_PROJECT_SOLUTION: &str = "file.open-project-solution";
 const OTHER_SOLUTION: &str = "Other.slnx";
 
 /// Writes the other solution beside the open one, and returns the arguments that open it.
-fn other_solution(debugging: &DebuggingShell) -> CommandArguments {
+///
+/// # Errors
+///
+/// Returns the error of the operating system when the file cannot be written.
+fn other_solution(debugging: &DebuggingShell) -> io::Result<CommandArguments> {
     let path = debugging.shell.path_of(OTHER_SOLUTION);
-    fs::write(&path, "<Solution />").expect("the other solution can be written");
-    CommandArguments::default().with("path", path.to_string_lossy())
+    fs::write(&path, "<Solution />")?;
+    Ok(CommandArguments::default().with("path", path.to_string_lossy()))
 }
 
 /// Runs the command `id` with `arguments` as an agent does for whom exactly the permissions called `names_on` are on, and lets what it started settle.
@@ -51,7 +55,7 @@ fn open_project_solution_when_a_person_opens_another_solution_during_a_session_s
     for state in ["starting", "running", "paused"] {
         // Arrange
         let (debugging, program) = DebuggingShell::in_state(state).expect("the session gets into the state");
-        let arguments = other_solution(&debugging);
+        let arguments = other_solution(&debugging).expect("the other solution can be written");
 
         // Act
         let outcome = debugging.shell.run_with(OPEN_PROJECT_SOLUTION, &arguments);
@@ -81,7 +85,7 @@ fn open_project_solution_when_an_agent_without_run_programs_opens_another_soluti
     for state in ["starting", "running", "paused"] {
         // Arrange
         let (debugging, program) = DebuggingShell::in_state(state).expect("the session gets into the state");
-        let arguments = other_solution(&debugging);
+        let arguments = other_solution(&debugging).expect("the other solution can be written");
         let before = (debugging.session(), asked_of_debugger(program.as_ref()));
 
         // Act
