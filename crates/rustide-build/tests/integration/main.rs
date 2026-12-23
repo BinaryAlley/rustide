@@ -15,6 +15,7 @@ mod debugging_commands;
 mod debugging_controls;
 mod debugging_limits;
 mod debugging_shell;
+mod debugging_window_closing;
 mod exiting;
 mod fake_starter;
 mod hostile_input;
