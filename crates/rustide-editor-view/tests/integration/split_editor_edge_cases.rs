@@ -496,7 +496,7 @@ fn room_of_panes(shell: &mut SurfaceShell) -> Pixels {
 }
 
 /// Opens a window whose editor is split, with a quarter of the height for the upper pane, and makes the window so low that the two panes and the divider
-/// have 80 px together, which is too low for two panes of the least height.
+/// have 80 px together, which is too low for two panes that are not low.
 ///
 /// # Errors
 ///

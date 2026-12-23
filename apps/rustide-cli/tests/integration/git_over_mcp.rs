@@ -346,7 +346,7 @@ fn serve_mcp_when_an_agent_stages_a_file_with_unsaved_changes_should_let_it_save
     session.wait_until(|state| state.pointer("/operations/0/result") == Some(&json!("asked")));
     let asked = session.call(&[("state_shell_question", json!({}))]);
     let after_asking = session.staged_files().expect("git works");
-    let question = asked.first().and_then(|(prompt, _)| prompt.get("id")).and_then(Value::as_u64).map(|number| number.to_string()).unwrap_or_default();
+    let question = asked.first().and_then(|(prompt, _)| prompt.get("id")).and_then(Value::as_u64).map_or_else(String::new, |number| number.to_string());
     let answered = session.call(&[("command_window_answer-question", json!({ "question": question, "answer": "save" }))]);
     assert_eq!(answered.first().map(|(_, is_error)| *is_error), Some(false), "nothing will start: {asked:?} {answered:?}");
     session.wait_until(|state| state.pointer("/operations/1/result").is_some_and(|result| result != "running"));
