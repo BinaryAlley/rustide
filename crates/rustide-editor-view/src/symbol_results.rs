@@ -11,7 +11,7 @@ use gpui::{App, Context, Entity, Global};
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_language::SymbolLocation;
 use rustide_user_interface::{
-    ListRows as _, ListSelection, SelectionChange, SolutionService, StatusMessage, drop_in_background, main_document_well, open_at_place,
+    ListRows as _, ListSelection, SelectionChange, SolutionService, StatusMessage, drop_in_background, main_document_well, open_at_name,
 };
 use rustide_workspace::{SolutionTree, SourcePosition};
 
@@ -271,7 +271,7 @@ pub(crate) fn show_results(app: &mut App, symbol: String, locations: &[SymbolLoc
     }
 }
 
-/// Runs the `symbol-results.open` command: opens the place of `row`, or the selected place (GODEF-014).
+/// Runs the `symbol-results.open` command: opens the place of `row`, or the selected place, with the caret before the name (GODEF-014).
 ///
 /// # Errors
 ///
@@ -283,10 +283,10 @@ pub(crate) fn open_result(arguments: &CommandArguments, app: &mut App) -> Result
         None => None,
     };
     let entry = results.read(app).entry_to_open(row)?;
-    let place =
+    let name =
         SourcePosition { line: entry.start_line, column: Some(entry.start_column) }..SourcePosition { line: entry.end_line, column: Some(entry.end_column) };
     let documents = main_document_well(app).ok_or_else(|| "No document well is open.".to_owned())?;
-    open_at_place(&documents, &entry.path, Some(place), app)
+    open_at_name(&documents, &entry.path, name, app)
 }
 
 /// Runs the `symbol-results.toggle-group` command (GODEF-014).

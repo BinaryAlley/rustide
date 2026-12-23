@@ -42,6 +42,7 @@ mod symbol_navigation_hostile_answers;
 mod symbol_navigation_origins;
 mod symbol_navigation_requests;
 mod symbol_navigation_sweep;
+mod symbol_navigation_view;
 mod symbol_results_commands;
 mod symbol_results_window;
 mod symbol_results_window_shown_again;

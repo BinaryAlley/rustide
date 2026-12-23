@@ -822,9 +822,9 @@ impl<R: ListRows> ColumnList<R> {
             let contents = match letter_width.filter(|_| length >= LONG_LINE && has_equal_letters(cell.shown_text())) {
                 Some(width) => {
                     let part = self.letters_in_view(width, length, window);
-                    text.w(width * length).child(div().ml(width * part.start).child(styled_text(&cell.part(part), theme, fill.is_some())))
+                    text.w(width * length).child(div().ml(width * part.start).child(styled_text(&cell.part(part), theme)))
                 }
-                None => text.child(styled_text(&cell, theme, fill.is_some())),
+                None => text.child(styled_text(&cell, theme)),
             };
             place.child(contents).into_any_element()
         };
@@ -874,9 +874,9 @@ impl<R: ListRows> ColumnList<R> {
     }
 
     /// Returns the text of `cell` of the row `key` at `position` in `column`, with a fill behind the parts that a search found and its code in the colors of
-    /// the editor unless the row `is_selected`, cut off where it does not fit, with a tooltip that shows all of it then if the column has one. An open
-    /// context menu is at the pointer, where the tooltip would cover it, so there is none then. A text at the right of its column is neither cut off nor
-    /// has it a tooltip.
+    /// the editor, cut off where it does not fit, with a tooltip that shows all of it then if the column has one. The tone of the cell can have another color
+    /// when the row `is_selected`. An open context menu is at the pointer, where the tooltip would cover it, so there is none then. A text at the right of its
+    /// column is neither cut off nor has it a tooltip.
     fn render_text(
         &self,
         entity: &Entity<Self>,
@@ -886,7 +886,7 @@ impl<R: ListRows> ColumnList<R> {
         theme: &Theme,
     ) -> AnyElement {
         let (name, id, text) = (self.name, column.id, cell.shown_text().clone());
-        let styled = styled_text(cell, theme, is_selected);
+        let styled = styled_text(cell, theme);
         let layout = styled.layout().clone();
         let selector = move || format!("{name}-row-{position}-{id}-text");
         let shown = div().id(id).flex_1().min_w_0().overflow_hidden().whitespace_nowrap();
@@ -1018,8 +1018,7 @@ fn has_equal_letters(text: &str) -> bool {
     text.bytes().all(|byte| matches!(byte, b' '..=b'~'))
 }
 
-/// Returns the text of `cell` with a fill behind the parts that a search found and with its code in the colors of the editor, which the cell of a selected
-/// row leaves out.
-fn styled_text(cell: &ListCell, theme: &Theme, is_selected: bool) -> StyledText {
-    StyledText::new(cell.shown_text().clone()).with_highlights(cell.highlights(theme, is_selected))
+/// Returns the text of `cell` with a fill behind the parts that a search found and with its code in the colors of the editor.
+fn styled_text(cell: &ListCell, theme: &Theme) -> StyledText {
+    StyledText::new(cell.shown_text().clone()).with_highlights(cell.highlights(theme))
 }

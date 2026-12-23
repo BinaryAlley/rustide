@@ -98,9 +98,4 @@ impl DocumentView for SelectingDocumentView {
         (self.anchor, self.head) = (range.start, range.end);
         context.notify();
     }
-
-    fn select_range_from_end(&mut self, range: Range<TextPosition>, context: &mut Context<'_, Self>) {
-        (self.anchor, self.head) = (range.end, range.start);
-        context.notify();
-    }
 }

@@ -227,6 +227,8 @@ pub(crate) enum PlaceToShow {
     Caret,
     /// The main caret too, in the middle of the view when it was out of view (GOTOLINE-004).
     CaretInMiddle,
+    /// The main caret in the middle of the view, also when it was in view already (GODEF-019).
+    CaretAlwaysInMiddle,
     /// A range of the text at a version, beside the box in the corner.
     Range(Range<ByteOffset>, TextVersion),
 }
@@ -1154,7 +1156,11 @@ impl EditorView {
                 false
             }
             PlaceToShow::CaretInMiddle => {
-                self.reveal_caret_in_middle();
+                self.reveal_caret_in_middle(false);
+                false
+            }
+            PlaceToShow::CaretAlwaysInMiddle => {
+                self.reveal_caret_in_middle(true);
                 false
             }
             PlaceToShow::Range(range, version) => {
@@ -1172,13 +1178,13 @@ impl EditorView {
         }
     }
 
-    /// Scrolls so that the caret is inside the view, and its row in the middle of it when that was out of view.
-    fn reveal_caret_in_middle(&mut self) {
+    /// Scrolls so that the caret is inside the view, and its row in the middle of it when that was out of view, or `also_when_in_view`.
+    fn reveal_caret_in_middle(&mut self, also_when_in_view: bool) {
         self.follow_rows();
         if let (Some(model), Some(geometry), Some(bounds)) = (self.model(), self.geometry, self.text_bounds.get()) {
             let row = self.offset_of_row(model.outlining().display_map().row_of_line(model.caret_line()));
             let shown_rows = to_float(geometry.rows_in(f32::from(bounds.size.height)));
-            if row < self.scroll_top || row + 1.0 > self.scroll_top + shown_rows {
+            if also_when_in_view || row < self.scroll_top || row + 1.0 > self.scroll_top + shown_rows {
                 self.scroll_to((row - (shown_rows - 1.0) / 2.0).floor(), self.scroll_left);
             }
         }
@@ -1826,8 +1832,8 @@ impl rustide_user_interface::DocumentView for EditorView {
         self.go_to_navigation_place(range, context);
     }
 
-    fn select_range_from_end(&mut self, range: Range<TextPosition>, context: &mut Context<'_, Self>) {
-        self.go_to_navigation_name(range, context);
+    fn go_to_position_in_middle(&mut self, position: TextPosition, context: &mut Context<'_, Self>) {
+        self.go_to_place(position..position, PlaceToShow::CaretAlwaysInMiddle, NavigationReport::Edits, context);
     }
 
     fn text_surface(view: &Entity<Self>) -> Option<TextSurfaceHandle> {

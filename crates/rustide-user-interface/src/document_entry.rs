@@ -100,8 +100,8 @@ pub struct DocumentEntry {
     selected_range: DocumentReader<Option<Range<TextPosition>>>,
     /// Selects a range.
     select_range: DocumentSelector,
-    /// Selects a range from its end to its start, which leaves the caret at its start.
-    select_range_from_end: DocumentSelector,
+    /// Puts a single caret at a position and shows its line in the middle of the view.
+    go_to_position_in_middle: DocumentPositioner,
     /// The text for features that mark it or put a box over it, or `None` when the editor shows none.
     text_surface: Option<TextSurfaceHandle>,
     /// Reads how many steps can be undone or redone.
@@ -142,7 +142,7 @@ impl DocumentEntry {
         let followed_view = view.clone();
         let refused_view = view.clone();
         let caret_view = view.clone();
-        let positioned_view = view.clone();
+
         let line_view = view.clone();
         let text_view = view.clone();
         let selection_view = view.clone();
@@ -169,14 +169,12 @@ impl DocumentEntry {
             destination: Rc::new(move |reader_app| followed_view.read(reader_app).destination().cloned()),
             is_refused: Rc::new(move |reader_app| refused_view.read(reader_app).is_refused()),
             caret_position: Rc::new(move |reader_app| caret_view.read(reader_app).caret_position()),
-            go_to_position: Rc::new(move |position, positioner_app| {
-                positioned_view.update(positioner_app, |positioned, context| positioned.go_to_position(position, context));
-            }),
+            go_to_position: positioner(view, V::go_to_position),
             line_text: Rc::new(move |line, reader_app| line_view.read(reader_app).line_text(line)),
             text_snapshot: Rc::new(move |reader_app| text_view.read(reader_app).text_snapshot()),
             selected_range: Rc::new(move |reader_app| selection_view.read(reader_app).selected_range()),
             select_range: selector(view, V::select_range),
-            select_range_from_end: selector(view, V::select_range_from_end),
+            go_to_position_in_middle: positioner(view, V::go_to_position_in_middle),
             text_surface: V::text_surface(view),
             step_count: Rc::new(move |direction, reader_app| counted_view.read(reader_app).step_count(direction)),
             step_names: Rc::new(move |direction, range, reader_app| named_view.read(reader_app).step_names(direction, range)),
@@ -322,10 +320,10 @@ impl DocumentEntry {
         (self.select_range)(range, app);
     }
 
-    /// Makes `range` the document's only selection as [`Self::select_range`] does, with the caret at its start: where going to a symbol leaves it in the name
-    /// that it selects (GODEF-002).
-    pub fn select_range_from_end(&self, range: Range<TextPosition>, app: &mut App) {
-        (self.select_range_from_end)(range, app);
+    /// Puts a single caret at `position` as [`Self::go_to_position`] does, and shows its line in the middle of the view: how going to a symbol shows the name
+    /// that it goes to (GODEF-019).
+    pub fn go_to_position_in_middle(&self, position: TextPosition, app: &mut App) {
+        (self.go_to_position_in_middle)(position, app);
     }
 
     /// Returns the text of the document for features that mark it or put a box over it, or `None` when its editor shows none.
@@ -447,6 +445,12 @@ impl DocumentEntry {
     pub fn observe(&self, app: &mut App, callback: Rc<dyn Fn(&mut App)>) -> Subscription {
         (self.observe)(app, callback)
     }
+}
+
+/// Returns what puts the caret at a position in the document of `view` by `go`, one of the ways in which a [`DocumentView`] goes to a position.
+fn positioner<V: DocumentView>(view: &Entity<V>, go: fn(&mut V, TextPosition, &mut Context<'_, V>)) -> DocumentPositioner {
+    let positioned_view = view.clone();
+    Rc::new(move |position, app| positioned_view.update(app, |positioned, context| go(positioned, position, context)))
 }
 
 /// Returns what selects a range in the document of `view` by `select`, one of the ways in which a [`DocumentView`] selects a range.

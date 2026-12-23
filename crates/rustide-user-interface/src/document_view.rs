@@ -121,10 +121,10 @@ pub trait DocumentView: Render + Focusable {
         self.go_to_position(range.start, context);
     }
 
-    /// Makes `range` the only selection as [`Self::select_range`] does, but from its end to its start, so that the caret is at its start: where going to a
-    /// symbol leaves the caret in the name that it selects (GODEF-002). An editor that selects nothing puts its caret at the start of the range.
-    fn select_range_from_end(&mut self, range: Range<TextPosition>, context: &mut Context<'_, Self>) {
-        self.go_to_position(range.start, context);
+    /// Puts a single caret at `position` as [`Self::go_to_position`] does, and shows its line in the middle of the view, also when it was in view already: how
+    /// going to a symbol shows the name that it goes to (GODEF-019). An editor that has no such view only goes there.
+    fn go_to_position_in_middle(&mut self, position: TextPosition, context: &mut Context<'_, Self>) {
+        self.go_to_position(position, context);
     }
 
     /// Returns the text of the document shown by `view` for features that mark it or put a box over it ([`crate::TextSurface`]), or `None` for an editor that

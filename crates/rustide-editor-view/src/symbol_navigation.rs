@@ -218,8 +218,8 @@ impl EditorView {
     }
 
     /// Takes `answer` about the text at `version`: an answer for another text is dropped, and so is one for an AI agent whose connection has ended
-    /// (GODEF-005); Go To Definition and Go To Base go to the first place, Go To Implementation shows every place in the Find Symbol Results window, or the
-    /// status bar says why nothing was found. What the answer leads to is done on behalf of `origin`, who ran the command.
+    /// (GODEF-005); Go To Definition and Go To Base go to the first place, Go To Implementation goes to a single place and shows several in the Find Symbol
+    /// Results window, or the status bar says why nothing was found. What the answer leads to is done on behalf of `origin`, who ran the command.
     pub(crate) fn finish_symbol_navigation(
         &mut self,
         relation: SymbolRelation,
@@ -232,18 +232,12 @@ impl EditorView {
             return;
         }
         match answer {
-            Ok(SymbolLocations { symbol, locations }) => match relation {
-                SymbolRelation::Definition | SymbolRelation::Base => match locations.into_iter().next() {
-                    Some(location) => Self::go_to_symbol_location(location, origin, context),
-                    None => report(context, no_destination_message(relation).to_owned()),
-                },
-                SymbolRelation::Implementation => {
-                    if locations.is_empty() {
-                        report(context, no_destination_message(relation).to_owned());
-                    } else {
-                        context.defer(move |app| CommandDispatcher::run_for(app, origin, |origin_app| show_results(origin_app, symbol, &locations)));
-                    }
-                }
+            Ok(SymbolLocations { symbol, locations }) if relation == SymbolRelation::Implementation && locations.len() > 1 => {
+                context.defer(move |app| CommandDispatcher::run_for(app, origin, |origin_app| show_results(origin_app, symbol, &locations)));
+            }
+            Ok(SymbolLocations { locations, .. }) => match locations.into_iter().next() {
+                Some(location) => Self::go_to_symbol_location(location, origin, context),
+                None => report(context, no_destination_message(relation).to_owned()),
             },
             Err(LanguageServiceError::Outdated) => {}
             Err(error) => report(context, format!("{} failed: {error}", command_label(relation))),
@@ -257,9 +251,8 @@ impl EditorView {
         self.model().is_some_and(|model| model.version() == version) && !AgentConnections::has_ended(app, origin)
     }
 
-    /// Goes to `location` on behalf of `origin`: brings its document to the front and selects the name there, with the caret at its start (GODEF-002,
-    /// GODEF-003). The document well refuses an agent a file that it may not use, and the status bar says why, since the outcome of the command was given long
-    /// before.
+    /// Goes to `location` on behalf of `origin`: brings its document to the front with the caret before the name there (GODEF-002 to GODEF-004). The document
+    /// well refuses an agent a file that it may not use, and the status bar says why, since the outcome of the command was given long before.
     fn go_to_symbol_location(location: SymbolLocation, origin: CommandOrigin, context: &mut Context<'_, Self>) {
         let name = SourcePosition { line: location.start_line, column: Some(location.start_column) }..SourcePosition {
             line: location.end_line,

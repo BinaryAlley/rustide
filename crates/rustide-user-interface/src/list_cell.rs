@@ -172,12 +172,12 @@ impl ListCell {
     }
 
     /// Returns how the parts of the text are drawn that do not look like the rest of it, in their order and without two of them for one piece: the fill of
-    /// `theme` behind what a search found, and each classified part in the color of its classification in the editor. The cell of a selected row leaves
-    /// the colors out, so that its text can be read on the fill of the selection (GODEF-018).
-    pub(crate) fn highlights(&self, theme: &Theme, is_selected: bool) -> Vec<(Range<usize>, HighlightStyle)> {
+    /// `theme` behind what a search found, and each classified part in the color of its classification in the editor, which it has in a selected row too
+    /// (GODEF-018).
+    pub(crate) fn highlights(&self, theme: &Theme) -> Vec<(Range<usize>, HighlightStyle)> {
         let fill = HighlightStyle { background_color: Some(to_color(theme.colors.search_match_fill)), ..HighlightStyle::default() };
         let filled = self.matches().iter().map(|found| (found.clone(), fill));
-        if is_selected || self.classifications().is_empty() {
+        if self.classifications().is_empty() {
             return filled.collect();
         }
         let colored = self.classifications().iter().filter_map(|(range, classification)| {

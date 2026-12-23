@@ -50,9 +50,9 @@ fn select_range_when_the_editor_selects_nothing_should_put_the_caret_at_the_star
     });
 }
 
-/// Covers GODEF-002: a document whose editor selects nothing is still gone to when the name of a symbol in it is.
+/// Covers GODEF-002 and GODEF-019: a document whose editor has no view to put a line in the middle of is still gone to when the name of a symbol in it is.
 #[test]
-fn select_range_from_end_when_the_editor_selects_nothing_should_put_the_caret_at_the_start() {
+fn go_to_position_in_middle_when_the_editor_only_goes_to_positions_should_put_the_caret_there() {
     // Arrange
     let context = TestAppContext::single();
     let entry = context.update(|app| {
@@ -62,7 +62,7 @@ fn select_range_from_end_when_the_editor_selects_nothing_should_put_the_caret_at
     let at = |line, column| TextPosition::new(LineIndex::new(line), ByteOffset::new(column));
 
     // Act
-    context.update(|app| entry.select_range_from_end(at(2, 3)..at(2, 8), app));
+    context.update(|app| entry.go_to_position_in_middle(at(2, 3), app));
 
     // Assert
     context.read(|app| assert_eq!((entry.selected_range(app), entry.caret_position(app)), (Some(at(2, 3)..at(2, 3)), Some(at(2, 3)))));

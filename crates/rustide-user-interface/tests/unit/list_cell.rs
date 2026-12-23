@@ -104,7 +104,7 @@ fn highlights_when_parts_are_classified_should_give_each_the_color_of_its_classi
     };
 
     // Act
-    let highlights = cell.highlights(&theme, false);
+    let highlights = cell.highlights(&theme);
 
     // Assert
     let expected: Vec<_> = [(0..5, color_of(Classification::KEYWORD)), (6..11, color_of(Classification::TYPE_CLASS))]
@@ -126,7 +126,7 @@ fn highlights_when_the_row_is_selected_should_keep_the_colors_and_the_matches() 
     let fill = Some(to_color(theme.colors.search_match_fill));
 
     // Act
-    let highlights = cell.highlights(&theme, true);
+    let highlights = cell.highlights(&theme);
 
     // Assert
     let pieces: Vec<_> = highlights.iter().map(|(range, style)| (range.clone(), style.color, style.background_color)).collect();
@@ -143,7 +143,7 @@ fn highlights_when_a_match_lies_over_a_classified_part_should_give_both_without_
     let fill = Some(to_color(theme.colors.search_match_fill));
 
     // Act
-    let highlights = cell.highlights(&theme, false);
+    let highlights = cell.highlights(&theme);
 
     // Assert
     let pieces: Vec<_> = highlights.iter().map(|(range, style)| (range.clone(), style.color, style.background_color)).collect();

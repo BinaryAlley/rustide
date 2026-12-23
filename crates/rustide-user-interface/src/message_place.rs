@@ -25,13 +25,13 @@ struct PlaceToShow {
 
 impl Global for PlaceToShow {}
 
-/// Which end of a place that is selected the caret is at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CaretEnd {
-    /// Its end, as for the place of a message, an entry or a match.
-    End,
-    /// Its start, as for the name of a symbol (GODEF-002).
-    Start,
+/// What is gone to in a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Destination {
+    /// A place that is selected, with the caret at its end, as the place of a message, an entry or a match is.
+    Place(Range<SourcePosition>),
+    /// The position before the name of a symbol: the caret stands there, in the middle of the view, and nothing is selected (GODEF-002, GODEF-019).
+    Name(SourcePosition),
 }
 
 /// Registers the commands of the outputs and of the Error List. What they open is opened in `documents`.
@@ -68,14 +68,14 @@ pub fn open_main_at_place(path: &Path, place: Option<Range<SourcePosition>>, app
     open_at_place(&documents, path, place, app)
 }
 
-/// Opens the file at `path` as [`open_at_place`] does, with `name` selected and the caret at its start: how going to a symbol leaves the name that it goes to
-/// (GODEF-002). An empty name puts the caret there.
+/// Opens the file at `path` as [`open_at_place`] does, with the caret before the first character of `name`, nothing selected and the line of the name in the
+/// middle of the view: how going to a symbol leaves the name that it goes to (GODEF-002, GODEF-019).
 ///
 /// # Errors
 ///
 /// Returns why nothing was opened: the path is not absolute, or no editor can open it.
 pub fn open_at_name(documents: &Entity<DocumentWell>, path: &Path, name: Range<SourcePosition>, app: &mut App) -> Result<(), String> {
-    go_to(documents, path, Some(name), CaretEnd::Start, DocumentFocus::Moves, app)
+    go_to(documents, path, Some(Destination::Name(name.start)), DocumentFocus::Moves, app)
 }
 
 /// Opens the file at `path` at `place` as [`open_at_place`] does, with the focus as `focus` says: it can stay in the list in which the user goes from one place
@@ -91,36 +91,28 @@ pub fn go_to_place(
     focus: DocumentFocus,
     app: &mut App,
 ) -> Result<(), String> {
-    go_to(documents, path, place, CaretEnd::End, focus, app)
+    go_to(documents, path, place.map(Destination::Place), focus, app)
 }
 
-/// Opens the file at `path` at `place` as [`go_to_place`] does, with the caret at the end of the place that `caret` names.
-fn go_to(
-    documents: &Entity<DocumentWell>,
-    path: &Path,
-    place: Option<Range<SourcePosition>>,
-    caret: CaretEnd,
-    focus: DocumentFocus,
-    app: &mut App,
-) -> Result<(), String> {
+/// Opens the file at `path` as [`go_to_place`] does and goes to `destination` in it.
+fn go_to(documents: &Entity<DocumentWell>, path: &Path, destination: Option<Destination>, focus: DocumentFocus, app: &mut App) -> Result<(), String> {
     with_plain_path(documents, path, app, move |well, plain, path_app| {
         activating(path_app, |open_app| {
             open_or_activate(well, plain.to_path_buf(), focus, open_app)?;
             open_app.set_global(PlaceToShow::default());
-            if let (Some(place), Some(entry)) = (place, well.read(open_app).find(plain).cloned()) {
-                show_place(well, &entry, place, caret, open_app);
+            if let (Some(destination), Some(entry)) = (destination, well.read(open_app).find(plain).cloned()) {
+                show_destination(well, &entry, destination, open_app);
             }
             Ok(())
         })
     })
 }
 
-/// Selects `place` in the document of `entry` with the caret at the end that `caret` names, now or once it has loaded. A document that could not be loaded
-/// has no caret, and the place is given up, so that loading it later moves nothing. So it is when the document is closed first: what waits looks for it in
-/// `documents` and does not keep it.
-fn show_place(documents: &Entity<DocumentWell>, entry: &DocumentEntry, place: Range<SourcePosition>, caret: CaretEnd, app: &mut App) {
+/// Goes to `destination` in the document of `entry`, now or once it has loaded. A document that could not be loaded has no caret, and the destination is given
+/// up, so that loading it later moves nothing. So it is when the document is closed first: what waits looks for it in `documents` and does not keep it.
+fn show_destination(documents: &Entity<DocumentWell>, entry: &DocumentEntry, destination: Destination, app: &mut App) {
     if !entry.is_loading(app) {
-        select_place(entry, &place, caret, app);
+        reach(entry, &destination, app);
         return;
     }
     let well = documents.clone();
@@ -134,7 +126,7 @@ fn show_place(documents: &Entity<DocumentWell>, entry: &DocumentEntry, place: Ra
                 return;
             }
             observer_app.set_global(PlaceToShow::default());
-            if let Some(reached) = still_open.and_then(|loaded| select_place(&loaded, &place, caret, observer_app)) {
+            if let Some(reached) = still_open.and_then(|loaded| reach(&loaded, &destination, observer_app)) {
                 NavigationService::update_document_place(observer_app, &path, reached);
             }
         }),
@@ -142,18 +134,20 @@ fn show_place(documents: &Entity<DocumentWell>, entry: &DocumentEntry, place: Ra
     app.set_global(PlaceToShow { _subscription: Some(subscription) });
 }
 
-/// Selects `place` in the document of `entry`, with the caret at the end of it that `caret` names, and returns where the caret is then, or `None` when the
-/// document has no caret.
-fn select_place(entry: &DocumentEntry, place: &Range<SourcePosition>, caret: CaretEnd, app: &mut App) -> Option<TextPosition> {
+/// Goes to `destination` in the document of `entry`, and returns where the caret is then, or `None` when the document has no caret. Of an empty place nothing
+/// is selected.
+fn reach(entry: &DocumentEntry, destination: &Destination, app: &mut App) -> Option<TextPosition> {
     entry.caret_position(app)?;
-    let selected = place_in_document(entry, place, app);
-    if place.is_empty() {
-        entry.go_to_position(selected.start, app);
-    } else {
-        match caret {
-            CaretEnd::End => entry.select_range(selected, app),
-            CaretEnd::Start => entry.select_range_from_end(selected, app),
+    match destination {
+        Destination::Place(place) => {
+            let selected = place_in_document(entry, place, app);
+            if place.is_empty() {
+                entry.go_to_position(selected.start, app);
+            } else {
+                entry.select_range(selected, app);
+            }
         }
+        Destination::Name(start) => entry.go_to_position_in_middle(text_position(entry, *start, app), app),
     }
     entry.caret_position(app)
 }
