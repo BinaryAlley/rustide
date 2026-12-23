@@ -159,6 +159,16 @@ impl OptionsSetting {
         self
     }
 
+    /// Returns it as one that only the user may change when `other`, which shows the same setting somewhere else, does not say that agents may. A setting is
+    /// open to agents only when everything that shows it says so (OPTIONS-083).
+    #[must_use]
+    pub(crate) const fn as_protected_as(mut self, other: &Self) -> Self {
+        if matches!(self.protection, Protection::HarmlessForAgents) && !other.is_harmless() {
+            self.protection = Protection::UserOnly;
+        }
+        self
+    }
+
     /// Returns the name of the setting it shows, if there is one yet.
     pub(crate) const fn setting(&self) -> Option<&'static str> {
         self.setting

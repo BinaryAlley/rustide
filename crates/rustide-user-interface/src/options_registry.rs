@@ -43,14 +43,17 @@ impl OptionsRegistry {
         registered.page.as_ref().map(|page| OptionsItem::resolved(&page.contents, app))
     }
 
-    /// Returns each setting that is on a page, by its name, with the identifier of the page. The first page, by identifier, counts when there are several.
+    /// Returns each setting that is on a page, by its name, with the identifier of the page. When several pages show it, the first one, by identifier, says
+    /// where it is and what it is called. Whether agents may change it does not go by the pages' identifiers: they may only when everything that shows it
+    /// calls it harmless (OPTIONS-083).
     pub(crate) fn settings(app: &App) -> BTreeMap<&'static str, (&'static str, OptionsSetting)> {
-        let mut settings = BTreeMap::new();
+        let mut settings: BTreeMap<&'static str, (&'static str, OptionsSetting)> = BTreeMap::new();
         let pages = app.try_global::<Self>().into_iter().flat_map(|registry| registry.entries.values()).filter_map(|registered| registered.page.as_ref());
         for page in pages {
             for setting in OptionsItem::settings(&OptionsItem::resolved(&page.contents, app)) {
                 if let Some(name) = setting.setting() {
-                    settings.entry(name).or_insert((page.entry.id, setting));
+                    let (_, first) = settings.entry(name).or_insert((page.entry.id, setting));
+                    *first = first.as_protected_as(&setting);
                 }
             }
         }
@@ -100,6 +103,7 @@ pub fn register_options_entry(app: &mut App, entry: OptionsEntry) -> Result<(), 
 ///   on which nothing works is drawn in the not-implemented red and shows none of its contents, and so is every entry that holds only such pages (OPTIONS-031,
 ///   OPTIONS-032). The feature marks nothing itself.
 /// - Agents read the page as the state `options.window` and each setting as `options.settings`, and cannot use the window (OPTIONS-080).
+/// - A setting that another page shows too stays the user's unless both pages say that agents may change it, whatever the pages are called (OPTIONS-083).
 ///
 /// # What a feature must do
 ///

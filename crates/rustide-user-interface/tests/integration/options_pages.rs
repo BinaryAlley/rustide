@@ -481,6 +481,37 @@ fn options_settings_when_a_setting_is_declared_harmless_should_say_so() {
     assert_eq!(shell.listed(&IS_NEW).get("isForUserOnly"), Some(&json!(false)));
 }
 
+/// Covers OPTIONS-081 and OPTIONS-083: a setting that two pages show is one that agents may change when both pages call it harmless, and the user's when
+/// either does not, whichever of the two has the identifier that comes first.
+#[test]
+fn options_settings_when_two_pages_show_a_setting_should_call_it_harmless_only_when_both_do() {
+    let cases = [(true, true, false), (true, false, true), (false, true, true), (false, false, true)];
+    for (is_first_harmless, is_second_harmless, is_for_user_only) in cases {
+        // Arrange
+        let shell = OptionsShell::new().expect("the shell can be set up");
+        let shown = |label: &'static str, is_harmless: bool| {
+            let setting = OptionsSetting::check_box(&IS_NEW, label);
+            vec![OptionsItem::Setting(if is_harmless { setting.harmless_for_agents() } else { setting })]
+        };
+        let first = OptionsPage { entry: entry_of("alpha.agents", "Agents", Some("alpha"), Some(300)), contents: shown("New", is_first_harmless) };
+        let second = OptionsPage { entry: entry_of("gamma.agents", "Agents", Some("gamma"), Some(300)), contents: shown("New here too", is_second_harmless) };
+
+        // Act
+        let registered = shell.shell.context.update(|app| {
+            SettingsRegistry::register(app, &IS_NEW).map_err(|name| RegistrationError::DuplicateSetting { name })?;
+            register_options_page(app, second)?;
+            register_options_page(app, first)
+        });
+
+        // Assert
+        let case = format!("harmless on the first page: {is_first_harmless}, on the second: {is_second_harmless}");
+        let listed = shell.listed(&IS_NEW);
+        assert_eq!(registered, Ok(()), "{case}");
+        assert_eq!(listed.get("isForUserOnly"), Some(&json!(is_for_user_only)), "{case}");
+        assert_eq!((listed.get("page"), listed.get("label")), (Some(&json!("alpha.agents")), Some(&json!("New"))), "{case}: the first page names it");
+    }
+}
+
 /// Covers MCPOPTIONS-051: nothing but Rustide's own section MCP can register or change a setting that decides what agents may do, or open one to them.
 #[test]
 fn options_settings_when_a_feature_uses_a_setting_of_mcp_should_refuse_it() {
