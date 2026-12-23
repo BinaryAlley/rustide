@@ -64,7 +64,9 @@ pub(crate) struct FileRecord {
     /// The file.
     pub(crate) file: Arc<TaskFile>,
     /// What its tasks were found in.
-    pub(crate) source: TaskSource,
+    source: TaskSource,
+    /// The number of the first edit that is not in that text (TASKLIST-021).
+    pub(crate) first_edit: u64,
     /// Whether the solution holds the file. One that it does not hold is listed only while it is open (TASKLIST-010).
     is_of_solution: bool,
     /// Whether the file was open to agents when it was looked at, so that automation gives its tasks (TASKLIST-064).
@@ -112,6 +114,8 @@ pub(crate) struct TaskScan {
     pub(crate) files: ScannedFiles,
     /// The open documents.
     pub(crate) documents: Vec<OpenDocument>,
+    /// The number that the next edit of a document gets, so the first one that is not in the texts of these documents (TASKLIST-021).
+    pub(crate) first_edit: u64,
     /// What the look before this one found, so that only what changed is looked through again (TASKLIST-024).
     pub(crate) known: Arc<FileRecords>,
     /// What finds the tasks in a text.
@@ -231,7 +235,7 @@ impl TaskScan {
                 Some(text) => self.document_record(looked, text, provider.as_ref()),
                 None => self.disk_record(looked, provider.as_ref()),
             };
-            records.files.insert(file.key.clone(), FileRecord { is_of_solution, ..record });
+            records.files.insert(file.key.clone(), FileRecord { is_of_solution, first_edit: self.first_edit, ..record });
         }
         Some(records)
     }
@@ -337,7 +341,16 @@ impl TaskScan {
         let is_open_to_agents = looked.open_place.is_some();
         let is_unread = found.is_none();
         let tasks = self.with_ids(found.unwrap_or_default(), looked.known, is_open_to_agents);
-        FileRecord { file: Arc::clone(looked.file), source, is_of_solution: false, is_open_to_agents, generation: self.finder.generation(), tasks, is_unread }
+        FileRecord {
+            file: Arc::clone(looked.file),
+            source,
+            first_edit: self.first_edit,
+            is_of_solution: false,
+            is_open_to_agents,
+            generation: self.finder.generation(),
+            tasks,
+            is_unread,
+        }
     }
 
     /// Returns `known` if it was found in `source` with the tokens of now, so that nothing has to be looked through again.

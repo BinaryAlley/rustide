@@ -114,6 +114,16 @@ impl EditLog {
         self.retain(|_, recorded| recorded.number >= first_number);
     }
 
+    /// Forgets the edits of each document before the one with the number that `first_number` returns for its path, and all of them when it returns `None`.
+    /// This asks only for the documents that have edits.
+    pub fn keep_from(&mut self, first_number: impl Fn(&Path) -> Option<u64>) {
+        self.documents.retain(|path, document| {
+            let first_kept = first_number(path);
+            document.edits.retain(|recorded| first_kept.is_some_and(|first| recorded.number >= first));
+            !document.edits.is_empty()
+        });
+    }
+
     /// Forgets the edits of every document that are in its file, or were taken back.
     pub fn forget_saved(&mut self) {
         self.retain(|first_unsaved, recorded| recorded.number >= first_unsaved);

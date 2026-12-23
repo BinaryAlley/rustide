@@ -6,15 +6,14 @@ use std::{
     sync::Arc,
 };
 
-use rustide_text::TextVersion;
 use rustide_user_interface::{ColumnArrangement, ColumnSorting, ListRows as _, SortDirection};
-use rustide_workspace::{DocumentEdit, SourcePosition};
+use rustide_workspace::{DocumentEdit, EditLog, SourcePosition};
 
 use crate::{
     task_column::TaskColumn,
     task_file::{FileKey, TaskFile, TaskProject},
     task_list::{Task, TaskList, TaskPlace},
-    task_rows::{Arrangement, KeptEdits, PendingEdits, TaskGroup, TaskRow, TaskRowKey, TaskRows, contains_ignoring_capitals},
+    task_rows::{Arrangement, TaskGroup, TaskRow, TaskRowKey, TaskRows, contains_ignoring_capitals},
     task_token::TaskPriority,
     task_view::{GroupColumn, ScopeFiles, TaskView},
     token_finder::FoundTask,
@@ -317,78 +316,45 @@ fn tasks_beside_when_asked_from_a_row_should_go_on_around_the_end_and_pass_over_
 
 /// Covers TASKLIST-021: until a document is looked through again its tasks stay on their lines, moved with the edits.
 #[test]
-fn place_when_lines_were_typed_above_a_task_should_move_it_down() {
+fn place_of_when_lines_were_typed_above_a_task_should_move_it_down() {
     // Arrange
-    let tasks = list();
     let cart = FileKey::of(&path_of("app", "Cart.cs"));
-    let mut edits = PendingEdits::default();
-    let (first, second) = (TextVersion::new(1), TextVersion::new(2));
+    let mut edits = EditLog::default();
+    edits.record(cart.as_path(), &[lines_above(2), lines_above(1)]);
+    let shown = rows(&view()).with_edits(Arc::new(edits));
 
     // Act
-    edits.add(cart.clone(), first, lines_above(2));
-    edits.add(cart.clone(), second, lines_above(1));
-    let places = [1, 2, 3].map(|id| tasks.task(id).map(|task| edits.place(task)));
+    let places = [1, 2, 3].map(|id| shown.list().task(id).map(|task| shown.place_of(task)));
 
     // Assert
     let at = |line: u32| Some(TaskPlace { line, column: 4 });
     assert_eq!(places, [at(4), at(6), at(2)], "the tasks of another file stay");
-    assert_eq!((edits.count_of(&cart), edits.count_of(&FileKey::of(&path_of("core", "Orders.cs")))), (2, 0));
 }
 
-/// Covers TASKLIST-021: once a document was looked through again, only the edits since then move its tasks.
+/// Covers TASKLIST-021: a document that is closed without saving has the text of its file again, so its tasks go back to where they were found in it.
 #[test]
-fn keep_when_tasks_were_found_again_should_keep_the_edits_that_are_not_in_them() {
+fn place_of_when_the_edits_of_a_file_were_taken_back_should_be_where_the_task_was_found() {
     // Arrange
-    let keys = ["Cart.cs", "Orders.cs", "Sample.cs"].map(|name| FileKey::of(&path_of("app", name)));
-    let [cart, orders, sample] = keys.clone();
-    let mut edits = PendingEdits::default();
-    for key in &keys {
-        edits.add(key.clone(), TextVersion::new(1), lines_above(1));
-        edits.add(key.clone(), TextVersion::new(2), lines_above(1));
-    }
-
-    // Act
-    edits.keep(|file| {
-        if *file == cart {
-            KeptEdits::After(TextVersion::new(1))
-        } else if *file == orders {
-            KeptEdits::All
-        } else {
-            KeptEdits::None
-        }
-    });
-    let kept = keys.clone().map(|key| edits.count_of(&key));
-    edits.keep(|_| KeptEdits::After(TextVersion::new(2)));
-    edits.forget(&sample);
-
-    // Assert
-    assert_eq!(kept, [1, 2, 0]);
-    assert_eq!(keys.map(|key| edits.count_of(&key)), [0, 0, 0]);
-}
-
-#[test]
-fn forget_when_a_file_has_edits_should_put_its_tasks_back_where_they_were_found() {
-    // Arrange
-    let tasks = list();
     let cart = FileKey::of(&path_of("app", "Cart.cs"));
-    let mut edits = PendingEdits::default();
-    edits.add(cart.clone(), TextVersion::new(1), lines_above(5));
+    let mut edits = EditLog::default();
+    edits.record(cart.as_path(), &[lines_above(5)]);
+    let moved = rows(&view()).with_edits(Arc::new(edits.clone()));
+    edits.take_back_unsaved(cart.as_path());
+    let put_back = moved.with_edits(Arc::new(edits));
 
     // Act
-    let moved = tasks.task(1).map(|task| edits.place(task));
-    edits.forget(&cart);
+    let places = [&moved, &put_back].map(|shown| shown.list().task(1).map(|task| shown.place_of(task)));
 
     // Assert
-    assert_eq!((moved, tasks.task(1).map(|task| edits.place(task))), (Some(TaskPlace { line: 6, column: 4 }), Some(TaskPlace { line: 1, column: 4 })));
+    assert_eq!(places, [Some(TaskPlace { line: 6, column: 4 }), Some(TaskPlace { line: 1, column: 4 })]);
 }
-
 /// Covers TASKLIST-021: the rows show the tasks where the edits have moved them to, without being worked out again.
 #[test]
 fn with_edits_when_given_edits_should_show_the_tasks_where_they_are_now() {
     // Arrange
     let before = rows(&view());
-    let mut edits = PendingEdits::default();
-    edits.add(FileKey::of(&path_of("docs", "Sample.cs")), TextVersion::new(1), lines_above(3));
+    let mut edits = EditLog::default();
+    edits.record(FileKey::of(&path_of("docs", "Sample.cs")).as_path(), &[lines_above(3)]);
 
     // Act
     let after = before.with_edits(Arc::new(edits));

@@ -1,6 +1,7 @@
 //! The [`TaskFile`] type: a file whose comments are looked through, with what the list says of it.
 
 use std::{
+    borrow::Borrow,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -45,6 +46,18 @@ impl FileKey {
     pub(crate) fn of(path: &Path) -> Self {
         let parts: Vec<String> = normalize_lexically(path).components().map(part_key).collect();
         Self(parts.join("/").into())
+    }
+
+    /// Returns the key as a path, for what is kept by path. It names no file.
+    pub(crate) fn as_path(&self) -> &Path {
+        Path::new(&*self.0)
+    }
+}
+
+impl Borrow<str> for FileKey {
+    /// Returns the text of the key, by which what is kept by key is found again from [`FileKey::as_path`].
+    fn borrow(&self) -> &str {
+        &self.0
     }
 }
 

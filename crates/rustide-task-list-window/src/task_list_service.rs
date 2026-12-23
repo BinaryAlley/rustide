@@ -6,6 +6,7 @@ use std::{
     mem,
     path::{Path, PathBuf},
     rc::Rc,
+    slice,
     sync::{
         Arc, Weak,
         atomic::{AtomicBool, Ordering},
@@ -21,15 +22,15 @@ use rustide_user_interface::{
     AgentFolders, ClosedFolders, ColumnSorting, DocumentEdits, DocumentEditsEvent, DocumentEntry, DocumentWell, FileAccess, ListRows as _, ListSelection,
     SelectionChange, SettingsRegistry, SolutionService, StatePart, drop_in_background,
 };
-use rustide_workspace::SolutionTree;
+use rustide_workspace::{EditLog, SolutionTree};
 use serde_json::{Value, json};
 
 use crate::{
     task_column::{COLUMNS_SETTING, TaskColumn},
     task_file::FileKey,
     task_list::{Task, TaskLists, TaskPlace},
-    task_rows::{Arrangement, KeptEdits, PendingEdits, TaskRow, TaskRowKey, TaskRows},
-    task_scan::{FileRecords, OpenDocument, ScannedFiles, TaskIds, TaskScan, TaskSource},
+    task_rows::{Arrangement, TaskRow, TaskRowKey, TaskRows},
+    task_scan::{FileRecords, OpenDocument, ScannedFiles, TaskIds, TaskScan},
     task_token::TOKENS_SETTING,
     task_view::{ChosenView, GROUPING_SETTING, GroupColumn, ScopeDocument, TaskScope},
     token_finder::TokenFinder,
@@ -126,8 +127,8 @@ pub(crate) struct TaskListService {
     folder_changes: u64,
     /// How often they had changed when the last round began that looked through every file and is done.
     folder_changes_checked: u64,
-    /// The edits of open documents since their tasks were found.
-    edits: Arc<PendingEdits>,
+    /// The edits of documents, by the keys of their files, that are not in the texts in which their tasks were found, or will be by the round that runs.
+    edits: Arc<EditLog>,
     /// The rows that are selected (TASKLIST-040).
     selection: ListSelection<TaskRows>,
     /// The row among those that automation gives which was selected or turned around last (TASKLIST-065). A row that is not given leaves it as it
@@ -657,11 +658,11 @@ impl TaskListService {
             }
         }
         for closed in before.iter().filter(|known| !self.open.iter().any(|state| state.document.path == known.document.path)) {
-            Arc::make_mut(&mut self.edits).forget(&FileKey::of(&closed.document.path));
             now.files.push(closed.document.path.clone());
         }
         if !later.is_nothing() {
-            let waiting = later.files.iter().map(|path| self.edits.count_of(&FileKey::of(path))).max().unwrap_or(0);
+            let edit_count = |path: &PathBuf| self.edits.steps(FileKey::of(path).as_path(), 0..self.edits.next_number()).count();
+            let waiting = later.files.iter().map(edit_count).max().unwrap_or(0);
             self.do_later(later, waiting < MOST_WAITING_EDITS, context);
         }
         if !now.is_nothing() {
@@ -671,23 +672,33 @@ impl TaskListService {
         context.notify();
     }
 
-    /// Takes note of an edit of a document whose tasks are listed, so that they stay on their lines (TASKLIST-021). The document is not read here: it
-    /// is being updated.
+    /// Takes note of an edit of a document, so that its tasks stay on their lines (TASKLIST-021), also when the document is being looked through for the
+    /// first time. The document is not read here: it is being updated.
     fn follow_edit(&mut self, event: DocumentEditsEvent<'_>, context: &mut Context<'_, Self>) {
-        match event {
-            DocumentEditsEvent::Edited { path, edit, after } => {
+        if self.readers == Readers::Nobody {
+            // Whoever asks first gets the texts as they are then.
+            return;
+        }
+        let edits = Arc::make_mut(&mut self.edits);
+        let file = match event {
+            DocumentEditsEvent::Edited { path, edit, .. } => {
                 let file = FileKey::of(path);
-                if self.records.files.contains_key(&file) {
-                    Arc::make_mut(&mut self.edits).add(file, after.version(), edit.clone());
-                    self.move_tasks(context);
-                }
+                edits.record(file.as_path(), slice::from_ref(edit));
+                file
+            }
+            DocumentEditsEvent::Saved { path, unsaved_count } => {
+                // No task moves: the document stays as it is.
+                edits.mark_saved(FileKey::of(path).as_path(), unsaved_count);
+                return;
             }
             DocumentEditsEvent::Discarded { path } => {
-                Arc::make_mut(&mut self.edits).forget(&FileKey::of(path));
-                self.move_tasks(context);
+                let file = FileKey::of(path);
+                edits.take_back_unsaved(file.as_path());
+                file
             }
-            // The document stays open, and the list has its text.
-            DocumentEditsEvent::Saved { .. } => {}
+        };
+        if self.records.files.contains_key(&file) {
+            self.move_tasks(context);
         }
     }
 
@@ -798,11 +809,8 @@ impl TaskListService {
             self.folder_changes_checked = done.folder_changes;
         }
         if let Some(records) = done.records {
-            Arc::make_mut(&mut self.edits).keep(|file| match records.files.get(file).map(|record| record.source) {
-                Some(TaskSource::Document(version)) => KeptEdits::After(version),
-                Some(TaskSource::Disk(_)) => KeptEdits::All,
-                None => KeptEdits::None,
-            });
+            // A file that has no record is looked through later, with the text that it has then.
+            Arc::make_mut(&mut self.edits).keep_from(|key| records.files.get(key.to_str()?).map(|record| record.first_edit));
             drop_in_background(mem::replace(&mut self.records, Arc::new(records)), context);
         }
         let rows = TaskRows::new(done.lists.everything, Arc::new(done.arrangement), Arc::clone(&self.edits));
@@ -828,6 +836,7 @@ impl TaskListService {
         TaskScan {
             files,
             documents,
+            first_edit: self.edits.next_number(),
             known: Arc::clone(&self.records),
             finder: Arc::clone(&self.finder),
             providers: StructureProviders::now(context),

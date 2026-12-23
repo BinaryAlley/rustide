@@ -101,6 +101,26 @@ fn forget_before_when_called_should_drop_earlier_edits_only() {
 }
 
 #[test]
+fn keep_from_when_called_should_forget_the_edits_of_each_document_before_its_own_number() {
+    // Arrange
+    let [path, other, unknown] = ["/shop/Customer.cs", "/shop/Other.cs", "/shop/Unknown.cs"].map(Path::new);
+    let mut log = EditLog::default();
+    log.record(path, &[lines_inserted(0, 10)]);
+    log.record(other, &[lines_inserted(0, 100)]);
+    log.record(unknown, &[lines_inserted(0, 100)]);
+    let first_number = log.next_number();
+    log.record(path, &[lines_inserted(0, 1)]);
+
+    // Act
+    log.keep_from(|known| if known == path { Some(first_number) } else { (known == other).then_some(0) });
+
+    // Assert
+    let lines = [path, other, unknown].map(|known| log.map(known, SourcePosition { line: 5, column: None }, 0).line);
+    assert_eq!(lines, [6, 105, 5]);
+    assert!(log.next_number() > first_number, "a number is not given twice");
+}
+
+#[test]
 fn map_when_the_line_has_letters_beyond_ascii_should_count_columns_in_utf16_units() {
     // Arrange
     let path = Path::new("/shop/Customer.cs");

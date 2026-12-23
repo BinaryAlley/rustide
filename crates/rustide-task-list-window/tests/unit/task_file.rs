@@ -1,6 +1,6 @@
 //! Unit tests for [`TaskFile`].
 
-use std::{path::Path, sync::Arc};
+use std::{collections::HashMap, path::Path, sync::Arc};
 
 use crate::task_file::{FileKey, TaskFile, TaskProject};
 
@@ -25,6 +25,19 @@ fn key_of_when_a_path_leads_up_and_down_again_should_be_the_key_of_the_plain_pat
     let [of_plain, of_winding, of_other] = keys;
     assert_eq!(of_plain, of_winding);
     assert_ne!(of_plain, of_other);
+}
+
+#[test]
+fn as_path_when_what_is_kept_by_key_is_looked_for_should_lead_to_it_again() {
+    // Arrange
+    let key = FileKey::of(&Path::new("shop").join("Cart.cs"));
+    let kept = HashMap::from([(key.clone(), 7)]);
+
+    // Act
+    let path = key.as_path();
+
+    // Assert
+    assert_eq!(path.to_str().and_then(|text| kept.get(text)), Some(&7));
 }
 
 #[test]

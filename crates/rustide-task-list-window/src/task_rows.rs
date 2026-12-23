@@ -7,9 +7,8 @@ use std::{
     sync::Arc,
 };
 
-use rustide_text::TextVersion;
 use rustide_user_interface::{ListRows, SortValue, StatePart};
-use rustide_workspace::{DocumentEdit, SourcePosition};
+use rustide_workspace::{EditLog, SourcePosition};
 
 use crate::{
     task_column::TaskColumn,
@@ -65,22 +64,6 @@ pub(crate) enum TaskRow<'rows> {
     Group(&'rows TaskGroup),
 }
 
-/// The edits of open documents that were made since their tasks were found, by which the tasks stay on their lines until the document is looked through
-/// again (TASKLIST-021).
-#[derive(Debug, Clone, Default)]
-pub(crate) struct PendingEdits(HashMap<FileKey, Vec<(TextVersion, DocumentEdit)>>);
-
-/// Which edits of a file still count once its tasks were found again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum KeptEdits {
-    /// All of them: the tasks were found in the file on the disk, which the edits are not in.
-    All,
-    /// Those that made a later version of the document than this one, which the tasks were found in.
-    After(TextVersion),
-    /// None: nothing is known of the file any more.
-    None,
-}
-
 /// A row as the arrangement keeps it.
 #[derive(Debug, Clone, Copy)]
 enum ArrangedRow {
@@ -122,46 +105,9 @@ pub(crate) struct TaskRows {
     list: Arc<TaskList>,
     /// Which of them are shown, and how.
     arrangement: Arc<Arrangement>,
-    /// The edits since the tasks were found.
-    edits: Arc<PendingEdits>,
-}
-
-impl PendingEdits {
-    /// Takes note of `edit`, which made the version `version` of the document of `file`.
-    pub(crate) fn add(&mut self, file: FileKey, version: TextVersion, edit: DocumentEdit) {
-        self.0.entry(file).or_default().push((version, edit));
-    }
-
-    /// Forgets the edits of `file`.
-    pub(crate) fn forget(&mut self, file: &FileKey) {
-        self.0.remove(file);
-    }
-
-    /// Returns how many edits of `file` there are.
-    pub(crate) fn count_of(&self, file: &FileKey) -> usize {
-        self.0.get(file).map_or(0, Vec::len)
-    }
-
-    /// Keeps of the edits of each file those that `kept` says, after its tasks were found again.
-    pub(crate) fn keep(&mut self, kept: impl Fn(&FileKey) -> KeptEdits) {
-        self.0.retain(|file, edits| {
-            match kept(file) {
-                KeptEdits::All => {}
-                KeptEdits::After(version) => edits.retain(|(made, _)| *made > version),
-                KeptEdits::None => edits.clear(),
-            }
-            !edits.is_empty()
-        });
-    }
-
-    /// Returns where the token of `task` stands now.
-    pub(crate) fn place(&self, task: &Task) -> TaskPlace {
-        let found = task.found_place();
-        let Some(edits) = self.0.get(&task.file.key) else { return found };
-        let start = SourcePosition { line: found.line, column: Some(found.column) };
-        let now = edits.iter().fold(start, |position, (_, edit)| edit.map(position));
-        TaskPlace { line: now.line, column: now.column.unwrap_or(1) }
-    }
+    /// The edits of the documents by the keys of their files, for each file only those since its tasks were found. By them the tasks stay on their lines
+    /// until the document is looked through again (TASKLIST-021).
+    edits: Arc<EditLog>,
 }
 
 impl ScopeFiles {
@@ -280,14 +226,15 @@ impl Arrangement {
 }
 
 impl TaskRows {
-    /// Creates the rows that `arrangement` shows of `list`, with the tasks where `edits` have moved them to.
-    pub(crate) const fn new(list: Arc<TaskList>, arrangement: Arc<Arrangement>, edits: Arc<PendingEdits>) -> Self {
+    /// Creates the rows that `arrangement` shows of `list`, with the tasks where `edits` have moved them to. These are kept by the keys of the files
+    /// ([`FileKey::as_path`]), and hold none that the text had already in which the tasks of its file were found.
+    pub(crate) const fn new(list: Arc<TaskList>, arrangement: Arc<Arrangement>, edits: Arc<EditLog>) -> Self {
         Self { list, arrangement, edits }
     }
 
     /// Returns the same rows with the tasks where `edits` have moved them to.
     #[must_use]
-    pub(crate) fn with_edits(&self, edits: Arc<PendingEdits>) -> Self {
+    pub(crate) fn with_edits(&self, edits: Arc<EditLog>) -> Self {
         Self { list: Arc::clone(&self.list), arrangement: Arc::clone(&self.arrangement), edits }
     }
 
@@ -302,7 +249,7 @@ impl TaskRows {
             ArrangedRow::Task(in_list) => {
                 let task = self.list.at(in_list)?;
                 let level = if self.arrangement.label_column.is_some() { LEVEL_IN_GROUP } else { 0 };
-                Some(TaskRow::Task { task, place: self.edits.place(task), level })
+                Some(TaskRow::Task { task, place: self.place_of(task), level })
             }
             ArrangedRow::Group(index) => self.arrangement.groups.get(index).map(TaskRow::Group),
         }
@@ -310,7 +257,9 @@ impl TaskRows {
 
     /// Returns where the token of `task` stands now.
     pub(crate) fn place_of(&self, task: &Task) -> TaskPlace {
-        self.edits.place(task)
+        let found = task.found_place();
+        let now = self.edits.map(task.file.key.as_path(), SourcePosition { line: found.line, column: Some(found.column) }, 0);
+        TaskPlace { line: now.line, column: now.column.unwrap_or(1) }
     }
 
     /// Returns the group that commands call `identity`, if there is one.

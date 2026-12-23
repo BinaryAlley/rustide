@@ -105,6 +105,7 @@ fn look(files: ScannedFiles, documents: Vec<OpenDocument>, known: &Arc<FileRecor
     let scan = TaskScan {
         files,
         documents,
+        first_edit: 0,
         known: Arc::clone(known),
         finder: Arc::clone(tokens.0),
         providers: providers(),
@@ -122,6 +123,7 @@ fn look_with(agents: &FileAccess, reads_everything: bool, documents: Vec<OpenDoc
     let scan = TaskScan {
         files: ScannedFiles::Everything(None),
         documents,
+        first_edit: 0,
         known: Arc::clone(known.0),
         finder: finder(0),
         providers: providers(),
@@ -160,6 +162,7 @@ fn unread_record(path: &Path) -> Arc<FileRecords> {
     let record = FileRecord {
         file: Arc::new(TaskFile::new(path, None)),
         source: TaskSource::Disk(None),
+        first_edit: 0,
         is_of_solution: true,
         is_open_to_agents: true,
         generation: 0,
@@ -338,6 +341,7 @@ fn run_when_it_is_stopped_while_it_looks_through_a_file_should_leave_the_other_f
     let scan = TaskScan {
         files: ScannedFiles::Everything(None),
         documents: ["A.cs", "B.cs", "C.cs"].map(|name| document(&folder.join(name), Some(("// TODO: one\n", 1)))).to_vec(),
+        first_edit: 0,
         known: Arc::default(),
         finder: finder(0),
         providers: providers_with(language),
@@ -457,6 +461,7 @@ fn run_when_the_document_of_a_file_that_was_not_read_is_closed_should_still_coun
     let scan = TaskScan {
         files: ScannedFiles::Files(vec![held, loose]),
         documents: Vec::new(),
+        first_edit: 0,
         known: Arc::new(known),
         finder: finder(0),
         providers: providers(),
