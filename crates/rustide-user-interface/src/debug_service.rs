@@ -152,6 +152,8 @@ impl DebugService {
     pub fn progress_of(&self, number: u64) -> Option<DebugProgress> {
         if let Some(run) = self.run.as_ref().filter(|run| run.number == number) {
             return Some(match run.session.state() {
+                // A debugger that was not given the program yet knows nothing of it, whatever it says.
+                _ if !run.session.has_begun() => DebugProgress::Starting,
                 DebugSessionState::Starting => DebugProgress::Starting,
                 DebugSessionState::Running | DebugSessionState::Paused { .. } | DebugSessionState::Ended(_) => {
                     DebugProgress::Running { process_id: run.session.process_id() }
@@ -373,8 +375,12 @@ impl DebugService {
         let end = match run.session.state() {
             DebugSessionState::Starting => return,
             DebugSessionState::Running | DebugSessionState::Paused { .. } => {
-                run.has_run = true;
+                run.has_run = run.session.has_begun();
                 return;
+            }
+            // It was no end of a program: the debugger had none (DEBUGRUN-076, DEBUGRUN-077).
+            DebugSessionState::Ended(DebugSessionEnd::Exited { .. }) if !run.session.has_begun() => {
+                DebugSessionEnd::DebuggerNotStarted { reason: "The debugger ended before it was given the program.".to_owned() }
             }
             DebugSessionState::Ended(end) => end.clone(),
         };

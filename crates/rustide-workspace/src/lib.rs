@@ -10,6 +10,7 @@ mod debug_session_event;
 mod debug_session_state;
 mod debug_session_step;
 mod debug_step_kind;
+mod debugger_words;
 mod document_edit;
 mod earlier_entries;
 mod edit_log;

@@ -14,6 +14,7 @@ use rustide_debug_adapter::{
 use crate::{
     BreakpointBinding, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PausedFrames,
     PendingDebugAnswer, SessionBreakpoint,
+    debugger_words::in_one_line,
     pause_watch::PauseWatch,
     pending_debug_answer::{AnswerPurpose, DebugAnswer},
 };
@@ -110,7 +111,8 @@ impl DebugSession {
     }
 
     /// Returns whether the session has begun: its debugger was started, has taken up the conversation and was handed the program. Until then the session
-    /// is no more than an attempt to start a debugger, and when that fails it ends as [`DebugSessionEnd::DebuggerNotStarted`] (DEBUGRUN-076).
+    /// is no more than an attempt to start a debugger, and when that fails it ends as [`DebugSessionEnd::DebuggerNotStarted`] (DEBUGRUN-076). A debugger that
+    /// says that debugging is over by then ends it as [`DebugSessionEnd::Exited`], which is the end of no program: whoever owns the session asks this first.
     pub const fn has_begun(&self) -> bool {
         self.launch.is_none()
     }
@@ -206,12 +208,14 @@ impl DebugSession {
         self.ask_while_paused(AdapterRequest::Variables { set, first, count }, purpose)
     }
 
-    /// Takes `event`, which the debugger reported, and returns what follows from it. Nothing follows once the session has ended.
+    /// Takes `event`, which the debugger reported, and returns what follows from it. Nothing follows once the session has ended. What the debugger reports of a
+    /// program before it was handed one is forgotten when the session begins ([`Self::has_begun`]).
     pub fn handle_event(&mut self, event: DebugAdapterEvent) -> DebugSessionStep {
         let mut step = DebugSessionStep::default();
         if self.has_ended() {
             return step;
         }
+
         match event {
             DebugAdapterEvent::Initialized => self.hand_over(self.handover.when_ready(), &mut step),
             DebugAdapterEvent::ProcessStarted { name, process_id } => {
@@ -257,7 +261,7 @@ impl DebugSession {
             DebugAdapterEvent::Output { category, text } => self.take_output(category, &text, &mut step),
             DebugAdapterEvent::Exited { exit_code } => self.exit_code = Some(exit_code),
             DebugAdapterEvent::Terminated => self.end(DebugSessionEnd::Exited { exit_code: self.exit_code }, &mut step),
-            DebugAdapterEvent::AdapterStopped { reason } => self.fail(reason, &mut step),
+            DebugAdapterEvent::AdapterStopped { reason } => self.fail(&reason, &mut step),
         }
         step
     }
@@ -275,14 +279,14 @@ impl DebugSession {
             // The session wanted the answer no longer, so nothing follows from its absence (DEBUGRUN-027).
             Err(DebugAdapterError::RequestCancelled) => {}
             // The reason is the one that the event of the debugger's end gives, whichever of the two comes first.
-            Err(DebugAdapterError::AdapterStopped { reason }) => self.fail(reason, &mut step),
+            Err(DebugAdapterError::AdapterStopped { reason }) => self.fail(&reason, &mut step),
             Err(
                 error @ (DebugAdapterError::StartFailed { .. }
                 | DebugAdapterError::MalformedHeader { .. }
                 | DebugAdapterError::MessageTooLarge { .. }
                 | DebugAdapterError::MalformedMessage { .. }
                 | DebugAdapterError::ConnectionFailed { .. }),
-            ) => self.fail(error.to_string(), &mut step),
+            ) => self.fail(&error.to_string(), &mut step),
         }
         step
     }
@@ -481,6 +485,7 @@ impl DebugSession {
         match purpose {
             AnswerPurpose::Opening => {
                 if let Some(launch) = self.launch.take() {
+                    self.forget_program(step);
                     self.ask(AdapterRequest::Launch(launch), AnswerPurpose::Launching, step);
                     step.events.push(DebugSessionEvent::StateChanged);
                 }
@@ -558,6 +563,17 @@ impl DebugSession {
         self.forget_pause(step);
     }
 
+    /// Forgets everything that the debugger has told of a program so far, which it cannot know of the one that it is handed only now (DEBUGRUN-076).
+    fn forget_program(&mut self, step: &mut DebugSessionStep) {
+        self.leave_pause(step);
+        self.state = DebugSessionState::Starting;
+        self.process_name = None;
+        self.process_id = None;
+        self.threads.clear();
+        self.pause_count = 0;
+        self.exit_code = None;
+    }
+
     /// Forgets the frames and the exception, which hold only while the program stands still, and says so for each that was known.
     fn forget_pause(&mut self, step: &mut DebugSessionStep) {
         if self.frames != PausedFrames::Unknown {
@@ -591,7 +607,7 @@ impl DebugSession {
     fn take_refusal(&mut self, purpose: AnswerPurpose, message: &str, step: &mut DebugSessionStep) {
         match purpose {
             AnswerPurpose::Opening | AnswerPurpose::Launching | AnswerPurpose::Configuring => {
-                self.fail(format!("The debugger could not start the program: {message}"), step);
+                self.end_as_failed(format!("The debugger could not start the program: {}", in_one_line(message)), step);
             }
             AnswerPurpose::Resuming { pause_count } => {
                 if pause_count == self.pause_count {
@@ -649,13 +665,18 @@ impl DebugSession {
         }
     }
 
-    /// Ends the session because the debugger stopped or refused the program, for `reason`. When the program had ended by then, it ended by itself; when
-    /// the debugger was never handed the program, it was not started.
-    fn fail(&mut self, reason: String, step: &mut DebugSessionStep) {
+    /// Ends the session because the debugger stopped, for `reason`, which can hold words of the debugger.
+    fn fail(&mut self, reason: &str, step: &mut DebugSessionStep) {
+        self.end_as_failed(in_one_line(reason), step);
+    }
+
+    /// Ends the session because the debugger stopped or refused the program, for `reason`, in which the words of the debugger are one short line
+    /// (DEBUGRUN-083). When the program had ended by then, it ended by itself; when the debugger was never handed the program, it was not started.
+    fn end_as_failed(&mut self, reason: String, step: &mut DebugSessionStep) {
         let end = match self.exit_code {
+            _ if !self.has_begun() => DebugSessionEnd::DebuggerNotStarted { reason },
             Some(exit_code) => DebugSessionEnd::Exited { exit_code: Some(exit_code) },
-            None if self.has_begun() => DebugSessionEnd::DebuggerFailed { reason },
-            None => DebugSessionEnd::DebuggerNotStarted { reason },
+            None => DebugSessionEnd::DebuggerFailed { reason },
         };
         self.end(end, step);
     }

@@ -230,6 +230,58 @@ fn handle_answer_and_handle_event_when_the_debugger_never_took_up_the_conversati
     assert_eq!(gone.events, [DebugSessionEvent::StateChanged]);
 }
 
+/// Covers DEBUGRUN-026, DEBUGRUN-076 and AGENTS.md rule 30: what a debugger tells of a program before it was given one is forgotten once it is given the
+/// program, so the session begins as every other does. When the debugger goes before that, the program was not started, whatever the debugger said of its end.
+#[test]
+fn handle_answer_when_the_debugger_told_of_a_program_before_it_was_given_one_should_begin_as_if_it_had_not() {
+    // Arrange
+    let mut begun = PlayedSession::start().expect("the session starts its debugger");
+    let mut gone = PlayedSession::start().expect("the session starts its debugger");
+    for played in [&mut begun, &mut gone] {
+        played.report(DebugAdapterEvent::ProcessStarted { name: "dotnet".to_owned(), process_id: Some(20976) });
+        played.report(DebugAdapterEvent::ThreadStarted { thread_id: MAIN_THREAD });
+        played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+        played.report(DebugAdapterEvent::Exited { exit_code: 7 });
+    }
+
+    // Act
+    let opened = begun.answer_next();
+    gone.report(DebugAdapterEvent::AdapterStopped { reason: "the debugger exited".to_owned() });
+
+    // Assert
+    assert_eq!((opened, begun.session.has_begun()), (Some(AdapterRequest::initialize()), true));
+    assert_eq!(begun.session.state(), &DebugSessionState::Starting);
+    assert_eq!((begun.session.process_id(), begun.session.process_name(), begun.session.pause_count()), (None, None, 0));
+    let not_started = DebugSessionState::Ended(DebugSessionEnd::DebuggerNotStarted { reason: "the debugger exited".to_owned() });
+    assert_eq!(gone.session.state(), &not_started);
+    begun.report(DebugAdapterEvent::Terminated);
+    assert_eq!(begun.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: None }), "the exit code is of no program");
+}
+/// Covers DEBUGRUN-083: the words of the debugger are one short line in the reason, whether it refused the program or broke down, and Rustide's own words
+/// before them stay whole.
+#[test]
+fn handle_answer_and_handle_event_when_the_words_of_the_debugger_are_long_should_give_a_reason_of_one_short_line() {
+    // Arrange
+    let words = format!("first\r\nsecond\u{1b}[31m{}", "x".repeat(10_000));
+    let mut refused = PlayedSession::start().expect("the session starts its debugger");
+    refused.answer_next().expect("the session opens the conversation");
+    let mut broken = PlayedSession::start_running().expect("the program runs");
+
+    // Act
+    refused.refuse_next(&words).expect("the session hands the program to the debugger");
+    broken.report(DebugAdapterEvent::AdapterStopped { reason: words });
+
+    // Assert
+    for session in [&refused.session, &broken.session] {
+        let DebugSessionState::Ended(DebugSessionEnd::DebuggerFailed { reason }) = session.state() else {
+            panic!("the session has not ended as failed: {:?}", session.state())
+        };
+        let start = reason.find("first second [31mx").expect("the reason has the words in one line");
+        assert_eq!(reason.chars().skip(start).count(), 4_096);
+        assert!(!reason.contains(char::is_control));
+    }
+}
+
 /// Covers DEBUGRUN-020: the program is let go once the debugger has taken it and has said that it is ready, in whichever order the two come.
 #[test]
 fn handle_answer_when_the_debugger_was_ready_before_it_took_the_program_should_let_the_program_start() {
