@@ -681,8 +681,8 @@ are there.
   list's left edge, over the whole height of each row.
 - **THEMEDARK-338** — Code in a list with columns (GODEF-018, same capture): each part of a cell that has a
   classification is drawn in the color of that classification in the editor (THEMEDARK-066 to THEMEDARK-091), as the
-  keyword #569CD6; the other parts, and every part of a selected row, in the list's text color (decision for the
-  selected row).
+  keyword #569CD6, in a selected row too (observed 2026-12-23); the other parts in the list's text color.
+  *Revised 2026-12-24: every part of a selected row was in the list's text color before.*
 - **THEMEDARK-339** — Sizes of the window with the results of Go To Implementation (GODEF-016, GODEF-017, same
   capture): the search box of its toolbar is 196 px wide where there is room, and its Project column 150 px. The columns
   Line and Col are as wide as in the results of Find in Files, 35 px.
