@@ -17,11 +17,11 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome, MenuItem};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, CommandHandler, DefaultPlace, DialogKey, DockingService, FileAccess, ListScrollBar, MenuGeometry, MenuPopup, MenuPopupEvent,
-    MenuRowShape, OPEN_FILE, OutputService, RegistrationError, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent, TextFieldStyle,
-    ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarButtonBounds, ToolbarItem, TooltipView, TreeColumn, TreeColumns, TreeRow, TreeView, TreeViewEvent,
-    dialog_text_field_style, drop_in_background, icon, icon_of_size, menu_rows_state, move_focus, moving_line, outlined_check_box, register_tool_window,
-    shorten_in_middle, show_tool_window, text_width, to_color, to_pixels, tool_window, toolbar_state,
+    ActiveTheme, CommandDispatcher, CommandHandler, DefaultPlace, DialogKey, DockingService, FileAccess, ListScrollBar, MenuGeometry, MenuPopup,
+    MenuPopupEvent, MenuRowShape, OPEN_FILE, OutputService, RegistrationError, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent,
+    TextFieldStyle, ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarButtonBounds, ToolbarItem, TooltipView, TreeColumn, TreeColumns, TreeRow, TreeView,
+    TreeViewEvent, dialog_text_field_style, drop_in_background, icon, icon_of_size, menu_rows_state, move_focus, moving_line, outlined_check_box,
+    register_tool_window, shorten_in_middle, show_tool_window, text_width, to_color, to_pixels, tool_window, toolbar_state,
 };
 
 use crate::{

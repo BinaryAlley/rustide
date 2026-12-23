@@ -40,7 +40,8 @@ fn place(name: &str) -> RepositoryPath {
 /// a staged file that was renamed from one in `Other`.
 fn snapshot() -> RepositorySnapshot {
     let changed = |path: &str, section: ChangeSection, kind: ChangeKind| ChangedFile { path: place(path), old_path: None, section, kind };
-    let renamed = ChangedFile { path: place("Shop/moved/in.txt"), old_path: Some(place("Other/was.txt")), section: ChangeSection::Staged, kind: ChangeKind::Renamed };
+    let renamed =
+        ChangedFile { path: place("Shop/moved/in.txt"), old_path: Some(place("Other/was.txt")), section: ChangeSection::Staged, kind: ChangeKind::Renamed };
     RepositorySnapshotFixture::default().create_with(RepositorySnapshotOverrides {
         top_folder: Override::Fixed(top_folder()),
         files: Override::Fixed(vec![
@@ -76,7 +77,8 @@ fn named_when_a_person_names_places_should_return_them_wherever_they_lie() {
     // Arrange
     let (snapshot, access) = (snapshot(), access_of_a_person());
     let places = NamedPlaces::new(&snapshot, &access);
-    let cases = [(text_of("Shop/inside.txt"), Some("Shop/inside.txt")), (text_of("Other/outside.txt"), Some("Other/outside.txt")), (text_of("Other"), Some("Other"))];
+    let cases =
+        [(text_of("Shop/inside.txt"), Some("Shop/inside.txt")), (text_of("Other/outside.txt"), Some("Other/outside.txt")), (text_of("Other"), Some("Other"))];
 
     for (text, expected) in cases {
         // Act
@@ -197,7 +199,11 @@ fn check_when_a_command_has_the_place_from_elsewhere_should_refuse_an_agent_what
     let refused = Err(OUTSIDE_REFUSAL.to_owned());
     let (inside, outside) = (place("Shop/inside.txt"), place("Other/outside.txt"));
 
-    for (case, access, expected) in [("a person", &person, [Ok(()), Ok(()), Ok(())]), ("an agent", &in_shop, [Ok(()), refused.clone(), refused]), ("an agent with the top folder", &in_top_folder, [Ok(()), Ok(()), Ok(())])] {
+    for (case, access, expected) in [
+        ("a person", &person, [Ok(()), Ok(()), Ok(())]),
+        ("an agent", &in_shop, [Ok(()), refused.clone(), refused]),
+        ("an agent with the top folder", &in_top_folder, [Ok(()), Ok(()), Ok(())]),
+    ] {
         let places = NamedPlaces::new(&snapshot, access);
 
         // Act

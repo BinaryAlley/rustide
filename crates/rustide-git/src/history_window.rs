@@ -19,10 +19,10 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome, MenuCommandRow, MenuItem};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, CommandHandler, DocumentEntry, DocumentView, DocumentWell, FileAccess, ListScrollBar, MenuPopup, MenuPopupEvent, ModalDialog,
-    RowExpansion, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolbarButton, ToolbarButtonBounds, ToolbarItem,
-    TooltipView, TreeRow, TreeRowButton, TreeView, TreeViewEvent, dialog_text_field_style, icon, icon_of_size, menu_rows_state, pointer_capture, to_color,
-    to_pixels, toolbar_state,
+    ActiveTheme, CommandDispatcher, CommandHandler, DocumentEntry, DocumentView, DocumentWell, FileAccess, ListScrollBar, MenuPopup, MenuPopupEvent,
+    ModalDialog, RowExpansion, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolbarButton, ToolbarButtonBounds,
+    ToolbarItem, TooltipView, TreeRow, TreeRowButton, TreeView, TreeViewEvent, dialog_text_field_style, icon, icon_of_size, menu_rows_state, pointer_capture,
+    to_color, to_pixels, toolbar_state,
 };
 
 use crate::{
@@ -1986,11 +1986,7 @@ impl GitRepositoryWindow {
             context.notify();
             return Ok(());
         }
-        let text = if field == HistoryFilterField::File {
-            self.relative_for_file(context, &text)?.to_text()
-        } else {
-            text
-        };
+        let text = if field == HistoryFilterField::File { self.relative_for_file(context, &text)?.to_text() } else { text };
         self.history_filter_input.clone_from(&text);
         self.set_history_filter_field(&text, context);
         self.active_filter = Some(HistoryFilter::new(text.clone(), field));

@@ -16,8 +16,7 @@ use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
     AgentPermissions, BackgroundDrop, CHANGE_CLOSED_FILES, ClosedFolder, ClosedFolders, CommandAgentNeeds, CommandDispatcher, CommandHandler, CommandRunCheck,
     DocumentEntry, DocumentWell, ExitWork, FileAccess, GIT_FOLDER_REFUSAL, MaybeStartingCommandHandler, OutputService, Question, QuestionId, QuestionService,
-    RUN_PROGRAMS,
-    RecentSolutions, RenamedFiles, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, ToolbarButtonBounds,
+    RUN_PROGRAMS, RecentSolutions, RenamedFiles, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, ToolbarButtonBounds,
     drop_in_background, follow_changed_files, refresh_main_window_overlays, register_exit_work,
 };
 use rustide_workspace::{OutputEntry, OutputText};
