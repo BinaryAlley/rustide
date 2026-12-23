@@ -427,23 +427,91 @@ glyphs, checked against the exact code colors where they occur in the descriptio
 
 1. Which font do the list and the description box use (name and size)? The 9 px capital height suggests the
    environment font at 9 points. Rustide uses its UI font token (AGENTS.md rules 18 and 23).
+   **Observed 2026-12-24:** The page for fonts and colors in the options gives the completion list and the editor's
+   tooltips (the description box looks like one of them) each a font of its own that a user can change; both stood at
+   Segoe UI, size 9. Whether the operator ever changed them is not known. The size is that at 100% editor zoom (answer 2).
+   Rustide may use that font only when the system has it (AGENTS.md rule 18). Captures 2026-12-24-00-32-01.png (list) and
+   2026-12-24-00-32-13.png (tooltip).
 2. Does the list follow the editor zoom, or stay at the UI size when the editor is zoomed? Not tested.
+   **Observed 2026-12-24:** It follows the editor zoom, whole: rows, icons, text, border, scroll bar, filter bar and the
+   description box all grow and shrink with it. The same list at three zooms: rows 18 px tall and the list 182 px at 90%,
+   20 px and 202 px at 100%, 40 px and 404 px at 200%, where the border is 2 px wide; always 8½ rows. At 200% there was no
+   room below the line, so the list stood above it, over the text. Captures 2026-12-24-00-19-22.png (90%),
+   2026-12-24-00-20-12.png (100%) and 2026-12-24-00-20-05.png (200%).
+   *Adds to COMPLETION-102 to COMPLETION-108*, whose sizes hold at 100% editor zoom only.
 3. Should Rustide have anything like model-ranked, starred suggestions (COMPLETION-180)? If yes, a capture of starred
    items (for example after `Console.` in an installation where they appear) would show their look.
 4. The product's default Enter behavior was "never add a line break" (COMPLETION-067). Should Rustide offer the other
    two behaviors as options later?
 5. What exactly decides the list's width (COMPLETION-104): all items, the first items shown, or the visible ones; is
    there a maximum?
+   **Observed 2026-12-24:** The rows that have been on the screen decide it, and the list only grows. With a class of
+   twenty short members (`A01` to `A20`) and one very long name at the end of the alphabet, the list opened 88 px wide;
+   when the long name's row came half into view by Down, the list was 529 px wide; back at the first rows it stayed at
+   529 px. In the same way a list that had grown for items with a namespace kept its width when Backspace took these rows
+   away. No maximum was met: a name of 210 letters made the list 1,433 px wide, over the tool window beside the editor and
+   with the name shown whole. The lower limit is the filter bar. Whether the width stops at the edge of the screen was
+   not tried. Captures 2026-12-24-00-20-30.png (opened), 2026-12-24-00-20-37.png (after Down),
+   2026-12-24-00-20-43.png (back at the top) and 2026-12-24-00-21-07.png (the longest name).
 6. Is 8½ rows the intended maximum height, or did it depend on the screen or the window size? A capture with the
    caret near the top of a tall editor would confirm.
+   **Observed 2026-12-24:** 8½ rows is the maximum of its own. With the caret's line at y 344 of a window 1,040 px tall,
+   and so more than 600 px of free editor below it, the list still showed 8½ rows, at 90%, 100% and 200% zoom. Capture
+   2026-12-24-00-19-22.png.
 7. Where does the enum members button go in the filter bar order when other kinds are present (for example after
    `= ` in an enum assignment)?
+   **Observed 2026-12-24:** Directly after the enums and before the delegates. The whole bar after `season = ` was:
+   expander, namespaces, classes, structures, interfaces, enums, enum members, delegates, methods, locals and parameters,
+   keywords, snippets, and at the right end one more button that COMPLETION-160 does not list: it shows only the items
+   whose type fits what the place expects, its key is Alt+J, and its icon is two overlapping light gray boxes with a small
+   blue arrow pointing into each. The same button was there after `plot.` on an empty statement. Capture
+   2026-12-24-00-22-19.png (pointer on that button, with its tooltip).
+   In that list the qualified enum members stood in the order of their declaration (`Season.Spring`, `Season.Summer`,
+   `Season.Autumn`, `Season.Winter`), not in the alphabetical order that COMPLETION-030 gives and that COMPLETION-026 saw
+   after `EnumName.`.
+   *Differs from COMPLETION-160*, which has no such last button, and *from COMPLETION-030* for the enum members.
 8. What is the description box's maximum width, and how does it wrap a long summary?
+   **Observed 2026-12-24:** There is no fixed maximum: the box may take the room between the list and the edge of the
+   screen, and only then the text wraps, between words. A summary of about 640 letters gave a box 1,548 px wide (from
+   the list at x 359 to x 1906 of a screen of 1920) with the signature in one line and the summary in three. A signature
+   of 1,200 px was one line. With the list further right (x 1386) the box went to its left side and took the room there,
+   from x 25 to the list, wrapped into three lines too. So a box that fits on neither
+   side seems to take the side with more room (inferred; it fits a third case too: beside a list from x 243 to x 1675 the
+   box stayed on the right, 245 px of room against 243, 235 px wide, its second line wrapped).
+   Captures 2026-12-24-00-21-14.png, 2026-12-24-00-21-23.png, 2026-12-24-00-22-38.png and 2026-12-24-00-21-07.png.
 9. Which other punctuation keys commit (for example `)`, `]`, `:`, `<`, `?`, `!`, `-`, `*`)? Only `.`, `(`, `[`, `;`,
    `,`, `+`, `=` and space were tried.
+   **Observed 2026-12-24:** Every one that was tried: with `plo` typed and `plot` fully selected, each of `)` `]` `:` `<`
+   `>` `?` `!` `-` `*` `/` `%` `&` `|` `^` `~` `@` `#` `\` `"` `'` `}` `{` committed the item and was then typed after it
+   (`plot)`, `plot]`, ...); `"`, `'` and `{` also got their closing partner. Each was tried on an empty line of a method
+   that was otherwise complete. On lines that followed unfinished ones (`plo]`, `plo:` left standing above) many of the same
+   keys committed nothing; the list was not looked at there, so why is not known. Capture 2026-12-24-00-25-06.png (`)`),
+   the others follow it.
+   This confirms what COMPLETION-066 inferred.
 10. Is the missing description for the first item near the screen edge (Edge cases) a rule or a timing accident?
+    **Observed 2026-12-24:** It is no rule about the first item. With the list at x 1386 and at x 1436 the description of
+    the first, softly selected item appeared as usual, at the left of the list, without any key. It was missing in one
+    other case: letters typed at the right edge of the editor made the text scroll sideways, the list moved with it, and
+    2 s later the selected item still had no description. So the box is probably lost when the view scrolls under an open
+    list (inferred from one case). Captures 2026-12-24-00-22-38.png, 2026-12-24-00-22-56.png (both with the box) and
+    2026-12-24-00-23-03.png (without).
 11. Do the items from namespaces that are not imported ever appear with a one-letter filter, for example after waiting
     longer (COMPLETION-023)?
+    **Observed 2026-12-24:** Not by waiting: `p` alone showed none of them after 9 s, and the expander stayed off. But they
+    can be there with one letter:
+    - after typing `pl` and deleting the `l`, the expander stayed on;
+    - pressing Alt+A with only `p` typed turned the expander on, and further down the list, behind all the matching items
+      of imported namespaces, came the types of other namespaces that begin with P (`Partitioner<>`, `Path`,
+      `PbeParameters`, each with its namespace).
+    Captures 2026-12-24-00-19-17.png (after waiting), 2026-12-24-00-19-29.png (after Backspace), 2026-12-24-00-19-47.png and
+    2026-12-24-00-19-57.png (after Alt+A, at the top and scrolled down).
+    *Differs from COMPLETION-023*, by which they appear only with two or more letters: that holds for lists that were just
+    opened by typing.
 12. With several filter buttons on, is the dimmed look of the others the same as for kinds with no matching items
     (both measured about #4E4E4E), and what does a pressed (mouse down) button look like?
+    **Observed 2026-12-24:** The look is the same: with the class and method filters on, the glyphs of all other kind
+    buttons were as dim as those of kinds without a match, and only the two buttons that are on have the fill; the expander
+    is not dimmed. A button held down with the mouse looks exactly like one under the pointer: the fill #3D3D3D, 24 px
+    square, nothing else; the filter acts when the button is let go. Captures 2026-12-24-00-21-55.png (two filters on),
+    2026-12-24-00-22-21.png (held down) and 2026-12-24-00-22-27.png (let go).
 13. Should Rustide implement "press Tab twice to insert the snippet" for items named like a snippet (COMPLETION-146)?
