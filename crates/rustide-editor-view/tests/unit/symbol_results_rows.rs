@@ -101,6 +101,49 @@ fn is_collapsed_at_when_a_group_hides_its_places_should_be_true_for_its_heading_
     assert_eq!(states[2], [true, true, false]);
 }
 
+/// Covers GODEF-004 and GODEF-014: whichever of several groups are collapsed, every row has the key of its heading or place, every key of a row that is
+/// shown finds that row again, and a hidden place, a place or a group that does not exist and a position past the last row have none.
+#[test]
+fn key_at_when_some_of_several_groups_are_collapsed_should_give_every_row_its_key_and_every_key_its_row() {
+    let sizes = [("Alpha", 2_usize), ("Beta", 3), ("Gamma", 1)];
+    let cases: [&[&str]; 7] = [&[], &["Alpha"], &["Beta"], &["Gamma"], &["Alpha", "Beta"], &["Beta", "Gamma"], &["Alpha", "Beta", "Gamma"]];
+
+    for collapsed_names in cases {
+        // Arrange
+        let mut entries = Vec::new();
+        let mut groups = Vec::new();
+        let mut expected = Vec::new();
+        let mut hidden = Vec::new();
+        for (group_index, (project, count)) in sizes.into_iter().enumerate() {
+            let first = entries.len();
+            groups.push(SymbolResultGroup { project: project.to_owned(), first, count });
+            expected.push(SymbolResultKey::Group(group_index));
+            for index in first..first + count {
+                entries.push(entry("class Each", "Each.cs", project));
+                if collapsed_names.contains(&project) {
+                    hidden.push(SymbolResultKey::Location(index));
+                } else {
+                    expected.push(SymbolResultKey::Location(index));
+                }
+            }
+        }
+        let collapsed: HashSet<String> = collapsed_names.iter().map(|name| (*name).to_owned()).collect();
+
+        // Act
+        let rows = SymbolResultsRows::new(Arc::from(entries), Arc::from(groups), &collapsed);
+
+        // Assert
+        let keys: Vec<SymbolResultKey> = (0..rows.row_count()).filter_map(|position| rows.key_at(position)).collect();
+        let positions: Vec<Option<usize>> = keys.iter().map(|key| rows.position(*key)).collect();
+        assert_eq!(keys, expected, "collapsed: {collapsed_names:?}");
+        assert_eq!(positions, (0..expected.len()).map(Some).collect::<Vec<Option<usize>>>(), "collapsed: {collapsed_names:?}");
+        assert_eq!(hidden.iter().filter_map(|key| rows.position(*key)).count(), 0, "collapsed: {collapsed_names:?}: a hidden place has no row");
+        assert_eq!((rows.key_at(expected.len()), rows.row_at(expected.len()).is_some()), (None, false), "collapsed: {collapsed_names:?}");
+        assert_eq!(rows.position(SymbolResultKey::Location(6)), None, "collapsed: {collapsed_names:?}: the results have six places");
+        assert_eq!(rows.position(SymbolResultKey::Group(3)), None, "collapsed: {collapsed_names:?}: the results have three groups");
+    }
+}
+
 /// Covers GODEF-015: the label a person reads is the texts of the parts joined, and the parts keep what colors them.
 #[test]
 fn new_when_the_code_has_parts_should_join_their_texts_and_keep_the_parts() {

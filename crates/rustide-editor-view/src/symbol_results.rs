@@ -225,8 +225,10 @@ impl SymbolResults {
 /// within each group the order of `locations`.
 pub(crate) fn grouped_entries(locations: &[SymbolLocation], mut project_of: impl FnMut(&Path) -> String) -> (Vec<SymbolResultEntry>, Vec<SymbolResultGroup>) {
     let mut by_project: HashMap<String, Vec<SymbolResultEntry>> = HashMap::new();
+    // Finding the project of a file looks at every project of the solution, so each file is asked for once, however many places it holds.
+    let mut project_of_file: HashMap<&Path, String> = HashMap::new();
     for location in locations {
-        let project = project_of(&location.path);
+        let project = project_of_file.entry(location.path.as_path()).or_insert_with(|| project_of(&location.path)).clone();
         by_project.entry(project.clone()).or_default().push(SymbolResultEntry::new(location, project));
     }
     let mut names: Vec<String> = by_project.keys().cloned().collect();

@@ -51,6 +51,35 @@ fn grouped_entries_when_places_are_in_different_projects_should_order_the_groups
     assert_eq!(entries.get(2).map(|entry| entry.start_line), Some(4));
 }
 
+/// Covers GODEF-004 and AGENTS.md rule 24: finding the project of a file looks at every project of the solution, so each file is asked for once, however
+/// many places it holds, and every place still gets the project of its file.
+#[test]
+fn grouped_entries_when_several_places_are_in_one_file_should_ask_for_the_project_of_each_file_once() {
+    // Arrange
+    let places = vec![
+        location("z/One.cs", "class One", 1),
+        location("a/Two.cs", "class Two", 2),
+        location("z/One.cs", "class Three", 3),
+        location("z/One.cs", "class Four", 4),
+        location("a/Two.cs", "class Five", 5),
+    ];
+    let mut asked: Vec<PathBuf> = Vec::new();
+
+    // Act
+    let (entries, groups) = grouped_entries(&places, |path| {
+        asked.push(path.to_path_buf());
+        if path.starts_with("z") { "Zeta".to_owned() } else { "Alpha".to_owned() }
+    });
+    asked.sort();
+
+    // Assert
+    assert_eq!(asked, [PathBuf::from("a/Two.cs"), PathBuf::from("z/One.cs")]);
+    let projects: Vec<(&str, &str)> = entries.iter().map(|entry| (entry.code.as_str(), entry.project.as_str())).collect();
+    let expected = [("class Two", "Alpha"), ("class Five", "Alpha"), ("class One", "Zeta"), ("class Three", "Zeta"), ("class Four", "Zeta")];
+    assert_eq!(projects, expected);
+    assert_eq!(groups.iter().map(|group| (group.first, group.count)).collect::<Vec<(usize, usize)>>(), [(0, 2), (2, 3)]);
+}
+
 /// Covers GODEF-004: project names order ignoring case, and "Miscellaneous Files" goes last whatever its letters.
 #[test]
 fn compare_projects_when_names_differ_should_order_ignoring_case_and_put_miscellaneous_files_last() {
