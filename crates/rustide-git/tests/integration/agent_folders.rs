@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// What an agent is told about a file in none of the folders it may use (MCPOPTIONS-059).
-const OUTSIDE_REFUSAL: &str = "This did not run. The file is outside the folders AI agents may use.";
+pub(crate) const OUTSIDE_REFUSAL: &str = "This did not run. The file is outside the folders AI agents may use.";
 
 /// How [`answer_of`] writes a command that was refused with [`OUTSIDE_REFUSAL`].
 const REFUSED_AS_OUTSIDE: &str = "refused as outside the agent's folders";
@@ -73,7 +73,7 @@ fn renamed_files() -> Vec<ChangedFile> {
 /// Opens the Git Changes window for the solution in the folder `Shop`, whose repository has its top folder one folder above and the changed files `files`.
 /// Nothing of it is on disk.
 #[expect(clippy::expect_used, reason = "a window that cannot be set up must fail the test that works in it")]
-fn window_above_the_solution(files: Vec<ChangedFile>) -> ChangesWindow {
+pub(crate) fn window_above_the_solution(files: Vec<ChangedFile>) -> ChangesWindow {
     let snapshot = snapshot_of(RepositorySnapshotOverrides {
         top_folder: Override::Fixed(work_path("..")),
         files: Override::Fixed(files),
@@ -86,14 +86,14 @@ fn window_above_the_solution(files: Vec<ChangedFile>) -> ChangesWindow {
 }
 
 /// Returns the path of `name`, seen from the repository's top folder, as a command takes it. An empty name is the top folder itself.
-fn path_in_repository(name: &str) -> String {
+pub(crate) fn path_in_repository(name: &str) -> String {
     let path = if name.is_empty() { work_path("..") } else { work_path(&format!("../{name}")) };
     path.to_string_lossy().into_owned()
 }
 
 /// Runs the command `id` with `arguments` as the agent of `connection` does for whom exactly the permissions called `names_on` are on, and lets what it
 /// started go on as far as it can by itself.
-fn run_as_agent(
+pub(crate) fn run_as_agent(
     shell: &GitShell,
     connection: Option<AgentConnectionId>,
     names_on: &[&'static str],
@@ -120,7 +120,7 @@ fn answer_of(outcome: &CommandOutcome) -> String {
 }
 
 /// Returns what `operation` does and the files it names, sorted; an operation that no test here expects is written as it is.
-fn described(operation: &GitOperation) -> String {
+pub(crate) fn described(operation: &GitOperation) -> String {
     let names = |paths: &[RepositoryPath]| {
         let mut names: Vec<String> = paths.iter().map(RepositoryPath::to_text).collect();
         names.sort();
@@ -130,6 +130,9 @@ fn described(operation: &GitOperation) -> String {
         format!("stage {}", names(paths))
     } else if let GitOperation::Unstage { paths } = operation {
         format!("unstage {}", names(paths))
+    } else if let GitOperation::UndoChanges { restore, delete } = operation {
+        let deleted = if delete.is_empty() { String::new() } else { format!("; delete {}", names(delete)) };
+        format!("undo {}{deleted}", names(restore))
     } else if let GitOperation::DeleteFile { path } = operation {
         format!("delete {}", path.to_text())
     } else if let GitOperation::ResolveConflict { path, .. } = operation {

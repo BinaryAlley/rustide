@@ -7,17 +7,18 @@ use std::{
 };
 
 use gpui::{Modifiers, point, px};
-use rustide_commands::{AgentAccess, AgentPermission, CommandArguments, CommandId, CommandOrigin, CommandOutcome, ParameterKind};
+use rustide_commands::{AgentAccess, AgentConnectionId, AgentPermission, CommandArguments, CommandId, CommandOrigin, CommandOutcome, ParameterKind};
 use rustide_git::{
     ChangeKind, ChangeSection, ChangedFile, RepositoryReading, RepositorySnapshot,
     fixtures::{RepositorySnapshotFixture, RepositorySnapshotOverrides},
 };
 use rustide_testkit::Override;
 use rustide_theme::Theme;
-use rustide_user_interface::{CommandDispatcher, StateRegistry, StatusMessage, register_shell_states};
+use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, StateRegistry, StatusMessage, register_shell_states};
 use serde_json::{Value, json};
 
 use crate::{
+    agent_folders::{OUTSIDE_REFUSAL, run_as_agent},
     changes_window::{ChangesWindow, forever},
     git_shell::{GitShell, changed},
     git_window::GitWindow,
@@ -373,7 +374,7 @@ fn switch_repository_when_no_solution_is_open_should_refuse_it() {
 }
 
 /// Covers GITBAR-021, GITMENU-005 and GITBASE-087: the picker's and the submenu's commands are registered with their labels, shortcuts and parameters,
-/// need no permission, and run for an agent.
+/// need no permission, and run for an agent, which was given the folder of the repository that it switches to (GITBASE-085).
 #[test]
 fn commands_when_registered_should_be_harmless_for_agents_and_switch_repository_should_work_for_one() {
     // Arrange
@@ -401,11 +402,14 @@ fn commands_when_registered_should_be_harmless_for_agents_and_switch_repository_
 
     // Act
     let path = boutique.to_string_lossy().into_owned();
+    let connection = AgentConnectionId::new(1);
+    let given = FolderPlace::new(boutique.clone()).follow();
     let outcome = shell.context.update(|app| {
+        AgentFolders::give(app, connection, vec![given]);
         let switch_arguments = CommandArguments::default().with("path", &path);
         let needs = CommandDispatcher::command(app, CommandId::new("git.switch-repository"))
             .map(|command| CommandDispatcher::agent_needs(app, &command, &switch_arguments).map(|needs: Vec<&'static AgentPermission>| needs.len()));
-        let ran = CommandDispatcher::run_for(app, CommandOrigin::Agent(None), |agent_app| {
+        let ran = CommandDispatcher::run_for(app, CommandOrigin::Agent(Some(connection)), |agent_app| {
             let show = CommandDispatcher::run(CommandId::new("git.show-repository-picker"), &CommandArguments::default(), agent_app);
             let close = CommandDispatcher::run(CommandId::new("git.close-repository-picker"), &CommandArguments::default(), agent_app);
             let show_again = CommandDispatcher::run(CommandId::new("git.show-repository-picker"), &CommandArguments::default(), agent_app);
@@ -422,6 +426,110 @@ fn commands_when_registered_should_be_harmless_for_agents_and_switch_repository_
     assert_eq!(outcome.1, [CommandOutcome::Completed, CommandOutcome::Completed, CommandOutcome::Completed, CommandOutcome::Completed]);
     assert_eq!(read.folder(), boutique.as_path());
     assert!(!picker_is_open(&shell), "the picker is closed again");
+}
+
+/// Returns the shell with the solution in the folder `Shop/App` open, whose repository has its top folder one folder above, in `Shop`. Two repositories of
+/// recent solutions are known too: `Shop/App/Tools` in the solution's folder, and `Boutique` outside it. The top folders are returned in the order `Shop`,
+/// `Tools`, `Boutique`.
+#[expect(clippy::expect_used, reason = "the shell and its repositories must be possible to set up, or the test that asks for them fails")]
+fn shell_above_with_repositories_inside_and_outside(root: &Path) -> (GitShell, [PathBuf; 3]) {
+    let shop = repository_in(root, "Shop");
+    let solution_folder = shop.join("App");
+    let tools = repository_in(&solution_folder, "Tools");
+    let boutique = repository_in(root, "Boutique");
+    let mut shell = GitShell::new().expect("the service can be created");
+    for (folder, top_folder) in [(&boutique, &boutique), (&tools, &tools), (&solution_folder, &shop)] {
+        shell.open_solution(folder);
+        shell.answer_next(RepositoryReading::Ready(Box::new(snapshot_of(top_folder, "main", Vec::new())))).expect("the repository is read");
+    }
+    (shell, [shop, tools, boutique])
+}
+
+/// Answers the read that a switch to the repository at `top_folder` started, and returns the top folder that is shown then, or `None` when nothing is read.
+fn shown_after_switch(shell: &GitShell, top_folder: &Path) -> Option<Value> {
+    shell.answer_next(RepositoryReading::Ready(Box::new(snapshot_of(top_folder, "main", Vec::new())))).ok()?;
+    state(shell, "git.repository").get("topFolder").cloned()
+}
+
+/// Covers GITBASE-085, "Another repository": an agent without folders of its own switches to a known repository whose top folder lies in the solution's folder.
+#[test]
+fn switch_repository_when_an_agent_names_a_repository_in_its_folders_should_switch_to_it() {
+    // Arrange
+    let root = tempfile::tempdir().expect("a temporary folder is made");
+    let (shell, [_, tools, _]) = shell_above_with_repositories_inside_and_outside(root.path());
+
+    // Act
+    let outcome = run_as_agent(&shell, None, &[], "git.switch-repository", &[("path", &tools.to_string_lossy())]);
+
+    // Assert
+    assert_eq!(outcome, CommandOutcome::Completed);
+    assert_eq!(shown_after_switch(&shell, &tools), Some(json!(tools.to_string_lossy())));
+}
+
+/// Covers GITBASE-085, "Another repository", and MCPOPTIONS-059: an agent is refused a known repository outside its folders with the sentence for files
+/// outside. Nothing is read, the repository and its files stay as they are shown, and the picker that a person opened stays open.
+#[test]
+fn switch_repository_when_an_agent_names_a_repository_outside_its_folders_should_be_refused_and_change_nothing() {
+    // Arrange
+    let root = tempfile::tempdir().expect("a temporary folder is made");
+    let (mut shell, [_, _, boutique]) = shell_above_with_repositories_inside_and_outside(root.path());
+    let shown = shell.run("git.show-repository-picker", &[]);
+    let facts = |seen: &GitShell| ["git.repository", "git.repositories", "git.changed-files"].map(|id| state(seen, id));
+    let before = facts(&shell);
+
+    // Act
+    let outcome = run_as_agent(&shell, None, &[], "git.switch-repository", &[("path", &boutique.to_string_lossy())]);
+
+    // Assert
+    assert_eq!(shown, CommandOutcome::Completed);
+    assert_eq!(failure(&outcome), OUTSIDE_REFUSAL);
+    assert!(shell.next_read().is_none(), "the repository outside the agent's folders was read");
+    assert_eq!(facts(&shell), before);
+    assert!(picker_is_open(&shell), "the picker stays open after a refusal");
+}
+
+/// Covers GITBASE-085, "Another repository", "an agent can always switch back to it": a person chose a repository outside, and an agent without folders of its
+/// own switches back to the repository of the open solution, whose top folder is the solution's folder or lies above it.
+#[test]
+fn switch_repository_when_an_agent_names_the_solutions_own_repository_should_switch_back_wherever_its_top_folder_lies() {
+    for is_above in [false, true] {
+        // Arrange
+        let root = tempfile::tempdir().expect("a temporary folder is made");
+        let (mut shell, own, boutique) = if is_above {
+            let (shell, [shop, _, boutique]) = shell_above_with_repositories_inside_and_outside(root.path());
+            (shell, shop, boutique)
+        } else {
+            shell_with_two_repositories(root.path()).expect("the repositories are there")
+        };
+        shell.run("git.switch-repository", &[("path", &boutique.to_string_lossy())]);
+        let away = shown_after_switch(&shell, &boutique);
+
+        // Act
+        let outcome = run_as_agent(&shell, None, &[], "git.switch-repository", &[("path", &own.to_string_lossy())]);
+
+        // Assert
+        assert_eq!(away, Some(json!(boutique.to_string_lossy())), "case: above: {is_above}");
+        assert_eq!(outcome, CommandOutcome::Completed, "case: above: {is_above}");
+        assert_eq!(shown_after_switch(&shell, &own), Some(json!(own.to_string_lossy())), "case: above: {is_above}");
+    }
+}
+
+/// Covers GITBASE-085 and GITBAR-013: the folders are the agent's only, so a person switches to each known repository, in the solution's folder, outside it and
+/// back to the solution's own above it.
+#[test]
+fn switch_repository_when_a_person_names_a_repository_inside_or_outside_the_solution_folder_should_switch_to_each() {
+    // Arrange
+    let root = tempfile::tempdir().expect("a temporary folder is made");
+    let (mut shell, [shop, tools, boutique]) = shell_above_with_repositories_inside_and_outside(root.path());
+
+    for top_folder in [tools, boutique, shop] {
+        // Act
+        let outcome = shell.run("git.switch-repository", &[("path", &top_folder.to_string_lossy())]);
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Completed, "case: {}", top_folder.display());
+        assert_eq!(shown_after_switch(&shell, &top_folder), Some(json!(top_folder.to_string_lossy())), "case: {}", top_folder.display());
+    }
 }
 
 /// Covers GITBAR-013: `git.show-local-repositories` opens the repository picker.
