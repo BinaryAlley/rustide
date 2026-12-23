@@ -302,15 +302,19 @@ impl DockingService {
         Ok(())
     }
 
-    /// Brings `id` forward as [`Self::bring_forward`] does, unless the tool window the user works in would go out of sight for it: then nothing changes. It is
-    /// for what an agent started, which takes neither the focus nor the window in front from the user (TESTEXP-032).
+    /// Brings `id` forward as [`Self::bring_forward`] does, unless the tool window the user works in would go out of sight for it, or `id` would slide out
+    /// over it because it is hidden at the edge at which that one is docked: then nothing changes. It is for what an agent started, which takes neither the
+    /// focus nor the window in front from the user (TESTEXP-032).
     ///
     /// # Errors
     ///
     /// Returns [`DockingError::UnknownToolWindow`] when no such tool window is registered; nothing has changed then.
     pub fn bring_forward_beside_user(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
         let before = (self.layout.clone(), self.slid_out);
-        if self.put_in_front(id, context)? {
+        let is_out_of_sight = self.put_in_front(id, context)?;
+        let in_use = ToolWindowInUse::current(context).filter(|current| *current != id);
+        let is_slid_over = self.slid_out == Some(id) && in_use.is_some_and(|current| self.layout.share_edge(current, id));
+        if is_out_of_sight || is_slid_over {
             (self.layout, self.slid_out) = before;
             return Ok(());
         }
