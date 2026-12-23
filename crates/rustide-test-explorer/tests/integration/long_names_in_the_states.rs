@@ -83,7 +83,6 @@ fn one_test_named(name: &str) -> TestItem {
         fully_qualified_name: Override::Fixed(name.to_owned()),
         source: Override::Fixed(Some((PathBuf::from(SCORE_TESTS), 3))),
         traits: Override::Fixed(Vec::new()),
-        ..TestItemOverrides::default()
     })
 }
 

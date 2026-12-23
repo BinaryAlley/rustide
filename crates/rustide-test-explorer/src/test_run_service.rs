@@ -229,7 +229,7 @@ impl TestRunService {
         let builds = SolutionBuilds::global(context);
         let subscriptions = vec![
             context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
-            context.subscribe(&builds, |this, _, event: &SolutionBuildEvent, subscriber_context| this.follow_build(event.clone(), subscriber_context)),
+            context.subscribe(&builds, |this, _, event: &SolutionBuildEvent, subscriber_context| this.follow_build(event, subscriber_context)),
             context.observe(tests, |this, _, observer_context| this.follow_rows(observer_context)),
             // No process of tests stays behind when Rustide ends (TESTEXP-039). gpui waits only a moment here, so they are ended by force.
             context.on_app_quit(|this, _| {
@@ -663,7 +663,7 @@ impl TestRunService {
     }
 
     /// Follows the builds of the solution: a run goes on when its build has ended, and tests are found again after any other build (TESTEXP-010).
-    fn follow_build(&mut self, event: SolutionBuildEvent, context: &mut Context<'_, Self>) {
+    fn follow_build(&mut self, event: &SolutionBuildEvent, context: &mut Context<'_, Self>) {
         match event {
             SolutionBuildEvent::Started { .. } => {
                 // The build replaces the files in which tests are being found.
@@ -677,12 +677,12 @@ impl TestRunService {
                     self.start_finding(context);
                     return;
                 };
-                if work.phase != RunPhase::Building || work.build_number != Some(number) {
+                if work.phase != RunPhase::Building || work.build_number != Some(*number) {
                     return;
                 }
                 if work.is_cancelling {
                     self.end_run(RunEnding::Cancelled, context);
-                } else if has_succeeded {
+                } else if *has_succeeded {
                     self.begin_hosting(context);
                 } else {
                     self.end_run(RunEnding::BuildFailed, context);
