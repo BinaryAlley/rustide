@@ -805,7 +805,8 @@ impl EditorView {
         context.notify();
     }
 
-    /// Gives the language document the current text when it changed since it was last given the text.
+    /// Gives the language document the current text when it changed since it was last given the text, and cancels the request for the places of a symbol
+    /// that was made for the text before (GODEF-005).
     fn update_language_document(&mut self) {
         let Some(model) = self.model() else { return };
         let snapshot = model.snapshot();
@@ -815,6 +816,8 @@ impl EditorView {
             return;
         }
         let change = model.changed_since(given_version).ok().flatten();
+        // Its answer would be for a text that is gone and could only be dropped, so the language service need not go on searching.
+        self.symbol_navigation_task = None;
         if let Some(semantics) = self.semantics.as_mut() {
             semantics.document.update(&snapshot, change);
             semantics.given_version = version;

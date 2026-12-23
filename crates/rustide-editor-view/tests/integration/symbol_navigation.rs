@@ -534,6 +534,52 @@ fn symbol_navigation_when_a_new_request_starts_or_the_document_closes_should_can
     assert!(closing_service.is_symbol_locations_cancelled(0), "closing the document cancels its request");
 }
 
+/// Covers GODEF-005: a change of the text cancels the request under way also when it takes an earlier change back.
+#[test]
+fn undo_when_a_request_for_places_is_under_way_should_cancel_it() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let service = Arc::new(FakeLanguageService::default());
+    fixture.classify_csharp_semantically_with(&service);
+    fixture.open("Use.cs", "class Use;\n").expect("the file opens");
+    fixture.run("editor.insert-text", &[("text", "x")]);
+    service.hold_symbol_locations();
+    fixture.run("edit.go-to-definition", &[]);
+    let was_cancelled_before = service.is_symbol_locations_cancelled(0);
+
+    // Act
+    let undone = fixture.run("edit.undo", &[]);
+
+    // Assert
+    assert_eq!(undone, CommandOutcome::Completed);
+    assert!(!was_cancelled_before, "the request is under way until the text changes");
+    assert!(service.is_symbol_locations_cancelled(0), "taking the change back cancels the request for the text with it");
+}
+
+/// Covers GODEF-005: what leaves the text as it is cancels nothing. A request stays under way while the caret moves, and its answer is gone to.
+#[test]
+fn set_selection_when_a_request_for_places_is_under_way_should_leave_it_under_way() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell can be set up");
+    let service = Arc::new(FakeLanguageService::default());
+    fixture.classify_csharp_semantically_with(&service);
+    let target = fixture.file("Target.cs", "class Target;\n").expect("the target file can be written");
+    fixture.open("Use.cs", "class Use;\n").expect("the file opens");
+    service.hold_symbol_locations();
+    service.set_symbol_locations(SymbolRelation::Definition, vec![location(&target, 1, 7, 1, 13)]);
+    fixture.run("edit.go-to-definition", &[]);
+
+    // Act
+    fixture.run("editor.set-selection", &[("anchor", "3"), ("head", "3")]);
+    let is_cancelled = service.is_symbol_locations_cancelled(0);
+    service.answer_symbol_locations(0);
+    fixture.settle();
+
+    // Assert
+    assert!(!is_cancelled, "moving the caret changes no text");
+    assert_eq!(fixture.active_path(), Some(target.to_string_lossy().into_owned()), "the answer is gone to");
+}
+
 /// Covers GODEF-007: the two settings are registered with their defaults, choices and page.
 #[test]
 fn options_settings_when_read_should_list_the_click_settings_with_their_values() {
