@@ -202,7 +202,10 @@ Each stage is useful alone, after the ones before it.
   2026-12-22-15-28-36.png).
 - **TESTEXP-027** (stage 1) — A double click on a test, Enter or F12 opens its source with the caret on the method's
   line (observed for the double click; F12 public documentation), in the preview tab (observed). On a group it folds or
-  unfolds (inferred).
+  unfolds (inferred). **Which files are opened** (decision): the path of a source is a word of the test program, so it
+  is looked at by its name alone before anything asks the disk or the network about it. Only a path that is written whole
+  and can be that of an ordinary file on this computer is used. A test with any other path (on another computer, a device, a pipe, a name that Windows keeps for a device, a path that is not whole) counts as
+  a test without a source: nothing is opened, and the status bar says so.
 - **TESTEXP-028** (stage 4) — **Results of the last session.** When a solution is opened again, its tests show the
   results they had when it was closed, all as outdated (inferred from the operator's capture of 2026-12-22,
   2026-12-22-15-28-36.png: states and durations beside "Ready" and a dimmed Repeat Last Run, so no test had run in that
@@ -366,15 +369,17 @@ Each stage is useful alone, after the ones before it.
   "Message:", "Stack Trace:" and "Standard Output:", in the editor's font. Texts of the test framework are shown
   unchanged. The heading is bold. The source line reads "Source:", the file's name without its folder as a link, and
   "line 22", after the glyph of a page; a clock stands before "Duration:" (observed, operator's capture of 2026-12-22,
-  2026-12-22-15-29-00.png). A test whose source is not known has no source line (inferred).
+  2026-12-22-15-29-00.png). A test whose source is not known has no source line (inferred), and neither has one whose
+  source is not opened (TESTEXP-027). The state still tells the path that the test program named, with `isLink`, which is
+  `false` then (decision).
 - **TESTEXP-052** (stage 1) — **Stack trace**: entries in files of the solution are red links with the line and open the
   file there; others are plain text (observed; opening inferred). Parts inside the test framework are left out
   (observed). In detail (decision):
   - **An entry** is a line of the stack trace that names a method and, after it, possibly a file and a line, as .NET
     writes it: `at Shop.Cart.Add(Int32 price) in C:\shop\Shop\Cart.cs:line 14`. The words before the method, before
     the file and before the number are the runtime's and differ with its language, so nothing depends on them. Every
-    other line is plain text. A file that is not written with its whole path, and a line that is no number from 1
-    on, name no place. When the stack trace was cut (TESTEXP-130), its last line names no place either, since it may
+    other line is plain text. A file that is not written with its whole path or cannot be an ordinary file on this
+    computer (TESTEXP-027), and a line that is no number from 1 on, name no place. When the stack trace was cut (TESTEXP-130), its last line names no place either, since it may
     lack its end.
   - **A link** is an entry whose file belongs to the open solution: a file of one of its projects, or of the solution
     itself. A file that merely lies in the solution's folder, or anywhere else, makes no link. The whole line is the

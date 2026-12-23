@@ -12,7 +12,7 @@ use rustide_user_interface::{CommandDispatcher, editor_font, icon, to_color};
 use serde_json::{Value, json};
 
 use crate::{
-    TestExplorerService, TestState,
+    TestExplorerService, TestItem, TestState,
     result_text::{ResultText, ResultTexts, kept_part},
     stack_trace::StackTraceLine,
     test_commands::{GO_TO_STACK_ENTRY, GO_TO_TEST},
@@ -72,7 +72,7 @@ impl TestDetails {
             Self::Empty => json!({ "kind": "empty", "toolbar": toolbar }),
             Self::Test(row) => {
                 let (name, is_name_cut) = shown_name(row);
-                let source = row.test.as_deref().and_then(|found| found.source.as_ref()).map(|(path, line)| source_state(path, *line));
+                let source = row.test.as_deref().and_then(source_state);
                 let texts = row.texts.as_deref();
                 let text_of = |text: Option<&ResultText>| text.map(|kept| kept.text.to_string());
                 let is_cut = |text: Option<&ResultText>| text.is_some_and(|kept| kept.is_cut);
@@ -140,12 +140,22 @@ fn shown_name(row: &TestRow) -> (&str, bool) {
     kept_part(row.test.as_deref().map_or_else(|| group_name(row), |test| test.fully_qualified_name.as_str()))
 }
 
-/// Returns the source of a test, the line `line` of the file at `path`, as the window's state has it: the name of the file and its path, each as far as a
-/// state keeps a text and with a field that says whether it was cut (TESTEXP-130), the line, and the line as the details write it.
-fn source_state(path: &Path, line: u32) -> Value {
+/// Returns the source of `test`, if the test program named one, as the window's state has it: the name of the file and its path, each as far as a state keeps
+/// a text and with a field that says whether it was cut (TESTEXP-130), the line, the line as the details write it, and whether the details have a link to it,
+/// which they have not to a file that is not opened (TESTEXP-027).
+fn source_state(test: &TestItem) -> Option<Value> {
+    let (path, line) = test.source.as_ref()?;
     let (whole_name, whole_path) = (file_name(path), path.to_string_lossy());
     let ((file, is_file_cut), (kept_path, is_path_cut)) = (kept_part(&whole_name), kept_part(&whole_path));
-    json!({ "file": file, "isFileCut": is_file_cut, "path": kept_path, "isPathCut": is_path_cut, "line": line, "text": line_text(line) })
+    Some(json!({
+        "file": file,
+        "isFileCut": is_file_cut,
+        "path": kept_path,
+        "isPathCut": is_path_cut,
+        "line": line,
+        "text": line_text(*line),
+        "isLink": test.openable_source().is_some(),
+    }))
 }
 
 /// Returns the note that a text which the details show was cut, in the place of what was left out (TESTEXP-130).
@@ -195,7 +205,7 @@ fn heading(text: &'static str, theme: &Theme) -> Div {
 fn render_test(row: &TestRow, stack_trace: &[StackTraceLine], content: Div, code: &Font, theme: &Theme, window: &Window) -> Div {
     let test = row.test.as_deref();
     let (name, is_name_cut) = shown_name(row);
-    let source = test.and_then(|found| found.source.as_ref()).map(|(path, source_line)| {
+    let source = test.and_then(TestItem::openable_source).map(|(path, source_line)| {
         let link = div()
             .id(SOURCE_LINK)
             .debug_selector(|| SOURCE_LINK.to_owned())
@@ -203,7 +213,7 @@ fn render_test(row: &TestRow, stack_trace: &[StackTraceLine], content: Div, code
             .text_color(to_color(theme.colors.link_text))
             .child(kept_part(&file_name(path)).0.to_owned())
             .on_click(|_, _, click_app| click_app.defer(|app| drop(CommandDispatcher::run(GO_TO_TEST, &CommandArguments::default(), app))));
-        line(theme).child(icon("file", window)).child("Source:").child(link).child(line_text(*source_line))
+        line(theme).child(icon("file", window)).child("Source:").child(link).child(line_text(source_line))
     });
     let duration = row
         .duration_microseconds

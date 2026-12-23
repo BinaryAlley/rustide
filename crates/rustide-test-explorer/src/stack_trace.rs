@@ -9,6 +9,7 @@ use std::{
 
 use gpui::SharedString;
 use parking_lot::Mutex;
+use rustide_platform::can_be_local_file;
 use rustide_workspace::SolutionTree;
 
 use crate::result_text::{ResultText, ResultTexts};
@@ -78,13 +79,13 @@ fn is_in_framework(method: &str) -> bool {
 
 /// Returns the file and the line that `rest` names, which follows the parameters of an entry: `in C:\shop\Cart.cs:line 14`. The words are the runtime's, so
 /// only their places count: the number ends the text, after the last colon, and the path stands before that colon, after one word at most. A path that is
-/// not absolute names no file that could be opened.
+/// not absolute, or cannot be that of an ordinary file on this computer, names no file that is opened (TESTEXP-027).
 fn place_in(rest: &str) -> Option<(PathBuf, u32)> {
     let (before, after) = rest.trim().rsplit_once(':')?;
     let line = after.split_whitespace().next_back()?.parse::<u32>().ok().filter(|number| *number > 0)?;
     let whole = before.trim();
     let after_a_word = whole.split_once(char::is_whitespace).map(|(_word, path)| path.trim_start());
-    let file = [Some(whole), after_a_word].into_iter().flatten().map(Path::new).find(|path| path.is_absolute())?;
+    let file = [Some(whole), after_a_word].into_iter().flatten().map(Path::new).find(|path| path.is_absolute()).filter(|path| can_be_local_file(path))?;
     Some((file.to_path_buf(), line))
 }
 

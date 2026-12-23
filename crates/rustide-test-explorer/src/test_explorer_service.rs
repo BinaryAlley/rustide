@@ -277,8 +277,11 @@ impl TestExplorerService {
         let rows = self.rows_of(arguments)?;
         let [row] = rows.as_slice() else { return Err("Go To Test needs one selected test.".to_owned()) };
         let test = row.test.as_ref().ok_or_else(|| format!("{} is a group, not a test.", row.name))?;
-        let (path, line) = test.source.clone().ok_or_else(|| format!("The source of {} is not known.", test.fully_qualified_name))?;
-        Ok((path, SourcePosition { line, column: None }))
+        let (path, line) = test.openable_source().ok_or_else(|| {
+            let reason = if test.source.is_some() { "what the test program names is no file of this computer" } else { "the test program does not name it" };
+            format!("The source of {} is not known: {reason}.", test.fully_qualified_name)
+        })?;
+        Ok((path.to_path_buf(), SourcePosition { line, column: None }))
     }
 
     /// Returns the texts of the result of the test that `test.go-to-stack-entry` acts on: the one of the row that a command with `arguments` acts on.

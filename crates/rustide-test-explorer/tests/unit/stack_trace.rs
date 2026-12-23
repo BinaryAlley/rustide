@@ -90,6 +90,28 @@ fn shown_when_a_line_names_no_place_should_show_it_as_plain_text() {
     }
 }
 
+/// Covers TESTEXP-052 and TESTEXP-027: an entry whose file is on another computer, is a pipe or a device, or has a name that Windows keeps for a device
+/// names no place, so that nothing asks anybody about that file.
+#[cfg(windows)]
+#[test]
+fn shown_when_a_file_cannot_be_an_ordinary_one_of_this_computer_should_name_no_place() {
+    // Arrange
+    let files = [
+        r"\\server.invalid\share\Cart.cs",
+        "//server.invalid/share/Cart.cs",
+        r"\\?\UNC\server.invalid\share\Cart.cs",
+        r"\\.\pipe\rustide-no-such-pipe",
+        r"C:\shop\NUL.cs",
+        r"C:\shop\COM1\Cart.cs",
+    ];
+
+    // Act
+    let places = files.map(|file| (file, place_of(&format!("   at Shop.Cart.Add(Int32 price) in {file}:line 14"))));
+
+    // Assert
+    assert_eq!(places, files.map(|file| (file, None)));
+}
+
 /// Covers TESTEXP-052: the entries whose method is in a namespace of a test framework or of the test platform are left out, with or without a file. A
 /// namespace that only begins or ends like one of them is not one of them, and a line that is no entry stays whatever it says.
 #[test]

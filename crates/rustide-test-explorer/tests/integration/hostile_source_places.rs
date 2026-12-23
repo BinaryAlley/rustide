@@ -9,8 +9,13 @@ use rustide_test_explorer::{
     fixtures::{TestItemFixture, TestItemOverrides},
 };
 use rustide_testkit::Override;
+use serde_json::json;
 
-use crate::test_explorer_shell::{EXPAND_ALL, GO_TO_TEST, PROJECT, SCORE_TESTS, TestExplorerShell};
+use crate::test_explorer_shell::{EXPAND_ALL, GO_TO_TEST, PROJECT, SCORE_TESTS, TestExplorerShell, selector};
+
+/// A file that cannot be an ordinary one of this computer: on Windows a name that is kept for a device whatever its extension is, and elsewhere a path that is
+/// not whole.
+const NO_ORDINARY_FILE: &str = if cfg!(windows) { r"C:\shop\NUL.cs" } else { "shop/NUL.cs" };
 
 /// Returns a test of the class `HostileTests` of [`PROJECT`] that the list names `name`, whose source is said to be the line `line` of the file `file`.
 fn test_at(fixture: &mut TestItemFixture, name: &str, file: &str, line: u32) -> TestItem {
@@ -70,5 +75,44 @@ fn go_to_test_when_the_file_of_the_source_is_not_written_with_its_whole_path_sho
         // Assert
         assert!(matches!(&outcome, CommandOutcome::Failed { message } if !message.is_empty()), "case: {name}, {file:?}: {outcome:?}");
         assert_eq!(shell.active_document(), None, "case: {name}: a file was opened");
+    }
+}
+
+/// Covers TESTEXP-027: a source with a name that belongs to a device counts as none: Go To Test opens nothing, and the status bar says why.
+#[test]
+fn go_to_test_when_the_source_has_the_name_of_a_device_should_say_in_the_status_bar_that_there_is_no_source() {
+    // Arrange
+    let mut fixture = TestItemFixture::default();
+    let shell = TestExplorerShell::with_tests(vec![test_at(&mut fixture, "In_a_device", NO_ORDINARY_FILE, 5)]).expect("the shell can be set up");
+    shell.run(EXPAND_ALL, &[]);
+
+    // Act
+    let outcome = shell.run_on(GO_TO_TEST, "In_a_device");
+
+    // Assert
+    assert!(matches!(&outcome, CommandOutcome::Failed { message } if *message == shell.status_bar()), "{outcome:?}");
+    assert!(shell.status_bar().contains("Shop.Tests.HostileTests.In_a_device"), "{}", shell.status_bar());
+    assert_eq!(shell.active_document(), None);
+}
+
+/// Covers TESTEXP-051 and TESTEXP-027: the details draw no link to a source that is not opened, and one to an ordinary file. The state tells the path of both.
+#[test]
+fn window_state_when_the_source_of_the_selected_test_is_not_opened_should_have_no_link_to_it() {
+    // Arrange
+    let mut fixture = TestItemFixture::default();
+    let tests = [("Foreign", NO_ORDINARY_FILE), ("Ordinary", SCORE_TESTS)].map(|(name, file)| test_at(&mut fixture, name, file, 5)).to_vec();
+    let mut shell = TestExplorerShell::with_tests(tests).expect("the shell can be set up");
+    let mut window = shell.open_window();
+    let link = selector("test-explorer-details-source".to_owned());
+
+    for (name, file, is_link) in [("Foreign", NO_ORDINARY_FILE, false), ("Ordinary", SCORE_TESTS, true)] {
+        // Act
+        shell.select(name, "only");
+        window.run_until_parked();
+
+        // Assert
+        let details = shell.window_state("details");
+        assert_eq!((details.pointer("/source/path"), details.pointer("/source/isLink")), (Some(&json!(file)), Some(&json!(is_link))), "{name}");
+        assert_eq!(window.debug_bounds(link).is_some(), is_link, "{name}");
     }
 }

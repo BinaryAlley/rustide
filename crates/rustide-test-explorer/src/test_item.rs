@@ -1,6 +1,8 @@
 //! The [`TestItem`] type.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use rustide_platform::can_be_local_file;
 
 /// A test that was found in a test project, as the test platform names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,4 +27,12 @@ pub struct TestItem {
     pub source: Option<(PathBuf, u32)>,
     /// The traits of the test, each a name and a value.
     pub traits: Vec<(String, String)>,
+}
+
+impl TestItem {
+    /// Returns the file of the method and its line when the file may be opened. The path is a word of the test program, so only one that can be that of an
+    /// ordinary file on this computer is used at all, and that is told by the name alone, before anything asks the disk or the network about it (TESTEXP-027).
+    pub(crate) fn openable_source(&self) -> Option<(&Path, u32)> {
+        self.source.as_ref().filter(|(path, _)| can_be_local_file(path)).map(|(path, line)| (path.as_path(), *line))
+    }
 }
