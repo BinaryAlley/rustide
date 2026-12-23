@@ -1,6 +1,6 @@
 //! Behavior tests for what the build configurations do for an agent when a project of the solution lies outside the folders that the agent may use
 //! (specs/build/shared-behavior.md, BUILDBASE-053; specs/build/configurations.md, BUILDCONFIG-050, BUILDCONFIG-052, BUILDCONFIG-054, BUILDCONFIG-061,
-//! BUILDCONFIG-062 and BUILDCONFIG-065;
+//! BUILDCONFIG-062, BUILDCONFIG-065 and BUILDCONFIG-066;
 //! specs/build/building.md, BUILD-020 and BUILD-021; specs/options/mcp-page.md, MCPOPTIONS-054, MCPOPTIONS-055 and MCPOPTIONS-059).
 
 use std::{collections::BTreeSet, fs, path::Path};
@@ -625,4 +625,32 @@ fn create_when_an_agent_names_a_project_behind_a_link_that_stays_in_the_solution
     // Assert
     assert_eq!(created, CommandOutcome::Completed);
     assert!(has_configuration(&shell, "Tools", "Staging"), "{}", row(&shell, "Tools"));
+}
+
+/// Covers BUILDCONFIG-066: an agent that answers Remove to a person's question about a project outside its folders is refused with the sentence and the project
+/// file. Nothing is removed, the question stays open as it was, under its number, and the person's Remove to that number works.
+///
+/// The gap when this was written: the answer closed the question, and the person was asked again under a new number.
+#[test]
+fn answer_question_when_an_agent_answers_remove_for_a_project_outside_its_folders_should_fail_and_leave_the_same_question_open() {
+    // Arrange
+    let (files, shell) = shop_with_a_project_outside();
+    let tools = path_text(&files, TOOLS);
+    let asked = run_as_person(&shell, "build.remove-configuration", &[("name", "Release"), ("project", &tools)]);
+    let number = question_number(&shell);
+    let remove = [("question", number.as_str()), ("answer", "remove")];
+    let read = || (shell.state("shell.question"), row(&shell, "Tools"));
+    let before = read();
+
+    // Act
+    let by_the_agent = run_as_agent(&shell, None, &[DELETE_FILES.name], "window.answer-question", &remove);
+
+    // Assert
+    let after = read();
+    let by_the_person = run_as_person(&shell, "window.answer-question", &remove);
+    assert!(matches!(asked, CommandOutcome::Asked { .. }), "{asked:?}");
+    assert_eq!(after, before, "the question or the project changed, and the agent was told: {by_the_agent:?}");
+    assert!(is_refused_naming_tools_only(&by_the_agent), "the agent's answer did not fail with the reason: {by_the_agent:?}");
+    assert_eq!(by_the_person, CommandOutcome::Completed, "the person's answer to the same number");
+    assert!(!has_configuration(&shell, "Tools", "Release"), "the person's answer removed nothing");
 }
