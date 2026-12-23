@@ -94,6 +94,14 @@ impl ContainersShell {
         Ok(Self { context, engine, solution, docking, documents })
     }
 
+    /// Keeps the fake client to `limits` from now on. A read or an action that begins after this gets them; one that runs already keeps those that it
+    /// began with. A test whose client never ends for one read turns the short time on for that read only, so that the reads which have to succeed are
+    /// not ended on a machine that is busy with other work.
+    pub(crate) fn use_limits(&self, limits: EngineLimits) {
+        let client = self.engine.client();
+        self.context.update(|app| use_container_engine_clients(app, vec![client], limits));
+    }
+
     /// Runs the command `command` with the arguments `arguments` of names and values, as the user does, and lets what it started on the UI thread settle.
     /// What the client does in the background is waited for with [`Self::wait_until`].
     pub(crate) fn run(&self, command: &str, arguments: &[(&str, &str)]) -> CommandOutcome {

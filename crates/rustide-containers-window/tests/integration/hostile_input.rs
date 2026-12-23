@@ -48,8 +48,10 @@ pub(crate) const FAR: Duration = Duration::from_secs(3_600);
 /// A time limit for a client that never ends, in a test in which no other client has to answer within it.
 pub(crate) const SHORT: Duration = Duration::from_millis(300);
 
-/// A time limit for reads of which some have to succeed: long enough for the fake client to answer, short enough to wait for.
-pub(crate) const PATIENT: Duration = Duration::from_secs(3);
+/// A time limit for a read whose client never ends, in a test in which other reads have to succeed: short enough to wait for. Only the read that never
+/// ends begins with it ([`give_up_reads_soon`]); the reads that have to succeed begin while no client is ended for its time ([`give_reads_time`]), so that
+/// none of them is given up on a machine that is busy with other work.
+const PATIENT: Duration = Duration::from_secs(3);
 
 /// A limit of bytes that the sample engine's listings and descriptions stay below, and that a test's long output goes beyond.
 pub(crate) const SMALL: usize = 16 * 1024;
@@ -57,6 +59,24 @@ pub(crate) const SMALL: usize = 16 * 1024;
 /// Returns the limits of the spec with `read_time` for reads, `action_time` for actions and `prune_time` for pruning.
 pub(crate) fn limits_with_times(read_time: Duration, action_time: Duration, prune_time: Duration) -> EngineLimits {
     EngineLimits { read_time, action_time, prune_time, ..EngineLimits::default() }
+}
+
+/// Returns a shell with the sample engine in which no client is ended for its time. A test turns the time [`PATIENT`] on with [`give_up_reads_soon`] for
+/// the read whose client never ends.
+#[track_caller]
+pub(crate) fn unhurried_shell() -> ContainersShell {
+    sample_shell_with(limits_with_times(FAR, FAR, FAR))
+}
+
+/// Gives every read that begins from now on the time [`PATIENT`]: the next read of the test is the one whose client never ends.
+pub(crate) fn give_up_reads_soon(shell: &ContainersShell) {
+    shell.use_limits(limits_with_times(PATIENT, FAR, FAR));
+}
+
+/// Gives every read that begins from now on a time that no test waits for: the next reads of the test have to succeed, however busy the machine is. A
+/// read that began with the time [`PATIENT`] keeps it.
+pub(crate) fn give_reads_time(shell: &ContainersShell) {
+    shell.use_limits(limits_with_times(FAR, FAR, FAR));
 }
 
 /// Returns the limits of the spec with at most `output_bytes` of output read.
@@ -143,11 +163,14 @@ fn missing_client(shell: &ContainersShell) -> ContainerEngineClient {
 }
 
 /// Shows the list of images, lets the read of it be given up because the client never ends, and shows the list of containers again. Every read that
-/// began before this has run out of its time by then, without any test waiting for a time.
+/// began before this with the time [`PATIENT`] has run out of its time by then, without any test waiting for a time: the read of the images begins with
+/// the same time, and later. What is read after it has to succeed, and gets the time for that.
 #[track_caller]
 fn outlast_earlier_reads(shell: &ContainersShell) {
     give(shell, LIST_IMAGES, FakeEngineAnswer::hanging());
+    give_up_reads_soon(shell);
     assert_eq!(shell.run("containers.show-images", &[]), CommandOutcome::Completed);
+    give_reads_time(shell);
     assert!(shell.wait_until(|waiting| message(waiting, WINDOW_STATE) == TOO_LATE), "the read of the images was not given up: {}", shell.state(WINDOW_STATE));
     assert_eq!(shell.run("containers.show-containers", &[]), CommandOutcome::Completed);
     assert!(shell.wait_until(|waiting| status(waiting, WINDOW_STATE) != "reading" && status(waiting, DETAILS_STATE) != "reading"));
@@ -175,12 +198,16 @@ fn lists_when_the_client_never_ends_should_be_given_up_and_say_so() {
     let cases = [("the containers", LIST_CONTAINERS, false), ("the images", LIST_IMAGES, true)];
 
     for (case, read, is_about_images) in cases {
-        let shell = sample_shell_with(limits_with_times(PATIENT, FAR, FAR));
+        let shell = unhurried_shell();
         give(&shell, read, FakeEngineAnswer::hanging());
+        if is_about_images {
+            show_window(&shell);
+        }
+        give_up_reads_soon(&shell);
 
         // Act
         if is_about_images {
-            show_images(&shell);
+            select_images(&shell);
         } else {
             show_window(&shell);
         }
@@ -204,7 +231,7 @@ fn detail_reads_when_the_client_never_ends_should_be_given_up_and_say_so() {
     ];
 
     for (read, is_about_images, steps) in cases {
-        let shell = sample_shell_with(limits_with_times(PATIENT, FAR, FAR));
+        let shell = unhurried_shell();
         give(&shell, read, FakeEngineAnswer::hanging());
         show_window(&shell);
         if is_about_images {
@@ -212,7 +239,11 @@ fn detail_reads_when_the_client_never_ends_should_be_given_up_and_say_so() {
         }
 
         // Act
-        for (command, arguments) in steps {
+        for (index, (command, arguments)) in steps.iter().enumerate() {
+            // The last step starts the read that never ends; what the steps before it read has to succeed.
+            if index + 1 == steps.len() {
+                give_up_reads_soon(&shell);
+            }
             show_details(&shell, command, arguments);
         }
 
@@ -227,10 +258,11 @@ fn detail_reads_when_the_client_never_ends_should_be_given_up_and_say_so() {
 #[test]
 fn show_logs_when_the_client_never_ends_should_be_given_up_and_say_so() {
     // Arrange
-    let shell = sample_shell_with(limits_with_times(PATIENT, FAR, FAR));
+    let shell = unhurried_shell();
     give(&shell, "container logs", FakeEngineAnswer::hanging());
     show_window(&shell);
     show_details(&shell, "containers.select-container", &[("container", "web-shop")]);
+    give_up_reads_soon(&shell);
 
     // Act
     show_details(&shell, "containers.show-logs", &[]);
@@ -1010,9 +1042,10 @@ fn view_containers_when_the_read_failed_should_not_read_again_by_itself() {
 #[test]
 fn show_images_when_the_client_has_not_answered_yet_should_say_that_it_is_reading() {
     // Arrange
-    let shell = sample_shell_with(limits_with_times(PATIENT, FAR, FAR));
+    let shell = unhurried_shell();
     show_window(&shell);
     give(&shell, LIST_IMAGES, FakeEngineAnswer::hanging());
+    give_up_reads_soon(&shell);
 
     // Act
     let outcome = shell.run("containers.show-images", &[]);
@@ -1030,10 +1063,12 @@ fn show_images_when_the_client_has_not_answered_yet_should_say_that_it_is_readin
 #[test]
 fn refresh_when_an_earlier_read_has_not_answered_should_show_the_newer_answer_and_keep_it() {
     // Arrange
-    let shell = sample_shell_with(limits_with_times(PATIENT, FAR, FAR));
+    let shell = unhurried_shell();
     give(&shell, LIST_CONTAINERS, FakeEngineAnswer::hanging());
     let reads = calls_of(&shell, LIST_CONTAINERS).len();
+    give_up_reads_soon(&shell);
     begin_reading(&shell);
+    give_reads_time(&shell);
     assert!(shell.wait_until(|waiting| calls_of(waiting, LIST_CONTAINERS).len() > reads), "the earlier read runs");
     print(&shell, LIST_CONTAINERS, sample_containers());
 
@@ -1053,10 +1088,12 @@ fn refresh_when_an_earlier_read_has_not_answered_should_show_the_newer_answer_an
 #[test]
 fn select_container_when_the_read_for_another_container_ends_late_should_keep_the_details_of_the_selected_one() {
     // Arrange
-    let shell = sample_shell_with(limits_with_times(PATIENT, FAR, FAR));
+    let shell = unhurried_shell();
     show_window(&shell);
     give(&shell, "container inspect", FakeEngineAnswer::hanging());
+    give_up_reads_soon(&shell);
     assert_eq!(shell.run("containers.select-container", &[("container", "web-shop")]), CommandOutcome::Completed);
+    give_reads_time(&shell);
     assert!(shell.wait_until(|waiting| calls_of(waiting, "container inspect").len() == 1), "the description of web-shop is being read");
     print(&shell, "container inspect", container_description(&["SHOP_MODE=sample"]));
 
@@ -1076,10 +1113,11 @@ fn select_container_when_the_read_for_another_container_ends_late_should_keep_th
 #[test]
 fn refresh_when_the_list_shows_should_keep_it_until_the_answer_and_replace_it_when_the_read_fails() {
     // Arrange
-    let shell = sample_shell_with(limits_with_times(PATIENT, FAR, FAR));
+    let shell = unhurried_shell();
     show_window(&shell);
     give(&shell, LIST_CONTAINERS, FakeEngineAnswer::hanging());
     let reads = calls_of(&shell, LIST_CONTAINERS).len();
+    give_up_reads_soon(&shell);
 
     // Act
     let outcome = shell.run("containers.refresh", &[]);

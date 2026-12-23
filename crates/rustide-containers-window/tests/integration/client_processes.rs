@@ -24,7 +24,7 @@ use crate::{
         DATABASE_ID, LIST_CONTAINERS, OTHER_ID, Step, WEB_SHOP_IMAGE, begin_reading, calls_of, container_description, container_line, finish, give, has_ended,
         listing, message, print, rows, rows_of_kind, sample_containers, sample_shell_with, selected_ids, show_details, show_window, status, text,
     },
-    hostile_input::{FAR, NO_ANSWER, PATIENT, SHORT, SMALL, TOO_LATE, TOO_MUCH, limits_with_times},
+    hostile_input::{FAR, NO_ANSWER, SHORT, SMALL, TOO_LATE, TOO_MUCH, give_up_reads_soon, limits_with_times, unhurried_shell},
 };
 
 /// How long to wait, without the application, for programs to end. It only guards against a test hanging; no test asserts how long anything takes.
@@ -114,14 +114,21 @@ fn reads_when_the_client_never_ends_should_end_it_with_everything_it_started() {
     ];
 
     for (read, state, steps) in cases {
-        let shell = sample_shell_with(limits_with_times(PATIENT, FAR, FAR));
+        let shell = unhurried_shell();
         let _clients = RunningClients { shell: &shell };
         give(&shell, read, FakeEngineAnswer::hanging());
         let reads = calls_of(&shell, read).len();
 
         // Act
+        // The last thing that is done starts the read that never ends; what is read before it has to succeed.
+        if steps.is_empty() {
+            give_up_reads_soon(&shell);
+        }
         show_window(&shell);
-        for (command, arguments) in steps {
+        for (index, (command, arguments)) in steps.iter().enumerate() {
+            if index + 1 == steps.len() {
+                give_up_reads_soon(&shell);
+            }
             show_details(&shell, command, arguments);
         }
 
