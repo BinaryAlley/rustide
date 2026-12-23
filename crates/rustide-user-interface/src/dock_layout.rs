@@ -12,8 +12,9 @@ use crate::{
     SplitAxis, SplitChild, ToolWindowGroup, ToolWindowId, dock_node::FLOATING_ORIGIN,
 };
 
-/// The smallest share of two neighbors' space a splitter leaves either of them.
-const MINIMUM_SHARE: f32 = 0.05;
+/// The smallest share of two neighbors' space a splitter leaves either of them, and of the docked area the splitter beside a window that is slid out leaves
+/// that window and the rest (DOCK-060).
+pub(crate) const MINIMUM_SHARE: f32 = 0.05;
 
 /// The share of a pane a window takes when it is docked beside that pane (an inner or outer target).
 const BESIDE_SHARE: f32 = 0.5;

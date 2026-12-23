@@ -557,6 +557,7 @@ const HARMLESS: &[&str] = &[
     "window.remove-split",
     "window.reset-window-layout",
     "window.resize-pane",
+    "window.resize-slid-out-window",
     "window.search",
     "window.set-tab-layout",
     "window.show-tool-window",

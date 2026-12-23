@@ -71,6 +71,9 @@ pub enum DockingError {
         /// The index of the child before the splitter.
         index: usize,
     },
+    /// No auto-hidden tool window is slid out, so there is none to resize (DOCK-060).
+    #[error("no auto-hidden tool window is slid into view")]
+    NoSlidOutWindow,
 }
 
 /// Why a number is no limit for the width of a document tab (DOCWELL-008).

@@ -191,3 +191,111 @@ fn restore_when_new_windows_belong_beside_each_other_should_place_all_of_them() 
         assert!(layout.is_auto_hidden(third) && layout.is_auto_hidden(fourth));
     });
 }
+
+/// Creates a service in which [`FILES`] and [`OUTPUT`] are one tab group that is auto-hidden at the right, with [`FILES`] slid out.
+fn slid_out_group(context: &TestAppContext) -> Entity<DockingService> {
+    context.update(|app| {
+        let docking = app.new(|_| DockingService::new(0.25));
+        register(&docking, FILES, DockSide::Right, app);
+        register(&docking, OUTPUT, DefaultPlace::TabAfter(FILES), app);
+        let slid_out = docking.update(app, |service, docking_context| {
+            service.toggle_auto_hide(FILES, docking_context)?;
+            service.show(FILES, docking_context)
+        });
+        assert_eq!((slid_out, docking.read(app).slid_out()), (Ok(()), Some(FILES)));
+        docking
+    })
+}
+
+/// Covers DOCK-060: the share is kept for the whole group of the window that is slid out, between the limits of a splitter, and agents read it.
+#[test]
+fn resize_slid_out_when_a_window_is_slid_out_should_keep_the_share_for_its_group_within_the_limits() {
+    let cases = [
+        ("between the limits", 0.4_f32, 0.4_f32),
+        ("the least", 0.05, 0.05),
+        ("the most", 0.95, 0.95),
+        ("below the least", 0.0, 0.05),
+        ("far below", f32::MIN, 0.05),
+        ("above the most", 1.0, 0.95),
+        ("far above", f32::MAX, 0.95),
+        ("without end", f32::INFINITY, 0.95),
+    ];
+    for (case, share, kept) in cases {
+        // Arrange
+        let context = TestAppContext::single();
+        let docking = slid_out_group(&context);
+        let at_first = context.read(|app| docking.read(app).slid_out_share());
+
+        // Act
+        let result = context.update(|app| docking.update(app, |service, docking_context| service.resize_slid_out(share, docking_context)));
+
+        // Assert
+        let (of_first, state) = context.read(|app| (docking.read(app).slid_out_share(), docking.read(app).to_json()));
+        let shown = context.update(|app| docking.update(app, |service, docking_context| service.show(OUTPUT, docking_context)));
+        let of_second = context.read(|app| (docking.read(app).slid_out(), docking.read(app).slid_out_share()));
+        assert_eq!((at_first, result, shown), (None, Ok(()), Ok(())), "{case}");
+        assert_eq!((of_first, of_second), (Some(kept), (Some(OUTPUT), Some(kept))), "{case}");
+        assert_eq!(state.get("slidOutShare"), Some(&json!(kept)), "{case}");
+    }
+}
+
+/// Covers DOCK-060: without a window that is slid out there is nothing to resize, and nothing is kept for the one that slides out next.
+#[test]
+fn resize_slid_out_when_no_window_is_slid_out_should_return_no_slid_out_window() {
+    // Arrange
+    let context = TestAppContext::single();
+    let docking = slid_out_group(&context);
+    context.update(|app| docking.update(app, DockingService::slide_in));
+
+    // Act
+    let result = context.update(|app| docking.update(app, |service, docking_context| service.resize_slid_out(0.4, docking_context)));
+
+    // Assert
+    let shown = context.update(|app| docking.update(app, |service, docking_context| service.show(FILES, docking_context)));
+    assert_eq!((result, shown), (Err(DockingError::NoSlidOutWindow), Ok(())));
+    assert_eq!(context.read(|app| (docking.read(app).slid_out(), docking.read(app).slid_out_share())), (Some(FILES), None));
+}
+
+/// Covers DOCK-060 with DOCK-036: the default layout begins without the size that a window slid out was given.
+#[test]
+fn reset_when_a_slid_out_window_was_resized_should_forget_its_share() {
+    // Arrange
+    let context = TestAppContext::single();
+    let docking = slid_out_group(&context);
+    let resized = context.update(|app| docking.update(app, |service, docking_context| service.resize_slid_out(0.4, docking_context)));
+    let kept = context.read(|app| docking.read(app).slid_out_share());
+
+    // Act
+    context.update(|app| docking.update(app, DockingService::reset));
+
+    // Assert
+    let shown = context.update(|app| {
+        docking.update(app, |service, docking_context| {
+            service.toggle_auto_hide(FILES, docking_context)?;
+            service.show(FILES, docking_context)
+        })
+    });
+    assert_eq!((resized, kept, shown), (Ok(()), Some(0.4), Ok(())));
+    assert_eq!(context.read(|app| (docking.read(app).slid_out(), docking.read(app).slid_out_share())), (Some(FILES), None));
+}
+
+/// Covers DOCK-060 with DOCK-049: the size is not kept with the layout, so a stored layout begins without it.
+#[test]
+fn restore_when_a_slid_out_window_was_resized_should_forget_its_share() {
+    // Arrange
+    let context = TestAppContext::single();
+    let docking = slid_out_group(&context);
+    let resized = context.update(|app| docking.update(app, |service, docking_context| service.resize_slid_out(0.4, docking_context)));
+    let kept = context.read(|app| docking.read(app).slid_out_share());
+    let group = json!({ "kind": "group", "windows": ["files", "output"], "isAutoHidden": true });
+    let children = json!([{ "share": 1, "node": { "kind": "documents" } }, { "share": 1, "node": group }]);
+    let stored = StoredToolWindows::read(&json!({ "docked": { "kind": "split", "axis": "row", "children": children } })).expect("the layout can be");
+
+    // Act
+    context.update(|app| docking.update(app, |service, docking_context| service.restore(stored, docking_context)));
+
+    // Assert
+    let shown = context.update(|app| docking.update(app, |service, docking_context| service.show(FILES, docking_context)));
+    assert_eq!((resized, kept, shown), (Ok(()), Some(0.4), Ok(())));
+    assert_eq!(context.read(|app| (docking.read(app).slid_out(), docking.read(app).slid_out_share())), (Some(FILES), None));
+}

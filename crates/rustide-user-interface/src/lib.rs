@@ -313,7 +313,8 @@ pub use dock_side::{DockSide, SplitAxis};
 pub use dock_target::{DockTarget, GroupPosition};
 pub use docking_commands::{
     AUTO_HIDE, CLOSE_TOOL_WINDOW, DOCK, DOCK_AS_TABBED_DOCUMENT, DOCK_TOOL_WINDOW, FLOAT, GO_TO_ACTIVE_DOCUMENT, POSITION_MENU, RESET_WINDOW_LAYOUT,
-    RESIZE_PANE, SHOW_TOOL_WINDOW, SLIDE_IN, add_tool_window, register_docking_commands, register_tool_window, show_tool_window, tool_window,
+    RESIZE_PANE, RESIZE_SLID_OUT_WINDOW, SHOW_TOOL_WINDOW, SLIDE_IN, add_tool_window, register_docking_commands, register_tool_window, show_tool_window,
+    tool_window,
 };
 pub use docking_service::{DockingEvent, DockingService, RegisteredToolWindow, ToolWindowPreparation};
 pub use document_commands::{

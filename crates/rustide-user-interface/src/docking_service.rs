@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::{
     DefaultPlace, DockLayout, DockTarget, DockingError, FloatingBounds, GroupId, MonitorId, SavableCheck, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
-    ToolWindowSaving, ToolWindowText, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
+    ToolWindowSaving, ToolWindowText, dock_layout::MINIMUM_SHARE, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
 };
 
 /// A tool window a feature registered, with the place it has when first shown.
@@ -153,6 +153,9 @@ pub struct DockingService {
     active: Option<ToolWindowId>,
     /// The auto-hidden tool window slid out over the main window, if any.
     slid_out: Option<ToolWindowId>,
+    /// The share of the docked area that the windows of an auto-hidden group take while one of them is slid out, for each group in which the user has resized
+    /// one (DOCK-060). It is not kept with the layout.
+    slid_out_shares: BTreeMap<GroupId, f32>,
     /// How often the windows were put back at their default places.
     reset_count: usize,
 }
@@ -162,7 +165,15 @@ impl EventEmitter<DockingEvent> for DockingService {}
 impl DockingService {
     /// Creates a service with no tool windows. A window docked along an edge takes `edge_share` of the main window.
     pub fn new(edge_share: f32) -> Self {
-        Self { layout: DockLayout::new(edge_share), edge_share, tool_windows: BTreeMap::new(), active: None, slid_out: None, reset_count: 0 }
+        Self {
+            layout: DockLayout::new(edge_share),
+            edge_share,
+            tool_windows: BTreeMap::new(),
+            active: None,
+            slid_out: None,
+            slid_out_shares: BTreeMap::new(),
+            reset_count: 0,
+        }
     }
 
     /// Returns the layout.
@@ -193,6 +204,13 @@ impl DockingService {
     /// Returns the auto-hidden tool window slid out over the main window.
     pub const fn slid_out(&self) -> Option<ToolWindowId> {
         self.slid_out
+    }
+
+    /// Returns the share of the width or height of the docked area that the window slid out takes, or `None` when no window is slid out or nobody has resized
+    /// one of its group: whoever draws it gives it the size that it has at first (DOCK-060).
+    pub fn slid_out_share(&self) -> Option<f32> {
+        let group = self.layout.group_of(self.slid_out?)?;
+        self.slid_out_shares.get(&group.id).copied()
     }
 
     /// Returns how often the windows were put back at their default places.
@@ -463,6 +481,19 @@ impl DockingService {
         Ok(())
     }
 
+    /// Gives the window that is slid out `share` of the width or height of the docked area, kept between 0.05 and 0.95 (DOCK-060). Every window of its group
+    /// slides out at that size from then on, until the layout is another one: the size is not kept with it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::NoSlidOutWindow`] when no window is slid out.
+    pub fn resize_slid_out(&mut self, share: f32, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        let group = self.slid_out.and_then(|id| self.layout.group_of(id)).ok_or(DockingError::NoSlidOutWindow)?.id;
+        self.slid_out_shares.insert(group, share.clamp(MINIMUM_SHARE, 1.0 - MINIMUM_SHARE));
+        context.notify();
+        Ok(())
+    }
+
     /// Asks the main window to open the window position menu of `id`.
     ///
     /// # Errors
@@ -509,9 +540,11 @@ impl DockingService {
         self.go_on_with_other_layout(context);
     }
 
-    /// Takes note that the layout is another one now: no window is slid out, and nobody works in a window that is closed.
+    /// Takes note that the layout is another one now: no window is slid out, none has a size of its own for when it is (DOCK-060), and nobody works in a
+    /// window that is closed.
     fn go_on_with_other_layout(&mut self, context: &mut Context<'_, Self>) {
         self.slid_out = None;
+        self.slid_out_shares.clear();
         self.active = self.active.filter(|id| self.layout.is_open(*id));
         for id in self.tool_windows.keys().filter(|id| !self.layout.is_open(**id)) {
             ToolWindowInUse::leave_tool_window(context, *id);
@@ -519,7 +552,8 @@ impl DockingService {
         context.notify();
     }
 
-    /// Returns the docking state automation shows: the layout, the registered windows, the active and slid-out ones.
+    /// Returns the docking state automation shows: the layout, the registered windows, the active and slid-out ones, and the share of the docked area that
+    /// the slid-out one was resized to.
     pub fn to_json(&self) -> Value {
         json!({
             "layout": self.layout.to_json(),
@@ -531,6 +565,7 @@ impl DockingService {
             })).collect::<Vec<_>>(),
             "active": self.active.map(ToolWindowId::as_str),
             "slidOut": self.slid_out.map(ToolWindowId::as_str),
+            "slidOutShare": self.slid_out_share(),
         })
     }
 

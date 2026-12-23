@@ -1,4 +1,4 @@
-//! The docking commands (DOCK-002, DOCK-004, DOCK-021 to DOCK-036), the `shell.docking` state, and registering a
+//! The docking commands (DOCK-002, DOCK-004, DOCK-021 to DOCK-036, DOCK-060), the `shell.docking` state, and registering a
 //! tool window, which gives it a command that shows it (MENUBAR-026).
 
 use std::{cell::Cell, rc::Rc};
@@ -35,6 +35,8 @@ pub const DOCK_TOOL_WINDOW: CommandId = CommandId::new("window.dock-tool-window"
 pub const RESIZE_PANE: CommandId = CommandId::new("window.resize-pane");
 /// Slides an auto-hidden window back in: a click outside it (DOCK-033).
 pub const SLIDE_IN: CommandId = CommandId::new("window.slide-in");
+/// Resizes the auto-hidden window that is slid into view: a drag of the splitter beside it (DOCK-060).
+pub const RESIZE_SLID_OUT_WINDOW: CommandId = CommandId::new("window.resize-slid-out-window");
 
 /// Goes to the active document with the focus: Esc in a tool window, after everything in it that has Esc first (DOCK-059).
 pub const GO_TO_ACTIVE_DOCUMENT: CommandId = CommandId::new("window.go-to-active-document");
@@ -137,6 +139,14 @@ const RESIZE_PARAMETERS: &[CommandParameter] = &[
         is_required: true,
     },
 ];
+
+/// The argument of the command that resizes the auto-hidden window that is slid into view.
+const RESIZE_SLID_OUT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
+    name: "share",
+    description: "The share, between 0.05 and 0.95, of the area of the docked panes that the window takes while it is slid into view: of its width for a window at the left or right edge of the main window, of its height for one at the top or bottom edge.",
+    kind: ParameterKind::Text,
+    is_required: true,
+}];
 
 /// Whether the pointer on the tab of an auto-hidden tool window shows the window, as a click does (DOCK-033).
 pub(crate) const SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER: Setting<bool> = Setting {
@@ -261,28 +271,34 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
         docked.map_err(|error| error.to_string())
     });
     CommandDispatcher::register(app, Command::new(DOCK_TOOL_WINDOW, "Dock Tool Window").with_parameters(DOCK_PARAMETERS), Some(dock_to))?;
-    let resize_docking = docking.clone();
-    let resize: CommandHandler = Rc::new(move |arguments, handler_app| {
-        let path = parse_split_path(arguments.get("split").unwrap_or_default())?;
-        let index = arguments.get("index").unwrap_or_default().parse::<usize>().map_err(|_| "index must be a whole number".to_owned())?;
-        let share = arguments
-            .get("share")
-            .unwrap_or_default()
-            .parse::<f32>()
-            .ok()
-            .filter(|share| share.is_finite())
-            .ok_or("share must be a number between 0.05 and 0.95")?;
-        resize_docking.update(handler_app, |service, context| service.resize(&path, index, share, context)).map_err(|error| error.to_string())
-    });
-    CommandDispatcher::register(app, Command::new(RESIZE_PANE, "Resize Pane").with_parameters(RESIZE_PARAMETERS), Some(resize))?;
+    register_resize_commands(app, docking)?;
     let state_docking = docking.clone();
     StateRegistry::register(
         app,
         "shell.docking",
-        "The tool windows, each with the title of its title bar and that of its tab, and where each one is: the docked layout with its groups and splits, the floating, auto-hidden and closed windows, and the active one.",
+        "The tool windows, each with the title of its title bar and that of its tab, and where each one is: the docked layout with its groups and splits, the floating, auto-hidden and closed windows, the active one, and the one that is slid into view with the share of the area of the docked panes that it was resized to.",
         Rc::new(move |reader_app| state_docking.read(reader_app).to_json()),
     )
     .map_err(|_| CommandError::DuplicateId { id: CommandId::new("shell.docking") })
+}
+
+/// Registers the commands that the splitters run: the one between panes (DOCK-019) and the one beside the window that is slid into view (DOCK-060).
+fn register_resize_commands(app: &mut App, docking: &Entity<DockingService>) -> Result<(), CommandError> {
+    let resize_docking = docking.clone();
+    let resize: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let path = parse_split_path(arguments.get("split").unwrap_or_default())?;
+        let index = arguments.get("index").unwrap_or_default().parse::<usize>().map_err(|_| "index must be a whole number".to_owned())?;
+        let share = share_argument(arguments)?;
+        resize_docking.update(handler_app, |service, context| service.resize(&path, index, share, context)).map_err(|error| error.to_string())
+    });
+    CommandDispatcher::register(app, Command::new(RESIZE_PANE, "Resize Pane").with_parameters(RESIZE_PARAMETERS), Some(resize))?;
+    let slid_out_docking = docking.clone();
+    let resize_slid_out: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let share = share_argument(arguments)?;
+        slid_out_docking.update(handler_app, |service, context| service.resize_slid_out(share, context)).map_err(|error| error.to_string())
+    });
+    let command = Command::new(RESIZE_SLID_OUT_WINDOW, "Resize Slid-Out Tool Window").with_parameters(RESIZE_SLID_OUT_PARAMETERS);
+    CommandDispatcher::register(app, command, Some(resize_slid_out))
 }
 
 /// Registers the tool window `id` with `docking` at its default place, shown at once unless it floats there, and registers `show_command`,
@@ -445,6 +461,16 @@ fn resolve_tool_window(docking: &Entity<DockingService>, arguments: &CommandArgu
         Some(text) => service.find(text).ok_or_else(|| format!("no tool window is called {text}")),
         None => service.active().ok_or_else(|| "no tool window is active".to_owned()),
     }
+}
+
+/// Returns the `share` argument of a command that moves a splitter, which keeps it within its limits.
+///
+/// # Errors
+///
+/// Returns what is wrong when it is left out or no number.
+fn share_argument(arguments: &CommandArguments) -> Result<f32, String> {
+    let share = arguments.get("share").unwrap_or_default().parse::<f32>().ok().filter(|share| share.is_finite());
+    share.ok_or_else(|| "share must be a number between 0.05 and 0.95".to_owned())
 }
 
 /// Reads a split path: child indexes separated by `/`, empty for the root.
