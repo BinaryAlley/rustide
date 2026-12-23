@@ -1,6 +1,6 @@
 //! The [`DebugService`] type.
 
-use std::{fmt, path::PathBuf, rc::Rc};
+use std::{fmt, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use rustide_debug_adapter::{ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, PauseReason};
@@ -10,10 +10,17 @@ use rustide_workspace::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::{DebugPhase, DebugProgress, DebugServiceError, DebugStart, OutputService, StateRegistry, StatusMessage, refresh_main_window_overlays};
+use crate::{
+    DebugPhase, DebugProgress, DebugServiceError, DebugStart, ExitFinisher, ExitWork, OutputService, StateRegistry, StatusMessage,
+    refresh_main_window_overlays, register_exit_work,
+};
 
 /// The name of the output that gets what the debugged program writes and what the debugger reports (DEBUGRUN-025).
 const DEBUG_OUTPUT: &str = "Debug";
+
+/// The longest time that an exiting Rustide gives the service. Ending the debugger takes none of it: the processes are ended by force, and a Rustide
+/// that exits does not wait until they are gone (DEBUGRUN-029).
+const ENDING_PATIENCE: Duration = Duration::from_secs(1);
 
 /// The application's debug service.
 struct MainDebug(Entity<DebugService>);
@@ -71,7 +78,9 @@ struct DebugRun {
 }
 
 impl DebugService {
-    /// Returns the service of `app`, which has none until it is needed.
+    /// Returns the service of `app`, which has none until it is needed. From then on the service ends its debugger when Rustide exits, as one of the works
+    /// of the exit, so that no debugger is left running when the exit is over (EXITING-014), and once more when the application goes in a way that is no
+    /// exit.
     pub fn global(app: &mut App) -> Entity<Self> {
         if let Some(main) = app.try_global::<MainDebug>() {
             return main.0.clone();
@@ -84,6 +93,14 @@ impl DebugService {
             Self { output: None, run: None, last_end: None, last_outcome: None, _quit: quit }
         });
         app.set_global(MainDebug(service.clone()));
+        let ended = service.clone();
+        let finish: ExitFinisher = Rc::new(move |finish_app| {
+            ended.update(finish_app, Self::end_everything);
+            Task::ready(Ok(()))
+        });
+        if let Err(error) = register_exit_work(app, ExitWork { name: "Debugging", limit: ENDING_PATIENCE, finish }) {
+            tracing::warn!(%error, "the debugger is ended only at the very end when Rustide exits");
+        }
         service
     }
 

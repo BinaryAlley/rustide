@@ -16,8 +16,8 @@ use rustide_workspace::{
 };
 
 use crate::{
-    AgentFolders, ErrorListService, FileAccess, FolderPlace, LanguageHost, LanguageKnowledge, NavigationService, OpenSolutionSaves, OutputService,
-    RecentSolutions, StatusMessage, UnfinishedSaves, drop_in_background,
+    AgentFolders, DebugService, ErrorListService, FileAccess, FolderPlace, LanguageHost, LanguageKnowledge, NavigationService, OpenSolutionSaves,
+    OutputService, RecentSolutions, StatusMessage, UnfinishedSaves, drop_in_background,
 };
 
 /// How many events of a load the UI thread applies before it turns to input and painting, when many arrive at once.
@@ -235,8 +235,12 @@ impl SolutionService {
     }
 
     /// Closes the open solution, if any, stopping its load, and empties the navigation history (NAVHIST-037), the outputs
-    /// (OUTPUT-013) and the Error List (ERRORLIST-036).
+    /// (OUTPUT-013) and the Error List (ERRORLIST-036). A debugging session ends with the solution that its program belongs to, as by Stop Debugging,
+    /// and so does a debugger that is still being started (DEBUGRUN-028).
     pub fn close(&mut self, context: &mut Context<'_, Self>) {
+        if let Some(debugging) = DebugService::existing(context) {
+            debugging.update(context, DebugService::end_everything);
+        }
         NavigationService::clear(context);
         OutputService::clear(context);
         UnfinishedSaves::clear(context);
