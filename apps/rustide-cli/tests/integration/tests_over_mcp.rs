@@ -20,26 +20,26 @@ use crate::{
 };
 
 /// How long the test waits for the tests to be found.
-const WAIT_LIMIT: Duration = Duration::from_secs(20);
+pub(crate) const WAIT_LIMIT: Duration = Duration::from_secs(20);
 
 /// The fully qualified name of the one test of the solution.
-const TEST_NAME: &str = "Shop.Tests.CartTests.Adds_the_price";
+pub(crate) const TEST_NAME: &str = "Shop.Tests.CartTests.Adds_the_price";
 
 /// What identifies that test for the host.
-const TEST_IDENTIFIER: &str = "shop-tests|net10.0|1";
+pub(crate) const TEST_IDENTIFIER: &str = "shop-tests|net10.0|1";
 
 /// The message with which the test fails when it is run, which it must not be.
-const FAILURE: &str = "MARKER-THE-TEST-RAN";
+pub(crate) const FAILURE: &str = "MARKER-THE-TEST-RAN";
 
 /// Returns the line of the message `kind` of a host with the fields `body` beside the number of the request, which is that of the request the host got.
-fn host_line(kind: &str, body: &Value) -> String {
+pub(crate) fn host_line(kind: &str, body: &Value) -> String {
     let fields = body.to_string();
     let rest = fields.strip_prefix('{').unwrap_or(&fields);
     format!(r#"{{"type":"{kind}","body":{{"requestId":{},{rest}}}"#, FakeTestHostProgram::REQUEST)
 }
 
 /// Returns the lines with which a host answers a request to find the tests of the project at `project`: the one test, whose file is `source`.
-fn discovery_lines(project: &Path, source: &Path) -> Vec<String> {
+pub(crate) fn discovery_lines(project: &Path, source: &Path) -> Vec<String> {
     let test = json!({
         "identifier": TEST_IDENTIFIER,
         "fullyQualifiedName": TEST_NAME,
@@ -57,7 +57,7 @@ fn discovery_lines(project: &Path, source: &Path) -> Vec<String> {
 }
 
 /// Returns the lines with which a host answers a request to run tests: the one test fails with [`FAILURE`].
-fn run_lines() -> Vec<String> {
+pub(crate) fn run_lines() -> Vec<String> {
     let result = json!({
         "testIdentifier": TEST_IDENTIFIER,
         "outcome": "failed",
