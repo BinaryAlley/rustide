@@ -1283,3 +1283,22 @@ captured item. Single-pixel samples as above.
 37. With the caret standing at the indentation of an empty line (EDITOR-130), what does Backspace do: move the caret to
     the line's start, back by one indent level, or delete the line break at once? (EDITOR-132.) *Answered (operator,
     2026-12-18):* it moves the caret to the start of the line.
+38. What does Ctrl+Delete delete: the word alone, or the spaces after it too (EDITOR-065)?
+    **Observed 2026-12-23** (Visual Studio 2022, a text file of our own; `|` is the caret): the spaces too. It deletes
+    everything up to the place where the next word or sign begins.
+
+    | Before | After | What went |
+    |---|---|---|
+    | `one \|two three` | `one \|three` | the word and the space after it |
+    | `one t\|wo three` | `one t\|three` | the rest of the word and the space |
+    | `one two\|    three four` | `one two\|three four` | all four spaces, and no word |
+    | `one\| two three` | `one\|two three` | the one space, and no word |
+    | `one \|two    three four` | `one \|three four` | the word and all four spaces |
+    | `one \|two, three` | `one \|, three` | the word alone: a comma follows it |
+    | `one \|two` at the end of the line | `one \|` | the word; the line break stays |
+    | `one\|` at the end of the line, the next line being `   two three` | `one\|two three` | the line break and the next line's indentation |
+
+    In a C# file the same: with the caret before `total` in `int total = 0;` it left `int = 0;`. Captures
+    2026-12-23-23-04-14.png (before), 2026-12-23-23-04-31.png (first row), 2026-12-23-23-04-43.png (the first seven),
+    2026-12-23-23-04-47.png (the last), 2026-12-23-23-05-13.png and 2026-12-23-23-05-15.png (C#).
+    *Differs from EDITOR-065*, in which Ctrl+Delete deletes to the end of the word.
