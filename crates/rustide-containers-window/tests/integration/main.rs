@@ -10,6 +10,7 @@ mod engine_samples;
 mod fake_engine_program;
 mod hostile_input;
 mod lists;
+mod reads_before_showing;
 mod registration;
 mod settings;
 mod window;
