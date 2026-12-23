@@ -32,6 +32,7 @@ mod selected_text;
 mod split_editor;
 mod split_editor_edge_cases;
 mod split_editor_other_pane;
+mod split_editor_panes;
 mod symbol_highlights;
 mod symbol_information;
 mod symbol_navigation;
