@@ -35,7 +35,13 @@ that is off by default as well.
    now it is in `rustide-cli` (`path_policy.rs`), which the agent starts itself and can go around by connecting directly;
    it moves into the Rustide that carries the command out.
 6. **Agents see it.** The description of a command names its permissions and whether they are on. What agents can read is
-   not limited by this.
+   not limited by this, with one exception, which the operator decided on 2026-12-23: sensitive content. That is content
+   that can hold secrets and does not come from the folders the agent may use, such as the environment values, the
+   details and the logs of a container. A feature that shows such content names a permission for reading it. Like every
+   permission it is off by default and only the user turns it on (points 3 and 7). While it is off, an agent gets none
+   of that content, by any state, command result or copy, and is told that something is withheld and which permission
+   it needs. The feature asks the one list of point 5 whether the permission is on and keeps no switch of its own. The
+   user's own window always shows everything.
 7. **Agents cannot turn one on.** No command, argument, state, question or file access open to agents does. Besides
    harmless commands and those that need a permission there is a third kind, **user only**, which never runs for an
    agent and which no permission allows: the commands of the options window and of its MCP section.
