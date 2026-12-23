@@ -35,26 +35,32 @@ repeated here.
   its tooltip). The tooltip is written in Rustide's own words (AGENTS.md rule 15) and names both gestures: "Split the
   editor into an upper and a lower pane: drag down, or double-click for two equal halves." The button is there while
   the navigation bar is (DOCWELL-047) and the editor is one pane.
-- **SPLIT-002** — **A double click** on the split button splits the editor in half (capture: the tooltip): both panes
-  get the same height (decision on what the halves are: the room below the navigation bar without the divider, each
-  half with its own bottom bar).
+- **SPLIT-002** — **A double click** on the split button splits the editor in half (capture: the tooltip), into the
+  same halves as Window > Split (SPLIT-004; decision, since the double click itself was not observed). *Revised
+  (2026-12-23):* the halves were two panes of the same height in the room below the navigation bar.
 - **SPLIT-003** — **Dragging the button down** splits the editor where the pointer is let go (capture: the tooltip says
   to drag down). As soon as the pointer has moved 4 px up or down with the button held, the editor is split and the
-  divider follows the pointer until the button is released (inferred). Released where one of the panes would be lower
-  than the least height (SPLIT-016), the editor is one pane again, as it was before the press (decision). A press that
-  is released without a drag, and so a single click, does nothing (inferred: the tooltip names only the two gestures).
+  divider follows the pointer until the button is released (inferred). Released where one of the panes has no height
+  left (SPLIT-017), the editor is one pane again, as it was before the press (decision). A press that is released
+  without a drag, and so a single click, does nothing (inferred: the tooltip names only the two gestures).
 - **SPLIT-004** — **Window > Split** splits the active document's editor in half (public documentation; that it is in
-  half is inferred from the button). The command is `window.split-editor`, labelled "Split". It has no shortcut (the
-  documentation lists none). The row is enabled while the active document is a text editor whose text is open and that
-  is one pane. While the editor is split, the menu lists Remove Split (SPLIT-018) in its place (decision: the
-  documentation names both rows and does not say whether both are listed at once; open question 1). The row works
-  with the navigation bar hidden too.
-- **SPLIT-005** — **What a split makes.** The new pane is the upper one. It starts at the beginning of the document,
-  with its caret at line 1, character 1 (capture: the upper pane's bottom bar says Ln: 1, Ch: 1 while the lower one
-  holds the caret the editor had; that it also starts scrolled to the top is inferred, open question 2). The editor as
-  it was becomes the lower pane: it keeps its scroll position, its carets and selections, and the keyboard focus
-  (inferred from the same capture, in which the lower pane shows the lines the unsplit editor showed and has the
-  focus).
+  half is inferred from the button). The lower pane, with its bottom bar, gets half of the editor's height counted from
+  the top of the navigation bar's row; the other half holds the navigation bar, the upper pane and the divider, so the
+  upper pane is lower than the lower one by as much as those two take (observed, open question 10). With the navigation
+  bar hidden only the divider counts. In an editor so low that nothing would be left for the upper pane, that pane has
+  no height, and the divider can be dragged down from there. An editor that was not drawn yet, such as one of an agent
+  without a window, gets two panes of the same height (decision). The command is `window.split-editor`, labelled
+  "Split". It has no shortcut (the documentation lists none). The row is enabled while the active document is a text
+  editor whose text is open and that is one pane. While the editor is split, the menu lists Remove Split (SPLIT-018) in
+  its place (observed, open question 1). The row works with the navigation bar hidden too. *Revised (2026-12-23):* the
+  two halves were those of the room below the navigation bar.
+- **SPLIT-005** — **What a split makes.** The new pane is the upper one. It starts at the lines that the editor showed,
+  with its caret at the start of the topmost of them, also when only a sliver of that line is in view (observed, open
+  question 2); it is not scrolled sideways, so that its caret is in view (decision). The editor as it was becomes the
+  lower pane: it keeps its scroll position, its carets and selections, and the keyboard focus (observed, open questions
+  2 and 10). Only where the line of its caret would go out of view, because the pane is lower than the editor was, does
+  it scroll, just far enough for that line to be its last one (observed). *Revised (2026-12-23):* the new pane
+  started at the beginning of the document, with its caret at line 1, character 1.
 
 ### Layout
 
@@ -101,7 +107,12 @@ repeated here.
   the caret of the pane with the focus is (inferred from there being one bar); which regions are collapsed (open
   question 5); the change marks, the marks of features, the reference hints and the inheritance margin, which both
   panes draw for their own lines. What opens at the caret or at the pointer belongs to the pane with the focus: the
-  completion list, the box about a symbol, the context menu and the box in the upper right corner (Quick Find).
+  completion list, the box about a symbol, the context menu, the list of the inheritance margin and the box in the
+  upper right corner (Quick Find). The context menu and the list of the inheritance margin close when their pane loses
+  the focus, as by a command of an agent, and the keyboard, which they had, is then in the text (decision, as the list
+  of a zoom box does; see the edge cases). A click in the other pane while one of them is open closes it and does in the
+  same click what it does otherwise: it gives that pane the focus and puts the caret there (observed for the context
+  menu, open question 13; decision for the list).
   *Revised (operator, 2026-12-23):* the zoom is not among what the panes share any more. It was one for both panes
   here, so that both zoom boxes showed the same value and either changed both; now each pane has its own
   (SPLIT-022).
@@ -126,18 +137,25 @@ repeated here.
 
 ### Moving the divider and removing the split
 
-- **SPLIT-016** — **Dragging the divider** moves it, and the panes take the room above and below it (inferred). Over the
-  divider the pointer is the up-and-down resize shape (inferred, as over a splitter between docked panes). Each step
-  of the drag runs `window.move-split`. Neither pane gets lower than the least height of a pane, 48 px (decision):
-  between the least heights the divider follows the pointer, beyond them it stays. Esc during the drag ends it as a
-  release there does (DOCK-059).
-- **SPLIT-017** — **A drag that ends at an edge removes the split** (decision): released where the upper pane would be
-  lower than the least height, the lower pane stays and fills the editor; released where the lower pane would be, the
-  upper pane stays.
+- **SPLIT-016** — **Dragging the divider** moves it, and the panes take the room above and below it (observed, open
+  question 14). Over the divider the pointer is the up-and-down resize shape (observed, open question 8). Each step
+  of the drag runs `window.move-split`. The divider follows the pointer all the way, from the top of the room below the
+  navigation bar to the bottom of the editor, however low the editor is, and never jumps (observed, open questions 12
+  and 14; that it stops below the navigation bar instead of lying over it is a decision). A pane has no least height:
+  one that gets lower loses its text first and then its bottom bar. A pane that is squeezed keeps the line of its caret
+  in view, if it was in view: it scrolls so that this line stays its last one. The other pane keeps its first line
+  (observed). Esc during the drag ends it as a release there does (DOCK-059). A press that is released without a drag
+  does nothing (observed, open question 11). *Revised (2026-12-23):* neither pane got lower than 48 px.
+- **SPLIT-017** — **A drag that ends at an edge removes the split** (observed, open question 14): released where one of
+  the panes has no height left. The pane with the focus stays, at either edge, as with Remove Split (SPLIT-018), with
+  its caret and its lines; where it is the one that was squeezed away, the line of its caret is the editor's first one
+  then, which follows from SPLIT-016. Released anywhere else, the split stays as it was dropped, however little of a pane
+  is left. *Revised (2026-12-23):* the split went as soon as a pane would have been lower than 48 px, and the pane at
+  the other edge stayed.
 - **SPLIT-018** — **Window > Remove Split** makes the editor one pane again (public documentation). The command is
   `window.remove-split`, labelled "Remove Split", listed while the active document's editor is split (SPLIT-004). The
   pane with the focus stays, with its carets, selections and scroll position; the other pane's are forgotten
-  (decision; open question 6). Nothing of the text or the undo history changes.
+  (observed, open question 6). Nothing of the text or the undo history changes.
 - **SPLIT-019** — **The split belongs to the open document.** Each document is split or not on its own; switching tabs
   keeps it. Closing the document forgets the split, and a document opens as one pane (decision). The split is not
   stored with the window layout.
@@ -150,7 +168,7 @@ repeated here.
 
   | Command | Label | Arguments | Does |
   |---|---|---|---|
-  | `window.split-editor` | Split | `share`, optional | splits the editor; the upper pane gets `share` of the height, half when left out |
+  | `window.split-editor` | Split | `share`, optional | splits the editor; the upper pane gets `share` of the height, the halves of SPLIT-004 when left out |
   | `window.remove-split` | Remove Split | `keep`, optional | makes it one pane; `upper` or `lower` stays, the pane with the focus when left out |
   | `window.move-split` | Move Split | `share` | moves the divider so that the upper pane gets `share` of the height |
   | `window.next-split-pane` | Next Split Pane | | gives the other pane the focus |
@@ -183,7 +201,6 @@ repeated here.
 | Divider | y 530–535 (6 px), x 7–1554 (the full inner width), #1F1F1F | pixel row and columns, split capture |
 | Lower pane | text from y 536, scroll bar from y 536 with its up arrow at y 542–546, bottom bar y 906–922 | pixel columns, split capture |
 | Caret positions | upper bar "Ln: 1 Ch: 1", lower bar "Ln: 8 Ch: 1" | read from the split capture |
-| Least height of a pane | 48 px | decision, not measured |
 | Distance that makes a press a drag | 4 px | decision, the distance Rustide's other drags start at |
 
 The panes in the capture are 476 px and 387 px high, bottom bars included, so the divider had been dragged or the
@@ -195,8 +212,8 @@ split made by dragging; the capture does not show a split in half.
 - **A text with one line, or an empty one,** splits like any other: both panes show the same line.
 - **The navigation bar hidden** (the setting, or a language without one): there is no split button, Window > Split
   works, and the divider and the commands behave the same.
-- **An editor too low for two panes of the least height:** the split is made all the same, and each pane is as high as
-  its part of the room; the least height only limits a drag, which there puts the divider in the middle.
+- **An editor with room for only a few lines** splits like any other, and its divider follows the pointer as everywhere
+  else (observed, open question 12). A pane without room for its bottom bar shows the upper part of it.
 - **Undo and Redo in one pane of a change made in the other** put the caret of the pane with the focus at the change,
   as they do in an editor that is one pane (inferred from the one undo history, SPLIT-010); the other pane's caret
   moves along with the text.
@@ -223,7 +240,8 @@ split made by dragging; the capture does not show a split in half.
   high as its own zoom makes them (decision; open question 9). When the split is removed and the other pane stays,
   the room becomes as many rows as the view takes at that pane's zoom.
 - **A press on the split button or on the divider** leaves the keyboard focus where it is, as a press on a toolbar
-  button does (decision): typing goes on in the pane that has the focus.
+  button does (observed for the divider, open question 11): typing goes on in the pane that has the focus. Without a drag
+  it changes nothing, also where a pane has next to no height, as after `window.move-split` with a small `share`.
 
 ## Out of scope
 
