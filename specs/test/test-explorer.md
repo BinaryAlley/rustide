@@ -379,6 +379,9 @@ Each stage is useful alone, after the ones before it.
   - **A link** is an entry whose file belongs to the open solution: a file of one of its projects, or of the solution
     itself. A file that merely lies in the solution's folder, or anywhere else, makes no link. The whole line is the
     link, written as the test framework wrote it (TESTEXP-051), so it holds the number of the line.
+    The solution is asked about each file off the UI thread. Until the answer is there, a moment after a result is
+    shown for the first time, its entries are plain text; when the solution changes, they stay as they were until then.
+    Opening an entry asks about its one file again, so what opens never depends on that moment.
   - **Left out** are the entries whose method is in a namespace of a test framework or of the test platform: `Xunit`,
     `NUnit`, `Microsoft.VisualStudio.TestTools`, `Microsoft.VisualStudio.TestPlatform` and `Microsoft.TestPlatform`.
     What the runtime itself wrote of how the test was called stays, as plain text (open question 19).
@@ -747,7 +750,10 @@ to THEMEDARK-307).
 
 - **Two tests with the same full name** in two target frameworks are two tests, grouped by framework (inferred).
 - **100,000 tests**: the list opens and filters without a visible wait; only the rows in view are drawn (AGENTS.md rule
-  46; not an observation).
+  46; not an observation). While they run, what the host has said meanwhile is taken over together, up to a fixed
+  number of its notifications at a time (TESTEXP-125). What the UI thread does for one such batch does not grow with
+  the number of tests or results: naming the chosen tests to the host, keeping their results and making the rows happen
+  on other threads (decision; AGENTS.md rules 24 and 46).
 - **A test is renamed** while results are shown: the old one goes, the new one is not run (inferred).
 - **The solution is closed during a run**: the run is cancelled first (decision).
 - **A case whose arguments contain line breaks or are very long**: one line, cut off with "..." (inferred).
