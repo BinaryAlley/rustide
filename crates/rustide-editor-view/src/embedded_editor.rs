@@ -29,10 +29,6 @@ use crate::{
 /// The word in the key context of the text of an embedded editor, beside the editor's own, so that a key can mean something else there.
 pub(crate) const EMBEDDED_KEY_CONTEXT: &str = "EmbeddedEditor";
 
-/// What the step is called that brings the text of an embedded editor up to the text of the document it shows. Nobody sees it: an embedded editor undoes
-/// nothing.
-const FOLLOWED_STEP: &str = "Change in Document";
-
 /// An editor that stands between the lines of another editor, its host: the editor decoration that a feature such as Peek Definition is built on (PEEK-018).
 ///
 /// # The contract
@@ -445,8 +441,8 @@ impl EditorView {
     }
 
     /// Brings the text up to that of the document `source`, edit by edit and at the cost of those edits, so that the caret, the marked block and the line
-    /// at the top of the view stay at their text wherever a change edits the document, in one place or in many (PEEK-006, PEEK-008, PEEK-017). When the
-    /// edits are not known, the whole text is taken over anew.
+    /// at the top of the view stay at their text wherever a change edits the document, in one place or in many (PEEK-006, PEEK-008, PEEK-017). Nothing of
+    /// it is kept as a step to undo, since this text is never edited by itself (PEEK-007). When the edits are not known, the whole text is taken over anew.
     fn follow_source_change(&mut self, source: &Entity<Self>, context: &mut Context<'_, Self>) {
         let Some(known) = self.embedding.inside.as_ref().and_then(|inside| inside.followed.as_ref()).map(|followed| followed.version) else { return };
         // The document says that it changed whenever anything of it did; mostly its text is the same.
@@ -456,8 +452,8 @@ impl EditorView {
         let top = self.top_line_place();
         let before = self.model().map(EditorModel::version);
         if !edits.is_empty() {
-            let changed = self.model_mut().and_then(|model| model.change_text(edits, FOLLOWED_STEP).map_err(|error| error.to_string()));
-            if changed.is_err() {
+            let followed = self.model_mut().and_then(|model| model.follow_edits(edits).map_err(|error| error.to_string()));
+            if followed.is_err() {
                 return self.follow_anew(source, context);
             }
         }

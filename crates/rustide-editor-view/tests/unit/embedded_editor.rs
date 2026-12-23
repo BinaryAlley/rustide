@@ -193,3 +193,21 @@ fn follow_when_the_whole_text_is_taken_over_anew_should_keep_the_zoom_the_select
     assert_eq!(before, Some((ZoomLevel::NORMAL.zoomed_in(), both, false)));
     assert_eq!(beside_text(&context, &inside), before);
 }
+
+/// Covers PEEK-006 and PEEK-007: the text of an editor inside is never edited there, so bringing it up to the document's leaves nothing to undo in it,
+/// however often the document changes.
+#[test]
+fn follow_source_change_when_the_document_changes_again_and_again_should_record_no_step_in_the_editor_inside() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (host, inside, _folder) = following(&context).expect("the file can be written");
+
+    // Act
+    let changed: Vec<Result<(), String>> = (0..3).map(|_| insert(&context, &host, 0, "zero\n")).collect();
+
+    // Assert
+    assert_eq!(changed, [Ok(()), Ok(()), Ok(())]);
+    assert_eq!(text_of(&context, &inside).as_deref(), Some("zero\nzero\nzero\none\ntwo\n"), "the editor inside followed every change");
+    let steps = context.read(|app| inside.read(app).model().map(|model| (model.undo_step_count(), model.redo_step_count())));
+    assert_eq!(steps, Some((0, 0)), "nothing of what it followed is kept as a step to undo");
+}

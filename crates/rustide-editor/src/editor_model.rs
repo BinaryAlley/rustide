@@ -1283,6 +1283,23 @@ impl EditorModel {
         self.put_change(change, name)
     }
 
+    /// Changes the text as `edits` say without a step to undo, for a model that shows the text of another and follows what is edited there: its text is
+    /// never edited by itself, so nothing is recorded, and following costs no memory however long it goes on. The carets, the selections and the collapsed
+    /// regions stay as [`Self::change_text`] leaves them. The model must hold no steps, because they would not fit the text any more.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EditorError::EditRejected`] when a range is inverted, outside the text or inside a character, or when the edits overlap or are out of order;
+    /// the text is then unchanged.
+    pub fn follow_edits(&mut self, edits: Vec<TextEdit>) -> Result<(), EditorError> {
+        let change = self.text_to_change().change(edits)?;
+        if change.edits.is_empty() || !change.changes_text {
+            return Ok(());
+        }
+        self.take_over(change, place_beside)?;
+        Ok(())
+    }
+
     /// Returns the text with everything that follows it, for working out a change of many places on a background thread. This is quick for a text of any
     /// length, and the document can be edited while the change is worked out.
     pub fn text_to_change(&self) -> TextToChange {
@@ -1307,8 +1324,7 @@ impl EditorModel {
         if change.edits.is_empty() || !change.changes_text {
             return Ok(None);
         }
-        let begins_at = |edits: &[TextEdit], offset: ByteOffset| edits.binary_search_by_key(&offset, |edit| edit.range.start).is_ok();
-        let (step, other_side) = self.take_over(change, |edits, offset| EndPlace::Beside(if begins_at(edits, offset) { Bias::Left } else { Bias::Right }))?;
+        let (step, other_side) = self.take_over(change, place_beside)?;
         self.history.name_next(name);
         self.history.record(step, EditKind::Other);
         if let Some(kept) = other_side {
@@ -2483,6 +2499,13 @@ enum EndPlace {
     Beside(Bias),
     /// It has the same line and column, or the nearest there are.
     SameLineAndColumn,
+}
+
+/// Returns where an end of a selection at `offset` goes when `edits` change the text in many places: it stays at its text, before the new text of an edit
+/// that begins right there and behind that of any other.
+fn place_beside(edits: &[TextEdit], offset: ByteOffset) -> EndPlace {
+    let begins_at_edit = edits.binary_search_by_key(&offset, |edit| edit.range.start).is_ok();
+    EndPlace::Beside(if begins_at_edit { Bias::Left } else { Bias::Right })
 }
 
 /// Returns where an end of a selection at `offset` of the text `before` goes when `edits` put the text of the disk in place (OUTSIDE-011, OUTSIDE-012).

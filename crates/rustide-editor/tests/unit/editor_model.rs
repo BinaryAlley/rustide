@@ -2665,6 +2665,85 @@ fn change_text_when_nothing_changes_or_the_edits_do_not_fit_should_make_no_step(
     }
 }
 
+/// Covers PEEK-006 and PEEK-007: a text that follows another changes with it, each place by itself, and leaves nothing to undo.
+#[test]
+fn follow_edits_when_the_followed_text_changed_in_two_places_should_change_the_text_and_record_no_step() {
+    // Arrange
+    let mut editor = model("abc\ndef");
+    editor.set_selection(caret(5));
+    let before = editor.version();
+
+    // Act
+    let followed = editor.follow_edits(vec![TextEdit::insert(ByteOffset::new(0), "x"), TextEdit::insert(ByteOffset::new(7), "y")]);
+
+    // Assert
+    assert_eq!(followed, Ok(()));
+    assert_eq!(text_of(&editor), "xabc\ndefy");
+    assert!(editor.version() > before);
+    assert_eq!(editor.selection(), caret(6), "the caret stays at its text");
+    assert_eq!((editor.undo_step_count(), editor.redo_step_count(), editor.can_undo()), (0, 0, false), "there is nothing to undo in a text that is followed");
+    assert!(!editor.is_modified(), "a text that only follows another is not changed here");
+}
+
+#[test]
+fn follow_edits_when_a_region_is_collapsed_should_leave_it_collapsed() {
+    // Arrange
+    let mut editor = outlined("a {\n    b;\n}\nc");
+    editor.toggle_outlining_at_line(LineIndex::new(0));
+
+    // Act
+    let followed = editor.follow_edits(vec![TextEdit::insert(ByteOffset::new(14), "d")]);
+
+    // Assert
+    assert_eq!(followed, Ok(()));
+    assert_eq!(text_of(&editor), "a {\n    b;\n}\ncd");
+    assert_eq!(editor.outlining().display_map().row_count(), 2);
+}
+
+#[test]
+fn follow_edits_when_a_caret_is_at_a_place_should_keep_it_on_its_side() {
+    // Arrange
+    let mut editor = with_carets("one two", &[(0, 0), (3, 3), (7, 7)]);
+
+    // Act
+    let followed = editor.follow_edits(vec![TextEdit::insert(ByteOffset::new(0), "x"), TextEdit::insert(ByteOffset::new(7), "y")]);
+
+    // Assert
+    assert_eq!(followed, Ok(()));
+    assert_eq!((text_of(&editor), carets_of(&editor)), ("xone twoy".to_owned(), vec![(0, 0), (4, 4), (8, 8)]), "as a change of many places leaves them");
+}
+
+#[test]
+fn follow_edits_when_there_is_nothing_to_change_should_keep_the_version() {
+    // Arrange
+    let cases = [("no edits", vec![]), ("the text that is there", vec![TextEdit::new(ByteOffset::new(0)..ByteOffset::new(1), "a")])];
+
+    for (case, edits) in cases {
+        let mut editor = model("abc");
+        let before = editor.version();
+
+        // Act
+        let followed = editor.follow_edits(edits);
+
+        // Assert
+        assert_eq!((followed, editor.version(), text_of(&editor).as_str()), (Ok(()), before, "abc"), "case: {case}");
+    }
+}
+
+#[test]
+fn follow_edits_when_the_edits_do_not_fit_the_text_should_fail_and_change_nothing() {
+    // Arrange
+    let mut editor = model("abc");
+    let before = editor.version();
+
+    // Act
+    let followed = editor.follow_edits(vec![TextEdit::delete(ByteOffset::new(2)..ByteOffset::new(9))]);
+
+    // Assert
+    assert!(matches!(followed, Err(crate::EditorError::EditRejected { .. })), "unexpected result: {followed:?}");
+    assert_eq!((editor.version(), text_of(&editor).as_str()), (before, "abc"));
+}
+
 /// Covers UNDOREDO-051: a file that was changed before it was opened loses the change in the editor, and Redo makes it again. Only then the text is that of the
 /// file.
 #[test]
