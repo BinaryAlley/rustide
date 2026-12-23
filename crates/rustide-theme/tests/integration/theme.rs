@@ -164,9 +164,7 @@ fn dark_when_called_should_size_the_split_editor_as_measured() {
 
     // Assert
     assert_eq!(metrics.navigation_split_scroll_bar_gap, LogicalPixels::new(1.0));
-    assert_eq!(metrics.editor_split_pane_min_height, LogicalPixels::new(48.0));
     assert!(metrics.navigation_split_scroll_bar_gap < metrics.navigation_split_gap);
-    assert!(metrics.editor_split_pane_min_height.get() > metrics.editor_bottom_bar_height.get() + metrics.editor_line_height.get());
 }
 
 /// Covers THEMEDARK-042, THEMEDARK-200, THEMEDARK-201 and THEMEDARK-204 to THEMEDARK-206: the build toolbar's boxes, lists and dialogs.

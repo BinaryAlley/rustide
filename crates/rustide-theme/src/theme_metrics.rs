@@ -1073,8 +1073,6 @@ pub struct ThemeMetrics {
     pub navigation_split_button_width: LogicalPixels,
     /// The gap between the third box and the scroll bar's column, which has the split button's place while the editor is split (SPLIT-009).
     pub navigation_split_scroll_bar_gap: LogicalPixels,
-    /// The least height of a pane of a split editor while its divider is dragged (SPLIT-016).
-    pub editor_split_pane_min_height: LogicalPixels,
     /// How far a navigation box's icon square stands from its left edge (DOCWELL-042).
     pub navigation_box_icon_left: LogicalPixels,
     /// How far a navigation box's text stands from its left edge (DOCWELL-042).

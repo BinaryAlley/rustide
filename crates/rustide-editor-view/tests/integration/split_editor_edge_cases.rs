@@ -527,16 +527,18 @@ fn press_divider(shell: &mut SurfaceShell, distance: f32) {
     shell.draw();
 }
 
-/// Returns whether `room`, the height of two panes with their divider, is too low for two panes of the least height, and has room for the divider.
+/// A height at which a pane has room for little more than its bottom bar and one line, in logical pixels: a pane lower than this counts as low here.
+const LOW_PANE_HEIGHT: f32 = 48.0;
+
+/// Returns whether `room`, the height of two panes with their divider, is too low for two panes that are not low, and has room for the divider.
 fn is_too_low_for_two_panes(room: Pixels) -> bool {
     let metrics = Theme::dark().metrics;
-    let two_panes = 2.0 * metrics.editor_split_pane_min_height.get() + metrics.splitter_width.get();
+    let two_panes = 2.0 * LOW_PANE_HEIGHT + metrics.splitter_width.get();
     f32::from(room) > metrics.splitter_width.get() && f32::from(room) < two_panes
 }
 
-/// Covers SPLIT-016 and SPLIT-017, in an editor too low for two panes of the least height: the split is removed by a drag that ends at an edge, not by
-/// a press on the divider. It fails because the release of a press without a drag counts the upper pane as lower than the least height, which every pane
-/// is there, and removes the split.
+/// Covers SPLIT-016 and SPLIT-017, in an editor with room for only a few lines: the split is removed by a drag that ends at an edge, not by a press on
+/// the divider.
 #[test]
 fn divider_when_pressed_without_a_drag_in_an_editor_too_low_for_two_panes_should_leave_the_split_as_it_is() {
     // Arrange
@@ -552,10 +554,10 @@ fn divider_when_pressed_without_a_drag_in_an_editor_too_low_for_two_panes_should
     assert_eq!(split_at(&shell.fixture, "/upperShare"), json!(0.25), "and the divider is where it was");
 }
 
-/// Covers SPLIT-016 and SPLIT-017: the split is removed by a drag that ends at an edge, not by a press on the divider. It fails because the release of a
-/// press without a drag removes the split when a command has given a pane less than the least height, which only limits a drag.
+/// Covers SPLIT-016 and SPLIT-017: the split is removed by a drag that ends at an edge, not by a press on the divider, also where a command has given a pane
+/// next to no height.
 #[test]
-fn divider_when_pressed_without_a_drag_beside_a_pane_lower_than_the_least_height_should_leave_the_split_as_it_is() {
+fn divider_when_pressed_without_a_drag_beside_a_low_pane_should_leave_the_split_as_it_is() {
     // Arrange
     let mut shell = SurfaceShell::new("notes.txt", &numbered_lines(200)).expect("the window can be opened");
     shell.run(SPLIT, &[("share", "0.02")]);
@@ -566,8 +568,7 @@ fn divider_when_pressed_without_a_drag_beside_a_pane_lower_than_the_least_height
     press_divider(&mut shell, 0.0);
 
     // Assert
-    let least = Theme::dark().metrics.editor_split_pane_min_height.get();
-    assert!(f32::from(upper_height) < least, "the command gave the upper pane less than the least height: {upper_height:?}");
+    assert!(f32::from(upper_height) < LOW_PANE_HEIGHT, "the command gave the upper pane next to no height: {upper_height:?}");
     assert_eq!(split_at(&shell.fixture, "/focusedPane"), json!("lower"), "the editor is still split");
     assert_eq!(split_at(&shell.fixture, "/upperShare"), json!(0.02), "and the divider is where it was");
 }
