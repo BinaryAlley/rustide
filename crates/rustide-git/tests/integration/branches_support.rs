@@ -58,23 +58,12 @@ pub(crate) fn message_text(shell: &GitShell) -> String {
 }
 
 /// Waits, for as long as the installed Git takes, until the read of the branches that runs has ended and what it found is in state.
+///
+/// # Panics
+///
+/// Panics when the branches are still being read after the time that [`GitShell::wait_until`] gives, which makes the test fail.
 pub(crate) fn finish_branch_reading(shell: &mut GitShell) {
-    shell.context.executor().allow_parking();
-    loop {
-        let (sender, changed) = async_channel::bounded(1);
-        let _subscription = shell.service.as_ref().map(|service| {
-            shell.context.update(|app| {
-                app.observe(service, move |_, _| {
-                    let _is_first = sender.try_send(()).is_ok();
-                })
-            })
-        });
-        shell.context.run_until_parked();
-        if branches(shell).get("isReading") != Some(&Value::Bool(true)) {
-            break;
-        }
-        let _is_notified = shell.context.foreground_executor().block_test(changed.recv()).is_ok();
-    }
+    shell.wait_until("the read of the branches has ended", |waiting| branches(waiting).get("isReading") != Some(&Value::Bool(true)));
 }
 
 /// Opens the branch picker with `git.show-branch-picker` and waits until the branches are read.

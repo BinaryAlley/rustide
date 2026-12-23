@@ -4,7 +4,8 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
 
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, Render, SharedString, Task, TestAppContext, Window, div};
@@ -44,6 +45,13 @@ pub(crate) const PAUSE: Duration = Duration::from_millis(600);
 
 /// A part of the pause that is too short for a read to start, though two of them are not.
 pub(crate) const PART_OF_PAUSE: Duration = Duration::from_millis(400);
+
+/// How long to wait for what the installed Git should lead to. It only guards against a test hanging, also on a machine that is busy with other work;
+/// no test asserts how long anything takes.
+const WAIT_LIMIT: Duration = Duration::from_secs(120);
+
+/// How long a wait for the installed Git lets pass before it looks again, when nothing wakes it earlier.
+const LOOK_INTERVAL: Duration = Duration::from_millis(5);
 
 /// A document whose dirty flag and save outcome a test sets. It shows nothing.
 pub(crate) struct FakeDocumentView {
@@ -329,23 +337,36 @@ impl GitShell {
     }
 
     /// Waits, for as long as the installed Git takes, until no operation and no read runs.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a read or an operation still runs after [`WAIT_LIMIT`], which makes the test fail.
     pub(crate) fn finish_reading(&mut self) {
+        self.wait_until("the reads and the operation of the repository have ended", |shell| {
+            let state = shell.repository();
+            state.get("isReading") != Some(&Value::Bool(true)) && state.get("runningOperation").is_none_or(Value::is_null)
+        });
+    }
+
+    /// Lets the application work until `is_met` holds, for as long as the installed Git takes. Git answers from another thread, so real time passes, and
+    /// the clock of the application follows it meanwhile, so that what is due after a pause happens. `what` says what is waited for.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `is_met` does not hold after [`WAIT_LIMIT`], which makes the test fail in place of hanging.
+    pub(crate) fn wait_until(&self, what: &str, is_met: impl Fn(&Self) -> bool) {
+        // What Git answers reaches the application from threads that the test scheduler does not run.
         self.context.executor().allow_parking();
+        let deadline = Instant::now() + WAIT_LIMIT;
         loop {
-            let (sender, changed) = async_channel::bounded(1);
-            let _subscription = self.service.as_ref().map(|service| {
-                self.context.update(|app| {
-                    app.observe(service, move |_, _| {
-                        let _is_first = sender.try_send(()).is_ok();
-                    })
-                })
-            });
             self.context.run_until_parked();
-            let state = self.repository();
-            if state.get("isReading") != Some(&Value::Bool(true)) && state.get("runningOperation").is_none_or(Value::is_null) {
-                break;
+            if is_met(self) {
+                return;
             }
-            let _is_notified = self.context.foreground_executor().block_test(changed.recv()).is_ok();
+            assert!(Instant::now() < deadline, "not in time: {what}: {}", self.repository());
+            let before = Instant::now();
+            thread::park_timeout(LOOK_INTERVAL);
+            self.context.executor().advance_clock(before.elapsed());
         }
     }
 
