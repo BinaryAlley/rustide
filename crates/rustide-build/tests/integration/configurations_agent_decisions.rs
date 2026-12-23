@@ -84,7 +84,7 @@ fn configurations_of(shell: &ConfigShell, name: &str) -> Vec<String> {
     let all = rows(shell);
     let row = all.as_array().and_then(|rows| rows.iter().find(|row| row.get("name") == Some(&json!(name))));
     let names = row.and_then(|row| row.get("configurations")).and_then(Value::as_array);
-    names.into_iter().flatten().filter_map(|name| name.as_str().map(str::to_owned)).collect()
+    names.into_iter().flatten().filter_map(|configuration| configuration.as_str().map(str::to_owned)).collect()
 }
 
 /// Returns the number of the open question, or `None` when none is open.

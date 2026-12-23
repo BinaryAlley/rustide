@@ -1259,17 +1259,17 @@ impl ConfigurationService {
             let saves = OpenSolutionSaves::now(context);
             let writing = context.background_spawn(async move { save_model_files(&snapshot, &saves, &access, only.as_deref()) });
             Some(context.spawn(async move |this_service, task_context| {
-                let saved = writing.await;
+                let outcome = writing.await;
                 if this_service
                     .update(task_context, |this, update_context| {
-                        this.finish_save(&saved_snapshot, &saved.written);
+                        this.finish_save(&saved_snapshot, &outcome.written);
                         update_context.notify();
                     })
                     .is_err()
                 {
                     tracing::debug!("a configuration save ended after the configuration service was gone");
                 }
-                if saved.failures.is_empty() { Ok(()) } else { Err(saved.failures.join("; ")) }
+                if outcome.failures.is_empty() { Ok(()) } else { Err(outcome.failures.join("; ")) }
             }))
         })
     }
@@ -1706,14 +1706,14 @@ fn save_model_files(model: &ConfigurationModel, saves: &rustide_workspace::Solut
         let on_disk = by_name.and_then(|()| followed.as_ref().map_or(Ok(()), |disk| disk.check(path, Some(&PathDestination::of(path)))));
         on_disk.map_err(|refusal| format!("{} could not be saved: {refusal}", path.display()))
     };
-    let mut saved = SavedFiles::default();
+    let mut outcome = SavedFiles::default();
     if model.is_solution_dirty && is_same_path_in_scope(&model.solution_path, only) {
-        saved.record(&model.solution_path, check(&model.solution_path).and_then(|()| save_solution_file(model, saves)));
+        outcome.record(&model.solution_path, check(&model.solution_path).and_then(|()| save_solution_file(model, saves)));
     }
     for project in model.projects.iter().filter(|project| project.is_dirty() && is_same_path_in_scope(&project.path, only)) {
-        saved.record(&project.path, check(&project.path).and_then(|()| save_project_file(project, saves)));
+        outcome.record(&project.path, check(&project.path).and_then(|()| save_project_file(project, saves)));
     }
-    saved
+    outcome
 }
 
 /// Writes the solution file, replacing only its configuration sections (BUILDCONFIG-053).
