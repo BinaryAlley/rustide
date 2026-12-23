@@ -31,7 +31,7 @@ struct MainTestExplorer(Entity<TestExplorerService>);
 impl Global for MainTestExplorer {}
 
 /// Something that is done to the tests on a background thread.
-type ModelChange = Box<dyn FnOnce(&mut TestModel) + Send>;
+pub(crate) type ModelChange = Box<dyn FnOnce(&mut TestModel) + Send>;
 
 /// Returns what a state holds of `text`, which a row has or lacks: its kept part, and whether it was cut (TESTEXP-130).
 fn kept_text(text: Option<&str>) -> (Option<&str>, bool) {

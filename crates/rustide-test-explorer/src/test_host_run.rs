@@ -24,6 +24,10 @@ use crate::test_explorer_options::TestHostConnector;
 /// what waits stays small.
 const MAXIMUM_PENDING_EVENT_COUNT: usize = 64;
 
+/// How many things a host said are taken over together at most, so that a host that says something faster than it is taken over does not keep the user
+/// interface thread.
+const MAXIMUM_BATCH_LENGTH: usize = MAXIMUM_PENDING_EVENT_COUNT;
+
 /// What a test host is asked for: it gets one request (TESTEXP-120).
 #[derive(Debug, Clone)]
 pub(crate) enum TestHostRequest {
@@ -73,6 +77,19 @@ pub(crate) enum TestHostEvent {
     },
     /// Nothing follows, and the process is gone.
     Ended(TestHostEnding),
+}
+
+impl TestHostEvent {
+    /// Waits for the next of `events`, and returns it with those that wait behind it: up to the one that says that the host has ended, and
+    /// [`MAXIMUM_BATCH_LENGTH`] at most. Returns none when no more can come.
+    pub(crate) async fn next_batch(events: &Receiver<Self>) -> Vec<Self> {
+        let mut batch: Vec<Self> = events.recv().await.into_iter().collect();
+        while batch.len() < MAXIMUM_BATCH_LENGTH && batch.last().is_some_and(|event| !matches!(event, Self::Ended(_))) {
+            let Ok(next) = events.try_recv() else { break };
+            batch.push(next);
+        }
+        batch
+    }
 }
 
 /// How the work of a test host ended.
@@ -455,3 +472,7 @@ fn write_messages(mut writer: Box<dyn Write + Send>, messages: &Receiver<Message
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/test_host_run.rs"]
+mod tests;

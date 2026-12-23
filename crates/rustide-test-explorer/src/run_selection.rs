@@ -1,6 +1,6 @@
-//! The [`RunSelection`] and [`RunScope`] types.
+//! The [`RunSelection`], [`ChosenTests`] and [`RunScope`] types.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use rustide_host_protocol::TestProjectSelection;
 
@@ -57,6 +57,24 @@ impl RunSelection {
             test_identifiers: Some(identifiers),
         });
         Some(selections.collect())
+    }
+}
+
+/// The tests of a run as the background thread that chose them hands them over. They can be a hundred thousand, so the user interface thread passes them on and
+/// never goes through them.
+#[derive(Debug)]
+pub(crate) struct ChosenTests {
+    /// Which tests they are.
+    pub(crate) selection: Arc<RunSelection>,
+    /// The same as a request to run tests names them.
+    pub(crate) projects: Option<Vec<TestProjectSelection>>,
+}
+
+impl ChosenTests {
+    /// Creates the tests of `selection`. This goes through them, so it belongs on a background thread.
+    pub(crate) fn new(selection: RunSelection) -> Self {
+        let projects = selection.to_projects();
+        Self { selection: Arc::new(selection), projects }
     }
 }
 

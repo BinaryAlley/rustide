@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use rustide_host_protocol::TestProjectSelection;
 
-use crate::run_selection::{RunSelection, TestName};
+use crate::run_selection::{ChosenTests, RunSelection, TestName};
 
 /// Returns the name of the test `identifier` of the project `project` built for `framework`.
 fn name_of(project: &str, framework: &str, identifier: &str) -> TestName {
@@ -66,4 +66,18 @@ fn is_empty_when_no_test_is_selected_should_say_so() {
     // Assert
     assert!(is_empty);
     assert_eq!(selection.to_projects(), Some(Vec::new()));
+}
+
+/// Covers TESTEXP-122: the chosen tests are handed over with the names that a request gives them, or without any when all tests run.
+#[test]
+fn new_when_tests_are_chosen_should_name_them_as_the_request_does() {
+    // Arrange
+    let some = RunSelection::Tests(vec![name_of("/shop/Shop.Tests/Shop.Tests.csproj", "net11.0", "b")]);
+
+    // Act
+    let (of_some, of_all) = (ChosenTests::new(some.clone()), ChosenTests::new(RunSelection::All));
+
+    // Assert
+    assert_eq!((of_some.selection.as_ref(), of_some.projects), (&some, some.to_projects()));
+    assert_eq!((of_all.selection.as_ref(), of_all.projects), (&RunSelection::All, None));
 }

@@ -22,10 +22,11 @@ use serde_json::{Value, json};
 use crate::{
     TestExplorerOptions, TestExplorerService, TestState,
     ended_run::{EndedRun, RunEnding},
-    run_selection::{RunScope, RunSelection},
+    run_selection::{ChosenTests, RunScope, RunSelection},
     run_tally::RunTally,
     started_hosts::StartedHosts,
     test_commands::{CANCEL, REPEAT_LAST_RUN, RUN, RUN_AT_CARET, RUN_FAILED, RUN_NOT_RUN, RUN_PASSED, RUNNING},
+    test_explorer_service::ModelChange,
     test_host_run::{EndOnDrop, TestHostEnding, TestHostEvent, TestHostOutput, TestHostRequest, TestHostRun},
     test_model::TestModel,
     test_place::CaretPlace,
@@ -117,9 +118,9 @@ struct ActiveWork {
     /// The number of the build that the run waits for.
     build_number: Option<u64>,
     /// Receives the tests that the run covers, until they are known.
-    asked: Option<Receiver<RunSelection>>,
+    asked: Option<Receiver<ChosenTests>>,
     /// The tests that the run covers.
-    selection: Option<RunSelection>,
+    selection: Option<Arc<RunSelection>>,
     /// The process. Dropping it ends the process.
     host: Option<EndOnDrop>,
     /// Takes over what the process says.
@@ -165,7 +166,8 @@ impl ActiveWork {
 ///
 /// A run builds the solution first, with the command of whatever feature builds, and follows that build through [`SolutionBuilds`]; while its tests use the
 /// built files it holds builds off there. Tests are found by itself after a person opened a solution and after each build (TESTEXP-010, TESTEXP-114).
-/// Nothing here waits for a process: what a host says arrives in batches, and each change of the tests is made off the user interface thread.
+/// Nothing here waits for a process, and nothing here goes through tests or results, of which there can be a hundred thousand: what a host has said meanwhile
+/// is taken over together, each change of the tests is made off the user interface thread, and so are the lists of tests that are asked for.
 #[derive(Debug)]
 pub(crate) struct TestRunService {
     /// The open solution.
@@ -194,7 +196,7 @@ pub(crate) struct TestRunService {
     /// The last run that ended.
     last: Option<EndedRun>,
     /// The tests of the last run, for Repeat Last Run.
-    last_selection: Option<RunSelection>,
+    last_selection: Option<Arc<RunSelection>>,
     /// Why the tests could not be looked for the last time, until something else begins.
     finding_problem: Option<String>,
     /// How many warnings the host of the last or current work wrote (TESTEXP-004).
@@ -348,7 +350,8 @@ impl TestRunService {
         has_what_it_needs && self.solution.read(app).session().is_some() && !self.is_running()
     }
 
-    /// Returns which tests the command `id` with `arguments` is to run (TESTEXP-030, TESTEXP-110).
+    /// Returns which tests the command `id` with `arguments` is to run (TESTEXP-030, TESTEXP-110). Those of the last run and those at the caret are named by
+    /// [`Self::selector_of`].
     fn scope_of(&self, id: CommandId, arguments: &CommandArguments, app: &App) -> Result<RunScope, String> {
         let tests = self.tests.read(app);
         let in_state = |state: TestState, nothing: &str| if tests.rows().count(state) > 0 { Ok(RunScope::State(state)) } else { Err(nothing.to_owned()) };
@@ -371,8 +374,6 @@ impl TestRunService {
             in_state(TestState::NotRun, "There is no test that was not run.")
         } else if id == RUN_PASSED {
             in_state(TestState::Passed, "No test has passed.")
-        } else if id == REPEAT_LAST_RUN {
-            self.last_selection.clone().map(RunScope::Same).ok_or_else(|| "No tests were run yet.".to_owned())
         } else {
             Ok(RunScope::All)
         }
@@ -385,6 +386,10 @@ impl TestRunService {
         if id == RUN_AT_CARET {
             let caret = CaretPlace::of_active_document(app)?;
             return Ok(Box::new(move |model| model.select(&RunScope::Place(caret.test_place()))));
+        }
+        if id == REPEAT_LAST_RUN {
+            let last = self.last_selection.clone().ok_or_else(|| "No tests were run yet.".to_owned())?;
+            return Ok(Box::new(move |model| model.select(&RunScope::Same(RunSelection::clone(&last)))));
         }
         let scope = self.scope_of(id, arguments, app)?;
         Ok(Box::new(move |model| model.select(&scope)))
@@ -433,7 +438,7 @@ impl TestRunService {
         };
         // Tests that are only being found give way: the build replaces the files that they are found in.
         self.give_up_active(context);
-        let asked = self.tests.read(context).ask(select);
+        let asked = self.tests.read(context).ask(move |model| ChosenTests::new(select(model)));
         self.last_number = self.last_number.saturating_add(1);
         let mut work = ActiveWork::new(self.next_serial(), Some(self.last_number), RunPhase::Building);
         work.build_number = build_number;
@@ -454,8 +459,8 @@ impl TestRunService {
         work.phase = RunPhase::Finding;
         let serial = work.serial;
         work.following = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
-            let Ok(selection) = asked.recv().await else { return };
-            let started = service.update(task_context, |this, update_context| this.start_run_host(serial, selection, update_context));
+            let Ok(chosen) = asked.recv().await else { return };
+            let started = service.update(task_context, |this, update_context| this.start_run_host(serial, chosen, update_context));
             if let Ok(Some(events)) = started {
                 Self::take_events(&service, serial, &events, task_context).await;
             }
@@ -465,12 +470,13 @@ impl TestRunService {
         context.notify();
     }
 
-    /// Starts the host of the run `serial`, which covers the tests of `selection`, and returns what receives everything the host says. Without tests to
+    /// Starts the host of the run `serial`, which covers the tests `chosen`, and returns what receives everything the host says. Without tests to
     /// run, or when the run was cancelled meanwhile, the run ends instead.
-    fn start_run_host(&mut self, serial: u64, selection: RunSelection, context: &mut Context<'_, Self>) -> Option<Receiver<TestHostEvent>> {
+    fn start_run_host(&mut self, serial: u64, chosen: ChosenTests, context: &mut Context<'_, Self>) -> Option<Receiver<TestHostEvent>> {
         let work = self.active.as_ref().filter(|active| active.serial == serial)?;
         let (number, is_cancelling) = (work.run_number?, work.is_cancelling);
-        self.last_selection = Some(selection.clone());
+        let ChosenTests { selection, projects } = chosen;
+        drop_in_background(self.last_selection.replace(Arc::clone(&selection)), context);
         let target = self.solution_target(context);
         let ending = if is_cancelling || target.is_none() {
             Some(RunEnding::Cancelled)
@@ -480,11 +486,12 @@ impl TestRunService {
             None
         };
         if let Some(early) = ending {
+            drop_in_background(projects, context);
             self.end_run(early, context);
             return None;
         }
         let (solution_path, configuration, platform) = target?;
-        let request = RunTestsRequest { request_id: REQUEST_ID, solution_path, configuration, platform, projects: selection.to_projects() };
+        let request = RunTestsRequest { request_id: REQUEST_ID, solution_path, configuration, platform, projects };
         let heading = Some(format!("Test run {number} started."));
         let events = self.start_host(TestHostRequest::Run(request), heading, context)?;
         let started = self.active.as_mut()?;
@@ -528,48 +535,60 @@ impl TestRunService {
         }
     }
 
-    /// Hands each of `events`, which the host of the work `serial` says, to `service`, up to the one that says that the host has ended.
+    /// Hands `events`, which the host of the work `serial` says, to `service`, all that wait at once together, up to the one that says that the host has
+    /// ended.
     async fn take_events(service: &WeakEntity<Self>, serial: u64, events: &Receiver<TestHostEvent>, task_context: &mut AsyncApp) {
-        while let Ok(event) = events.recv().await {
-            let is_last = matches!(event, TestHostEvent::Ended(_));
-            let taken = service.update(task_context, |this, update_context| this.take(serial, event, update_context));
+        loop {
+            let batch = TestHostEvent::next_batch(events).await;
+            let is_last = batch.last().is_none_or(|event| matches!(event, TestHostEvent::Ended(_)));
+            let taken = service.update(task_context, |this, update_context| this.take(serial, batch, update_context));
             if taken.is_err() || is_last {
                 return;
             }
         }
     }
 
-    /// Takes over `event`, which the host of the work `serial` said, unless other work goes on by now or the work is ending already.
-    fn take(&mut self, serial: u64, event: TestHostEvent, context: &mut Context<'_, Self>) {
+    /// Takes over the events `batch`, which the host of the work `serial` said one after the other, unless other work goes on by now or the work is ending
+    /// already. The tests change once and the observers are told once, however many events there are, and no test or result is looked at here.
+    fn take(&mut self, serial: u64, batch: Vec<TestHostEvent>, context: &mut Context<'_, Self>) {
         let Some(work) = self.active.as_mut().filter(|active| active.serial == serial && active.ending.is_none()) else { return };
-        match event {
-            TestHostEvent::Discovered(found) => {
-                let TestsDiscoveredNotification { project_path, target_framework, tests, is_last, .. } = found;
-                work.found_count = work.found_count.saturating_add(tests.len());
-                self.tests.read(context).change(move |model| model.add_found(&project_path, &target_framework, tests, is_last));
-            }
-            TestHostEvent::RunStarted(test_count) => {
-                // A host says once that the run begins (TESTEXP-124).
-                let (Some(number), Some(selection), RunPhase::Finding) = (work.run_number, work.selection.clone(), work.phase) else { return };
-                work.phase = RunPhase::Running;
-                work.test_count = Some(test_count);
-                self.tests.read(context).change(move |model| model.begin_run(number, &selection));
-            }
-            TestHostEvent::Results(reported) => {
-                if work.phase != RunPhase::Running {
-                    return;
+        let mut changes: Vec<ModelChange> = Vec::new();
+        let mut last = None;
+        for event in batch {
+            match event {
+                TestHostEvent::Discovered(found) => {
+                    let TestsDiscoveredNotification { project_path, target_framework, tests, is_last, .. } = found;
+                    work.found_count = work.found_count.saturating_add(tests.len());
+                    changes.push(Box::new(move |model| model.add_found(&project_path, &target_framework, tests, is_last)));
                 }
-                let TestResultsNotification { started_test_identifiers, results, .. } = reported;
-                self.tests.read(context).change(move |model| {
-                    model.start_tests(&started_test_identifiers);
-                    model.finish_tests(results);
-                });
+                TestHostEvent::RunStarted(test_count) => {
+                    // A host says once that the run begins (TESTEXP-124).
+                    let (Some(number), Some(selection), RunPhase::Finding) = (work.run_number, work.selection.clone(), work.phase) else { continue };
+                    work.phase = RunPhase::Running;
+                    work.test_count = Some(test_count);
+                    changes.push(Box::new(move |model| model.begin_run(number, &selection)));
+                }
+                TestHostEvent::Results(reported) if work.phase == RunPhase::Running => {
+                    let TestResultsNotification { started_test_identifiers, results, .. } = reported;
+                    changes.push(Box::new(move |model| {
+                        model.start_tests(&started_test_identifiers);
+                        model.finish_tests(results);
+                    }));
+                }
+                // Results before the run has begun are of nothing that is known (TESTEXP-130).
+                TestHostEvent::Results(_) => {}
+                TestHostEvent::Outputs { warning_count, error_count } => {
+                    self.warning_count = self.warning_count.saturating_add(warning_count);
+                    self.error_count = self.error_count.saturating_add(error_count);
+                }
+                TestHostEvent::Ended(ending) => last = Some(ending),
             }
-            TestHostEvent::Outputs { warning_count, error_count } => {
-                self.warning_count = self.warning_count.saturating_add(warning_count);
-                self.error_count = self.error_count.saturating_add(error_count);
-            }
-            TestHostEvent::Ended(ending) => self.host_ended(ending, context),
+        }
+        if !changes.is_empty() {
+            self.tests.read(context).change(move |model| changes.into_iter().for_each(|change| change(model)));
+        }
+        if let Some(ending) = last {
+            self.host_ended(ending, context);
         }
         context.notify();
     }
@@ -636,7 +655,9 @@ impl TestRunService {
         let tally = self.tests.read(context).rows().tally();
         let is_shown = |work: &ActiveWork| work.ending.is_some() && work.run_number == Some(tally.number) && tally.is_ended;
         let Some(work) = self.active.take_if(|work| is_shown(work)) else { return };
-        let (Some(number), Some(ending)) = (work.run_number, work.ending.clone()) else { return };
+        // The request of the process names every chosen test.
+        drop_in_background(work.host, context);
+        let (Some(number), Some(ending)) = (work.run_number, work.ending) else { return };
         SolutionBuilds::release(context, HOLDER);
         let duration = work.hosting_started.map_or(Duration::ZERO, |started| started.elapsed());
         let ended = EndedRun { number, ending, tally, test_count: work.test_count, duration };
@@ -693,8 +714,8 @@ impl TestRunService {
         if let Some(handle) = &work.host {
             self.retired.push(Arc::clone(handle.run()));
         }
-        // Ending a process is work for the operating system, which the user interface does not wait for.
-        drop_in_background(work.host, context);
+        // Ending a process is work for the operating system, which the user interface does not wait for, and the tests of the run can be many.
+        drop_in_background((work.host, work.asked, work.selection), context);
     }
 
     /// Follows the builds of the solution: a run goes on when its build has ended, and tests are found again after any other build (TESTEXP-010).
@@ -762,7 +783,7 @@ impl TestRunService {
             .detach();
         self.has_looked = false;
         self.last = None;
-        self.last_selection = None;
+        drop_in_background(self.last_selection.take(), context);
         self.finding_problem = None;
         self.warning_count = 0;
         self.error_count = 0;
@@ -833,3 +854,7 @@ impl TestRunService {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/test_run_service.rs"]
+mod tests;
