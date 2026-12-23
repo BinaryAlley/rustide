@@ -14,12 +14,12 @@ const LINE: &str = "cart rolls\n";
 const LINE_COUNT: usize = 8_000;
 
 /// Returns the document that is open in `fixture`.
-fn entry(fixture: &EditorFixture) -> Option<DocumentEntry> {
+pub(crate) fn entry(fixture: &EditorFixture) -> Option<DocumentEntry> {
     fixture.context.read(|app| fixture.documents.read(app).active().cloned())
 }
 
 /// Returns the change that puts `text` in the place of every "cart" in the document `entry` as it is now.
-fn replacing_all(fixture: &EditorFixture, entry: &DocumentEntry, text: &str) -> Option<PreparedChange> {
+pub(crate) fn replacing_all(fixture: &EditorFixture, entry: &DocumentEntry, text: &str) -> Option<PreparedChange> {
     let document = fixture.context.read(|app| entry.text_to_change(app))?;
     let found = document.snapshot().to_text();
     let edits = found.match_indices("cart").map(|(start, word)| TextEdit::new(ByteOffset::new(start)..ByteOffset::new(start + word.len()), text));

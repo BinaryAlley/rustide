@@ -1374,6 +1374,16 @@ impl EditorModel {
         Ok(self.buffer.changed_since(version)?)
     }
 
+    /// Returns the edits that make the text at `version` into the current text, every place that changed since by itself, for an editor that shows this
+    /// text and follows it at the cost of its edits. Their ranges are in the text at `version`, in order; there are none when the text is the same.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`EditorError`] when `version` is newer than the current text.
+    pub fn edits_since(&self, version: TextVersion) -> Result<Vec<TextEdit>, EditorError> {
+        Ok(self.buffer.edits_since(version)?)
+    }
+
     /// Collapses or expands the region whose glyph is on `line`, as clicking the glyph does. Returns whether there is one.
     pub fn toggle_outlining_at_line(&mut self, line: LineIndex) -> bool {
         let toggled = self.followers.outlining.toggle_at_header(line, &self.buffer.snapshot());

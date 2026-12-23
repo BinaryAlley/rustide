@@ -20,6 +20,7 @@ mod new_file_contents;
 mod opening_at_places;
 mod peek_definition;
 mod peek_definition_and_its_document;
+mod peek_definition_followed_changes;
 mod peek_definition_followed_text;
 mod peek_definition_for_agents;
 mod peek_definition_in_split_editor;

@@ -12,7 +12,7 @@ use gpui::{
 };
 use rustide_editor::{DisplayRow, EditorModel, EditorSettings, Selection};
 use rustide_platform::{PathDestination, is_same_path};
-use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextEdit, TextEncoding, TextSnapshot, TextVersion};
+use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextEncoding, TextSnapshot, TextVersion};
 use rustide_theme::{Theme, ThemeMetrics};
 use rustide_user_interface::{ActiveTheme, DocumentView as _, DocumentVisibility, FileAccess, TextSurfaceFocus, open_document, to_color};
 use rustide_workspace::SourcePosition;
@@ -428,28 +428,25 @@ impl EditorView {
         self.load(context);
     }
 
-    /// Brings the text up to that of the document `source`, at the cost of what changed there, and keeps the line at the top of the view where it is
-    /// (PEEK-006, PEEK-017). When the change is not known, the whole text is taken over anew.
+    /// Brings the text up to that of the document `source`, edit by edit and at the cost of those edits, so that the caret, the marked block and the line
+    /// at the top of the view stay at their text wherever a change edits the document, in one place or in many (PEEK-006, PEEK-008, PEEK-017). When the
+    /// edits are not known, the whole text is taken over anew.
     fn follow_source_change(&mut self, source: &Entity<Self>, context: &mut Context<'_, Self>) {
         let Some(known) = self.embedding.inside.as_ref().and_then(|inside| inside.followed.as_ref()).map(|followed| followed.version) else { return };
         // The document says that it changed whenever anything of it did; mostly its text is the same.
-        let newer = source.read(context).model().filter(|model| model.version() != known).map(|model| (model.snapshot(), model.changed_since(known)));
-        let Some((snapshot, change)) = newer else { return };
-        let edit = match change {
-            Ok(Some(change)) => snapshot.text_in(change.start..change.new_end).ok().map(|text| TextEdit::new(change.start..change.old_end, text.into_owned())),
-            Ok(None) => None,
-            Err(_) => return self.follow_anew(source, context),
-        };
+        let newer = source.read(context).model().filter(|model| model.version() != known).map(|model| (model.version(), model.edits_since(known)));
+        let Some((version, edits)) = newer else { return };
+        let Ok(edits) = edits else { return self.follow_anew(source, context) };
         let top = self.top_line_place();
         let before = self.model().map(EditorModel::version);
-        if let Some(edit) = edit {
-            let changed = self.model_mut().and_then(|model| model.change_text(vec![edit], FOLLOWED_STEP).map_err(|error| error.to_string()));
+        if !edits.is_empty() {
+            let changed = self.model_mut().and_then(|model| model.change_text(edits, FOLLOWED_STEP).map_err(|error| error.to_string()));
             if changed.is_err() {
                 return self.follow_anew(source, context);
             }
         }
         if let Some(followed) = self.embedding.inside.as_mut().and_then(|inside| inside.followed.as_mut()) {
-            followed.version = snapshot.version();
+            followed.version = version;
         }
         self.follow_text_change(before, top, context);
     }

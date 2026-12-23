@@ -1826,6 +1826,36 @@ fn changed_since_when_the_version_is_newer_than_the_text_should_fail() {
 }
 
 #[test]
+fn edits_since_when_two_carets_typed_far_apart_should_return_each_edit_by_itself() {
+    // Arrange
+    let mut editor = model("abc\ndef\nghi");
+    let before = editor.version();
+    editor.set_selection(caret(0));
+    editor.add_selection(caret(8));
+    editor.insert_text("x").expect("the edit applies");
+
+    // Act
+    let edits = editor.edits_since(before);
+
+    // Assert
+    assert_eq!(text_of(&editor), "xabc\ndef\nxghi");
+    assert_eq!(edits, Ok(vec![TextEdit::insert(ByteOffset::new(0), "x"), TextEdit::insert(ByteOffset::new(8), "x")]));
+    assert_eq!(editor.edits_since(editor.version()), Ok(Vec::new()));
+}
+
+#[test]
+fn edits_since_when_the_version_is_newer_than_the_text_should_fail() {
+    // Arrange
+    let editor = model("abc");
+
+    // Act
+    let edits = editor.edits_since(TextVersion::new(4));
+
+    // Assert
+    assert_eq!(edits, Err(crate::EditorError::EditRejected { source: TextError::UnknownVersion { version: TextVersion::new(4), current: editor.version() } }));
+}
+
+#[test]
 fn map_offset_when_text_was_inserted_before_the_offset_should_move_it_by_the_insertion() {
     // Arrange
     let mut editor = model("abc");
