@@ -392,6 +392,17 @@ All of this is a decision of 2026-12-18.
     a parent segment (`..`) is outside, and gets the sentence of MCPOPTIONS-059 like every other. So is a path that a
     link leads outside: a command that changes something looks up on disk, in the background and before it starts, where
     the path leads.
+  - **While that is looked up** (decision, 2026-12-23), nothing has started and no question is open. The command's result
+    says that the operation has started and gives its number (GITBASE-082), also for a command that asks first. A path
+    that leads outside ends the operation as failed: `git.repository` holds the sentence of MCPOPTIONS-059, followed by
+    the path that was named, as the operation's problem and as the message bar's text, and the status bar shows it. When
+    a question comes first, the operation's result is "asked", and what follows the answer is an operation of its own.
+    What an agent starts meanwhile waits in order or is refused, as while an operation runs (GITBASE-030). A person's
+    commands are never looked up and do not wait for it.
+  - **An answer and links** (decision, 2026-12-23). An agent's answer is checked by the names before the question closes,
+    and a document that it would save also by where its path led when it was read. Where the other paths lead is looked
+    up after the question has closed and before anything is saved or done. When one leads outside, nothing is done, the
+    agent is told as for a command, and a person's question is asked again as it was, under a new number.
 - **GITBASE-087** (stage 1) — **Dangerous Git actions are off for agents** unless the user has turned them on, which
   cannot be done yet (operator, 2026-12-18; AGENTS.md rule 63, ADR 0006). An agent that runs one gets a result that says
   that it did not run, which permission is missing and that only the user can turn it on; nothing changes and no
