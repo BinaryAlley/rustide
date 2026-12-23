@@ -79,8 +79,10 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   variable `RUSTIDE_CONTAINER_CLIENT` is set while Rustide starts, its value is the only program that Rustide tries as
   the client, as a path or as a name. `docker` and `podman` are then not looked for, also not when the named program
   cannot be started or the value is empty: the window then says that no client was found, and names the program that was
-  tried in place of the two that were not (CONTAINERS-016, CONTAINERS-115). The value stands there cleaned and cut as
-  CONTAINERS-113 says for a text of one line; one that is empty then counts as an empty value. When the variable is not
+  tried in place of the two that were not (CONTAINERS-016, CONTAINERS-115). Of a path only the last part, the
+  name of the program, stands there, for a person and an agent alike, because the folders of a path can hold a name that
+  is nobody's business (decision, 2026-12-24). It is cleaned and cut as CONTAINERS-113 says for a text of one line; a
+  value of which nothing is left then counts as an empty one. When the variable is not
   set, the lookup is that of CONTAINERS-011. The variable is read once, when
   Rustide starts, in the desktop program and in `rustide-cli` alike, and no command, setting or state changes what it
   said. The tests that start Rustide as a program set it to a program that does not exist, so that none of them can
@@ -640,7 +642,9 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   The field `status` of each is `not-read`, `reading`, `read` or `failed`, and `message` holds the sentence that stands
   in place of the rows, or null. While a list that shows is read again, its status is `reading` and its rows are still
   those of the read before; `message` is null then, because the rows are there. So `reading` says only that an answer
-  is on its way, and an agent that waits for the outcome of a read waits until the status is `read` or `failed`.
+  is on its way, and an agent that waits for the outcome of a read waits until the status is `read` or `failed`. The
+  status is `reading` too from the moment a group is opened or closed or a setting of CONTAINERS-092 changes until the
+  rows made for it show, so that nobody takes the rows of before for the new ones (decision, 2026-12-24).
   `clientError` holds what the client wrote as its error (CONTAINERS-016), or null. The field `operations` of
   `containers.window` lists the last twenty actions, the newest first, each with its `number`, its command as
   `action`, the name of what it acts on as `target`, its `state` (`running`, `done` or `failed`) and, when it failed,
