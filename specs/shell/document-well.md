@@ -522,30 +522,163 @@ x 8 in the member capture, x 4 in the closed-bar capture and x 4 or 227 in the t
 
 1. Where does a newly opened document's tab go: at the left end, at the right end, or next to the active tab? Please
    open three files one after another and capture the strip.
+   **Observed 2026-12-23** (Visual Studio 2022, main window 1920 × 1040 px, 100% display scale, dark theme, the
+   operator's settings, which were not looked at; a sample solution of our own; captures in
+   `plan/inspiration/observer-2026-12-23/`): **at the left end.** With Pier.cs and Vessel.cs open in that order,
+   Beacon.cs, Buoy.cs and Capstan.cs were opened one after another by a double-click in the Solution Explorer; the
+   strip then read Capstan.cs (active), Buoy.cs, Beacon.cs, Pier.cs, Vessel.cs. So each new tab takes the first place,
+   whichever tab was active, and the others move one place to the right. Capture 2026-12-23-19-14-38.png. A preview
+   tab that is kept open goes to the left end in the same way (answer 12), and so does a tool window docked among
+   the documents ([docking.md](docking.md), answer 2). With pinned tabs: see answer 13 for the first place after
+   them.
 2. What decides the tab width? *Answered (capture of the options page, 2026-12-18):* two limits, 60 and 215
    (DOCWELL-008).
 3. Does an inactive tab show its close button (and pin) while the pointer is over it? Please capture an inactive tab
    under the pointer, and the active tab's close button under the pointer, at 100% display scaling, so the hover
    colors can be measured.
+   **Observed 2026-12-23:**
+   - **An inactive tab under the pointer** shows both buttons, the pin (lying on its side) and the close cross, in
+     light gray (#D6D6D6), at the places they have on the active tab; its fill turns from #2E2E2E to #3D3D3D over
+     the same 19 px, and its label brightens to near-white. The stripe keeps its tab color. Capture
+     2026-12-23-19-15-00.png.
+   - **Its close button under the pointer** gets a near-white square behind it (#FAFAFA, 13 × 13 px) and the cross
+     turns black. Capture 2026-12-23-19-15-11.png.
+   - **The active tab's close button under the pointer** showed no change at all: the black cross on the tab color,
+     as at rest (2026-12-23-19-15-57.png, taken a second after the pointer had come to rest on it).
+   - **The active tab while a tool window has the focus** shows neither the pin nor the close button; they come back
+     when the document has the focus again or the pointer is over the tab. *Differs from DOCWELL-010 and
+     DOCWELL-011*, which say that the active tab always shows them. Capture 2026-12-23-18-36-37.png (the Output
+     window has the focus) against 2026-12-23-18-42-30.png (the document has it).
 4. How does a pinned tab look (the pin glyph upright? the close button always shown?), active and inactive? Please pin
    two tabs and capture the strip. (Where pinned tabs go is now the operator's decision, DOCWELL-026.)
+   **Observed 2026-12-23:**
+   - **Active and pinned:** as an active tab, with the pin drawn upright in place of the one lying on its side, and
+     the close cross after it as before. Capture 2026-12-23-19-16-14.png.
+   - **Inactive and pinned:** as an inactive tab, but its upright pin is always drawn, in light gray (#D6D6D6), at
+     the place the pin has on a tab under the pointer; the close cross is not drawn while the pointer is elsewhere.
+     Capture 2026-12-23-19-16-36.png.
+   - **Where it goes** matches DOCWELL-026: the pin of the active tab (already first) left it first; the pin of an
+     inactive tab that stood fourth moved it to the second place, behind the tab pinned before it. Clicking the pin
+     of an inactive tab did not make that tab the active one.
 5. How does a tab look while it is dragged along the strip: does it follow the pointer, do the others slide aside, is
    there a drop marker? Please capture the strip in the middle of such a drag. (That tabs can be reordered is now the
    operator's decision, DOCWELL-025.)
+   **Observed 2026-12-23:** it does not follow the pointer, and there is no marker. The press makes the tab the
+   active one. While the pointer is over the tab's own place nothing moves; as soon as it has come onto a
+   neighbouring tab, the dragged tab stands in that neighbour's place and the neighbour in the dragged tab's, each
+   drawn as a whole tab in its place in the row; no tab is drawn under the pointer, between two places or above the
+   row. Releasing leaves the order as it is shown. Captures 2026-12-23-19-18-06.png (the pointer 46 px to the right
+   of the press, still on the tab's own place: nothing moved) and 2026-12-23-19-18-14.png (the pointer on the next
+   tab: the two have changed places). *Differs from DOCWELL-025*, which lets the tab follow the pointer and opens a
+   gap where it would land.
+   - **Onto the pinned tabs.** An unpinned tab dragged back to the left and onto a pinned tab did not go among the
+     pinned ones: it left the strip altogether and became a document dragged for docking, floating in a window of
+     its own with the dock targets for documents (a cross of five targets: the middle one and the four inner ones;
+     no outer targets and none at the edges of the main window). Released over the row of tabs, with the preview
+     over the whole document area, it became a tab again, at the first place after the pinned tabs. Captures
+     2026-12-23-19-18-16.png, 2026-12-23-19-18-19.png and 2026-12-23-19-18-33.png. How far a tab must be pulled up or
+     down before it leaves the strip was not measured for documents.
 6. Answered by the tab list capture: DOCWELL-028 to DOCWELL-033.
 7. What is the narrow "<<" item after the free space (DOCWELL-017), and what happens when it is clicked? Please
    capture the strip before and after clicking it.
+   **Observed 2026-12-23:** not seen, so what it is stays open. With 19 documents open in a well 1454 px wide, the
+   strip showed 13 whole tabs and then frame background up to the tab list button (52 px after the last tab); the
+   six documents without room had no tab and no item standing for them. Capture 2026-12-23-19-20-25.png.
+   - **The tab list button tells that tabs are left out.** While every tab has room, its glyph is the small
+     downward triangle alone; while at least one document has no tab, a short bar stands over the triangle (8 × 2 px,
+     1 px above it). *Differs from DOCWELL-015*, which gives the bar at all times. Captures 2026-12-23-19-16-36.png
+     (five tabs, triangle alone) and 2026-12-23-19-36-32.png (bar and triangle).
 8. Please capture the document well with every document closed.
+   **Observed 2026-12-23:** with no document open the well is frame background and nothing else: no line where the
+   strip would end, no tab list button, no gear (a column of pixels through the place of the strip and the 40 px
+   below it is one color, #1F1F1F). Capture 2026-12-23-18-34-21.png.
 9. Please capture a preview tab: select a file once in Solution Explorer (single click) and capture the strip.
+   **Observed 2026-12-23.** A single click on a file in the Solution Explorer opened nothing with the operator's
+   settings. Go To Definition (F12) on a type of another file opened that file as a preview:
+   - **Place.** The preview tab stands alone at the right end of the strip, 86 px wide for "Pier.cs" (x 1338 to
+     1423 of a well whose border lines are at x 6 and x 1459), with 24 px of frame background between it and the
+     tab list button. The ordinary tabs stay at the left end.
+   - **Look, as the active tab:** filled with its tab color over the full height of the strip like any active tab,
+     black label, and two black glyphs after the label: a small filled box with a raised corner, then the close
+     cross. There is no pin. The line under the strip has its color. Capture 2026-12-23-19-12-59.png.
+   - Its look while another tab is active, and that a second preview replaces the first, were not looked at.
 10. When two open files have the same name, does the tab label add the folder or project to tell them apart?
+    **Observed 2026-12-23:** no. With `Pier.cs` of one project and `Pier.cs` of another both open, both tabs read
+    "Pier.cs" and nothing more, and the tab list has two rows "Pier.cs", one under the other. What tells them apart:
+    the tooltip of a tab, whose first line is the file's full path (its second line says, in a sentence, what gave
+    the tab its color; here the file's extension), and the project box of the navigation bar once the tab is
+    active. Captures 2026-12-23-19-36-32.png (strip), 2026-12-23-19-37-08.png (tooltip), 2026-12-23-19-37-30.png
+    (tab list).
 11. Does middle-clicking a tab close it? Does double-clicking a tab do anything?
+    **Observed 2026-12-23:**
+    - **Middle button:** a click with the middle button on an inactive tab closed that document; the active tab
+      stayed the active one. The capture taken 1.3 s after the click still shows the tab, drawn as under the pointer
+      (2026-12-23-19-21-39.png); the next one, half a minute later, shows it gone and a hidden document's tab in the
+      freed room (2026-12-23-19-22-11.png). Tried once.
+    - **Double click:** a plain double click on an inactive tab took the document out of the strip and into a
+      floating window of its own (1478 × 965 px, the size of the well with a title bar), which the product put on
+      the other display. Its tab left the strip, a hidden document's tab took the freed room, and the tab list of
+      the main window no longer named it. *Differs from DOCWELL-014*, which floats a document on Ctrl + double
+      click; whether Ctrl changes anything was not tried. Capture 2026-12-23-19-22-42.png (the strip afterwards;
+      the floating window itself was not captured).
 12. In the multi-row capture, the tab alone at the right end of the last row shows two glyph buttons and a brighter
     label. Is it a preview tab (DOCWELL-023), and what does its first glyph (a small box with a raised corner) do?
+    **Observed 2026-12-23:** yes, that is how a preview tab looks and where it stands (answer 9). Its first glyph
+    keeps the document open: the tooltip reads "Keep Tab Open (Ctrl+Alt+Home)", and a click on it turned the
+    preview tab into an ordinary tab, which left the right end and took the first place at the left end of the
+    strip, still active, now with the pin and the close cross of an ordinary active tab. Captures
+    2026-12-23-19-13-40.png (tooltip) and 2026-12-23-19-13-48.png (afterwards).
 13. May pinned tabs be dragged into a different order among themselves, or do they always keep the order they were
     pinned in (DOCWELL-025, DOCWELL-026)?
+    **Observed 2026-12-23:** they may. With two pinned tabs, the second was dragged onto the first; they changed
+    places during the drag, as unpinned tabs do (answer 5), and kept the new order after the release. Captures
+    2026-12-23-19-16-57.png and 2026-12-23-19-17-16.png. An unpinned tab cannot be put among them (answer 5), and
+    a document opened while two tabs were pinned got its tab at the third place, the first after the pinned ones
+    (2026-12-23-19-19-43.png).
 14. With many more documents (for example 60), does the multi-row strip grow without limit, or does it stop at some
     number of rows and scroll? Please capture it.
+    **Not observed 2026-12-23:** the sample has 32 files, and showing rows means changing a setting of the
+    operator's (in their settings the wheel over the strip switches it). Stays open.
 15. Does choosing a hidden document from the tab list move its tab into the visible part of the strip, and where
     (DOCWELL-033)? Please capture the strip before and after choosing a hidden document.
+    **Observed 2026-12-23:** yes, as DOCWELL-033 says, and the row's order changes by it.
+    - **The chosen document** gets a tab at the right end of the row, as the last tab, and is active.
+    - **The tab that makes room** is the one used longest ago among the unpinned tabs in view, wherever it stands.
+      First case: the last tab of the row was also the one used longest ago, and it went. Second case, after a tab
+      in the middle of the row had been clicked: a tab that stood third from the end went, while the two after it,
+      both used more recently, stayed and moved one place to the left. Captures 2026-12-23-19-20-25.png,
+      2026-12-23-19-21-06.png and 2026-12-23-19-21-27.png.
+    - **When room becomes free** (a tab closed or floated), the hidden document used most recently gets a tab
+      again, at the right end of the row, after the active tab if that is the last. Captures
+      2026-12-23-19-22-11.png and 2026-12-23-19-22-42.png.
+    - So a tab that drops out and comes back does not return to its old place: the row is ordered by the first
+      rule (new tabs first, answer 1) only until tabs are hidden.
 16. In the tab list, does the highlight follow the pointer, and does the list scroll when it is taller than the
     screen?
+    **Observed 2026-12-23:**
+    - **The row under the pointer** is marked, but not as the active row is: it gets a 1 px frame (#707070) around
+      a lighter fill (#3D3D3D), 22 px tall with its frame, from the stripe to 2 px before the list's border, and a
+      close cross in near-white near its right end (4 px wide, ending 12 px before the frame). The active
+      document's row keeps its fill in the tab color and its black name meanwhile. *Differs from DOCWELL-032*,
+      which lets the pointer's row look like the active one. Captures 2026-12-23-19-20-44.png (pointer elsewhere)
+      and 2026-12-23-19-20-47.png (pointer on a row). The cross was not clicked.
+    - **What it lists:** the documents of this well in the order of their names, the pinned ones among the others
+      without a mark; a document floating in a window of its own is not in it (answer 11).
+    - **Scrolling** was not seen: 19 rows fit on the screen, and a list taller than the screen needs more
+      documents than the sample has. Stays open.
+17. What does the context menu of a document tab hold?
+    **Observed 2026-12-23** (the right click first made the tab the active one; capture 2026-12-23-19-34-09.png, an
+    unpinned tab of a saved C# file; "▸" marks a row that opens a further menu, which was not opened):
+    - "Save <file name>" (Ctrl+S), "Close" (Ctrl+F4), "Close All Tabs", "Close Document Tabs", "Close Other Tabs",
+      "Close All But Pinned", "Restore Closed Tab" (Ctrl+K, Ctrl+Z);
+    - "Copy Full Path", "Open Containing Folder";
+    - "Float", "Float All";
+    - "Pin Tab", "Set Tab Color ▸";
+    - "Git ▸";
+    - "New Horizontal Document Group", "New Vertical Document Group";
+    - "Set Tab Layout ▸", "Show Tabs in Multiple Rows", "Toggle Multiple Rows with Mouse Wheel" (with a check mark
+      in the operator's settings; the row before it had none).
+
+    Rows with a glyph before the label: the save row, "Close All Tabs", "Close Document Tabs", "Copy Full Path",
+    "Pin Tab" and the two rows for a new document group. The groups are parted by separator lines as listed. The
+    menu of a pinned tab, of a file with unsaved changes and of a preview tab were not looked at.
