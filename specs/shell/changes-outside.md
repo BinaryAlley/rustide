@@ -328,10 +328,11 @@ Stages 1 and 2 are what stage 2 of the Git specs waits for (GITBASE-052). Stage 
   the agent may not change, because its file is outside the folders the agent may use or in a folder that is closed to
   agents, stays exactly as it is, with its unsaved edits. The other documents of the question are loaded as OUTSIDE-024
   says. The agent is told which files were left alone and why: the status bar, whose text the result of the answer
-  carries, names each of them with its path, then " was not loaded from disk: " and the sentence of MCPOPTIONS-059 or
-  MCPOPTIONS-054, several of them separated by "; ". For the documents left alone the answer decides nothing, as an
-  agent's "Keep My Edits" (OUTSIDE-023): the question is closed, their versions go on differing (OUTSIDE-100), saving
-  asks (OUTSIDE-040), and the user decides.
+  carries, names each of them with its path, then " was not loaded from disk: " and the sentence that an agent gets
+  wherever it tries to change that file, such as the one of MCPOPTIONS-059 or of MCPOPTIONS-054, several of them
+  separated by "; ". For the documents left alone the answer decides nothing, as an agent's "Keep My Edits"
+  (OUTSIDE-023): the question is closed, their versions go on differing (OUTSIDE-100), saving asks (OUTSIDE-040), and
+  the user decides.
 - **OUTSIDE-103** (stage 1) — The kinds of question are `documents.changed-on-disk`, `documents.save-over-changes` and
   `documents.save-write-protected` (QUESTION-050). Without a window Rustide never asks the first by itself
   (QUESTION-043): an agent reads `diskState` and runs `file.load-from-disk` or saves.
