@@ -483,13 +483,7 @@ impl DebugSession {
     /// Takes `response`, with which the debugger did what was asked for `purpose`.
     fn take_response(&mut self, purpose: AnswerPurpose, response: AdapterResponse, step: &mut DebugSessionStep) {
         match purpose {
-            AnswerPurpose::Opening => {
-                if let Some(launch) = self.launch.take() {
-                    self.forget_program(step);
-                    self.ask(AdapterRequest::Launch(launch), AnswerPurpose::Launching, step);
-                    step.events.push(DebugSessionEvent::StateChanged);
-                }
-            }
+            AnswerPurpose::Opening => self.begin(step),
             AnswerPurpose::Launching => self.hand_over(self.handover.when_taken(), step),
             // The debugger lets the program go when it answers this, and some tell nothing of the program's process (DEBUGRUN-076).
             AnswerPurpose::Configuring => {
@@ -563,8 +557,10 @@ impl DebugSession {
         self.forget_pause(step);
     }
 
-    /// Forgets everything that the debugger has told of a program so far, which it cannot know of the one that it is handed only now (DEBUGRUN-076).
-    fn forget_program(&mut self, step: &mut DebugSessionStep) {
+    /// Hands the program to the debugger, with which the session begins, unless that was done. Everything that the debugger has told of a program so far is
+    /// forgotten, because it cannot know anything of this one yet (DEBUGRUN-076).
+    fn begin(&mut self, step: &mut DebugSessionStep) {
+        let Some(launch) = self.launch.take() else { return };
         self.leave_pause(step);
         self.state = DebugSessionState::Starting;
         self.process_name = None;
@@ -572,6 +568,8 @@ impl DebugSession {
         self.threads.clear();
         self.pause_count = 0;
         self.exit_code = None;
+        self.ask(AdapterRequest::Launch(launch), AnswerPurpose::Launching, step);
+        step.events.push(DebugSessionEvent::StateChanged);
     }
 
     /// Forgets the frames and the exception, which hold only while the program stands still, and says so for each that was known.
