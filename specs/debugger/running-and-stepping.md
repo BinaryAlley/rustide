@@ -398,6 +398,9 @@ The stages are shared by the three specs of this folder.
   device, a pipe or a folder, a relative path, and a path on another computer, in every spelling of one, are not opened
   and not asked about: no file and no computer behind them is touched. The place then counts as one without a source
   file (DEBUGRUN-044), and the status bar says so.
+  - **A solution on another computer** (decision, 2026-12-24). When the folder of the open solution is on another
+    computer, a path that lies inside that folder by its name, with `.` and `..` resolved in the text, is opened as a
+    local one would be. No other folder of that computer is.
   - **For an agent.** When an agent started the program or let it run on to this pause, in a session that no person
     started, opening the file counts as done by that agent (MCPOPTIONS-055): a file outside its folders or in a folder
     closed to agents (MCPOPTIONS-054, MCPOPTIONS-059) is not opened. The pause itself and the state `debug.session` are
@@ -408,10 +411,14 @@ The stages are shared by the three specs of this folder.
   gets its text only while the permission **Read Program Output** (MCPOPTIONS-022), in the group of the permission Run
   Programs, is on; it is off by default. While it is off, no state, command result, search or copy gives an agent any of that text or its length;
   what it gets instead says that the text is withheld and names the permission. The one line that tells the end of a
-  session (DEBUGRUN-026) is in `debug.session` without the permission. A person is never affected.
+  session (DEBUGRUN-026) is in `debug.session` without the permission. A person is never affected. Text of
+  that output that a person's selection puts into a search box is withheld from an agent there as well, also as the last
+  search, until the person types something else (decision, 2026-12-24).
 - **DEBUGRUN-083** (stage 1) — **The reason of a failed session is one short line** (decision, 2026-12-23). The words of
-  a debugger go into it with every line break (a carriage return with a line feed is one) and other control character replaced by a space, and are cut after 4,096
-  characters. This holds for the status bar, the output "Debug", `debug.session` and `debug.starts` alike.
+  a debugger go into it with every line break (a carriage return with a line feed is one) and other control character
+  replaced by a space, and are cut after 4,096 characters. This holds for the status bar, the output "Debug",
+  `debug.session` and `debug.starts` alike. The words with which a debugger refuses a step, a pause or to go on are
+  cleaned and cut in the same way wherever they are told (decision, 2026-12-24).
 - **DEBUGRUN-084** (stage 1) — The commands of DEBUGRUN-013 that are not implemented yet and will start, stop, pause or
   move a program name Run Programs from the moment they are registered (decision, 2026-12-23; ADR 0006).
 - **DEBUGRUN-079** (stage 1) — **Waiting, for an agent** (decision, until open question 5 is answered): an agent waits
