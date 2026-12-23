@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-cli`.
 
+mod build_configurations_over_mcp;
 mod console_host;
 mod console_host_window;
 mod containers_limits_over_mcp;
