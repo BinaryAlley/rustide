@@ -164,7 +164,7 @@ fn switch_repository_when_an_agent_names_a_repository_outside_its_folders_should
     // Arrange
     let root = tempfile::tempdir().expect("a temporary folder is made");
     let (shell, _, boutique) = shell_with_two_repositories(root.path()).expect("the repositories are there");
-    let shown = |shell: &GitShell| (shell.repository(), shell.context.read(|app| StateRegistry::read(app, "git.repositories")));
+    let shown = |git_shell: &GitShell| (git_shell.repository(), git_shell.context.read(|app| StateRegistry::read(app, "git.repositories")));
     let before = shown(&shell);
 
     // Act

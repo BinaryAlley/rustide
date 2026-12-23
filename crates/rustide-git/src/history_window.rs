@@ -2230,13 +2230,12 @@ impl GitRepositoryWindow {
         let relative = {
             let service = self.service.read(context);
             let places = NamedPlaces::new(service.state().usable_snapshot()?, &access);
-            match arguments.get("path") {
-                Some(text) => repository_place(&places, text, false)?,
-                None => {
-                    let selected = service.selected_change_place().ok_or_else(|| "No changed file is selected.".to_owned())?;
-                    places.check(Some(&selected))?;
-                    selected
-                }
+            if let Some(text) = arguments.get("path") {
+                repository_place(&places, text, false)?
+            } else {
+                let selected = service.selected_change_place().ok_or_else(|| "No changed file is selected.".to_owned())?;
+                places.check(Some(&selected))?;
+                selected
             }
         };
         self.pending_open = Some(PendingOpen::File(relative));

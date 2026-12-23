@@ -1663,21 +1663,18 @@ fn commit_operation(message: String, scope: CommitScope, is_amend: bool) -> GitO
 /// (GITCHANGES-062).
 fn undo_changes_operation(places: &NamedPlaces<'_>, path: Option<&str>, selected: &SelectedRows) -> Result<GitOperation, String> {
     let snapshot = places.snapshot();
-    let place = match path {
-        Some(path) => {
-            let place = places.named(path)?;
-            if let Some(place) = &place
-                && !snapshot.files.iter().any(|file| file.section == ChangeSection::Changes && (&file.path == place || file.path.is_inside(place)))
-            {
-                return Err(format!("There are no changes to undo at {}.", place.to_shown_text()));
-            }
-            place
+    let place = if let Some(path) = path {
+        let place = places.named(path)?;
+        if let Some(place) = &place
+            && !snapshot.files.iter().any(|file| file.section == ChangeSection::Changes && (&file.path == place || file.path.is_inside(place)))
+        {
+            return Err(format!("There are no changes to undo at {}.", place.to_shown_text()));
         }
-        None => {
-            let row = selected.changes.as_ref().ok_or_else(|| "No row is selected in Changes.".to_owned())?;
-            places.check(row.place())?;
-            row.place().cloned()
-        }
+        place
+    } else {
+        let row = selected.changes.as_ref().ok_or_else(|| "No row is selected in Changes.".to_owned())?;
+        places.check(row.place())?;
+        row.place().cloned()
     };
     let mut restore = Vec::new();
     let mut delete = Vec::new();
