@@ -90,6 +90,9 @@ Each stage is useful alone, after the ones before it.
   | finished | "Finished: 8 tests in 4.3 s (5 passed, 2 failed, 1 skipped)" |
   | cancelled | "Cancelled: 2 of 8 tests finished" |
   | the build did not succeed | "No tests were run, because the build did not succeed." |
+  | the host calls the run complete, and tests have no result (TESTEXP-036) | "Incomplete: no result came for 4 of 5 tests (1 passed, 4 failed, 0 skipped)" |
+  | some chosen tests are gone or their project is not built (TESTEXP-128) | "Finished: 3 tests in 1.2 s (3 passed, 0 failed, 0 skipped). 2 tests were not run, because they could not be found any more." |
+  | none of the chosen tests is left (TESTEXP-128) | "No tests were run, because the chosen tests could not be found any more." |
 
   In between, the product shows lines the test framework writes; Rustide does not (decision). At the right end stand the
   numbers of warnings and errors of the run, "1 Warning" and "2 Errors", with the glyphs of the Error List; a click
@@ -296,6 +299,11 @@ Each stage is useful alone, after the ones before it.
   (observed). Building by command is disabled too, since it would replace the files the tests run from (decision).
 - **TESTEXP-036** (stage 1) — **A test process that ends by itself or hangs** does not harm Rustide: the tests not yet
   finished are shown as failed with a message that says the process ended, and Cancel always works (decision).
+  **A host that calls a run complete without a result for every test** that was to run (TESTEXP-125) has not done what it
+  owes. Each test without a result is shown as failed, with a message that no result came for it; the run ends as
+  `incomplete` and never as `finished`; and the status line and the "Tests" output say for how many tests no result came
+  (TESTEXP-004). When the host said that it runs more tests than the list knows, those it gave no result for count too
+  (decision).
 - **TESTEXP-037** (stage 1) — The run's whole output goes to the Output window as an output named "Tests" (OUTPUT-010;
   decision). A run neither shows the Output window nor chooses this output in it: after a run that built, the output of the
   build is the chosen one (observed 2026-12-23, open question 16).
@@ -308,7 +316,9 @@ Each stage is useful alone, after the ones before it.
   that the run has ended, the frontend ends the host and every process it started by force (decision; the limit makes
   TESTEXP-034 hold). When the host process ends without having said how the run ended, the run ends as broken off: the
   tests that have no result yet are shown as TESTEXP-036 says, and the status line and the "Tests" output say in our
-  own words that the test process stopped. After a run, however it ended, no process keeps the built files open, and
+  own words that the test process stopped. That holds also when the host ends while it still finds the tests of the run:
+  all tests that the run covers and the list knows are shown as failed then. Only when the host process could not be
+  started at all do the tests stay as they were, since nothing of them was tried; the status line says why (decision). After a run, however it ended, no process keeps the built files open, and
   when Rustide exits no process it started for tests stays behind (as BUILDBASE-026). That holds also for a host that is
   only being started when its run is cancelled or given up: it is ended by force as soon as it is there. When Rustide
   exits, every such host is ended by force at once and none is started any more, and Rustide waits until they are gone,
@@ -538,7 +548,7 @@ Each stage is useful alone, after the ones before it.
   |---|---|
   | `test-explorer.window` | the toolbar with each button's command, tooltip, whether it is enabled and `isImplemented` (NOTDONE-006); the status line; the counters and the columns, each with `isImplemented`; the selection; the details as they are shown; where they stand and the list's share (TESTEXP-006); an open menu with its rows |
   | `test-explorer.tests` | a long state: the rows of the list in their order, groups and tests alike, each with its key, by which a command names the row (TESTEXP-110), its level, name, kind, number of tests for a group, state, whether outdated, duration, first line of the message, and for a test its fully qualified name, project, target framework, file and line; beside each of these texts, whether it was cut (TESTEXP-130) |
-  | `test-explorer.run` | whether tests are being found or run; the run's number; what it is doing (building, finding, running); how many tests it covers and how many have finished; how the last run ended, with its numbers and its time; the warnings and errors of the status line |
+  | `test-explorer.run` | whether tests are being found or run; the run's number; what it is doing (building, finding, running); how many tests it covers and how many have finished; how the last run ended, with its numbers and its time, and for one that ended as `incomplete` how many tests have no result or were not run, by reason; the warnings and errors of the status line |
 
   Nothing in a state names a file outside the folders an agent may use unless a person could read the same in the
   window (TESTEXP-115).
@@ -688,6 +698,13 @@ rejected by both sides, and so is a value that an enumeration does not list.
 - **TESTEXP-128** (stage 1) — **`runTestsResponse`** (from the host) ends a `runTestsRequest` in the same way:
   `requestId`; `outcome`, with the values of TESTEXP-127; `missingTestCount`, the number of chosen identifiers that
   named no test any more; `notBuiltProjectPaths` as in TESTEXP-127; and `durationMilliseconds`.
+  **Chosen tests that cannot be run.** A chosen test that the host did not find again, and one
+  whose project is not built, is not run and has not failed: when the list still shows it, it keeps the result that it
+  had, as outdated. The run ends as `incomplete`, and the status line and the "Tests" output say after the numbers of the
+  run how many tests were not run and why; the two reasons are counted apart. When the project is not built and the list
+  knows no test of it, the project is counted instead. When no test at all was run for these reasons, the sentence begins
+  with "No tests were run" (TESTEXP-004). The state of the last run then has `noResultCount`, `missingCount`,
+  `notBuiltCount` and `notBuiltProjectCount` (TESTEXP-112; decision).
 - **TESTEXP-129** (stage 1) — **Cancelling.** The `cancelRequestNotification` that exists cancels either request. The
   host ends the test processes it started, sends no further result, and answers with the outcome `cancelled` (TESTEXP-039
   for a host that does not).

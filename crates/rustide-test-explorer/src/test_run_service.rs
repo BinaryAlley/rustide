@@ -11,7 +11,9 @@ use std::{
 use async_channel::Receiver;
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Subscription, Task, WeakEntity};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
-use rustide_host_protocol::{DiscoverTestsRequest, RequestId, RunTestsRequest, TestRequestOutcome, TestResultsNotification, TestsDiscoveredNotification};
+use rustide_host_protocol::{
+    DiscoverTestsRequest, RequestId, RunTestsRequest, RunTestsResponse, TestRequestOutcome, TestResultsNotification, TestsDiscoveredNotification,
+};
 use rustide_user_interface::{
     CommandDispatcher, ExitWork, OutputService, RegistrationError, SolutionBuildEvent, SolutionBuilds, SolutionService, StateRegistry, StatusMessage,
     drop_in_background, register_exit_work,
@@ -227,7 +229,7 @@ impl TestRunService {
         StateRegistry::register(
             app,
             RUN_STATE,
-            "Finding and running tests: isRunning, whether a run goes on, from its command to the moment when the list shows how it ended; isFinding, whether tests are being found without a run; of what goes on its number (a run's), its phase (building, finding or running), whether it is being cancelled, foundCount, the tests named so far, testCount, the tests that the run covers, and finishedCount, those that have a result of it; last, the last run that ended, with its number, its ending (finished, cancelled, buildFailed, failed, brokenOff or noTests), a message, the numbers of its tests by result and its time; warningCount and errorCount, what the host of the last or current work wrote; and statusLine, the sentence of the window's status line.",
+            "Finding and running tests: isRunning, whether a run goes on, from its command to the moment when the list shows how it ended; isFinding, whether tests are being found without a run; of what goes on its number (a run's), its phase (building, finding or running), whether it is being cancelled, foundCount, the tests named so far, testCount, the tests that the run covers, and finishedCount, those that have a result of it; last, the last run that ended, with its number, its ending (finished, incomplete, cancelled, buildFailed, failed, brokenOff or noTests), a message, the numbers of its tests by result and its time, and for an incomplete one noResultCount, the tests that got no result, missingCount, the chosen tests that were not found again, notBuiltCount, the tests whose project is not built, and notBuiltProjectCount, the projects that are not built and whose tests are not known; warningCount and errorCount, what the host of the last or current work wrote; and statusLine, the sentence of the window's status line.",
             Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
         )
         .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -600,7 +602,10 @@ impl TestRunService {
         if work.run_number.is_some() {
             let run_ending = match ending {
                 TestHostEnding::Ran(response) => match response.outcome {
-                    TestRequestOutcome::Completed => RunEnding::Finished,
+                    TestRequestOutcome::Completed => {
+                        self.complete_run(response, context);
+                        return;
+                    }
                     TestRequestOutcome::Cancelled => RunEnding::Cancelled,
                     TestRequestOutcome::Failed => RunEnding::Failed,
                 },
@@ -638,6 +643,28 @@ impl TestRunService {
         context.notify();
     }
 
+    /// Tells the tests that the run which goes on has begun, when its host never said so. They have no result of it then, and show how it ended
+    /// (TESTEXP-036, TESTEXP-039).
+    fn begin_unbegun_run(&self, context: &App) {
+        let Some(work) = self.active.as_ref().filter(|active| active.phase == RunPhase::Finding) else { return };
+        if let (Some(number), Some(selection)) = (work.run_number, work.selection.clone()) {
+            self.tests.read(context).change(move |model| model.begin_run(number, &selection));
+        }
+    }
+
+    /// Decides that the run that goes on is over because its host calls it complete with `response`. What it left out is known when the rows of the list
+    /// show the end of it (TESTEXP-036, TESTEXP-128).
+    fn complete_run(&mut self, response: RunTestsResponse, context: &mut Context<'_, Self>) {
+        self.begin_unbegun_run(context);
+        let Some(work) = &mut self.active else { return };
+        let Some(number) = work.run_number else { return };
+        work.ending = Some(RunEnding::Finished);
+        work.limit = None;
+        let missing_test_count = usize::try_from(response.missing_test_count).unwrap_or(usize::MAX);
+        self.tests.read(context).change(move |model| model.complete_run(number, missing_test_count, &response.not_built_project_paths));
+        context.notify();
+    }
+
     /// Decides that the run that goes on ends as `ending`. It counts as ended when the rows of the list show that, so that no state says more than they
     /// do (TESTEXP-110).
     fn end_run(&mut self, ending: RunEnding, context: &mut Context<'_, Self>) {
@@ -652,7 +679,8 @@ impl TestRunService {
 
     /// Ends the run for good once the rows of the list show how it ended: says so in the status line and in the output, and lets builds go on.
     fn follow_rows(&mut self, context: &mut Context<'_, Self>) {
-        let tally = self.tests.read(context).rows().tally();
+        let rows = self.tests.read(context).rows();
+        let (tally, left_out) = (rows.tally(), rows.left_out());
         let is_shown = |work: &ActiveWork| work.ending.is_some() && work.run_number == Some(tally.number) && tally.is_ended;
         let Some(work) = self.active.take_if(|work| is_shown(work)) else { return };
         // The request of the process names every chosen test.
@@ -660,6 +688,7 @@ impl TestRunService {
         let (Some(number), Some(ending)) = (work.run_number, work.ending) else { return };
         SolutionBuilds::release(context, HOLDER);
         let duration = work.hosting_started.map_or(Duration::ZERO, |started| started.elapsed());
+        let ending = if ending == RunEnding::Finished { RunEnding::of_completed(left_out, &tally, work.test_count) } else { ending };
         let ended = EndedRun { number, ending, tally, test_count: work.test_count, duration };
         self.say_how_it_ended(&ended, context);
         self.last = Some(ended);
@@ -670,7 +699,8 @@ impl TestRunService {
     fn say_how_it_ended(&mut self, ended: &EndedRun, context: &mut Context<'_, Self>) {
         let text = ended.text();
         let kind = match ended.ending {
-            RunEnding::Finished | RunEnding::Cancelled | RunEnding::NoTests => OutputLineKind::BuildMessage,
+            RunEnding::Incomplete(left_out) if left_out.no_result_count > 0 => OutputLineKind::Error,
+            RunEnding::Finished | RunEnding::Incomplete(_) | RunEnding::Cancelled | RunEnding::NoTests => OutputLineKind::BuildMessage,
             RunEnding::BuildFailed | RunEnding::Failed | RunEnding::BrokenOff(_) => OutputLineKind::Error,
         };
         self.written_output(context).append_as(kind, [OutputEntry { text: text.clone(), project_number: None, message: None }]);

@@ -10,6 +10,7 @@ mod folding_groups;
 mod foreign_source_places;
 mod hostile_input;
 mod hostile_source_places;
+mod incomplete_runs;
 mod listing_tests;
 mod long_names_in_the_states;
 mod many_tests;

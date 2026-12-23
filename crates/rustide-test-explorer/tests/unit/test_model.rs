@@ -9,6 +9,7 @@ use rustide_user_interface::RowExpansion;
 use crate::{
     TestItem, TestReport, TestState,
     fixtures::{TestItemFixture, TestItemOverrides},
+    left_out_tests::LeftOutTests,
     run_selection::{RunScope, RunSelection, TestName},
     run_tally::RunTally,
     test_model::TestModel,
@@ -702,6 +703,33 @@ fn end_run_when_tests_have_no_result_of_the_run_should_leave_them_outdated_or_fa
         }
         assert_eq!(ended_before_it_began.tally(), RunTally { number: 9, is_ended: true, ..RunTally::default() });
     }
+}
+
+/// Covers TESTEXP-036 and TESTEXP-128: when a run is complete, a test that the host found again and gave no result has failed, and one that it did not find
+/// again, as it said by a number, keeps its result as outdated. What was left out is forgotten when the next run begins.
+#[test]
+fn complete_run_when_tests_have_no_result_should_fail_those_that_were_found_and_keep_those_that_were_not() {
+    // Arrange
+    let (mut model, [_case_two, removes, case_one, adds]) = model_with_passed_tests();
+    model.begin_finding();
+    model.add_found(PROJECT, "net11.0", vec![found(&adds), found(&removes)], false);
+    model.begin_run(1, &RunSelection::Tests(vec![name_of(&adds), name_of(&removes), name_of(&case_one)]));
+    model.finish_tests(vec![result_of(&adds, TestOutcome::Passed, None)]);
+
+    // Act
+    model.complete_run(1, 1, &[]);
+    let completed = model.snapshot();
+    model.begin_run(2, &RunSelection::All);
+    let next = model.snapshot();
+
+    // Assert
+    let (without_result, not_found) = (row_named(&completed, "removes_an_item"), row_named(&completed, "Counts(points: 1)"));
+    assert_eq!((without_result.state, without_result.is_outdated), (TestState::Failed, false));
+    assert!(without_result.message().is_some_and(|message| message.contains("result")), "{:?}", without_result.message());
+    assert_eq!((not_found.state, not_found.is_outdated, not_found.progress), (TestState::Passed, true, None));
+    assert_eq!(completed.left_out(), LeftOutTests { no_result_count: 1, missing_count: 1, ..LeftOutTests::default() });
+    assert_eq!(completed.tally(), RunTally { number: 1, is_ended: true, test_count: 3, passed_count: 1, failed_count: 1, skipped_count: 0 });
+    assert!(next.left_out().is_empty());
 }
 
 /// Covers TESTEXP-125 and TESTEXP-036: a test during which the test process ended has failed, with the words of the host or else with ours, and a skipped

@@ -14,6 +14,7 @@ use rustide_user_interface::RowExpansion;
 
 use crate::{
     TestItem, TestReport, TestState,
+    left_out_tests::LeftOutTests,
     result_text::ResultTexts,
     run_selection::{RunScope, RunSelection, TestName},
     run_tally::RunTally,
@@ -24,6 +25,9 @@ use crate::{
 
 /// What the result of a test says whose test process ended before the test had finished, when the host gives no words of its own (TESTEXP-125).
 const PROCESS_ENDED: &str = "The test process ended before this test had finished.";
+
+/// What the result of a test says that was to run and got no result, although the host called the run complete (TESTEXP-036).
+const NO_RESULT: &str = "No result came for this test, although the run was said to be complete.";
 
 /// What names the method of a test among all: its project, the framework, the namespace, the class and the method.
 type MethodName = (PathBuf, String, Option<String>, Option<String>, String);
@@ -184,6 +188,8 @@ pub(crate) struct TestModel {
     run_tests: HashMap<String, TestName>,
     /// How far the run is that the model was last told of.
     tally: RunTally,
+    /// What that run left out, once its host called it complete.
+    left_out: LeftOutTests,
     /// How many snapshots were taken.
     sequence: u64,
 }
@@ -396,6 +402,7 @@ impl TestModel {
             self.run_tests.insert(entry.item.identifier.clone(), test_name(&entry.item));
         }
         self.tally = RunTally { number, test_count: self.run_tests.len(), ..RunTally::default() };
+        self.left_out = LeftOutTests::default();
     }
 
     /// Makes the results outdated that the tests of the projects at `rebuilt_project_paths` have now, because a build has built these projects again
@@ -457,13 +464,51 @@ impl TestModel {
     /// Ends the run `number`. The tests that have no result of it keep the one they had, as outdated (TESTEXP-034); when the run `is_broken_off`, they
     /// have failed instead, with a message that says that the test process ended (TESTEXP-036).
     pub(crate) fn end_run(&mut self, number: u64, is_broken_off: bool) {
+        self.close_run(number, is_broken_off.then_some(PROCESS_ENDED));
+    }
+
+    /// Ends the run `number`, which its host calls complete. It counts `missing_test_count` chosen tests that it did not find again, and the projects at
+    /// `not_built_project_paths` are not built: the tests of these keep the result they had, as outdated (TESTEXP-128). Every other test that has no result
+    /// of the run has failed, with a message that says that none came (TESTEXP-036).
+    pub(crate) fn complete_run(&mut self, number: u64, missing_test_count: usize, not_built_project_paths: &[String]) {
+        let not_built: HashSet<&Path> = not_built_project_paths.iter().map(Path::new).collect();
+        let mut with_known_tests: HashSet<&Path> = HashSet::new();
+        let mut not_built_count = 0_usize;
+        for TestEntry { item, progress, .. } in &mut self.entries {
+            if progress.is_none() {
+                continue;
+            }
+            if let Some(path) = not_built.get(item.project_path.as_path()) {
+                with_known_tests.insert(path);
+                not_built_count = not_built_count.saturating_add(1);
+                *progress = None;
+            } else if missing_test_count > 0 {
+                let named = self.found.get(&(item.project_path.clone(), item.target_framework.clone()));
+                if named.is_none_or(|identifiers| !identifiers.contains(&item.identifier)) {
+                    *progress = None;
+                }
+            }
+        }
+        let failed_before = if self.tally.number == number { self.tally.failed_count } else { 0 };
+        self.close_run(number, Some(NO_RESULT));
+        self.left_out = LeftOutTests {
+            no_result_count: self.tally.failed_count.saturating_sub(failed_before),
+            missing_count: missing_test_count.saturating_sub(not_built_count),
+            not_built_count,
+            not_built_project_count: not_built.len().saturating_sub(with_known_tests.len()),
+        };
+    }
+
+    /// Ends the run `number`. The tests that have no result of it have failed with `message`, or keep the result they had, as outdated.
+    fn close_run(&mut self, number: u64, message: Option<&str>) {
         if self.tally.number != number {
             // The run ended before it began to run tests.
             self.tally = RunTally { number, ..RunTally::default() };
         }
+        self.left_out = LeftOutTests::default();
         for entry in &mut self.entries {
-            if entry.progress.take().is_some() && is_broken_off {
-                let texts = Arc::new(ResultTexts::new(Some(PROCESS_ENDED), None, None));
+            if let (Some(_), Some(reason)) = (entry.progress.take(), message) {
+                let texts = Arc::new(ResultTexts::new(Some(reason), None, None));
                 entry.result = Some(ShownResult { state: TestState::Failed, duration_microseconds: 0, texts, is_outdated: false });
                 self.tally.failed_count = self.tally.failed_count.saturating_add(1);
             }
@@ -554,7 +599,7 @@ impl TestModel {
             rows.push(row);
             position = if is_folded { node.end.max(position.saturating_add(1)) } else { position.saturating_add(1) };
         }
-        TestRows::new(self.sequence, rows, all.counts, self.tally)
+        TestRows::new(self.sequence, rows, all.counts, self.tally).with_left_out(self.left_out)
     }
 
     /// Returns the row of the list for the row `node` of the tree, which knows `totals` of its tests.

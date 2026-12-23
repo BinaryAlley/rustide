@@ -4,7 +4,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use rustide_user_interface::{ListRows, RowExpansion};
 
-use crate::{TestItem, TestState, result_text::ResultTexts, run_tally::RunTally, test_progress::TestProgress};
+use crate::{TestItem, TestState, left_out_tests::LeftOutTests, result_text::ResultTexts, run_tally::RunTally, test_progress::TestProgress};
 
 /// What a row of the list stands for (TESTEXP-020).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -83,6 +83,8 @@ impl TestRow {
 pub(crate) struct TestRows {
     /// What all clones share.
     shared: Arc<SharedRows>,
+    /// What the run left out that these rows show, once its host called it complete.
+    left_out: LeftOutTests,
 }
 
 /// What the clones of a [`TestRows`] share.
@@ -105,7 +107,17 @@ impl TestRows {
     /// `tally` says.
     pub(crate) fn new(sequence: u64, rows: Vec<TestRow>, counts: [usize; 4], tally: RunTally) -> Self {
         let positions = rows.iter().enumerate().map(|(position, row)| (row.key, position)).collect();
-        Self { shared: Arc::new(SharedRows { sequence, rows, positions, counts, tally }) }
+        Self { shared: Arc::new(SharedRows { sequence, rows, positions, counts, tally }), left_out: LeftOutTests::default() }
+    }
+
+    /// Returns the rows as those of a run that left out `left_out`.
+    pub(crate) fn with_left_out(self, left_out: LeftOutTests) -> Self {
+        Self { left_out, ..self }
+    }
+
+    /// Returns what the run left out that these rows show, once its host called it complete.
+    pub(crate) const fn left_out(&self) -> LeftOutTests {
+        self.left_out
     }
 
     /// Returns how far the run is that these rows show.

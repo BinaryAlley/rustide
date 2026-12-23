@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::{EndedRun, RunEnding};
-use crate::run_tally::RunTally;
+use crate::{left_out_tests::LeftOutTests, run_tally::RunTally};
 
 /// Returns a run that ended as `ending` after 4.3 s, of whose eight tests five passed, two failed and one was skipped.
 fn run_that_ended(ending: RunEnding) -> EndedRun {
@@ -76,6 +76,28 @@ fn state_when_a_run_was_broken_off_should_name_the_ending_and_give_the_numbers()
         "durationMilliseconds": 4_300,
     });
     assert_eq!(state, expected);
+}
+
+/// Covers TESTEXP-004, TESTEXP-036 and TESTEXP-128: a run that left nothing out has finished. One that did says how many tests have no result and how many
+/// were not run, and never that it has finished when results are missing.
+#[test]
+fn of_completed_when_tests_were_left_out_should_say_which_and_never_that_the_run_finished() {
+    // Arrange
+    let tally = RunTally { number: 7, is_ended: true, test_count: 8, passed_count: 5, failed_count: 2, skipped_count: 1 };
+    let left_out = LeftOutTests { no_result_count: 1, missing_count: 2, ..LeftOutTests::default() };
+
+    // Act
+    let (complete, incomplete) = (RunEnding::of_completed(LeftOutTests::default(), &tally, Some(8)), RunEnding::of_completed(left_out, &tally, Some(8)));
+
+    // Assert
+    assert_eq!((complete, incomplete.name()), (RunEnding::Finished, "incomplete"));
+    let run = run_that_ended(incomplete);
+    let expected =
+        "Incomplete: no result came for 1 of 8 tests (5 passed, 2 failed, 1 skipped). 2 tests were not run, because they could not be found any more.";
+    assert_eq!(run.text(), expected);
+    let state = run.state();
+    let counts = ["noResultCount", "missingCount", "notBuiltCount", "notBuiltProjectCount"].map(|field| state.get(field).cloned());
+    assert_eq!(counts, [1, 2, 0, 0].map(|count| Some(json!(count))));
 }
 
 /// Covers TESTEXP-112: each ending has a name of its own in the state.
