@@ -91,7 +91,8 @@ impl ContainersService {
         let subscriptions = vec![
             context.observe(docking, |this, docking, context| this.follow_docking(&docking, context)),
             context.observe_global::<SettingsRegistry>(Self::follow_settings),
-            // Nobody waits for a read when Rustide exits, so the clients of reads are ended (CONTAINERS-118). An action goes on.
+            // Nobody waits for a read when Rustide exits, so the clients of reads are ended, here and now: nothing that is left for later happens
+            // any more (CONTAINERS-118). An action goes on.
             context.on_app_quit(|this, _| {
                 this.containers.forget();
                 this.images.forget();
@@ -457,26 +458,28 @@ impl ContainersService {
             ListTab::Containers => {
                 let request = self.containers.begin();
                 let run = clients.read(engine_commands::list_containers());
-                let running = RunningRead::start("container list", run, true, |output| read_listing(&output.output, ContainerEntry::from_json));
+                let mut running = RunningRead::start("container list", run, true, |output| read_listing(&output.output, ContainerEntry::from_json));
+                let guard = running.take_guard();
                 let task = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
                     let answer = running.answer().await;
                     if service.update(task_context, |this, update_context| this.take_containers(request, answer, update_context)).is_err() {
                         tracing::debug!("the containers were listed after the window was gone");
                     }
                 });
-                self.containers.wait_with(task);
+                self.containers.wait_with(task, guard);
             }
             ListTab::Images => {
                 let request = self.images.begin();
                 let run = clients.read(engine_commands::list_images());
-                let running = RunningRead::start("image list", run, true, |output| read_listing(&output.output, ImageEntry::from_json));
+                let mut running = RunningRead::start("image list", run, true, |output| read_listing(&output.output, ImageEntry::from_json));
+                let guard = running.take_guard();
                 let task = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
                     let answer = running.answer().await;
                     if service.update(task_context, |this, update_context| this.take_images(request, answer, update_context)).is_err() {
                         tracing::debug!("the images were listed after the window was gone");
                     }
                 });
-                self.images.wait_with(task);
+                self.images.wait_with(task, guard);
             }
         }
         context.notify();
@@ -585,7 +588,7 @@ impl ContainersService {
             DetailTab::Files => return,
         };
         let clients = EngineClients::of(context);
-        let running = match self.detail_run(&subject, part) {
+        let mut running = match self.detail_run(&subject, part) {
             Ok((arguments, read)) => {
                 let run = if part == DetailPart::Log { clients.log(arguments) } else { clients.read(arguments) };
                 RunningRead::start("container details", run, true, move |output| read(&output))
@@ -599,13 +602,14 @@ impl ContainersService {
             DetailPart::Layers => &mut self.layers,
         };
         let request = state.begin();
+        let guard = running.take_guard();
         let task = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let answer = running.answer().await;
             if service.update(task_context, |this, update_context| this.take_details(part, request, &subject, answer, update_context)).is_err() {
                 tracing::debug!("details were read after the window was gone");
             }
         });
-        state.wait_with(task);
+        state.wait_with(task, guard);
         context.notify();
     }
 

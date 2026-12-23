@@ -15,13 +15,13 @@ use crate::{
 pub(crate) struct RunningRead<Answer> {
     /// Where the answer arrives, once.
     result: Receiver<Result<Answer, EngineError>>,
-    /// What ends the client when nobody waits for the answer any more. An action has none: it is never given up (CONTAINERS-118).
-    _guard: Option<EndOnDrop>,
+    /// What ends the client when it is dropped, for as long as nobody has taken it out. An action has none: it is never given up (CONTAINERS-118).
+    guard: Option<EndOnDrop>,
 }
 
 impl<Answer: Send + 'static> RunningRead<Answer> {
     /// Starts `run` in a thread called `thread_name`, where `read` makes the answer of what the client printed. When `is_ended_when_dropped`, the client is
-    /// ended by force as soon as this value is dropped (CONTAINERS-014).
+    /// ended by force as soon as this value is dropped, or what [`Self::take_guard`] gives (CONTAINERS-014).
     pub(crate) fn start(
         thread_name: &str,
         run: ClientRun,
@@ -41,7 +41,7 @@ impl<Answer: Send + 'static> RunningRead<Answer> {
             // The sender is gone with the closure, so whoever waits is told that the client failed.
             tracing::error!(%error, "the container engine's client cannot be run because no thread could be started");
         }
-        Self { result, _guard: is_ended_when_dropped.then(|| EndOnDrop::new(running)) }
+        Self { result, guard: is_ended_when_dropped.then(|| EndOnDrop::new(running)) }
     }
 
     /// Creates a read that has failed already with `error`, without any program.
@@ -50,7 +50,14 @@ impl<Answer: Send + 'static> RunningRead<Answer> {
         if sender.try_send(Err(error)).is_err() {
             tracing::error!("a channel with room for one answer did not take it");
         }
-        Self { result, _guard: None }
+        Self { result, guard: None }
+    }
+
+    /// Takes out what ends the client when it is dropped, so that the client is ended when that value goes and no longer when this one does. Whoever
+    /// keeps it can end the client at once. This value is dropped only when the application gets to what waits for the answer, and at the exit of
+    /// Rustide it never does (CONTAINERS-118).
+    pub(crate) const fn take_guard(&mut self) -> Option<EndOnDrop> {
+        self.guard.take()
     }
 
     /// Waits for the answer. A client that could not be run at all counts as one that failed.
