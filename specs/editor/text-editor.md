@@ -506,6 +506,10 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
 - **EDITOR-043** — Zoom scales the editor's text, line height and left margins together (capture: all of them at 90%;
   inferred as a rule). It does not scale the bottom bar (EDITOR-041). Zoom belongs to each editor view: zooming one
   document does not zoom the others (public documentation: product blog). The zoom of a newly opened document is 100% (inferred).
+  *Revised (operator, 2026-12-23):* in an editor that is split in two panes the zoom belongs to each pane, not to the
+  editor. The zoom box (EDITOR-042), Ctrl with the wheel (EDITOR-044) and the zoom commands (EDITOR-078) then act on
+  one pane, and the state (EDITOR-085) has the zoom of each; [split-editor.md](split-editor.md) says which pane and
+  how (SPLIT-022 to SPLIT-025).
 - **EDITOR-044** — Ctrl + mouse wheel zooms in (wheel away) and out (wheel toward the user) (public documentation;
   directions inferred). Ctrl+Shift+. zooms in and Ctrl+Shift+, zooms out (public documentation). The step between
   levels and the smallest and largest zoom are open (question 3; the zoom box's list is in EDITOR-042). *Revised

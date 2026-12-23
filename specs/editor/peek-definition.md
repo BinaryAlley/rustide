@@ -84,6 +84,7 @@ Captures at 100% scaling (inferred from 17 px between text rows); the peek view 
 - The peek view is taller than the document's text area: it is cut at the bottom; the document's scroll bar brings the rest into view.
 - `editor.peek-show` with an `index` that no entry has, or that is no number: fails with a message, and nothing changes.
 - Zooming the document changes how many of its rows the view takes, not what the editor inside shows; the editor inside zooms by itself.
+- The editor is split and its panes have different zooms (SPLIT-022): the rows of the room are those that the view takes at the zoom of the pane that shows it; the edge cases of [split-editor.md](split-editor.md) say what the other pane shows.
 - The editor is split and the other pane is scrolled into the room of the peek view: it stays there while the view is open; when the view closes, it shows lines that follow the line of the view.
 - The divider of a split editor is dragged to an edge while the peek view has the keyboard: the split is removed as SPLIT-017 says, and PEEK-024 says where the keyboard is.
 
