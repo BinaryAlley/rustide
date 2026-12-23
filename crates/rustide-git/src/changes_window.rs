@@ -17,7 +17,7 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome, MenuItem};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, CommandHandler, DefaultPlace, DialogKey, DockingService, ListScrollBar, MenuGeometry, MenuPopup, MenuPopupEvent,
+    ActiveTheme, CommandDispatcher, CommandHandler, DefaultPlace, DialogKey, DockingService, FileAccess, ListScrollBar, MenuGeometry, MenuPopup, MenuPopupEvent,
     MenuRowShape, OPEN_FILE, OutputService, RegistrationError, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent, TextFieldStyle,
     ToolWindowEntry, ToolWindowId, ToolbarButton, ToolbarButtonBounds, ToolbarItem, TooltipView, TreeColumn, TreeColumns, TreeRow, TreeView, TreeViewEvent,
     dialog_text_field_style, drop_in_background, icon, icon_of_size, menu_rows_state, move_focus, moving_line, outlined_check_box, register_tool_window,
@@ -44,6 +44,7 @@ use crate::{
     git_commands::{CANCEL_OPERATION, CLOSE_MESSAGE, SET_COMMIT_MESSAGE, SHOW_BRANCH_PICKER, VIEW_GIT_REPOSITORY, VIEW_STASH_CHANGES},
     git_service::{OUTPUT_NAME, RunningOperationStatus},
     git_settings::{CHANGES_FILTER_SHOWN, CHANGES_LIST_VIEW, SHOW_TOOLBAR_FETCH, SHOW_TOOLBAR_PULL, SHOW_TOOLBAR_PUSH, SHOW_TOOLBAR_SYNC},
+    named_places::NamedPlaces,
     operation_command::STASHES_KEY_CONTEXT,
     repository_state::{FileCounts, RepositoryState},
     stash_details::{STASH_DETAILS_WINDOW, register_stash_details_window},
@@ -1508,28 +1509,31 @@ impl GitChangesWindow {
         context.notify();
     }
 
-    /// Runs the command `id` with `arguments`, which acts on a row or a section of the window.
+    /// Runs the command `id` with `arguments`, which acts on a row or a section of the window. The row has to be one that whoever runs the command may name
+    /// (GITBASE-085).
     fn select_change(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let section = section_argument(arguments)?;
         let text = arguments.get("path").ok_or_else(|| "The path is missing.".to_owned())?;
+        let access = FileAccess::now(context);
         let place = {
             let service = self.service.read(context);
             let snapshot = service.state().usable_snapshot()?;
-            snapshot.named_place(text)?
+            NamedPlaces::new(snapshot, &access).named(text)?
         };
         self.view.select_path(section, place.as_ref())?;
         self.after_view_changed(context);
         Ok(())
     }
 
-    /// Expands or collapses the folder or repository row that `arguments` names.
+    /// Expands or collapses the folder or repository row that `arguments` names, which whoever runs the command has to be allowed to name (GITBASE-085).
     fn toggle_changes_node(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         let section = section_argument(arguments)?;
         let text = arguments.get("path").ok_or_else(|| "The path is missing.".to_owned())?;
+        let access = FileAccess::now(context);
         let place = {
             let service = self.service.read(context);
             let snapshot = service.state().usable_snapshot()?;
-            snapshot.named_place(text)?
+            NamedPlaces::new(snapshot, &access).named(text)?
         };
         self.view.toggle_node(section, place.as_ref())?;
         self.after_view_changed(context);

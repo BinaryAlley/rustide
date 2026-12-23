@@ -19,7 +19,7 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome, MenuCommandRow, MenuItem};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, CommandHandler, DocumentEntry, DocumentView, DocumentWell, ListScrollBar, MenuPopup, MenuPopupEvent, ModalDialog,
+    ActiveTheme, CommandDispatcher, CommandHandler, DocumentEntry, DocumentView, DocumentWell, FileAccess, ListScrollBar, MenuPopup, MenuPopupEvent, ModalDialog,
     RowExpansion, SettingsRegistry, StatePart, StateRegistry, TextField, TextFieldEvent, TextFieldStyle, ToolbarButton, ToolbarButtonBounds, ToolbarItem,
     TooltipView, TreeRow, TreeRowButton, TreeView, TreeViewEvent, dialog_text_field_style, icon, icon_of_size, menu_rows_state, pointer_capture, to_color,
     to_pixels, toolbar_state,
@@ -50,6 +50,7 @@ use crate::{
     history_graph::{GraphCarry, GraphRow, layout_graph, layout_graph_first_parent},
     history_questions::KnownHistory,
     history_tree::{BranchRowKind, BranchTree, BranchTreeRow, BranchTreeView},
+    named_places::NamedPlaces,
     repository_state::RepositoryState,
 };
 
@@ -1483,9 +1484,9 @@ fn run_set_filter(context: &mut Context<'_, GitRepositoryWindow>, text: &str) {
 }
 
 /// Returns the place in the repository that `text` names, in the absolute plain or quoted form, or also relative to the top folder when `allow_relative`
-/// says so (GITBASE-090, GITBASE-093). Git's own data folder is refused (GITBASE-098).
-fn repository_place(snapshot: &RepositorySnapshot, text: &str, allow_relative: bool) -> Result<RepositoryPath, String> {
-    let place = match snapshot.named_place(text) {
+/// says so (GITBASE-090, GITBASE-093). Git's own data folder is refused (GITBASE-098), and so is a place that whoever asks may not name (GITBASE-085).
+fn repository_place(places: &NamedPlaces<'_>, text: &str, allow_relative: bool) -> Result<RepositoryPath, String> {
+    let place = match places.named(text) {
         Ok(Some(place)) => place,
         Ok(None) => return Err(format!("{text} is the repository's folder itself.")),
         Err(problem) => {
@@ -1496,6 +1497,7 @@ fn repository_place(snapshot: &RepositorySnapshot, text: &str, allow_relative: b
             if is_absolute_place(&place) {
                 return Err(problem);
             }
+            places.check(Some(&place))?;
             place
         }
     };
@@ -1618,9 +1620,10 @@ impl GitRepositoryWindow {
     /// Returns the place of the file or folder `text` names below the repository's top folder, when `text` is an absolute path, its quoted form, or
     /// one below the top folder (GITBASE-090, GITBASE-093).
     fn relative_for_file(&self, app: &App, text: &str) -> Result<RepositoryPath, String> {
+        let access = FileAccess::now(app);
         let service = self.service.read(app);
         let snapshot = service.state().usable_snapshot()?;
-        repository_place(snapshot, text, true)
+        repository_place(&NamedPlaces::new(snapshot, &access), text, true)
     }
 
     /// Applies the branch, tag, commit or file that the window was asked to show, when the data it needs is there. Returns whether the history has to
@@ -1984,9 +1987,7 @@ impl GitRepositoryWindow {
             return Ok(());
         }
         let text = if field == HistoryFilterField::File {
-            let service = self.service.read(context);
-            let snapshot = service.state().usable_snapshot()?;
-            repository_place(snapshot, &text, true)?.to_text()
+            self.relative_for_file(context, &text)?.to_text()
         } else {
             text
         };
@@ -2226,15 +2227,21 @@ impl GitRepositoryWindow {
         }
     }
 
-    /// Shows the history of the file or folder that `arguments` names, or of the selected row of the Git Changes window (GITCHANGES-083).
+    /// Shows the history of the file or folder that `arguments` names, or of the selected row of the Git Changes window (GITCHANGES-083). Either has to be
+    /// a place that whoever runs the command may name (GITBASE-085).
     fn view_file_history(&mut self, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let relative = match arguments.get("path") {
-            Some(text) => {
-                let service = self.service.read(context);
-                let snapshot = service.state().usable_snapshot()?;
-                repository_place(snapshot, text, false)?
+        let access = FileAccess::now(context);
+        let relative = {
+            let service = self.service.read(context);
+            let places = NamedPlaces::new(service.state().usable_snapshot()?, &access);
+            match arguments.get("path") {
+                Some(text) => repository_place(&places, text, false)?,
+                None => {
+                    let selected = service.selected_change_place().ok_or_else(|| "No changed file is selected.".to_owned())?;
+                    places.check(Some(&selected))?;
+                    selected
+                }
             }
-            None => self.service.read(context).selected_change_place().ok_or_else(|| "No changed file is selected.".to_owned())?,
         };
         self.pending_open = Some(PendingOpen::File(relative));
         self.open_window(&CommandArguments::default(), context)

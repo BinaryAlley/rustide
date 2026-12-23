@@ -65,6 +65,7 @@ mod identity_dialog;
 mod identity_form;
 mod ignore_rules;
 mod known_repository;
+mod named_places;
 mod ongoing_operation;
 mod operation_command;
 mod operation_files;

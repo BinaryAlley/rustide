@@ -1,7 +1,7 @@
 //! The [`OperationCommand`] type.
 
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandParameter, ParameterKind, PermissionNeed};
-use rustide_user_interface::{DELETE_FILES, DISCARD_UNSAVED_WORK, PUSH as PUSH_PERMISSION};
+use rustide_user_interface::{DELETE_FILES, DISCARD_UNSAVED_WORK, FileAccess, PUSH as PUSH_PERMISSION};
 
 use crate::{
     BranchList, BranchReference, COMMIT, ChangeKind, ChangeSection, ChangedFile, CommitScope, ConflictSide, GitOperation, IdentityScope, OngoingOperationKind,
@@ -14,6 +14,7 @@ use crate::{
     history_questions::is_commit_id_or_prefix,
     identity_form::identity_text,
     ignore_rules::{extension_pattern, path_pattern},
+    named_places::NamedPlaces,
     operation_kind::OperationKind,
     repository_state::{FileCounts, RepositoryState},
 };
@@ -320,6 +321,8 @@ pub(crate) struct OperationContext<'a> {
     pub(crate) dropped_stash: Option<(String, String)>,
     /// Whether a merge makes its commit by itself when it has no conflict (GITBRANCH-060).
     pub(crate) commits_after_merge: bool,
+    /// Which files the one may use on whose behalf the command runs, for the paths it names (GITBASE-085).
+    pub(crate) access: &'a FileAccess,
 }
 
 /// A command that starts an operation (GITCHANGES-090, GITBASE-096, GITREMOTE-070, GITCONFLICT-050).
@@ -993,23 +996,26 @@ impl OperationCommand {
             selected_stash,
             dropped_stash,
             commits_after_merge,
+            access,
         } = context;
         let path = arguments.get("path");
         let filter = (!filter.is_empty()).then(|| ChangesFilter::new(filter));
+        // The commands that name a file or a folder get it from here, where it is decided whether it may be named (GITBASE-085).
+        let places = &NamedPlaces::new(snapshot, access);
         match self {
-            Self::Stage => stage_operation(snapshot, path, selected),
+            Self::Stage => stage_operation(places, path, selected),
             Self::StageAll => stage_all_operation(snapshot, filter.as_ref()),
-            Self::Unstage => unstage_operation(snapshot, path, selected),
+            Self::Unstage => unstage_operation(places, path, selected),
             Self::UnstageAll => unstage_all_operation(snapshot, filter.as_ref()),
             Self::CommitAll => Ok(commit_all_operation(snapshot, message, includes_new_files, is_amend_ticked)),
             Self::CommitStaged => Ok(commit_staged_operation(snapshot, message, is_amend_ticked)),
             Self::SetIdentity => set_identity_operation(arguments),
-            Self::UndoChanges => undo_changes_operation(snapshot, path, selected),
-            Self::IgnoreAndUntrack => ignore_operation(snapshot, path, selected, true),
-            Self::IgnoreFile => ignore_operation(snapshot, path, selected, false),
-            Self::IgnoreExtension => ignore_extension_operation(snapshot, path, selected, arguments),
-            Self::DeleteChangedFile => delete_changed_file_operation(snapshot, path, selected),
-            Self::StageRename => stage_rename(snapshot, arguments),
+            Self::UndoChanges => undo_changes_operation(places, path, selected),
+            Self::IgnoreAndUntrack => ignore_operation(places, path, selected, true),
+            Self::IgnoreFile => ignore_operation(places, path, selected, false),
+            Self::IgnoreExtension => ignore_extension_operation(places, path, selected, arguments),
+            Self::DeleteChangedFile => delete_changed_file_operation(places, path, selected),
+            Self::StageRename => stage_rename(places, arguments),
             Self::Fetch => fetch_operation(snapshot, arguments),
             Self::Pull => pull_operation(snapshot, arguments),
             Self::Push => push_operation(snapshot, arguments),
@@ -1021,8 +1027,8 @@ impl OperationCommand {
             Self::AbortOperation => abort_operation(snapshot),
             Self::ContinueOperation => continue_operation(snapshot),
             Self::SkipCommit => skip_commit_operation(snapshot),
-            Self::KeepCurrent => resolve_conflict_operation(snapshot, path, selected, ConflictSide::Current),
-            Self::TakeIncoming => resolve_conflict_operation(snapshot, path, selected, ConflictSide::Incoming),
+            Self::KeepCurrent => resolve_conflict_operation(places, path, selected, ConflictSide::Current),
+            Self::TakeIncoming => resolve_conflict_operation(places, path, selected, ConflictSide::Incoming),
             Self::AddRemote => add_remote_operation(arguments),
             Self::EditRemote => edit_remote_operation(snapshot, arguments),
             Self::RemoveRemote => remove_remote_operation(snapshot, arguments),
@@ -1101,10 +1107,10 @@ impl OperationCommand {
 }
 
 /// Returns the operation that stages the file or folder that `path` names, or the selected row of Changes.
-fn stage_operation(snapshot: &RepositorySnapshot, path: Option<&str>, selected: &SelectedRows) -> Result<GitOperation, String> {
+fn stage_operation(places: &NamedPlaces<'_>, path: Option<&str>, selected: &SelectedRows) -> Result<GitOperation, String> {
     match path {
-        Some(path) => stage_named(snapshot, path),
-        None => stage_selected(snapshot, selected.changes.as_ref()).map(|paths| GitOperation::Stage { paths }),
+        Some(path) => stage_named(places, path),
+        None => stage_selected(places, selected.changes.as_ref()).map(|paths| GitOperation::Stage { paths }),
     }
 }
 
@@ -1115,10 +1121,10 @@ fn stage_all_operation(snapshot: &RepositorySnapshot, filter: Option<&ChangesFil
 }
 
 /// Returns the operation that unstages the file or folder that `path` names, or the selected row of Staged Changes.
-fn unstage_operation(snapshot: &RepositorySnapshot, path: Option<&str>, selected: &SelectedRows) -> Result<GitOperation, String> {
+fn unstage_operation(places: &NamedPlaces<'_>, path: Option<&str>, selected: &SelectedRows) -> Result<GitOperation, String> {
     match path {
-        Some(path) => unstage_named(snapshot, path),
-        None => unstage_selected(snapshot, selected.staged.as_ref()).map(|paths| GitOperation::Unstage { paths }),
+        Some(path) => unstage_named(places, path),
+        None => unstage_selected(places, selected.staged.as_ref()).map(|paths| GitOperation::Unstage { paths }),
     }
 }
 
@@ -1148,26 +1154,32 @@ fn set_identity_operation(arguments: &CommandArguments) -> Result<GitOperation, 
     })
 }
 
-/// Returns the operation that adds a changed file's path to `.gitignore`, and stops tracking it when `untrack` says so.
-fn ignore_operation(snapshot: &RepositorySnapshot, path: Option<&str>, selected: &SelectedRows, untrack: bool) -> Result<GitOperation, String> {
-    let (file, _) = changed_file_argument(snapshot, path, selected)?;
+/// Returns the operation that adds a changed file's path to `.gitignore`, and stops tracking it when `untrack` says so. The `.gitignore` it writes has to be
+/// one that may be used too (GITBASE-085).
+fn ignore_operation(places: &NamedPlaces<'_>, path: Option<&str>, selected: &SelectedRows, untrack: bool) -> Result<GitOperation, String> {
+    let (file, _) = changed_file_argument(places, path, selected)?;
     let entries = vec![path_pattern(&file.path)?];
-    Ok(GitOperation::Ignore { entries, untrack: untrack.then_some(file.path) })
+    let operation = GitOperation::Ignore { entries, untrack: untrack.then_some(file.path) };
+    places.check_changed_by(&operation)?;
+    Ok(operation)
 }
 
-/// Returns the operation that ignores the extension from `arguments` or from the changed file.
+/// Returns the operation that ignores the extension from `arguments` or from the changed file. The `.gitignore` it writes has to be one that may be used
+/// too (GITBASE-085).
 fn ignore_extension_operation(
-    snapshot: &RepositorySnapshot,
+    places: &NamedPlaces<'_>,
     path: Option<&str>,
     selected: &SelectedRows,
     arguments: &CommandArguments,
 ) -> Result<GitOperation, String> {
-    Ok(GitOperation::Ignore { entries: vec![ignore_extension_pattern(snapshot, path, selected, arguments)?], untrack: None })
+    let operation = GitOperation::Ignore { entries: vec![ignore_extension_pattern(places, path, selected, arguments)?], untrack: None };
+    places.check_changed_by(&operation)?;
+    Ok(operation)
 }
 
 /// Returns the operation that deletes a new changed file.
-fn delete_changed_file_operation(snapshot: &RepositorySnapshot, path: Option<&str>, selected: &SelectedRows) -> Result<GitOperation, String> {
-    let (file, section) = changed_file_argument(snapshot, path, selected)?;
+fn delete_changed_file_operation(places: &NamedPlaces<'_>, path: Option<&str>, selected: &SelectedRows) -> Result<GitOperation, String> {
+    let (file, section) = changed_file_argument(places, path, selected)?;
     if section != ChangeSection::Changes || file.kind != ChangeKind::Added {
         return Err(format!("{} is not a new file that Git does not know yet, so it cannot be deleted here.", file.path.to_shown_text()));
     }
@@ -1443,11 +1455,15 @@ pub(crate) fn delete_branch_agent_needs(
 }
 
 /// Returns the operation that replaces a file in conflict by one side's version (GITCONFLICT-022).
-fn resolve_conflict_operation(snapshot: &RepositorySnapshot, path: Option<&str>, selected: &SelectedRows, side: ConflictSide) -> Result<GitOperation, String> {
+fn resolve_conflict_operation(places: &NamedPlaces<'_>, path: Option<&str>, selected: &SelectedRows, side: ConflictSide) -> Result<GitOperation, String> {
+    let snapshot = places.snapshot();
     let place = match path {
-        Some(path) => snapshot.named_place(path)?.ok_or_else(|| "A file is needed, not the repository's folder.".to_owned())?,
+        Some(path) => places.named(path)?.ok_or_else(|| "A file is needed, not the repository's folder.".to_owned())?,
         None => match selected.unmerged.as_ref() {
-            Some(SelectedPath::At(selected_path)) => selected_path.clone(),
+            Some(SelectedPath::At(selected_path)) => {
+                places.check(Some(selected_path))?;
+                selected_path.clone()
+            }
             Some(SelectedPath::Repository) | None => return Err("No file is selected in Unmerged Changes.".to_owned()),
         },
     };
@@ -1627,14 +1643,9 @@ fn squash_operation(arguments: &CommandArguments) -> Result<GitOperation, String
 
 /// Returns the pattern of the ignored extension: the one in `arguments`, or made from the changed file that `path` or the selected row names
 /// (GITCHANGES-083).
-fn ignore_extension_pattern(
-    snapshot: &RepositorySnapshot,
-    path: Option<&str>,
-    selected: &SelectedRows,
-    arguments: &CommandArguments,
-) -> Result<String, String> {
+fn ignore_extension_pattern(places: &NamedPlaces<'_>, path: Option<&str>, selected: &SelectedRows, arguments: &CommandArguments) -> Result<String, String> {
     let Some(pattern) = arguments.get("pattern").filter(|pattern| !pattern.is_empty()) else {
-        let (file, _) = changed_file_argument(snapshot, path, selected)?;
+        let (file, _) = changed_file_argument(places, path, selected)?;
         return extension_pattern(&file.path);
     };
     if pattern.contains(['\n', '\r']) {
@@ -1650,10 +1661,11 @@ fn commit_operation(message: String, scope: CommitScope, is_amend: bool) -> GitO
 
 /// Returns the operation that undoes the changes under `path`, or of the selected row of Changes, and the files as they are in the section Changes
 /// (GITCHANGES-062).
-fn undo_changes_operation(snapshot: &RepositorySnapshot, path: Option<&str>, selected: &SelectedRows) -> Result<GitOperation, String> {
+fn undo_changes_operation(places: &NamedPlaces<'_>, path: Option<&str>, selected: &SelectedRows) -> Result<GitOperation, String> {
+    let snapshot = places.snapshot();
     let place = match path {
         Some(path) => {
-            let place = snapshot.named_place(path)?;
+            let place = places.named(path)?;
             if let Some(place) = &place
                 && !snapshot.files.iter().any(|file| file.section == ChangeSection::Changes && (&file.path == place || file.path.is_inside(place)))
             {
@@ -1661,10 +1673,11 @@ fn undo_changes_operation(snapshot: &RepositorySnapshot, path: Option<&str>, sel
             }
             place
         }
-        None => match selected.changes.as_ref().ok_or_else(|| "No row is selected in Changes.".to_owned())? {
-            SelectedPath::Repository => None,
-            SelectedPath::At(place) => Some(place.clone()),
-        },
+        None => {
+            let row = selected.changes.as_ref().ok_or_else(|| "No row is selected in Changes.".to_owned())?;
+            places.check(row.place())?;
+            row.place().cloned()
+        }
     };
     let mut restore = Vec::new();
     let mut delete = Vec::new();
@@ -1690,9 +1703,10 @@ fn undo_changes_operation(snapshot: &RepositorySnapshot, path: Option<&str>, sel
 }
 
 /// Returns the changed file that `path` names, or the selected row of the section that had the focus last, with its section.
-fn changed_file_argument(snapshot: &RepositorySnapshot, path: Option<&str>, selected: &SelectedRows) -> Result<(ChangedFile, ChangeSection), String> {
+fn changed_file_argument(places: &NamedPlaces<'_>, path: Option<&str>, selected: &SelectedRows) -> Result<(ChangedFile, ChangeSection), String> {
+    let snapshot = places.snapshot();
     let wanted = if let Some(path) = path {
-        snapshot.named_place(path)?.ok_or_else(|| "A file is needed, not the repository's folder.".to_owned())?
+        places.named(path)?.ok_or_else(|| "A file is needed, not the repository's folder.".to_owned())?
     } else {
         let section = selected
             .last_focused
@@ -1706,7 +1720,10 @@ fn changed_file_argument(snapshot: &RepositorySnapshot, path: Option<&str>, sele
             ChangeSection::Unmerged => None,
         };
         match row {
-            Some(SelectedPath::At(place)) => place.clone(),
+            Some(SelectedPath::At(place)) => {
+                places.check(Some(place))?;
+                place.clone()
+            }
             Some(SelectedPath::Repository) | None => return Err("The selected row is not a file.".to_owned()),
         }
     };
@@ -1726,12 +1743,13 @@ fn changed_file_argument(snapshot: &RepositorySnapshot, path: Option<&str>, sele
 }
 
 /// Returns the operation that stages both names of the rename that `arguments` names (GITCHANGES-066).
-fn stage_rename(snapshot: &RepositorySnapshot, arguments: &CommandArguments) -> Result<GitOperation, String> {
+fn stage_rename(places: &NamedPlaces<'_>, arguments: &CommandArguments) -> Result<GitOperation, String> {
+    let snapshot = places.snapshot();
     let (Some(old_path), Some(new_path)) = (arguments.get("oldPath"), arguments.get("path")) else {
         return Err("The old and the new path of the rename are needed.".to_owned());
     };
-    let old = snapshot.named_place(old_path)?.ok_or_else(|| format!("{old_path} is not a file of the repository."))?;
-    let new = snapshot.named_place(new_path)?.ok_or_else(|| format!("{new_path} is not a file of the repository."))?;
+    let old = places.named(old_path)?.ok_or_else(|| format!("{old_path} is not a file of the repository."))?;
+    let new = places.named(new_path)?.ok_or_else(|| format!("{new_path} is not a file of the repository."))?;
     let is_old_changed = snapshot.files.iter().any(|file| {
         (file.path == old && matches!(file.kind, ChangeKind::Deleted | ChangeKind::Renamed))
             || (file.kind == ChangeKind::Renamed && file.old_path.as_ref() == Some(&old))
@@ -1749,8 +1767,9 @@ fn stage_rename(snapshot: &RepositorySnapshot, arguments: &CommandArguments) -> 
 }
 
 /// Returns the operation that stages the file or folder that `path` names.
-fn stage_named(snapshot: &RepositorySnapshot, path: &str) -> Result<GitOperation, String> {
-    let place = snapshot.named_place(path)?;
+fn stage_named(places: &NamedPlaces<'_>, path: &str) -> Result<GitOperation, String> {
+    let snapshot = places.snapshot();
+    let place = places.named(path)?;
     // A file in conflict is staged only when it is named itself, because that marks the conflict as solved (GITCHANGES-040).
     let conflict = place.as_ref().filter(|place| snapshot.files.iter().any(|file| file.section == ChangeSection::Unmerged && file.path == **place));
     let paths = conflict.map_or_else(|| snapshot.files_at(ChangeSection::Changes, place.as_ref()), |place| vec![place.clone()]);
@@ -1758,9 +1777,10 @@ fn stage_named(snapshot: &RepositorySnapshot, path: &str) -> Result<GitOperation
 }
 
 /// Returns the operation that stages the files under the row of Changes with the path `selected`, or all of Changes when it is the repository row.
-fn stage_selected(snapshot: &RepositorySnapshot, selected: Option<&SelectedPath>) -> Result<Vec<RepositoryPath>, String> {
+fn stage_selected(places: &NamedPlaces<'_>, selected: Option<&SelectedPath>) -> Result<Vec<RepositoryPath>, String> {
     let place = selected.ok_or_else(|| "No row is selected in Changes.".to_owned())?;
-    let paths = snapshot.files_at(ChangeSection::Changes, place.place());
+    places.check(place.place())?;
+    let paths = places.snapshot().files_at(ChangeSection::Changes, place.place());
     if paths.is_empty() {
         return Err(format!("There are no changes to stage at {}.", selected_place_name(place)));
     }
@@ -1768,17 +1788,18 @@ fn stage_selected(snapshot: &RepositorySnapshot, selected: Option<&SelectedPath>
 }
 
 /// Returns the operation that unstages the file or folder that `path` names.
-fn unstage_named(snapshot: &RepositorySnapshot, path: &str) -> Result<GitOperation, String> {
-    let place = snapshot.named_place(path)?;
-    let paths = snapshot.files_at(ChangeSection::Staged, place.as_ref());
+fn unstage_named(places: &NamedPlaces<'_>, path: &str) -> Result<GitOperation, String> {
+    let place = places.named(path)?;
+    let paths = places.snapshot().files_at(ChangeSection::Staged, place.as_ref());
     if paths.is_empty() { Err(format!("Nothing is staged at {path}.")) } else { Ok(GitOperation::Unstage { paths }) }
 }
 
 /// Returns the operation that unstages the files under the row of Staged Changes with the path `selected`, or all of Staged Changes when it is the
 /// repository row.
-fn unstage_selected(snapshot: &RepositorySnapshot, selected: Option<&SelectedPath>) -> Result<Vec<RepositoryPath>, String> {
+fn unstage_selected(places: &NamedPlaces<'_>, selected: Option<&SelectedPath>) -> Result<Vec<RepositoryPath>, String> {
     let place = selected.ok_or_else(|| "No row is selected in Staged Changes.".to_owned())?;
-    let paths = snapshot.files_at(ChangeSection::Staged, place.place());
+    places.check(place.place())?;
+    let paths = places.snapshot().files_at(ChangeSection::Staged, place.place());
     if paths.is_empty() {
         return Err(format!("Nothing is staged at {}.", selected_place_name(place)));
     }

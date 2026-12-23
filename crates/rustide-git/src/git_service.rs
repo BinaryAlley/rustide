@@ -15,7 +15,8 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
     AgentPermissions, BackgroundDrop, CHANGE_CLOSED_FILES, ClosedFolder, ClosedFolders, CommandAgentNeeds, CommandDispatcher, CommandHandler, CommandRunCheck,
-    DocumentEntry, DocumentWell, ExitWork, GIT_FOLDER_REFUSAL, MaybeStartingCommandHandler, OutputService, Question, QuestionId, QuestionService, RUN_PROGRAMS,
+    DocumentEntry, DocumentWell, ExitWork, FileAccess, GIT_FOLDER_REFUSAL, MaybeStartingCommandHandler, OutputService, Question, QuestionId, QuestionService,
+    RUN_PROGRAMS,
     RecentSolutions, RenamedFiles, Setting, SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, ToolbarButtonBounds,
     drop_in_background, follow_changed_files, refresh_main_window_overlays, register_exit_work,
 };
@@ -893,12 +894,14 @@ impl GitService {
     }
 
     /// Switches the Git parts to the repository whose top folder is at `path`, which has to be absolute and known to Rustide (GITBAR-013, GITBASE-093).
-    /// Choosing the solution's own repository switches back to it; choosing another repository closes the picker and reads it anew.
+    /// Choosing the solution's own repository switches back to it; choosing another repository closes the picker and reads it anew. An agent is refused a
+    /// repository whose top folder lies outside the folders it may use, before anything is said about what is there (GITBASE-085).
     pub(crate) fn switch_repository(&mut self, path: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
         let requested = Path::new(path);
         if !requested.is_absolute() {
             return Err(format!("The path has to be absolute, and \"{path}\" is not."));
         }
+        FileAccess::now(context).check(requested, None)?;
         if self.folder.is_none() {
             return Err("No solution is open.".to_owned());
         }
@@ -2219,6 +2222,14 @@ impl GitService {
             StatusMessage::set(context, "Nothing was done, because another solution or repository was opened meanwhile.");
             return;
         }
+        if let Some((refusal, _)) = self.refused_answer(&wanted, context) {
+            // The question stays with the person who started it: it is asked again as it was, and the status bar says why nothing was done (GITBASE-085).
+            if let Err(problem) = self.ask_confirmation(wanted, asked.clone(), saves_documents, context) {
+                tracing::debug!(%problem, "a question could not be asked again after an agent's answer to it was refused");
+            }
+            StatusMessage::set(context, refusal);
+            return;
+        }
         let mut requested = match self.check_command(wanted.command, context).and_then(|()| self.request(&wanted, context)) {
             Ok(requested) => requested,
             Err(problem) => {
@@ -2288,9 +2299,37 @@ impl GitService {
         }
     }
 
-    /// Returns the operation that `wanted` stands for in the repository as it is now, with the documents that have to be saved first.
-    #[expect(clippy::too_many_lines, reason = "the operation is built from all its arguments and checked in one place, which reads best in order")]
+    /// Returns the operation that `wanted` stands for in the repository as it is now, with the documents that have to be saved first. The paths it names
+    /// have to be such that whoever runs the command or answers its question now may name them (GITBASE-085). When the work goes on later by itself, after
+    /// documents were saved or commits were counted, they are those of the agent that asked for it.
     fn request(&mut self, wanted: &WantedOperation, context: &mut Context<'_, Self>) -> Result<RequestedOperation, String> {
+        let now = FileAccess::now(context);
+        let access = if now.is_unrestricted() && matches!(wanted.origin, CommandOrigin::Agent(_)) {
+            CommandDispatcher::run_for(context, wanted.origin, |agent_app| FileAccess::now(agent_app))
+        } else {
+            now
+        };
+        self.request_with(wanted, &access, context)
+    }
+
+    /// Returns why the agent that answers a question now may not have what `wanted` says done, when a person asked for it and may: an agent's answer is
+    /// checked as its own command would be (GITBASE-085). With it comes the operation as the person would get it, for asking the question again. It returns
+    /// `None` when the answer is followed as every other one.
+    fn refused_answer(&mut self, wanted: &WantedOperation, context: &mut Context<'_, Self>) -> Option<(String, RequestedOperation)> {
+        let answering = FileAccess::now(context);
+        if answering.is_unrestricted() || matches!(wanted.origin, CommandOrigin::Agent(_)) {
+            return None;
+        }
+        let refusal = self.request_with(wanted, &answering, context).err()?;
+        let asking = CommandDispatcher::run_for(context, wanted.origin, |asking_app| FileAccess::now(asking_app));
+        let requested = self.request_with(wanted, &asking, context).ok()?;
+        Some((refusal, requested))
+    }
+
+    /// Returns the operation that `wanted` stands for in the repository as it is now, with the documents that have to be saved first, for somebody who may
+    /// use the files that `access` says.
+    #[expect(clippy::too_many_lines, reason = "the operation is built from all its arguments and checked in one place, which reads best in order")]
+    fn request_with(&mut self, wanted: &WantedOperation, access: &FileAccess, context: &mut Context<'_, Self>) -> Result<RequestedOperation, String> {
         let state = Arc::clone(&self.state);
         let snapshot = state.usable_snapshot()?;
         let is_commit = matches!(wanted.command.kind(), OperationKind::Commit | OperationKind::CommitAndPush | OperationKind::CommitAndSync);
@@ -2325,6 +2364,7 @@ impl GitService {
                     .filter(|dropped| dropped.top_folder == snapshot.top_folder)
                     .map(|dropped| (dropped.stash.id.clone(), dropped.stash.subject.clone())),
                 commits_after_merge: SettingsRegistry::get(context, &COMMIT_CHANGES_AFTER_MERGE),
+                access,
             },
         )?;
         self.check_branch_argument(wanted.command, snapshot, &wanted.arguments)?;
@@ -2562,6 +2602,17 @@ impl GitService {
     fn follow_answer(&mut self, wanted: WantedOperation, asked: &BTreeSet<PathBuf>, answer: &str, context: &mut Context<'_, Self>) {
         self.question = None;
         if answer == CANCEL.id {
+            return;
+        }
+        if let Some((refusal, requested)) = self.refused_answer(&wanted, context) {
+            // The question stays with the person who started it: it is asked again for the documents that are unsaved now, nothing is saved, and the
+            // status bar says why nothing was done (GITBASE-085).
+            if !requested.documents.is_empty()
+                && let Err(problem) = self.ask(wanted, &requested.documents, context)
+            {
+                tracing::debug!(%problem, "a question could not be asked again after an agent's answer to it was refused");
+            }
+            StatusMessage::set(context, refusal);
             return;
         }
         if answer != SAVE.id {
