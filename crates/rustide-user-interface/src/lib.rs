@@ -149,6 +149,7 @@ mod options_setting;
 mod options_text;
 mod options_tree;
 mod options_window;
+mod origin_in_force;
 mod output_commands;
 mod output_place;
 mod output_reading;

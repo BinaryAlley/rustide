@@ -15,6 +15,7 @@ use rustide_commands::{
 use crate::{
     AgentPermissions, ExitProgress, QuestionService, StatusMessage, ToolWindowId,
     exiting::{EXITING_MESSAGE, exit_progress},
+    origin_in_force::OriginInForce,
 };
 
 /// What runs when a command is run: it gets the command's arguments and returns why it could not run, if it could
@@ -118,8 +119,8 @@ pub struct CommandDispatcher {
     agent_needs: HashMap<CommandId, CommandAgentNeeds>,
     /// What is told before the user's commands run.
     user_command_listeners: Vec<UserCommandListener>,
-    /// On whose behalf commands run now; `None` while none does.
-    origin: Option<CommandOrigin>,
+    /// On whose behalf commands run now.
+    origin: Rc<OriginInForce>,
     /// How many commands were kept from agents so far.
     refusal_count: u64,
     /// Why the last of them did not run.
@@ -271,15 +272,13 @@ impl CommandDispatcher {
     /// Runs `work`, with every command in it, on behalf of `origin`, and returns what it returns. Automation does this for each request of an agent, and a
     /// feature for what it finishes later than the command that started it.
     pub fn run_for<T>(app: &mut App, origin: CommandOrigin, work: impl FnOnce(&mut App) -> T) -> T {
-        let earlier = app.default_global::<Self>().origin.replace(origin);
-        let result = work(app);
-        app.default_global::<Self>().origin = earlier;
-        result
+        let in_force = Self::origin_in_force(app);
+        in_force.run_for(app, origin, work)
     }
 
     /// Returns on whose behalf commands run now: the user, an agent, or Rustide itself while no command runs.
     pub fn origin(app: &App) -> CommandOrigin {
-        app.try_global::<Self>().and_then(|dispatcher| dispatcher.origin).unwrap_or(CommandOrigin::Rustide)
+        app.try_global::<Self>().and_then(|dispatcher| dispatcher.origin.current()).unwrap_or(CommandOrigin::Rustide)
     }
 
     /// Makes the command `id` run only while `enablement` says it can; it replaces an earlier enablement of the same
@@ -399,7 +398,7 @@ impl CommandDispatcher {
     /// is. Its outcome, and that of the command that ran it, is [`CommandOutcome::Failed`] with the reason, and the log notes it. This is the one place that
     /// checks what agents may do (ADR 0006, point 5), before anything else is looked at.
     pub fn run(id: CommandId, arguments: &CommandArguments, app: &mut App) -> CommandOutcome {
-        let origin = app.try_global::<Self>().and_then(|dispatcher| dispatcher.origin).unwrap_or(CommandOrigin::User);
+        let origin = app.try_global::<Self>().and_then(|dispatcher| dispatcher.origin.current()).unwrap_or(CommandOrigin::User);
         Self::run_for(app, origin, |origin_app| {
             if let Err(message) = Self::check_is_allowed(origin, id, arguments, origin_app) {
                 tracing::warn!(%id, message, "a command was refused to an AI agent");
@@ -484,6 +483,14 @@ impl CommandDispatcher {
             CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } | CommandOutcome::Unknown => {}
         }
         outcome
+    }
+
+    /// Returns the value that says on whose behalf what runs in `app` runs.
+    fn origin_in_force(app: &mut App) -> Rc<OriginInForce> {
+        if let Some(dispatcher) = app.try_global::<Self>() {
+            return Rc::clone(&dispatcher.origin);
+        }
+        Rc::clone(&app.default_global::<Self>().origin)
     }
 
     /// Returns why running `command` with `arguments` does nothing right now, if it does not: it has nothing to do, or it is disabled and no argument names
