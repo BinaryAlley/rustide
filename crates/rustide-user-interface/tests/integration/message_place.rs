@@ -248,9 +248,9 @@ fn reached_in(shell: &FileCommandShell, path: &Path) -> Option<Reached> {
     shell.context.read(|app| shell.documents.read(app).find(path).map(|entry| (entry.selected_range(app), entry.caret_position(app))))
 }
 
-/// Covers GODEF-002: going to a name opens its file and selects the name with the caret at its start, where going to a place leaves the caret at its end.
+/// Covers GODEF-002: going to a name opens its file and puts the caret before the name with nothing selected, where going to a place selects it.
 #[test]
-fn open_at_name_when_the_document_opens_should_select_the_name_with_the_caret_at_its_start() {
+fn open_at_name_when_the_document_opens_should_put_the_caret_before_the_name_and_select_nothing() {
     // Arrange
     let (shell, _) = shell_that_selects(false).expect("the shell can be set up");
     let path = env::temp_dir().join("Shelf.named");
@@ -265,7 +265,7 @@ fn open_at_name_when_the_document_opens_should_select_the_name_with_the_caret_at
     // Assert
     assert_eq!((to_name, to_place), (Ok(()), Ok(())));
     assert_eq!(shell.tabs(), (vec![path.clone()], Some(path)), "the file is open once, and in front");
-    assert_eq!(at_name, Some((Some(selected.clone()), Some(selected.start))));
+    assert_eq!(at_name, Some((Some(selected.start..selected.start), Some(selected.start))));
     assert_eq!(at_place, Some((Some(selected.clone()), Some(selected.end))), "a place that is no name keeps the caret at its end");
 }
 
@@ -285,10 +285,10 @@ fn open_at_name_when_the_name_is_empty_should_put_the_caret_there() {
     assert_eq!(reached_in(&shell, &path), Some((Some(selected.start..selected.start), Some(selected.start))));
 }
 
-/// Covers GODEF-002 and OUTPUT-050: while the file of the name is still being read nothing is selected, and once it has been read the name is, with the
-/// caret at its start as well.
+/// Covers GODEF-002 and OUTPUT-050: while the file of the name is still being read there is no caret, and once it has been read the caret stands before the
+/// name with nothing selected.
 #[test]
-fn open_at_name_when_the_document_is_loading_should_select_the_name_once_it_has_loaded() {
+fn open_at_name_when_the_document_is_loading_should_put_the_caret_before_the_name_once_it_has_loaded() {
     // Arrange
     let (shell, created) = shell_that_selects(true).expect("the shell can be set up");
     let path = env::temp_dir().join("Shelf.named");
@@ -304,7 +304,7 @@ fn open_at_name_when_the_document_is_loading_should_select_the_name_once_it_has_
     // Assert
     assert_eq!(outcome, Ok(()));
     assert_eq!(while_loading, Some((None, None)));
-    assert_eq!(reached_in(&shell, &path), Some((Some(selected.clone()), Some(selected.start))));
+    assert_eq!(reached_in(&shell, &path), Some((Some(selected.start..selected.start), Some(selected.start))));
 }
 
 /// Covers GODEF-002: a name in a file that no editor opens, or whose path is not absolute, opens nothing, and the caller is told why.

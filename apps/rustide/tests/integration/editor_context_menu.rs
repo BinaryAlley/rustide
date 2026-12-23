@@ -96,9 +96,9 @@ fn answer_request_when_reading_the_context_menu_should_list_its_commands_and_omi
 }
 
 /// Covers EDCTX-001, GODEF-001, GODEF-002 and GODEF-006: an agent runs Go To Definition through automation, which opens the target file through the document
-/// well and selects the name there.
+/// well and puts the caret before the name there.
 #[test]
-fn answer_request_when_going_to_definition_should_open_the_target_and_select_the_name() {
+fn answer_request_when_going_to_definition_should_open_the_target_with_the_caret_before_the_name() {
     // Arrange
     let shell = EditShell::new().expect("the workbench opens");
     let service = Arc::new(FakeLanguageService::default());
@@ -137,6 +137,6 @@ fn answer_request_when_going_to_definition_should_open_the_target_and_select_the
         .cloned()
         .unwrap_or_default();
     let selection = target_document.pointer("/state/selection").cloned().unwrap_or_default();
-    assert_eq!((selection.get("anchor").and_then(Value::as_u64), selection.get("head").and_then(Value::as_u64)), (Some(12), Some(6)));
+    assert_eq!((selection.get("anchor").and_then(Value::as_u64), selection.get("head").and_then(Value::as_u64)), (Some(6), Some(6)));
     assert_eq!(service.symbol_location_calls().len(), 1);
 }

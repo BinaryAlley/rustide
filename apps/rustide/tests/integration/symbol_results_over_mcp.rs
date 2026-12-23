@@ -56,17 +56,15 @@ fn run_command_when_an_agent_goes_to_implementation_should_show_and_drive_the_re
     let (source_path, target_path) = (source.to_string_lossy().into_owned(), target.to_string_lossy().into_owned());
     let part = |text: &str, classification: Option<Classification>| DescriptionPart { text: text.to_owned(), classification };
     service.set_symbol_name("IShelf");
-    service.set_symbol_locations(
-        SymbolRelation::Implementation,
-        vec![SymbolLocation {
-            path: target,
-            start_line: 1,
-            start_column: 7,
-            end_line: 1,
-            end_column: 12,
-            code: vec![part("class", Some(Classification::KEYWORD)), part(" ", None), part("Shelf", Some(Classification::TYPE_CLASS))],
-        }],
-    );
+    let found_place = SymbolLocation {
+        path: target,
+        start_line: 1,
+        start_column: 7,
+        end_line: 1,
+        end_column: 12,
+        code: vec![part("class", Some(Classification::KEYWORD)), part(" ", None), part("Shelf", Some(Classification::TYPE_CLASS))],
+    };
+    service.set_symbol_locations(SymbolRelation::Implementation, vec![found_place.clone(), found_place]);
     let agent = shell.attach().expect("an agent can attach");
     let opened_source = shell.run_as(&agent, "file.open-file", &[("path", &source_path)]);
     shell.settle();

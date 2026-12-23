@@ -130,10 +130,9 @@ fn symbol_navigation_when_the_document_is_still_loading_should_fail_with_a_messa
     }
 }
 
-/// Covers GODEF-002: the caret stands at the end of the selected name, not at its start as the requirement says; the tests that came with the feature
-/// expect the end too, as an anchor of 6 and a head of 12.
+/// Covers GODEF-002: the caret stands before the first character of the name, and nothing is selected.
 #[test]
-fn go_to_definition_when_the_place_spans_a_name_should_select_it_and_put_the_caret_at_its_start() {
+fn go_to_definition_when_the_place_spans_a_name_should_put_the_caret_before_it_and_select_nothing() {
     // Arrange
     let (fixture, service) = shell().expect("the shell can be set up");
     let target = fixture.file("Target.cs", "class Target;\n").expect("the target file can be written");
@@ -146,9 +145,7 @@ fn go_to_definition_when_the_place_spans_a_name_should_select_it_and_put_the_car
     fixture.settle();
 
     // Assert
-    let (anchor, head) = fixture.selection();
-    assert_eq!((anchor.min(head), anchor.max(head)), (6, 12), "the name Target is selected");
-    assert_eq!(head, 6, "the caret is at the start of the name");
+    assert_eq!(fixture.selection(), (6, 6), "the caret is before the name Target, and nothing is selected");
 }
 
 /// Covers GODEF-002: a file that is open already is brought to the front, and no second copy of it opens.
@@ -427,9 +424,10 @@ fn pointer_down_when_a_click_carries_the_chosen_modifier_should_run_the_command_
     }
 }
 
-/// Covers GODEF-013: the returned columns count UTF-16 code units, so the name is selected also behind characters of two and of four bytes on its line.
+/// Covers GODEF-013: the returned columns count UTF-16 code units, so the caret is before the name also behind characters of two and of four bytes on its
+/// line.
 #[test]
-fn go_to_definition_when_characters_that_are_not_ascii_stand_before_the_name_should_select_the_name() {
+fn go_to_definition_when_characters_that_are_not_ascii_stand_before_the_name_should_put_the_caret_before_the_name() {
     // Arrange
     let (fixture, service) = shell().expect("the shell can be set up");
     let text = "/* é𝄞 */ class Target;\n";
@@ -443,7 +441,6 @@ fn go_to_definition_when_characters_that_are_not_ascii_stand_before_the_name_sho
     fixture.settle();
 
     // Assert
-    let (anchor, head) = fixture.selection();
     assert_eq!(fixture.active_path(), Some(target.to_string_lossy().into_owned()));
-    assert_eq!((anchor.min(head), anchor.max(head)), (name_start, name_start + 6));
+    assert_eq!(fixture.selection(), (name_start, name_start));
 }

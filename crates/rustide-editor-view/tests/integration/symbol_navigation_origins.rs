@@ -345,7 +345,7 @@ fn simulate_keystrokes_when_a_person_opens_a_place_of_results_that_an_agent_aske
         let mut shell = MeetingShell::new().expect("the shell can be set up");
         let vault = shell.vault();
         shell.service.set_symbol_name("Hidden");
-        shell.service.set_symbol_locations(SymbolRelation::Implementation, vec![place(&vault, "class Hidden")]);
+        shell.service.set_symbol_locations(SymbolRelation::Implementation, vec![place(&vault, "class Hidden"), place(&vault, "class Hidden")]);
         shell.run_for_the_agent("edit.go-to-implementation", &[]);
         let mut window = shell.fixture.open_dock_window();
 

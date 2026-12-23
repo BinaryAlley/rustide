@@ -160,7 +160,7 @@ fn symbol_results_select_when_the_selection_is_only_toggle_or_range_should_make_
         assert_eq!(fixture.run("symbol-results.open", &[]), CommandOutcome::Completed, "{selection}");
         fixture.settle();
         assert_eq!(fixture.active_path(), Some(places), "{selection}");
-        assert_eq!(fixture.selection(), (28, 31), "{selection}: the name Six on line 3 is selected");
+        assert_eq!(fixture.selection(), (28, 28), "{selection}: the caret is before the name Six on line 3");
     }
 }
 
@@ -218,7 +218,7 @@ fn symbol_results_open_when_the_group_of_the_selected_place_is_collapsed_should_
     assert!(matches!(without_a_row, CommandOutcome::Failed { .. }), "{without_a_row:?}");
     assert_eq!(after_without_a_row, before);
     assert_eq!(with_a_row, CommandOutcome::Completed);
-    assert_eq!((fixture.active_path(), fixture.selection()), (Some(places), (17, 20)), "the name Two on line 2 is selected");
+    assert_eq!((fixture.active_path(), fixture.selection()), (Some(places), (17, 17)), "the caret is before the name Two on line 2");
 }
 
 /// Covers GODEF-004 and GODEF-014: new results expand every group and select nothing, whatever was collapsed and selected before.
@@ -228,9 +228,9 @@ fn go_to_implementation_when_new_results_replace_old_ones_should_expand_the_grou
     let (fixture, service, _) = shell_with_results().expect("the shell can be set up");
     fixture.run("symbol-results.select", &[("row", "2")]);
     fixture.run("symbol-results.toggle-group", &[("project", GROUP)]);
-    let other = fixture.file("Other.cs", "class Ten;\n").expect("the file can be written");
+    let other = fixture.file("Other.cs", "class Ten;\nclass Won;\n").expect("the file can be written");
     service.set_symbol_name("Other");
-    service.set_symbol_locations(SymbolRelation::Implementation, vec![location(&other, 1, "class Ten")]);
+    service.set_symbol_locations(SymbolRelation::Implementation, vec![location(&other, 1, "class Ten"), location(&other, 2, "class Won")]);
 
     // Act
     let outcome = fixture.run("edit.go-to-implementation", &[]);
@@ -240,9 +240,9 @@ fn go_to_implementation_when_new_results_replace_old_ones_should_expand_the_grou
     let state = results_state(&fixture);
     assert_eq!(outcome, CommandOutcome::Completed);
     assert_eq!(state.get("symbol"), Some(&json!("Other")));
-    assert_eq!(state.pointer("/groups/0/count"), Some(&json!(1)));
+    assert_eq!(state.pointer("/groups/0/count"), Some(&json!(2)));
     assert_eq!((is_collapsed(&fixture), selected_row(&fixture)), (json!(false), Value::Null));
-    assert_eq!(state.get("locations").and_then(Value::as_array).map(Vec::len), Some(1));
+    assert_eq!(state.get("locations").and_then(Value::as_array).map(Vec::len), Some(2));
 }
 
 /// Covers GODEF-004: a single click on a place selects it and opens nothing, and Enter then opens its file at the place.
@@ -262,7 +262,7 @@ fn simulate_keystrokes_when_enter_is_pressed_on_a_place_that_a_click_selected_sh
 
     // Assert
     assert_eq!(after_the_click, (json!(1), before), "the click selects the second place and opens nothing");
-    assert_eq!((fixture.active_path(), fixture.selection()), (Some(places), (17, 20)), "Enter opens the place: the name Two on line 2 is selected");
+    assert_eq!((fixture.active_path(), fixture.selection()), (Some(places), (17, 17)), "Enter opens the place, with the caret before the name Two on line 2");
 }
 
 /// Covers GODEF-004: a single click on a heading selects it and collapses nothing; Enter on it collapses its rows, Enter again expands them, and a

@@ -70,7 +70,7 @@ fn go_to_implementation_when_the_results_window_was_closed_or_auto_hidden_should
         let target = fixture.file("Target.cs", TARGET).expect("the file can be written");
         fixture.open("Use.cs", USE).expect("the file opens");
         fixture.run("editor.set-selection", &[("anchor", "12"), ("head", "12")]);
-        service.set_symbol_locations(SymbolRelation::Implementation, vec![location(&target)]);
+        service.set_symbol_locations(SymbolRelation::Implementation, vec![location(&target), location(&target)]);
         fixture.run("edit.go-to-implementation", &[]);
         let was_shown_at_first = is_results_window_shown(&fixture);
         put_the_results_window_away(&fixture, put_away).expect("the window can be put away");

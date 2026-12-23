@@ -24,7 +24,8 @@ fn location(path: &Path) -> SymbolLocation {
 }
 
 /// Returns a shell with its language service, in which `Use.cs` is open with the caret in the name `Target`, and the paths of `Use.cs` and of
-/// `Target.cs`, which the language service names as the place of every definition, base and implementation once it answers. Its answers are held.
+/// `Target.cs`, which the language service names as the place of every definition, base and implementation once it answers, twice so that implementations are
+/// listed (GODEF-004). Its answers are held.
 ///
 /// # Errors
 ///
@@ -37,7 +38,7 @@ fn shell_that_waits() -> Result<(EditorFixture, Arc<FakeLanguageService>, String
     let source = fixture.open("Use.cs", USE)?;
     fixture.run("editor.set-selection", &[("anchor", "12"), ("head", "12")]);
     for relation in [SymbolRelation::Definition, SymbolRelation::Base, SymbolRelation::Implementation] {
-        service.set_symbol_locations(relation, vec![location(&target)]);
+        service.set_symbol_locations(relation, vec![location(&target), location(&target)]);
     }
     service.hold_symbol_locations();
     Ok((fixture, service, source.to_string_lossy().into_owned(), target.to_string_lossy().into_owned()))

@@ -83,7 +83,7 @@ fn render_when_go_to_implementation_finds_places_should_show_them_in_the_results
     assert_eq!(rows.get(1).and_then(|row| row.get("line")), Some(&json!("1")));
     assert_eq!(rows.get(1).and_then(|row| row.get("col")), Some(&json!("7")));
     assert_eq!(fixture.active_path(), Some(first.to_string_lossy().into_owned()), "the double-clicked place opens");
-    assert_eq!(fixture.selection(), (6, 9), "the name One is selected");
+    assert_eq!(fixture.selection(), (6, 6), "the caret is before the name One");
 }
 
 /// Covers GODEF-004, GODEF-014 and DOCK-047: until its first results the window has the name it was registered with, and afterwards its tab is named

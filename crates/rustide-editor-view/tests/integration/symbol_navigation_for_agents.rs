@@ -256,7 +256,7 @@ fn symbol_results_open_when_an_agent_opens_a_place_outside_its_folders_should_sh
         let shell = AgentShell::new().expect("the shell can be set up");
         let path = shell.path_to_the_vault(way).expect("the file can be named");
         shell.service.set_symbol_name("Hidden");
-        shell.service.set_symbol_locations(SymbolRelation::Implementation, vec![place(&path, "class Hidden")]);
+        shell.service.set_symbol_locations(SymbolRelation::Implementation, vec![place(&path, "class Hidden"), place(&path, "class Hidden")]);
         shell.run_for(CommandOrigin::User, "edit.go-to-implementation", &[]);
 
         // Act
@@ -274,7 +274,7 @@ fn symbol_results_open_when_an_agent_opens_a_place_outside_its_folders_should_fa
     // Arrange
     let shell = AgentShell::new().expect("the shell can be set up");
     shell.service.set_symbol_name("Hidden");
-    shell.service.set_symbol_locations(SymbolRelation::Implementation, vec![place(&shell.vault(), "class Hidden")]);
+    shell.service.set_symbol_locations(SymbolRelation::Implementation, vec![place(&shell.vault(), "class Hidden"), place(&shell.vault(), "class Hidden")]);
     shell.run_for(CommandOrigin::User, "edit.go-to-implementation", &[]);
     let before = (shell.open_documents(), shell.fixture.active_path(), shell.fixture.selection());
 

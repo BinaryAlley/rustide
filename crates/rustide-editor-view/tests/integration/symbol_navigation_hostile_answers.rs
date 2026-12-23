@@ -255,7 +255,8 @@ fn symbol_results_open_when_the_path_of_the_place_is_not_absolute_should_fail_an
         // Arrange
         let (fixture, service, source) = shell_with_use_open().expect("the shell can be set up");
         service.set_symbol_name("Target");
-        service.set_symbol_locations(SymbolRelation::Implementation, vec![place(&path, (1, 7), (1, 13), "class Target")]);
+        let found = place(&path, (1, 7), (1, 13), "class Target");
+        service.set_symbol_locations(SymbolRelation::Implementation, vec![found.clone(), found]);
         fixture.run("edit.go-to-implementation", &[]);
         fixture.settle();
 
