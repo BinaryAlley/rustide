@@ -114,8 +114,8 @@ impl EditorView {
     }
 
     /// Returns the text area with its change-mark tooltips and the corner box around it, painted with `paint` (EDITOR-133). Of a split editor, the pane
-    /// with the focus has the corner box, and the wheel scrolls the pane that the pointer is over (SPLIT-011, SPLIT-015). A press in the text of either pane
-    /// gives the editor the keyboard focus, and the keys are bound in the same contexts whichever pane the focus came through.
+    /// with the focus has the corner box, and the wheel scrolls or zooms the pane that the pointer is over (SPLIT-011, SPLIT-015, SPLIT-022). A press in the
+    /// text of either pane gives the editor the keyboard focus, and the keys are bound in the same contexts whichever pane the focus came through.
     fn render_text_container(
         &mut self,
         paint: EditorPaint,

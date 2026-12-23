@@ -5,9 +5,9 @@ use std::{cell::Cell, mem, rc::Rc};
 
 use gpui::{App, Bounds, Context, Entity, Pixels, Subscription};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
-use rustide_editor::{PaneCarets, Selections};
+use rustide_editor::{PaneCarets, Selections, ZoomLevel};
 use rustide_text::{LineIndex, TextSnapshot};
-use rustide_user_interface::{CommandDispatcher, GroupPlace, MenuGroup, TextField, TextSurfaceFocus, register_menu_group};
+use rustide_user_interface::{ActiveTheme, CommandDispatcher, GroupPlace, MenuGroup, TextField, TextSurfaceFocus, register_menu_group};
 use serde_json::{Value, json};
 
 use crate::{
@@ -166,6 +166,12 @@ struct KeptPane {
     scroll_bar_change_marks: ScrollBarMarks,
     /// The zoom box of the pane's bottom bar and the subscription to what it reports.
     zoom_field: (Entity<TextField>, Subscription),
+    /// The zoom of the pane, which is its own (SPLIT-022).
+    zoom: ZoomLevel,
+    /// How high a hint is at that zoom, in heights of a row, as it was drawn last.
+    hint_height: f32,
+    /// Wheel movement with Ctrl over the pane not yet making a whole notch of zoom.
+    wheel_zoom_notches: f32,
     /// The line at the top of the pane, which tells where the pane is when lines above it come or go (SPLIT-012); `None` for a pane at the beginning.
     top_line: Option<TopLine>,
 }
@@ -181,9 +187,9 @@ impl EditorView {
         self.split.as_ref().is_none_or(|split| !split.is_exchanged)
     }
 
-    /// Makes the editor's own fields those of the other pane and keeps the ones it had, so that everything that draws, scrolls and edits a pane does so
-    /// for the other one. Each pane stays at its lines and its carets stay at their text, whatever the other one changed meanwhile (SPLIT-012). An editor that
-    /// is not split stays as it is.
+    /// Makes the editor's own fields those of the other pane and keeps the ones it had, so that everything that draws, scrolls, zooms and edits a pane does
+    /// so for the other one. Each pane stays at its lines and its carets stay at their text, whatever the other one changed meanwhile (SPLIT-012), and each
+    /// has its own zoom, which is the model's while the editor's own fields are about that pane (SPLIT-022). An editor that is not split stays as it is.
     pub(crate) fn exchange_panes(&mut self) {
         let Some(mut split) = self.split.take() else { return };
         let top_line = self.top_line();
@@ -195,10 +201,14 @@ impl EditorView {
         mem::swap(&mut self.text_bounds, &mut kept.text_bounds);
         mem::swap(&mut self.geometry, &mut kept.geometry);
         mem::swap(&mut self.zoom_field, &mut kept.zoom_field);
+        mem::swap(&mut self.hint_height, &mut kept.hint_height);
+        mem::swap(&mut self.wheel_zoom_notches, &mut kept.wheel_zoom_notches);
         self.horizontal_scroll_bar.exchange_drawn(&mut kept.horizontal_scroll_bar);
         self.change_tracking.exchange_scroll_bar_marks(&mut kept.scroll_bar_change_marks);
         if let Ok(model) = self.model_mut() {
             model.exchange_carets(&mut kept.carets);
+            let zoom = model.zoom();
+            model.set_zoom(mem::replace(&mut kept.zoom, zoom));
         }
         let top_line = mem::replace(&mut kept.top_line, top_line);
         split.is_exchanged = !split.is_exchanged;
@@ -214,6 +224,8 @@ impl EditorView {
         }
         self.close_completion(context);
         self.close_information(context);
+        // The list of a zoom box is that of its pane, so a level chosen from it must not go to the pane that has the focus now (SPLIT-022).
+        self.zoom_menu = None;
         self.drag = None;
         self.marked = None;
         self.exchange_panes();
@@ -251,6 +263,13 @@ impl EditorView {
         }
     }
 
+    /// Returns the zoom of the pane that shows the editor embedded in this one, which is the zoom that the rows of its room are counted at (PEEK-004,
+    /// SPLIT-022): that of the editor while it is one pane, and `None` while its text is not open.
+    pub(crate) fn zoom_of_embedded_pane(&self) -> Option<ZoomLevel> {
+        let own = self.model()?.zoom();
+        Some(self.split.as_ref().filter(|split| split.embedded_in != split.held()).map_or(own, |split| split.kept.zoom))
+    }
+
     /// Returns `state`, what automation shows of the document, with the split added (SPLIT-021).
     pub(crate) fn with_split(&self, mut state: Value) -> Value {
         if let Some(fields) = state.as_object_mut() {
@@ -265,12 +284,18 @@ impl EditorView {
         let snapshot = model.snapshot();
         let display = model.outlining().display_map();
         let held = split.held();
-        let own = PaneState { selections: model.selections().clone(), first_line: display.line_of_row(self.row_at_top()), scroll_left: self.scroll_left };
+        let own = PaneState {
+            selections: model.selections().clone(),
+            first_line: display.line_of_row(self.row_at_top()),
+            scroll_left: self.scroll_left,
+            zoom: model.zoom(),
+        };
         let kept_top = split.kept.top_line.and_then(|(version, start, _)| line_now(model, version, start)).unwrap_or_default();
         let kept = PaneState {
             selections: model.selections_of(&split.kept.carets),
             first_line: display.line_of_row(display.row_of_line(kept_top)),
             scroll_left: split.kept.scroll_left,
+            zoom: split.kept.zoom,
         };
         let (upper, lower) = if held == SplitPane::Upper { (own, kept) } else { (kept, own) };
         let pane = |pane: SplitPane, of_pane: &PaneState| of_pane.to_json(pane, pane == split.focused, &snapshot);
@@ -282,10 +307,12 @@ impl EditorView {
     }
 
     /// Splits the editor: the new pane is the upper one, at the beginning of the text, and the editor as it is becomes the lower one, with the focus
-    /// (SPLIT-005). The upper pane gets `share` of the height, or half of it.
+    /// (SPLIT-005). The new pane starts at the zoom of the editor, which the lower pane keeps (SPLIT-023). The upper pane gets `share` of the height, or
+    /// half of it.
     fn split_in_two(&mut self, share: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let share = share.map_or(Ok(HALF), parse_share)?;
-        let version = self.model_mut()?.version();
+        let model = self.model_mut()?;
+        let (version, zoom) = (model.version(), model.zoom());
         if self.split.is_some() {
             return Err(format!("{} is split already.", self.file_path().display()));
         }
@@ -300,6 +327,9 @@ impl EditorView {
             horizontal_scroll_bar: DrawnScrollBar::default(),
             scroll_bar_change_marks: ScrollBarMarks::default(),
             zoom_field: Self::new_zoom_field(context),
+            zoom,
+            hint_height: self.hint_height,
+            wheel_zoom_notches: 0.0,
             top_line: None,
         };
         let area = Rc::new(Cell::new(self.panes_area(context)));
@@ -310,7 +340,7 @@ impl EditorView {
     }
 
     /// Makes the editor one pane again: the pane called `keep` stays, or the one with the focus, and what the other one had of its own is forgotten
-    /// (SPLIT-018).
+    /// (SPLIT-018). The pane that stays keeps its zoom (SPLIT-024), and the room of an embedded editor gets the rows that it takes at that zoom.
     fn remove_split(&mut self, keep: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let focused = self.split.as_ref().map(EditorSplit::focused).ok_or_else(|| self.not_split())?;
         let keep = match keep {
@@ -320,6 +350,7 @@ impl EditorView {
         self.focus_pane(keep, context);
         self.split = None;
         self.split_drag = None;
+        self.fit_embedded(&ActiveTheme::of(context).metrics);
         context.notify();
         Ok(())
     }
@@ -356,6 +387,8 @@ struct PaneState {
     first_line: LineIndex,
     /// How many columns the pane is scrolled right.
     scroll_left: f32,
+    /// The zoom of the pane (SPLIT-025).
+    zoom: ZoomLevel,
 }
 
 impl PaneState {
@@ -371,6 +404,7 @@ impl PaneState {
             "isFocused": is_focused,
             "firstVisibleLine": self.first_line.get().saturating_add(1),
             "scrollLeft": f64::from(self.scroll_left),
+            "zoomPercent": self.zoom.get(),
             "caret": { "line": line.get().saturating_add(1), "character": character.saturating_add(1) },
             "selections": selections_state(&self.selections),
             "primarySelection": self.selections.primary_index(),

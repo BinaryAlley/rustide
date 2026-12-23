@@ -440,7 +440,9 @@ impl EditorView {
             selection: to_color(theme.colors.selection_fill),
         };
         let field = context.new(|field_context| TextField::new(&ZoomLevel::NORMAL.to_string(), style, field_context));
-        let subscription = context.subscribe(&field, |this: &mut Self, _, event: &TextFieldEvent, event_context| this.zoom_typed(event, event_context));
+        let subscription = context.subscribe(&field, |this: &mut Self, typed_in, event: &TextFieldEvent, event_context| {
+            this.zoom_typed(&typed_in, event, event_context);
+        });
         (field, subscription)
     }
 
@@ -966,20 +968,28 @@ impl EditorView {
         self.caret_blink.follow_focus(is_focused, |view: &mut Self| &mut view.caret_blink, context);
     }
 
-    /// Applies a zoom typed in the zoom box on Enter, through the command automation runs, or shows the current zoom
-    /// again on Esc or when the text is not a zoom (EDITOR-042).
-    fn zoom_typed(&mut self, event: &TextFieldEvent, context: &mut Context<'_, Self>) {
-        match event {
+    /// Applies a zoom typed in the zoom box `field` on Enter, through the command automation runs, or shows the current zoom again on Esc or when the text
+    /// is not a zoom (EDITOR-042). The zoom is that of the pane whose box `field` is, also when the other pane got the focus meanwhile (SPLIT-022).
+    fn zoom_typed(&mut self, field: &Entity<TextField>, event: &TextFieldEvent, context: &mut Context<'_, Self>) {
+        let typed = match event {
             TextFieldEvent::Changed => return,
-            TextFieldEvent::Submitted(text) => {
-                let arguments = CommandArguments::default().with("percent", text.clone());
-                if let Err(message) = self.run_action(EditorAction::View(ViewAction::SetZoom), &arguments, context) {
-                    report(context, message);
-                }
+            TextFieldEvent::Submitted(text) => Some(text),
+            TextFieldEvent::Cancelled => None,
+        };
+        let is_of_other_pane = *field != self.zoom_field.0;
+        if is_of_other_pane {
+            self.exchange_panes();
+        }
+        if let Some(text) = typed {
+            let arguments = CommandArguments::default().with("percent", text.clone());
+            if let Err(message) = self.run_action(EditorAction::View(ViewAction::SetZoom), &arguments, context) {
+                report(context, message);
             }
-            TextFieldEvent::Cancelled => {}
         }
         self.show_zoom(context);
+        if is_of_other_pane {
+            self.exchange_panes();
+        }
     }
 
     /// Shows the current zoom in the zoom box.

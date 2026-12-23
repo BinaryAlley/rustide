@@ -55,7 +55,8 @@ const FOLLOWED_STEP: &str = "Change in Document";
 /// - the keyboard (PEEK-013): the editor inside has it from the moment it is embedded, a click moves it, [`EditorView::set_keyboard_inside`] moves it for the
 ///   feature, and every editor command that names no document acts on the part that has it;
 /// - one pane of a split host (PEEK-020 to PEEK-022): the editor inside shows in the pane that has the focus when it is embedded, and the other pane has the
-///   room empty at those lines, because both panes show the same rows. The editor inside has the keyboard only while its pane has the focus. A feature that
+///   room empty at those lines, because both panes show the same rows. The rows are those that the height takes at the zoom of the pane that shows the editor
+///   inside, and the other pane draws them at its own zoom (SPLIT-022). The editor inside has the keyboard only while its pane has the focus. A feature that
 ///   embeds another editor in place of the one that is there gives that pane the focus first, with [`EditorView::focus_embedded_pane`], when the editor is to
 ///   stay in its pane. Splitting the host leaves the editor inside in the lower pane, and removing the split in the pane that stays.
 ///
@@ -582,11 +583,13 @@ impl EditorView {
         self.fit_embedded(metrics);
     }
 
-    /// Keeps the room of the embedded editor as many rows high as its height takes at the zoom of this editor (PEEK-004).
+    /// Keeps the room of the embedded editor as many rows high as its height takes at the zoom of this editor (PEEK-004), which in a split editor is the
+    /// zoom of the pane that shows the embedded editor (SPLIT-022).
     pub(crate) fn fit_embedded(&mut self, metrics: &ThemeMetrics) {
         let Some(height) = self.embedding.slot.as_ref().map(|slot| slot.embedded.height) else { return };
+        let Some(zoom) = self.zoom_of_embedded_pane() else { return };
         let Ok(model) = self.model_mut() else { return };
-        let rows = rows_to_hold(height, metrics, model.zoom());
+        let rows = rows_to_hold(height, metrics, zoom);
         if let Some((line, _)) = model.row_gap().filter(|(_, known)| *known != rows) {
             model.set_row_gap(Some((line, rows)));
             self.follow_rows();

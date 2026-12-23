@@ -24,11 +24,13 @@ impl EditorView {
         let Some((focused, share, area)) = self.split().map(|split| (split.focused(), split.upper_share(), Rc::clone(&split.area))) else {
             return self.render_pane(theme, window, context);
         };
-        // The pane without the focus is drawn from the editor's own fields as the other one is, which are its own for that long.
+        // The pane without the focus is drawn from the editor's own fields as the other one is, which are its own for that long, its zoom among them
+        // (SPLIT-022).
         self.exchange_panes();
         if !self.zoom_field.0.focus_handle(context).is_focused(window) {
             self.show_zoom(context);
         }
+        self.follow_hint_height(&theme.metrics);
         let other = self.render_pane(theme, window, context);
         self.exchange_panes();
         let own = self.render_pane(theme, window, context);
@@ -70,13 +72,9 @@ impl EditorView {
         vec![panes.into_any_element()]
     }
 
-    /// Scrolls the pane without the focus, which the pointer is over, and leaves the focus where it is (SPLIT-011). With Ctrl the wheel zooms, which both
-    /// panes do together (SPLIT-015).
+    /// Scrolls the pane without the focus, which the pointer is over, and leaves the focus where it is (SPLIT-011). With Ctrl the wheel zooms that pane,
+    /// and the pane with the focus stays as it is (SPLIT-022).
     pub(crate) fn wheel_in_other_pane(&mut self, event: &ScrollEvent, window: &mut Window, context: &mut Context<'_, Self>) {
-        if event.modifiers.control {
-            self.wheel(event, window, context);
-            return;
-        }
         self.exchange_panes();
         self.wheel(event, window, context);
         self.exchange_panes();
