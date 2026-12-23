@@ -65,10 +65,31 @@ None specific to nesting; the parent and children keep their own file icons.
 ## Open questions
 
 1. Please capture the File Nesting dropdown open, to record its exact entries and check marks.
+   **Observed 2026-12-23:** "Active Settings: Default"; "Standard Settings" ▸ with "Default" and "Web", a check mark before
+   the chosen one; "Add Custom Settings..."; with separators between them. Off is not in the list (`toolbar.md`, question
+   7). *Differs from SENEST-005 and SENEST-006* (2026-12-23-23-38-18.png, 2026-12-23-23-38-40.png,
+   2026-12-23-23-40-27.png).
 2. With **Off** selected, does the toolbar button lose its checked look? Please capture it.
+   **Observed 2026-12-23:** yes. A click on the button switches nesting off, and the button then has neither fill nor
+   border; its tooltip only says that nesting is off and names no set. The nested files become rows of their own at once, in
+   alphabetical order. While it is off no other set can be chosen; a second click switches it on again with the set it had
+   (2026-12-23-23-39-10.png, 2026-12-23-23-39-12.png, 2026-12-23-23-39-43.png).
 3. Does **Default** nest anything in a plain class library project? Please capture a class library with
    `settings.json` and `settings.Development.json`.
+   **Observed 2026-12-23:** no. In a class library `settings.Development.json` and `settings.json` stay side by side with
+   Default, and are nested with Web (2026-12-23-23-27-27.png, 2026-12-23-23-40-24.png). In a web project Default nests
+   `appsettings.Development.json` under `appsettings.json` and `site.js` under `site.ts`, but not `lamps.local.yml` under
+   `lamps.yml`; Web does not nest those either (2026-12-23-23-32-22.png, 2026-12-23-23-40-24.png). *Differs from
+   SENEST-003,* which has the YAML files nested by Default: that was seen in a container orchestration project, which has
+   rules of its own.
 4. Is the chosen set remembered per solution, or for the whole IDE?
+   **Observed 2026-12-23:** per solution. With Web chosen in one solution, another solution opened next had Default; the
+   first one still had Web when it was opened again (2026-12-23-23-54-42.png, 2026-12-23-23-55-41.png).
 5. Can the user still rename, delete or drag a nested file on its own, and does it move with its parent when the parent
    is moved?
+   **Observed 2026-12-23:** a nested file has the same menu as any other file, with Cut, Copy, Delete and Rename enabled;
+   F2 opens the edit box on its row with the name without the extension selected. (Neither was carried out.) Dragging it
+   alone to another folder moves only that file; there it is an ordinary row, because its parent is not in that folder.
+   Dragging the parent to another folder moves the nested file with it, and it is nested there again. Neither drag asked a
+   question (2026-12-23-23-53-00.png, 2026-12-23-23-53-02.png, 2026-12-23-23-53-08.png, 2026-12-23-23-53-23.png).
 6. *Answered (2026-12-18):* yes, also when the parent itself does not match (SESEARCH-042 in [search.md](search.md)).
