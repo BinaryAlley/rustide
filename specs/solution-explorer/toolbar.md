@@ -181,22 +181,88 @@ the PNG captures.
    they appear only after **Scope to This**? Please capture the toolbar after Scope to This on a folder. *Partly answered
    (2026-12-18):* they are missing after a start and appear, before Switch Views, with the first search, and then stay
    (SETOOL-015, SETOOL-016). Scope to This was not tried.
+   **Observed 2026-12-23:** yes, also after **Scope to This**. The chosen folder becomes the root row, without a chevron
+   and selected; its children start one step to the right, and the other rows are gone. The same three buttons appear at
+   the left end, before Switch Views, with Back and Home enabled and Forward disabled. Back shows the whole tree again and
+   enables Forward, Forward goes to the folder again, Home shows the whole tree and leaves Back enabled. After Back and Home
+   the folder is the selected row (2026-12-23-23-45-35.png, 2026-12-23-23-45-53.png, 2026-12-23-23-46-01.png,
+   2026-12-23-23-46-07.png). So they serve Scope to This as they serve a search.
 2. Which buttons are disabled (rather than hidden) with no solution open, with no selection, and with several nodes
    selected? How does a disabled button look? *Answered in part (observed, 2026-12-19):* with no solution open only the
    wrench of Properties is left, and the search box is gone too.
+   **Observed 2026-12-23 (in part):** the only button seen disabled was Sync with Active Document, while no document was
+   open: its two arrows are #4F4F4F instead of the light gray. Show All Files is missing, not disabled, when a solution
+   folder is among several selected rows, or an unloaded project is selected; with two projects selected it is there
+   (2026-12-23-23-25-48.png, 2026-12-23-23-25-49.png). A tree without any selection was not tried.
 3. How do buttons look on hover and while pressed? Please capture a hovered button and a hovered checked button.
+   **Observed 2026-12-23** (22 × 24 px boxes with a 1 px border):
+
+   | State | Fill | Border |
+   |---|---|---|
+   | Under the pointer | #3D3D3D | #707070 |
+   | Pressed | #2E2E2E | #707070 |
+   | Checked | #2E2E2E | #7160E8 |
+   | Checked, under the pointer | #333333 | #707070 |
+
+   A button with an arrow gets one box around both parts under the pointer, with a 1 px line of #666666 between them. The
+   checked box of File Nesting is around the icon only, not the arrow: *differs from SETOOL-009*
+   (2026-12-23-23-31-17.png, 2026-12-23-23-31-21.png, 2026-12-23-23-31-24.png, 2026-12-23-23-31-25.png).
 4. Show All Files: how do files that are not in the project look (icon, text color, dotted outline)? Is the button
    drawn checked while it is on? Is its state remembered per solution?
+   **Observed 2026-12-23:**
+   - The button is drawn checked while it is on (as in question 3).
+   - It is on or off for each project on its own: switched on with a library selected, it showed that library's files only.
+   - A folder that is not in the project has the outline of a folder in light gray dots without a fill, a file the outline of
+     a page in dots, whatever its type. Their text is the usual near-white. A C# file that is not in the project has no
+     chevron. They stand among the other folders and files in alphabetical order (`bin`, `Many`, `Mixed`, `obj`; then
+     `Excluded.cs`, `Lamp.cs`). A folder whose name begins with a dot appears as well.
+   - A further node, **Imports**, appears after Dependencies in a .NET SDK-style project, with a page and a small blue
+     arrow as its icon.
+   - With the solution selected, the button was drawn checked before it had ever been used; what that says was not found.
+   (2026-12-23-23-40-52.png, 2026-12-23-23-41-01.png, 2026-12-23-23-45-35.png)
 5. Collapse All: does it leave the solution and its direct children expanded, or collapse everything to the root?
+   **Observed 2026-12-23:** the solution stays open with its direct children, all of them collapsed, also the nodes that
+   were expanded inside them: they are collapsed when their parent is expanded again. The selection stays on a row that is
+   still shown (2026-12-23-23-31-45.png).
 6. What does the Pending Changes Filter dropdown list? Please capture it open.
+   **Observed 2026-12-23:** two entries, each with an icon and its shortcut: "Pending Changes Filter" (Ctrl+[, P; a clock
+   with a funnel) and "Open Files Filter" (Ctrl+[, O; a page with a funnel). No check marks and no separator
+   (2026-12-23-23-35-43.png).
 7. What does the File Nesting dropdown list (public documentation names Off, Default, Web and custom settings)?
    Please capture it open, with its check marks.
+   **Observed 2026-12-23:** three entries with a separator between each two:
+   - "Active Settings: Default", with the button's icon; it names the set that is chosen;
+   - "Standard Settings", a submenu with "Default" and "Web", the chosen one with a check mark;
+   - "Add Custom Settings...", with a green plus.
+
+   There is no entry for Off: a click on the button switches nesting off and on. While it is off, the first entry still
+   names the set, and "Default" and "Web" are dimmed, so another set cannot be chosen
+   (2026-12-23-23-38-18.png, 2026-12-23-23-38-40.png, 2026-12-23-23-39-43.png). *Differs from SENEST-005 and SENEST-006,*
+   where Off is one of the sets in the list.
 8. Which node kinds make Refresh appear (public documentation: dependencies such as packages)? Please capture the
    toolbar with a package selected.
+   **Observed 2026-12-23:** a project of the older format and everything in its **References** node (also References
+   itself): Refresh stands between Sync with Active Document and Collapse All, and Show All Files stays. With a project of
+   the .NET SDK style, its Dependencies, its Packages group or a package selected there was no Refresh
+   (2026-12-23-23-32-05.png, 2026-12-23-23-32-35.png, 2026-12-23-23-32-55.png). *Differs from SETOOL-006* as to
+   dependencies, and in that Show All Files is not taken away.
 9. When the tool window is too narrow for all buttons, do buttons overflow into a dropdown, or are they clipped?
+   **Observed 2026-12-23:** they overflow. The buttons that do not fit are left out from the right, and a small mark of two
+   light gray triangles pointing right stands at the right end, at the top of the toolbar. A click on it opens a small bar
+   below, at the right edge, with the missing buttons in one row, the checked ones still checked
+   (2026-12-23-23-47-41.png, 2026-12-23-23-47-53.png).
 10. Does Switch Views open a list of views? Please capture what happens on click with a solution open.
+    **Observed 2026-12-23:** no list opens. The tree itself is exchanged for a view of the available views: the window's title
+    gets " - Views" added, the button is drawn checked, and the toolbar holds only Back, Forward, Home, Switch Views and
+    Refresh. The rows are a root with a line of text asking to open something, below it the folder view with its path, and
+    the solutions found on the disk, with a row in italics while they are searched for. A second click on the button goes back
+    to the solution. No capture is kept, because the list names folders of this computer.
 11. Is the toolbar the same with the solution, a folder, a file and a Dependencies node selected? Please capture the
     toolbar with each selected.
+    **Observed 2026-12-23:** the same, except for Show All Files and Refresh: with the solution, a project, a folder or a file
+    in a project, or Dependencies selected, all buttons of SETOOL-002 are there; with a solution folder or an unloaded
+    project, Show All Files is missing; for Refresh see question 8 (2026-12-23-23-41-01.png,
+    2026-12-23-23-27-34.png, 2026-12-23-23-32-18.png, 2026-12-23-23-46-14.png). The buttons follow a new selection after a moment, not at once.
 12. Where is the keyboard focus after a click on Back, Forward and Home, started once from the document, once from the
     search box and once from the tree? *Answered (observed, 2026-12-19):* always in the tree. Rustide leaves it where it
     was (SETOOL-018).
