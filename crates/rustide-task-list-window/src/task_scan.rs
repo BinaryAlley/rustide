@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::SystemTime,
 };
@@ -124,6 +124,8 @@ pub(crate) struct TaskScan {
     pub(crate) reads_everything: bool,
     /// What gives the new tasks their ids.
     pub(crate) ids: Arc<TaskIds>,
+    /// Whether it is to stop before the next file, because nobody wants what it finds any more (TASKLIST-025).
+    pub(crate) is_stopped: Arc<AtomicBool>,
 }
 
 /// A file that a look goes through.
@@ -196,8 +198,9 @@ impl FileRecords {
 }
 
 impl TaskScan {
-    /// Looks through the files and returns what is known of them now. It reads the disk and parses, so it is work for the background (TASKLIST-020).
-    pub(crate) fn run(self) -> FileRecords {
+    /// Looks through the files and returns what is known of them now, or `None` when it was stopped before the last one (TASKLIST-025). It reads the disk and
+    /// parses, so it is work for the background (TASKLIST-020).
+    pub(crate) fn run(self) -> Option<FileRecords> {
         // Where the folders lead is the same for every file, and following them for each would take most of the time.
         let followed = self.agents.with_followed_folders();
         let texts: HashMap<FileKey, &TextSnapshot> =
@@ -211,6 +214,9 @@ impl TaskScan {
             }
         };
         for WantedFile { file, is_of_solution } in wanted {
+            if self.is_stopped.load(Ordering::Relaxed) {
+                return None;
+            }
             let Some(provider) = self.providers.of(&file.path) else { continue };
             let open_place = self.open_place(&file.path, &followed);
             if open_place.is_none() && !self.reads_everything {
@@ -227,7 +233,7 @@ impl TaskScan {
             };
             records.files.insert(file.key.clone(), FileRecord { is_of_solution, ..record });
         }
-        records
+        Some(records)
     }
 
     /// Returns where `path` leads when the file there is open to agents, and `None` when it is not (TASKLIST-064). `followed` is what agents may use, with

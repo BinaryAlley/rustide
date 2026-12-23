@@ -2,15 +2,19 @@
 
 use std::{
     fs, io,
+    ops::Range,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
 };
 
 use gpui::TestAppContext;
 use rustide_commands::{AgentConnectionId, CommandOrigin};
-use rustide_editor::fixtures::FakeStructureProvider;
+use rustide_editor::{StructureProvider, StructureRegion, fixtures::FakeStructureProvider};
 use rustide_editor_view::{LanguageSupport, StructureProviders, register_language};
-use rustide_text::{TextSnapshot, TextVersion};
+use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
 use rustide_user_interface::{AgentFolders, CommandDispatcher, FileAccess, FolderPlace};
 use tempfile::TempDir;
 
@@ -22,15 +26,41 @@ use crate::{
     token_finder::TokenFinder,
 };
 
+/// A language that stops the look while its first text is looked through, as somebody else does meanwhile.
+#[derive(Debug, Default)]
+struct StoppingProvider {
+    /// What the look goes by.
+    is_stopped: Arc<AtomicBool>,
+    /// How many texts were looked through.
+    looked_through: AtomicUsize,
+}
+
+impl StructureProvider for StoppingProvider {
+    fn regions(&self, _: &TextSnapshot) -> Vec<StructureRegion> {
+        Vec::new()
+    }
+
+    fn comment_lines(&self, snapshot: &TextSnapshot) -> Option<Vec<Range<ByteOffset>>> {
+        self.looked_through.fetch_add(1, Ordering::Relaxed);
+        self.is_stopped.store(true, Ordering::Relaxed);
+        FakeStructureProvider.comment_lines(snapshot)
+    }
+}
+
 /// Returns the languages of a program in which a file whose name ends in `.cs` has comments: what follows two slashes in a line.
 fn providers() -> StructureProviders {
+    providers_with(Arc::new(FakeStructureProvider))
+}
+
+/// Returns the languages of a program in which `provider` says where the comments of a file are whose name ends in `.cs`.
+fn providers_with(provider: Arc<dyn StructureProvider>) -> StructureProviders {
     let context = TestAppContext::single();
     context.update(|app| {
         register_language(
             app,
             LanguageSupport {
                 can_handle: |path| path.extension().is_some_and(|extension| extension == "cs"),
-                structure_provider: Some(Arc::new(FakeStructureProvider)),
+                structure_provider: Some(provider),
                 line_comment: Some("//"),
                 classifier: None,
                 language_service: None,
@@ -81,8 +111,9 @@ fn look(files: ScannedFiles, documents: Vec<OpenDocument>, known: &Arc<FileRecor
         agents: everybody(),
         reads_everything: true,
         ids: Arc::clone(tokens.1),
+        is_stopped: Arc::default(),
     };
-    Arc::new(scan.run())
+    Arc::new(scan.run().expect("nothing stops the look"))
 }
 
 /// Looks through the open `documents`, of which only the files that `agents` may use are open to agents. The others are read only if `reads_everything`
@@ -97,8 +128,9 @@ fn look_with(agents: &FileAccess, reads_everything: bool, documents: Vec<OpenDoc
         agents: agents.clone(),
         reads_everything,
         ids: Arc::clone(known.1),
+        is_stopped: Arc::default(),
     };
-    Arc::new(scan.run())
+    Arc::new(scan.run().expect("nothing stops the look"))
 }
 
 /// Returns the ids and the descriptions of the tasks that `records` list for a person's window, in the order of the list.
@@ -296,6 +328,33 @@ fn list_when_files_were_looked_through_should_order_their_tasks_and_count_the_fi
     assert!(Arc::ptr_eq(&lists.everything, &lists.given), "automation gives the same list while every file that was read is open to agents");
 }
 
+/// Covers TASKLIST-025: a look that is stopped goes on to no further file, and gives nothing of what it found.
+#[test]
+fn run_when_it_is_stopped_while_it_looks_through_a_file_should_leave_the_other_files_and_return_nothing() {
+    // Arrange
+    let folder = Path::new("nowhere");
+    let provider = Arc::new(StoppingProvider::default());
+    let language: Arc<dyn StructureProvider> = Arc::<StoppingProvider>::clone(&provider);
+    let scan = TaskScan {
+        files: ScannedFiles::Everything(None),
+        documents: ["A.cs", "B.cs", "C.cs"].map(|name| document(&folder.join(name), Some(("// TODO: one\n", 1)))).to_vec(),
+        known: Arc::default(),
+        finder: finder(0),
+        providers: providers_with(language),
+        agents: everybody(),
+        reads_everything: true,
+        ids: Arc::default(),
+        is_stopped: Arc::clone(&provider.is_stopped),
+    };
+
+    // Act
+    let records = scan.run();
+
+    // Assert
+    assert!(records.is_none(), "{records:?}");
+    assert_eq!(provider.looked_through.load(Ordering::Relaxed), 1, "the file that is looked through is the last one");
+}
+
 /// Covers TASKLIST-014: a file has no more tasks kept than it takes to know that the list does not keep them all.
 #[test]
 fn run_when_a_file_has_more_tasks_than_the_list_keeps_should_stop_finding_there() {
@@ -404,10 +463,11 @@ fn run_when_the_document_of_a_file_that_was_not_read_is_closed_should_still_coun
         agents: agent_with(&given),
         reads_everything: false,
         ids: Arc::default(),
+        is_stopped: Arc::default(),
     };
 
     // Act
-    let records = scan.run();
+    let records = scan.run().expect("nothing stops the look");
 
     // Assert
     assert_eq!((records.lists().given.files_left_out, records.files.len()), (1, 0));

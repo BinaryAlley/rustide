@@ -6,7 +6,10 @@ use std::{
     mem,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{Arc, Weak},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -70,6 +73,17 @@ struct OpenState {
     version: Option<TextVersion>,
 }
 
+/// A round of work in the background, which dropping this stops: nothing of what it finds is taken then (TASKLIST-025).
+#[derive(Debug)]
+struct RunningRound {
+    /// Whether it looks through files.
+    is_scanning: bool,
+    /// Tells it to stop before the next file.
+    is_stopped: Arc<AtomicBool>,
+    /// Takes what it comes to.
+    _task: BackgroundTask<()>,
+}
+
 /// What a round of work in the background came to.
 #[derive(Debug)]
 struct RoundResult {
@@ -90,7 +104,7 @@ struct RoundResult {
 /// The tasks of the session and what the window shows of them. It exists without a window, so the commands and the states work headless.
 ///
 /// Reading files, finding comments and working out the rows happen in rounds on a background thread, one at a time (TASKLIST-020). What is wanted while a
-/// round runs is done by the next one.
+/// round runs is done by the next one, which stops the one that runs when both look through files and it goes through all of them (TASKLIST-025).
 #[derive(Debug)]
 pub(crate) struct TaskListService {
     /// The open solution.
@@ -142,9 +156,7 @@ pub(crate) struct TaskListService {
     /// What a round does once the pause is over.
     wanted_later: Wanted,
     /// The round that runs.
-    round: Option<BackgroundTask<()>>,
-    /// Whether the round that runs looks through files.
-    is_scanning: bool,
+    round: Option<RunningRound>,
     /// The pause after an edit.
     pause: Option<BackgroundTask<()>>,
     /// What the last command of an agent that goes to a task still does, after those before it (TASKLIST-076).
@@ -174,17 +186,27 @@ impl Wanted {
     }
 }
 
+impl Drop for RunningRound {
+    fn drop(&mut self) {
+        self.is_stopped.store(true, Ordering::Relaxed);
+    }
+}
+
 impl RoundResult {
     /// Does the work of a round: looks through the files of `scan`, if there is one, and works out the rows for `view` of the tasks then, which are those
-    /// of `lists` when no file was looked through. `folder_changes` says how often the folders of the agents had changed when the round began.
-    fn of(scan: Option<TaskScan>, view: ChosenView, lists: TaskLists, folder_changes: u64) -> Self {
+    /// of `lists` when no file was looked through. `folder_changes` says how often the folders of the agents had changed when the round began. Returns
+    /// `None` when the look was stopped.
+    fn of(scan: Option<TaskScan>, view: ChosenView, lists: TaskLists, folder_changes: u64) -> Option<Self> {
         let was_everything = scan.as_ref().is_some_and(|looked| matches!(looked.files, ScannedFiles::Everything(_)));
-        let records = scan.map(TaskScan::run);
+        let records = match scan {
+            Some(look) => Some(look.run()?),
+            None => None,
+        };
         let tasks = records.as_ref().map_or(lists, FileRecords::lists);
         let resolved = view.resolve();
         let arrangement = Arrangement::new(&tasks.everything, &resolved);
         let given_arrangement = (!Arc::ptr_eq(&tasks.everything, &tasks.given)).then(|| Arrangement::new(&tasks.given, &resolved));
-        Self { records, lists: tasks, arrangement, given_arrangement, was_everything, folder_changes }
+        Some(Self { records, lists: tasks, arrangement, given_arrangement, was_everything, folder_changes })
     }
 }
 
@@ -225,7 +247,6 @@ impl TaskListService {
             wanted: Wanted::default(),
             wanted_later: Wanted::default(),
             round: None,
-            is_scanning: false,
             pause: None,
             agent_step: None,
             has_looked: false,
@@ -299,7 +320,7 @@ impl TaskListService {
 
     /// Returns whether files are looked through now, or will be in a moment.
     pub(crate) fn is_looking(&self) -> bool {
-        self.is_scanning || self.wanted.has_scan() || self.wanted_later.has_scan()
+        self.is_scanning() || self.wanted.has_scan() || self.wanted_later.has_scan()
     }
 
     /// Returns the text that stands in a person's window in place of the tasks while none is shown (TASKLIST-005), or `None` for a list that is blank.
@@ -323,6 +344,11 @@ impl TaskListService {
             (true, false) => "Looking for task comments...",
             (true, true) => "No task comments.",
         })
+    }
+
+    /// Returns whether a round runs that looks through files.
+    fn is_scanning(&self) -> bool {
+        self.round.as_ref().is_some_and(|round| round.is_scanning)
     }
 
     /// Returns whether every file was checked since the folders of the agents changed last, so that it is known which files are open to agents.
@@ -733,32 +759,40 @@ impl TaskListService {
         context.notify();
     }
 
-    /// Starts a round in the background that does what is wanted, unless one runs: that one starts the next when it ends.
+    /// Starts a round in the background that does what is wanted, unless one runs: that one starts the next when it ends. One that looks through files does not
+    /// go on when every file is to be looked through, since the new round does all that it did (TASKLIST-025). Closing the solution wants that too, because
+    /// the folders of the agents change with it.
     fn start_round(&mut self, context: &mut Context<'_, Self>) {
+        if self.wanted.everything && self.is_scanning() {
+            self.round = None;
+        }
         if self.round.is_some() || self.wanted.is_nothing() || self.readers == Readers::Nobody {
             return;
         }
         let wanted = mem::take(&mut self.wanted);
-        let scan = wanted.has_scan().then(|| self.scan(wanted, context));
+        let is_stopped = Arc::<AtomicBool>::default();
+        let scan = wanted.has_scan().then(|| self.scan(wanted, &is_stopped, context));
         let view = self.chosen_view(context);
         self.arranged_for = (view.shown_columns.clone(), view.grouping);
         let lists = TaskLists { everything: Arc::clone(self.rows.list()), given: Arc::clone(self.given_rows.list()) };
         let folder_changes = self.folder_changes;
-        self.is_scanning = scan.is_some();
-        self.round = Some(context.spawn(async move |service, task_context| {
-            let done = task_context.background_spawn(async move { RoundResult::of(scan, view, lists, folder_changes) }).await;
+        let is_scanning = scan.is_some();
+        let task = context.spawn(async move |service, task_context| {
+            let working = task_context.background_spawn(async move { RoundResult::of(scan, view, lists, folder_changes) });
+            // A round that was stopped has nobody who waits for it.
+            let Some(done) = working.await else { return };
             let applied = service.update(task_context, |this, update_context| this.finish_round(done, update_context));
             if applied.is_err() {
                 tracing::debug!("the Task List was gone before it had looked through the files");
             }
-        }));
+        });
+        self.round = Some(RunningRound { is_scanning, is_stopped, _task: task });
         context.notify();
     }
 
     /// Takes what a round came to, and starts the next one when something is wanted since.
     fn finish_round(&mut self, done: RoundResult, context: &mut Context<'_, Self>) {
         self.round = None;
-        self.is_scanning = false;
         self.has_looked |= done.was_everything;
         if done.was_everything {
             self.folder_changes_checked = done.folder_changes;
@@ -784,8 +818,8 @@ impl TaskListService {
         context.notify();
     }
 
-    /// Returns the look through the files that `wanted` names, with what it needs from the user interface thread.
-    fn scan(&self, wanted: Wanted, context: &mut Context<'_, Self>) -> TaskScan {
+    /// Returns the look through the files that `wanted` names, with what it needs from the user interface thread. It stops once `is_stopped` is set.
+    fn scan(&self, wanted: Wanted, is_stopped: &Arc<AtomicBool>, context: &mut Context<'_, Self>) -> TaskScan {
         let files = if wanted.everything { ScannedFiles::Everything(self.solution.read(context).tree()) } else { ScannedFiles::Files(wanted.files) };
         let entries = self.documents.read(context).documents();
         let documents = entries.into_iter().map(|entry| OpenDocument { path: entry.path().to_path_buf(), text: entry.text_snapshot(context) }).collect();
@@ -800,6 +834,7 @@ impl TaskListService {
             agents,
             reads_everything: self.reads_everything(),
             ids: Arc::clone(&self.ids),
+            is_stopped: Arc::clone(is_stopped),
         }
     }
 

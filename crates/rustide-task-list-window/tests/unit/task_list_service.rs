@@ -15,7 +15,7 @@ use crate::{
     task_column::COLUMNS_SETTING,
     task_list_service::TaskListService,
     task_rows::{TaskRow, TaskRowKey, TaskRows},
-    task_token::TOKENS_SETTING,
+    task_token::{TOKENS_SETTING, TaskPriority},
     task_view::{GROUPING_SETTING, GroupColumn},
 };
 
@@ -119,6 +119,14 @@ impl Tasks {
     /// Returns what `read` reads of the service.
     fn read<T>(&self, read: impl FnOnce(&TaskListService) -> T) -> T {
         self.context.read(|app| read(self.service.read(app)))
+    }
+
+    /// Returns what `read` reads of the service each time it tells of a change from now on.
+    fn watch<T: 'static>(&self, read: impl Fn(&TaskListService) -> T + 'static) -> Rc<RefCell<Vec<T>>> {
+        let seen = Rc::<RefCell<Vec<T>>>::default();
+        let noted = Rc::clone(&seen);
+        self.context.update(|app| app.observe(&self.service, move |service, observer| noted.borrow_mut().push(read(service.read(observer)))).detach());
+        seen
     }
 
     /// Does `change` with the service, and waits until the rows are worked out again.
@@ -324,6 +332,43 @@ fn follow_folders_when_the_solution_closes_should_take_back_what_automation_give
     // Assert
     assert_eq!((at_once, is_looking), ((3, 0), json!(true)), "nothing is given while the files are checked again");
     assert_eq!(tasks.read(|service| (texts(service.rows()).len(), texts(service.given_rows()).len())), (0, 0), "the tasks of the solution went with it");
+}
+
+/// Covers TASKLIST-025: when the solution closes while its files are looked through, what that look found is never shown.
+#[test]
+fn ask_when_the_solution_closes_while_its_files_are_looked_through_should_never_show_their_tasks() {
+    // Arrange
+    let tasks = Tasks::new().expect("the service can be set up");
+    let seen = tasks.watch(|service| texts(service.rows()));
+
+    // Act
+    tasks.context.update(|app| tasks.service.update(app, |service, context| service.ask(PERSON, context)));
+    tasks.context.update(|app| tasks.solution.update(app, SolutionService::close));
+    tasks.settle();
+
+    // Assert
+    assert!(!seen.borrow().is_empty(), "the service tells of its changes");
+    assert!(seen.borrow().iter().all(Vec::is_empty), "{seen:?}");
+    assert_eq!(entries_field(&tasks, "isLooking"), json!(false));
+}
+
+/// Covers TASKLIST-025: when every file is to be looked through anew, here because of other tokens, what the look before it found is never shown.
+#[test]
+fn look_again_when_every_file_is_looked_through_already_should_never_show_what_that_look_found() {
+    // Arrange
+    let tasks = Tasks::new().expect("the service can be set up");
+    let priorities = |service: &TaskListService| service.rows().list().tasks().iter().map(|task| task.found.priority).collect::<Vec<_>>();
+    let seen = tasks.watch(priorities);
+    let urgent = serde_json::from_value(json!([{ "name": "TODO", "priority": "high" }])).expect("this is a list of tokens");
+
+    // Act
+    tasks.context.update(|app| tasks.service.update(app, |service, context| service.ask(PERSON, context)));
+    tasks.context.update(|app| SettingsRegistry::set(app, &TOKENS_SETTING, urgent));
+    tasks.settle();
+
+    // Assert
+    assert_eq!(tasks.read(priorities), [TaskPriority::High; 3]);
+    assert!(seen.borrow().iter().flatten().all(|priority| *priority == TaskPriority::High), "{seen:?}");
 }
 
 /// Covers TASKLIST-075: automation gives every task only while no file is left out and every file was checked since the folders changed last.
