@@ -371,7 +371,9 @@ All of this is a decision of 2026-12-18.
     (`git.view-file-history`) and the other ways to ask for the history of a file. A command that is left to take its
     path from the selected row names that row's path. The result is the sentence of MCPOPTIONS-059; nothing starts, no
     question opens and the rows stay as they were. It is checked when the command runs, before anything is started or
-    asked, also for an operation that then waits behind another one (GITBASE-030).
+    asked, also for an operation that then waits behind another one (GITBASE-030). A path in a folder that is closed
+    to agents (MCPOPTIONS-054, GITBASE-098), and a folder containing a changed file there, are refused at the same
+    place with the sentence of that folder.
   - **Open** (decision, 2026-12-23). `git.open-changed-file` for such a file that a person has open goes to that
     document and opens no file, as MCPOPTIONS-059 says for every way of opening. Otherwise it is refused.
   - **`.gitignore`** (decision, 2026-12-23). A command that ignores a file in the agent's folders is refused when the
@@ -380,7 +382,8 @@ All of this is a decision of 2026-12-18.
     folder lies outside the agent's folders.
   - **Answers** (decision, 2026-12-23). An agent's answer to a question that a person caused, such as the one before
     Undo Changes, is checked like a command of the agent itself: when it would change a file outside the agent's
-    folders, nothing is done and the question stays open for the person.
+    folders, nothing is done and the question stays open for the person. It is shown again as it was, under a new
+    number as a question whose facts have changed is (GITBASE-063), and the status bar says why nothing was done.
   - **Commands that do nothing yet** answer that they are not implemented, as for everybody (GITBASE-070). Each gets
     this check when it is implemented (decision, 2026-12-23).
   - **Other spellings** (decision, 2026-12-23). A path that leads through the solution's folder and out of it again by
