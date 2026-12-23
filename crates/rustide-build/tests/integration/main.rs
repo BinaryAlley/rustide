@@ -6,6 +6,7 @@ mod build_shell;
 mod build_windows;
 mod building;
 mod command_outcomes;
+mod config_shell;
 mod configurations;
 mod debug_menu;
 mod debugging;
