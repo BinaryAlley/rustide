@@ -551,3 +551,108 @@ fn show_when_the_value_behind_an_object_makes_the_listing_longer_than_the_limit_
     assert_eq!((shown["status"].clone(), shown["rowCount"].clone()), (json!("failed"), json!(0)));
     assert_eq!(shown["message"], json!("The container engine's client printed more than Rustide reads, so nothing is shown."));
 }
+
+/// Returns the text of the selected row of `state`, or nothing when no row or more than one is selected, with its position.
+fn only_selected(state: &Value) -> Option<(usize, Value)> {
+    let mut selected = rows_of(state).into_iter().enumerate().filter(|(_, row)| row["isSelected"] == true);
+    selected.next().filter(|_| selected.next().is_none())
+}
+
+/// Covers CONTAINERS-104, CONTAINERS-034 and CONTAINERS-121: rows that share an identifier each have one of their own, which selects that row and no other,
+/// also when nothing else tells the rows apart, and the row stays selected over a read.
+#[test]
+fn select_image_when_rows_share_an_identifier_should_select_the_row_that_is_named_by_its_own() {
+    // Arrange
+    let shell = ContainersShell::with_samples().expect("the shell can be set up");
+    let (shared, other) = (image_id('1'), image_id('2'));
+    let lines = [
+        image_line(&shared, "sample/web-shop", "<none>"),
+        image_line(&other, "<none>", "<none>"),
+        image_line(&shared, "registry.example.test/sample/web-shop", "<none>"),
+        image_line(&shared, "sample/web-shop", "1.0"),
+    ];
+    shell.answer("image ls", lines.concat());
+    shell.show();
+    let listed = shell.run_and_wait("containers.show-images", &[], WINDOW_STATE);
+
+    // Act
+    let by_identifier = shell.run("containers.select-image", &[("image", &shared)]);
+    let row_ids: Vec<Value> = rows_of(&listed).iter().filter(|row| row["kind"] == "image").map(|row| row["rowId"].clone()).collect();
+    let selected: Vec<(usize, Value, Value)> = [1, 2, 3]
+        .iter()
+        .filter_map(|number| {
+            shell.select_image(&format!("{shared}#{number}"));
+            let state = shell.run_and_wait("containers.refresh", &[], WINDOW_STATE);
+            let (position, row) = only_selected(&state)?;
+            Some((position, row["rowId"].clone(), state["selected"]["rowId"].clone()))
+        })
+        .collect();
+
+    // Assert
+    let row_id = |number: usize| json!(format!("{shared}#{number}"));
+    assert!(matches!(by_identifier, CommandOutcome::Failed { .. }), "{by_identifier:?}");
+    assert_eq!(row_ids, [row_id(3), row_id(1), row_id(2), Value::Null], "the row that shares its identifier with no other has none of its own");
+    assert_eq!(selected, [(3, row_id(1), row_id(1)), (4, row_id(2), row_id(2)), (1, row_id(3), row_id(3))]);
+}
+
+/// Covers CONTAINERS-104: the identifier of a row fits exactly one row, and only the commands that select take it.
+#[test]
+fn commands_when_given_the_identifier_of_a_row_should_select_it_and_do_nothing_else_with_it() {
+    // Arrange
+    let shell = ContainersShell::with_samples().expect("the shell can be set up");
+    shell.show();
+    let id = container_id('a');
+
+    for wrong in [format!("{id}#2"), format!("{id}#0"), format!("{id}#01"), format!("{id}#"), format!("{id}#one"), "#1".to_owned()] {
+        // Act
+        let outcome = shell.run("containers.select-container", &[("container", &wrong)]);
+
+        // Assert
+        let expected = format!("No container in the list has the identifier or the name {wrong}.");
+        assert_eq!(outcome, CommandOutcome::Failed { message: expected });
+    }
+    let stopped = shell.run("containers.stop", &[("container", &format!("{id}#1"))]);
+    let selected = shell.run("containers.select-container", &[("container", &format!("{id}#1"))]);
+    assert!(matches!(stopped, CommandOutcome::Failed { .. }), "{stopped:?}");
+    assert_eq!((selected, shell.state(WINDOW_STATE)["selected"]["name"].clone()), (CommandOutcome::Completed, json!("web-shop")));
+    assert_eq!(shell.calls_of("container stop"), Vec::<String>::new());
+}
+
+/// Covers CONTAINERS-021: a project that is called like the group of the other containers, or begins like it, is a group of its own with a name of its own,
+/// which can be selected and closed alone.
+#[test]
+fn show_when_a_project_is_called_like_the_group_of_the_others_should_keep_the_two_apart() {
+    // Arrange
+    let shell = ContainersShell::new().expect("the shell can be set up");
+    let of_project = |digit: char, name: &str, project: &str| {
+        container_line(&container_id(digit), name, "sample/web-shop:1.0", "running", &[("com.docker.compose.project", project)])
+    };
+    let lines = [
+        of_project('a', "of-project", "Other Containers"),
+        container_line(&container_id('b'), "of-none", "sample/web-shop:1.0", "running", &[]),
+        of_project('c', "of-imitation", "Other Containers (Compose project)"),
+        of_project('d', "of-spaced", " Other Containers"),
+    ];
+    shell.answer("container ls", lines.concat());
+    shell.show();
+
+    // Act
+    let open = containers_in_groups(&shell);
+    let toggled = shell.run("containers.toggle-group", &[("group", "Other Containers (Compose project)")]);
+    let selected = shell.run("containers.select-group", &[("group", "Other Containers")]);
+    let state = shell.state(WINDOW_STATE);
+
+    // Assert
+    let expected = [
+        ("Other Containers (Compose project)", "of-project"),
+        ("Other Containers", "of-none"),
+        ("Other Containers (Compose project) (Compose project)", "of-imitation"),
+        (" Other Containers (Compose project)", "of-spaced"),
+    ];
+    assert_eq!(open, expected.map(|(group, name)| (group.to_owned(), name.to_owned())).into_iter().collect());
+    assert_eq!((toggled, selected), (CommandOutcome::Completed, CommandOutcome::Completed));
+    let closed: Vec<Value> = rows_of(&state).iter().filter(|row| row["kind"] == "group" && row["isExpanded"] == false).map(|row| row["text"].clone()).collect();
+    assert_eq!(closed, [json!("Other Containers (Compose project)")]);
+    assert_eq!(only_selected(&state).map(|(_, row)| row["text"].clone()), Some(json!("Other Containers")));
+    assert_eq!(rows_of(&state).iter().rfind(|row| row["kind"] == "group").map(|row| row["text"].clone()), Some(json!("Other Containers")), "it comes last");
+}

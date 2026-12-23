@@ -1,6 +1,7 @@
 //! Tests of the Containers window as it is drawn, and as the mouse and the keys use it (CONTAINERS-003, CONTAINERS-004, CONTAINERS-024, CONTAINERS-053).
 
-use serde_json::{Value, json};
+use rustide_containers_window::fixtures::{image_id, image_line};
+use serde_json::{Map, Value, json};
 
 use crate::containers_shell::{ContainersShell, DETAILS_STATE, WINDOW_STATE, bounds_of, click, double_click, press, right_click, rows_of};
 
@@ -263,4 +264,51 @@ fn click_when_on_the_logs_tab_should_draw_the_lines_that_the_state_withholds() {
     assert_eq!((state["status"].clone(), state["rows"].clone()), (json!("read"), json!([])), "the state gives no line of the log: {state}");
     assert!(state["withheld"].is_string(), "the state says that the lines are withheld: {state}");
     assert!(bounds_of(&mut window, "containers-details-row-0-text").is_some(), "the first line of the log is drawn for the user");
+}
+
+/// Covers CONTAINERS-104 and CONTAINERS-034: a click selects the row that was clicked, also when another row has the same identifier and looks the same.
+#[test]
+fn click_when_two_images_without_a_name_share_an_identifier_should_select_the_one_that_was_clicked() {
+    // Arrange
+    let mut shell = ContainersShell::with_samples().expect("the shell can be set up");
+    let lines = [image_line(&image_id('1'), "sample/web-shop", "<none>"), image_line(&image_id('1'), "sample/api", "<none>")];
+    shell.answer("image ls", lines.concat());
+    let mut window = shell.open_window();
+    click(&mut window, "containers.show-images-tab");
+    assert!(shell.wait_for(WINDOW_STATE), "the images are read in time");
+    let selected_rows = |current: &ContainersShell| -> Vec<bool> { rows_of(&current.state(WINDOW_STATE)).iter().map(|row| row["isSelected"] == true).collect() };
+
+    // Act
+    let was_second_clicked = click(&mut window, "containers-list-row-2");
+    let with_second = selected_rows(&shell);
+    let was_first_clicked = click(&mut window, "containers-list-row-1");
+    let with_first = selected_rows(&shell);
+
+    // Assert
+    assert!(was_first_clicked && was_second_clicked, "both rows are drawn");
+    assert_eq!((with_second, with_first), (vec![false, false, true], vec![false, true, false]));
+}
+
+/// Covers CONTAINERS-114: below a table of a detail tab that was cut the window says so, and below one that was not it says nothing.
+#[test]
+fn details_when_a_table_was_cut_should_say_so_below_it() {
+    // Arrange
+    let mut shell = ContainersShell::with_samples().expect("the shell can be set up");
+    let labels: Map<String, Value> = (0..10_001).map(|index| (format!("label-{index:05}"), json!("sample"))).collect();
+    let described = json!([{ "Id": "a", "Config": { "Env": ["SHOP_NAME=Sample Shop"], "Labels": labels } }]);
+    shell.answer("container inspect", described.to_string());
+    let mut window = shell.open_window();
+    click(&mut window, WEB_SHOP_ROW);
+    assert!(shell.wait_for(DETAILS_STATE), "the details are read in time");
+    let notice_of_the_whole_table = (shell.state(DETAILS_STATE)["notice"].clone(), bounds_of(&mut window, "containers-details-notice"));
+
+    // Act
+    click(&mut window, "containers.show-labels-tab");
+
+    // Assert
+    assert_eq!(notice_of_the_whole_table, (Value::Null, None));
+    assert_eq!(shell.state(DETAILS_STATE)["notice"], json!("Rustide shows only the first 10,000 rows."));
+    let notice = bounds_of(&mut window, "containers-details-notice").expect("the sentence is drawn");
+    let row = bounds_of(&mut window, "containers-details-row-0-name").expect("the first row is drawn");
+    assert!(notice.top() >= row.bottom(), "the sentence stands below the rows");
 }

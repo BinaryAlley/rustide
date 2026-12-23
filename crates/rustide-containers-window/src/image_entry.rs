@@ -7,6 +7,7 @@ use crate::{
     container_entry::short_id,
     engine_json::text_of,
     engine_names::checked_image_name,
+    listing::ListedEntry,
 };
 
 /// What the client prints as the name and as the tag of an image that has none.
@@ -64,6 +65,12 @@ impl ImageEntry {
     /// Returns what Copy Full Tag copies: the whole name, or the identifier of an image without a name (CONTAINERS-068).
     pub(crate) fn full_tag(&self) -> &str {
         self.reference.as_deref().unwrap_or(&self.id)
+    }
+}
+
+impl ListedEntry for ImageEntry {
+    fn id(&self) -> &str {
+        &self.id
     }
 }
 

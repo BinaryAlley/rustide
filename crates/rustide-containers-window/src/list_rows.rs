@@ -1,6 +1,9 @@
 //! Making the rows of the two lists from what the client listed (CONTAINERS-020 to CONTAINERS-033, CONTAINERS-091).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use crate::{
     container_entry::{ContainerEntry, short_id},
@@ -13,6 +16,9 @@ pub(crate) const OTHER_CONTAINERS: &str = "Other Containers";
 
 /// The group of the images without a name (CONTAINERS-033).
 pub(crate) const UNTAGGED: &str = "Untagged";
+
+/// What stands behind the name of a project whose name begins like the group of the containers without one (CONTAINERS-021).
+const PROJECT_MARK: &str = " (Compose project)";
 
 /// The names that a display format can hold (CONTAINERS-091).
 const FORMAT_NAMES: [&str; 4] = ["{ContainerName}", "{ImageName}", "{ContainerID}", "{ProjectName}"];
@@ -50,21 +56,27 @@ pub(crate) fn container_text(entry: &ContainerEntry, format: &str) -> String {
     text
 }
 
+/// Returns the name of the group for the Compose project `project`. A project that begins with [`OTHER_CONTAINERS`] gets a mark behind its name, so that no two
+/// groups have the same name, whatever projects are called (CONTAINERS-021).
+fn project_group(project: &str) -> Cow<'_, str> {
+    if project.trim_start().starts_with(OTHER_CONTAINERS) { Cow::Owned(format!("{project}{PROJECT_MARK}")) } else { Cow::Borrowed(project) }
+}
+
 /// Returns the rows of the containers `entries`: a group for each Compose project while `is_grouped`, sorted by name, then the group of all others, and
 /// below each group whose name is not in `closed` its containers, named with `format` and sorted by that text without regard to letter case.
 pub(crate) fn container_rows(entries: &[ContainerEntry], closed: &BTreeSet<String>, is_grouped: bool, format: &str) -> Vec<ListRow> {
-    let mut projects: BTreeMap<&str, Vec<ListRow>> = BTreeMap::new();
+    let mut projects: BTreeMap<Cow<'_, str>, Vec<ListRow>> = BTreeMap::new();
     let mut others = Vec::new();
     for (position, entry) in entries.iter().enumerate() {
         let row = ListRow { kind: RowKind::Container(position), text: container_text(entry, format), icon: entry.icon(), is_expanded: false };
         match entry.compose_project.as_deref().filter(|_| is_grouped) {
-            Some(project) => projects.entry(project).or_default().push(row),
+            Some(project) => projects.entry(project_group(project)).or_default().push(row),
             None => others.push(row),
         }
     }
     let mut rows = Vec::with_capacity(entries.len().saturating_add(projects.len()).saturating_add(1));
-    for (name, group) in projects.into_iter().chain([(OTHER_CONTAINERS, others)]) {
-        push_group(&mut rows, name, "container-group", group, closed);
+    for (name, group) in projects.into_iter().chain([(Cow::Borrowed(OTHER_CONTAINERS), others)]) {
+        push_group(&mut rows, &name, "container-group", group, closed);
     }
     rows
 }

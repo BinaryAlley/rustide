@@ -27,11 +27,16 @@ const WITHHELD_TEXT: &str = "Withheld from AI agents. The user can allow it with
 /// What the list says below its rows when the engine listed more than Rustide shows (CONTAINERS-114).
 pub(crate) const MORE_ROWS_TEXT: &str = "The container engine listed more than Rustide shows.";
 
+/// The field that holds the identifier of a row whose container or image has an identifier that another row has too (CONTAINERS-121).
+const ROW_ID_FIELD: &str = "rowId";
+
 impl ContainersService {
     /// Returns what the left pane shows: the list tabs, the toolbar, the rows of `part` of the selected list, the selection and the actions that ran last.
     pub(crate) fn window_state(&self, app: &App, part: StatePart) -> Value {
-        let rows: Vec<Value> = self.rows().iter().skip(part.start()).take(part.count()).map(|row| self.row_state(row)).collect();
-        let has_item = matches!(self.selection(), Some(Selection::Container(_) | Selection::Image { .. }));
+        let selected = self.selected_row();
+        let shown = self.rows().iter().enumerate().skip(part.start()).take(part.count());
+        let rows: Vec<Value> = shown.map(|(position, row)| self.row_state(row, selected == Some(position))).collect();
+        let has_item = matches!(self.selection(), Some(Selection::Container { .. } | Selection::Image { .. }));
         let filter = match self.list_tab {
             ListTab::Containers => json!({ "selected": SHOW_ALL_CONTAINERS.as_str(), "rows": menu_rows_state(&filter_rows(), app) }),
             ListTab::Images => Value::Null,
@@ -66,7 +71,7 @@ impl ContainersService {
         let rows: Vec<Value> = table_rows.iter().skip(part.start()).take(part.count()).map(|cells| detail_row_state(tab, cells, is_withheld)).collect();
         let columns: Vec<Value> = tab.columns().iter().map(|(id, heading)| json!({ "column": id, "heading": heading })).collect();
         let subject = match &self.subject {
-            Some(Selection::Container(id) | Selection::Image { id, .. }) => Some(id.as_str()),
+            Some(Selection::Container { id, .. } | Selection::Image { id, .. }) => Some(id.as_str()),
             Some(Selection::Group(_)) | None => None,
         };
         json!({
@@ -86,8 +91,8 @@ impl ContainersService {
         })
     }
 
-    /// Returns `row` of the selected list as state.
-    fn row_state(&self, row: &ListRow) -> Value {
+    /// Returns `row` of the selected list as state, as the selected row when `is_selected`.
+    fn row_state(&self, row: &ListRow, is_selected: bool) -> Value {
         let kind = match row.kind {
             RowKind::Group => "group",
             RowKind::Container(_) => "container",
@@ -98,7 +103,7 @@ impl ContainersService {
         state.insert("text".to_owned(), json!(row.text));
         state.insert("depth".to_owned(), json!(row.depth()));
         state.insert("isExpanded".to_owned(), json!(row.is_expanded));
-        state.insert("isSelected".to_owned(), json!(self.is_selected(row)));
+        state.insert("isSelected".to_owned(), json!(is_selected));
         if let Some(entry) = self.container_of(row) {
             state.extend(
                 [("id", &entry.id), ("name", &entry.name), ("image", &entry.image), ("state", &entry.state)].map(|(name, text)| (name.to_owned(), json!(text))),
@@ -108,20 +113,27 @@ impl ContainersService {
             state.insert("id".to_owned(), json!(entry.id));
             state.insert("reference".to_owned(), json!(entry.reference));
         }
+        if let Some(row_id) = self.needed_row_id(row.kind) {
+            state.insert(ROW_ID_FIELD.to_owned(), json!(row_id));
+        }
         Value::Object(state)
     }
 
     /// Returns the selected row of the selected list as state, or `null`.
     fn selection_state(&self) -> Value {
-        match self.selection() {
+        let mut state = match self.selection() {
             Some(Selection::Group(name)) => json!({ "kind": "group", "name": name }),
-            Some(Selection::Container(id)) => {
-                let name = self.container_entries().iter().find(|entry| entry.id == *id).map(|entry| entry.name.as_str());
+            Some(selection @ Selection::Container { id, .. }) => {
+                let name = self.container_selected_by(selection).map(|entry| entry.name.as_str());
                 json!({ "kind": "container", "id": id, "name": name })
             }
-            Some(Selection::Image { id, reference }) => json!({ "kind": "image", "id": id, "reference": reference }),
+            Some(Selection::Image { id, reference, .. }) => json!({ "kind": "image", "id": id, "reference": reference }),
             None => Value::Null,
+        };
+        if let (Some(fields), Some(row_id)) = (state.as_object_mut(), self.needed_row_id_of_selection()) {
+            fields.insert(ROW_ID_FIELD.to_owned(), json!(row_id));
         }
+        state
     }
 }
 

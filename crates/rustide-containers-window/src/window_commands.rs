@@ -93,7 +93,7 @@ const OPTIONAL_CONTAINER: &[CommandParameter] = &[CommandParameter {
 /// The container that a command selects.
 const REQUIRED_CONTAINER: &[CommandParameter] = &[CommandParameter {
     name: CONTAINER_ARGUMENT,
-    description: "The identifier or the name of a container in the list, as the state containers.window gives them.",
+    description: "The identifier or the name of a container in the list, or the rowId of its row, as the state containers.window gives them.",
     kind: ParameterKind::Text,
     is_required: true,
 }];
@@ -109,7 +109,7 @@ const OPTIONAL_IMAGE: &[CommandParameter] = &[CommandParameter {
 /// The image that a command selects.
 const REQUIRED_IMAGE: &[CommandParameter] = &[CommandParameter {
     name: IMAGE_ARGUMENT,
-    description: "The identifier or the whole name of an image in the list, as the state containers.window gives them.",
+    description: "The identifier or the whole name of an image in the list, or the rowId of its row, as the state containers.window gives them.",
     kind: ParameterKind::Text,
     is_required: true,
 }];

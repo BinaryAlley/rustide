@@ -138,14 +138,14 @@ impl ContainersView {
         self.service.read(app).rows().get(index).cloned()
     }
 
-    /// Selects the row at `index` by its command.
+    /// Selects the row at `index` by its command, which gets what no other row has: the name of a group, or the identifier of the row (CONTAINERS-104).
     fn select_row(&self, index: usize, context: &mut Context<'_, Self>) {
         let service = self.service.read(context);
         let Some(row) = service.rows().get(index) else { return };
         let (command, argument, value) = match row.kind {
             RowKind::Group => (SELECT_GROUP, GROUP_ARGUMENT, Some(row.text.clone())),
-            RowKind::Container(_) => (SELECT_CONTAINER, CONTAINER_ARGUMENT, service.container_of(row).map(|entry| entry.id.clone())),
-            RowKind::Image(_) => (SELECT_IMAGE, IMAGE_ARGUMENT, service.image_of(row).map(|entry| entry.full_tag().to_owned())),
+            RowKind::Container(_) => (SELECT_CONTAINER, CONTAINER_ARGUMENT, service.row_id(row.kind)),
+            RowKind::Image(_) => (SELECT_IMAGE, IMAGE_ARGUMENT, service.row_id(row.kind)),
         };
         if let Some(value) = value {
             context.defer(move |app| run(command, argument, value, app));

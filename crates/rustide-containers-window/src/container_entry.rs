@@ -6,6 +6,7 @@ use crate::{
     clean_text::{LINE_LIMIT, clean_line},
     engine_json::{leading_text, text_of},
     engine_names::checked_container_id,
+    listing::ListedEntry,
 };
 
 /// How many characters of an identifier stand for a container or an image without a name.
@@ -89,6 +90,12 @@ impl ContainerEntry {
     /// Returns whether the container is one that Prune removes (CONTAINERS-065).
     pub(crate) fn is_stopped(&self) -> bool {
         matches!(self.state.as_str(), "created" | "exited" | "dead")
+    }
+}
+
+impl ListedEntry for ContainerEntry {
+    fn id(&self) -> &str {
+        &self.id
     }
 }
 

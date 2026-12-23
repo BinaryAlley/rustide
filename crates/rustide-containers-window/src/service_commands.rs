@@ -14,7 +14,6 @@ use crate::{
     detail_tab::DetailTab,
     list_tab::ListTab,
     read_status::ReadStatus,
-    selection::Selection,
     service_state::{DETAILS_STATE, WINDOW_STATE},
     window_commands::{
         CLEAR_LOGS, COLLAPSE_ALL, CONTAINER_ARGUMENT, COPY_FULL_TAG, GROUP_ARGUMENT, IMAGE_ARGUMENT, PRUNE, PRUNE_IMAGES, REFRESH, REFRESH_LOGS, REMOVE,
@@ -75,7 +74,7 @@ pub(crate) fn register_service_states(app: &mut App, service: &Entity<Containers
     StateRegistry::register_long(
         app,
         WINDOW_STATE,
-        "The left pane of the Containers window: the selected list tab, the toolbar with what is enabled, whether the list was read from the container engine or why not, the groups and rows of the list from top to bottom with the identifier, name, image and state of each container or the identifier and whole name of each image, the selected row, and the last actions with their numbers and how they ended. Its list is `rows`.",
+        "The left pane of the Containers window: the selected list tab, the toolbar with what is enabled, whether the list was read from the container engine or why not, the groups and rows of the list from top to bottom with the identifier, name, image and state of each container or the identifier and whole name of each image, `rowId` for a row whose identifier another row has too, the selected row, and the last actions with their numbers and how they ended. Its list is `rows`.",
         Rc::new(move |reader_app: &App, part: StatePart| window.read(reader_app).window_state(reader_app, part)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -113,16 +112,9 @@ fn handler_of(id: CommandId, service: &Entity<ContainersService>) -> Handler {
             Ok(())
         }),
         (SELECT_CONTAINER, None) => plain(|this, arguments, context| {
-            let container = this.container_for(Some(required(arguments, CONTAINER_ARGUMENT)?))?.id.clone();
-            this.select(ListTab::Containers, Some(Selection::Container(container)), context);
-            Ok(())
+            this.select_container(required(arguments, CONTAINER_ARGUMENT)?, context)
         }),
-        (SELECT_IMAGE, None) => plain(|this, arguments, context| {
-            let entry = this.image_for(Some(required(arguments, IMAGE_ARGUMENT)?))?;
-            let selection = Selection::Image { id: entry.id.clone(), reference: entry.reference.clone() };
-            this.select(ListTab::Images, Some(selection), context);
-            Ok(())
-        }),
+        (SELECT_IMAGE, None) => plain(|this, arguments, context| this.select_image(required(arguments, IMAGE_ARGUMENT)?, context)),
         (SELECT_GROUP, None) => plain(|this, arguments, context| this.select_group(required(arguments, GROUP_ARGUMENT)?, context)),
         (TOGGLE_GROUP, None) => plain(|this, arguments, context| this.toggle_group(required(arguments, GROUP_ARGUMENT)?, context)),
         (COLLAPSE_ALL, None) => plain(|this, _, context| {

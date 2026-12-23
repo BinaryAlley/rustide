@@ -208,41 +208,81 @@ impl ContainersService {
         }
     }
 
-    /// Returns whether `row`, a row of the selected list, is the selected one.
-    pub(crate) fn is_selected(&self, row: &ListRow) -> bool {
-        match (self.selection(), row.kind) {
-            (Some(Selection::Group(name)), RowKind::Group) => *name == row.text,
-            (Some(Selection::Container(id)), RowKind::Container(_)) => self.container_of(row).is_some_and(|entry| entry.id == *id),
-            (Some(Selection::Image { id, reference }), RowKind::Image(_)) => {
-                self.image_of(row).is_some_and(|entry| entry.id == *id && entry.reference == *reference)
+    /// Returns the position of the selected row among the rows of the selected list, or `None` while nothing is selected or the row is in a closed group.
+    pub(crate) fn selected_row(&self) -> Option<usize> {
+        let selection = self.selection()?;
+        match selection {
+            Selection::Group(name) => self.rows().iter().position(|row| row.kind == RowKind::Group && row.text == *name),
+            Selection::Container { .. } | Selection::Image { .. } => {
+                let selected = self.entry_selected_by(selection)?;
+                self.rows().iter().position(|row| row.kind == selected)
             }
-            (
-                Some(Selection::Group(_) | Selection::Container(_) | Selection::Image { .. }) | None,
-                RowKind::Group | RowKind::Container(_) | RowKind::Image(_),
-            ) => false,
         }
     }
 
-    /// Returns the position of the selected row among the rows of the selected list, or `None` while nothing is selected or the row is in a closed group.
-    pub(crate) fn selected_row(&self) -> Option<usize> {
-        self.selection()?;
-        self.rows().iter().position(|row| self.is_selected(row))
+    /// Returns the container or the image that `selection` stands for, as the kind of its row, or `None` for a group and for what is not listed any more. Of
+    /// entries that look the same, it is the one at the place that `selection` says (CONTAINERS-034).
+    fn entry_selected_by(&self, selection: &Selection) -> Option<RowKind> {
+        match selection {
+            Selection::Group(_) => None,
+            Selection::Container { id, twins_before } => {
+                let mut twins = self.container_entries().iter().enumerate().filter(|(_, entry)| entry.id == *id);
+                twins.nth(*twins_before).map(|(position, _)| RowKind::Container(position))
+            }
+            Selection::Image { id, reference, twins_before } => {
+                let mut twins = self.image_entries().iter().enumerate().filter(|(_, entry)| entry.id == *id && entry.reference == *reference);
+                twins.nth(*twins_before).map(|(position, _)| RowKind::Image(position))
+            }
+        }
+    }
+
+    /// Returns the container that `selection` stands for, if it stands for one that is listed.
+    pub(crate) fn container_selected_by(&self, selection: &Selection) -> Option<&ContainerEntry> {
+        match self.entry_selected_by(selection)? {
+            RowKind::Container(position) => self.container_entries().get(position),
+            RowKind::Group | RowKind::Image(_) => None,
+        }
+    }
+
+    /// Returns the image that `selection` stands for, if it stands for one that is listed.
+    fn image_selected_by(&self, selection: &Selection) -> Option<&ImageEntry> {
+        match self.entry_selected_by(selection)? {
+            RowKind::Image(position) => self.image_entries().get(position),
+            RowKind::Group | RowKind::Container(_) => None,
+        }
     }
 
     /// Returns the selected container, while the list of containers is selected and a container is selected in it.
     pub(crate) fn selected_container(&self) -> Option<&ContainerEntry> {
-        match (self.list_tab, self.container_selection.as_ref()?) {
-            (ListTab::Containers, Selection::Container(id)) => self.container_entries().iter().find(|entry| entry.id == *id),
-            (ListTab::Containers, Selection::Group(_) | Selection::Image { .. }) | (ListTab::Images, _) => None,
-        }
+        self.selection().and_then(|selection| self.container_selected_by(selection))
     }
 
     /// Returns the selected image, while the list of images is selected and an image is selected in it.
     pub(crate) fn selected_image(&self) -> Option<&ImageEntry> {
-        match (self.list_tab, self.image_selection.as_ref()?) {
-            (ListTab::Images, Selection::Image { id, reference }) => self.image_entries().iter().find(|entry| entry.id == *id && entry.reference == *reference),
-            (ListTab::Images, Selection::Group(_) | Selection::Container(_)) | (ListTab::Containers, _) => None,
+        self.selection().and_then(|selection| self.image_selected_by(selection))
+    }
+
+    /// Returns the identifier of the row for the container or image `kind`, which no other row of its list has (CONTAINERS-104), or `None` for a group.
+    pub(crate) fn row_id(&self, kind: RowKind) -> Option<String> {
+        match kind {
+            RowKind::Group => None,
+            RowKind::Container(position) => self.containers.value.as_ref()?.row_id(position),
+            RowKind::Image(position) => self.images.value.as_ref()?.row_id(position),
         }
+    }
+
+    /// Returns what [`Self::row_id`] does, but only for a row whose identifier another row of the list has too (CONTAINERS-121).
+    pub(crate) fn needed_row_id(&self, kind: RowKind) -> Option<String> {
+        match kind {
+            RowKind::Group => None,
+            RowKind::Container(position) => self.containers.value.as_ref()?.needed_row_id(position),
+            RowKind::Image(position) => self.images.value.as_ref()?.needed_row_id(position),
+        }
+    }
+
+    /// Returns what [`Self::needed_row_id`] does for the selected row.
+    pub(crate) fn needed_row_id_of_selection(&self) -> Option<String> {
+        self.selection().and_then(|selection| self.entry_selected_by(selection)).and_then(|kind| self.needed_row_id(kind))
     }
 
     /// Returns the container that `argument` names by its identifier or its name, or the selected one without an argument (CONTAINERS-104).
@@ -252,9 +292,19 @@ impl ContainersService {
     /// Returns why there is no such container: none or more than one fits the argument, or none is selected.
     pub(crate) fn container_for(&self, argument: Option<&str>) -> Result<&ContainerEntry, String> {
         let Some(argument) = argument else { return self.selected_container().ok_or_else(|| "No container is selected.".to_owned()) };
-        let mut fitting = self.container_entries().iter().filter(|entry| entry.id == argument || (!entry.name.is_empty() && entry.name == argument));
+        self.container_named(argument).map(|(_, entry)| entry)
+    }
+
+    /// Returns the container that `argument` names by its identifier or its name, and its position in the list.
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is no such container: none or more than one fits the argument.
+    fn container_named(&self, argument: &str) -> Result<(usize, &ContainerEntry), String> {
+        let fits = |entry: &ContainerEntry| entry.id == argument || (!entry.name.is_empty() && entry.name == argument);
+        let mut fitting = self.container_entries().iter().enumerate().filter(|(_, entry)| fits(entry));
         match (fitting.next(), fitting.next()) {
-            (Some(entry), None) => Ok(entry),
+            (Some(found), None) => Ok(found),
             (Some(_), Some(_)) => Err(format!("More than one container in the list fits {}. Name it by its identifier.", shown_argument(argument))),
             (None, _) => Err(format!("No container in the list has the identifier or the name {}.", shown_argument(argument))),
         }
@@ -267,9 +317,19 @@ impl ContainersService {
     /// Returns why there is no such image: none or more than one row fits the argument, or none is selected.
     pub(crate) fn image_for(&self, argument: Option<&str>) -> Result<&ImageEntry, String> {
         let Some(argument) = argument else { return self.selected_image().ok_or_else(|| "No image is selected.".to_owned()) };
-        let mut fitting = self.image_entries().iter().filter(|entry| entry.id == argument || entry.reference.as_deref() == Some(argument));
+        self.image_named(argument).map(|(_, entry)| entry)
+    }
+
+    /// Returns the image that `argument` names by its identifier or its whole name, and its position in the list.
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is no such image: none or more than one row fits the argument.
+    fn image_named(&self, argument: &str) -> Result<(usize, &ImageEntry), String> {
+        let fits = |entry: &ImageEntry| entry.id == argument || entry.reference.as_deref() == Some(argument);
+        let mut fitting = self.image_entries().iter().enumerate().filter(|(_, entry)| fits(entry));
         match (fitting.next(), fitting.next()) {
-            (Some(entry), None) => Ok(entry),
+            (Some(found), None) => Ok(found),
             (Some(_), Some(_)) => Err(format!("More than one image in the list fits {}. Name it by its whole name.", shown_argument(argument))),
             (None, _) => Err(format!("No image in the list has the identifier or the name {}.", shown_argument(argument))),
         }
@@ -322,12 +382,45 @@ impl ContainersService {
     }
 
     /// Selects `selection` in the list `tab`, shows that list, and reads the details of what is selected (CONTAINERS-024).
-    pub(crate) fn select(&mut self, tab: ListTab, selection: Option<Selection>, context: &mut Context<'_, Self>) {
+    fn select(&mut self, tab: ListTab, selection: Option<Selection>, context: &mut Context<'_, Self>) {
         match tab {
             ListTab::Containers => self.container_selection = selection,
             ListTab::Images => self.image_selection = selection,
         }
         self.select_list_tab(tab, context);
+    }
+
+    /// Selects the container whose row has the identifier `argument`, or that `argument` names by its identifier or its name (CONTAINERS-104).
+    ///
+    /// # Errors
+    ///
+    /// Returns a sentence when no container, or more than one, fits the argument.
+    pub(crate) fn select_container(&mut self, argument: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let of_row = self.containers.value.as_ref().and_then(|listing| listing.position_of_row(argument));
+        let position = of_row.map_or_else(|| self.container_named(argument).map(|(position, _)| position), Ok)?;
+        let (before, from) = self.container_entries().split_at_checked(position).unwrap_or_default();
+        let selection =
+            from.first().map(|entry| Selection::Container { id: entry.id.clone(), twins_before: before.iter().filter(|earlier| earlier.id == entry.id).count() });
+        self.select(ListTab::Containers, selection, context);
+        Ok(())
+    }
+
+    /// Selects the image whose row has the identifier `argument`, or that `argument` names by its identifier or its whole name (CONTAINERS-104).
+    ///
+    /// # Errors
+    ///
+    /// Returns a sentence when no row of an image, or more than one, fits the argument.
+    pub(crate) fn select_image(&mut self, argument: &str, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let of_row = self.images.value.as_ref().and_then(|listing| listing.position_of_row(argument));
+        let position = of_row.map_or_else(|| self.image_named(argument).map(|(position, _)| position), Ok)?;
+        let (before, from) = self.image_entries().split_at_checked(position).unwrap_or_default();
+        let selection = from.first().map(|entry| Selection::Image {
+            id: entry.id.clone(),
+            reference: entry.reference.clone(),
+            twins_before: before.iter().filter(|earlier| earlier.id == entry.id && earlier.reference == entry.reference).count(),
+        });
+        self.select(ListTab::Images, selection, context);
+        Ok(())
     }
 
     /// Selects the group called `name` of the selected list.
@@ -373,7 +466,7 @@ impl ContainersService {
 
     /// Returns whether the log of a container is what the right pane shows now.
     pub(crate) fn is_log_shown(&self) -> bool {
-        self.list_tab == ListTab::Containers && self.container_tab == DetailTab::Logs && matches!(self.subject, Some(Selection::Container(_)))
+        self.list_tab == ListTab::Containers && self.container_tab == DetailTab::Logs && matches!(self.subject, Some(Selection::Container { .. }))
     }
 
     /// Reads the log that is shown again (CONTAINERS-081).
@@ -503,14 +596,7 @@ impl ContainersService {
         if !self.containers.finish(request, answer) {
             return;
         }
-        let is_there = match &self.container_selection {
-            Some(Selection::Container(id)) => self.container_entries().iter().any(|entry| entry.id == *id),
-            Some(Selection::Group(_)) | None => true,
-            Some(Selection::Image { .. }) => false,
-        };
-        if !is_there {
-            self.container_selection = None;
-        }
+        self.container_selection = self.container_selection.take().filter(|selection| self.is_there(selection));
         self.take_list(ListTab::Containers, context);
     }
 
@@ -519,15 +605,13 @@ impl ContainersService {
         if !self.images.finish(request, answer) {
             return;
         }
-        let is_there = match &self.image_selection {
-            Some(Selection::Image { id, reference }) => self.image_entries().iter().any(|entry| entry.id == *id && entry.reference == *reference),
-            Some(Selection::Group(_)) | None => true,
-            Some(Selection::Container(_)) => false,
-        };
-        if !is_there {
-            self.image_selection = None;
-        }
+        self.image_selection = self.image_selection.take().filter(|selection| self.is_there(selection));
         self.take_list(ListTab::Images, context);
+    }
+
+    /// Returns whether what `selection` stands for is listed. Whether a group is there is seen when the rows are made.
+    fn is_there(&self, selection: &Selection) -> bool {
+        matches!(selection, Selection::Group(_)) || self.entry_selected_by(selection).is_some()
     }
 
     /// Shows the list `tab`, which has just been read or could not be, and lets the details follow.
@@ -624,8 +708,8 @@ impl ContainersService {
     /// Returns the arguments that read `part` of `subject`, and what makes the content of the client's answer.
     fn detail_run(&self, subject: &Selection, part: DetailPart) -> Result<(Vec<String>, DetailReader), EngineError> {
         match subject {
-            Selection::Container(id) => {
-                let entry = self.container_entries().iter().find(|entry| entry.id == *id).ok_or(EngineError::RefusedName)?;
+            Selection::Container { .. } => {
+                let entry = self.container_selected_by(subject).ok_or(EngineError::RefusedName)?;
                 let passable = entry.passable_id.as_deref().ok_or(EngineError::RefusedName)?;
                 match part {
                     DetailPart::Description => Ok((engine_commands::describe_container(passable)?, read_container)),
@@ -633,9 +717,8 @@ impl ContainersService {
                     DetailPart::Layers => Err(EngineError::NotUnderstood),
                 }
             }
-            Selection::Image { id, reference } => {
-                let found = self.image_entries().iter().find(|entry| entry.id == *id && entry.reference == *reference);
-                let passable = found.and_then(|entry| entry.passable_name.as_deref()).ok_or(EngineError::RefusedName)?;
+            Selection::Image { .. } => {
+                let passable = self.image_selected_by(subject).and_then(|entry| entry.passable_name.as_deref()).ok_or(EngineError::RefusedName)?;
                 match part {
                     DetailPart::Description => Ok((engine_commands::describe_image(passable)?, read_image)),
                     DetailPart::Layers => Ok((engine_commands::image_history(passable)?, read_layers)),
