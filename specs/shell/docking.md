@@ -451,6 +451,71 @@ scale (100%, MAINWIN measurements; inferred).
 21. Does the slid-out window cover the document well from the edge of the strip, and how wide or tall is it (its
     docked size)? Please capture an auto-hidden window slid into view. Is there a gap of frame background at its inner
     edge, as beside a docked pane (DOCK-019)? DOCK-060 has a splitter there that is not drawn.
+    **Observed 2026-12-23** (Visual Studio 2022, window of 1920 × 1040 px, maximized, 100% display scale, dark theme;
+    the layout was the operator's: seven tool windows hidden as one group on the bottom strip, among them Output and
+    the Error List, and the Solution Explorer docked at the right over the full height; captures in
+    `plan/inspiration/observer-2026-12-23/`):
+    - **Where it stands.** The window slid into view lies directly above the strip of tabs: the strip takes y 991 to
+      1015, the window's lower border line is y 990. It is as wide as the main window less its side margins of 6 px:
+      border lines at x 6 and x 1913, so 1908 px of 1920. It therefore covers the lower part of the document well
+      *and* the lower part of the Solution Explorer docked at the right, which docked again it does not: docked, the
+      same group lies below the documents only (x 6 to 1459). Capture 2026-12-23-17-57-23.png (slid into view) and
+      2026-12-23-18-01-05.png (docked).
+    - **How tall.** Not its docked height. Output slid into view 224 px high (border lines at y 767 and y 990); the
+      group docked is 287 px high (y 703 to 989). Each window of the hidden group had a height of its own: the Error
+      List 297 px (y 694 to 990), a window of search results about 412 px. Captures 2026-12-23-17-57-23.png and
+      2026-12-23-18-00-28.png.
+    - **The gap.** Yes, but half as high as beside a docked pane: above the window's upper border line (1 px, #3D3D3D)
+      lies a strip 3 px high (y 764 to 766) in the frame background (#1F1F1F), as wide as the window (x 6 to 1913). It
+      is drawn over the documents and the Solution Explorer; nothing shows through it. Below the border line follows
+      the accent line of the window with the focus (2 px, #7160E8) and then the title bar. Beside the docked pane the
+      gap is 6 px (y 697 to 702 between the border lines of the documents and of the pane).
+    - **The pointer.** Moved over the upper edge one pixel at a time, at x 300, 1000 and 1700: the up-and-down resize
+      shape over y 764 to 767, which is 4 px: the 3 px of the strip and the border line. One row higher it has the
+      shape of what lies there (the text shape over the editor, the arrow over the Solution Explorer); from the accent
+      line on (y 768) it is the arrow. So the zone lies outside the window's content and ends with its border line.
+      Beside the docked pane the resize shape showed over y 698 to 702, 5 of the gap's 6 rows.
+    - **Pressing and dragging.** Resting the pointer on the strip changes nothing. While the button is held on it, the
+      strip turns black-grey (#0F0F0F), and it is back to #1F1F1F on release; a press without a move changes nothing
+      else, and the window stays in view with the focus. During a drag the window is **not** resized as the pointer
+      moves: a line 3 px high and as wide as the window follows the pointer, half-transparent black over what lies
+      below it (the editor's #1E1E1E shows as #0F0F0F through it, text stays readable), while the window and its strip
+      stay where they were; on release the window takes the new height. Dragged 165 px upward, the window was 389 px
+      high afterwards (y 602 to 990). The gap beside the docked pane darkens the same way while pressed. Captures
+      2026-12-23-17-58-07.png (pointer on the strip), 2026-12-23-17-58-08.png (pressed), 2026-12-23-17-58-56.png
+      (during the drag) and 2026-12-23-17-58-58.png (after the release).
+    *Differs from DOCK-060* in four things: the splitter is drawn (the strip above), where DOCK-060 leaves it out and
+    lets the documents show through; it is 3 px high with a zone of 4 px for the pointer, not as high as the gap
+    beside a docked pane; the drag shows a line and resizes on release, where DOCK-060 moves the inner edge with the
+    pointer; and the height belongs to each window, not to the hidden group (see also answer 22). What matches: a
+    press on the strip is not a click outside the window.
+    Seen on the way, for questions 16 and 19: one click on the pin of the window slid into view docked the whole
+    group, all seven windows as tabs with that window in view (DOCK-048 says so), and one click on the pin of the
+    docked window hid all seven again; the tabs on the strip stood in the order of the group's tabs both times. The
+    operator's settings were in use and the option that governs this was not looked at. Capture
+    2026-12-23-18-01-05.png (docked) and 2026-12-23-18-02-11.png (hidden again).
 22. Is the size that the user gives a window slid into view (DOCK-060) kept across restarts, like the sizes of docked
     windows (DOCK-049)? Is it a size of its own, as DOCK-060 has it, or the size that the window has when it is docked
     again?
+    **Observed 2026-12-23** (same window and layout as in answer 21):
+    - **Kept while the program runs.** Output, given a height of 389 px by a drag, slid away on a click into the
+      editor and came back 389 px high on a click on its tab. Captures 2026-12-23-17-59-47.png (slid away) and
+      2026-12-23-17-59-50.png.
+    - **A size of its own, for each window.** The Error List, a window of the same hidden group, still slid into view
+      297 px high after Output had been resized (2026-12-23-18-00-28.png). Pinned, the group was docked 287 px high:
+      neither Output's 389 px nor the 224 px it had before (2026-12-23-18-01-05.png). Hidden again by the pin, Output
+      slid into view 389 px high and the Error List 297 px high (2026-12-23-18-02-24.png and
+      2026-12-23-18-02-28.png). So docking takes nothing from the slid-out height and gives nothing to it; whether
+      resizing the docked pane changes it was not tried.
+    - **Kept across a restart.** Output was given 489 px (y 502 to 990, 2026-12-23-18-02-43.png), the program was
+      closed by File > Exit and started again with the same solution: Output slid into view 489 px high, and the
+      Error List 297 px high. Captures 2026-12-23-18-06-01.png and 2026-12-23-18-06-05.png. A window of search results
+      that had been in the hidden group was not there any more after the restart; the other six tabs stood in their
+      order.
+    - **Kept with a saved layout.** A layout had been saved by Window > Save Window Layout while Output's height was
+      224 px. Applied by Window > Apply Window Layout after all of the above, it brought the 224 px back; the Error
+      List, never resized, still had its 297 px. Capture 2026-12-23-18-18-31.png. Applying asks first, in a small
+      dialog with OK, Cancel and a box to tick for not being asked again, whether the current layout may be given up;
+      afterwards the status bar says that the layout was applied.
+    *Differs from DOCK-060*, in which the size belongs to the hidden tab group, lasts only until the program exits and
+    is not kept with the layout (DOCK-049).
