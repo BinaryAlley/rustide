@@ -1552,3 +1552,27 @@ fn stop_when_the_frames_of_the_pause_are_still_asked_for_should_cancel_nothing()
     let is_cancellation = |message: &ReceivedMessage| matches!(message, ReceivedMessage::Request { request: AdapterRequest::Cancel { .. }, .. });
     assert!(!played.process.received().iter().any(is_cancellation), "received: {:?}", played.process.received());
 }
+
+/// Covers DEBUGRUN-056: of a debugger that lists more frames than it was asked for, the session keeps the newest that it asked for and drops the rest,
+/// and the total stays the debugger's word.
+#[test]
+fn handle_answer_when_the_debugger_lists_more_frames_than_it_was_asked_for_should_keep_the_newest_that_were_asked_for() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    let (sequence, request) = played.receive().expect("the session asks for the frames");
+    let asked_count = i64::from(LISTED_FRAME_LIMIT);
+    let listed_count = asked_count.saturating_add(2);
+    let listed: Vec<Value> = (0..listed_count).map(|depth| frame_json(depth, "Shop.App.Recursion.Descend()", 7)).collect();
+
+    // Act
+    let answered = played.answer(sequence, &request, &json!({"stackFrames": listed, "totalFrames": listed_count}));
+
+    // Assert
+    assert_eq!(answered, Some(()));
+    let PausedFrames::Listed { frames, total_count } = played.session.frames() else { panic!("the frames are not listed: {:?}", played.session.frames()) };
+    let kept = (frames.len(), frames.first().map(|frame| frame.id), frames.last().map(|frame| frame.id));
+    let newest_asked_for = (usize::try_from(asked_count).unwrap_or_default(), Some(CallFrameId::new(0)), Some(CallFrameId::new(asked_count.saturating_sub(1))));
+    assert_eq!(kept, newest_asked_for);
+    assert_eq!(*total_count, u64::try_from(listed_count).ok());
+}

@@ -18,7 +18,8 @@ use crate::{
     pending_debug_answer::{AnswerPurpose, DebugAnswer},
 };
 
-/// How many of the newest frames of the thread that paused a session asks the debugger for (DEBUGRUN-056).
+/// How many of the newest frames of the thread that paused a session asks the debugger for, and the most that it keeps of what the debugger lists
+/// (DEBUGRUN-056).
 pub const LISTED_FRAME_LIMIT: u32 = 1_000;
 
 /// One debugging session: a program under the debugger, from the moment it is handed to the debugger until the session has ended (DEBUGRUN-001).
@@ -500,7 +501,9 @@ impl DebugSession {
             }
             AnswerPurpose::FindingThreadToPause => self.pause_one_of(response, step),
             AnswerPurpose::ListingFrames { pause_count } => {
-                let frames = if let AdapterResponse::Frames { frames, total_count } = response {
+                let frames = if let AdapterResponse::Frames { mut frames, total_count } = response {
+                    // The newest frames come first, so of a debugger that lists more than it was asked for the newest are kept (DEBUGRUN-056).
+                    frames.truncate(usize::try_from(LISTED_FRAME_LIMIT).unwrap_or(usize::MAX));
                     PausedFrames::Listed { frames, total_count }
                 } else {
                     PausedFrames::Refused { reason: "The debugger did not list the frames.".to_owned() }
