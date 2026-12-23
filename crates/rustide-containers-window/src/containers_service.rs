@@ -143,6 +143,15 @@ impl ContainersService {
         }
     }
 
+    /// Returns how far the list `tab` is for whoever waits for its rows: it is being read, too, while its rows are made anew (CONTAINERS-121).
+    pub(crate) const fn rows_status(&self, tab: ListTab) -> ReadStatus {
+        let shown = match tab {
+            ListTab::Containers => &self.container_rows,
+            ListTab::Images => &self.image_rows,
+        };
+        if shown.making.is_some() { ReadStatus::Reading } else { self.list_status(tab) }
+    }
+
     /// Returns whether the list `tab` is shown: it was read, and no later read failed.
     pub(crate) const fn has_list(&self, tab: ListTab) -> bool {
         match tab {
@@ -696,7 +705,12 @@ impl ContainersService {
         let making = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
             let rows = made.await;
             let shown = service.update(task_context, |this, update_context| {
-                this.shown_rows(tab).rows = rows;
+                let made_rows = this.shown_rows(tab);
+                made_rows.rows = rows;
+                // This is the task that made them, so it is let go of and not dropped, which would give it up.
+                if let Some(making) = made_rows.making.take() {
+                    making.detach();
+                }
                 this.drop_missing_selection(tab);
                 this.follow_selection(update_context);
                 update_context.notify();

@@ -8,7 +8,7 @@ use rustide_containers_window::{
     EngineLimits,
     fixtures::{FakeEngineAnswer, container_id, container_line, image_id, image_line},
 };
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{CommandDispatcher, StateRegistry};
 use serde_json::{Deserializer, Value, json};
 
 use crate::containers_shell::{ContainersShell, DETAILS_STATE, WINDOW_STATE, rows_of, sample_containers};
@@ -657,6 +657,30 @@ fn show_when_a_project_is_called_like_the_group_of_the_others_should_keep_the_tw
     assert_eq!(closed, [json!("Other Containers (Compose project)")]);
     assert_eq!(only_selected(&state).map(|(_, row)| row["text"].clone()), Some(json!("Other Containers")));
     assert_eq!(rows_of(&state).iter().rfind(|row| row["kind"] == "group").map(|row| row["text"].clone()), Some(json!("Other Containers")), "it comes last");
+}
+
+/// Covers CONTAINERS-121: from the moment a group is closed until the rows made for it show, the state says that an answer is on its way, so that nobody
+/// takes the rows of before for the new ones.
+#[test]
+fn toggle_group_when_its_rows_are_being_made_should_have_the_status_reading_until_they_show() {
+    // Arrange
+    let shell = ContainersShell::with_samples().expect("the shell can be set up");
+    shell.show();
+    let arguments = CommandArguments::default().with("group", "shop");
+    let read = |app: &App| StateRegistry::read(app, WINDOW_STATE).unwrap_or_default();
+
+    // Act
+    let at_once = shell.context.update(|app| {
+        let outcome = CommandDispatcher::run(CommandId::new("containers.toggle-group"), &arguments, app);
+        (outcome, read(app))
+    });
+    shell.context.run_until_parked();
+    let afterwards = shell.state(WINDOW_STATE);
+
+    // Assert
+    assert_eq!(at_once.0, CommandOutcome::Completed);
+    assert_eq!((at_once.1["status"].clone(), at_once.1["message"].clone(), at_once.1["rowCount"].clone()), (json!("reading"), Value::Null, json!(5)));
+    assert_eq!((afterwards["status"].clone(), afterwards["rowCount"].clone()), (json!("read"), json!(3)));
 }
 
 /// Covers CONTAINERS-015 and CONTAINERS-025: opening and closing a group returns before the rows are made anew, and of several that follow at once the last

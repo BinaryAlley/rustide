@@ -24,6 +24,6 @@ pub(crate) struct ShownRows {
     pub(crate) rows: Vec<ListRow>,
     /// The look of the rows, or of those that are being made in their place.
     pub(crate) look: RowLook,
-    /// What makes the rows that take the place of these. Dropping it gives those up.
+    /// What makes the rows that take the place of these, while it does. Dropping it gives those up.
     pub(crate) making: Option<Task<()>>,
 }

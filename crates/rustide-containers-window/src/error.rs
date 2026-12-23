@@ -12,7 +12,7 @@ pub(crate) enum EngineError {
     /// The only client that Rustide tries, the one that the environment variable names, cannot be started (CONTAINERS-017).
     #[error("No container engine client was found. RUSTIDE_CONTAINER_CLIENT {}, and Rustide looks for no other.", named_client(.program))]
     NoNamedClient {
-        /// What the variable names, cleaned (CONTAINERS-113). It may be empty.
+        /// The name of the program that the variable names, cleaned (CONTAINERS-113) and without its folders. It may be empty.
         program: String,
     },
     /// The client ended with an error code, or was ended from outside (CONTAINERS-116, CONTAINERS-117).

@@ -196,8 +196,8 @@ fn finish_when_the_run_was_ended_before_it_began_should_start_no_program() {
     assert_eq!(program.calls().expect("the runs can be read"), Vec::<String>::new());
 }
 
-/// Covers CONTAINERS-016 and CONTAINERS-017: when the client that the environment variable names cannot be started, the run names that program, cleaned, and
-/// not the two that Rustide did not look for.
+/// Covers CONTAINERS-016 and CONTAINERS-017: when the client that the environment variable names cannot be started, the run names that program, cleaned and
+/// without the folders of its path, and not the two that Rustide did not look for.
 #[test]
 fn finish_when_the_client_that_the_variable_names_cannot_be_started_should_name_that_program() {
     // Arrange
@@ -206,6 +206,7 @@ fn finish_when_the_client_that_the_variable_names_cannot_be_started_should_name_
     let cases = [
         ("a program", "this-program-does-not-exist-anywhere", named),
         ("a program with characters for a terminal", "this-program-\u{1b}[31mdoes-not-exist-\u{202e}anywhere", named),
+        ("a program in a folder", "no-such-folder/of-somebody/this-program-does-not-exist-anywhere", named),
         ("nothing", "", unnamed),
         ("only what cleaning removes", "\u{1b}[31m\u{202e}", unnamed),
     ];

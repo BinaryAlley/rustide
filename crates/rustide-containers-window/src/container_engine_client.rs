@@ -64,11 +64,14 @@ impl ContainerEngineClient {
         named.map_or_else(Self::installed, |program| vec![Self { is_from_variable: true, ..Self::new(program) }])
     }
 
-    /// Returns what to say when none of `clients` can be started: the program that the environment variable names, cleaned, when it named one, and
-    /// otherwise the programs that Rustide looks for (CONTAINERS-016, CONTAINERS-113).
+    /// Returns what to say when none of `clients` can be started: the program that the environment variable names, cleaned and without the
+    /// folders of its path, when it named one, and otherwise the programs that Rustide looks for (CONTAINERS-016, CONTAINERS-017, CONTAINERS-113).
     pub(crate) fn missing(clients: &[Self]) -> EngineError {
         match clients.iter().find(|client| client.is_from_variable) {
-            Some(client) => EngineError::NoNamedClient { program: clean_line(&client.path.to_string_lossy(), LINE_LIMIT) },
+            Some(client) => {
+                let program = client.path.file_name().unwrap_or_default();
+                EngineError::NoNamedClient { program: clean_line(&program.to_string_lossy(), LINE_LIMIT) }
+            }
             None => EngineError::NoClient,
         }
     }

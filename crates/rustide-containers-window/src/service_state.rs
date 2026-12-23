@@ -45,7 +45,7 @@ impl ContainersService {
             "listTab": self.list_tab.name(),
             "tabs": tool_window_tabs_state(&list_tabs(self.list_tab), app),
             "toolbar": toolbar_state(&list_toolbar(self.list_tab), app),
-            "status": self.list_status(self.list_tab).name(),
+            "status": self.rows_status(self.list_tab).name(),
             "message": self.list_message(),
             "clientError": self.list_error().and_then(|error| error.client_error()),
             "notice": self.has_more_rows().then_some(MORE_ROWS_TEXT),
