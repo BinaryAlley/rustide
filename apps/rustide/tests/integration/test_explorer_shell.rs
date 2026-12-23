@@ -10,14 +10,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::TestAppContext;
+use gpui::{TestAppContext, VisualTestContext};
 use rustide::Workbench;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_user_interface::{CommandDispatcher, LanguageHost, StateRegistry};
 use rustide_workspace::fixtures::{FakeLanguageHost, FakeTestHostProgram};
 use serde_json::{Value, json};
 
-use crate::workbench::{git_that_reads_nothing, open_solution_as_a_person, wait_until_loaded};
+use crate::workbench::{git_that_reads_nothing, open_solution_as_a_person, open_window, wait_until_loaded};
 
 /// The state with the rows of the list of tests.
 pub(crate) const TESTS: &str = "test-explorer.tests";
@@ -277,15 +277,24 @@ impl TestsShell {
     ///
     /// Returns why the files, the program or the workbench could not be made.
     pub(crate) fn without_solution(run: &[String]) -> Result<Self, Box<dyn Error>> {
-        Self::answering(|files| discovery_lines(files, &[SHOP_TESTS.map(|test| discovered(test, files)).to_vec()]), run)
+        Self::answering(|files| discovery_lines(files, &[SHOP_TESTS.map(|test| discovered(test, files)).to_vec()]), |_| run.to_vec(), false)
     }
 
     /// Creates the workbench with no solution open, whose test hosts answer a request to find tests with the lines that `discovery` gives for the files of
-    /// the solution, and a request to run tests with the lines `run`.
-    fn answering(discovery: impl FnOnce(&ShopFiles) -> Vec<String>, run: &[String]) -> Result<Self, Box<dyn Error>> {
+    /// the solution, and a request to run tests with the lines that `run` gives for them. The project holds the file of `CartTests`, and the file of
+    /// `LinkedTests` too when `holds_linked_file` says so.
+    fn answering(
+        discovery: impl FnOnce(&ShopFiles) -> Vec<String>,
+        run: impl FnOnce(&ShopFiles) -> Vec<String>,
+        holds_linked_file: bool,
+    ) -> Result<Self, Box<dyn Error>> {
         let files = ShopFiles::write()?;
-        let (project, cart_tests) = (files.project(), files.cart_tests());
-        let host = FakeTestHostProgram::answering(&[(project.as_path(), vec![cart_tests.as_path()])], &discovery(&files), run)?;
+        let (project, cart_tests, linked_tests) = (files.project(), files.cart_tests(), files.linked_tests());
+        let mut project_files = vec![cart_tests.as_path()];
+        if holds_linked_file {
+            project_files.push(linked_tests.as_path());
+        }
+        let host = FakeTestHostProgram::answering(&[(project.as_path(), project_files)], &discovery(&files), &run(&files))?;
         let context = TestAppContext::single();
         let workbench = context.update(|app| Workbench::create_with_git(app, host.launch_options(), git_that_reads_nothing()))?;
         let language_host = FakeLanguageHost::default();
@@ -310,7 +319,26 @@ impl TestsShell {
     ///
     /// Returns why the workbench could not be made, the solution did not open or `shown` is not shown.
     pub(crate) fn open_answering(discovery: impl FnOnce(&ShopFiles) -> Vec<String>, shown: &str, run: &[String]) -> Result<Self, Box<dyn Error>> {
-        Self::answering(discovery, run)?.with_solution_open(shown)
+        Self::answering(discovery, |_| run.to_vec(), false)?.with_solution_open(shown)
+    }
+
+    /// Creates the workbench as [`TestsShell::open`] does, with test hosts that answer a request to run tests with the lines that `run` gives for the files
+    /// of the solution. The project also holds the file of `LinkedTests`, which is outside the solution's folder, when `holds_linked_file` says so.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the workbench could not be made, the solution did not open or its tests are not shown.
+    pub(crate) fn open_running(run: impl FnOnce(&ShopFiles) -> Vec<String>, holds_linked_file: bool) -> Result<Self, Box<dyn Error>> {
+        let discovery = |files: &ShopFiles| discovery_lines(files, &[SHOP_TESTS.map(|test| discovered(test, files)).to_vec()]);
+        Self::answering(discovery, run, holds_linked_file)?.with_solution_open(ADDS.full_name)
+    }
+
+    /// Opens the main window, makes it the active one and returns it, or `None` when it did not open.
+    pub(crate) fn open_window(&self) -> Option<VisualTestContext> {
+        let mut window = open_window(&self.context, &self.workbench)?;
+        window.update(|opened, _| opened.activate_window());
+        window.run_until_parked();
+        Some(window)
     }
 
     /// Opens the solution as a person does, and waits until the list of tests shows `shown`.
