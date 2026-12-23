@@ -5,10 +5,6 @@ using Microsoft.VisualStudio.TestPlatform.ObjectModel;
 using Rustide.Host.Building;
 using Rustide.Host.Evaluation;
 using Rustide.Host.Protocol;
-using PlatformOutcome = Microsoft.VisualStudio.TestPlatform.ObjectModel.TestOutcome;
-using PlatformResult = Microsoft.VisualStudio.TestPlatform.ObjectModel.TestResult;
-using TestOutcome = Rustide.Host.Protocol.TestOutcome;
-using TestResult = Rustide.Host.Protocol.TestResult;
 
 namespace Rustide.Host.Testing;
 
@@ -397,48 +393,11 @@ internal sealed class SolutionTests(string solutionPath, string? configuration, 
         {
             return;
         }
-        Dictionary<Guid, string> identifiers = cases.ToDictionary(test => test.Value.Id, test => test.Key);
-        HashSet<string> started = new(StringComparer.Ordinal);
-        HashSet<string> finished = new(StringComparer.Ordinal);
-        testPlatform.Run(
-            cases.Values,
-            (activeTests, results) =>
-            {
-                List<string> startedNow = [.. activeTests.Select(test => identifiers.GetValueOrDefault(test.Id)).OfType<string>().Where(started.Add)];
-                List<TestResult> finishedNow = [];
-                foreach (PlatformResult result in results)
-                {
-                    if (!identifiers.TryGetValue(result.TestCase.Id, out string? identifier))
-                    {
-                        continue;
-                    }
-                    if (finished.Add(identifier))
-                    {
-                        finishedNow.Add(TestDescription.Of(identifier, result));
-                    }
-                    else if (result.Outcome == PlatformOutcome.Failed)
-                    {
-                        // A test whose cases are only known when it runs reports each of them. The first one is the test's result.
-                        reporter.AddOutput(TestOutputSeverity.Error, $"{result.TestCase.DisplayName}: another case of this test failed: {result.ErrorMessage}");
-                    }
-                }
-                reporter.AddResults(startedNow, finishedNow);
-            },
-            reporter.AddOutput);
-        if (cancellationToken.IsCancellationRequested)
+        TestTargetRun run = new(reporter, target, cases);
+        testPlatform.Run(cases.Values, run.Progress, reporter.AddOutput);
+        if (!cancellationToken.IsCancellationRequested)
         {
-            return;
+            run.End();
         }
-        string[] unfinished = [.. cases.Keys.Where(identifier => !finished.Contains(identifier))];
-        if (unfinished.Length == 0)
-        {
-            return;
-        }
-        // A test framework that runs the tests in a program of its own may call the run complete although that program ended early.
-        string count = unfinished.Length == 1 ? "1 test" : $"{unfinished.Length} tests";
-        reporter.AddOutput(
-            TestOutputSeverity.Error,
-            $"{count} of {target.ProjectPath} ({target.TargetFramework}) got no result: the test program ended before, or the run was given up.");
-        reporter.AddResults([], [.. unfinished.Select(identifier => new TestResult(identifier, TestOutcome.ProcessEnded, 0, null, null, null, false))]);
     }
 }
