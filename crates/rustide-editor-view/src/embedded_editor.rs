@@ -10,7 +10,7 @@ use gpui::{
     AnyElement, App, BorrowAppContext as _, Context, Entity, EntityId, Global, InteractiveElement as _, IntoElement as _, MouseDownEvent, ParentElement as _,
     Styled as _, Subscription, WeakEntity, Window, div, px,
 };
-use rustide_editor::{DisplayRow, EditorModel, EditorSettings, Selection};
+use rustide_editor::{DisplayRow, EditorModel, EditorSettings, RegionIndex, Selection};
 use rustide_platform::{PathDestination, is_same_path};
 use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextEncoding, TextSnapshot, TextVersion};
 use rustide_theme::{Theme, ThemeMetrics};
@@ -21,6 +21,7 @@ use crate::{
     EditorView,
     editor_geometry::{EditorGeometry, rows_to_hold, to_float},
     editor_view::STRUCTURE_DELAY,
+    kept_view::KeptView,
     shared_language_document::SharedLanguageDocument,
     split_editor::SplitPane,
 };
@@ -50,7 +51,8 @@ const FOLLOWED_STEP: &str = "Change in Document";
 /// - the same editor as a document's on the file (PEEK-005), without navigation bar, zoom box, reference hints and change marks, on the background of embedded
 ///   editors, with the caret at the place and that line second from the top, and a bar beside the block that the place opens (PEEK-008);
 /// - the text of the open document when the file is open in a tab, the host's included, followed at the cost of each change, and the file's text from the disk
-///   otherwise; the language service sees one document per file throughout (PEEK-006);
+///   otherwise; the language service sees one document per file throughout, and when a tab on the file opens or closes, the editor inside keeps what it has
+///   beside its text: its carets and selections, its zoom, the lines in view and the regions that are collapsed (PEEK-006);
 /// - a text that cannot be changed (PEEK-007);
 /// - the keyboard (PEEK-013): the editor inside has it from the moment it is embedded, a click moves it, [`EditorView::set_keyboard_inside`] moves it for the
 ///   feature, and every editor command that names no document acts on the part that has it;
@@ -156,10 +158,15 @@ pub(crate) struct FollowedText {
     language_document: Option<SharedLanguageDocument>,
 }
 
-/// The caret and the marked block of an embedded editor whose text is put in place anew.
+/// What an embedded editor has beside its text, kept while its text is put in place anew: the text of a document in place of the file's, or the other way
+/// round (PEEK-006).
 pub(crate) struct KeptPlace {
-    /// The selection.
-    selection: Selection,
+    /// The carets with their selections, and the zoom.
+    view: KeptView,
+    /// The regions of the text that goes, of which those that are collapsed stay collapsed.
+    regions: RegionIndex,
+    /// Whether outlining is on.
+    shows_outlining: bool,
     /// Where the marked block begins.
     marked_block: Option<ByteOffset>,
 }
@@ -214,12 +221,18 @@ impl Embedding {
 }
 
 impl KeptPlace {
-    /// Puts the selection into `model`, which holds the text anew, and returns where the marked block begins there.
+    /// Puts everything into `model`, which holds the text anew, at the same places of that text as far as it reaches: a region stays collapsed when the
+    /// text has it there, so the rows are what they were and the view shows the lines that it showed. Returns where the marked block begins.
     pub(crate) fn put(&self, model: &mut EditorModel) -> Option<(ByteOffset, TextVersion)> {
+        self.view.put_into(model);
+        model.collapse_as_in(&self.regions);
+        if self.shows_outlining {
+            model.start_outlining();
+        } else {
+            model.stop_outlining();
+        }
         let snapshot = model.snapshot();
-        let inside = |offset: ByteOffset| snapshot.floor_to_character(offset.min(snapshot.length()));
-        model.set_selection(Selection::new(inside(self.selection.anchor), inside(self.selection.head)));
-        self.marked_block.map(|offset| (inside(offset), snapshot.version()))
+        self.marked_block.map(|offset| (snapshot.floor_to_character(offset), snapshot.version()))
     }
 }
 
@@ -367,13 +380,16 @@ impl EditorView {
         })
     }
 
-    /// Returns the caret and the marked block of an embedded editor that has a text, for the text that is put in place of it. The coloring by syntax starts
+    /// Returns what an embedded editor that has a text has beside it, for the text that is put in place of it: everything that the model of the text holds
+    /// for the view, which is taken out of that model. How far the view is scrolled is the view's own and stays as it is. The coloring by syntax starts
     /// anew then, since it knows the old text.
     pub(crate) fn place_to_keep(&mut self, context: &mut Context<'_, Self>) -> Option<KeptPlace> {
-        let inside = self.embedding.inside.as_ref()?;
-        let model = self.model()?;
-        let marked_block = inside.marked_block.and_then(|(offset, version)| model.map_offset(offset, version, Bias::Right).ok());
-        let kept = KeptPlace { selection: model.selection(), marked_block };
+        let marked = self.embedding.inside.as_ref()?.marked_block;
+        let model = self.model_mut().ok()?;
+        let marked_block = marked.and_then(|(offset, version)| model.map_offset(offset, version, Bias::Right).ok());
+        let mut view = KeptView::at_start(model.version(), model.zoom());
+        view.exchange_with(model);
+        let kept = KeptPlace { view, regions: model.outlining().regions().clone(), shows_outlining: model.settings().should_show_outlining, marked_block };
         self.restart_classification(context);
         Some(kept)
     }

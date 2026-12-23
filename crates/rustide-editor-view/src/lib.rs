@@ -35,6 +35,7 @@ mod go_to_line_dialog;
 mod horizontal_scroll_bar;
 mod inheritance_margin;
 mod inheritance_menu;
+mod kept_view;
 mod language_support;
 mod navigation_bar;
 mod peek_definition;

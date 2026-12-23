@@ -106,6 +106,19 @@ impl Outlining {
         self.rebuild(snapshot);
     }
 
+    /// Collapses the regions that start where a region is collapsed in `other`, the regions of a text that `snapshot` takes the place of, and expands all
+    /// others. While no regions of `snapshot` are known, the collapsed regions of `other` that are valid in it stand in for them.
+    pub(crate) fn collapse_as_in(&mut self, other: &RegionIndex, snapshot: &TextSnapshot) {
+        if self.regions.is_empty() {
+            let mut stand_ins = RegionIndex::new(other.collapsed().collect(), snapshot);
+            stand_ins.set_all_collapsed(true);
+            self.regions = stand_ins;
+        } else {
+            self.regions.collapse_as_in(other);
+        }
+        self.rebuild(snapshot);
+    }
+
     /// Replaces the hints with `hints`, found in `snapshot`, keeping the counts of the declarations that still exist.
     pub(crate) fn set_reference_hints(&mut self, mut hints: ReferenceHints, snapshot: &TextSnapshot) {
         hints.keep_counts_of(&self.hints);

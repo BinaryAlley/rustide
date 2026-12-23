@@ -581,6 +581,75 @@ fn toggle_all_and_stop_outlining_when_called_should_set_every_region() {
 }
 
 #[test]
+fn collapse_as_in_when_a_new_model_takes_the_place_of_the_same_text_should_collapse_the_same_regions_before_its_own_are_found() {
+    // Arrange
+    let text = "a {\n    b;\n}\nc {\n    d;\n}\n";
+    let mut before = outlined(text);
+    before.toggle_outlining_at_line(LineIndex::new(3));
+    let rows_before = before.outlining().display_map().row_count();
+    let mut editor = model(text);
+
+    // Act
+    editor.collapse_as_in(before.outlining().regions());
+
+    // Assert
+    let display = editor.outlining().display_map();
+    assert_eq!((rows_before, display.row_count()), (5, 5), "the rows are at once what they were");
+    assert_eq!(display.line_of_row(DisplayRow::new(4)), LineIndex::new(6), "the lines of the second block are hidden");
+    let snapshot = editor.snapshot();
+    editor.set_regions(BraceStructureProvider.regions(&snapshot), snapshot.version());
+    assert_eq!(editor.outlining().display_map().row_count(), 5, "the block stays collapsed when the regions of the text are found");
+    assert!(editor.toggle_outlining_at_line(LineIndex::new(0)), "and the other regions are there, expanded");
+    assert_eq!(editor.outlining().display_map().row_count(), 3);
+}
+
+#[test]
+fn collapse_as_in_when_the_text_is_another_should_collapse_only_the_regions_that_it_has_at_the_same_places() {
+    // Arrange
+    let mut before = outlined("a {\n    b;\n}\nc {\n    d;\n}\n");
+    before.toggle_all_outlining();
+    let cases = [
+        ("the second block is gone", "a {\n    b;\n}\nc;;\n    d;\n;\n", 2),
+        ("both blocks are gone", "a;;\n    b;\n;\nc;;\n    d;\n;\n", 0),
+        ("the text ends before the blocks", "a", 0),
+        ("the text is empty", "", 0),
+    ];
+
+    for (case, text, hidden_lines) in cases {
+        let mut editor = model(text);
+        editor.set_selection(caret(5));
+
+        // Act
+        editor.collapse_as_in(before.outlining().regions());
+
+        // Assert
+        let rows = editor.outlining().display_map().row_count();
+        assert_eq!(rows, editor.snapshot().line_count() - hidden_lines, "case: {case}");
+        let snapshot = editor.snapshot();
+        let head = editor.selection().head;
+        assert!(editor.outlining().collapsed_range_containing(head, &snapshot).is_none(), "the caret is not in hidden text, case: {case}");
+    }
+}
+
+#[test]
+fn collapse_as_in_when_the_model_has_regions_should_collapse_those_at_the_same_places_and_expand_the_others() {
+    // Arrange
+    let text = "a {\n    b;\n}\nc {\n    d;\n}\n";
+    let mut before = outlined(text);
+    before.toggle_outlining_at_line(LineIndex::new(3));
+    let mut editor = outlined(text);
+    editor.toggle_outlining_at_line(LineIndex::new(0));
+
+    // Act
+    editor.collapse_as_in(before.outlining().regions());
+
+    // Assert
+    let display = editor.outlining().display_map();
+    let lines: Vec<usize> = (0..display.row_count()).map(|row| display.line_of_row(DisplayRow::new(row)).get()).collect();
+    assert_eq!(lines, [0, 1, 2, 3, 6], "only the second block is collapsed");
+}
+
+#[test]
 fn set_zoom_when_called_should_change_only_the_zoom() {
     // Arrange
     let mut editor = model("text");

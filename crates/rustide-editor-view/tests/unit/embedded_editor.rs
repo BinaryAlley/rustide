@@ -4,6 +4,7 @@
 use std::fs;
 
 use gpui::{Entity, TestAppContext};
+use rustide_editor::{Selection, ZoomLevel};
 use rustide_text::{ByteOffset, LineIndex, TextEdit, TextVersion};
 use rustide_theme::Theme;
 use rustide_user_interface::{ActiveTheme, FileAccess, StatusMessage};
@@ -60,6 +61,14 @@ fn insert(context: &TestAppContext, editor: &Entity<EditorView>, offset: usize, 
     });
     context.run_until_parked();
     changed.map(drop)
+}
+
+/// Returns what `editor` has beside its text: the zoom, the selections and whether outlining is on.
+fn beside_text(context: &TestAppContext, editor: &Entity<EditorView>) -> Option<(ZoomLevel, Vec<Selection>, bool)> {
+    context.read(|app| {
+        let model = editor.read(app).model()?;
+        Some((model.zoom(), model.selections().all().collect(), model.settings().should_show_outlining))
+    })
 }
 
 /// Covers PEEK-018: what a feature gets for an editor that it embeds, without Peek Definition.
@@ -151,4 +160,36 @@ fn follow_source_change_when_the_change_does_not_fit_its_text_should_take_the_wh
     assert_eq!(changed, Ok(()));
     assert_eq!(before.as_deref(), Some(""));
     assert_eq!(text_of(&context, &inside).as_deref(), Some("one\ntwo\nthree\n"));
+}
+
+/// Covers PEEK-006: an editor inside whose text is put in place anew keeps what it has beside its text.
+#[test]
+fn follow_when_the_whole_text_is_taken_over_anew_should_keep_the_zoom_the_selections_and_that_outlining_is_stopped() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (host, inside, _folder) = following(&context).expect("the file can be written");
+    let arranged = context.update(|app| {
+        inside.update(app, |view, _| {
+            let model = view.model_mut()?;
+            model.set_zoom(ZoomLevel::NORMAL.zoomed_in());
+            model.set_selection(Selection::new(ByteOffset::new(0), ByteOffset::new(3)));
+            model.add_selection(Selection::new(ByteOffset::new(4), ByteOffset::new(7)));
+            model.stop_outlining();
+            if let Some(followed) = view.embedding.inside.as_mut().and_then(|inside_host| inside_host.followed.as_mut()) {
+                followed.version = TextVersion::new(u64::MAX);
+            }
+            Ok::<_, String>(())
+        })
+    });
+    let before = beside_text(&context, &inside);
+
+    // Act
+    let changed = insert(&context, &host, TEXT.len(), "three\n");
+
+    // Assert
+    assert_eq!((arranged, changed), (Ok(()), Ok(())));
+    assert_eq!(text_of(&context, &inside).as_deref(), Some("one\ntwo\nthree\n"), "the whole text was taken over anew");
+    let both = vec![Selection::new(ByteOffset::new(0), ByteOffset::new(3)), Selection::new(ByteOffset::new(4), ByteOffset::new(7))];
+    assert_eq!(before, Some((ZoomLevel::NORMAL.zoomed_in(), both, false)));
+    assert_eq!(beside_text(&context, &inside), before);
 }

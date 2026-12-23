@@ -1122,6 +1122,17 @@ impl EditorModel {
         }
     }
 
+    /// Collapses what is collapsed in `regions`, the regions of a text that this one takes the place of, such as the text of a file in place of the text of
+    /// the document that had it open: a region is collapsed when this text has it at the same place, and all others are expanded. While the regions of this
+    /// text are not found yet, the collapsed ones stand in for them, so that the same rows show at once, and the regions that are found later are collapsed
+    /// where these are ([`Self::set_region_index`]). A caret or an end of a selection in text that this hides goes to the start of the collapsed line
+    /// (EDITOR-095). This reads the text around the collapsed regions only, so it costs what they cost, however long the text is.
+    pub fn collapse_as_in(&mut self, regions: &RegionIndex) {
+        self.followers.outlining.collapse_as_in(regions, &self.buffer.snapshot());
+        self.rows_changed();
+        self.keep_selections_visible();
+    }
+
     /// Takes the hints `hints` of the declarations found in an earlier text or this one, moving them to the current version first. Declarations that had one
     /// keep their count (REFHINT-013).
     pub fn set_reference_hints(&mut self, mut hints: ReferenceHints) {

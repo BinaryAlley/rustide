@@ -558,7 +558,7 @@ impl EditorView {
             return;
         }
         self.take_file_from_embedded(context);
-        // An embedded editor that showed the text of a document until that closed keeps its caret.
+        // An embedded editor that showed the text of a document until that closed keeps what it has beside its text.
         let kept = self.place_to_keep(context);
         let mut marked_block = None;
         let opened = result.map(|file| {

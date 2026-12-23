@@ -5,7 +5,7 @@ use std::{cell::Cell, mem, rc::Rc};
 
 use gpui::{App, Bounds, Context, Entity, Pixels, Subscription};
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandParameter, MenuItem, ParameterKind};
-use rustide_editor::{PaneCarets, Selections, ZoomLevel};
+use rustide_editor::{Selections, ZoomLevel};
 use rustide_text::{LineIndex, TextSnapshot};
 use rustide_user_interface::{ActiveTheme, CommandDispatcher, GroupPlace, MenuGroup, TextField, TextSurfaceFocus, register_menu_group};
 use serde_json::{Value, json};
@@ -21,6 +21,7 @@ use crate::{
     editor_view::{PlaceToShow, selections_state},
     go_to_line::register_for_document_editor,
     horizontal_scroll_bar::DrawnScrollBar,
+    kept_view::KeptView,
     scrolled_rows::TopRow,
 };
 
@@ -146,8 +147,8 @@ impl SplitPane {
 
 /// What a pane of a split editor has of its own, kept while the editor's own fields are about the other pane.
 struct KeptPane {
-    /// The carets and their selections.
-    carets: PaneCarets,
+    /// The carets and their selections, and the zoom of the pane, which is its own (SPLIT-022).
+    view: KeptView,
     /// How far the pane is scrolled down, in heights of a row.
     scroll_top: f32,
     /// The row that this brought to the top.
@@ -166,9 +167,7 @@ struct KeptPane {
     scroll_bar_change_marks: ScrollBarMarks,
     /// The zoom box of the pane's bottom bar and the subscription to what it reports.
     zoom_field: (Entity<TextField>, Subscription),
-    /// The zoom of the pane, which is its own (SPLIT-022).
-    zoom: ZoomLevel,
-    /// How high a hint is at that zoom, in heights of a row, as it was drawn last.
+    /// How high a hint is at the zoom of the pane, in heights of a row, as it was drawn last.
     hint_height: f32,
     /// Wheel movement with Ctrl over the pane not yet making a whole notch of zoom.
     wheel_zoom_notches: f32,
@@ -206,9 +205,7 @@ impl EditorView {
         self.horizontal_scroll_bar.exchange_drawn(&mut kept.horizontal_scroll_bar);
         self.change_tracking.exchange_scroll_bar_marks(&mut kept.scroll_bar_change_marks);
         if let Ok(model) = self.model_mut() {
-            model.exchange_carets(&mut kept.carets);
-            let zoom = model.zoom();
-            model.set_zoom(mem::replace(&mut kept.zoom, zoom));
+            kept.view.exchange_with(model);
         }
         let top_line = mem::replace(&mut kept.top_line, top_line);
         split.is_exchanged = !split.is_exchanged;
@@ -270,7 +267,7 @@ impl EditorView {
     /// SPLIT-022): that of the editor while it is one pane, and `None` while its text is not open.
     pub(crate) fn zoom_of_embedded_pane(&self) -> Option<ZoomLevel> {
         let own = self.model()?.zoom();
-        Some(self.split.as_ref().filter(|split| split.embedded_in != split.held()).map_or(own, |split| split.kept.zoom))
+        Some(self.split.as_ref().filter(|split| split.embedded_in != split.held()).map_or(own, |split| split.kept.view.zoom))
     }
 
     /// Returns `state`, what automation shows of the document, with the split added (SPLIT-021).
@@ -295,10 +292,10 @@ impl EditorView {
         };
         let kept_top = split.kept.top_line.and_then(|(version, start, _)| line_now(model, version, start)).unwrap_or_default();
         let kept = PaneState {
-            selections: model.selections_of(&split.kept.carets),
+            selections: model.selections_of(&split.kept.view.carets),
             first_line: display.line_of_row(display.row_of_line(kept_top)),
             scroll_left: split.kept.scroll_left,
-            zoom: split.kept.zoom,
+            zoom: split.kept.view.zoom,
         };
         let (upper, lower) = if held == SplitPane::Upper { (own, kept) } else { (kept, own) };
         let pane = |pane: SplitPane, of_pane: &PaneState| of_pane.to_json(pane, pane == split.focused, &snapshot);
@@ -320,7 +317,7 @@ impl EditorView {
             return Err(format!("{} is split already.", self.file_path().display()));
         }
         let kept = KeptPane {
-            carets: PaneCarets::at_start(version),
+            view: KeptView::at_start(version, zoom),
             scroll_top: 0.0,
             top_row: TopRow::default(),
             scroll_left: 0.0,
@@ -330,7 +327,6 @@ impl EditorView {
             horizontal_scroll_bar: DrawnScrollBar::default(),
             scroll_bar_change_marks: ScrollBarMarks::default(),
             zoom_field: Self::new_zoom_field(context),
-            zoom,
             hint_height: self.hint_height,
             wheel_zoom_notches: 0.0,
             top_line: None,
