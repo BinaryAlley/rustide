@@ -204,6 +204,7 @@ impl EditorView {
         mem::swap(&mut self.wheel_zoom_notches, &mut kept.wheel_zoom_notches);
         self.horizontal_scroll_bar.exchange_drawn(&mut kept.horizontal_scroll_bar);
         self.change_tracking.exchange_scroll_bar_marks(&mut kept.scroll_bar_change_marks);
+        self.marks.exchange_scroll_bars();
         if let Ok(model) = self.model_mut() {
             kept.view.exchange_with(model);
         }

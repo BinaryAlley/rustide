@@ -1,6 +1,6 @@
 //! The [`SurfaceMarks`] type.
 
-use std::ops::Range;
+use std::{mem, ops::Range};
 
 use rustide_editor::TextMarks;
 use rustide_text::{ByteOffset, LineIndex};
@@ -16,6 +16,8 @@ pub struct SurfaceMarks {
     kinds: Vec<(&'static TextMarkKind, TextMarks)>,
     /// Where the marks in the scroll bar are; `None` after the marks have changed.
     scroll_bar: Option<ScrollBarMarks>,
+    /// Where they are in the scroll bar of the other view of the text, while two views take turns ([`Self::exchange_scroll_bars`]).
+    other_scroll_bar: Option<ScrollBarMarks>,
     /// The part of the text that a search is limited to, if one is.
     area: Option<TextMarks>,
 }
@@ -49,6 +51,7 @@ impl SurfaceMarks {
             self.kinds.insert(place, (kind, added));
         }
         self.scroll_bar = None;
+        self.other_scroll_bar = None;
     }
 
     /// Makes `area` the part of the text that a search is limited to, or none.
@@ -146,6 +149,12 @@ impl SurfaceMarks {
         if !is_current {
             self.scroll_bar = Some(ScrollBarMarks::new(&self.kinds, text, track));
         }
+    }
+
+    /// Goes on with the scroll bar of the other of two views of the text, such as the panes of a split editor, whose scroll bars differ in height or in the
+    /// rows they stand for. The places in each stay as they were worked out, so that drawing one view after the other works out neither anew.
+    pub const fn exchange_scroll_bars(&mut self) {
+        mem::swap(&mut self.scroll_bar, &mut self.other_scroll_bar);
     }
 
     /// Returns the marks in the scroll bar, from their top to their bottom, as they were worked out last, in the order in which they are drawn.

@@ -99,6 +99,11 @@ impl EditorMarks {
         self.marks.follow_scroll_bar(model, track);
     }
 
+    /// Goes on with the scroll bar of the other pane of a split editor, whose places stay as they were worked out last.
+    pub(crate) const fn exchange_scroll_bars(&mut self) {
+        self.marks.exchange_scroll_bars();
+    }
+
     /// Returns the marks in the scroll bar, from their top to their bottom, as they were worked out last, in the order in which they are drawn.
     pub(crate) fn in_scroll_bar(&self, colors: &ThemeColors) -> Vec<ColoredMarks<Range<f32>>> {
         self.marks.in_scroll_bar(colors)

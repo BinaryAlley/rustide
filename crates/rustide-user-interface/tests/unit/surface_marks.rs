@@ -7,7 +7,7 @@ use rustide_editor::{EditorModel, EditorSettings, TextMarks};
 use rustide_text::{ByteOffset, LineEnding, LineIndex};
 use rustide_theme::Theme;
 
-use crate::{ShownLine, SurfaceMarks, TextMarkKind};
+use crate::{MarkTrack, ShownLine, SurfaceMarks, TextMarkKind};
 
 /// The kind of the marks in these tests.
 static KIND: TextMarkKind =
@@ -22,6 +22,17 @@ static STATEMENT: TextMarkKind = TextMarkKind {
     scroll_bar: None,
     text: Some(|colors| colors.next_statement_text),
     margin_icon: Some("show-next-statement"),
+};
+
+/// A kind whose marks show in the scroll bar.
+static IN_SCROLL_BAR: TextMarkKind = TextMarkKind {
+    id: "test.in-scroll-bar",
+    order: 7,
+    fill: |colors| colors.find_match,
+    border: None,
+    scroll_bar: Some(|colors| colors.find_match),
+    text: None,
+    margin_icon: None,
 };
 
 /// Returns `range` as offsets.
@@ -119,4 +130,55 @@ fn text_colors_and_margin_icons_when_no_kind_has_them_should_not_look_at_the_lin
     // Assert
     assert!(colored.is_empty() && icons.is_empty());
     assert_eq!(looked_at.get(), 0);
+}
+
+/// Returns the tops of the marks in the scroll bar that `marks` is about now.
+fn tops_in_scroll_bar(marks: &SurfaceMarks) -> Vec<f32> {
+    marks.in_scroll_bar(&Theme::dark().colors).into_iter().flat_map(|colored| colored.places).map(|place| place.start).collect()
+}
+
+/// Covers SPLIT-015: the scroll bars of two views of a text take turns, and each keeps the places that were worked out for its own height.
+#[test]
+fn exchange_scroll_bars_when_two_views_take_turns_should_keep_the_places_of_each() {
+    // Arrange
+    let model = EditorModel::new("one\ntwo\nthree\nfour\n", LineEnding::LineFeed, EditorSettings::default());
+    let mut marks = SurfaceMarks::default();
+    marks.set(&IN_SCROLL_BAR, Some(mark_at(&model, 14..18)));
+    let track_of = |height: f32| MarkTrack { top: 0.0, height, mark_height: 4.0, hint_height: 0.0 };
+    marks.follow_scroll_bar(&model, track_of(400.0));
+    let high = tops_in_scroll_bar(&marks);
+    marks.exchange_scroll_bars();
+    marks.follow_scroll_bar(&model, track_of(100.0));
+    let low = tops_in_scroll_bar(&marks);
+
+    // Act
+    marks.exchange_scroll_bars();
+    let high_again = tops_in_scroll_bar(&marks);
+    marks.exchange_scroll_bars();
+    let low_again = tops_in_scroll_bar(&marks);
+
+    // Assert
+    assert!(high.len() == 1 && low.len() == 1 && high > low, "the same mark is further down in the higher bar: {high:?}, {low:?}");
+    assert_eq!((high_again, low_again), (high, low));
+}
+
+/// Covers SPLIT-015: marks that change while one view is drawn are not shown at their old places in the other one.
+#[test]
+fn exchange_scroll_bars_when_the_marks_changed_meanwhile_should_forget_the_places_of_both() {
+    // Arrange
+    let model = EditorModel::new("one\ntwo\nthree\nfour\n", LineEnding::LineFeed, EditorSettings::default());
+    let mut marks = SurfaceMarks::default();
+    marks.set(&IN_SCROLL_BAR, Some(mark_at(&model, 14..18)));
+    let track = MarkTrack { top: 0.0, height: 400.0, mark_height: 4.0, hint_height: 0.0 };
+    marks.follow_scroll_bar(&model, track);
+    marks.exchange_scroll_bars();
+    marks.set(&IN_SCROLL_BAR, Some(mark_at(&model, 0..3)));
+
+    // Act
+    marks.exchange_scroll_bars();
+    let before_following = tops_in_scroll_bar(&marks);
+    marks.follow_scroll_bar(&model, track);
+
+    // Assert
+    assert_eq!((before_following, tops_in_scroll_bar(&marks)), (Vec::new(), vec![0.0]));
 }
