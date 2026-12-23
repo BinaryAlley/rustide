@@ -10,7 +10,9 @@ use std::{
 use gpui::{App, Context, Entity, Global};
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_language::SymbolLocation;
-use rustide_user_interface::{ListSelection, SelectionChange, SolutionService, StatusMessage, drop_in_background, main_document_well, open_at_place};
+use rustide_user_interface::{
+    ListRows as _, ListSelection, SelectionChange, SolutionService, StatusMessage, drop_in_background, main_document_well, open_at_place,
+};
 use rustide_workspace::{SolutionTree, SourcePosition};
 
 use crate::{
@@ -204,7 +206,13 @@ impl SymbolResults {
         self.generation
     }
 
-    /// Returns the position of the selected place among all entries, or `None` when no place is selected or the selected row is a heading or hidden.
+    /// Returns whether the row `key` is selected and among the rows shown: a place whose group is collapsed is not on the screen, so it is not (GODEF-014).
+    pub(crate) fn is_selected(&self, key: SymbolResultKey) -> bool {
+        self.selection.contains(key) && self.rows.position(key).is_some()
+    }
+
+    /// Returns the position among all entries of the place that was selected last, or `None` when nothing is selected, the row that was selected last is a
+    /// heading, or its group is collapsed (GODEF-014).
     pub(crate) fn selected_location(&self) -> Option<usize> {
         match self.selection.current_selected(&self.rows)? {
             SymbolResultKey::Location(index) => Some(index),

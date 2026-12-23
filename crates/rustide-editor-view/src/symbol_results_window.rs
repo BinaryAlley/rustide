@@ -55,7 +55,7 @@ pub fn register_symbol_results_window(app: &mut App, docking: &Entity<DockingSer
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Find Symbol Results window: the text of its title bar and the text of its tab, the symbol the results are for, whether it is shown, its groups with their counts and whether each is collapsed, all places in order with their code as text and in its colored parts, the columns, the rows on the screen, its toolbar and the selected place. The state shell.docking says where the window is.",
+        "The Find Symbol Results window: the text of its title bar and the text of its tab, the symbol the results are for, whether it is shown, its groups with their counts, whether each is collapsed and whether its heading is selected, all places in order with their code as text and in its colored parts and whether each is selected, the columns, the rows on the screen, its toolbar and the place that was selected last, which symbol-results.open opens when it is given no row. The state shell.docking says where the window is.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -202,12 +202,21 @@ impl SymbolResultsWindow {
             "groups": results
                 .groups()
                 .iter()
-                .map(|group| json!({ "project": group.project, "count": group.count, "isCollapsed": results.is_collapsed(&group.project) }))
+                .enumerate()
+                .map(|(index, group)| {
+                    json!({
+                        "project": group.project,
+                        "count": group.count,
+                        "isCollapsed": results.is_collapsed(&group.project),
+                        "isSelected": results.is_selected(SymbolResultKey::Group(index)),
+                    })
+                })
                 .collect::<Vec<Value>>(),
             "locations": results
                 .entries()
                 .iter()
-                .map(|entry| {
+                .enumerate()
+                .map(|(index, entry)| {
                     let code_parts = entry.code_parts.iter().map(|part| {
                         json!({ "text": part.text, "classification": part.classification.map(Classification::name) })
                     });
@@ -219,6 +228,7 @@ impl SymbolResultsWindow {
                         "column": entry.start_column,
                         "project": entry.project,
                         "path": entry.path_text,
+                        "isSelected": results.is_selected(SymbolResultKey::Location(index)),
                     })
                 })
                 .collect::<Vec<Value>>(),

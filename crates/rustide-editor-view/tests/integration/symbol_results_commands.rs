@@ -55,6 +55,13 @@ fn is_collapsed(fixture: &EditorFixture) -> Value {
     results_state(fixture).pointer("/groups/0/isCollapsed").cloned().unwrap_or(Value::Null)
 }
 
+/// Returns the field `isSelected` of every item of the list `name` in the state of the results, `locations` or `groups`, in the order of the list.
+fn selected_flags(fixture: &EditorFixture, name: &str) -> Vec<Value> {
+    let state = results_state(fixture);
+    let items = state.get(name).and_then(Value::as_array).cloned().unwrap_or_default();
+    items.iter().map(|item| item.get("isSelected").cloned().unwrap_or(Value::Null)).collect()
+}
+
 /// Presses and releases the left mouse button `click_count` times in the middle of the row of the results that is drawn under the name `row`.
 ///
 /// # Panics
@@ -284,4 +291,70 @@ fn simulate_keystrokes_when_enter_is_pressed_on_a_heading_should_collapse_and_ex
     assert_eq!((after_enter, after_enter_again), (json!(true), json!(false)));
     assert_eq!(after_the_double_click, json!(true));
     assert_eq!(fixture.active_path(), before, "a heading opens no file");
+}
+
+/// Covers GODEF-014 and AGENTS.md rule 61: the state says of every place whether it is selected, so that a selection of several rows is read whole, and
+/// `selectedRow` names the place that was selected last.
+#[test]
+fn symbol_results_select_when_several_places_are_selected_should_say_of_each_place_whether_it_is_selected() {
+    let cases = [("toggle", [true, false, true]), ("range", [true, true, true])];
+
+    for (selection, expected) in cases {
+        // Arrange
+        let (fixture, _, _) = shell_with_results().expect("the shell can be set up");
+        let before = selected_flags(&fixture, "locations");
+        fixture.run("symbol-results.select", &[("row", "0")]);
+
+        // Act
+        let outcome = fixture.run("symbol-results.select", &[("row", "2"), ("selection", selection)]);
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Completed, "{selection}");
+        assert_eq!(before, [json!(false), json!(false), json!(false)], "{selection}: new results have no selected place");
+        assert_eq!(selected_flags(&fixture, "locations"), expected.map(Value::Bool), "{selection}");
+        assert_eq!(selected_flags(&fixture, "groups"), [json!(false)], "{selection}: the heading is not selected");
+        assert_eq!(selected_row(&fixture), json!(2), "{selection}: the place that was selected last");
+    }
+}
+
+/// Covers GODEF-014 and AGENTS.md rule 61: the state says that a heading is selected, also beside a selected place; `symbol-results.open` without a row
+/// then has no place to open, because the row that was selected last is the heading: it fails, moves nothing, and `selectedRow` is null.
+#[test]
+fn symbol_results_select_when_a_heading_is_selected_beside_a_place_should_say_so_and_leave_no_place_to_open() {
+    // Arrange
+    let (fixture, _, _) = shell_with_results().expect("the shell can be set up");
+    fixture.run("symbol-results.select", &[("row", "1")]);
+    let before = (fixture.active_path(), fixture.selection());
+
+    // Act
+    let selected = fixture.run("symbol-results.select", &[("group", GROUP), ("selection", "toggle")]);
+    let opened = fixture.run("symbol-results.open", &[]);
+    fixture.settle();
+
+    // Assert
+    assert_eq!(selected, CommandOutcome::Completed);
+    assert_eq!(selected_flags(&fixture, "groups"), [json!(true)], "the heading is selected");
+    assert_eq!(selected_flags(&fixture, "locations"), [json!(false), json!(true), json!(false)], "the place stays selected beside it");
+    assert_eq!(selected_row(&fixture), Value::Null, "the row that was selected last is no place");
+    assert!(matches!(opened, CommandOutcome::Failed { .. }), "{opened:?}");
+    assert_eq!((fixture.active_path(), fixture.selection()), before, "nothing opens and nothing moves");
+}
+
+/// Covers GODEF-014: a selected place whose group is collapsed is not on the screen, so the state does not call it selected; it is selected again, and the
+/// one that `symbol-results.open` opens, when the group is expanded.
+#[test]
+fn symbol_results_toggle_group_when_the_group_of_a_selected_place_is_collapsed_and_expanded_should_hide_and_show_its_selection() {
+    // Arrange
+    let (fixture, _, _) = shell_with_results().expect("the shell can be set up");
+    fixture.run("symbol-results.select", &[("row", "1")]);
+
+    // Act
+    fixture.run("symbol-results.toggle-group", &[("project", GROUP)]);
+    let while_collapsed = (selected_flags(&fixture, "locations"), selected_flags(&fixture, "groups"), selected_row(&fixture));
+    fixture.run("symbol-results.toggle-group", &[("project", GROUP)]);
+    let expanded_again = (selected_flags(&fixture, "locations"), selected_flags(&fixture, "groups"), selected_row(&fixture));
+
+    // Assert
+    assert_eq!(while_collapsed, (vec![json!(false), json!(false), json!(false)], vec![json!(false)], Value::Null));
+    assert_eq!(expanded_again, (vec![json!(false), json!(true), json!(false)], vec![json!(false)], json!(1)));
 }

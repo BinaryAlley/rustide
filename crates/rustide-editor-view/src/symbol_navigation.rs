@@ -32,7 +32,7 @@ pub(crate) const GO_TO_IMPLEMENTATION: CommandId = CommandId::new("edit.go-to-im
 /// The input of `symbol-results.open`.
 const OPEN_RESULT_PARAMETERS: &[CommandParameter] = &[CommandParameter {
     name: "row",
-    description: "The 0-based position of a place among the locations the state symbol-results.window lists; the selected place when left out.",
+    description: "The 0-based position of a place among the locations the state symbol-results.window lists; the place that was selected last when left out.",
     kind: ParameterKind::Text,
     is_required: false,
 }];
