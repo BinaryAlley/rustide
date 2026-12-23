@@ -410,8 +410,8 @@ fn pointer_down_when_a_click_carries_the_chosen_modifier_should_run_the_command_
         service.hold_symbol_locations();
         let caret_before = shell.fixture.selection();
         let run_for_the_user = Rc::new(RefCell::new(Vec::new()));
-        let heard = Rc::clone(&run_for_the_user);
-        shell.fixture.context.update(|app| CommandDispatcher::listen_to_user_commands(app, Rc::new(move |id, _| heard.borrow_mut().push(id))));
+        let noted = Rc::clone(&run_for_the_user);
+        shell.fixture.context.update(|app| CommandDispatcher::listen_to_user_commands(app, Rc::new(move |id, _| noted.borrow_mut().push(id))));
         let position = place_of(&mut shell, 28..32);
 
         // Act
