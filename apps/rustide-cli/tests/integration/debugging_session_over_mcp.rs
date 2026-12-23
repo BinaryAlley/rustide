@@ -23,7 +23,10 @@ use rustide_workspace::fixtures::FakeHostProgram;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::workbench_over_mcp::{git_that_reads_nothing, mcp_session, open_solution_as_a_person, tool_call, tool_result};
+use crate::{
+    dangerous_actions_over_mcp::is_refused,
+    workbench_over_mcp::{git_that_reads_nothing, mcp_session, open_solution_as_a_person, tool_call, tool_result},
+};
 
 /// How long a test waits for what other threads and programs do: the language host, the process of the build and the debugger.
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
@@ -110,9 +113,26 @@ impl DebuggingAgent {
 
     /// Calls the MCP tool `name` as the agent, and returns its result and whether it is an error.
     fn call(&self, name: &str) -> (Value, bool) {
-        let responses = mcp_session(&self.context, &self.client, Vec::new(), &[tool_call(1, name, &json!({}))]);
+        self.call_with(name, &json!({}))
+    }
+
+    /// Calls the MCP tool `name` with `arguments` as the agent, and returns its result and whether it is an error.
+    fn call_with(&self, name: &str, arguments: &Value) -> (Value, bool) {
+        let responses = mcp_session(&self.context, &self.client, Vec::new(), &[tool_call(1, name, arguments)]);
         self.context.run_until_parked();
         tool_result(responses.first())
+    }
+
+    /// Reads the open question as the agent does, in the state `shell.question`.
+    fn question(&self) -> Value {
+        self.call("state_shell_question").0
+    }
+
+    /// Gives the question `asked`, as the agent read it, the answer `answer` with the tool of the answer, and returns the tool's result and whether it is
+    /// an error.
+    fn answer(&self, asked: &Value, answer: &str) -> (Value, bool) {
+        let number = asked.get("id").and_then(Value::as_u64).map_or_else(String::new, |number| number.to_string());
+        self.call_with("command_window_answer-question", &json!({ "question": number, "answer": answer }))
     }
 
     /// Returns the state `debug.session` as the agent reads it.
@@ -295,4 +315,50 @@ fn serve_mcp_when_a_session_pauses_should_let_an_agent_read_the_next_statement()
     for (name, result) in [("Step Over", &stepping), ("Continue", &continuing)] {
         assert_eq!((result.0.get("kind"), result.1), (Some(&json!("completed")), false), "{name}: {result:?}");
     }
+}
+
+/// Covers DEBUGRUN-028 with QUESTION-061, QUESTION-062 and MCPOPTIONS-043 through MCP (AGENTS.md rules 61 and 62): an agent reads in `shell.question` the
+/// question that closing during a session opens, and answers it with the tool of the answer. Before an exit, Stop Debugging is refused to an agent that
+/// has Run Programs but not Exit Rustide, the refusal names only what is missing, and Cancel leaves the session as it is. Before the solution closes, Stop
+/// Debugging ends the session with its program, and the solution closes.
+#[test]
+fn serve_mcp_when_closing_during_a_session_asks_should_let_an_agent_read_the_question_and_answer_it() {
+    // Arrange
+    let agent = DebuggingAgent::with_run_programs_on().expect("the agent can be set up");
+    let (_, program) = agent.start_debugging().expect("the session starts");
+
+    // Act
+    let exiting = agent.run_as_a_person("file.exit", &[]);
+    let before_exit = agent.question();
+    let refused = agent.answer(&before_exit, "stop");
+    let still_asked = agent.question();
+    let cancelling = agent.answer(&before_exit, "cancel");
+    let after_cancel = (agent.question(), agent.session());
+    let closing = agent.run_as_a_person("file.close-solution", &[]);
+    let before_closing = agent.question();
+    let stopping = agent.answer(&before_closing, "stop");
+    let has_ended = agent.wait_until(|waiting| waiting.session().get("state") == Some(&json!("stopped")));
+    let has_closed = agent.wait_until(|waiting| waiting.call("state_workspace_solution").0.is_null());
+    let ended = agent.session();
+
+    // Assert
+    let can_agent_give = |asked: &Value| [0, 1].map(|index| asked.pointer(&format!("/answers/{index}/canAgentGive")).cloned());
+    assert!(matches!(exiting, CommandOutcome::Asked { .. }), "{exiting:?}");
+    assert_eq!(fields(&before_exit, &["kind", "causedBy"]), [json!("debug.stop-before-exit"), json!("user")], "{before_exit}");
+    assert_eq!(can_agent_give(&before_exit), [Some(json!(false)), Some(json!(true))], "Exit Rustide is off: {before_exit}");
+    assert!(is_refused(Some(&refused), "Exit Rustide"), "{refused:?}");
+    let names_what_is_on = refused.0.get("message").and_then(Value::as_str).is_some_and(|message| message.contains("Run Programs"));
+    assert!(!names_what_is_on, "the refusal names a permission that is on: {refused:?}");
+    assert_eq!(still_asked, before_exit, "a refused answer leaves the question open");
+    assert_eq!((cancelling.0.get("kind"), cancelling.1), (Some(&json!("completed")), false), "{cancelling:?}");
+    assert_eq!((after_cancel.0.get("id"), after_cancel.1.get("state")), (Some(&Value::Null), Some(&json!("running"))), "{after_cancel:?}");
+    assert!(matches!(closing, CommandOutcome::Asked { .. }), "{closing:?}");
+    assert_eq!(fields(&before_closing, &["kind", "causedBy"]), [json!("debug.stop-before-closing"), json!("user")], "{before_closing}");
+    assert_eq!(can_agent_give(&before_closing), [Some(json!(true)), Some(json!(true))], "Run Programs is on: {before_closing}");
+    assert_eq!((stopping.0.get("kind"), stopping.1), (Some(&json!("completed")), false), "{stopping:?}");
+    assert!(has_ended, "the session ends: {ended}");
+    assert_eq!((ended.pointer("/lastEnd/startNumber"), ended.pointer("/lastEnd/how")), (Some(&json!(1)), Some(&json!("stopped"))), "{ended}");
+    assert!(has_closed, "the solution is still open");
+    let requests = program.requests();
+    assert!(!requests.contains(&AdapterRequest::Disconnect { should_end_program: false }), "the program ends with the session: {requests:?}");
 }
