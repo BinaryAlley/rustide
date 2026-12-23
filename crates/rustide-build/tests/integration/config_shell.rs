@@ -149,8 +149,9 @@ impl ConfigShell {
                         .get("rows")
                         .and_then(Value::as_array)
                         .is_some_and(|rows| rows.iter().all(|row| row.get("configurations").is_some_and(|names| names == &json!(["Debug", "Release"]))))
+                    && shell.state("build.configurations").get("isEvaluating") == Some(&json!(false))
             }),
-            "the projects' configurations are read"
+            "the projects' configurations are read, and nothing is evaluated any more"
         );
         shell
     }
