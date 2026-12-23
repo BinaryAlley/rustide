@@ -183,3 +183,44 @@ fn run_all_when_a_project_without_known_tests_is_not_built_should_count_the_proj
     let line = status_line(&shell);
     assert!(line.starts_with("Finished: 5 tests in ") && line.contains("1 project"), "{line}");
 }
+
+/// Covers TESTEXP-039 and TESTEXP-036: when the host of a run of some tests ends while it still finds them, those have failed with a message that says that the
+/// process ended, and the others stay as they were.
+#[test]
+fn run_when_the_host_ends_while_it_finds_the_tests_should_fail_only_the_tests_of_the_run() {
+    // Arrange
+    let (shell, tests) = shell_with_found_tests();
+    shell.run("test.run", &[("fullNames", "Shop.Tests.Orders.CartTests.Adds_the_price")]);
+    let (process, _) = shell.next_host();
+
+    // Act
+    process.exit();
+    let is_over = has_ended(&shell);
+
+    // Assert
+    assert!(is_over, "{}", shell.state(RUN_STATE));
+    assert_eq!((shell.last_run("ending"), shell.last_run("failedCount")), (json!("brokenOff"), json!(1)));
+    let failed: Vec<&str> = tests.iter().filter(|test| shell.row(&test.name).get("state") == Some(&json!("failed"))).map(|test| test.name.as_str()).collect();
+    assert_eq!(failed, ["Adds_the_price"]);
+    let row = shell.row("Adds_the_price");
+    assert!(row.get("message").and_then(Value::as_str).is_some_and(|message| message.contains("process ended")), "{row}");
+    assert!(status_line(&shell).starts_with("The test process stopped"), "{}", status_line(&shell));
+}
+
+/// Covers TESTEXP-039: when the host of a run cannot be started, nothing of the tests was tried, so they stay as they were, and the status line says why.
+#[test]
+fn run_all_when_the_host_cannot_be_started_should_leave_the_tests_as_they_were() {
+    // Arrange
+    let (shell, tests) = shell_with_found_tests();
+    shell.host.fail_next_starts(1);
+
+    // Act
+    shell.run(RUN_ALL, &[]);
+    let is_over = has_ended(&shell);
+
+    // Assert
+    assert!(is_over, "{}", shell.state(RUN_STATE));
+    assert_eq!(shell.last_run("ending"), json!("brokenOff"));
+    assert!(states(&shell, &tests).iter().all(|state| *state == json!("notRun")), "{:?}", states(&shell, &tests));
+    assert!(status_line(&shell).starts_with("The test process could not be started"), "{}", status_line(&shell));
+}

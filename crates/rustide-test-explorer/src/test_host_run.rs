@@ -101,7 +101,9 @@ pub(crate) enum TestHostEnding {
     Ran(RunTestsResponse),
     /// It was ended by force, because it was asked to stop and did not say in time that it had, or it was never asked for anything.
     Cancelled,
-    /// It could not be started, ended without having said how its work ended, or said what is no message. The text says which, in our own words.
+    /// It could not be started at all. The text says why, in our own words.
+    NotStarted(String),
+    /// It ended without having said how its work ended, or said what is no message. The text says which, in our own words.
     Broken(String),
 }
 
@@ -448,7 +450,7 @@ impl Drop for EndOnDrop {
 
 /// Returns the ending of work whose process could not be started because of `reason`.
 fn could_not_start(reason: &str) -> TestHostEnding {
-    TestHostEnding::Broken(format!("The test process could not be started: {reason}"))
+    TestHostEnding::NotStarted(format!("The test process could not be started: {reason}"))
 }
 
 /// Returns the ending of work whose process cannot be talked to any more because of `error`.

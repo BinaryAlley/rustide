@@ -611,8 +611,13 @@ impl TestRunService {
                 },
                 TestHostEnding::Cancelled | TestHostEnding::Discovered(_) => RunEnding::Cancelled,
                 // A process that was asked to stop may end without another word.
-                TestHostEnding::Broken(_) if is_cancelling => RunEnding::Cancelled,
-                TestHostEnding::Broken(reason) => RunEnding::BrokenOff(reason),
+                TestHostEnding::Broken(_) | TestHostEnding::NotStarted(_) if is_cancelling => RunEnding::Cancelled,
+                TestHostEnding::NotStarted(reason) => RunEnding::BrokenOff(reason),
+                TestHostEnding::Broken(reason) => {
+                    // A process that ended while it still found the tests leaves all of them without a result.
+                    self.begin_unbegun_run(context);
+                    RunEnding::BrokenOff(reason)
+                }
             };
             self.end_run(run_ending, context);
             return;
@@ -632,8 +637,8 @@ impl TestRunService {
                 TestRequestOutcome::Failed => Some("The tests could not be looked for. The Tests output says why.".to_owned()),
             },
             TestHostEnding::Cancelled | TestHostEnding::Ran(_) => None,
-            TestHostEnding::Broken(_) if is_cancelling => None,
-            TestHostEnding::Broken(reason) => {
+            TestHostEnding::Broken(_) | TestHostEnding::NotStarted(_) if is_cancelling => None,
+            TestHostEnding::Broken(reason) | TestHostEnding::NotStarted(reason) => {
                 let entry = OutputEntry { text: reason.clone(), project_number: None, message: None };
                 self.written_output(context).append_as(OutputLineKind::Error, [entry]);
                 Some(reason)
