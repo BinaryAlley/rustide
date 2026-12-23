@@ -218,7 +218,9 @@ Each stage is useful alone, after the ones before it.
     line that a test framework reports for a test is not used, since it says where a method begins and not where it
     ends. A test belongs to a method when its class with its namespace has the full name of the method's type and its
     method has the method's name; every case of the method belongs to it. A test belongs to a class when its class
-    is that class or a class inside it. A test belongs to the file when its source is in it.
+    is that class or a class inside it. A test belongs to the file when its source is in it. Type parameters are no
+    part of a name: the class `Box<T>` of the text is the class that a test framework writes as ``Box`1``, and a
+    class inside a class, which a test framework writes after a plus sign, is named with a dot.
   - **The run takes the innermost** of method, class and file around the caret that holds a test. So a caret in a
     method that is no test runs the tests of its class, and a document whose types nobody knows runs the tests of
     its file.
@@ -321,7 +323,9 @@ Each stage is useful alone, after the ones before it.
   - **An entry** is a line of the stack trace that names a method and, after it, possibly a file and a line, as .NET
     writes it: `at Shop.Cart.Add(Int32 price) in C:\shop\Shop\Cart.cs:line 14`. The words before the method, before
     the file and before the number are the runtime's and differ with its language, so nothing depends on them. Every
-    other line is plain text.
+    other line is plain text. A file that is not written with its whole path, and a line that is no number from 1
+    on, name no place. When the stack trace was cut (TESTEXP-130), its last line names no place either, since it may
+    lack its end.
   - **A link** is an entry whose file belongs to the open solution: a file of one of its projects, or of the solution
     itself. A file that merely lies in the solution's folder, or anywhere else, makes no link. The whole line is the
     link, written as the test framework wrote it (TESTEXP-051), so it holds the number of the line.
@@ -332,12 +336,12 @@ Each stage is useful alone, after the ones before it.
     too. The theme has no red for links, and red text means not implemented in Rustide (THEMEDARK-108), so the red
     is left open until it is measured and decided (open question 18).
   - **Opening** is the command `test.go-to-stack-entry`, which a click on a link runs. It takes `entry`, the place of
-    the line among the lines shown, the first being 0, and `row` as Go To Test does. It opens the file with the caret
-    on the line, in the same way as Go To Test (TESTEXP-027). For a line that is no link it fails and says so, and
-    for an agent it is refused as TESTEXP-115 says.
-  - **State**: the details list the lines shown as `stackTraceLines`, each with its `text`, its `file` and `line`
-    when it names them, and `isLink`. `stackTrace` stays the whole text as far as it is kept (TESTEXP-130), which the
-    lines are taken from.
+    the line among the lines shown, the first being 0, in digits, and `row` as Go To Test does. It opens the file
+    with the caret on the line, in the same way as Go To Test (TESTEXP-027). For a line that is no link it fails and
+    says so, and for an agent it is refused as TESTEXP-115 says.
+  - **State**: the details of a test list the lines shown as `stackTraceLines`, each with its `text`, its `file` and
+    `line` when it names them, and `isLink`; a test without a stack trace has none. `stackTrace` stays the whole
+    text as far as it is kept (TESTEXP-130), which the lines are taken from.
 - **TESTEXP-053** (stage 1) — **For a group** (observed): the heading "Group Summary", its name, "Tests in group:" with
   the number, "Total Duration:", and under "Outcomes" one line with glyph and number for each state that occurs. The
   heading is bold; a clock stands before "Total Duration:"; the numbers, the duration and the outcome lines, such as
@@ -491,7 +495,9 @@ Each stage is useful alone, after the ones before it.
 - **TESTEXP-115** (stage 1) — **Files an agent may open.** `test.go-to-test`, `test.go-to-stack-entry` and the links of
   the details, which run them, are refused for an agent when the file is outside the solution's folder and the folders
   passed on the command line, whatever its permissions (AGENTS.md rule 63, BUILDBASE-053). The file's path and line can
-  still be read in the state, as a person reads them in the window.
+  still be read in the state, as a person reads them in the window. `editor.run-tests` reads the text of the active
+  document, so it is refused for an agent in the same way when that document is of a file outside these folders, and
+  no run starts.
 
 ## The language host protocol
 
