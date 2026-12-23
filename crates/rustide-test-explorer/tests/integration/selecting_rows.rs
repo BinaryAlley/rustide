@@ -58,6 +58,27 @@ fn select_when_given_full_names_should_select_every_test_and_case_that_has_one_o
     assert_eq!(two, (CommandOutcome::Completed, vec!["Adds_the_price".to_owned(), "Starts_at_zero".to_owned()]));
 }
 
+/// Covers TESTEXP-110: the order of the names, and a name that is given twice, change nothing: each test that has one of them is selected once, as the
+/// list shows them. When several names have no test, the one that was given first is named.
+#[test]
+fn select_when_full_names_are_given_twice_or_in_another_order_should_select_each_of_their_tests_once() {
+    // Arrange
+    let shell = TestExplorerShell::with_sample_tests().expect("the shell can be set up");
+    let (counts, adds) = ("Shop.Tests.Orders.ScoreTests.Counts", "Shop.Tests.Orders.CartTests.Adds_the_price");
+    let names = format!("Shop.Tests.Orders.ScoreTests.Starts_at_zero\n{counts}\n{adds}\n{counts}");
+
+    // Act
+    let selected = (shell.run(SELECT, &[("fullNames", &names)]), shell.selected(), shell.window_state("selectedCount"));
+    let with_two_unknown = shell.run(SELECT, &[("fullNames", &format!("Shop.Second.Unknown\n{adds}\nShop.First.Unknown"))]);
+
+    // Assert
+    let expected = ["Adds_the_price", "Counts(points: 1)", "Counts(points: 2)", "Starts_at_zero"].map(str::to_owned).to_vec();
+    assert_eq!(selected, (CommandOutcome::Completed, expected.clone(), json!(4)));
+    let said = failure(&with_two_unknown);
+    assert!(said.contains("Shop.Second.Unknown") && !said.contains("Shop.First.Unknown"), "{with_two_unknown:?}");
+    assert_eq!(shell.selected(), expected, "a selection that cannot be made changes nothing");
+}
+
 /// Covers TESTEXP-110 and AGENTS.md rule 30: a selection that cannot be made says why and changes nothing.
 #[test]
 fn select_when_the_row_or_a_name_is_not_shown_should_fail_and_keep_the_selection() {

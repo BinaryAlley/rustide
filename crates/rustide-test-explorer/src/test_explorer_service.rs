@@ -1,6 +1,6 @@
 //! The [`TestExplorerService`] type.
 
-use std::{mem, path::PathBuf, rc::Rc, sync::Arc};
+use std::{collections::HashMap, mem, path::PathBuf, rc::Rc, sync::Arc};
 
 use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
@@ -215,17 +215,27 @@ impl TestExplorerService {
     }
 
     /// Returns the keys of the shown tests whose fully qualified name is a line of `names`, top to bottom. Each name must have one.
+    ///
+    /// The rows are gone through once, and each of their names is looked up among the wanted ones without being copied, so the work grows with the rows
+    /// and with the names, not with both together.
     fn keys_of_names(&self, names: &str) -> Result<Vec<u64>, String> {
         let wanted: Vec<&str> = names.lines().map(str::trim).filter(|name| !name.is_empty()).collect();
         if wanted.is_empty() {
             return Err("fullNames must hold the fully qualified name of a test, or several, one in a line.".to_owned());
         }
-        let name_of = |row: &TestRow| row.test.as_ref().map(|test| test.fully_qualified_name.clone());
-        let shown: Vec<(u64, String)> = self.rows.rows().iter().filter_map(|row| Some((row.key, name_of(row)?))).collect();
-        if let Some(missing) = wanted.iter().find(|name| !shown.iter().any(|(_, shown_name)| shown_name == *name)) {
+        let mut is_shown: HashMap<&str, bool> = wanted.iter().map(|name| (*name, false)).collect();
+        let mut keys = Vec::new();
+        for row in self.rows.rows() {
+            let Some(test) = &row.test else { continue };
+            if let Some(is_found) = is_shown.get_mut(test.fully_qualified_name.as_str()) {
+                *is_found = true;
+                keys.push(row.key);
+            }
+        }
+        if let Some(missing) = wanted.iter().find(|name| is_shown.get(*name) == Some(&false)) {
             return Err(format!("The list shows no test named {missing}. A test in a folded group is shown when the group is unfolded."));
         }
-        Ok(shown.into_iter().filter(|(_, name)| wanted.contains(&name.as_str())).map(|(key, _)| key).collect())
+        Ok(keys)
     }
 
     /// Handles `test.expand` and `test.collapse`: unfolds or folds the groups among the rows the command acts on, with all groups in them unless the argument
