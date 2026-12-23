@@ -23,7 +23,7 @@ fn group_with<'value>(value: &'value Value, id: &str) -> Option<&'value Value> {
 fn put_in_one_group(shell: &TestsShell) -> [CommandOutcome; 3] {
     let shown = shell.run("view.output", &[]);
     let docking = shell.state("shell.docking");
-    let group = group_with(&docking, "output").and_then(|found| found.get("id")).map(Value::to_string).unwrap_or_default();
+    let group = group_with(&docking, "output").and_then(|found| found.get("id")).map_or_default(Value::to_string);
     let docked = shell.run(DOCK_TOOL_WINDOW.as_str(), &[("toolWindow", "test-explorer"), ("target", &format!("group:{group}:center"))]);
     [shown, docked, shell.run("view.test-explorer", &[])]
 }

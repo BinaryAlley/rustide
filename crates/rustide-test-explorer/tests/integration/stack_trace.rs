@@ -209,7 +209,7 @@ fn window_state_when_a_stack_trace_is_shown_for_the_first_time_should_show_its_l
         CommandDispatcher::run(CommandId::new(SELECT), &CommandArguments::default().with("row", row), app);
         let state = StateRegistry::read(app, WINDOW_STATE).unwrap_or_default();
         let opened = CommandDispatcher::run(CommandId::new(GO_TO_STACK_ENTRY), &CommandArguments::default().with("entry", "0"), app);
-        (state.get("details").map(lines_in).unwrap_or_default(), opened)
+        (state.get("details").map_or_default(lines_in), opened)
     });
     shell.context.run_until_parked();
     let soon = shown_lines(&shell);

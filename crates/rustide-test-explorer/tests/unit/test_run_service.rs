@@ -46,11 +46,11 @@ impl RunningService {
             let solution = app.new(|_| SolutionService::new(no_host));
             let tests = TestExplorerService::global(app);
             let options = TestExplorerOptions::with_connection(|| Err(WorkspaceError::HostStartFailed { reason: "no host is started here".to_owned() }));
-            let service = app.new(|context| TestRunService::new(&solution, &tests, options, context));
+            let service = app.new(|service_context| TestRunService::new(&solution, &tests, options, service_context));
             let counting = app.observe(&service, move |_, _| counted.set(counted.get().saturating_add(1)));
-            service.update(app, |running, context| {
+            service.update(app, |running, service_context| {
                 let mut work = ActiveWork::new(SERIAL, Some(RUN_NUMBER), RunPhase::Running);
-                work.following = Some(context.spawn(async move |following, task_context| {
+                work.following = Some(service_context.spawn(async move |following, task_context| {
                     TestRunService::take_events(&following, SERIAL, &received, task_context).await;
                 }));
                 running.active = Some(work);
@@ -65,7 +65,6 @@ impl RunningService {
     /// # Panics
     ///
     /// Panics when nobody listens to the host, which makes the test fail.
-    #[expect(clippy::expect_used, reason = "a host that nobody listens to must fail the test that plays it")]
     fn say(&self, said: Vec<TestHostEvent>) -> usize {
         let before = self.change_count.get();
         for event in said {
