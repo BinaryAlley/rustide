@@ -22,6 +22,7 @@ mod l2_sweep;
 mod mcp_and_agents;
 mod mcp_connections;
 mod mcp_pages;
+mod mcp_reading_permissions;
 mod mcp_shell;
 mod mcp_unseen_permissions;
 mod messages_and_entries;
