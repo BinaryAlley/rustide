@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, VecDeque};
 use rustide_debug_adapter::{
     AdapterBreakpointId, AdapterRequest, BreakpointLine, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterEvent, DebuggedThreadId, DebuggedVariable,
     LaunchRequest, OutputCategory, PauseReason, SourceFile, VariableScope, VariableSetId,
-    fixtures::{FakeAdapterProcess, FakeDebugAdapter},
+    fixtures::{FakeAdapterProcess, FakeDebugAdapter, ReceivedMessage},
 };
 use serde_json::{Value, json};
 
@@ -1467,4 +1467,88 @@ fn handle_answer_when_the_exception_is_refused_or_of_an_earlier_pause_should_kno
     assert_eq!((known_exception(&refused), known_exception(&late)), (None, None));
     assert_eq!(refused.session.state(), &paused_state(PauseReason::Exception, Some(MAIN_THREAD)));
     assert!(!late.events.contains(&DebugSessionEvent::ExceptionChanged), "events: {:?}", late.events);
+}
+
+/// Covers DEBUGRUN-027: what was asked about a pause is no longer wanted once the pause is over, whether the program runs on or has paused anew. Each
+/// request about it that still waits is cancelled at the debugger, by its number, and nothing follows from it in the session.
+#[test]
+fn handle_event_when_the_pause_is_over_should_cancel_what_was_asked_about_it() {
+    // Arrange
+    let cases = [
+        ("the program runs on", DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) }, 0),
+        ("the program has paused anew", paused(PauseReason::Step, Some(MAIN_THREAD)), 1),
+    ];
+
+    for (case, over, asked_anew) in cases {
+        let mut played = PlayedSession::start_running().expect("the program runs");
+        played.report(paused(PauseReason::Exception, Some(MAIN_THREAD)));
+        played.run(|session| session.list_scopes(CallFrameId::new(10))).expect("the program is paused");
+        played.run(|session| session.list_variables(variable_set(7), 0, 0)).expect("the program is paused");
+        let asked: Vec<(u64, AdapterRequest)> = (0..4).filter_map(|_| played.receive()).collect();
+        let events_before = played.events.len();
+
+        // Act
+        played.report(over);
+
+        // Assert
+        let are_all_answered = asked.iter().all(|_| played.deliver().is_some());
+        assert!(are_all_answered, "{case}: an answer that is no longer wanted is still waited for");
+        let written: Vec<AdapterRequest> = (0..asked.len().saturating_add(asked_anew)).filter_map(|_| played.receive()).map(|(_, request)| request).collect();
+        let cancelled: Vec<u64> =
+            written.iter().filter_map(|request| if let AdapterRequest::Cancel { request_id } = request { Some(*request_id) } else { None }).collect();
+        let asked_numbers: Vec<u64> = asked.iter().map(|(sequence, _)| *sequence).collect();
+        assert_eq!(asked.len(), 4, "{case}: the frames, the exception, the scopes and the variables are asked for: {asked:?}");
+        assert_eq!(cancelled, asked_numbers, "{case}: written: {written:?}");
+        let has_only_changed_state =
+            played.events.get(events_before..).is_some_and(|events| events.iter().all(|event| *event == DebugSessionEvent::StateChanged));
+        assert!(has_only_changed_state, "{case}: events: {:?}", played.events);
+        assert_eq!((played.session.frames(), known_exception(&played)), (&PausedFrames::Unknown, None), "{case}");
+    }
+}
+
+/// Covers DEBUGRUN-027: what a command asked for and the breakpoints that the debugger was told stay wanted when a pause is over. Nothing of them is
+/// cancelled, and their answers are taken when they come.
+#[test]
+fn handle_event_when_the_pause_is_over_should_keep_waiting_for_a_command_and_for_breakpoints() {
+    // Arrange
+    let mut played = PlayedSession::start_paused().expect("the program is paused");
+    let step = played.session.set_breakpoints(cart(), vec![22]);
+    played.take(step);
+    played.run(DebugSession::resume).expect("a paused program can run on");
+    let (breakpoints_sequence, breakpoints_request) = played.receive().expect("the session tells the debugger the breakpoints");
+    let (resume_sequence, resume_request) = played.receive().expect("the session asks the debugger to let the program run on");
+
+    // Act
+    played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+
+    // Assert
+    let source = json!({"name": "Cart.cs", "path": "shop/Cart.cs"});
+    let said = json!({"breakpoints": [{"id": 1, "line": 22, "endLine": 22, "verified": true, "source": source}]});
+    let answered = [played.answer(breakpoints_sequence, &breakpoints_request, &said), played.answer(resume_sequence, &resume_request, &json!({}))];
+    assert_eq!(answered, [Some(()), Some(())]);
+    assert_eq!(cart_breakpoints(&played), [SessionBreakpoint { line: 22, binding: BreakpointBinding::Bound { line: 22 } }]);
+    let paused_again = played.run(DebugSession::pause);
+    let written_next = played.receive().map(|(_, request)| request);
+    assert_eq!((paused_again, written_next), (Ok(()), Some(AdapterRequest::Pause { thread_id: MAIN_THREAD })), "nothing was cancelled");
+}
+
+/// Covers DEBUGRUN-027 and DEBUGRUN-029: when a session ends, nothing is cancelled, because its debugger is ended with it.
+#[test]
+fn stop_when_the_frames_of_the_pause_are_still_asked_for_should_cancel_nothing() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    played.report(paused(PauseReason::Breakpoint, Some(MAIN_THREAD)));
+    let asked = played.receive().map(|(_, request)| request);
+
+    // Act
+    let step = played.session.stop();
+
+    // Assert
+    played.take(step);
+    let delivered = played.deliver();
+    assert!(matches!(asked, Some(AdapterRequest::StackTrace { .. })), "asked: {asked:?}");
+    assert_eq!(delivered, Some(()), "the answer that the ended debugger owes is still waited for");
+    assert!(played.process.wait_until_closed(), "the debugger is ended with the session");
+    let is_cancellation = |message: &ReceivedMessage| matches!(message, ReceivedMessage::Request { request: AdapterRequest::Cancel { .. }, .. });
+    assert!(!played.process.received().iter().any(is_cancellation), "received: {:?}", played.process.received());
 }

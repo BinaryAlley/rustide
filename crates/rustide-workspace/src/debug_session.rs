@@ -14,6 +14,7 @@ use rustide_debug_adapter::{
 use crate::{
     BreakpointBinding, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PausedFrames,
     PendingDebugAnswer, SessionBreakpoint,
+    pause_watch::PauseWatch,
     pending_debug_answer::{AnswerPurpose, DebugAnswer},
 };
 
@@ -45,6 +46,8 @@ pub struct DebugSession {
     threads: BTreeSet<DebuggedThreadId>,
     /// How often the program has paused.
     pause_count: u64,
+    /// Tells the answers that were asked for about the present pause when it is over (DEBUGRUN-027).
+    pause_watch: PauseWatch,
     /// What is known of the frames of the thread that paused.
     frames: PausedFrames,
     /// The exception that the program paused at, once the debugger has told of it.
@@ -79,6 +82,7 @@ impl DebugSession {
             process_id: None,
             threads: BTreeSet::new(),
             pause_count: 0,
+            pause_watch: PauseWatch::new(),
             frames: PausedFrames::Unknown,
             exception: None,
             breakpoints: BTreeMap::new(),
@@ -223,14 +227,14 @@ impl DebugSession {
                 self.is_resuming = false;
                 self.state = DebugSessionState::Paused { reason, thread_id, text };
                 step.events.push(DebugSessionEvent::StateChanged);
-                self.forget_pause(&mut step);
+                self.leave_pause(&mut step);
                 if let Some(listed_thread) = thread_id.or_else(|| self.threads.first().copied()) {
                     let request = AdapterRequest::StackTrace { thread_id: listed_thread, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT };
-                    self.ask(request, AnswerPurpose::ListingFrames { pause_count: self.pause_count }, &mut step);
+                    self.ask_about_pause(request, AnswerPurpose::ListingFrames { pause_count: self.pause_count }, &mut step);
                 }
                 if let (PauseReason::Exception, Some(throwing_thread)) = (reason, thread_id) {
                     let purpose = AnswerPurpose::DescribingException { pause_count: self.pause_count };
-                    self.ask(AdapterRequest::ExceptionInfo { thread_id: throwing_thread }, purpose, &mut step);
+                    self.ask_about_pause(AdapterRequest::ExceptionInfo { thread_id: throwing_thread }, purpose, &mut step);
                 }
             }
             DebugAdapterEvent::Resumed { .. } => self.run_on(&mut step),
@@ -267,6 +271,8 @@ impl DebugSession {
         match result {
             Ok(response) => self.take_response(purpose, response, &mut step),
             Err(DebugAdapterError::RequestRefused { message, .. }) => self.take_refusal(purpose, &message, &mut step),
+            // The session wanted the answer no longer, so nothing follows from its absence (DEBUGRUN-027).
+            Err(DebugAdapterError::RequestCancelled) => {}
             // The reason is the one that the event of the debugger's end gives, whichever of the two comes first.
             Err(DebugAdapterError::AdapterStopped { reason }) => self.fail(reason, &mut step),
             Err(
@@ -360,12 +366,20 @@ impl DebugSession {
         paused_thread.or_else(|| self.threads.first().copied()).ok_or(DebugSessionError::NoThreadKnown)
     }
 
-    /// Sends `request` to the debugger, and adds its answer, which is for `purpose`, to what `step` waits for.
+    /// Sends `request` to the debugger, and adds its answer, which is for `purpose`, to what `step` waits for. The answer stays wanted until it comes: this is
+    /// for what a command asks and for what the debugger is told (DEBUGRUN-027).
     fn ask(&self, request: AdapterRequest, purpose: AnswerPurpose, step: &mut DebugSessionStep) {
         step.pending.push(PendingDebugAnswer::new(purpose, self.client.request(request)));
     }
 
-    /// Sends `request` to the debugger when the program is paused, and returns the step that waits for its answer, which is for `purpose`.
+    /// Sends `request`, which asks about the pause that the program is in, to the debugger, and adds its answer, which is for `purpose`, to what `step`
+    /// waits for. The answer is wanted only while that pause lasts: when it is over first, the request is cancelled (DEBUGRUN-027).
+    fn ask_about_pause(&self, request: AdapterRequest, purpose: AnswerPurpose, step: &mut DebugSessionStep) {
+        step.pending.push(PendingDebugAnswer::about_pause(purpose, self.client.request(request), self.pause_watch.clone()));
+    }
+
+    /// Sends `request`, which asks about the pause that the program is in, to the debugger when the program is paused, and returns the step that waits for
+    /// its answer, which is for `purpose`.
     ///
     /// # Errors
     ///
@@ -375,7 +389,7 @@ impl DebugSession {
             return Err(DebugSessionError::NotPaused { state: self.state.clone() });
         }
         let mut step = DebugSessionStep::default();
-        self.ask(request, purpose, &mut step);
+        self.ask_about_pause(request, purpose, &mut step);
         Ok(step)
     }
 
@@ -457,7 +471,7 @@ impl DebugSession {
             self.is_resuming = false;
             self.state = DebugSessionState::Running;
             step.events.push(DebugSessionEvent::StateChanged);
-            self.forget_pause(step);
+            self.leave_pause(step);
         }
     }
 
@@ -532,6 +546,13 @@ impl DebugSession {
             self.frames = frames;
             step.events.push(DebugSessionEvent::FramesChanged);
         }
+    }
+
+    /// Takes that the pause which the program was in is over while the session goes on: what was asked about that pause is wanted no longer
+    /// (DEBUGRUN-027), and what was known of it is forgotten. A session that ends does not come here: its debugger ends with it, so nothing is cancelled.
+    fn leave_pause(&mut self, step: &mut DebugSessionStep) {
+        mem::replace(&mut self.pause_watch, PauseWatch::new()).end();
+        self.forget_pause(step);
     }
 
     /// Forgets the frames and the exception, which hold only while the program stands still, and says so for each that was known.

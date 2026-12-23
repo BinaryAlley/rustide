@@ -49,4 +49,7 @@ pub enum DebugAdapterError {
         /// The debugger's own words.
         message: String,
     },
+    /// The request was cancelled before its answer came, because whoever sent it wants the answer no longer.
+    #[error("the request was cancelled because its answer is no longer wanted")]
+    RequestCancelled,
 }

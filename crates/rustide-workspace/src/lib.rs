@@ -46,6 +46,7 @@ mod output_message;
 mod output_snapshot;
 mod output_text;
 mod path_pattern;
+mod pause_watch;
 mod paused_frames;
 mod pending_debug_answer;
 mod pending_evaluation;

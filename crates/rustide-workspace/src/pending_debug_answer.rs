@@ -1,6 +1,14 @@
 //! The [`PendingDebugAnswer`] and [`DebugAnswer`] types.
 
+use std::{
+    future::poll_fn,
+    pin::{Pin, pin},
+    task::Poll,
+};
+
 use rustide_debug_adapter::{AdapterResponse, CallFrameId, DebugAdapterError, PendingAdapterResponse, VariableSetId};
+
+use crate::pause_watch::PauseWatch;
 
 /// What a [`crate::DebugSession`] asked the debugger for, by which it knows what an answer means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,23 +74,46 @@ pub struct PendingDebugAnswer {
     purpose: AnswerPurpose,
     /// Where the debugger's answer arrives.
     response: PendingAdapterResponse,
+    /// The pause of the program that the session asked about, with which the answer stops being wanted; `None` for an answer that stays wanted whatever
+    /// the program does.
+    pause: Option<PauseWatch>,
 }
 
 impl PendingDebugAnswer {
-    /// Creates the pending answer of the request that the session sent for `purpose`, whose answer arrives at `response`.
+    /// Creates the pending answer of the request that the session sent for `purpose`, whose answer arrives at `response`. It stays wanted until it comes.
     pub(crate) const fn new(purpose: AnswerPurpose, response: PendingAdapterResponse) -> Self {
-        Self { purpose, response }
+        Self { purpose, response, pause: None }
+    }
+
+    /// Creates the pending answer of the request that the session sent for `purpose` about the pause that `pause` tells of, whose answer arrives at
+    /// `response`. It is wanted only while that pause lasts (DEBUGRUN-027).
+    pub(crate) const fn about_pause(purpose: AnswerPurpose, response: PendingAdapterResponse, pause: PauseWatch) -> Self {
+        Self { purpose, response, pause: Some(pause) }
     }
 
     /// Waits for the debugger's answer, which never takes longer than the answer time limit (DEBUGRUN-026), and returns it for
     /// [`crate::DebugSession::handle_answer`].
+    ///
+    /// An answer about a pause of the program is waited for only while that pause lasts. When the pause is over first, the request is cancelled at the
+    /// debugger, and what is returned is [`DebugAdapterError::RequestCancelled`] in place of an answer (DEBUGRUN-027).
     pub async fn answer(self) -> DebugAnswer {
-        let Self { purpose, response } = self;
-        DebugAnswer { purpose, result: response.await }
+        let Self { purpose, mut response, pause } = self;
+        let Some(pause) = pause else { return DebugAnswer { purpose, result: response.await } };
+        let mut pause_end = pin!(pause.ended());
+        let result = poll_fn(|context| {
+            if let Poll::Ready(answered) = Pin::new(&mut response).poll(context) {
+                return Poll::Ready(answered);
+            }
+            pause_end.as_mut().poll(context).map(|()| Err(DebugAdapterError::RequestCancelled))
+        })
+        .await;
+        // Dropping the response before its answer came is what tells the debugger that the request is not wanted any more.
+        drop(response);
+        DebugAnswer { purpose, result }
     }
 }
 
-/// An answer of the debugger, or why there is none, with what the session had asked for.
+/// An answer of the debugger, or why there is none, with what the session had asked for. There is none, too, when the session wants it no longer.
 #[derive(Debug)]
 pub struct DebugAnswer {
     /// What the session asked for.
