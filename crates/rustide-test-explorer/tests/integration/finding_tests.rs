@@ -1,6 +1,8 @@
 //! Integration tests for finding the tests of a solution with a host of their own (TESTEXP-010, TESTEXP-114, TESTEXP-121 to TESTEXP-123, TESTEXP-126 and
 //! TESTEXP-127). A fake host plays the process: what it is asked and what the list shows of what it says.
 
+use std::sync::Arc;
+
 use rustide_commands::CommandOrigin;
 use rustide_host_protocol::{DiscoverTestsResponse, MessageFromHost, TestOutputSeverity, TestRequestOutcome};
 use rustide_user_interface::SolutionBuildEvent;
@@ -62,7 +64,7 @@ fn open_solution_when_an_agent_opened_it_should_look_for_no_tests_until_a_build_
     // Act
     shell.open_solution_as(CommandOrigin::Agent(None));
     let after_opening = (shell.run_state("isFinding"), shell.run_state("phase"), shell.window_state("statusLine"));
-    shell.report_build(SolutionBuildEvent::Ended { number: 1, has_succeeded: true });
+    shell.report_build(SolutionBuildEvent::Ended { number: 1, has_succeeded: true, rebuilt_project_paths: Arc::default() });
     let after_the_build = shell.run_state("isFinding");
     let (_process, request) = shell.next_host();
 
@@ -86,7 +88,7 @@ fn build_when_one_starts_while_tests_are_found_should_give_that_up_and_find_them
     shell.report_build(SolutionBuildEvent::Started { number: 7 });
     let during_the_build = shell.run_state("isFinding");
     let is_closed = given_up.wait_until_closed();
-    shell.report_build(SolutionBuildEvent::Ended { number: 7, has_succeeded: false });
+    shell.report_build(SolutionBuildEvent::Ended { number: 7, has_succeeded: false, rebuilt_project_paths: Arc::default() });
     let (mut process, request) = shell.next_host();
     // The host that was given up may be gone for whoever listened to it.
     drop(given_up.send(&discovered(&tests, true)));
@@ -111,7 +113,7 @@ fn build_when_it_has_ended_should_find_the_tests_again_and_drop_those_that_are_g
     let kept: Vec<_> = tests.iter().filter(|test| test.name != "Starts_at_zero").cloned().collect();
 
     // Act
-    shell.report_build(SolutionBuildEvent::Ended { number: 1, has_succeeded: true });
+    shell.report_build(SolutionBuildEvent::Ended { number: 1, has_succeeded: true, rebuilt_project_paths: Arc::default() });
     let (mut process, _) = shell.next_host();
     process.send(&discovered(&kept, true)).expect("the host is listened to");
     process.send(&finding_ended()).expect("the host is listened to");

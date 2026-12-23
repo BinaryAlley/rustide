@@ -3,11 +3,11 @@
 use std::{mem, path::PathBuf, rc::Rc, sync::Arc};
 
 use async_channel::{Receiver, Sender};
-use gpui::{App, AppContext as _, Context, Entity, Global, Task};
+use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
-    CommandDispatcher, CommandEnablement, CommandHandler, FileAccess, ListSelection, RegistrationError, RowExpansion, SelectionChange, SolutionService,
-    StatePart, StateRegistry, drop_in_background, open_main_at_place,
+    CommandDispatcher, CommandEnablement, CommandHandler, FileAccess, ListSelection, RegistrationError, RowExpansion, SelectionChange, SolutionBuildEvent,
+    SolutionBuilds, SolutionService, StatePart, StateRegistry, drop_in_background, open_main_at_place,
 };
 use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
@@ -48,6 +48,8 @@ pub struct TestExplorerService {
     selection: ListSelection<TestRows>,
     /// Makes the changes and shows the rows. It owns the tests and their tree.
     _changing: Task<()>,
+    /// Hears of the builds of the solution, which make results outdated (TESTEXP-025).
+    _following_builds: Subscription,
 }
 
 impl TestExplorerService {
@@ -58,10 +60,32 @@ impl TestExplorerService {
         }
         let service = app.new(|context| {
             let (changes, waiting) = async_channel::unbounded();
-            Self { changes, rows: TestRows::default(), selection: ListSelection::default(), _changing: Self::make_changes(waiting, context) }
+            let builds = SolutionBuilds::global(context);
+            let following_builds = context.subscribe(&builds, |this: &mut Self, _, event: &SolutionBuildEvent, _| this.follow_build(event));
+            Self {
+                changes,
+                rows: TestRows::default(),
+                selection: ListSelection::default(),
+                _changing: Self::make_changes(waiting, context),
+                _following_builds: following_builds,
+            }
         });
         app.set_global(MainTestExplorer(service.clone()));
         service
+    }
+
+    /// Follows the builds of the solution, whichever feature builds and whoever asked for the build: when one has ended, the results that the tests of
+    /// the projects it built again have by then are outdated (TESTEXP-025). What a run brings afterwards is new.
+    fn follow_build(&self, event: &SolutionBuildEvent) {
+        match event {
+            SolutionBuildEvent::Started { .. } => {}
+            SolutionBuildEvent::Ended { rebuilt_project_paths, .. } => {
+                if !rebuilt_project_paths.is_empty() {
+                    let rebuilt = Arc::clone(rebuilt_project_paths);
+                    self.change(move |model| model.outdate_results(&rebuilt));
+                }
+            }
+        }
     }
 
     /// Returns what makes each of the changes `waiting` to the tests, all that wait at once on a background thread, and then shows the rows.

@@ -4,12 +4,12 @@ use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash as _, Hasher as _},
     iter, mem,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
 use rustide_host_protocol::{DiscoveredTest, TestOutcome, TestResult};
-use rustide_platform::is_same_path;
+use rustide_platform::{PathSet, is_same_path};
 use rustide_user_interface::RowExpansion;
 
 use crate::{
@@ -396,6 +396,23 @@ impl TestModel {
             self.run_tests.insert(entry.item.identifier.clone(), test_name(&entry.item));
         }
         self.tally = RunTally { number, test_count: self.run_tests.len(), ..RunTally::default() };
+    }
+
+    /// Makes the results outdated that the tests of the projects at `rebuilt_project_paths` have now, because a build has built these projects again
+    /// (TESTEXP-025). A path may be spelled in another way than the tests spell it. The tests are gone through once, and each project is looked up once.
+    pub(crate) fn outdate_results(&mut self, rebuilt_project_paths: &[PathBuf]) {
+        if rebuilt_project_paths.is_empty() {
+            return;
+        }
+        let rebuilt: PathSet = rebuilt_project_paths.iter().cloned().collect();
+        let mut is_rebuilt: HashMap<&Path, bool> = HashMap::new();
+        for TestEntry { item, result, .. } in &mut self.entries {
+            let Some(shown) = result else { continue };
+            let project_path = item.project_path.as_path();
+            if *is_rebuilt.entry(project_path).or_insert_with(|| rebuilt.contains(project_path)) {
+                shown.is_outdated = true;
+            }
+        }
     }
 
     /// Returns the test that the run knows as `identifier`, while it is part of the run and has no result of it.

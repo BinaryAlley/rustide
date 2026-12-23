@@ -425,7 +425,11 @@ impl BuildService {
         if !shown.state.is_running() {
             build.is_end_shown = true;
             build.clock = None;
-            let ended = SolutionBuildEvent::Ended { number: build.record.number(), has_succeeded: shown.state == BuildState::Succeeded };
+            let ended = SolutionBuildEvent::Ended {
+                number: build.record.number(),
+                has_succeeded: shown.state == BuildState::Succeeded,
+                rebuilt_project_paths: build.record.rebuilt_project_paths(),
+            };
             if shown.state == BuildState::Failed {
                 show_error_list(&self.docking, context);
             }

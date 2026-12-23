@@ -1,9 +1,11 @@
 //! Behavior tests for what building tells the other features, and for a feature that holds builds off (TESTEXP-010, TESTEXP-032 and TESTEXP-035 of
 //! specs/test/test-explorer.md, as far as they are about building).
 
+use std::{path::PathBuf, sync::Arc};
+
 use gpui::{AppContext as _, Entity, Subscription};
 use rustide_commands::CommandOutcome;
-use rustide_host_protocol::BuildOutcome;
+use rustide_host_protocol::{BuildOutcome, ProjectBuildOutcome, SkipReason};
 use rustide_user_interface::{SolutionBuildEvent, SolutionBuilds};
 use serde_json::json;
 
@@ -23,7 +25,8 @@ impl Listener {
         shell.context.update(|app| {
             let builds = SolutionBuilds::global(app);
             app.new(|listener_context| {
-                let subscription = listener_context.subscribe(&builds, |listener: &mut Self, _, event: &SolutionBuildEvent, _| listener.heard.push(*event));
+                let subscription =
+                    listener_context.subscribe(&builds, |listener: &mut Self, _, event: &SolutionBuildEvent, _| listener.heard.push(event.clone()));
                 Self { heard: Vec::new(), _subscription: subscription }
             })
         })
@@ -57,9 +60,76 @@ fn build_solution_when_builds_end_should_tell_the_other_features_how() {
         assert_eq!(started, CommandOutcome::Started { operation: number });
         assert_eq!(heard_while_running.last(), Some(&SolutionBuildEvent::Started { number }), "build {number}");
         let heard = Listener::heard(&listener, &shell);
-        assert_eq!(heard.last(), Some(&SolutionBuildEvent::Ended { number, has_succeeded }), "build {number}");
+        assert_eq!(heard.last(), Some(&SolutionBuildEvent::Ended { number, has_succeeded, rebuilt_project_paths: Arc::default() }), "build {number}");
         assert_eq!(heard.len(), usize::try_from(number).expect("a small number") * 2, "each build is told of twice: {heard:?}");
     }
+}
+
+/// Returns the projects that the last build which `listener` heard the end of built again, sorted, or `None` when it heard of no end.
+fn rebuilt_projects(listener: &Entity<Listener>, shell: &BuildShell) -> Option<Vec<PathBuf>> {
+    let ended = Listener::heard(listener, shell).into_iter().rev().find_map(|event| match event {
+        SolutionBuildEvent::Started { .. } => None,
+        SolutionBuildEvent::Ended { rebuilt_project_paths, .. } => Some(rebuilt_project_paths),
+    })?;
+    let mut paths = ended.to_vec();
+    paths.sort();
+    Some(paths)
+}
+
+/// Covers TESTEXP-025: a build that has ended names the projects that it built again, which are those that it built with success. It names none that it
+/// left as up to date, skipped or failed on, and none that was still being built when the build ended. That holds for a build that failed or was cancelled
+/// later on as well.
+#[test]
+fn build_solution_when_a_build_has_ended_should_name_the_projects_that_it_built_again() {
+    // Arrange
+    let shell = BuildShell::new().expect("the shell can be set up");
+    let listener = Listener::new(&shell);
+
+    for (outcome, state) in [(BuildOutcome::Failed, "failed"), (BuildOutcome::Cancelled, "cancelled")] {
+        let mut build = shell.start_build().expect("the build starts");
+        let mut expected = vec![PathBuf::from(build.project(1, "Shop.Core").path), PathBuf::from(build.project(5, "Shop.Tests").path)];
+        expected.sort();
+
+        // Act
+        build.send_started(6).expect("the engine reads");
+        build.send_project_started(1, "Shop.Core").expect("the engine reads");
+        build.send_project_finished(1, "Shop.Core", ProjectBuildOutcome::Succeeded).expect("the engine reads");
+        build.send_project_finished(2, "Shop.Web", ProjectBuildOutcome::UpToDate).expect("the engine reads");
+        build.send_project_started(3, "Shop.Old").expect("the engine reads");
+        build.send_project_finished(3, "Shop.Old", ProjectBuildOutcome::Failed).expect("the engine reads");
+        build.send_project_finished(4, "Shop.Mail", ProjectBuildOutcome::Skipped { reason: SkipReason::NotInConfiguration }).expect("the engine reads");
+        build.send_project_started(5, "Shop.Tests").expect("the engine reads");
+        build.send_project_finished(5, "Shop.Tests", ProjectBuildOutcome::Succeeded).expect("the engine reads");
+        build.send_project_started(6, "Shop.Late").expect("the engine reads");
+        build.send_response(outcome, [2, 2, 1, 1]).expect("the engine reads");
+        let ended_as = shell.wait_for_end();
+        shell.settle();
+
+        // Assert
+        assert_eq!(ended_as, state);
+        assert_eq!(rebuilt_projects(&listener, &shell), Some(expected), "a build that {state}");
+    }
+}
+
+/// Covers TESTEXP-025: a build that had nothing to do, or that could not begin, names no project, however it ended.
+#[test]
+fn build_solution_when_a_build_built_nothing_again_should_name_no_project() {
+    // Arrange
+    let shell = BuildShell::new().expect("the shell can be set up");
+    let listener = Listener::new(&shell);
+    let mut build = shell.start_build().expect("the build starts");
+
+    // Act
+    build.send_started(2).expect("the engine reads");
+    build.send_project_finished(1, "Shop.Core", ProjectBuildOutcome::UpToDate).expect("the engine reads");
+    build.send_project_finished(2, "Shop.Tests", ProjectBuildOutcome::UpToDate).expect("the engine reads");
+    build.send_response(BuildOutcome::Succeeded, [0, 0, 2, 0]).expect("the engine reads");
+    let ended_as = shell.wait_for_end();
+    shell.settle();
+
+    // Assert
+    assert_eq!(ended_as, "succeeded");
+    assert_eq!(rebuilt_projects(&listener, &shell), Some(Vec::new()));
 }
 
 /// Covers TESTEXP-032: a build that could not begin has ended too, without success, so that nobody waits for it.
@@ -78,7 +148,8 @@ fn build_solution_when_a_file_cannot_be_saved_should_tell_that_the_build_ended_w
 
     // Assert
     assert!(has_ended);
-    let expected = [SolutionBuildEvent::Started { number: 1 }, SolutionBuildEvent::Ended { number: 1, has_succeeded: false }];
+    let expected =
+        [SolutionBuildEvent::Started { number: 1 }, SolutionBuildEvent::Ended { number: 1, has_succeeded: false, rebuilt_project_paths: Arc::default() }];
     assert_eq!(Listener::heard(&listener, &shell), expected);
 }
 

@@ -1,6 +1,6 @@
 //! Integration tests for [`SolutionBuilds`]: what features tell each other about the builds of the open solution.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui::{AppContext as _, Entity, Subscription, TestAppContext};
 use rustide_user_interface::{SolutionBuildEvent, SolutionBuilds};
@@ -19,7 +19,8 @@ impl Listener {
         context.update(|app| {
             let builds = SolutionBuilds::global(app);
             app.new(|listener_context| {
-                let subscription = listener_context.subscribe(&builds, |listener: &mut Self, _, event: &SolutionBuildEvent, _| listener.heard.push(*event));
+                let subscription =
+                    listener_context.subscribe(&builds, |listener: &mut Self, _, event: &SolutionBuildEvent, _| listener.heard.push(event.clone()));
                 Self { heard: Vec::new(), subscription: Some(subscription) }
             })
         })
@@ -34,9 +35,33 @@ fn report_when_a_build_starts_and_ends_should_tell_those_who_listen_in_that_orde
     let (first, second) = (Listener::new(&context), Listener::new(&context));
     let events = [
         SolutionBuildEvent::Started { number: 1 },
-        SolutionBuildEvent::Ended { number: 1, has_succeeded: false },
+        SolutionBuildEvent::Ended { number: 1, has_succeeded: false, rebuilt_project_paths: Arc::default() },
         SolutionBuildEvent::Started { number: 2 },
-        SolutionBuildEvent::Ended { number: 2, has_succeeded: true },
+        SolutionBuildEvent::Ended { number: 2, has_succeeded: true, rebuilt_project_paths: Arc::default() },
+    ];
+
+    // Act
+    for event in events.clone() {
+        context.update(|app| SolutionBuilds::report(app, event));
+    }
+    context.run_until_parked();
+
+    // Assert
+    assert_eq!(first.read_with(&context, |listener, _| listener.heard.clone()), events);
+    assert_eq!(second.read_with(&context, |listener, _| listener.heard.clone()), events);
+}
+
+/// Covers TESTEXP-025 of specs/test/test-explorer.md: a feature that keeps something made from the built files hears with the end of a build which projects
+/// the build built again, as the feature that builds named them, and none when it named none.
+#[test]
+fn report_when_a_build_has_ended_should_name_the_projects_that_it_built_again() {
+    // Arrange
+    let context = TestAppContext::single();
+    let listener = Listener::new(&context);
+    let rebuilt = [PathBuf::from("/shop/Shop.Core/Shop.Core.csproj"), PathBuf::from("/shop/Shop.Tests/Shop.Tests.csproj")];
+    let events = [
+        SolutionBuildEvent::Ended { number: 1, has_succeeded: false, rebuilt_project_paths: rebuilt.clone().into() },
+        SolutionBuildEvent::Ended { number: 2, has_succeeded: true, rebuilt_project_paths: Arc::default() },
     ];
 
     // Act
@@ -46,8 +71,14 @@ fn report_when_a_build_starts_and_ends_should_tell_those_who_listen_in_that_orde
     context.run_until_parked();
 
     // Assert
-    assert_eq!(first.read_with(&context, |listener, _| listener.heard.clone()), events);
-    assert_eq!(second.read_with(&context, |listener, _| listener.heard.clone()), events);
+    let named: Vec<Vec<PathBuf>> = listener.read_with(&context, |listening, _| {
+        let paths_of = |event: &SolutionBuildEvent| match event {
+            SolutionBuildEvent::Started { .. } => None,
+            SolutionBuildEvent::Ended { rebuilt_project_paths, .. } => Some(rebuilt_project_paths.to_vec()),
+        };
+        listening.heard.iter().filter_map(paths_of).collect()
+    });
+    assert_eq!(named, [rebuilt.to_vec(), Vec::new()]);
 }
 
 /// Whoever stops listening is told nothing more, and a report that nobody listens to changes nothing.
@@ -62,7 +93,7 @@ fn report_when_nobody_listens_any_more_should_tell_nobody() {
 
     // Act
     drop(subscription);
-    context.update(|app| SolutionBuilds::report(app, SolutionBuildEvent::Ended { number: 1, has_succeeded: true }));
+    context.update(|app| SolutionBuilds::report(app, SolutionBuildEvent::Ended { number: 1, has_succeeded: true, rebuilt_project_paths: Arc::default() }));
     context.run_until_parked();
 
     // Assert

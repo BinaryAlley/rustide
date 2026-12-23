@@ -229,7 +229,7 @@ impl TestRunService {
         let builds = SolutionBuilds::global(context);
         let subscriptions = vec![
             context.observe(solution, |this, _, observer_context| this.follow_solution(observer_context)),
-            context.subscribe(&builds, |this, _, event: &SolutionBuildEvent, subscriber_context| this.follow_build(*event, subscriber_context)),
+            context.subscribe(&builds, |this, _, event: &SolutionBuildEvent, subscriber_context| this.follow_build(event.clone(), subscriber_context)),
             context.observe(tests, |this, _, observer_context| this.follow_rows(observer_context)),
             // No process of tests stays behind when Rustide ends (TESTEXP-039). gpui waits only a moment here, so they are ended by force.
             context.on_app_quit(|this, _| {
@@ -672,7 +672,7 @@ impl TestRunService {
                     context.notify();
                 }
             }
-            SolutionBuildEvent::Ended { number, has_succeeded } => {
+            SolutionBuildEvent::Ended { number, has_succeeded, .. } => {
                 let Some(work) = &self.active else {
                     self.start_finding(context);
                     return;

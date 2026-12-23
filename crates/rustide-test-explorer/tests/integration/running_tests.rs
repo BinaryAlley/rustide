@@ -1,6 +1,8 @@
 //! Integration tests for running tests with a host of their own (TESTEXP-003 to TESTEXP-005, TESTEXP-030, TESTEXP-032 to TESTEXP-039, TESTEXP-110,
 //! TESTEXP-112 and TESTEXP-124 to TESTEXP-129). A fake host plays the process: what it is asked and what the list shows of what it says.
 
+use std::sync::Arc;
+
 use rustide_commands::CommandOutcome;
 use rustide_host_protocol::{CancelRequestNotification, MessageToHost, TestOutcome, TestOutputSeverity, TestRequestOutcome};
 use rustide_test_explorer::TestItem;
@@ -238,10 +240,10 @@ fn run_when_the_solution_can_be_built_should_build_it_first_and_run_the_tests_wh
     let outcome = shell.run(RUN_ALL, &[]);
     let during_the_build =
         (shell.run_state("phase"), shell.window_state("statusLine"), shell.window_state("progressLine"), shell.first_button(), shell.build_hold());
-    let other_build = SolutionBuildEvent::Ended { number: 9, has_succeeded: true };
+    let other_build = SolutionBuildEvent::Ended { number: 9, has_succeeded: true, rebuilt_project_paths: Arc::default() };
     shell.report_build(other_build);
     let after_another_build = shell.run_state("phase");
-    shell.report_build(SolutionBuildEvent::Ended { number: 1, has_succeeded: true });
+    shell.report_build(SolutionBuildEvent::Ended { number: 1, has_succeeded: true, rebuilt_project_paths: Arc::default() });
     let after_the_build = (shell.run_state("phase"), shell.build_hold().is_some());
     let names: Vec<&str> = tests.iter().map(|test| test.name.as_str()).collect();
     let request = play_run(&shell, &tests, &names, TestOutcome::Passed);
@@ -266,7 +268,7 @@ fn run_when_the_build_does_not_succeed_should_run_no_tests_and_say_why() {
 
     // Act
     shell.run(RUN_ALL, &[]);
-    shell.report_build(SolutionBuildEvent::Ended { number: 1, has_succeeded: false });
+    shell.report_build(SolutionBuildEvent::Ended { number: 1, has_succeeded: false, rebuilt_project_paths: Arc::default() });
     let is_over = has_ended(&shell);
 
     // Assert
@@ -292,7 +294,7 @@ fn cancel_when_the_build_before_a_run_goes_on_should_cancel_the_build_and_end_th
     // Act
     let outcome = shell.run(CANCEL, &[]);
     let while_cancelling = (shell.run_state("isCancelling"), shell.is_enabled(CANCEL), shell.run_state("isRunning"));
-    shell.report_build(SolutionBuildEvent::Ended { number: 1, has_succeeded: false });
+    shell.report_build(SolutionBuildEvent::Ended { number: 1, has_succeeded: false, rebuilt_project_paths: Arc::default() });
     let is_over = has_ended(&shell);
 
     // Assert

@@ -20,6 +20,9 @@ use crate::{
 /// The project of most tests here.
 const PROJECT: &str = "/shop/Shop.Tests/Shop.Tests.csproj";
 
+/// A second project, for the tests about what a build does to the results of one project among several.
+const MAIL_PROJECT: &str = "/shop/Shop.Mail.Tests/Shop.Mail.Tests.csproj";
+
 /// Returns a test of `class` in the namespace `Shop.Tests.Orders` of [`PROJECT`], whose method is `method` and which the list names `name`.
 fn test_of(fixture: &mut TestItemFixture, class: &str, method: &str, name: &str) -> TestItem {
     fixture.create_with(TestItemOverrides {
@@ -727,4 +730,91 @@ fn finish_tests_when_the_test_process_ended_during_a_test_should_show_the_test_a
     assert_eq!((skipped.state, skipped.message()), (TestState::Skipped, Some("Not on this system")));
     let tally = rows.tally();
     assert_eq!((tally.failed_count, tally.skipped_count, tally.passed_count, tally.finished_count()), (2, 1, 0, 3));
+}
+
+/// Returns the state of the row of `rows` named `name` and whether its results are outdated.
+fn shown_of(rows: &TestRows, name: &str) -> (TestState, bool) {
+    let row = row_named(rows, name);
+    (row.state, row.is_outdated)
+}
+
+/// Covers TESTEXP-025: when a build has built one of several projects again, the results that the tests of that project have are outdated and keep their
+/// state, however the build spells the path of the project. The results of the other projects stay as they are, and a test without a result has nothing
+/// that is outdated.
+#[test]
+fn outdate_results_when_one_of_several_projects_was_built_again_should_make_only_its_results_outdated() {
+    // Arrange
+    let mut fixture = TestItemFixture::default();
+    let tests = [
+        test_in(&mut fixture, PROJECT, "Adds_the_price"),
+        test_in(&mut fixture, PROJECT, "Removes_an_item"),
+        test_in(&mut fixture, MAIL_PROJECT, "Sends_a_mail"),
+        test_in(&mut fixture, MAIL_PROJECT, "Keeps_the_address"),
+        test_in(&mut fixture, MAIL_PROJECT, "Never_ran"),
+    ];
+    let [adds, removes, sends, keeps, _never_ran] = &tests;
+    let mut model = TestModel::default();
+    model.replace_tests(tests.to_vec());
+    model.report(vec![
+        report_of(adds, TestState::Passed, 1_000),
+        report_of(removes, TestState::Failed, 1_000),
+        report_of(sends, TestState::Failed, 1_000),
+        report_of(keeps, TestState::Skipped, 1_000),
+    ]);
+    let spelled_in_another_way = PathBuf::from("/shop//Shop.Mail.Tests/Shop.Mail.Tests.csproj");
+
+    // Act
+    model.outdate_results(&[PathBuf::from("/shop/Shop.Web/Shop.Web.csproj"), spelled_in_another_way]);
+    let rows = model.snapshot();
+
+    // Assert
+    assert_eq!(shown_of(&rows, "Sends_a_mail"), (TestState::Failed, true));
+    assert_eq!(shown_of(&rows, "Keeps_the_address"), (TestState::Skipped, true));
+    assert_eq!(shown_of(&rows, "Never_ran"), (TestState::NotRun, false));
+    assert_eq!(shown_of(&rows, "Shop.Mail.Tests (3)"), (TestState::Failed, true), "a group whose results are all outdated is outdated");
+    assert_eq!(shown_of(&rows, "Adds_the_price"), (TestState::Passed, false));
+    assert_eq!(shown_of(&rows, "Removes_an_item"), (TestState::Failed, false));
+    assert_eq!(shown_of(&rows, "Shop.Tests (2)"), (TestState::Failed, false));
+}
+
+/// Covers TESTEXP-025: a build that built no project again, or none that has tests, leaves every result as it is.
+#[test]
+fn outdate_results_when_no_project_with_tests_was_built_again_should_leave_every_result_as_it_is() {
+    // Arrange
+    let (mut model, _tests) = model_with_passed_tests();
+
+    // Act
+    model.outdate_results(&[]);
+    let after_no_project = model.snapshot();
+    model.outdate_results(&[PathBuf::from("/shop/Shop.Web/Shop.Web.csproj"), PathBuf::from("/shop/Shop.Tests")]);
+    let after_other_projects = model.snapshot();
+
+    // Assert
+    for rows in [&after_no_project, &after_other_projects] {
+        assert_eq!(rows.test_count(), 4);
+        assert!(rows.rows().iter().all(|row| (row.state, row.is_outdated) == (TestState::Passed, false)), "{:?}", shown(rows));
+    }
+}
+
+/// Covers TESTEXP-025: the results that a run brings after the build are new, and the results of the rebuilt project that the run does not cover stay
+/// outdated when the run has ended.
+#[test]
+fn outdate_results_when_a_run_follows_the_build_should_leave_outdated_what_the_run_does_not_cover() {
+    // Arrange
+    let (mut model, [_case_two, _removes, _case_one, adds]) = model_with_passed_tests();
+
+    // Act
+    model.outdate_results(&[PathBuf::from(PROJECT)]);
+    model.begin_run(1, &RunSelection::Tests(vec![name_of(&adds)]));
+    model.finish_tests(vec![result_of(&adds, TestOutcome::Failed, Some("Expected 3 but was 4."))]);
+    model.end_run(1, false);
+    let rows = model.snapshot();
+
+    // Assert
+    assert_eq!(shown_of(&rows, "Adds_the_price"), (TestState::Failed, false));
+    for name in ["removes_an_item", "Counts(points: 1)", "Counts(points: 2)"] {
+        assert_eq!(shown_of(&rows, name), (TestState::Passed, true), "{name}");
+    }
+    assert_eq!(shown_of(&rows, "ScoreTests (2)"), (TestState::Passed, true));
+    assert_eq!(shown_of(&rows, "CartTests (2)"), (TestState::Failed, false));
 }

@@ -3,7 +3,10 @@
 use std::{
     mem,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -62,6 +65,9 @@ struct RecordContent {
     last_started: Option<ProjectNumber>,
     /// The projects that were heard of, in the order of their numbers.
     projects: Vec<ProjectRecord>,
+    /// The files of the projects that the build built again, once it has ended: those that it built with success (TESTEXP-025 of
+    /// specs/test/test-explorer.md).
+    rebuilt_project_paths: Arc<[PathBuf]>,
 }
 
 impl BuildRecord {
@@ -77,6 +83,7 @@ impl BuildRecord {
             warning_count: 0,
             last_started: None,
             projects: Vec::new(),
+            rebuilt_project_paths: Arc::default(),
         };
         Self { number, solution_path, begun: Instant::now(), changes, is_abandoned: AtomicBool::new(false), content: Mutex::new(content) }
     }
@@ -224,17 +231,27 @@ impl BuildRecord {
         EndedBuild { state, duration: self.begun.elapsed(), projects, error_count: content.error_count, warning_count: content.warning_count }
     }
 
-    /// Ends the build as `ended` says. From now on it counts as ended, so everything else about it has to be readable already.
+    /// Ends the build as `ended` says. From now on it counts as ended, so everything else about it has to be readable already. The projects that it built
+    /// again are listed here, once and by the thread that listens to the build, so that telling the other features of them is no work for the user
+    /// interface thread.
     pub(crate) fn finish(&self, ended: &EndedBuild) {
         self.change(|content| {
             let unfinished = if ended.state == BuildState::Cancelled { ProjectResult::Skipped } else { ProjectResult::Failed };
             content.projects.iter_mut().for_each(|project| project.end(unfinished));
+            let rebuilt = content.projects.iter().filter(|project| project.result == ProjectResult::Succeeded);
+            content.rebuilt_project_paths = rebuilt.map(|project| PathBuf::from(&project.project.path)).collect();
             content.state = ended.state;
             content.duration = Some(ended.duration);
             content.counts = ended.projects;
             content.error_count = ended.error_count;
             content.warning_count = ended.warning_count;
         });
+    }
+
+    /// Returns the files of the projects that the build built again: those that it built with success, also when it failed on another one or was
+    /// cancelled later. It is empty until the build has ended.
+    pub(crate) fn rebuilt_project_paths(&self) -> Arc<[PathBuf]> {
+        Arc::clone(&self.content.lock().rebuilt_project_paths)
     }
 
     /// Forgets the projects, which nobody can read any more once there is a later build, and returns them. When they may be many, drop them off the user

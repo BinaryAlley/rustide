@@ -1,5 +1,7 @@
 //! The [`SolutionBuilds`] type.
 
+use std::{path::PathBuf, sync::Arc};
+
 use gpui::{App, AppContext as _, Entity, EventEmitter, Global};
 
 /// The application's record of what features tell each other about builds.
@@ -8,7 +10,7 @@ struct MainSolutionBuilds(Entity<SolutionBuilds>);
 impl Global for MainSolutionBuilds {}
 
 /// What the feature that builds tells the other features about a build of the open solution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SolutionBuildEvent {
     /// A build was started. From now on it may replace the files that the projects build.
     Started {
@@ -21,6 +23,11 @@ pub enum SolutionBuildEvent {
         number: u64,
         /// Whether everything was built: no project failed, and the build was neither cancelled nor kept from beginning.
         has_succeeded: bool,
+        /// The files of the projects that the build built again, in no order: those that it started and built with success, also when it failed on
+        /// another project or was cancelled later. A project that it left as up to date, skipped or failed on is not among them. A feature that builds
+        /// and cannot tell which projects it left as they were names every project that the build covered. A path may be spelled in another way than
+        /// another feature spells it, so it is compared as `rustide_platform::is_same_path` does.
+        rebuilt_project_paths: Arc<[PathBuf]>,
     },
 }
 
@@ -29,6 +36,9 @@ pub enum SolutionBuildEvent {
 /// - **Following builds.** The feature that builds calls [`Self::report`] when a build starts and when it has ended. A feature that wants to hear of it
 ///   subscribes to the entity of [`Self::global`] and gets each [`SolutionBuildEvent`]. To start a build, a feature runs the command `build.build-solution`;
 ///   the operation that the command returns is the number of the build in the events. A build whose solution was closed meanwhile is not told of any more.
+/// - **What a build replaced.** With the end of a build the feature that builds names the projects that the build built again. A feature that keeps something
+///   made from the built files of a project, such as the results of its tests, takes it for older than those files from then on. A build that names no project
+///   has replaced nothing.
 /// - **Holding builds off.** A feature that uses the files of a build, such as a run of tests, calls [`Self::hold`] with a name of its own and a sentence that
 ///   says why, and [`Self::release`] when it is done. The feature that builds starts no build while [`Self::held_for`] returns a sentence, shows that sentence
 ///   to whoever asks for a build, and draws its commands as disabled. It observes the entity to hear when that changes.
