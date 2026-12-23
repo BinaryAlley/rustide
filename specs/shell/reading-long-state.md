@@ -17,7 +17,7 @@ over 16 MiB are refused. An agent has to be able to read any row a human can scr
   fields that every answer holds in full. Every feature with a list that can grow with the solution registers its state
   this way; there is one mechanism for all of them (AGENTS.md rule 58).
 - **LONGSTATE-002** — `solution-explorer.tree` is a long state. Its list is `rows`, for the full tree and for the
-  results of a search alike.
+  results of a search alike. So is `symbol-results.window`, whose list is `locations` (GODEF-014, 2026-12-24).
 - **LONGSTATE-003** — All other states are read as before: whole, and without arguments.
 
 ### Asking for a part
@@ -37,8 +37,8 @@ over 16 MiB are refused. An agent has to be able to read any row a human can scr
 ### The answer
 
 - **LONGSTATE-020** — Next to the list, the answer holds the number of items the whole list has and the position of the
-  first item returned. For `solution-explorer.tree` these are `rowCount` and `firstRow`. `firstRow` is the `start` that
-  was asked for, also when no items are returned.
+  first item returned. For `solution-explorer.tree` these are `rowCount` and `firstRow`, for `symbol-results.window`
+  `locationCount` and `firstLocation`. The position is the `start` that was asked for, also when no items are returned.
 - **LONGSTATE-021** — All fields of one answer belong to the same moment. Between two reads the list may change; an
   agent that reads several parts compares `rowCount`, and for Solution Explorer also `search`, and starts again when
   they differ.
