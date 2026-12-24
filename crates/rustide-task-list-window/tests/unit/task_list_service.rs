@@ -13,10 +13,11 @@ use serde_json::{Value, json};
 
 use crate::{
     task_column::COLUMNS_SETTING,
+    task_grouping::{GROUPING_SETTING, TaskGrouping},
     task_list_service::TaskListService,
     task_rows::{TaskRow, TaskRowKey, TaskRows},
     task_token::{TOKENS_SETTING, TaskPriority},
-    task_view::{GROUPING_SETTING, GroupColumn},
+    task_view::GroupColumn,
 };
 
 /// An agent that was given no folders of its own.
@@ -280,7 +281,7 @@ fn toggle_group_when_automation_gives_no_task_of_the_group_should_be_refused_for
     // Arrange
     let tasks = Tasks::new().expect("the service can be set up");
     tasks.ask(PERSON);
-    tasks.context.update(|app| SettingsRegistry::set(app, &GROUPING_SETTING, Some(GroupColumn::Project)));
+    tasks.context.update(|app| SettingsRegistry::set(app, &GROUPING_SETTING, TaskGrouping::NONE.with_toggled(GroupColumn::Project)));
     tasks.settle();
 
     // Act
@@ -413,7 +414,7 @@ fn given_task_selected_last_when_a_person_selects_tasks_that_are_not_given_shoul
     let with_the_first_turned_off = select(first, (SelectionChange::Toggle, PERSON));
     let with_the_last = select(last, (SelectionChange::Only, AGENT));
     let with_only_another = select(hidden, (SelectionChange::Only, PERSON));
-    tasks.context.update(|app| SettingsRegistry::set(app, &GROUPING_SETTING, Some(GroupColumn::Project)));
+    tasks.context.update(|app| SettingsRegistry::set(app, &GROUPING_SETTING, TaskGrouping::NONE.with_toggled(GroupColumn::Project)));
     tasks.settle();
     tasks.change(|service, context| service.select_group("Alpha", (SelectionChange::Only, PERSON), context)).expect("the window has the group");
 

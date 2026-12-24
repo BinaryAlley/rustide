@@ -99,11 +99,11 @@ fn window_state_when_the_window_is_drawn_should_list_the_columns_and_the_rows() 
     let expected = [("priority", ""), ("description", "Description"), ("project", "Project"), ("file", "File"), ("line", "Line")];
     assert_eq!(headings, expected.map(|(column, heading)| (column.to_owned(), heading.to_owned())));
     assert_eq!(shell.row_texts(), SHOP_TASKS);
-    let conflict = shell.rows().get(5).cloned().unwrap_or_default();
+    let conflict = shell.rows().first().cloned().unwrap_or_default();
     let cells = ["kind", "priority", "description", "project", "file", "line"].map(|field| text_in(&conflict, field));
     assert_eq!(cells, ["task", "High", "UnresolvedMergeConflict in the totals", "Shop.Core", "Orders.cs", "4"]);
     assert_eq!((conflict.get("isSelected"), text_in(&conflict, "id")), (Some(&json!(false)), shell.id_of("UnresolvedMergeConflict in the totals")));
-    assert_eq!(shell.cells("priority").first().map(String::as_str), Some("Normal"));
+    assert_eq!(shell.cells("priority").last().map(String::as_str), Some("Normal"));
 }
 
 /// Covers TASKLIST-062 and the edge case of the hidden window: the rows are given only while the window is shown; the commands and the tasks work all the
@@ -123,7 +123,7 @@ fn window_state_when_the_window_is_hidden_should_give_no_rows() {
     assert_eq!((shown, shell.rows().len()), (SHOP_TASKS.len(), 0));
     assert_eq!(shell.descriptions(), SHOP_TASKS);
     shell.run("view.next-task", &[]);
-    assert_eq!(shell.selected(), ["TODO: share the prices"]);
+    assert_eq!(shell.selected(), ["UnresolvedMergeConflict in the totals"]);
 }
 
 /// Covers TASKLIST-005: what stands in place of the tasks while there are none.
@@ -155,7 +155,7 @@ fn window_state_when_no_task_is_shown_should_say_why() {
 }
 
 /// Covers TASKLIST-044, TASKLIST-033 and TASKLIST-038: the context menu, with a row for each column and a check mark at those shown, and the columns to
-/// group by. Project Rank is there and not implemented.
+/// group by, first those that the tasks are grouped by from the outermost to the innermost. Project Rank is there and not implemented.
 #[test]
 fn window_state_when_read_should_list_the_context_menu_with_its_check_marks() {
     // Arrange
@@ -166,6 +166,7 @@ fn window_state_when_read_should_list_the_context_menu_with_its_check_marks() {
     let menu = shell.window_state("contextMenu");
     let (columns, grouping) = (submenu(&shell, "Show Columns"), submenu(&shell, "Grouping"));
     shell.run("task-list.group-by", &[("column", "path")]);
+    shell.run("task-list.group-by", &[("column", "priority")]);
     shell.run("task-list.toggle-column", &[("column", "path")]);
 
     // Assert
@@ -177,7 +178,8 @@ fn window_state_when_read_should_list_the_context_menu_with_its_check_marks() {
     assert_eq!((labels(&grouping), checked(&grouping)), (["Priority", "Project", "Path", "File"].map(str::to_owned).to_vec(), Vec::new()));
     let copy = menu.as_array().and_then(|rows| rows.get(4)).cloned().unwrap_or_default();
     assert_eq!((text_in(&copy, "command"), text_in(&copy, "shortcut")), ("task-list.copy".to_owned(), "Ctrl+C".to_owned()));
-    assert_eq!(checked(&submenu(&shell, "Grouping")), ["Path"]);
+    let grouped = submenu(&shell, "Grouping");
+    assert_eq!((labels(&grouped), checked(&grouped)), (["Path", "Priority", "Project", "File"].map(str::to_owned).to_vec(), vec!["Path".to_owned(), "Priority".to_owned()]));
     assert_eq!(checked(&submenu(&shell, "Show Columns")), ["Priority", "Description", "Project", "Path", "File", "Line"]);
     assert_eq!(shell.window_state("isContextMenuOpen"), json!(false));
 }
@@ -207,9 +209,9 @@ fn click_when_a_row_is_clicked_should_select_it_and_a_double_click_should_go_to_
     assert_eq!(clicked.1, None, "a click only selects");
     assert_eq!(with_shift, SHOP_TASKS.get(1..4).unwrap_or_default());
     assert_eq!(with_key, SHOP_TASKS.get(4..5).unwrap_or_default());
-    assert_eq!(with_enter, Some((files.path("Shop/Shop.Core/Orders.cs"), 22)));
+    assert_eq!(with_enter, Some((files.path("Shop/Shop.App/Program.cs"), 23)));
     assert_eq!(shell.selected(), SHOP_TASKS.get(5..6).unwrap_or_default());
-    assert_eq!(shell.caret(), Some((files.path("Shop/Shop.Core/Orders.cs"), 68)));
+    assert_eq!(shell.caret(), Some((files.path("Shop/Shop.Core/Orders.cs"), 22)));
 }
 
 /// Covers TASKLIST-045 and NAVHIST-024: going to a task from the window records the window with the task selected in it, then the document at the task's
@@ -220,7 +222,7 @@ fn navigation_history_when_a_task_is_gone_to_should_hold_the_window_and_then_the
     let files = shop();
     let mut shell = TaskListShell::new(&files).expect("the shell can be set up");
     let mut window = shell.open_window();
-    double_click(&mut window, row_selector(5));
+    double_click(&mut window, row_selector(0));
     shell.settle();
     let history = shell.state("shell.navigation-history");
     shell.select("TODO: share the prices", "only");
@@ -238,7 +240,7 @@ fn navigation_history_when_a_task_is_gone_to_should_hold_the_window_and_then_the
     assert_eq!((text_in(&window_row, "toolWindow"), text_in(&window_row, "text")), ("task-list".to_owned(), "Task List".to_owned()));
     assert_eq!(outcome, CommandOutcome::Completed);
     assert_eq!(shell.state("shell.docking").get("active"), Some(&json!("task-list")));
-    assert_eq!(shell.selected(), SHOP_TASKS.get(5..6).unwrap_or_default(), "the task that was gone to is selected again");
+    assert_eq!(shell.selected(), SHOP_TASKS.get(..1).unwrap_or_default(), "the task that was gone to is selected again");
 }
 
 /// Covers TASKLIST-045: Next Task by command records the place in the document and nothing more for the window, which showing it had recorded.
@@ -351,7 +353,7 @@ fn type_when_a_text_is_typed_into_the_search_box_should_search_for_it_and_escape
     assert_eq!((shell.window_state("search"), shell.row_texts().len()), (json!(""), SHOP_TASKS.len()));
 }
 
-/// Covers TASKLIST-035: a click on the scope box opens its list, and a click on a row of it chooses that scope.
+/// Covers TASKLIST-035: a click on the scope box opens its list, in which no row has a check mark, and a click on a row of it chooses that scope.
 #[test]
 fn click_when_the_scope_box_is_clicked_should_open_the_list_of_the_scopes() {
     // Arrange
@@ -361,11 +363,11 @@ fn click_when_the_scope_box_is_clicked_should_open_the_list_of_the_scopes() {
 
     // Act
     click(&mut window, control_selector("task-list.set-scope"));
-    let is_open = shell.window_state("isScopeListOpen");
+    let (is_open, check_mark) = (shell.window_state("isScopeListOpen"), window.debug_bounds("icon-menu-check"));
     click(&mut window, "menu-0-row-4");
     shell.settle();
 
     // Assert
-    assert_eq!(is_open, json!(true));
+    assert_eq!((is_open, check_mark), (json!(true), None));
     assert_eq!((shell.window_state("scope"), shell.window_state("isScopeListOpen")), (json!("open-documents"), json!(false)));
 }

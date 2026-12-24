@@ -155,9 +155,10 @@ fn next_task_when_run_again_and_again_should_go_through_the_tasks_and_begin_agai
     let after_the_last = (shell.run(NEXT, &[]), shell.selected());
 
     // Assert
-    assert_eq!(first, (CommandOutcome::Completed, vec!["TODO: share the prices".to_owned()], Some((files.path("Shop/Common/Shared.cs"), 3))));
-    assert_eq!(second, (CommandOutcome::Completed, vec!["HACK the total is rounded here".to_owned()]));
-    assert_eq!(after_the_last.1, ["TODO: share the prices"]);
+    let conflict = vec!["UnresolvedMergeConflict in the totals".to_owned()];
+    assert_eq!(first, (CommandOutcome::Completed, conflict.clone(), Some((files.path("Shop/Shop.Core/Orders.cs"), 68))));
+    assert_eq!(second, (CommandOutcome::Completed, vec!["TODO: share the prices".to_owned()]));
+    assert_eq!(after_the_last.1, conflict);
 }
 
 /// Covers TASKLIST-042: Previous Task takes the last task without a selection, the one before the selected one otherwise, and begins again before the first.
@@ -170,12 +171,12 @@ fn previous_task_when_run_again_and_again_should_go_backwards_and_begin_again() 
     // Act
     let last = (shell.run(PREVIOUS, &[]), shell.selected(), shell.caret());
     let before = (shell.run(PREVIOUS, &[]), shell.selected());
-    shell.select("TODO: share the prices", "only");
+    shell.select("UnresolvedMergeConflict in the totals", "only");
     let before_the_first = (shell.run(PREVIOUS, &[]), shell.selected());
 
     // Assert
     assert_eq!(last, (CommandOutcome::Completed, vec!["TODO: write the sample".to_owned()], Some((files.path("Shop/docs/Sample.cs"), 3))));
-    assert_eq!(before.1, ["UnresolvedMergeConflict in the totals"]);
+    assert_eq!(before.1, ["UNDONE: cancel an order"]);
     assert_eq!(before_the_first.1, ["TODO: write the sample"]);
 }
 
@@ -235,7 +236,7 @@ fn copy_when_tasks_are_selected_should_write_a_line_for_each_with_the_cells_show
     // Assert
     assert_eq!(outcome, CommandOutcome::Completed);
     let lines: Vec<String> = copied(&shell).lines().map(str::to_owned).collect();
-    assert_eq!(lines, ["Normal\tTODO: share the prices\tShop.App\tShared.cs\t1", "High\tUnresolvedMergeConflict in the totals\tShop.Core\tOrders.cs\t4"]);
+    assert_eq!(lines, ["High\tUnresolvedMergeConflict in the totals\tShop.Core\tOrders.cs\t4", "Normal\tTODO: share the prices\tShop.App\tShared.cs\t1"]);
 }
 
 /// Covers TASKLIST-043 and TASKLIST-033: Copy writes the cells of the columns that are shown now.

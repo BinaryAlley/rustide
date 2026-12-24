@@ -28,8 +28,8 @@ fn entries_when_nobody_has_asked_for_the_list_should_not_have_begun() {
     assert_eq!(shell.descriptions(), Vec::<String>::new());
 }
 
-/// Covers TASKLIST-010, TASKLIST-011, TASKLIST-012, TASKLIST-030 and TASKLIST-060: the comments that begin with a token are listed by project, path and
-/// line, those without a project last, each with what the state says of it. A file in two projects has its tasks once, under the first by name.
+/// Covers TASKLIST-010, TASKLIST-011, TASKLIST-012, TASKLIST-030 and TASKLIST-060: the comments that begin with a token are listed by priority, project, path
+/// and line, those without a project last, each with what the state says of it. A file in two projects has its tasks once, under the first by name.
 #[test]
 fn show_when_the_solution_has_tasks_should_list_each_with_its_project_its_file_and_its_place() {
     // Arrange

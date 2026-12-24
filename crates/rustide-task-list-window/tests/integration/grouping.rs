@@ -6,13 +6,13 @@ use serde_json::{Value, json};
 
 use crate::task_list_shell::{SELECT, SHOP_TASKS, TaskListShell, shop, shop_tasks, text_in};
 
-/// Groups by the column of the argument `column`, or ends the grouping when the tasks are grouped by it (TASKLIST-038).
+/// Switches the groups by the column of the argument `column` on or off (TASKLIST-038).
 const GROUP_BY: &str = "task-list.group-by";
 
 /// Collapses or expands the group of the argument `group` (TASKLIST-038).
 const TOGGLE_GROUP: &str = "task-list.toggle-group";
 
-/// The setting with the column of the groups (TASKLIST-070).
+/// The setting with the columns of the groups (TASKLIST-070).
 const GROUPING_SETTING: &str = "task-list.grouping";
 
 /// Returns the groups on the screen: what each says, what the state calls it, and whether it is expanded.
@@ -38,9 +38,10 @@ fn group_by_when_the_project_is_chosen_should_put_the_tasks_under_their_projects
     assert_eq!(outcome, CommandOutcome::Completed);
     let expected: Vec<&str> = ["Shop.App (4)"]
         .into_iter()
-        .chain(shop_tasks(0..4))
+        .chain(shop_tasks(1..5))
         .chain(["Shop.Core (2)"])
-        .chain(shop_tasks(4..6))
+        .chain(shop_tasks(0..1))
+        .chain(shop_tasks(5..6))
         .chain(["No project (1)"])
         .chain(shop_tasks(6..7))
         .collect();
@@ -56,17 +57,18 @@ fn group_by_when_the_project_is_chosen_should_put_the_tasks_under_their_projects
     assert_eq!((shell.window_state("grouping"), shell.setting(GROUPING_SETTING)), (json!("project"), json!("project")));
 }
 
-/// Covers TASKLIST-038: choosing the column of the groups again ends the grouping, and choosing another one groups by that instead.
+/// Covers TASKLIST-038 and TASKLIST-070: choosing a column of the groups again takes that level away, and without a level the grouping has ended.
 #[test]
-fn group_by_when_run_again_should_end_the_grouping_or_take_the_other_column() {
+fn group_by_when_run_again_should_take_that_level_away_until_none_is_left() {
     // Arrange
     let files = shop();
     let mut shell = TaskListShell::new(&files).expect("the shell can be set up");
     let _window = shell.open_window();
     shell.run(GROUP_BY, &[("column", "project")]);
+    shell.run(GROUP_BY, &[("column", "priority")]);
 
     // Act
-    shell.run(GROUP_BY, &[("column", "priority")]);
+    shell.run(GROUP_BY, &[("column", "project")]);
     let by_priority = (groups(&shell), shell.window_state("grouping"));
     shell.run(GROUP_BY, &[("column", "priority")]);
 
@@ -95,6 +97,7 @@ fn group_by_when_two_files_have_the_same_name_should_make_two_groups_of_them() {
     // Act
     shell.run(GROUP_BY, &[("column", "file")]);
     let by_file = (shell.row_texts(), groups(&shell));
+    shell.run(GROUP_BY, &[("column", "file")]);
     shell.run(GROUP_BY, &[("column", "path")]);
 
     // Assert
@@ -126,10 +129,10 @@ fn toggle_group_when_a_group_is_collapsed_should_hide_its_tasks_and_pass_over_th
 
     // Assert
     assert_eq!(outcome, CommandOutcome::Completed);
-    let expected = ["Shop.App (4)", "Shop.Core (2)"].into_iter().chain(shop_tasks(4..6)).chain(["No project (1)"]).chain(shop_tasks(6..7));
+    let expected = ["Shop.App (4)", "Shop.Core (2)"].into_iter().chain(shop_tasks(0..1)).chain(shop_tasks(5..6)).chain(["No project (1)"]).chain(shop_tasks(6..7));
     assert_eq!(collapsed, (expected.map(str::to_owned).collect(), Some(("Shop.App (4)".to_owned(), "Shop.App".to_owned(), false))));
-    assert_eq!(next, ["UNDONE: cancel an order"], "the first task that is shown");
-    assert_eq!(previous, ["UnresolvedMergeConflict in the totals"], "before the first one shown comes the last one shown");
+    assert_eq!(next, ["UnresolvedMergeConflict in the totals"], "the first task that is shown");
+    assert_eq!(previous, ["UNDONE: cancel an order"], "before the first one shown comes the last one shown");
     assert_eq!(shell.row_texts().get(..2), Some(&["Shop.App (4)".to_owned(), "TODO: share the prices".to_owned()][..]), "expanded again");
 }
 

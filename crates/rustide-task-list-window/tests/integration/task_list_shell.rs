@@ -28,9 +28,10 @@ use serde_json::{Value, json};
 /// the `tokens`, each with `name` and `priority`.
 pub(crate) const ENTRIES_STATE: &str = "task-list.entries";
 
-/// The state of the window (TASKLIST-062). It has the fields `toolbar`, `scope`, `search`, `columns`, `sorting`, `grouping`, `rows`, `message`,
+/// The state of the window (TASKLIST-062). It has the fields `title`, `toolbar`, `scope`, `search`, `columns`, `sorting`, `grouping`, `rows`, `message`,
 /// `contextMenu` and `isContextMenuOpen`. A row is of the `kind` `task`, with its `id`, its `priority` as a word and the text of each column shown, or of
-/// the kind `group`, with its `group`, its `text`, its `count` and whether it `isExpanded`; both say whether they are selected, as `isSelected`.
+/// the kind `group`, with its `group`, its `text`, its `level`, its `count` and whether it `isExpanded`; both say whether they are selected, as
+/// `isSelected`.
 pub(crate) const WINDOW_STATE: &str = "task-list.window";
 
 /// Shows the window (TASKLIST-001).
@@ -360,14 +361,15 @@ pub(crate) fn shop() -> SolutionOnDisk {
     files
 }
 
-/// The descriptions of the tasks of [`shop`], in the order of TASKLIST-030: by project, then by path, then by line, and those without a project last.
+/// The descriptions of the tasks of [`shop`], in the order of TASKLIST-030: the one of the priority High first, then those of the priority Normal by
+/// project, then by path, then by line, and those without a project last.
 pub(crate) const SHOP_TASKS: [&str; 7] = [
+    "UnresolvedMergeConflict in the totals",
     "TODO: share the prices",
     "HACK the total is rounded here",
     "todo: empty the cart",
     "TODO: greet the customer",
     "UNDONE: cancel an order",
-    "UnresolvedMergeConflict in the totals",
     "TODO: write the sample",
 ];
 

@@ -18,7 +18,7 @@ const CLEAR: &str = "task-list.clear-all-filters";
 const CART_TASKS: [&str; 2] = ["HACK the total is rounded here", "todo: empty the cart"];
 
 /// The tasks of the file `Orders.cs` of the sample.
-const ORDERS_TASKS: [&str; 2] = ["UNDONE: cancel an order", "UnresolvedMergeConflict in the totals"];
+const ORDERS_TASKS: [&str; 2] = ["UnresolvedMergeConflict in the totals", "UNDONE: cancel an order"];
 
 /// Covers TASKLIST-035: Current Document shows the tasks of the active document, and follows when another one becomes active.
 #[test]
@@ -61,7 +61,7 @@ fn set_scope_when_current_project_is_chosen_should_show_the_tasks_of_the_active_
 
     // Assert
     assert_eq!(of_the_core, ORDERS_TASKS);
-    assert_eq!(of_the_app, SHOP_TASKS.get(..4).unwrap_or_default(), "a file of two projects counts for the first by name");
+    assert_eq!(of_the_app, SHOP_TASKS.get(1..5).unwrap_or_default(), "a file of two projects counts for the first by name");
     assert_eq!((shell.row_texts(), shell.window_state("message")), (Vec::new(), json!("No task matches the filters.")));
 }
 
@@ -88,7 +88,8 @@ fn set_scope_when_the_open_or_the_changed_documents_are_chosen_should_show_their
     shell.settle();
 
     // Assert
-    assert_eq!(of_the_open, [CART_TASKS, ORDERS_TASKS].concat());
+    let [conflict, cancelled] = ORDERS_TASKS;
+    assert_eq!(of_the_open, [&[conflict][..], &CART_TASKS, &[cancelled]].concat());
     assert_eq!(of_the_changed_before, Vec::<String>::new());
     assert_eq!(of_the_changed, ORDERS_TASKS);
     assert_eq!(shell.row_texts(), Vec::<String>::new(), "a saved document has no unsaved changes");
@@ -142,11 +143,11 @@ fn search_when_a_text_is_given_should_show_the_tasks_with_it_in_a_column_shown()
     assert_eq!(
         with_the,
         [
+            "UnresolvedMergeConflict in the totals",
             "TODO: share the prices",
             "HACK the total is rounded here",
             "todo: empty the cart",
             "TODO: greet the customer",
-            "UnresolvedMergeConflict in the totals",
             "TODO: write the sample"
         ]
     );

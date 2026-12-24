@@ -49,16 +49,16 @@ pub(crate) const NO_TEXT: [u8; 12] = [b'/', b'/', b' ', b'T', b'O', b'D', b'O', 
 pub(crate) const GIVEN_TASKS: [&str; 5] =
     ["TODO: paint the ferry", "HACK: the horn is stuck", "UNDONE: fuel the tug", "TODO: test the crane", "TODO: read the tide table"];
 
-/// The descriptions of every task of [`harbor`], as a person's window lists them, in the order of TASKLIST-030. Those at the places 3, 5, 6 and 7, counted
+/// The descriptions of every task of [`harbor`], as a person's window lists them, in the order of TASKLIST-030. Those at the places 0, 4, 6 and 7, counted
 /// from 0, are not given by automation.
 pub(crate) const EVERY_TASK: [&str; 9] = [
+    "UnresolvedMergeConflict in the zebra ledger",
     "TODO: paint the ferry",
     "HACK: the horn is stuck",
     "UNDONE: fuel the tug",
     "TODO: grease the zebra winch",
     "TODO: test the crane",
     "HACK: the zebra safe is open",
-    "UnresolvedMergeConflict in the zebra ledger",
     "TODO: oil the zebra hook",
     "TODO: read the tide table",
 ];

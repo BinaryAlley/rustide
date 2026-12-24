@@ -12,6 +12,7 @@ use rustide_workspace::{DocumentEdit, EditLog, SourcePosition};
 use crate::{
     task_column::TaskColumn,
     task_file::{FileKey, TaskFile, TaskProject},
+    task_grouping::TaskGrouping,
     task_list::{Task, TaskList, TaskPlace},
     task_rows::{Arrangement, TaskGroup, TaskRow, TaskRowKey, TaskRows, contains_ignoring_capitals},
     task_token::TaskPriority,
@@ -27,6 +28,11 @@ fn path_of(folder: &str, name: &str) -> PathBuf {
 /// Returns the project file of the project `name`.
 fn project_file(name: &str) -> PathBuf {
     Path::new("shop").join(format!("{name}.csproj"))
+}
+
+/// Returns the grouping by `columns`, from the outermost to the innermost.
+fn by(columns: &[GroupColumn]) -> TaskGrouping {
+    columns.iter().fold(TaskGrouping::NONE, |grouping, column| grouping.with_toggled(*column))
 }
 
 /// Returns the list of five tasks, in the order of the list:
@@ -65,7 +71,7 @@ fn view() -> TaskView {
         search: String::new(),
         shown_columns: TaskColumn::shown(&ColumnArrangement::DEFAULT),
         sorting: None,
-        grouping: None,
+        grouping: TaskGrouping::NONE,
         collapsed: Arc::default(),
     }
 }
@@ -107,10 +113,10 @@ fn new_when_nothing_is_filtered_should_show_every_task_in_the_order_of_the_list(
 
     // Assert
     assert_eq!(texts(&all), ["1", "2", "3", "4", "5"]);
-    assert_eq!((all.row_count(), all.label_column(), all.list().tasks().len()), (5, None, 5));
+    assert_eq!((all.row_count(), all.group_levels(), all.list().tasks().len()), (5, 0, 5));
     assert_eq!([all.key_at(0), all.key_at(4), all.key_at(5)], [Some(TaskRowKey::Task(1)), Some(TaskRowKey::Task(5)), None]);
     assert_eq!([all.position(TaskRowKey::Task(3)), all.position(TaskRowKey::Task(9)), all.position(TaskRowKey::Group(3))], [Some(2), None, None]);
-    assert!(matches!(all.row(0), Some(TaskRow::Task { level: 0, place: TaskPlace { line: 1, column: 4 }, .. })), "{:?}", all.row(0));
+    assert!(matches!(all.row(0), Some(TaskRow::Task { place: TaskPlace { line: 1, column: 4 }, .. })), "{:?}", all.row(0));
     assert!(all.row(5).is_none());
 }
 
@@ -193,7 +199,7 @@ fn new_when_the_tasks_are_sorted_should_order_them_by_the_column() {
 #[test]
 fn new_when_the_tasks_are_grouped_should_put_each_group_before_its_tasks() {
     // Arrange
-    let grouped = |column: GroupColumn| TaskView { grouping: Some(column), ..view() };
+    let grouped = |column: GroupColumn| TaskView { grouping: by(&[column]), ..view() };
 
     // Act
     let by_project = rows(&grouped(GroupColumn::Project));
@@ -211,16 +217,15 @@ fn new_when_the_tasks_are_grouped_should_put_each_group_before_its_tasks() {
         texts(&by_path),
         [format!("{app} (2)"), "1".to_owned(), "2".to_owned(), format!("{core} (2)"), "3".to_owned(), "4".to_owned(), format!("{docs} (1)"), "5".to_owned()]
     );
-    assert_eq!((by_project.label_column(), by_project.row_count()), (Some(TaskColumn::Description), 8));
-    assert!(matches!(by_project.row(1), Some(TaskRow::Task { level: 2, .. })), "a task of a group begins further right: {:?}", by_project.row(1));
+    assert_eq!((by_project.group_levels(), by_project.row_count()), (1, 8));
 }
 
 /// Covers TASKLIST-038 and TASKLIST-061: what the commands call a group, and how its row is found again.
 #[test]
 fn group_when_asked_by_what_commands_call_it_should_return_the_group_with_its_key() {
     // Arrange
-    let by_project = rows(&TaskView { grouping: Some(GroupColumn::Project), ..view() });
-    let by_file = rows(&TaskView { grouping: Some(GroupColumn::File), ..view() });
+    let by_project = rows(&TaskView { grouping: by(&[GroupColumn::Project]), ..view() });
+    let by_file = rows(&TaskView { grouping: by(&[GroupColumn::File]), ..view() });
 
     // Act
     let groups =
@@ -256,7 +261,7 @@ fn new_when_two_files_have_the_same_name_should_make_a_group_for_each() {
     let tasks = Arc::new(TaskList::new([task(1, "b"), task(2, "a")].into_iter(), 0, 0));
 
     // Act
-    let arrangement = Arrangement::new(&tasks, &TaskView { grouping: Some(GroupColumn::File), ..view() });
+    let arrangement = Arrangement::new(&tasks, &TaskView { grouping: by(&[GroupColumn::File]), ..view() });
     let grouped = TaskRows::new(tasks, Arc::new(arrangement), Arc::default());
 
     // Assert
@@ -268,7 +273,7 @@ fn new_when_two_files_have_the_same_name_should_make_a_group_for_each() {
 fn new_when_a_group_is_collapsed_should_leave_out_its_tasks() {
     // Arrange
     let collapsed = Arc::new(HashSet::from([TaskGroup::key_of(GroupColumn::Project, "App"), TaskGroup::key_of(GroupColumn::Priority, "High")]));
-    let grouped = TaskView { grouping: Some(GroupColumn::Project), collapsed, ..view() };
+    let grouped = TaskView { grouping: by(&[GroupColumn::Project]), collapsed, ..view() };
 
     // Act
     let shown = rows(&grouped);
@@ -279,23 +284,47 @@ fn new_when_a_group_is_collapsed_should_leave_out_its_tasks() {
     assert_eq!([shown.position(TaskRowKey::Task(1)), shown.position(TaskRowKey::Task(3))], [None, Some(2)]);
 }
 
-/// Covers TASKLIST-038: the name of a group stands in the Description column, or in the first column with text while that one is hidden.
+/// Covers TASKLIST-038 and TASKLIST-061: the groups of a second column stand inside those of the first, each with its level, all its tasks and both
+/// names, and with a key of its own.
 #[test]
-fn label_column_when_columns_are_hidden_should_be_the_description_or_the_first_column_with_text() {
+fn new_when_the_tasks_are_grouped_by_two_columns_should_put_the_groups_of_the_second_inside_those_of_the_first() {
     // Arrange
-    let grouped = |columns: &[TaskColumn]| TaskView { grouping: Some(GroupColumn::Priority), shown_columns: columns.to_vec(), ..view() };
-    let cases: [&[TaskColumn]; 4] = [
-        &[TaskColumn::Priority, TaskColumn::Project, TaskColumn::Description],
-        &[TaskColumn::Priority, TaskColumn::File, TaskColumn::Line],
-        &[TaskColumn::Priority],
-        &[],
-    ];
+    let grouped = TaskView { grouping: by(&[GroupColumn::Project, GroupColumn::Priority]), ..view() };
 
     // Act
-    let columns = cases.map(|shown| rows(&grouped(shown)).label_column());
+    let shown = rows(&grouped);
 
     // Assert
-    assert_eq!(columns, [Some(TaskColumn::Description), Some(TaskColumn::File), Some(TaskColumn::Priority), None]);
+    let expected =
+        ["App (2)", "Normal (2)", "1", "2", "Core (2)", "High (1)", "3", "Low (1)", "4", "No project (1)", "Normal (1)", "5"];
+    assert_eq!((texts(&shown), shown.group_levels()), (expected.map(str::to_owned).to_vec(), 2));
+    let names = ["App", "App > Normal", "Core > High", "", " > Normal"];
+    let levels = names.map(|name| shown.group(name).map(|group| (group.level, group.count)));
+    assert_eq!(levels, [Some((0, 2)), Some((1, 2)), Some((1, 1)), Some((0, 1)), Some((1, 1))]);
+    assert_eq!(["Normal", "High", "Core > Normal"].map(|name| shown.group(name).is_some()), [false; 3], "each needs both of its names");
+    let keys: HashSet<u64> = names.iter().filter_map(|name| shown.group(name)).map(|group| group.key).collect();
+    assert_eq!(keys.len(), names.len(), "the groups Normal of two projects are two groups");
+    assert!((0..shown.row_count()).all(|position| shown.key_at(position).and_then(|key| shown.position(key)) == Some(position)));
+}
+
+/// Covers TASKLIST-038: a collapsed group hides the groups inside it, and one of these that is collapsed hides only its own tasks.
+#[test]
+fn new_when_a_group_with_groups_inside_is_collapsed_should_leave_out_all_that_is_in_it() {
+    // Arrange
+    let core = TaskGroup::key_of(GroupColumn::Project, "Core");
+    let inner = TaskGroup::key_inside(core, GroupColumn::Priority, "High");
+    let grouped = |collapsed: &[u64]| {
+        let keys = Arc::new(collapsed.iter().copied().collect());
+        rows(&TaskView { grouping: by(&[GroupColumn::Project, GroupColumn::Priority]), collapsed: keys, ..view() })
+    };
+
+    // Act
+    let (with_inner, with_both) = (grouped(&[inner]), grouped(&[inner, core]));
+
+    // Assert
+    assert_eq!(texts(&with_inner).get(4..8), Some(&["Core (2)", "High (1)", "Low (1)", "4"].map(str::to_owned)[..]));
+    assert_eq!(texts(&with_both).get(4..6), Some(&["Core (2)", "No project (1)"].map(str::to_owned)[..]));
+    assert_eq!([with_inner.group("Core > High").is_some(), with_both.group("Core > High").is_some()], [true, false]);
 }
 
 /// Covers TASKLIST-042: the tasks from the row selected last on, forwards and backwards, around the end and past the rows of groups.
@@ -303,7 +332,7 @@ fn label_column_when_columns_are_hidden_should_be_the_description_or_the_first_c
 fn tasks_beside_when_asked_from_a_row_should_go_on_around_the_end_and_pass_over_the_groups() {
     // Arrange
     let collapsed = Arc::new(HashSet::from([TaskGroup::key_of(GroupColumn::Project, "Core")]));
-    let shown = rows(&TaskView { grouping: Some(GroupColumn::Project), collapsed, ..view() });
+    let shown = rows(&TaskView { grouping: by(&[GroupColumn::Project]), collapsed, ..view() });
     let beside = |from: Option<usize>, is_forward: bool| -> Vec<u64> { shown.tasks_beside(from, is_forward).map(|(task, _)| task.id).collect() };
 
     // Act

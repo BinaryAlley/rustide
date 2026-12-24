@@ -17,7 +17,7 @@ use crate::{
     task_list_shell::{OPEN, SELECT, SHOW, TaskListShell, click, row_selector, text_in},
 };
 
-/// Groups by the column of the argument `column`, or ends the grouping when the tasks are grouped by it (TASKLIST-038).
+/// Switches the groups by the column of the argument `column` on or off (TASKLIST-038).
 const GROUP_BY: &str = "task-list.group-by";
 
 /// Collapses or expands the group of the argument `group` (TASKLIST-038).
@@ -32,6 +32,17 @@ const COPIED_BEFORE: &str = "what the user copied before";
 /// Runs `command` as an agent, and returns its outcome, the tasks that the states show as selected afterwards, and the file of the active document.
 fn step(shell: &TaskListShell, command: &'static str) -> (CommandOutcome, Vec<String>, Option<PathBuf>) {
     (run_as_agent(shell, command, &[]), shell.selected(), shell.caret().map(|(path, _)| path))
+}
+
+/// Groups the tasks by `column` alone, whichever one column they are grouped by.
+fn group_only_by(shell: &TaskListShell, column: &str) {
+    let grouping = shell.window_state("grouping");
+    if grouping != json!(column) {
+        if let Some(earlier) = grouping.as_str() {
+            shell.run(GROUP_BY, &[("column", earlier)]);
+        }
+        shell.run(GROUP_BY, &[("column", column)]);
+    }
 }
 
 /// Returns the texts `texts` as owned ones.
@@ -148,7 +159,7 @@ fn next_task_when_a_person_has_selected_a_task_that_is_not_given_should_go_to_on
     let files = harbor();
     let mut shell = TaskListShell::new(&files).expect("the shell can be set up");
     let mut window = shell.open_window();
-    click(&mut window, row_selector(5));
+    click(&mut window, row_selector(6));
     shell.run(COPY, &[]);
     let of_the_person = (copied_descriptions(&shell), shell.selected());
 
@@ -192,7 +203,7 @@ fn select_entry_when_an_agent_selects_a_range_should_hold_only_tasks_that_are_gi
     assert_eq!(
         after_the_longer_range,
         ["UNDONE: fuel the tug", "TODO: test the crane", "TODO: read the tide table"],
-        "four tasks that are not given lie between the ends"
+        "three tasks that are not given lie between the ends"
     );
     assert_eq!(of_a_person, [CommandOutcome::Completed, CommandOutcome::Completed]);
     assert_eq!(
@@ -211,7 +222,7 @@ fn select_entry_when_a_person_has_selected_a_task_that_is_not_given_should_add_t
     let mut shell = TaskListShell::new(&files).expect("the shell can be set up");
     let mut window = shell.open_window();
     let (tug, crane) = (shell.id_of("UNDONE: fuel the tug"), shell.id_of("TODO: test the crane"));
-    click(&mut window, row_selector(3));
+    click(&mut window, row_selector(4));
     let shown_at_first = shell.selected();
 
     // Act
@@ -266,7 +277,7 @@ fn copy_when_only_tasks_that_are_not_given_are_selected_should_tell_an_agent_tha
     let mut window = shell.open_window();
     shell.context.write_to_clipboard(ClipboardItem::new_string(COPIED_BEFORE.to_owned()));
     let with_no_task_selected = run_as_agent(&shell, COPY, &[]);
-    click(&mut window, row_selector(3));
+    click(&mut window, row_selector(4));
 
     // Act
     let outcome = run_as_agent(&shell, COPY, &[]);
@@ -302,9 +313,7 @@ fn toggle_group_when_an_agent_names_a_group_without_a_task_that_is_given_should_
 
     for (column, group, unknown) in cases {
         // Act
-        if shell.window_state("grouping") != json!(column) {
-            shell.run(GROUP_BY, &[("column", column)]);
-        }
+        group_only_by(&shell, column);
         let before = (shell.rows(), drawn_rows(&mut window));
         let said = [(TOGGLE_GROUP, group.as_str()), (TOGGLE_GROUP, unknown.as_str()), (SELECT, group.as_str()), (SELECT, unknown.as_str())]
             .map(|(command, name)| without_name(&refusal(&run_as_agent(&shell, command, &[("group", name)])), name));
@@ -315,7 +324,7 @@ fn toggle_group_when_an_agent_names_a_group_without_a_task_that_is_given_should_
         assert_eq!((of_the_group, of_selecting_the_group), (of_no_group, of_selecting_no_group), "{column}, {group}");
         assert_eq!((shell.rows(), drawn_rows(&mut window)), before, "{column}, {group}: nothing is collapsed or selected");
     }
-    shell.run(GROUP_BY, &[("column", "project")]);
+    group_only_by(&shell, "project");
     let drawn = drawn_rows(&mut window);
     let of_the_agent = run_as_agent(&shell, TOGGLE_GROUP, &[("group", "Harbor.Cranes")]);
     let of_the_cranes: Vec<Value> = shell.rows().into_iter().filter(|row| text_in(row, "group") == "Harbor.Cranes").collect();

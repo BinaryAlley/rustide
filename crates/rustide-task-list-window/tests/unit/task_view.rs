@@ -7,6 +7,7 @@ use rustide_user_interface::{ColumnSorting, SortDirection};
 use crate::{
     task_column::TaskColumn,
     task_file::FileKey,
+    task_grouping::TaskGrouping,
     task_view::{ChosenView, GroupColumn, ScopeDocument, ScopeFiles, TaskScope},
 };
 
@@ -78,6 +79,41 @@ fn files_when_no_document_is_open_should_mean_no_file() {
     assert_eq!(meant, [ScopeFiles::Project(None), files(&[]), files(&[]), files(&[])]);
 }
 
+/// Covers TASKLIST-006: the title names every scope but the entire solution, and the current document with the name of its file. Without an active document,
+/// or without a project, nothing stands in parentheses.
+#[test]
+fn title_when_asked_for_each_scope_should_name_it_and_the_current_document() {
+    // Arrange
+    let title = |scope: TaskScope, open: &[ScopeDocument]| {
+        let chosen = ChosenView {
+            scope,
+            documents: open.to_vec(),
+            tree: None,
+            search: String::new(),
+            shown_columns: Vec::new(),
+            sorting: None,
+            grouping: TaskGrouping::NONE,
+            collapsed: Arc::default(),
+        };
+        chosen.title()
+    };
+
+    // Act
+    let with_documents = TaskScope::ALL.map(|scope| title(scope, &documents()));
+    let without_documents = TaskScope::ALL.map(|scope| title(scope, &[]));
+
+    // Assert
+    let expected = [
+        "Task List",
+        "Task List - Current Project",
+        "Task List - Current Document (A.cs)",
+        "Task List - Changed Documents",
+        "Task List - Open Documents",
+    ];
+    assert_eq!(with_documents, expected);
+    assert_eq!(without_documents.get(2).map(String::as_str), Some("Task List - Current Document"));
+}
+
 /// Covers TASKLIST-038: the columns of the menu Grouping, in its order.
 #[test]
 fn from_argument_when_given_each_name_should_return_its_group_column() {
@@ -119,7 +155,7 @@ fn resolve_when_the_search_has_capitals_should_take_it_in_small_letters_and_keep
         search: "The CART".to_owned(),
         shown_columns: vec![TaskColumn::Description],
         sorting,
-        grouping: Some(GroupColumn::File),
+        grouping: TaskGrouping::NONE.with_toggled(GroupColumn::File),
         collapsed: Arc::clone(&collapsed),
     };
 
@@ -128,5 +164,6 @@ fn resolve_when_the_search_has_capitals_should_take_it_in_small_letters_and_keep
 
     // Assert
     assert_eq!((view.search.as_str(), view.scope), ("the cart", files(&["A.cs", "B.cs", "C.cs"])));
-    assert_eq!((view.shown_columns, view.sorting, view.grouping, view.collapsed), (vec![TaskColumn::Description], sorting, Some(GroupColumn::File), collapsed));
+    assert_eq!((view.shown_columns, view.sorting, view.collapsed), (vec![TaskColumn::Description], sorting, collapsed));
+    assert_eq!(view.grouping.levels().collect::<Vec<_>>(), [GroupColumn::File]);
 }
