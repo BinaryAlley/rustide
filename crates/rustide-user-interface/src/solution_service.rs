@@ -17,7 +17,7 @@ use rustide_workspace::{
 
 use crate::{
     AgentFolders, DebugService, ErrorListService, FileAccess, FolderPlace, LanguageHost, LanguageKnowledge, NavigationService, OpenSolutionSaves,
-    OutputService, RecentSolutions, StatusMessage, UnfinishedSaves, check_no_program_is_debugged, drop_in_background,
+    OutputService, RecentSolutions, SolutionState, StatusMessage, UnfinishedSaves, check_no_program_is_debugged, drop_in_background,
 };
 
 /// How many events of a load the UI thread applies before it turns to input and painting, when many arrive at once.
@@ -265,6 +265,7 @@ impl SolutionService {
         LanguageKnowledge::set_loading(context, false);
         AgentFolders::set_solution(context, None);
         OpenSolutionSaves::set_solution(context, None);
+        SolutionState::set_solution(context, None);
         let closed = self.session.take().map(|session| (session, self.tree.take()));
         StatusMessage::set(context, StatusMessage::READY);
         context.notify();
@@ -368,6 +369,7 @@ impl SolutionService {
                     let folder = FolderPlace::with_followed_path(solution.folder(), solution.followed_folder().map(Path::to_path_buf));
                     AgentFolders::set_solution(context, Some(folder));
                     OpenSolutionSaves::set_solution(context, Some(solution.path()));
+                    SolutionState::set_solution(context, Some(solution.path()));
                     RecentSolutions::note_opened(context, solution.path());
                     let (configuration, platform) = solution.configurations().default_pair();
                     self.configuration = Some(configuration);

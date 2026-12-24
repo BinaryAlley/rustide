@@ -83,7 +83,8 @@ fn rustide_cli_when_the_variable_names_a_client_should_run_that_program_for_the_
     write_settings(folder.path(), &json!({ "mcp.enabled": true })).expect("the settings can be written");
     let mut command = rustide_cli();
     command.arg("mcp").env(CONTAINER_CLIENT_VARIABLE, engine.path()).env("PATH", folder.path());
-    command.env("XDG_CONFIG_HOME", folder.path()).env("XDG_RUNTIME_DIR", folder.path()).env("RUSTIDE_DOTNET", NO_PROGRAM);
+    command.env("XDG_CONFIG_HOME", folder.path()).env("XDG_STATE_HOME", folder.path()).env("XDG_RUNTIME_DIR", folder.path());
+    command.env("RUSTIDE_DOTNET", NO_PROGRAM);
     let mut process = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("the program can be started");
     let mut input = process.stdin.take().expect("the input is a pipe");
     let show = tool_call(2, "command_view_containers", &json!({}));

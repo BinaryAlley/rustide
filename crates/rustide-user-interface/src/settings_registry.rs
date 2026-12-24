@@ -236,8 +236,8 @@ impl SettingsRegistry {
     }
 }
 
-/// Closes the settings' folder `folder` to agents: by its name at once, and where that leads as soon as the disk has told.
-fn close_to_agents(app: &mut App, folder: &Path) {
+/// Closes `folder`, in which Rustide keeps something for itself, to agents: by its name at once, and where that leads as soon as the disk has told.
+pub(crate) fn close_to_agents(app: &mut App, folder: &Path) {
     let named_folder = ClosedFolder::new(folder, SETTINGS_FOLDER_REFUSAL);
     ClosedFolders::close(app, named_folder.clone());
     let following = app.background_spawn(async move { named_folder.follow() });

@@ -226,6 +226,7 @@ mod solution_builds;
 mod solution_during_session;
 mod solution_explorer_provider;
 mod solution_service;
+mod solution_state;
 mod splitter_drag;
 mod splitter_share;
 mod state_item;
@@ -511,6 +512,7 @@ pub use solution_explorer_provider::{
     register_solution_explorer_provider,
 };
 pub use solution_service::SolutionService;
+pub use solution_state::SolutionState;
 pub use splitter_share::{share_argument, share_number};
 pub use state_part::StatePart;
 pub use state_registry::{LongStateReader, StateReader, StateRegistry};

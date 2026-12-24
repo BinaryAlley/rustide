@@ -14,8 +14,8 @@ use rustide_automation::AutomationEndpoint;
 use rustide_cli::{CONSOLE_COMMAND, CliArguments, USAGE, run_console_host, serve_attached_mcp, start_headless_mcp};
 use rustide_containers_window::{ContainerEngineClient, EngineLimits, use_container_engine_clients};
 use rustide_git::GitServiceOptions;
-use rustide_platform::configuration_folder;
-use rustide_user_interface::{AgentPermissions, SettingsRegistry};
+use rustide_platform::{configuration_folder, local_state_folder};
+use rustide_user_interface::{AgentPermissions, SettingsRegistry, SolutionState};
 
 /// What is said while MCP is off (MCPOPTIONS-011).
 const SWITCHED_OFF: &str = "MCP is switched off. Only the user can switch it on, in Tools > Options > MCP.";
@@ -40,6 +40,7 @@ fn main() -> ExitCode {
     }
     gpui_platform::headless().run(move |app: &mut App| {
         SettingsRegistry::start(app, configuration_folder());
+        SolutionState::start(app, local_state_folder());
         let git_options = GitServiceOptions::for_installed_git(configuration_folder());
         use_container_engine_clients(app, ContainerEngineClient::from_environment(), EngineLimits::default());
         if let Err(message) = start_headless_mcp(app, arguments, git_options, BufReader::new(io::stdin()), io::stdout()) {

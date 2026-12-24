@@ -15,8 +15,8 @@ use rustide::{assets_folder, main_window_bounds, start_desktop_or_exit};
 use rustide_automation::AutomationEndpoint;
 use rustide_containers_window::{ContainerEngineClient, EngineLimits, use_container_engine_clients};
 use rustide_git::GitServiceOptions;
-use rustide_platform::{DesktopEntry, configuration_folder};
-use rustide_user_interface::{AssetFolderSource, RecentSolutions, SettingsRegistry, WindowLayout, keep_application_menu_entry};
+use rustide_platform::{DesktopEntry, configuration_folder, local_state_folder};
+use rustide_user_interface::{AssetFolderSource, RecentSolutions, SettingsRegistry, SolutionState, WindowLayout, keep_application_menu_entry};
 
 fn main() {
     let solution_path = env::args_os().nth(1).map(PathBuf::from);
@@ -24,6 +24,7 @@ fn main() {
         SettingsRegistry::start(app, configuration_folder());
         WindowLayout::start(app, configuration_folder());
         RecentSolutions::start(app, configuration_folder());
+        SolutionState::start(app, local_state_folder());
         let bounds = main_window_bounds(app, true);
         let git_options = GitServiceOptions::for_installed_git(configuration_folder());
         use_container_engine_clients(app, ContainerEngineClient::from_environment(), EngineLimits::default());
