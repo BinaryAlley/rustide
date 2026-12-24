@@ -102,7 +102,7 @@ fn open_file_when_a_file_is_chosen_should_open_it_in_the_active_tab() {
 
     // Assert
     assert_eq!(asked, (true, false, false));
-    let all = vec![json!(first), json!(chosen.to_string_lossy())];
+    let all = vec![json!(chosen.to_string_lossy()), json!(first)];
     assert_eq!((after_new, text), ((all.clone(), json!(chosen.to_string_lossy())), "the chosen one\n".to_owned()));
     assert_eq!(after_open_one, (all, json!(first)));
 }
