@@ -5224,6 +5224,7 @@ dependencies = [
  "async-channel",
  "futures-channel",
  "gpui",
+ "image",
  "jiff",
  "parking_lot",
  "rustide-commands",

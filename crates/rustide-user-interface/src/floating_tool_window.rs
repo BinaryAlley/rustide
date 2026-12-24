@@ -15,6 +15,7 @@ use crate::{
     focus_holder::FocusHolder,
     key_bindings::run_shortcut,
     modal_dialog::modal_blocker,
+    program_window_options,
     resize_edges::resize_edges,
     text_field_in_use::TextFieldInUse,
     to_color,
@@ -22,9 +23,6 @@ use crate::{
     tool_window_in_use::{ToolWindowFocusWatch, ToolWindowInUse},
     window_placing::{Placing, own_place, to_bounds, to_place},
 };
-
-/// What the desktop calls the program that a window belongs to. Under Wayland, a window without such a name cannot come forward by itself.
-const APPLICATION_NAME: &str = "rustide";
 
 /// A floating tool window group, drawn in its own window. The window moves by its title bar; where it ends up is
 /// kept in the layout, or only its size where the desktop tells no more (DOCK-071).
@@ -303,30 +301,27 @@ fn close_from_desktop(docking: &Entity<DockingService>, group: GroupId, window: 
 
 /// Returns how to open a window of `window_size` that was a panel inside the main window: a window of the desktop like the main one, with an entry in the
 /// taskbar, without a frame from the desktop, no smaller than a panel, and with the keys when `is_in_front` (DOCK-071). The desktop chooses the place.
-pub(crate) fn undocked_window_options(window_size: FloatingWindowSize, is_in_front: bool, metrics: &ThemeMetrics) -> WindowOptions {
-    WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(0.0), px(0.0)), size(px(window_size.width), px(window_size.height))))),
-        titlebar: None,
-        focus: is_in_front,
-        kind: WindowKind::Normal,
-        app_id: Some(APPLICATION_NAME.to_owned()),
-        window_min_size: Some(size(px(metrics.floating_panel_smallest_width.get()), px(metrics.slid_out_smallest_size.get()))),
-        window_decorations: Some(WindowDecorations::Client),
-        ..WindowOptions::default()
-    }
+pub(crate) fn undocked_window_options(window_size: FloatingWindowSize, is_in_front: bool, metrics: &ThemeMetrics, app: &App) -> WindowOptions {
+    let mut options = program_window_options(app);
+    options.window_bounds = Some(WindowBounds::Windowed(Bounds::new(point(px(0.0), px(0.0)), size(px(window_size.width), px(window_size.height)))));
+    options.titlebar = None;
+    options.focus = is_in_front;
+    options.kind = WindowKind::Normal;
+    options.window_min_size = Some(size(px(metrics.floating_panel_smallest_width.get()), px(metrics.slid_out_smallest_size.get())));
+    options.window_decorations = Some(WindowDecorations::Client);
+    options
 }
 
 /// Returns how to open the window of the floating `group`: at its place, on the monitor of `monitors` that the place is on, and with the keys when
 /// `is_in_front`. gpui opens a window on the first monitor unless it is told the monitor, also when the place is on another one (DOCK-043).
-pub fn floating_window_options(group: &FloatingGroup, is_in_front: bool, monitors: &[Monitor]) -> WindowOptions {
-    WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(to_bounds(group.bounds))),
-        titlebar: None,
-        focus: is_in_front,
-        kind: WindowKind::Floating,
-        display_id: Monitor::at(group.bounds, group.monitor.as_ref(), monitors).map(|monitor| monitor.display),
-        ..WindowOptions::default()
-    }
+pub fn floating_window_options(group: &FloatingGroup, is_in_front: bool, monitors: &[Monitor], app: &App) -> WindowOptions {
+    let mut options = program_window_options(app);
+    options.window_bounds = Some(WindowBounds::Windowed(to_bounds(group.bounds)));
+    options.titlebar = None;
+    options.focus = is_in_front;
+    options.kind = WindowKind::Floating;
+    options.display_id = Monitor::at(group.bounds, group.monitor.as_ref(), monitors).map(|monitor| monitor.display);
+    options
 }
 
 #[cfg(test)]

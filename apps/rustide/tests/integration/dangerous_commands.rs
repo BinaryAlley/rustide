@@ -915,6 +915,7 @@ const USER_ONLY: &[&str] = &[
     "quick-find.set-choice",
     "test.options",
     "tools.options",
+    "tools.show-in-application-menu",
 ];
 
 /// The commands that do nothing yet and whose danger cannot be decided before their spec says what they will do, with what makes it doubtful. A command leaves

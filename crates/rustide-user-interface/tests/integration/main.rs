@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide-user-interface`.
 
+mod application_menu_entry;
 mod asked_questions;
 mod auto_hidden_windows;
 mod bringing_forward;
@@ -88,6 +89,7 @@ mod pane_splitters;
 mod panel_shell;
 mod panel_windows;
 mod path_dialog;
+mod program_window_options;
 mod question_checks;
 mod question_commands;
 mod question_dialog;

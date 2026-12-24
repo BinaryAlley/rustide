@@ -342,14 +342,14 @@ impl DockArea {
         let is_in_front = service.takes_focus_when_opened(floating.group.id);
         let metrics = ActiveTheme::of(app).metrics;
         if let (FloatingHost::MainWindow, Some(size)) = (service.floating_host(), floating.window_size) {
-            return (undocked_window_options(size, is_in_front, &metrics), None);
+            return (undocked_window_options(size, is_in_front, &metrics, app), None);
         }
         let monitors = Monitor::all(app);
         let reachable = Monitor::reachable(floating.bounds, floating.monitor.as_ref(), metrics.tool_window_title_height.get(), &monitors);
         let (bounds, scale_factor) = reachable.as_ref().map_or((floating.bounds, 1.0), |(monitor, bounds)| (*bounds, monitor.scale_factor));
         let monitor = reachable.map(|(monitor, _)| monitor.id.clone());
         let shown = FloatingGroup { bounds, monitor, ..floating.clone() };
-        (floating_window_options(&shown, is_in_front, &monitors), Some((bounds, scale_factor)))
+        (floating_window_options(&shown, is_in_front, &monitors, app), Some((bounds, scale_factor)))
     }
 
     /// Opens the window of the `floating` group. When it cannot be at its place, the layout keeps that, so that the window is back at it once its monitor is

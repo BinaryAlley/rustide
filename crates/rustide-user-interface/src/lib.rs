@@ -7,6 +7,7 @@ mod agent_permission_entry;
 mod agent_permissions;
 mod allowed_values;
 mod any_setting;
+mod application_menu_entry;
 mod asked_question;
 mod asset_folder_source;
 mod background_drop;
@@ -168,6 +169,7 @@ mod pin;
 mod pointer_capture;
 mod popup_layer;
 mod prepared_question;
+mod program_window_options;
 mod question;
 mod question_answer;
 mod question_commands;
@@ -300,6 +302,7 @@ pub use agent_permissions::{
     AgentPermissions, CHANGE_CLOSED_FILES, DELETE_FILES, DISCARD_UNSAVED_WORK, EXIT_RUSTIDE, OPEN_SOLUTIONS, PUSH, READ_PROGRAM_OUTPUT, READ_THE_CLIPBOARD,
     RENAME_AND_MOVE_FILES, RUN_PROGRAMS,
 };
+pub use application_menu_entry::{keep_application_menu_entry, register_application_menu_entry};
 pub use asset_folder_source::AssetFolderSource;
 pub use background_drop::{BackgroundDrop, drop_in_background};
 pub use caret_blink::CaretBlink;
@@ -437,6 +440,7 @@ pub use path_dialog::fail_path_dialogs;
 pub use pointer_capture::{DRAG_THRESHOLD, pointer_capture};
 pub use popup_layer::{PopupFocus, PressBeside, popup_backdrop, popup_panel};
 pub use prepared_question::PreparedQuestion;
+pub use program_window_options::{ProgramIcon, program_window_options};
 pub use question::Question;
 pub use question_answer::QuestionAnswer;
 pub use question_commands::{ANSWER_QUESTION, register_question_commands};

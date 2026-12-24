@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gpui::{App, AppContext as _, Bounds, Context, Entity, Focusable as _, QuitMode, WindowBounds, WindowOptions, px, size};
+use gpui::{App, AppContext as _, Bounds, Context, Entity, Focusable as _, QuitMode, Task, WindowBounds, WindowOptions, px, size};
 use rustide_automation::start_automation;
 use rustide_build::{BuildOptions, register_build};
 use rustide_containers_window::register_containers_window;
@@ -16,15 +16,16 @@ use rustide_error_list_window::register_error_list_window;
 use rustide_find_in_files::{FindInFiles, register_find_windows};
 use rustide_git::{GitService, GitServiceOptions, register_git_changes_window, register_git_repository_window};
 use rustide_output_window::OutputWindow;
+use rustide_platform::windows_bring_an_icon;
 use rustide_quick_find::{register_quick_find, register_quick_find_options};
 use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
 use rustide_task_list_window::register_task_list_window;
 use rustide_test_explorer::{TestExplorerOptions, register_test_explorer};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DockingService, DocumentWell, ExitProgress, FloatingHost, LanguageHost, MainWindow, SolutionService, StatusMessage, WindowLayout,
-    exit_progress, exit_rustide, install_key_bindings, register_docking_commands, register_documents_page, register_environment_general_page, register_mcp,
-    register_shell_commands, register_shell_states, register_unfinished_saves,
+    ActiveTheme, DockingService, DocumentWell, ExitProgress, FloatingHost, LanguageHost, MainWindow, ProgramIcon, SolutionService, StatusMessage, WindowLayout,
+    exit_progress, exit_rustide, install_key_bindings, program_window_options, register_application_menu_entry, register_docking_commands,
+    register_documents_page, register_environment_general_page, register_mcp, register_shell_commands, register_shell_states, register_unfinished_saves,
 };
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient};
 
@@ -104,6 +105,7 @@ impl Workbench {
         let docking = app.new(|_| DockingService::new(edge_share).with_floating_host(floating_host));
         register_docking_commands(app, &docking)?;
         register_environment_general_page(app)?;
+        register_application_menu_entry(app)?;
         let explorer = SolutionExplorer::create(&solution, app)?;
         SolutionExplorer::register_tool_window(&explorer, &docking, app)?;
         SolutionExplorer::register_options(app)?;
@@ -159,9 +161,12 @@ pub fn start_desktop(
     app.set_quit_mode(QuitMode::Explicit);
     WindowLayout::follow(app, &workbench.docking);
     let layout_loaded = WindowLayout::loaded(app);
+    // Read while the layout is, so that the main window hardly ever waits for it.
+    let icon_loaded = if windows_bring_an_icon() { ProgramIcon::load(app, assets_folder()) } else { Task::ready(()) };
     let opened_workbench = workbench.clone();
     app.spawn(async move |task_app| {
         layout_loaded.await;
+        icon_loaded.await;
         task_app.update(|loaded_app| {
             if exit_progress(loaded_app) != ExitProgress::Running {
                 return;
@@ -201,7 +206,7 @@ pub fn main_window_bounds(app: &App, is_maximized: bool) -> WindowBounds {
 /// window cannot be opened or is gone, however that came about, so that no process is left that nobody sees.
 pub fn open_main_window(app: &mut App, workbench: &Workbench, bounds: WindowBounds) {
     let (kept_bounds, display_id) = WindowLayout::main_window_bounds(app, bounds);
-    let options = WindowOptions { window_bounds: Some(kept_bounds), display_id, ..WindowOptions::default() };
+    let options = WindowOptions { window_bounds: Some(kept_bounds), display_id, ..program_window_options(app) };
     let solution = workbench.solution.clone();
     let docking = workbench.docking.clone();
     let documents = workbench.documents.clone();

@@ -110,6 +110,7 @@ fn place_on_monitor_when_no_monitor_is_known_should_give_none() {
 #[test]
 fn floating_window_options_when_the_window_is_on_another_monitor_should_open_it_there() {
     // Arrange
+    let context = TestAppContext::single();
     let second = place(2100.0, 140.0, 538.0, 569.0);
     let shared = place(1300.0, 100.0, 500.0, 400.0);
     let cases = [
@@ -126,7 +127,7 @@ fn floating_window_options_when_the_window_is_on_another_monitor_should_open_it_
         let group = floats.expect("the explorer floats");
 
         // Act
-        let options = floating_window_options(&group, true, &monitors);
+        let options = context.read(|app| floating_window_options(&group, true, &monitors, app));
 
         // Assert
         let FloatingBounds { x, y, width, height } = group.bounds;
@@ -139,11 +140,12 @@ fn floating_window_options_when_the_window_is_on_another_monitor_should_open_it_
 #[test]
 fn floating_window_options_when_the_user_works_elsewhere_should_not_take_the_focus() {
     // Arrange
+    let context = TestAppContext::single();
     let group = floating(place(2100.0, 140.0, 538.0, 569.0), None).expect("the explorer floats");
 
     for is_in_front in [true, false] {
         // Act
-        let options = floating_window_options(&group, is_in_front, &side_by_side());
+        let options = context.read(|app| floating_window_options(&group, is_in_front, &side_by_side(), app));
 
         // Assert
         assert_eq!(options.focus, is_in_front);

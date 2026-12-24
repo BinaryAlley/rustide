@@ -41,6 +41,7 @@ mod output_window;
 mod path_dialogs;
 mod peek_definition;
 mod peek_definition_for_agents;
+mod program_windows;
 mod quick_find;
 mod quick_find_and_agents;
 mod quick_find_block;
