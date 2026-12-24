@@ -175,6 +175,12 @@ The stages are shared by the three specs of this folder.
     (DEBUGRUN-027), is dropped. An event that Rustide does not know is passed over: the protocol gets new ones, and
     debuggers add their own. What the debugger asks of Rustide is refused. Each time the session goes on, and a request
     that still waits keeps its 20 seconds: a debugger that only reports does not answer.
+  - **From when the time counts** (decision): the 20 seconds of a request count from when the debugger's process runs
+    and the request has been written to it, and anew from each answer to a request that was written before it, because
+    a debugger works on one request after the other. Writing one message may take 20 seconds as well.
+  - **How long a start may take** (decision): starting the debugger's process may take 60 seconds, so that a cold disk
+    or a virus scanner does not end a healthy debugger. After that the start is given up like one that failed, with a
+    reason of its own that says that the debugger did not start, and a process that still comes is ended at once.
 - **DEBUGRUN-027** (stage 1) — **A request that is no longer wanted** is cancelled at the debugger, and an answer that
   comes all the same is dropped (decision; AGENTS.md rule 26 asks the same of the language host).
   - **What is no longer wanted** (decision): what Rustide asked about a pause that is over, which is the frames of the
@@ -581,8 +587,9 @@ arrangement of windows during the session was the operator's. The captures named
    disassembly, registers)? Default: yes, in the not-implemented red, as DEBUGRUN-013 and DEBUGRUN-014 list them.
 9. Can a start be given up while its debugger is being started and has not answered yet? There is no session
    then (DEBUGRUN-076), so Stop Debugging is not enabled, and a debugger that starts but never answers holds the
-   start for the 20 seconds of DEBUGRUN-026. Default: it cannot; the start is `starting` meanwhile and no other
-   start begins.
+   start for the 20 seconds of DEBUGRUN-026, after the up to 60 seconds that its process may take to start. Default: it
+   cannot; the start is `starting` meanwhile and no other start begins. Closing the solution or Rustide ends it at any
+   moment (DEBUGRUN-028).
 10. Is the Output source "Debug" emptied when a session begins (DEBUGRUN-025)? Default: no, the sessions follow
     each other in it.
     **Observed 2026-12-23:** It is emptied. In the second session its first line was the first module that this session
