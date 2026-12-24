@@ -33,6 +33,25 @@ impl MenuItem {
         }
     }
 
+    /// Returns `rows` with a separator only between two rows that are there: none at the beginning or the end, and never two next to each other (MENUBAR-052,
+    /// SECTX-025). Every menu that leaves rows out in some situations ends with this. The rows inside submenus stay as they are.
+    pub fn without_stray_separators(rows: Vec<Self>) -> Vec<Self> {
+        let mut kept: Vec<Self> = Vec::with_capacity(rows.len());
+        let mut is_separator_waiting = false;
+        for row in rows {
+            if row == Self::Separator {
+                is_separator_waiting = !kept.is_empty();
+                continue;
+            }
+            if is_separator_waiting {
+                kept.push(Self::Separator);
+                is_separator_waiting = false;
+            }
+            kept.push(row);
+        }
+        kept
+    }
+
     /// Returns the identifiers of every command that the rows of `items` run, at any depth, in order.
     pub fn command_ids(items: &[Self]) -> Vec<CommandId> {
         let mut ids = Vec::new();

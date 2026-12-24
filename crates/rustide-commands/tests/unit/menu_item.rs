@@ -22,6 +22,31 @@ fn command_ids_when_menu_has_submenus_should_list_every_command_in_order() {
     assert_eq!(ids, [CommandId::new("open.project"), CommandId::new("open.file"), CommandId::new("paste"), CommandId::new("exit")]);
 }
 
+/// Covers MENUBAR-052 and SECTX-025.
+#[test]
+fn without_stray_separators_when_rows_were_left_out_should_keep_a_separator_only_between_two_rows() {
+    // Arrange
+    let line = MenuItem::Separator;
+    let [first, second] = ["test.first", "test.second"].map(|id| MenuItem::Command(CommandId::new(id)));
+    let submenu = MenuItem::Submenu { label: "Reports", items: vec![line.clone(), first.clone()] };
+    let cases = [
+        ("no rows", Vec::new(), Vec::new()),
+        ("only separators", vec![line.clone(), line.clone()], Vec::new()),
+        ("nothing to take away", vec![first.clone(), line.clone(), second.clone()], vec![first.clone(), line.clone(), second.clone()]),
+        ("at the beginning and the end", vec![line.clone(), line.clone(), first.clone(), line.clone()], vec![first.clone()]),
+        ("several in a row", vec![first.clone(), line.clone(), line.clone(), line.clone(), second.clone()], vec![first, line, second]),
+        ("inside a submenu", vec![submenu.clone()], vec![submenu]),
+    ];
+
+    for (case, rows, expected) in cases {
+        // Act
+        let kept = MenuItem::without_stray_separators(rows);
+
+        // Assert
+        assert_eq!(kept, expected, "case: {case}");
+    }
+}
+
 /// Covers NOTDONE-001, NOTDONE-002 and the edge cases of specs/shell/not-implemented-marking.md.
 #[test]
 fn is_implemented_when_rows_differ_should_follow_their_commands_availability() {
