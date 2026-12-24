@@ -11,7 +11,7 @@ use std::{
 
 use gpui::{
     App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Pixels, Point, Render, Styled as _, Subscription, Task, Window, div, px,
+    Pixels, Point, Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 use rustide_commands::{AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuItem};
 use rustide_platform::is_same_path;
@@ -21,10 +21,10 @@ use rustide_user_interface::{
     REOPEN_DOCUMENTS, RegistrationError, RenamedFiles, SelectedItems, SelectedKind, SelectedProject, Setting, SettingsRegistry, SolutionEvent,
     SolutionExplorerProviders, SolutionService, StartupMark, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
     ToolWindowSaving, ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line,
-    register_column_commands, register_exit_work, register_menu_group, register_options_page, register_tool_window, show_in_preview, tool_window,
+    outside_text, register_column_commands, register_exit_work, register_menu_group, register_options_page, register_tool_window, show_in_preview, tool_window,
     tool_window_toolbar, toolbar_state,
 };
-use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
+use rustide_workspace::{NodeId, NodeKey, NodeKind, ProjectState, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
 
 use crate::{
@@ -41,7 +41,7 @@ use crate::{
         properties_placeholder, restore_packages_placeholder,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
-    explorer_tree::ExplorerTree,
+    explorer_tree::{ExplorerTree, RowDetails},
     file_operations::FileOperations,
     filtered_tree::FilteredTree,
     item_adding::NewSelection,
@@ -50,7 +50,6 @@ use crate::{
     reference_column::{COLUMNS_SETTING, arranged_columns},
     reference_form::ReferenceForm,
     reference_rows::ReferenceRows,
-    row_marks::RowMarks,
     search_history::SearchHistoryDirection,
     selection_saving::SelectionSaving,
     shown_tree::ShownTree,
@@ -606,18 +605,29 @@ impl SolutionExplorer {
         }
     }
 
-    /// Returns the marks of the row of `node`: its status glyph, and whether it is bold because Start starts it (REFS-030, REFS-045).
-    fn row_marks(&self, node: &SolutionNode, app: &App) -> RowMarks {
-        RowMarks { status: self.node_status(node, app), is_bold: is_started(node, StartupMark::now(app)) }
+    /// Returns the rows at `range` of the tree shown, with their status glyphs and tooltips, and in bold where Start starts them (GITLINK-022, REFS-030,
+    /// SETREE-042).
+    fn tree_rows(&self, range: Range<usize>, app: &App) -> Vec<TreeRow> {
+        self.shown_tree().map_or_default(|shown| shown.tree_rows(range, |node| self.row_details(shown, node, app)))
     }
 
-    /// Returns the rows at `range` of the tree shown, with their marks (GITLINK-022, REFS-030).
-    fn tree_rows(&self, range: Range<usize>, app: &App) -> Vec<TreeRow> {
-        let Some(shown) = self.shown_tree() else { return Vec::new() };
-        if self.providers.read(app).all().is_empty() && *StartupMark::now(app) == StartupMark::Nothing {
-            return shown.tree_rows(range);
+    /// Returns what the row of `node` in `tree` shows that the node does not know: its status glyph, whether it is bold because Start starts it (REFS-030,
+    /// REFS-045), and its tooltip.
+    fn row_details(&self, tree: &ExplorerTree, node: &SolutionNode, app: &App) -> RowDetails {
+        RowDetails { status: self.node_status(node, app), is_bold: is_started(node, StartupMark::now(app)), tooltip: self.failure_reason(tree, node, app) }
+    }
+
+    /// Returns why the project above `node` in `tree` could not be loaded, when `node` is the row below such a project (SETREE-042). The tool that failed
+    /// wrote the reason.
+    fn failure_reason(&self, tree: &ExplorerTree, node: &SolutionNode, app: &App) -> Option<SharedString> {
+        if node.kind() != NodeKind::UnloadedProjectText {
+            return None;
         }
-        shown.tree_rows_with_marks(range, |_, node| self.row_marks(node, app))
+        let project = tree.node(node.parent()?)?.path()?;
+        match self.solution.read(app).session()?.project_state(project)? {
+            ProjectState::Failed { message } => outside_text(message),
+            ProjectState::Loading | ProjectState::Loaded(_) | ProjectState::Outdated { .. } => None,
+        }
     }
 
     /// Returns the context menu of `node`, with the "Git" submenu filled by what the providers give it (GITLINK-025).
@@ -770,7 +780,7 @@ impl SolutionExplorer {
     fn state(&self, part: StatePart, app: &App) -> Value {
         let tree = self.shown_tree();
         let selected = tree.and_then(|shown| shown.selected().and_then(|node_id| shown.node(node_id).map(|node| (node, shown.is_expanded(node_id)))));
-        let rows = tree.map_or_default(|shown| shown.rows_state(part, &|_, node| self.row_marks(node, app)));
+        let rows = tree.map_or_default(|shown| shown.rows_state(part, |node| self.row_details(shown, node, app)));
         json!({
             "toolbar": toolbar_state(&self.toolbar_items(app), app),
             "search": self.search_state(app),

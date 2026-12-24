@@ -89,8 +89,14 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
     that of other rows at its depth does (decision). That row stands for nothing on the disk: it has no context menu, Enter
     does nothing on it, and a search does not find it beside the project (decision).
   - It has no status glyph (observed 2026-12-23).
-  - Neither row says why the project failed to load, and neither has a tooltip (observed 2026-12-23). The reason is in the
-    state `shell.solution`, with the project, as `message` (decision).
+  - Neither row's text says why the project failed to load (observed 2026-12-23). The row below the project has the reason
+    as its tooltip, below the row, also when its text shows as a whole (operator, 2026-12-24; in the product neither row has
+    a tooltip, observed 2026-12-23). It is the `message` that the state `shell.solution` has for the project.
+  - The reason comes from the tool that failed, so the tooltip shows it as text from outside: each of its lines on one line,
+    without the empty ones, at most 20 lines of 160 characters, with "..." where something is left out. A tab becomes a
+    space, and a character that could disguise the text, such as one that changes the direction of writing, shows as the
+    replacement character (decision). The state `solution-explorer.tree` gives the row the same text as `tooltip`; the whole
+    message is in `shell.solution`.
   - Rustide has no command that unloads a project yet, so today every such project failed to load.
 - **SETREE-019** — A folder inside a project shows its name and the folder icon.
 - **SETREE-020** — A folder icon looks the same whether the folder is expanded or collapsed. This holds for solution

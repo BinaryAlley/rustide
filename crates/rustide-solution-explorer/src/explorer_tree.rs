@@ -8,6 +8,7 @@ use std::{
     sync::Arc,
 };
 
+use gpui::SharedString;
 use rustide_platform::is_same_path;
 use rustide_user_interface::{RowExpansion, StatePart, TreeRow, TreeStatus};
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SearchedTree, SolutionNode, SolutionTree};
@@ -17,7 +18,6 @@ use crate::{
     expansion::Expansion,
     filtered_tree::FilteredTree,
     node_icon::{LINKED_FILE_ARROW, node_icon},
-    row_marks::RowMarks,
     shown_tree::ShownTree,
     tree_paths::file_in,
     visible_rows::{VisibleNode, VisibleRows},
@@ -35,6 +35,17 @@ pub(crate) struct ExplorerTree {
     selected: Option<NodeKey>,
     /// The new path of the file of the selected node, which was renamed in Rustide, until a later snapshot has it.
     renamed_to: Option<PathBuf>,
+}
+
+/// What a row shows that its node does not know.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RowDetails {
+    /// The status glyph (GITLINK-020).
+    pub(crate) status: Option<TreeStatus>,
+    /// Whether the row's text is bold, because Start starts it (REFS-030, REFS-045).
+    pub(crate) is_bold: bool,
+    /// The tooltip, which shows also when the row's text is not cut off (SETREE-042).
+    pub(crate) tooltip: Option<SharedString>,
 }
 
 /// What Right Arrow or Left Arrow does in a tree (SETREE-034).
@@ -312,42 +323,38 @@ impl ExplorerTree {
         }
     }
 
-    /// Returns the rows at the indices `range`, as the tree control draws them, without status glyphs and with none in bold.
-    pub(crate) fn tree_rows(&self, range: Range<usize>) -> Vec<TreeRow> {
-        self.tree_rows_with_marks(range, |_, _| RowMarks::default())
-    }
-
-    /// Returns the rows at the indices `range`, as the tree control draws them, asking `marks_of` for the status glyph of each row and whether it is bold
-    /// (GITLINK-020, GITLINK-022, REFS-030).
-    pub(crate) fn tree_rows_with_marks(&self, range: Range<usize>, marks_of: impl Fn(NodeId, &SolutionNode) -> RowMarks) -> Vec<TreeRow> {
+    /// Returns the rows at the indices `range`, as the tree control draws them, asking `details_of` for what each row shows beside its node (GITLINK-020,
+    /// GITLINK-022, REFS-030, SETREE-042).
+    pub(crate) fn tree_rows(&self, range: Range<usize>, details_of: impl Fn(&SolutionNode) -> RowDetails) -> Vec<TreeRow> {
         self.rows
             .rows_from(range.start)
             .take(range.len())
-            .filter_map(|row| self.node(row.node_id).map(|node| self.tree_row(row, node, marks_of(row.node_id, node))))
+            .filter_map(|row| self.node(row.node_id).map(|node| self.tree_row(row, node, details_of(node))))
             .collect()
     }
 
-    /// Returns the visible rows of `part` as state, and whether each is a match with its highlighted parts (SESEARCH-082), asking `marks_of` for each row's
-    /// status and whether it is bold (GITLINK-023, REFS-030).
-    pub(crate) fn rows_state(&self, part: StatePart, marks_of: &impl Fn(NodeId, &SolutionNode) -> RowMarks) -> Vec<Value> {
+    /// Returns the visible rows of `part` as state, and whether each is a match with its highlighted parts (SESEARCH-082), asking `details_of` for what each
+    /// row shows beside its node (GITLINK-023, REFS-030, SETREE-042).
+    pub(crate) fn rows_state(&self, part: StatePart, details_of: impl Fn(&SolutionNode) -> RowDetails) -> Vec<Value> {
         let rows = self.rows.rows_from(part.start()).take(part.count());
-        part.read_items(rows.filter_map(|row| self.node(row.node_id).map(|node| self.row_state(row, node, marks_of(row.node_id, node)))))
+        part.read_items(rows.filter_map(|row| self.node(row.node_id).map(|node| self.row_state(row, node, &details_of(node)))))
     }
 
-    /// Returns the row `row`, which shows `node`, as the tree control draws it.
-    fn tree_row(&self, row: VisibleNode, node: &SolutionNode, marks: RowMarks) -> TreeRow {
+    /// Returns the row `row`, which shows `node` with `details`, as the tree control draws it.
+    fn tree_row(&self, row: VisibleNode, node: &SolutionNode, details: RowDetails) -> TreeRow {
         TreeRow {
             expansion: self.row_expansion(row),
             highlights: self.searched().and_then(|searched| searched.highlights(row.node_id)).unwrap_or_default().to_vec(),
-            status: marks.status,
-            is_bold: marks.is_bold,
+            status: details.status,
+            is_bold: details.is_bold,
+            tooltip: details.tooltip,
             icon_overlay: node.is_linked().then_some(LINKED_FILE_ARROW),
             ..TreeRow::new(row.depth, node.text().to_owned(), node_icon(node.kind()))
         }
     }
 
-    /// Returns the row `row`, which shows `node`, as state.
-    fn row_state(&self, row: VisibleNode, node: &SolutionNode, marks: RowMarks) -> Value {
+    /// Returns the row `row`, which shows `node` with `details`, as state.
+    fn row_state(&self, row: VisibleNode, node: &SolutionNode, details: &RowDetails) -> Value {
         let expansion = match (row.depth, self.row_expansion(row)) {
             (0, _) => "root",
             (_, RowExpansion::None) => "none",
@@ -367,8 +374,9 @@ impl ExplorerTree {
             "isSelected": self.selected.as_ref() == Some(node.key()),
             "isMatch": highlights.is_some(),
             "highlights": highlight_states,
-            "status": marks.status.map(TreeStatus::name),
-            "isBold": marks.is_bold,
+            "status": details.status.map(TreeStatus::name),
+            "isBold": details.is_bold,
+            "tooltip": details.tooltip.as_deref(),
         })
     }
 

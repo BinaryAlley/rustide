@@ -6,7 +6,7 @@ use rustide_workspace::{NodeId, SearchQuery, SearchedTree, SolutionFile, Solutio
 
 use crate::{
     expansion::Expansion,
-    explorer_tree::{ArrowStep, ExplorerTree},
+    explorer_tree::{ArrowStep, ExplorerTree, RowDetails},
     shown_tree::ShownTree,
     visible_rows::VisibleRows,
 };
@@ -288,10 +288,10 @@ fn replace_rows_when_the_user_changed_the_expansion_meanwhile_should_apply_the_c
 fn tree_rows_when_a_range_is_asked_for_should_build_only_those_rows_with_their_highlights() {
     // Arrange
     let tree = ExplorerTree::results(result_rows(&sample_tree("more.md"), "re", &Expansion::all()));
-    let all = tree.tree_rows(0..100);
+    let all = tree.tree_rows(0..100, |_| RowDetails::default());
 
     // Act
-    let some = tree.tree_rows(2..4);
+    let some = tree.tree_rows(2..4, |_| RowDetails::default());
 
     // Assert
     let row_texts: Vec<&str> = all.iter().map(|row| row.text.as_ref()).collect();
@@ -310,7 +310,7 @@ fn tree_rows_when_called_should_have_every_text_in_the_regular_weight() {
     tree.set_expanded(source, true);
 
     // Act
-    let rows = tree.tree_rows(0..100);
+    let rows = tree.tree_rows(0..100, |_| RowDetails::default());
 
     // Assert
     assert_eq!(rows.iter().map(|row| row.is_bold).collect::<Vec<_>>(), [false; 5]);

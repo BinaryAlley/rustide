@@ -23,7 +23,6 @@ mod reference_dialog;
 mod reference_facts;
 mod reference_form;
 mod reference_rows;
-mod row_marks;
 mod search_box;
 mod search_history;
 mod selection_saving;

@@ -155,7 +155,12 @@ impl SampleSolutionLoad {
 
     /// Reports that the project `name` could not be evaluated.
     pub fn fail_project(&self, name: &str) {
-        let outcome = ProjectEvaluationOutcome::Failed { message: "the project is broken".to_owned() };
+        self.fail_project_with(name, "the project is broken");
+    }
+
+    /// Reports that the project `name` could not be evaluated, for the reason `message`.
+    pub fn fail_project_with(&self, name: &str, message: &str) {
+        let outcome = ProjectEvaluationOutcome::Failed { message: message.to_owned() };
         self.send(SolutionLoadEvent::ProjectEvaluated { project_path: self.project_path(name), outcome });
     }
 

@@ -485,6 +485,27 @@ fn hover_when_the_text_of_a_row_is_cut_off_should_show_all_of_it_over_the_row() 
     }
 }
 
+/// Covers SETREE-042: the tooltip of a row itself shows below it, also when its text is cut off, instead of the text.
+#[test]
+fn hover_when_a_row_has_a_tooltip_of_its_own_should_show_that_one_below_the_row() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut shown = rows(3);
+    shown[1] = TreeRow::new(0, LONG_NAME, "file").with_tooltip("why");
+    let (_view, window) = side_scrolling_tree(&mut context, shown, (300.0, 200.0));
+
+    // Act
+    window.simulate_mouse_move(point(px(80.0), row_middle(1)), None, Modifiers::none());
+    window.executor().advance_clock(Duration::from_secs(2));
+    window.run_until_parked();
+
+    // Assert
+    let row = window.debug_bounds("tree-row-1").expect("the row is drawn");
+    let tooltip = window.debug_bounds("tooltip").expect("the row has a tooltip");
+    assert!(tooltip.top() >= row.bottom(), "below the row: {tooltip:?}, {row:?}");
+    assert!(tooltip.right() < px(300.0), "it is the short text: {tooltip:?}");
+}
+
 /// Covers SETREE-041: a row under the pointer looks as before, at once and later.
 #[test]
 fn hover_when_a_tree_does_not_mark_the_row_under_the_pointer_should_change_nothing() {

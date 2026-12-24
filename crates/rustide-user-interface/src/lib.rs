@@ -224,6 +224,7 @@ mod output_reading;
 mod output_scroll;
 mod output_service;
 mod output_viewport;
+mod outside_text;
 mod package_restore;
 mod package_turns;
 mod path_dialog;
@@ -612,6 +613,7 @@ pub use output_reading::OutputReading;
 pub use output_scroll::OutputScroll;
 pub use output_service::OutputService;
 pub use output_viewport::OutputViewport;
+pub use outside_text::outside_text;
 pub use package_restore::{
     MANAGE_PACKAGES, RESTORE_PACKAGES, RestoreReminder, restore_packages, restore_packages_after_change, set_restore_reminder, with_restore_refusal,
 };
