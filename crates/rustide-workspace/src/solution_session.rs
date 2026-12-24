@@ -339,7 +339,9 @@ impl SolutionSession {
                     (NodeKind::Project(ProjectKind::of_project(path, Some(project))), name.to_owned())
                 };
                 let node = tree.add_child(parent, key.clone(), kind, text, Some(path.to_path_buf()));
-                add_project_contents(tree, node, &key, path, project);
+                // Adding items needs the paths on the user interface thread, where there is no time to collect them (FILEOP-194).
+                project.items.collect_paths();
+                add_project_contents(tree, node, &key, path, project.as_ref());
                 tree.set_project_files(node, SharedFiles::clone(project.files()));
                 node
             }

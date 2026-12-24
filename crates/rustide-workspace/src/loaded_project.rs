@@ -1,7 +1,6 @@
 //! The [`LoadedProject`] type.
 
 use std::{
-    cell::LazyCell,
     ops::Deref,
     path::{Path, PathBuf},
     slice,
@@ -9,23 +8,26 @@ use std::{
 };
 
 use rustide_host_protocol::{EvaluatedProject, ProjectItem};
-use rustide_platform::{PathMap, PathSet, is_same_path, normalize_lexically};
+use rustide_platform::{PathMap, is_same_path, normalize_lexically};
 
 use crate::{
-    ChangedFiles, ProjectChange, ProjectModel, project_patterns::ProjectPatterns, project_tree_builder::project_files, solution_file::file_stem_text,
+    ChangedFiles, ProjectChange, ProjectContents, ProjectModel,
+    project_patterns::ProjectPatterns,
+    project_tree_builder::{ShownProject, project_files},
+    solution_file::file_stem_text,
     solution_tree::SharedFiles,
 };
 
 /// The type of the item that is an empty folder.
 const FOLDER_ITEM: &str = "Folder";
 
-/// A project as the language host evaluated it, which a session shares with its clones and reads like the evaluation.
+/// A project as the language host evaluated it, with the items added since, which a session shares with its clones and reads like the evaluation.
 #[derive(Debug)]
 pub struct LoadedProject {
     /// The project file.
     path: PathBuf,
-    /// The evaluation.
-    project: EvaluatedProject,
+    /// What was evaluated, and the items added since.
+    contents: ProjectContents,
     /// The files the project shows, once a tree needed them. Collecting them takes time that grows with the project, so it is
     /// left to whoever builds the tree, and done once for every tree.
     files: OnceLock<SharedFiles>,
@@ -36,88 +38,87 @@ impl LoadedProject {
     pub const COMPILED_ITEM: &'static str = "Compile";
 
     /// Creates the project at `path` from its evaluation.
-    pub(crate) const fn new(path: PathBuf, project: EvaluatedProject) -> Self {
-        Self { path, project, files: OnceLock::new() }
+    pub(crate) fn new(path: PathBuf, project: EvaluatedProject) -> Self {
+        Self::with_contents(path, ProjectContents::new(project))
+    }
+
+    /// Creates the project at `path` that consists of `contents`.
+    const fn with_contents(path: PathBuf, contents: ProjectContents) -> Self {
+        Self { path, contents, files: OnceLock::new() }
     }
 
     /// Returns whether Start can start the project: it builds a program, or it is a web project or a test project (STARTBAR-014).
     pub fn can_be_started(&self) -> bool {
-        self.project.start_target.is_some() || self.project.is_web_project || self.project.is_test_project
+        self.start_target.is_some() || self.is_web_project || self.is_test_project
     }
 
     /// Returns the normalized paths of the files the project shows, collecting them the first time.
     pub(crate) fn files(&self) -> &SharedFiles {
-        self.files.get_or_init(|| project_files(&self.path, &self.project).into())
+        self.files.get_or_init(|| project_files(&self.path, self.items.iter()).into())
     }
 
     /// Returns the project with those of `files` and of the empty `folders` that its patterns take and that it does not have yet, or `None` when there are
-    /// none. All are absolute paths.
+    /// none. All are absolute paths. The new project shares what it had with this one, so that this takes as long as there are `files` and `folders`, once
+    /// [`ProjectItems::collect_paths`](crate::ProjectItems::collect_paths) was called (FILEOP-194).
     pub(crate) fn with_items(&self, files: &[PathBuf], folders: &[PathBuf]) -> Option<Self> {
-        if self.project.item_patterns.is_empty() {
+        if self.item_patterns.is_empty() {
             return None;
         }
-        let patterns = ProjectPatterns::of(&self.path, &self.project);
+        let patterns = ProjectPatterns::of(&self.path, self);
         let taken_files = files.iter().filter_map(|path| patterns.item_type_of(path).map(|item_type| (path.as_path(), item_type)));
         let taken_folders = folders.iter().filter(|path| patterns.take_files_in(path)).map(|path| (path.as_path(), FOLDER_ITEM));
         let new_items = self.unknown_items(taken_files.chain(taken_folders));
-        if new_items.is_empty() {
-            return None;
-        }
-        let mut project = self.project.clone();
-        project.items.extend(new_items);
-        Some(Self::new(self.path.clone(), project))
+        (!new_items.is_empty()).then(|| Self::with_contents(self.path.clone(), self.contents.with_items(new_items)))
     }
 
     /// Returns the project with references to the projects `added` and without those to `removed`, or `None` when that changes nothing.
     pub(crate) fn with_references(&self, added: &[PathBuf], removed: &[PathBuf]) -> Option<Self> {
         let has = |projects: &[PathBuf], reference: &str| projects.iter().any(|project| is_same_path(&normalize_lexically(Path::new(reference)), project));
-        let mut project = self.project.clone();
-        project.project_references.retain(|reference| !has(removed, reference));
+        let mut references = self.project_references.clone();
+        references.retain(|reference| !has(removed, reference));
         for path in added {
-            if !project.project_references.iter().any(|reference| has(slice::from_ref(path), reference)) {
-                project.project_references.push(path.to_string_lossy().into_owned());
+            if !references.iter().any(|reference| has(slice::from_ref(path), reference)) {
+                references.push(path.to_string_lossy().into_owned());
             }
         }
-        (project.project_references != self.project.project_references).then(|| Self::new(self.path.clone(), project))
+        (references != self.project_references).then(|| Self::with_contents(self.path.clone(), self.contents.with_project_references(references)))
     }
 
     /// Returns the project as it is expected to be with those of `files` that are there and without those that are gone, as far as its patterns take them, and
     /// the new files that it compiles; or `None` when nothing changes (OUTSIDE-066). An item of another type than the pattern gives the file is one that the
     /// project names itself, so it stays.
     pub(crate) fn following(&self, files: &ChangedFiles) -> Option<(Self, Vec<PathBuf>)> {
-        if self.project.item_patterns.is_empty() {
+        if self.item_patterns.is_empty() {
             return None;
         }
-        let patterns = ProjectPatterns::of(&self.path, &self.project);
+        let patterns = ProjectPatterns::of(&self.path, self);
         let mut gone = PathMap::default();
         for (path, item_type) in patterns.take_from(files.gone()) {
             gone.insert(path, item_type);
         }
         let is_gone = |item: &ProjectItem| gone.get(Path::new(&item.path)).is_some_and(|item_type| *item_type == item.item_type);
         let new_items = self.unknown_items(patterns.take_from(files.present()).into_iter());
-        if new_items.is_empty() && (gone.is_empty() || !self.project.items.iter().any(is_gone)) {
+        let is_any_gone = !gone.is_empty() && self.items.iter().any(is_gone);
+        if new_items.is_empty() && !is_any_gone {
             return None;
         }
         let new_sources = new_items.iter().filter(|item| item.item_type == Self::COMPILED_ITEM).map(|item| PathBuf::from(&item.path)).collect();
-        let mut project = self.project.clone();
-        if !gone.is_empty() {
-            project.items.retain(|item| !is_gone(item));
-        }
-        project.items.extend(new_items);
-        Some((Self::new(self.path.clone(), project), new_sources))
+        let contents = if is_any_gone {
+            self.contents.with_all_items(self.items.iter().filter(|item| !is_gone(item)).cloned().chain(new_items).collect())
+        } else {
+            self.contents.with_items(new_items)
+        };
+        Some((Self::with_contents(self.path.clone(), contents), new_sources))
     }
 
     /// Returns whether the file at `path` is an item of the project that no pattern takes, so that an entry somewhere must name it.
     pub(crate) fn has_by_entry(&self, path: &Path) -> bool {
-        self.project.items.iter().any(|item| is_same_path(Path::new(&item.path), path))
-            && ProjectPatterns::of(&self.path, &self.project).item_type_of(path).is_none()
+        self.items.contains(path) && ProjectPatterns::of(&self.path, self).item_type_of(path).is_none()
     }
 
     /// Returns the items for those of `files`, each given with the type of its item, that the project does not have yet.
     fn unknown_items<'files>(&self, files: impl Iterator<Item = (&'files Path, &'files str)>) -> Vec<ProjectItem> {
-        // Most projects take none of the files, so this is collected for the first one that is taken.
-        let known = LazyCell::new(|| self.project.items.iter().map(|item| PathBuf::from(&item.path)).collect::<PathSet>());
-        let new_files = files.filter(|(path, _)| !known.contains(path));
+        let new_files = files.filter(|(path, _)| !self.items.contains(path));
         let new_item = |(path, item_type): (&Path, &str)| ProjectItem {
             item_type: item_type.to_owned(),
             path: path.to_string_lossy().into_owned(),
@@ -129,10 +130,20 @@ impl LoadedProject {
 }
 
 impl Deref for LoadedProject {
-    type Target = EvaluatedProject;
+    type Target = ProjectContents;
 
-    fn deref(&self) -> &EvaluatedProject {
-        &self.project
+    fn deref(&self) -> &ProjectContents {
+        &self.contents
+    }
+}
+
+impl ShownProject for LoadedProject {
+    fn evaluation(&self) -> &EvaluatedProject {
+        &self.contents.evaluation
+    }
+
+    fn shown_items(&self) -> impl Iterator<Item = &ProjectItem> {
+        self.contents.items.iter()
     }
 }
 
@@ -142,10 +153,10 @@ impl ProjectModel for LoadedProject {
             return ProjectChange::Nothing;
         }
         let entry_needed = ProjectChange::Files { paths: vec![self.path.clone()] };
-        if self.project.item_patterns.is_empty() {
+        if self.item_patterns.is_empty() {
             return entry_needed;
         }
-        let patterns = ProjectPatterns::of(&self.path, &self.project);
+        let patterns = ProjectPatterns::of(&self.path, self);
         let not_taken: Vec<&PathBuf> = files.iter().filter(|path| patterns.item_type_of(path).is_none()).collect();
         let folders_of_not_taken = not_taken.iter().filter_map(|path| path.parent());
         if folders.iter().map(PathBuf::as_path).chain(folders_of_not_taken).any(|folder| !patterns.take_files_in(folder)) {
@@ -165,7 +176,7 @@ impl Eq for LoadedProject {}
 impl PartialEq for LoadedProject {
     /// Compares what was evaluated. The files follow from it, so whether they were collected yet makes no difference.
     fn eq(&self, other: &Self) -> bool {
-        self.path == other.path && self.project == other.project
+        self.path == other.path && self.contents == other.contents
     }
 }
 

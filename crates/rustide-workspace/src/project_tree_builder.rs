@@ -18,10 +18,30 @@ use crate::{
 /// The name of a web project's web root folder.
 const WEB_ROOT_FOLDER: &str = "wwwroot";
 
+/// What a tree needs to know of a project: its evaluation, and its items, which a [`LoadedProject`](crate::LoadedProject) keeps apart from that.
+pub(crate) trait ShownProject {
+    /// Returns what was evaluated. Its items may be missing: they are in [`Self::shown_items`].
+    fn evaluation(&self) -> &EvaluatedProject;
+
+    /// Returns the files and folders the project shows.
+    fn shown_items(&self) -> impl Iterator<Item = &ProjectItem>;
+}
+
+impl ShownProject for EvaluatedProject {
+    fn evaluation(&self) -> &EvaluatedProject {
+        self
+    }
+
+    fn shown_items(&self) -> impl Iterator<Item = &ProjectItem> {
+        self.items.iter()
+    }
+}
+
 /// Adds the contents of the project at `project_path` under its node `project_node`: the Dependencies node, the
 /// properties folder, the web root folder, then the other folders and the files, nested as the tree's choice says.
-pub(crate) fn add_project_contents(tree: &mut SolutionTree, project_node: NodeId, project_key: &NodeKey, project_path: &Path, project: &EvaluatedProject) {
-    let mut root = FolderContents::of_project(project_path, project);
+pub(crate) fn add_project_contents(tree: &mut SolutionTree, project_node: NodeId, project_key: &NodeKey, project_path: &Path, shown: &impl ShownProject) {
+    let mut root = FolderContents::of_items(project_path, shown.shown_items());
+    let project = shown.evaluation();
     let rules = tree.file_nesting().rules_for(project_path, project.is_web_project);
     if project.is_sdk_style {
         add_dependencies(tree, project_node, project_key, project);
@@ -41,10 +61,10 @@ pub(crate) fn add_project_contents(tree: &mut SolutionTree, project_node: NodeId
     add_folder_contents(tree, project_node, project_key, &root, rules);
 }
 
-/// Returns the normalized paths of the files that [`add_project_contents`] adds a node for.
-pub(crate) fn project_files(project_path: &Path, project: &EvaluatedProject) -> HashSet<PathBuf> {
+/// Returns the normalized paths of the files that [`add_project_contents`] adds a node for when the project at `project_path` shows `items`.
+pub(crate) fn project_files<'items>(project_path: &Path, items: impl Iterator<Item = &'items ProjectItem>) -> HashSet<PathBuf> {
     let mut files = HashSet::new();
-    let mut pending = vec![FolderContents::of_project(project_path, project)];
+    let mut pending = vec![FolderContents::of_items(project_path, items)];
     while let Some(folder) = pending.pop() {
         files.extend(folder.files.into_iter().map(|file| file.path));
         pending.extend(folder.folders.into_values().map(|(_, _, contents)| contents));
@@ -154,13 +174,13 @@ struct ProjectFile {
 }
 
 impl FolderContents {
-    /// Returns the folders and files at the top of the project at `project_path`, as its items place them.
-    fn of_project(project_path: &Path, project: &EvaluatedProject) -> Self {
+    /// Returns the folders and files at the top of the project at `project_path`, as its `items` place them.
+    fn of_items<'items>(project_path: &Path, items: impl Iterator<Item = &'items ProjectItem>) -> Self {
         let project_folder = project_path.parent().unwrap_or_else(|| Path::new(""));
         let mut root = Self::default();
         // MSBuild takes the temporary file of a save that was cut off for one of the user's (FILECMD-042), and what Rustide itself keeps too (SOLSTATE-002).
         let is_of_the_user = |path: &Path| !is_temporary_file(path) && !is_in_rustide_folder(path);
-        for item in project.items.iter().filter(|item| is_of_the_user(Path::new(&item.path))) {
+        for item in items.filter(|item| is_of_the_user(Path::new(&item.path))) {
             root.add_item(project_folder, item);
         }
         root
