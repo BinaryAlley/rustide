@@ -38,6 +38,7 @@ mod peek_definition_shared_with_agents;
 mod prepared_changes;
 mod reference_hints;
 mod selected_text;
+mod selection_count;
 mod split_editor;
 mod split_editor_edge_cases;
 mod split_editor_other_pane;

@@ -26,6 +26,7 @@ use crate::{
     horizontal_scroll_bar::DrawnScrollBar,
     kept_view::KeptView,
     scrolled_rows::{ScrolledView, TopRow},
+    selection_count::CountedSelections,
     sticky_lines::StickyLine,
     sticky_scroll::{DrawnCaret, lines_state},
 };
@@ -173,6 +174,8 @@ struct KeptPane {
     horizontal_scroll_bar: DrawnScrollBar,
     /// What the last frame showed of the caret beside the sticky lines.
     drawn_caret: DrawnCaret,
+    /// How much is selected in the pane, as it was counted last (SELCOUNT-005).
+    counted_selections: CountedSelections,
     /// The change marks in the vertical scroll bar as they were worked out last.
     scroll_bar_change_marks: ScrollBarMarks,
     /// The zoom box of the pane's bottom bar and the subscription to what it reports.
@@ -215,6 +218,7 @@ impl EditorView {
         self.horizontal_scroll_bar.exchange_drawn(&mut kept.horizontal_scroll_bar);
         mem::swap(&mut self.drawn_caret, &mut kept.drawn_caret);
         self.change_tracking.exchange_scroll_bar_marks(&mut kept.scroll_bar_change_marks);
+        mem::swap(&mut self.counted_selections, &mut kept.counted_selections);
         self.marks.exchange_scroll_bars();
         if let Ok(model) = self.model_mut() {
             kept.view.exchange_with(model);
@@ -408,6 +412,7 @@ impl EditorView {
             geometry: self.geometry,
             horizontal_scroll_bar: DrawnScrollBar::default(),
             drawn_caret: DrawnCaret::default(),
+            counted_selections: CountedSelections::default(),
             scroll_bar_change_marks: ScrollBarMarks::default(),
             zoom_field: Self::new_zoom_field(context),
             hint_height: self.hint_height,

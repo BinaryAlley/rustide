@@ -37,7 +37,6 @@ use rustide_workspace::{RecoveredSave, TextFile};
 use serde_json::{Value, json};
 
 use crate::{
-    caret_position::CaretPositionRoom,
     change_tracking::ChangeTracking,
     classified_ranges::ClassifiedRanges,
     completion_list_view::{EditorCompletion, completion_mode_name},
@@ -59,11 +58,13 @@ use crate::{
     navigation_bar::NavigationBarState,
     peek_definition::PeekSession,
     scrolled_rows::TopRow,
+    selection_count::{CountedSelections, with_selection_count},
     shared_language_document::SharedLanguageDocument,
     split_drag::SplitDrag,
     split_editor::EditorSplit,
     sticky_scroll::DrawnCaret,
     symbol_information::InformationBox,
+    text_room::TextRoom,
     unnecessary_code::UnnecessaryCodeRequests,
 };
 
@@ -113,7 +114,9 @@ pub struct EditorView {
     /// What the last frame showed of the caret, which sticky lines must not come over (STICKY-021).
     pub(crate) drawn_caret: DrawnCaret,
     /// The room of the caret position beside the horizontal scroll bar.
-    pub(crate) caret_position_room: CaretPositionRoom,
+    pub(crate) caret_position_room: TextRoom,
+    /// How much is selected, as it was counted last.
+    pub(crate) counted_selections: CountedSelections,
     /// How much of the bottom bar is left beside everything that may be in it, in logical pixels; less than 0 when that is too much.
     pub(crate) bottom_bar_room: f32,
     /// The settings that the editor follows by itself, as they are now.
@@ -395,7 +398,8 @@ impl EditorView {
                 geometry: None,
                 horizontal_scroll_bar: HorizontalScrollBarPlace::new(context),
                 drawn_caret: DrawnCaret::default(),
-                caret_position_room: CaretPositionRoom::default(),
+                caret_position_room: TextRoom::default(),
+                counted_selections: CountedSelections::default(),
                 bottom_bar_room: 0.0,
                 followed_settings: FollowedSettings::read(context),
                 drag: None,
@@ -1480,6 +1484,7 @@ impl EditorView {
                 })
             }
         };
+        let state = with_selection_count(state, self.model());
         self.with_peek_view(self.with_split(self.with_change_tracking(self.with_fading(self.with_inheritance(self.with_context_menu(state, app))))), app)
     }
 

@@ -48,6 +48,7 @@ mod reference_counting;
 mod reference_hints;
 mod scrolled_rows;
 mod selected_text;
+mod selection_count;
 mod shared_language_document;
 mod split_drag;
 mod split_editor;
@@ -66,6 +67,7 @@ mod symbol_results_columns;
 mod symbol_results_rows;
 mod symbol_results_window;
 mod text_editor;
+mod text_room;
 mod unnecessary_code;
 
 pub use editor_view::EditorView;

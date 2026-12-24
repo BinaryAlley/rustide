@@ -153,6 +153,7 @@ fn options_page_when_it_is_shown_should_mark_the_rows_without_a_setting_as_not_i
             "editor.line-spacing",
             "editor.show-editing-context",
             "editor.show-caret-position",
+            "editor.show-selection-count",
             "editor.show-typing-mode",
             "editor.show-indentation",
             "editor.show-line-endings",

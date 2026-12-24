@@ -25,6 +25,7 @@ use crate::{
     editor_commands::{KEY_CONTEXT, document_editor, target_editor},
     editor_view::report,
     embedded_editor::{EmbeddedEditor, EmbeddedStrip},
+    selection_count::with_selection_count,
     split_editor::{EditorSplit, SplitPane},
 };
 
@@ -496,7 +497,7 @@ impl EditorView {
         let (snapshot, display) = (model.snapshot(), model.outlining().display_map());
         let visible: Vec<Cow<'_, str>> = self.lines_in_sight(model).into_iter().filter_map(|line| snapshot.line_text(line)).collect();
         let number = |line: LineIndex| line.get().saturating_add(1);
-        json!({
+        let state = json!({
             "path": path,
             "status": "ready",
             "textFrom": if self.follows_document() { "document" } else { "file" },
@@ -510,7 +511,8 @@ impl EditorView {
             "firstVisibleLine": number(display.line_of_row(self.first_uncovered_row())),
             "definitionLines": self.marked_block_lines().map(|(first, last)| json!([number(first), number(last)])),
             "visibleText": visible.join("\n"),
-        })
+        });
+        with_selection_count(state, Some(model))
     }
 }
 

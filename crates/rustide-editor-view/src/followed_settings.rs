@@ -23,6 +23,7 @@ use crate::{
     editor_geometry::{EditorGeometry, InheritanceMarginPlace},
     line_spacing::LINE_SPACING,
     overwrite_mode::SHOW_TYPING_MODE,
+    selection_count::SHOW_SELECTION_COUNT,
     sticky_settings::{STICKY_SCROLL, StickySettings, register_sticky_settings},
 };
 
@@ -127,6 +128,8 @@ pub(crate) enum EditorSwitch {
     ShowLineEndings,
     /// [`STICKY_SCROLL`].
     StickyScroll,
+    /// [`SHOW_SELECTION_COUNT`].
+    ShowSelectionCount,
     /// [`SHOW_TYPING_MODE`].
     ShowTypingMode,
 }
@@ -147,6 +150,7 @@ impl EditorSwitch {
         Self::ShowIndentation,
         Self::ShowLineEndings,
         Self::StickyScroll,
+        Self::ShowSelectionCount,
         Self::ShowTypingMode,
     ];
 
@@ -166,6 +170,7 @@ impl EditorSwitch {
             Self::ShowIndentation => &SHOW_INDENTATION,
             Self::ShowLineEndings => &SHOW_LINE_ENDINGS,
             Self::StickyScroll => &STICKY_SCROLL,
+            Self::ShowSelectionCount => &SHOW_SELECTION_COUNT,
             Self::ShowTypingMode => &SHOW_TYPING_MODE,
         }
     }

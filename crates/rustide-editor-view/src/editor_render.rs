@@ -17,7 +17,7 @@ use rustide_user_interface::{
 
 use crate::{
     EditorView,
-    caret_position::caret_position_text,
+    caret_position::{caret_position_text, longest_caret_position},
     change_tracking::{FrameChangeMark, ScrollBarChangeMark, ScrollBarLayout},
     completion_commands::OPEN_LIST_KEY_CONTEXT,
     editor_commands::{KEY_CONTEXT, ZOOM_PRESET_COMMANDS},
@@ -207,6 +207,7 @@ impl EditorView {
     pub(crate) fn render_pane(&mut self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> Vec<AnyElement> {
         let mut pane = vec![self.render_text_area(theme, window, context)];
         self.place_horizontal_scroll_bar(theme, window);
+        self.follow_selection_count(theme, window);
         if let Some(model) = self.model() {
             pane.extend(self.render_bars(model, theme, window, context));
         }
@@ -294,7 +295,7 @@ impl EditorView {
         ];
         let context: f32 =
             items.into_iter().filter(|(item, _)| self.followed_settings.shows_in_bottom_bar(*item)).map(|(_, item_width)| item_width + gap).sum();
-        width - metrics.zoom_box_width.get() - gap - context - self.typing_mode_room(theme, window)
+        width - metrics.zoom_box_width.get() - gap - context - self.typing_mode_room(theme, window) - self.selection_count_room(theme, window)
     }
 
     /// Decides whether the horizontal scroll bar is in this frame, where, and how much room the caret position beside it takes (EDITOR-039, EDITOR-136).
@@ -305,7 +306,7 @@ impl EditorView {
         let (line_count, widest_columns) = (model.snapshot().line_count(), model.widest_columns());
         self.bottom_bar_room = room;
         self.horizontal_scroll_bar.draw(is_shown, room, &theme.metrics);
-        self.caret_position_room.fit(line_count, widest_columns, theme, window);
+        self.caret_position_room.fit(longest_caret_position(line_count, widest_columns), theme, window);
     }
 
     /// Returns what is under the text: the horizontal scroll bar, while it is shown, in a row of its own when the setting or the room says so, and the bottom
@@ -329,7 +330,7 @@ impl EditorView {
         vec![row.into_any_element(), self.render_bottom_bar(empty(), model, theme, window, context)]
     }
 
-    /// Returns the bottom bar with `middle` between its left items and the caret position.
+    /// Returns the bottom bar with `middle` between its left items and those that tell about the text.
     fn render_bottom_bar(&self, middle: AnyElement, model: &EditorModel, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> AnyElement {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
@@ -396,10 +397,11 @@ impl EditorView {
                 .child(text)
                 .into_any_element()
         });
+        let selection_count = self.render_selection_count(model);
         let typing_mode = self.render_typing_mode(model, theme, window);
         let indentation = shows(EditorSwitch::ShowIndentation).then(|| boxed("editor-indentation", model.settings().indentation.short_name()));
         let line_ending = shows(EditorSwitch::ShowLineEndings).then(|| boxed("editor-line-ending", model.line_ending().name()));
-        position.into_iter().chain(typing_mode).chain(indentation).chain(line_ending).collect()
+        selection_count.into_iter().chain(position).chain(typing_mode).chain(indentation).chain(line_ending).collect()
     }
 
     /// Opens the zoom list under the zoom box (EDITOR-042).

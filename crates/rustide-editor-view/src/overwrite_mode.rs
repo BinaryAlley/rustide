@@ -75,7 +75,7 @@ impl EditorView {
     /// Returns the item, a box that says what typing does to the text of `model` and switches when it is clicked, or `None` when it is not shown or the bar
     /// is too narrow for it (OVERWRITE-030).
     pub(crate) fn render_typing_mode(&self, model: &EditorModel, theme: &Theme, window: &Window) -> Option<AnyElement> {
-        let width = self.typing_mode_text_width(theme, window).filter(|_| self.bottom_bar_room >= 0.0)?;
+        let width = self.typing_mode_text_width(theme, window).filter(|_| self.bottom_bar_room + self.selection_count_room(theme, window) >= 0.0)?;
         let mode = model.typing_mode();
         let tooltip = match mode {
             TypingMode::Inserting => "Typing inserts. Click to overwrite instead.",

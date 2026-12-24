@@ -17,6 +17,7 @@ use crate::{
     overwrite_mode::SHOW_TYPING_MODE,
     peek_definition::OPEN_DEFINITION_IN_PEEK_VIEW,
     selected_text::SHOW_SELECTION_MATCHES,
+    selection_count::SHOW_SELECTION_COUNT,
     sticky_settings::{MAXIMUM_STICKY_LINES, PREFERENCE_CHOICES, STICKY_LINES_TO_PREFER, STICKY_SCROLL},
     symbol_navigation::{ENABLE_GO_TO_DEFINITION_ON_CLICK, GO_TO_DEFINITION_CLICK_MODIFIER},
 };
@@ -157,7 +158,7 @@ fn display_rows() -> Vec<OptionsItem> {
 fn editing_context_rows() -> Vec<OptionsItem> {
     vec![
         OptionsItem::Setting(OptionsSetting::check_box(&SHOW_CARET_POSITION, "Line/Col").harmless_for_agents()),
-        OptionsItem::Setting(OptionsSetting::planned("Selections")),
+        OptionsItem::Setting(OptionsSetting::check_box(&SHOW_SELECTION_COUNT, "Selections").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::check_box(&SHOW_TYPING_MODE, "Insert/Overwrite").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::check_box(&SHOW_INDENTATION, "Tab/Space").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::check_box(&SHOW_LINE_ENDINGS, "Line endings").harmless_for_agents()),
