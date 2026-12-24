@@ -338,6 +338,21 @@ THEMEDARK-309 and THEMEDARK-310.
 
 1. What happens to a click in the margin of a line without code?
 2. How do the lists for the kind of condition and the comparison look when they are open, and what is in them?
+   **Observed 2026-12-25** (dark theme, 100%; captures in `plan/inspiration/observer-2026-12-25/`):
+   - **Kinds**: Conditional Expression, Hit Count, Filter (2026-12-25-00-45-49.png).
+   - **Comparisons**: of an expression "Is true" and "When changed" (2026-12-25-00-46-18.png); of the hit count "=", "Is a
+     multiple of" and ">=" (2026-12-25-00-46-28.png); of a filter only "Is true" (2026-12-25-00-46-43.png). This matches what
+     BREAKPOINT-032 infers.
+   - **The box for the text** shows an example that fits the kind while it is empty: for an expression `x == 5`, for the hit
+     count `5`, for a filter a thread by number or by name.
+   - **Look**: the list opens directly below its box and is as wide as it, 173 px for the kinds and 123 px for the
+     comparisons, with rows of 20 px, fill #2E2E2E and a border of 1 px #424242. The chosen row has the fill #3D3D3D and a
+     border of 1 px #808080.
+   - **Keys**: Enter takes over the text, which then shows as a link with a cross, and "Saved" beside it for a moment
+     (2026-12-25-00-46-50.png). This matches what BREAKPOINT-033 infers. Esc in an open list or an empty box drops the new
+     condition and clears the check box Conditions; another Esc closes the settings, which matches BREAKPOINT-036.
+   - **A second condition** begins with "And" before its kind. After an expression it is offered as a hit count at first
+     (2026-12-25-00-46-53.png).
 3. What does the arrow in the search box of the Breakpoints window open? No capture shows it open, so the box has none.
 4. How does the dialog of Edit labels... look? No capture shows it. Default: as BREAKPOINT-069 says.
 5. What do Undo and Redo of the window take back? The captures show them only dimmed. Default: they stay in the
