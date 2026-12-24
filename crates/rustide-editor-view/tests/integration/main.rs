@@ -7,6 +7,7 @@ mod closed_documents;
 mod completion_list_view;
 mod corner_box;
 mod csharp_options;
+mod editing_settings;
 mod editor_context_menu;
 mod editor_fixture;
 mod editor_options;

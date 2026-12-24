@@ -31,8 +31,8 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
   |---|---|---|---|---|---|---|
   | Settings | Drag and drop text editing | check box | on | — | selected text can be dragged to another place | **differs**: not there yet |
-  | Settings | Select subword on double click | check box | off | — | takes a part of a name with capitals inside it, not all of it | as off (EDITOR-060) |
-  | Settings | Cut or Copy the current line without selection | check box | on | — | — | as on (EDITOR-071) |
+  | Settings | Select subword on double click | check box | off | — | takes a part of a name with capitals inside it, not all of it | `editor.select-subword-on-double-click` (EDITOR-060) |
+  | Settings | Cut or Copy the current line without selection | check box | on | — | — | `editor.cut-or-copy-line-without-selection` (EDITOR-071) |
   | Settings | Automatic delimiter highlighting | check box | on | — | marks the brackets that belong together | **differs**: not there yet |
   | Settings | Track changes | check box as a heading | on | — | marks changed lines in the margin | as on (EDITOR-007) |
   | Settings > Track changes | Tracking mode | list | Git changes | Git changes, File changes (documentation) | — | `editor.change-tracking-mode` (EDITOR-007, EDITOR-133 to EDITOR-135) |
@@ -52,7 +52,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Display | View bidirectional text control characters | check box | on | — | shows characters that turn the direction of the text, with which code can be made to look like something else | not decided |
   | Display | View zero-width characters | check box | off | — | — | not decided |
   | Display | Enable brace pair colorization | check box | off | — | each level of braces in its own color | as off (THEMEDARK-069) |
-  | Display | Automatically surround selections when typing quotes or brackets | check box | on | — | — | as on (EDITOR-124 and question 35 there) |
+  | Display | Automatically surround selections when typing quotes or brackets | check box | on | — | — | `editor.surround-selections` (EDITOR-124 and question 35 there) |
   | Display | Selection margin | check box | on | — | — | as on (EDITOR-009) |
   | Display | Indicator margin | check box | on | — | the strip for breakpoints and bookmarks | as on (EDITOR-003) |
   | Display | Highlight current line | check box | on | — | — | `editor.highlight-current-line` (EDITOR-032) |

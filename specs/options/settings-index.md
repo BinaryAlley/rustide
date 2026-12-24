@@ -35,8 +35,8 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Font | [Environment > Fonts and Colors](pages/environment.md), OPTENV-007 | EDITOR-026 | Cascadia Mono | Cascadia Mono | fixed in the spec | — |
 | Editor | Font size | [Environment > Fonts and Colors](pages/environment.md), OPTENV-007 | EDITOR-026 | 10 | 10 | fixed in the spec | — |
 | Editor | Drag and drop text editing | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | out of scope in text-editor.md |
-| Editor | Select subword on double click | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-060 | off | off | fixed in the spec | — |
-| Editor | Cut or Copy the current line without selection | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-071 | on | on | fixed in the spec | — |
+| Editor | Select subword on double click | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-060 | off | off | setting exists | `editor.select-subword-on-double-click` |
+| Editor | Cut or Copy the current line without selection | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-071 | on | on | setting exists | `editor.cut-or-copy-line-without-selection` |
 | Editor | Apply Cut or Copy to blank lines when there is no selection | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | EDITOR-071 | on | on | fixed in the spec | for each language |
 | Editor | Automatic delimiter highlighting | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | — |
 | Editor | Track changes | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007 | on | on | fixed in the spec | — |
@@ -47,7 +47,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | View whitespace | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | MENUBAR-031 | — | off | behavior missing | the menu row exists and is red |
 | Editor | View bidirectional text control characters | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | protects against code that looks like something else |
 | Editor | View zero-width characters | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | off | behavior missing | — |
-| Editor | Automatically surround selections when typing quotes or brackets | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-124 | on | on | fixed in the spec | — |
+| Editor | Automatically surround selections when typing quotes or brackets | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-124 | on | on | setting exists | `editor.surround-selections` |
 | Editor | Selection margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-009 | on | on | fixed in the spec | — |
 | Editor | Indicator margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-003 | on | on | fixed in the spec | — |
 | Editor | Highlight current line | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-032 | on | on | setting exists | `editor.highlight-current-line` |

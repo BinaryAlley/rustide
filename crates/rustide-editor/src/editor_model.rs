@@ -17,10 +17,12 @@ use rustide_text::{
 use crate::{
     BracketPair, ClassificationMap, ClassificationToUpdate, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider,
     LineMeasuring, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining, PaneCarets, PreparedChange, ReferenceHints, RegionIndex, SavePoint,
-    Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion, TextToChange, UpdatedClassification, VirtualSpace, ZoomLevel,
+    Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion, TextToChange, TypingOverSelection, UpdatedClassification, VirtualSpace,
+    ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{
-        first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_deletion_end, word_left, word_right,
+        first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_deletion_end, word_left, word_part_around,
+        word_right,
     },
     caret_steps::home_offset,
     classification_to_update::{moved_by_meaning, moved_to_current},
@@ -75,6 +77,8 @@ pub struct EditorModel {
     inserted_pairs: Vec<InsertedPair>,
     /// Where Enter between braces puts the `{` (EDITOR-127).
     opening_brace_style: OpeningBraceStyle,
+    /// What an opening character typed over a selection does with it (EDITOR-124).
+    typing_over_selection: TypingOverSelection,
 }
 
 impl EditorModel {
@@ -109,6 +113,7 @@ impl EditorModel {
             bracket_pairs: &[],
             inserted_pairs: Vec::new(),
             opening_brace_style: OpeningBraceStyle::default(),
+            typing_over_selection: TypingOverSelection::default(),
         }
     }
 
@@ -373,6 +378,14 @@ impl EditorModel {
     pub fn select_word_at(&mut self, offset: ByteOffset) {
         let snapshot = self.buffer.snapshot();
         let (start, end) = word_around(&snapshot, snapshot.floor_to_character(offset));
+        self.set_selection(Selection::new(start, end));
+    }
+
+    /// Selects the part of the name that the character after `offset` is in, such as `Name` in `fileName`, as a double click does with the setting for it.
+    /// Where there is no name it selects what [`Self::select_word_at`] does (EDITOR-060).
+    pub fn select_word_part_at(&mut self, offset: ByteOffset) {
+        let snapshot = self.buffer.snapshot();
+        let (start, end) = word_part_around(&snapshot, snapshot.floor_to_character(offset));
         self.set_selection(Selection::new(start, end));
     }
 
@@ -1472,6 +1485,11 @@ impl EditorModel {
         self.settings.should_show_structure_guides = false;
     }
 
+    /// Sets what an opening character does when it is typed over a selection (EDITOR-124).
+    pub const fn set_typing_over_selection(&mut self, typing_over_selection: TypingOverSelection) {
+        self.typing_over_selection = typing_over_selection;
+    }
+
     /// Goes through the next `count` steps of the history in `direction`, and returns the last of them. What has another side to take over goes there, and the
     /// steps between change the text together.
     fn go_through_history(&mut self, direction: HistoryDirection, count: usize) -> Result<Option<UndoEntry>, EditorError> {
@@ -2075,7 +2093,11 @@ impl EditorModel {
                 continue;
             }
             match pair {
-                Some(_) if !selection.is_empty() && wraps_selection(&snapshot, selection, &self.followers.classifications) => {
+                Some(_)
+                    if self.typing_over_selection == TypingOverSelection::Surrounds
+                        && !selection.is_empty()
+                        && wraps_selection(&snapshot, selection, &self.followers.classifications) =>
+                {
                     wrapped.push(index);
                     edits.push(CaretEdit::opening(selection, typed.clone()));
                 }

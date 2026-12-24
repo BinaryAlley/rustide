@@ -133,10 +133,13 @@ fn options_page_when_it_is_shown_should_mark_the_rows_without_a_setting_as_not_i
     assert_eq!(
         working,
         [
+            "editor.select-subword-on-double-click",
+            "editor.cut-or-copy-line-without-selection",
             "editor.change-tracking-mode",
             "editor.enable-go-to-definition-on-click",
             "editor.go-to-definition-click-modifier",
             "editor.open-definition-in-peek-view",
+            "editor.surround-selections",
             "editor.highlight-current-line",
             "editor.show-structure-guide-lines",
             "editor.show-selection-matches",

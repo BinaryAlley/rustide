@@ -48,7 +48,7 @@ use crate::{
     editor_navigation::NavigationReport,
     embedded_editor::{Embedding, FollowedText},
     failed_requests::FailedRequests,
-    followed_settings::FollowedSettings,
+    followed_settings::{EditorSwitch, FollowedSettings},
     go_to_line::GoToLineForm,
     horizontal_scroll_bar::HorizontalScrollBarPlace,
     inheritance_margin::InheritanceMargin,
@@ -1033,6 +1033,7 @@ impl EditorView {
     /// Returns why the action could not run: the file is not open, an argument is missing or wrong, or the edit was
     /// rejected.
     pub(crate) fn run_editor_action(&mut self, action: EditorAction, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_something_to_take(action)?;
         let page = self.rows_of_caret_page();
         let first_row = self.first_whole_row().get();
         let anchor = self.outlining_anchor(action, arguments);
@@ -1066,6 +1067,16 @@ impl EditorView {
         };
         self.follow_action(version, report, anchor, context);
         Ok(())
+    }
+
+    /// Refuses `action` when it is Cut or Copy, nothing is selected, and the setting does not let them take the line of the caret (EDITOR-071).
+    fn check_something_to_take(&self, action: EditorAction) -> Result<(), String> {
+        let takes_selection = matches!(action, EditorAction::Edit(EditAction::Cut | EditAction::Copy));
+        if !takes_selection || self.followed_settings.is_on(EditorSwitch::CutOrCopyLineWithoutSelection) {
+            return Ok(());
+        }
+        let is_nothing_selected = self.model().is_some_and(|model| model.selections().all().all(|selection| selection.is_empty()));
+        if is_nothing_selected { Err("Nothing is selected.".to_owned()) } else { Ok(()) }
     }
 
     /// Brings everything that follows the text and the caret up to date after an action that found the text at `version`: the navigation history, which hears

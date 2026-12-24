@@ -601,6 +601,54 @@ fn toggle_all_and_stop_outlining_when_called_should_set_every_region() {
     assert!(!editor.toggle_outlining_at_line(LineIndex::new(4)));
 }
 
+/// Covers EDITOR-060: the part that the character after the place is in, the last one at the end of the line, and what separates parts by itself.
+#[test]
+fn select_word_part_at_when_a_name_has_parts_should_select_the_one_at_the_place() {
+    // Arrange
+    let text = "a.ReadXMLFile__name2 = \u{c9}t\u{e9}Ma\nlast";
+    let cases = [
+        ("the start of a name", "ReadXML", 0, "Read"),
+        ("the last letter of a part", "dXML", 0, "Read"),
+        ("the first letter of a part", "XML", 0, "XML"),
+        ("the last capital before another part", "LFile", 0, "XML"),
+        ("the capital that starts a part", "File", 0, "File"),
+        ("what is between two parts", "__name", 1, "__"),
+        ("a digit", "2 =", 0, "name2"),
+        ("a letter that takes two bytes", "\u{e9}Ma", 0, "\u{c9}t\u{e9}"),
+        ("inside a letter that takes two bytes", "\u{e9}Ma", 1, "\u{c9}t\u{e9}"),
+        ("the end of a line", "\nlast", 0, "Ma"),
+        ("punctuation", ".Read", 0, "."),
+        ("a space", " =", 0, " "),
+        ("a name without parts", "ast", 0, "last"),
+        ("the end of the text", "last", 4, "last"),
+    ];
+
+    for (case, at, inside, expected) in cases {
+        let mut editor = model(text);
+        let place = text.find(at).expect("the text has the place") + inside;
+
+        // Act
+        editor.select_word_part_at(ByteOffset::new(place));
+
+        // Assert
+        let selected = editor.selection().range();
+        assert_eq!(text.get(selected.start.get()..selected.end.get()), Some(expected), "{case}");
+    }
+}
+
+/// Covers EDITOR-060.
+#[test]
+fn select_word_part_at_when_there_is_no_text_should_select_nothing() {
+    // Arrange
+    let mut editor = model("");
+
+    // Act
+    editor.select_word_part_at(ByteOffset::new(3));
+
+    // Assert
+    assert_eq!(editor.selection(), caret(0));
+}
+
 /// Covers EDITOR-020.
 #[test]
 fn show_and_hide_structure_guides_when_called_should_change_nothing_but_the_guides() {

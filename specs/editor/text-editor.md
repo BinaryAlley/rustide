@@ -592,7 +592,11 @@ All keys below are the documented defaults of the General profile (public docume
 - **EDITOR-059** — Clicking in the text places the caret at the nearest character boundary and clears the selection.
   Dragging selects from the press point to the pointer, scrolling the view when the pointer leaves it (inferred).
 - **EDITOR-060** — Double-clicking a word selects the whole word (public documentation: the "Select subword on double
-  click" option, off unless chosen, makes it select part of a word instead).
+  click" option, off unless chosen, makes it select part of a word instead). That option is the setting
+  `editor.select-subword-on-double-click`, off by default (OPTEDITOR-001). With it the double click selects the part of
+  the name that the character under the pointer is in: a name has the parts that the completion list knows
+  (COMPLETION-040), so `ReadXMLFile_name2` has `Read`, `XML`, `File` and `name2`. What stands between two parts, such as
+  `_`, belongs to neither and is selected by itself. Spaces and punctuation are selected as without the setting (decision).
 - **EDITOR-061** — Shift+click extends the selection from its anchor to the clicked point (inferred).
 - **EDITOR-062** — Clicking in the selection margin selects the line; dragging there selects lines (EDITOR-009).
 - **EDITOR-063** — Shift+Alt with arrows, and Alt with a drag, make a column selection: one selection on each line
@@ -641,7 +645,9 @@ All keys below are the documented defaults of the General profile (public docume
   Pasting such a line inserts it as a whole line above the caret's line (inferred; question 14). *Confirmed (operator,
   2026-12-17):* with the caret in the middle of another line, Ctrl+V puts the copied line above the caret's line,
   whole, without splitting the caret's line. The caret stays at the same place in its own line, which moves down by
-  one (inferred).
+  one (inferred). The option is the setting `editor.cut-or-copy-line-without-selection` (OPTEDITOR-001). While it is
+  off, both commands refuse with a message when nothing is selected, and leave the text and the clipboard as they are;
+  Ctrl+L (EDITOR-072) is about the line and takes it still (decision).
 - **EDITOR-072** — Ctrl+L cuts the caret's line, and Ctrl+Shift+L deletes it.
 
 ### Automatic closing of brackets and quotes
@@ -667,7 +673,9 @@ several (inferred), and through automation as well as from the keyboard, since t
   selection, its closer after it, wherever the selection starts and ends and whatever follows it. The wrapped text
   stays selected, now between the two characters (inferred). Inside a comment, string, character literal or inactive
   code nothing is paired, and the typed character replaces the selection as EDITOR-064 says (inferred). With several
-  selections, each is wrapped (inferred).
+  selections, each is wrapped (inferred). The setting `editor.surround-selections`, on by default, says whether a
+  selection is wrapped; while it is off, the typed character replaces the selection everywhere, without a closer, and
+  pairs are inserted at an empty selection as before (OPTEDITOR-001; decision).
 - **EDITOR-125** — **Stepping over the closer**: while the caret is between an opening character and the closer that
   EDITOR-124 inserted, typing that closer moves the caret past it instead of inserting another (operator). The pair is
   remembered from its insertion until the caret leaves the text between the two characters (by a click, a movement or

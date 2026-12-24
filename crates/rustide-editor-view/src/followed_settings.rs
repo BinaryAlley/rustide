@@ -14,9 +14,31 @@ use std::mem;
 
 use gpui::{App, Context, Subscription};
 use rustide_commands::{CommandError, CommandId};
+use rustide_editor::TypingOverSelection;
 use rustide_user_interface::{Setting, SettingsRegistry};
 
 use crate::EditorView;
+
+/// Whether a double click selects a part of a name (EDITOR-060).
+pub(crate) const SELECT_SUBWORD_ON_DOUBLE_CLICK: Setting<bool> = Setting {
+    name: "editor.select-subword-on-double-click",
+    default: false,
+    description: "Whether a double click selects the part of the name under the pointer instead of the whole name.",
+};
+
+/// Whether Cut and Copy take the line of the caret when nothing is selected (EDITOR-071).
+pub(crate) const CUT_OR_COPY_LINE_WITHOUT_SELECTION: Setting<bool> = Setting {
+    name: "editor.cut-or-copy-line-without-selection",
+    default: true,
+    description: "Whether Cut and Copy take the line of the caret when nothing is selected.",
+};
+
+/// Whether a quote or bracket typed over a selection goes around it (EDITOR-124).
+pub(crate) const SURROUND_SELECTIONS: Setting<bool> = Setting {
+    name: "editor.surround-selections",
+    default: true,
+    description: "Whether a quote or bracket typed over a selection is put around it with its closer.",
+};
 
 /// Whether the line of the caret has a box around it (EDITOR-032).
 pub(crate) const HIGHLIGHT_CURRENT_LINE: Setting<bool> =
@@ -29,6 +51,12 @@ pub(crate) const SHOW_STRUCTURE_GUIDE_LINES: Setting<bool> =
 /// A setting that is on or off and that every open editor follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EditorSwitch {
+    /// [`SELECT_SUBWORD_ON_DOUBLE_CLICK`].
+    SelectSubwordOnDoubleClick,
+    /// [`CUT_OR_COPY_LINE_WITHOUT_SELECTION`].
+    CutOrCopyLineWithoutSelection,
+    /// [`SURROUND_SELECTIONS`].
+    SurroundSelections,
     /// [`HIGHLIGHT_CURRENT_LINE`].
     HighlightCurrentLine,
     /// [`SHOW_STRUCTURE_GUIDE_LINES`].
@@ -37,11 +65,20 @@ pub(crate) enum EditorSwitch {
 
 impl EditorSwitch {
     /// Every switch.
-    const ALL: &[Self] = &[Self::HighlightCurrentLine, Self::ShowStructureGuideLines];
+    const ALL: &[Self] = &[
+        Self::SelectSubwordOnDoubleClick,
+        Self::CutOrCopyLineWithoutSelection,
+        Self::SurroundSelections,
+        Self::HighlightCurrentLine,
+        Self::ShowStructureGuideLines,
+    ];
 
     /// Returns its setting.
     const fn setting(self) -> &'static Setting<bool> {
         match self {
+            Self::SelectSubwordOnDoubleClick => &SELECT_SUBWORD_ON_DOUBLE_CLICK,
+            Self::CutOrCopyLineWithoutSelection => &CUT_OR_COPY_LINE_WITHOUT_SELECTION,
+            Self::SurroundSelections => &SURROUND_SELECTIONS,
             Self::HighlightCurrentLine => &HIGHLIGHT_CURRENT_LINE,
             Self::ShowStructureGuideLines => &SHOW_STRUCTURE_GUIDE_LINES,
         }
@@ -106,5 +143,7 @@ impl EditorView {
         } else {
             model.hide_structure_guides();
         }
+        let surrounds = settings.is_on(EditorSwitch::SurroundSelections);
+        model.set_typing_over_selection(if surrounds { TypingOverSelection::Surrounds } else { TypingOverSelection::Replaces });
     }
 }

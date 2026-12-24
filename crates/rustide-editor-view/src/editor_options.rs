@@ -8,7 +8,9 @@ use rustide_user_interface::{
 
 use crate::{
     change_tracking::CHANGE_TRACKING_MODE,
-    followed_settings::{HIGHLIGHT_CURRENT_LINE, SHOW_STRUCTURE_GUIDE_LINES},
+    followed_settings::{
+        CUT_OR_COPY_LINE_WITHOUT_SELECTION, HIGHLIGHT_CURRENT_LINE, SELECT_SUBWORD_ON_DOUBLE_CLICK, SHOW_STRUCTURE_GUIDE_LINES, SURROUND_SELECTIONS,
+    },
     peek_definition::OPEN_DEFINITION_IN_PEEK_VIEW,
     selected_text::SHOW_SELECTION_MATCHES,
     symbol_navigation::{ENABLE_GO_TO_DEFINITION_ON_CLICK, GO_TO_DEFINITION_CLICK_MODIFIER},
@@ -48,8 +50,10 @@ pub(crate) fn register_editor_options(app: &mut App) -> Result<(), CommandError>
 fn settings_rows() -> Vec<OptionsItem> {
     vec![
         OptionsItem::Setting(OptionsSetting::planned("Drag and drop text editing")),
-        OptionsItem::Setting(OptionsSetting::planned("Select subword on double click")),
-        OptionsItem::Setting(OptionsSetting::planned("Cut or Copy the current line without selection")),
+        OptionsItem::Setting(OptionsSetting::check_box(&SELECT_SUBWORD_ON_DOUBLE_CLICK, "Select subword on double click").harmless_for_agents()),
+        OptionsItem::Setting(
+            OptionsSetting::check_box(&CUT_OR_COPY_LINE_WITHOUT_SELECTION, "Cut or Copy the current line without selection").harmless_for_agents(),
+        ),
         OptionsItem::Setting(OptionsSetting::planned("Automatic delimiter highlighting")),
         OptionsItem::Group { heading: Some(OptionsHeading::CheckBox(OptionsSetting::planned("Track changes"))), items: change_tracking_rows() },
         OptionsItem::Setting(OptionsSetting::planned("Auto-detect UTF-8 encoding without signature")),
@@ -97,7 +101,9 @@ fn display_rows() -> Vec<OptionsItem> {
         OptionsItem::Setting(OptionsSetting::planned("View bidirectional text control characters")),
         OptionsItem::Setting(OptionsSetting::planned("View zero-width characters")),
         OptionsItem::Setting(OptionsSetting::planned("Enable brace pair colorization")),
-        OptionsItem::Setting(OptionsSetting::planned("Automatically surround selections when typing quotes or brackets")),
+        OptionsItem::Setting(
+            OptionsSetting::check_box(&SURROUND_SELECTIONS, "Automatically surround selections when typing quotes or brackets").harmless_for_agents(),
+        ),
         OptionsItem::Setting(OptionsSetting::planned("Selection margin")),
         OptionsItem::Setting(OptionsSetting::planned("Indicator margin")),
         OptionsItem::Setting(OptionsSetting::check_box(&HIGHLIGHT_CURRENT_LINE, "Highlight current line").harmless_for_agents()),

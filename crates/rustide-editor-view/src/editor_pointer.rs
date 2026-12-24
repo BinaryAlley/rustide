@@ -1,10 +1,10 @@
 //! The editor's mouse handling: placing the caret, selecting by dragging, clicking outlining glyphs, the scroll bar
 //! and the wheel (EDITOR-014, EDITOR-040, EDITOR-044, EDITOR-059 to EDITOR-062, EDITOR-096, EDITOR-104).
 
-use gpui::{Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window, px};
+use gpui::{Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Window, point, px};
 use rustide_commands::CommandArguments;
 use rustide_editor::{EditorModel, Selection, ZoomLevel};
-use rustide_text::LineIndex;
+use rustide_text::{ByteOffset, LineIndex};
 use rustide_user_interface::CommandDispatcher;
 
 use crate::{
@@ -13,6 +13,7 @@ use crate::{
     editor_geometry::{EditorArea, scroll_for_thumb, to_count, to_float, vertical_thumb},
     editor_navigation::NavigationReport,
     editor_view::{PointerDrag, report},
+    followed_settings::EditorSwitch,
     peek_definition::PEEK_DEFINITION,
     symbol_navigation::GO_TO_DEFINITION,
 };
@@ -186,12 +187,24 @@ impl EditorView {
         }
         self.drag = Some(PointerDrag::Text);
         let anchor = match (event.click_count, event.modifiers.shift) {
-            (2, _) => return self.select_with(context, |model| model.select_word_at(offset)),
+            (2, _) => return self.select_word(event.position, offset, context),
             (count, _) if count >= 3 => return self.select_with(context, |model| model.select_line_at(offset)),
             (_, true) => self.model().map_or(offset, |model| model.selection().anchor),
             (_, false) => offset,
         };
         self.set_selection(Selection::new(anchor, offset), context)
+    }
+
+    /// Selects the word at `offset`, the place in the text nearest to `position`, or with the setting for it the part of the name whose character is under the
+    /// pointer (EDITOR-060).
+    fn select_word(&mut self, position: Point<Pixels>, offset: ByteOffset, context: &mut Context<'_, Self>) -> Result<(), String> {
+        if !self.followed_settings.is_on(EditorSwitch::SelectSubwordOnDoubleClick) {
+            return self.select_with(context, |model| model.select_word_at(offset));
+        }
+        // The place nearest to the right half of a character is behind it, which can be in the next part.
+        let half_character = px(self.geometry.map_or(0.0, |geometry| geometry.character_width / 2.0));
+        let pointed = self.offset_at(point(position.x - half_character, position.y)).unwrap_or(offset);
+        self.select_with(context, |model| model.select_word_part_at(pointed))
     }
 
     /// Extends the selection to the text at `position`.
