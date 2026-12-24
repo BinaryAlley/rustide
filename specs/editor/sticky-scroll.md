@@ -29,7 +29,8 @@ Each requirement names its source: **documented** (public documentation), **oper
   file, which has no block, do not stay; neither do collapsed blocks nor a block whose first line is only its brace
   (decision). When several blocks begin in one line, that line stays once, for as long as the longest of them.
 - **STICKY-003** — A sticky line is pushed out by the end of its block (operator): once the last line of the block comes up
-  against it, it moves up with that line, under the sticky lines above it, until it is gone.
+  against it, it moves up with that line, under the sticky lines above it, until it is gone. Where that last line is the first
+  one of the next block, as in `} else {`, it pushes the sticky line out from below and takes its place (decision).
 - **STICKY-004** — There are never more sticky lines than the maximum of the setting (STICKY-031), and they never take more
   than half of the whole rows of the text area, rounded down (documented). In a text area of one row there is none.
 - **STICKY-005** — When there would be more, the setting says which are left out (documented). *Prefer outer scopes* keeps

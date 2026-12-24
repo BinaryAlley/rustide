@@ -162,6 +162,19 @@ impl EditorFrame {
         frame
     }
 
+    /// Works out the text of `rows` of `model` alone, without the carets, the selection and the marks of the lines, each with its top in the frame in place of
+    /// the one that it has in the text (STICKY-011).
+    pub(crate) fn of_lines_alone(model: &EditorModel, geometry: &EditorGeometry, viewport: Viewport, rows: &[(DisplayRow, f32)]) -> Self {
+        let input = FrameInput { model, snapshot: model.snapshot(), geometry, viewport };
+        let mut whole = Self::default();
+        for (row, _) in rows {
+            whole.add_row(&input, *row);
+        }
+        let with_places = whole.rows.into_iter().zip(rows);
+        let placed = with_places.map(|(row, (_, top))| FrameRow { top: *top, is_caret_line: false, collapsed_box: None, ..row });
+        Self { rows: placed.collect(), ..Self::default() }
+    }
+
     /// Adds the hint above `row`. It begins at the column where the declaration begins (REFHINT-003).
     fn add_hint(&mut self, input: &FrameInput<'_>, row: DisplayRow) {
         let FrameInput { model, snapshot, geometry, viewport } = input;

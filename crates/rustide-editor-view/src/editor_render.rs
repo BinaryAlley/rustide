@@ -36,6 +36,7 @@ impl EditorView {
     /// Returns the text area and its margins, painted from the model.
     fn render_text_area(&mut self, theme: &Theme, window: &mut Window, context: &mut Context<'_, Self>) -> AnyElement {
         self.follow_scroll_bar_marks(theme, window);
+        self.uncover_caret();
         let Some(model) = self.model() else { return div().into_any_element() };
         let font = editor_font(&theme.fonts, window, context);
         let zoom = model.zoom();
@@ -68,6 +69,8 @@ impl EditorView {
             scroll_bar_change_marks,
             change_mark_metrics: ChangeMarkMetrics::of(metrics),
             frame,
+            sticky_lines: EditorFrame::default(),
+            sticky_lines_border: metrics.sticky_lines_border.get(),
             geometry,
             colors: theme.colors.clone(),
             classification_styles: theme.classification_styles.clone(),
@@ -88,11 +91,27 @@ impl EditorView {
             typing_receiver: self.typing_receiver.clone(),
             focus_handle: self.focus_handle.clone(),
         };
-        let mut icons = self.render_inheritance_icons(&paint, theme, window, context);
-        icons.extend(self.render_mark_icons(model, &paint, theme, window));
-        icons.extend(self.render_marked_block(&paint.geometry, theme));
-        icons.extend(self.render_embedded(&paint.geometry, scroll_bar_width, theme, window, context));
-        self.render_text_container(paint, scroll_bar_width, mark_tooltips, icons, context)
+        let paint = Rc::new(self.with_sticky_lines(paint, model, viewport));
+        let over_text = self.render_over_text(model, &paint, theme, window, context);
+        self.render_text_container(paint, scroll_bar_width, mark_tooltips, over_text, context)
+    }
+
+    /// Returns what lies over the text canvas, from the lowest to the uppermost: icons, the marked block, the embedded editor and the sticky lines.
+    fn render_over_text(
+        &self,
+        model: &EditorModel,
+        paint: &Rc<EditorPaint>,
+        theme: &Theme,
+        window: &mut Window,
+        context: &mut Context<'_, Self>,
+    ) -> Vec<AnyElement> {
+        let scroll_bar_width = theme.metrics.editor_scroll_bar_width.get();
+        let mut elements = self.render_inheritance_icons(paint, theme, window, context);
+        elements.extend(self.render_mark_icons(model, paint, theme, window));
+        elements.extend(self.render_marked_block(&paint.geometry, theme));
+        elements.extend(self.render_embedded(&paint.geometry, scroll_bar_width, theme, window, context));
+        elements.extend(self.render_sticky_lines(paint, scroll_bar_width, context));
+        elements
     }
 
     /// Returns the icons that marks have in the margin left of the line numbers, over the text canvas: each in the middle of that margin and of the row of
@@ -150,7 +169,7 @@ impl EditorView {
     /// text of either pane gives the editor the keyboard focus, and the keys are bound in the same contexts whichever pane the focus came through.
     fn render_text_container(
         &mut self,
-        paint: EditorPaint,
+        paint: Rc<EditorPaint>,
         scroll_bar_width: f32,
         mark_tooltips: Vec<AnyElement>,
         icons: Vec<AnyElement>,
@@ -447,7 +466,7 @@ impl Render for EditorView {
 
 /// Returns the canvas that paints the text area from `paint`, records where the text area is in `recorded`, and shows
 /// the text pointer over the text but not over the margins (EDITOR-059).
-fn text_canvas(paint: EditorPaint, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, scroll_bar_width: f32) -> impl IntoElement {
+fn text_canvas(paint: Rc<EditorPaint>, recorded: Rc<Cell<Option<Bounds<Pixels>>>>, scroll_bar_width: f32) -> impl IntoElement {
     let text_left = paint.geometry.text_left;
     let (view, watched_view) = (paint.view.clone(), paint.is_pane_with_focus.then(|| paint.view.clone()));
     let (hint_tops, hint_height) = (paint.frame.hints.iter().map(|hint| hint.top).collect::<Vec<f32>>(), paint.geometry.hint_height);

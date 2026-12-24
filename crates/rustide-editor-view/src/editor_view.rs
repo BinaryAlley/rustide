@@ -62,6 +62,7 @@ use crate::{
     shared_language_document::SharedLanguageDocument,
     split_drag::SplitDrag,
     split_editor::EditorSplit,
+    sticky_scroll::DrawnCaret,
     symbol_information::InformationBox,
     unnecessary_code::UnnecessaryCodeRequests,
 };
@@ -109,7 +110,9 @@ pub struct EditorView {
     pub(crate) geometry: Option<EditorGeometry>,
     /// Where the horizontal scroll bar is (EDITOR-039).
     pub(crate) horizontal_scroll_bar: HorizontalScrollBarPlace,
-    /// The room of the caret position beside it.
+    /// What the last frame showed of the caret, which sticky lines must not come over (STICKY-021).
+    pub(crate) drawn_caret: DrawnCaret,
+    /// The room of the caret position beside the horizontal scroll bar.
     pub(crate) caret_position_room: CaretPositionRoom,
     /// The settings that the editor follows by itself, as they are now.
     pub(crate) followed_settings: FollowedSettings,
@@ -389,6 +392,7 @@ impl EditorView {
                 text_bounds: Rc::new(Cell::new(None)),
                 geometry: None,
                 horizontal_scroll_bar: HorizontalScrollBarPlace::new(context),
+                drawn_caret: DrawnCaret::default(),
                 caret_position_room: CaretPositionRoom::default(),
                 followed_settings: FollowedSettings::read(context),
                 drag: None,
@@ -1038,8 +1042,8 @@ impl EditorView {
     /// rejected.
     pub(crate) fn run_editor_action(&mut self, action: EditorAction, arguments: &CommandArguments, context: &mut Context<'_, Self>) -> Result<(), String> {
         self.check_something_to_take(action)?;
-        let page = self.rows_of_caret_page();
-        let first_row = self.first_whole_row().get();
+        let page = self.rows_beside_sticky_lines(action, self.rows_of_caret_page());
+        let first_row = self.first_whole_uncovered_row().get();
         let anchor = self.outlining_anchor(action, arguments);
         let line_comment = self.line_comment;
         let model = if action.changes_text() { self.model_to_change(context)? } else { self.model_mut()? };
@@ -1122,7 +1126,8 @@ impl EditorView {
             OutliningAction::ToggleAtLine => line_argument(arguments).ok().map(|line| (line, offset_of(line))),
             OutliningAction::ToggleExpansion => {
                 let header = model.outlining().innermost_at(model.caret_line(), &snapshot)?.header_line(&snapshot);
-                Some((header, offset_of(header).max(0.0)))
+                let row = self.offset_of_row(display.row_of_line(header));
+                Some((header, row - self.top_showing_row(row, self.scroll_top.min(row))))
             }
             OutliningAction::ToggleAll | OutliningAction::Stop | OutliningAction::Start => {
                 let top_line = display.line_of_row(self.row_at_top());
@@ -1166,6 +1171,11 @@ impl EditorView {
     /// Returns the number of rows a page moves: the rows that fit in the view, or a default before it is drawn.
     pub(crate) fn page_rows(&self) -> usize {
         rows_of_page(self.geometry, self.text_bounds.get())
+    }
+
+    /// Returns how many whole rows fit in the view, or a default before it is drawn.
+    pub(crate) fn whole_rows(&self) -> usize {
+        whole_rows_in(self.geometry, self.text_bounds.get())
     }
 
     /// Scrolls to `top` rows and `left` columns, kept so that the last line can reach the top of the view
@@ -1215,7 +1225,7 @@ impl EditorView {
         if let (Some(model), Some(geometry), Some(bounds)) = (self.model(), self.geometry, self.text_bounds.get()) {
             let row = self.offset_of_row(model.outlining().display_map().row_of_line(model.caret_line()));
             let shown_rows = to_float(geometry.rows_in(f32::from(bounds.size.height)));
-            if also_when_in_view || row < self.scroll_top || row + 1.0 > self.scroll_top + shown_rows {
+            if also_when_in_view || row < self.scroll_top + self.covered_height() || row + 1.0 > self.scroll_top + shown_rows {
                 self.scroll_to((row - (shown_rows - 1.0) / 2.0).floor(), self.scroll_left);
             }
         }
@@ -1276,7 +1286,7 @@ impl EditorView {
             ))
         });
         let place = beside_corner.unwrap_or(first);
-        self.scroll_to(place.0, place.1);
+        self.scroll_to(self.top_showing_row(rows.start, place.0), place.1);
     }
 
     /// Scrolls no further than it takes so that everything from `first` to `end`, in heights of a row below the beginning of the text, is inside the view,
@@ -1385,10 +1395,8 @@ impl EditorView {
     /// line's 1-based number and its spans, each with its 1-based starting character, its length in characters and its
     /// classification's name.
     fn classified_lines(&self, model: &EditorModel, snapshot: &TextSnapshot) -> Vec<Value> {
-        let display = model.outlining().display_map();
-        let first_row = self.row_at_top().get();
-        let rows = first_row..first_row.saturating_add(self.rows_below_top().saturating_add(1)).min(display.row_count());
-        rows.map(|row| display.line_of_row(DisplayRow::new(row)))
+        self.lines_in_sight(model)
+            .into_iter()
             .filter_map(|line| {
                 let spans = model.colored_spans_on_line(line);
                 let text = snapshot.line_text(line)?;
@@ -1406,6 +1414,14 @@ impl EditorView {
             .collect()
     }
 
+    /// Returns the lines of `model` that can be seen, from top to bottom: the sticky lines and those below them (STICKY-040).
+    pub(crate) fn lines_in_sight(&self, model: &EditorModel) -> Vec<LineIndex> {
+        let display = model.outlining().display_map();
+        let end = self.row_at_top().get().saturating_add(self.rows_below_top().saturating_add(1)).min(display.row_count());
+        let below = (self.first_uncovered_row().get()..end).map(|row| display.line_of_row(DisplayRow::new(row)));
+        self.sticky_lines().into_iter().map(|sticky| sticky.line).chain(below).collect()
+    }
+
     /// Returns what automation shows about the document (AGENTS.md rule 61).
     fn document_state(&self, app: &App) -> Value {
         let path = self.path.display().to_string();
@@ -1415,6 +1431,7 @@ impl EditorView {
             DocumentState::Ready { model, encoding } => {
                 let snapshot = model.snapshot();
                 let outlining = model.outlining();
+                let first_row = self.first_uncovered_row();
                 let regions: Vec<Value> = outlining
                     .regions()
                     .iter()
@@ -1445,12 +1462,13 @@ impl EditorView {
                     "isOutliningOn": model.settings().should_show_outlining,
                     "regions": regions,
                     "classifiedLines": self.classified_lines(model, &snapshot),
-                    "firstVisibleLine": outlining.display_map().line_of_row(self.row_at_top()).get().saturating_add(1),
+                    "firstVisibleLine": outlining.display_map().line_of_row(first_row).get().saturating_add(1),
+                    "stickyLines": self.sticky_lines_state(),
                     "referenceHints": self.hints_state(),
                     "symbolHighlights": self.highlights_state(),
                     "symbolInformation": self.information_state(app),
                     "goToLine": self.go_to_line_state(),
-                    "visibleRowCount": self.rows_below_top().saturating_add(1),
+                    "visibleRowCount": self.rows_below_top().saturating_add(1).saturating_sub(first_row.get().saturating_sub(self.row_at_top().get())),
                     "completionMode": completion_mode_name(app),
                     "completionList": self.completion_state(),
                     "navigationBar": self.navigation_bar_state(app),
@@ -1504,9 +1522,15 @@ const DEFAULT_PAGE_ROWS: usize = 30;
 /// Returns the number of rows that a page moves in a view that was drawn with `geometry` in `text_bounds`: the rows that fit in it, or a default before it
 /// is drawn.
 pub(crate) fn rows_of_page(geometry: Option<EditorGeometry>, text_bounds: Option<Bounds<Pixels>>) -> usize {
+    whole_rows_in(geometry, text_bounds).saturating_sub(1).max(1)
+}
+
+/// Returns how many whole rows fit in a view that was drawn with `geometry` in `text_bounds`, or as many as a page is by default and one more before it is
+/// drawn.
+pub(crate) fn whole_rows_in(geometry: Option<EditorGeometry>, text_bounds: Option<Bounds<Pixels>>) -> usize {
     match (geometry, text_bounds) {
-        (Some(geometry), Some(bounds)) => geometry.rows_in(f32::from(bounds.size.height)).saturating_sub(1).max(1),
-        _ => DEFAULT_PAGE_ROWS,
+        (Some(geometry), Some(bounds)) => geometry.rows_in(f32::from(bounds.size.height)),
+        _ => DEFAULT_PAGE_ROWS.saturating_add(1),
     }
 }
 

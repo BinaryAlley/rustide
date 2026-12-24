@@ -307,6 +307,7 @@ const HARMLESS: &[&str] = &[
     "editor.set-zoom",
     "editor.show-in-test-explorer",
     "editor.toggle-outlining-at-line",
+    "editor.toggle-sticky-scroll",
     "editor.zoom-100",
     "editor.zoom-150",
     "editor.zoom-20",

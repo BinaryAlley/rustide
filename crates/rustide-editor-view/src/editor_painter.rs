@@ -21,6 +21,10 @@ use crate::{
 pub(crate) struct EditorPaint {
     /// What to paint.
     pub(crate) frame: EditorFrame,
+    /// The lines that stay at the top, over all of that (STICKY-010).
+    pub(crate) sticky_lines: EditorFrame,
+    /// The thickness of the line below them.
+    pub(crate) sticky_lines_border: f32,
     /// The lines of the part that a search is limited to (QUICKFIND-038).
     pub(crate) searched_area: Vec<FrameRectangle>,
     /// The marks behind the text, in the order in which they are painted.
@@ -187,10 +191,7 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
         });
         paint_change_marks(paint, &at, window);
         for row in &paint.frame.rows {
-            let color = if row.is_caret_line { colors.line_number_current } else { colors.line_number };
-            let number = row.number.to_string();
-            let width = shaped_width(&number, paint, window);
-            paint_text(&number, at(geometry.line_numbers_right - width, row.top), to_color(color), paint, window, app);
+            paint_line_number(row, &at, paint, window, app);
         }
         for outline in &paint.frame.outlines {
             paint_outline(*outline, &at, paint, window);
@@ -274,6 +275,14 @@ fn paint_rows(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>
     }
 }
 
+/// Paints the number of the line of `row` (EDITOR-004, EDITOR-005).
+pub(crate) fn paint_line_number(row: &FrameRow, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
+    let color = if row.is_caret_line { paint.colors.line_number_current } else { paint.colors.line_number };
+    let number = row.number.to_string();
+    let width = shaped_width(&number, paint, window);
+    paint_text(&number, at(paint.geometry.line_numbers_right - width, row.top), to_color(color), paint, window, app);
+}
+
 /// Paints the reference hints between the rows (REFHINT-003).
 fn paint_hints(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels>, window: &mut Window, app: &mut App) {
     let color = to_color(paint.colors.reference_hint_text);
@@ -289,7 +298,7 @@ fn paint_hints(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels
 /// Paints the text of `row` at `origin`, each of its runs in the color its classification has in the theme, or in the plain text color
 /// (specs/editor/syntax-coloring.md). Only the color changes, and links are underlined (SYNTAX-001). The text over a mark whose kind has a text color is
 /// in that color instead (DEBUGRUN-040). The text of unnecessary code is drawn see-through in whichever color it has (SYNTAX-090).
-fn paint_classified_text(row: &FrameRow, origin: gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
+pub(crate) fn paint_classified_text(row: &FrameRow, origin: gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
     if row.text.is_empty() {
         return;
     }

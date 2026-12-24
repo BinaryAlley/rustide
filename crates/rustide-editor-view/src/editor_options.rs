@@ -15,6 +15,7 @@ use crate::{
     },
     peek_definition::OPEN_DEFINITION_IN_PEEK_VIEW,
     selected_text::SHOW_SELECTION_MATCHES,
+    sticky_settings::{MAXIMUM_STICKY_LINES, PREFERENCE_CHOICES, STICKY_LINES_TO_PREFER, STICKY_SCROLL},
     symbol_navigation::{ENABLE_GO_TO_DEFINITION_ON_CLICK, GO_TO_DEFINITION_CLICK_MODIFIER},
 };
 
@@ -24,7 +25,7 @@ const GENERAL_PAGE: OptionsEntry = OptionsEntry {
     name: "General",
     parent: Some("text-editor"),
     place: Some(GroupPlace::new(100)),
-    search_words: &["highlight", "selection", "mouse", "click", "definition", "peek", "encoding", "code page", "byte order mark"],
+    search_words: &["highlight", "selection", "mouse", "click", "definition", "peek", "encoding", "code page", "byte order mark", "sticky", "scroll", "scopes"],
 };
 
 /// What the list of tracking modes calls each value of the setting (EDITOR-007).
@@ -90,13 +91,17 @@ fn definition_click_rows() -> Vec<OptionsItem> {
     ]
 }
 
-/// Returns the rows of the frame "Sticky scroll".
+/// Returns the rows of the frame "Sticky scroll" (STICKY-030 to STICKY-032).
 fn sticky_scroll_rows() -> Vec<OptionsItem> {
     vec![
-        OptionsItem::Setting(OptionsSetting::planned("Group the current scopes within a scrollable region of the editor window")),
-        OptionsItem::Setting(OptionsSetting::planned_number("Maximum sticky lines:")),
+        OptionsItem::Setting(
+            OptionsSetting::check_box(&STICKY_SCROLL, "Group the current scopes within a scrollable region of the editor window").harmless_for_agents(),
+        ),
+        OptionsItem::Setting(OptionsSetting::number(&MAXIMUM_STICKY_LINES, "Maximum sticky lines:").harmless_for_agents()),
         OptionsItem::Text(OptionsText::Fixed("However many lines are allowed here, they never cover more than half of the editor.")),
-        OptionsItem::Setting(OptionsSetting::planned_choice("When number of scopes exceeds the maximum:")),
+        OptionsItem::Setting(
+            OptionsSetting::choice(&STICKY_LINES_TO_PREFER, "When number of scopes exceeds the maximum:", &PREFERENCE_CHOICES).harmless_for_agents(),
+        ),
     ]
 }
 

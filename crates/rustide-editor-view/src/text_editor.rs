@@ -26,6 +26,7 @@ use crate::{
     reference_hints::register_reference_hints,
     register_language,
     split_editor::register_split_editor,
+    sticky_scroll::register_sticky_scroll,
     symbol_highlights::register_highlights,
     symbol_information::register_symbol_information,
     symbol_navigation::register_symbol_navigation,
@@ -122,6 +123,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_editor_context_menu(app)?;
     register_symbol_navigation(app)?;
     register_peek_definition(app)?;
+    register_sticky_scroll(app)?;
     register_followed_settings(app)?;
     register_editor_options(app)?;
     register_csharp_options(app)

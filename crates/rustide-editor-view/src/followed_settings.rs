@@ -21,6 +21,7 @@ use rustide_user_interface::{Setting, SettingsRegistry};
 use crate::{
     EditorView,
     editor_geometry::{EditorGeometry, InheritanceMarginPlace},
+    sticky_settings::{STICKY_SCROLL, StickySettings, register_sticky_settings},
 };
 
 /// Whether a double click selects a part of a name (EDITOR-060).
@@ -122,6 +123,8 @@ pub(crate) enum EditorSwitch {
     ShowIndentation,
     /// [`SHOW_LINE_ENDINGS`].
     ShowLineEndings,
+    /// [`STICKY_SCROLL`].
+    StickyScroll,
 }
 
 impl EditorSwitch {
@@ -139,6 +142,7 @@ impl EditorSwitch {
         Self::ShowCaretPosition,
         Self::ShowIndentation,
         Self::ShowLineEndings,
+        Self::StickyScroll,
     ];
 
     /// Returns its setting.
@@ -156,6 +160,7 @@ impl EditorSwitch {
             Self::ShowCaretPosition => &SHOW_CARET_POSITION,
             Self::ShowIndentation => &SHOW_INDENTATION,
             Self::ShowLineEndings => &SHOW_LINE_ENDINGS,
+            Self::StickyScroll => &STICKY_SCROLL,
         }
     }
 
@@ -170,13 +175,15 @@ impl EditorSwitch {
 pub(crate) struct FollowedSettings {
     /// The switches that are on, each by its bit.
     switches_on: u64,
+    /// How many lines stay at the top, and which.
+    pub(crate) sticky_lines: StickySettings,
 }
 
 impl FollowedSettings {
     /// Returns the settings as the settings registry holds them.
     pub(crate) fn read(app: &App) -> Self {
         let on = EditorSwitch::ALL.iter().filter(|switch| SettingsRegistry::get(app, switch.setting()));
-        Self { switches_on: on.fold(0, |bits, switch| bits | switch.bit()) }
+        Self { switches_on: on.fold(0, |bits, switch| bits | switch.bit()), sticky_lines: StickySettings::read(app) }
     }
 
     /// Returns whether `switch` is on.
@@ -199,7 +206,7 @@ pub(crate) fn register_followed_settings(app: &mut App) -> Result<(), CommandErr
     for switch in EditorSwitch::ALL {
         SettingsRegistry::register(app, switch.setting()).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
     }
-    Ok(())
+    register_sticky_settings(app)
 }
 
 impl EditorView {
