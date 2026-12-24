@@ -28,7 +28,7 @@ use rustide_test_explorer::{TestExplorerOptions, register_test_explorer};
 use rustide_text::TextEncoding;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DockingService, DocumentWell, ExitProgress, FloatingHost, LanguageHost, MainWindow, ProgramIcon, SolutionService, StatusMessage,
+    ActiveTheme, DockingService, DocumentWell, ExitProgress, FloatingHost, LanguageHost, MainWindow, ProgramIcon, SolutionDocuments, SolutionService, StatusMessage,
     SystemEncoding, WindowLayout, exit_progress, exit_rustide, install_key_bindings, program_window_options, register_application_menu_entry,
     register_docking_commands, register_documents_page, register_environment_general_page, register_mcp, register_shell_commands, register_shell_states,
     register_unfinished_saves,
@@ -174,6 +174,7 @@ pub fn start_desktop(
     let workbench = Workbench::create_with_git(app, HostLaunchOptions::from_environment(), git_options)?;
     app.set_quit_mode(QuitMode::Explicit);
     WindowLayout::follow(app, &workbench.docking);
+    SolutionDocuments::start(app, &workbench.solution, &workbench.documents);
     let layout_loaded = WindowLayout::loaded(app);
     // Read while the layout is, so that the main window hardly ever waits for it.
     let icon_loaded = if windows_bring_an_icon() { ProgramIcon::load(app, assets_folder()) } else { Task::ready(()) };

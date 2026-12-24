@@ -9,10 +9,10 @@ use gpui::{
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuItem};
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, GroupPlace, MenuPopup, MenuPopupEvent, NavigationService, OPEN_FILE, OptionsEntry,
-    OptionsItem, OptionsPage, OptionsSetting, RegistrationError, SelectedItems, SelectedKind, Setting, SettingsRegistry, SolutionExplorerProviders,
-    SolutionService, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolbarButton,
-    ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line, register_exit_work,
-    register_options_page, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
+    OptionsItem, OptionsPage, OptionsSetting, REOPEN_DOCUMENTS, RegistrationError, SelectedItems, SelectedKind, Setting, SettingsRegistry,
+    SolutionExplorerProviders, SolutionService, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving,
+    ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line,
+    register_exit_work, register_options_page, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -1037,7 +1037,8 @@ impl SolutionExplorer {
         register_tool_window(app, docking, SOLUTION_EXPLORER_WINDOW, registered, show)
     }
 
-    /// Registers the page of the options window with the Solution Explorer's settings (OPTIONS-078), after [`Self::create`] has registered those.
+    /// Registers the page of the options window with the Solution Explorer's settings (OPTIONS-078) and the one for the documents that come back with a
+    /// solution (SOLSTATE-050), after [`Self::create`] and the shell have registered those.
     ///
     /// # Errors
     ///
@@ -1051,7 +1052,11 @@ impl SolutionExplorer {
             search_words: &["Solution Explorer"],
         };
         let searches_external_items = OptionsSetting::check_box(&SEARCHES_EXTERNAL_ITEMS, "Search within external items").harmless_for_agents();
-        register_options_page(app, OptionsPage { entry, contents: vec![OptionsItem::Setting(searches_external_items)] })
+        let reopens_documents = OptionsSetting::check_box(&REOPEN_DOCUMENTS, "Reopen documents on solution load").harmless_for_agents();
+        register_options_page(
+            app,
+            OptionsPage { entry, contents: vec![OptionsItem::Setting(reopens_documents), OptionsItem::Setting(searches_external_items)] },
+        )
     }
 }
 

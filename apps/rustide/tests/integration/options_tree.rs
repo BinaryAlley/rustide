@@ -536,7 +536,7 @@ fn options_window_when_the_external_items_are_switched_on_should_do_the_same_as_
     // Assert
     assert_eq!(opened, CommandOutcome::Completed);
     let labels: Vec<&str> = contents.as_array().into_iter().flatten().map(|item| text(item, "label")).collect();
-    assert_eq!(labels, ["Search within external items"], "{contents}");
+    assert_eq!(labels, ["Reopen documents on solution load", "Search within external items"], "{contents}");
     assert_eq!(at_first, (Some(false), Some(false)));
     assert_eq!((before_accepting, after_accepting, when_opened_again), (Some(false), Some(true), Some(true)));
     assert_eq!(after_the_search_box, (Some(false), Some(false)));
@@ -729,7 +729,7 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
     ]
     .into_iter()
     .chain(DEBUGGER_SETTINGS)
-    .chain(["docking.close-button-affects-active-tool-window-only", ASK_BEFORE_GLOBAL_UNDO])
+    .chain(["docking.close-button-affects-active-tool-window-only", "documents.reopen-with-solution", ASK_BEFORE_GLOBAL_UNDO])
     .chain(EDITOR_SETTINGS)
     .chain([
         "environment.recent-item-count",

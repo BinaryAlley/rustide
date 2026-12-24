@@ -422,10 +422,9 @@ The contract for pages, an extension point (AGENTS.md rules 57 to 60). All of it
 ### Settings that exist today
 
 - **OPTIONS-078** (stage 1) — **Projects and Solutions > General** has the check box "Search within external items", the
-  setting of SESEARCH-017, outside any group. It is the one setting that works already; changing it here and in the
-  search box's list is the same. The captured page does not have it, only other check boxes about Solution Explorer, in
+  setting of SESEARCH-017, outside any group. Changing it here and in the search box's list is the same. The captured page does not have it, only other check boxes about Solution Explorer, in
   a list without a heading; it is the page where a user looks for it (decision). When the page gets its spec, it goes to
-  the end of that list.
+  the end of that list. "Reopen documents on solution load" (SOLSTATE-050) stands before it, as captured.
 - **OPTIONS-079** (stage 3) — **Other choices that Rustide remembers** get a place when the page named here is built.
   Until then they are not in the window (decision). All settings of the features are in
   [settings-index.md](settings-index.md); these are the ones a spec already asks for. The setting itself is built
