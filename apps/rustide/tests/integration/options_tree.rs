@@ -16,7 +16,7 @@ const EXTERNAL_ITEMS: &str = "solution-explorer.search-within-external-items";
 const ASK_BEFORE_GLOBAL_UNDO: &str = "edit.ask-before-global-undo-in-edited-files";
 
 /// The settings of the editor that have a page, in the order of their names.
-const EDITOR_SETTINGS: [&str; 21] = [
+const EDITOR_SETTINGS: [&str; 25] = [
     "editor.change-tracking-mode",
     "editor.combine-inheritance-margin-with-indicator-margin",
     "editor.cut-or-copy-line-without-selection",
@@ -30,7 +30,11 @@ const EDITOR_SETTINGS: [&str; 21] = [
     "editor.open-definition-in-peek-view",
     "editor.select-subword-on-double-click",
     "editor.selection-margin",
+    "editor.show-caret-position",
+    "editor.show-editing-context",
+    "editor.show-indentation",
     "editor.show-inheritance-margin",
+    "editor.show-line-endings",
     "editor.show-reference-hints",
     "editor.show-remarks-in-symbol-information",
     "editor.show-selection-matches",

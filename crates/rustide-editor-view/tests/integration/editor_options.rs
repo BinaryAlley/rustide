@@ -146,6 +146,10 @@ fn options_page_when_it_is_shown_should_mark_the_rows_without_a_setting_as_not_i
             "editor.highlight-current-line",
             "editor.show-structure-guide-lines",
             "editor.show-selection-matches",
+            "editor.show-editing-context",
+            "editor.show-caret-position",
+            "editor.show-indentation",
+            "editor.show-line-endings",
         ]
     );
 }

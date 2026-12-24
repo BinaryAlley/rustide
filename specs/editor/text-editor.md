@@ -495,6 +495,11 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   (operator, 2026-12-17; capture, fourth round):* the bottom bar does not scale with the zoom: its height, its items
   and their text keep the same size at every zoom (measured alike at 90% and at 100%: the bar 17 px tall, capitals
   8 px tall; and the zoom box 60 px wide at 212%).
+  What the bar tells about the place and the file, its editing context, is the setting `editor.show-editing-context`,
+  and one more for each item: `editor.show-caret-position` (EDITOR-046), `editor.show-indentation` (EDITOR-047) and
+  `editor.show-line-endings` (EDITOR-048), all on by default (OPTEDITOR-001). An item shows while the context and its own
+  setting are on. The bar itself, the zoom box and the horizontal scroll bar always stay, and the scroll bar gets the room
+  of the items that are gone, also when it is decided whether it fits in the bar (EDITOR-039; decision).
 - **EDITOR-042** — The zoom box is a 60 px wide editable drop-down at the bar's left end, with a 1 px border and a fill
   lighter than the bar (THEMEDARK-060). It shows the current zoom as a number, a space and "%" (for example "90 %"),
   2 px from its left edge, and a small downward arrow 2 px from its right edge (capture). The user can type a zoom

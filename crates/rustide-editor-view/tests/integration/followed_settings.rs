@@ -14,7 +14,7 @@ const HIGHLIGHT_CURRENT_LINE: &str = "editor.highlight-current-line";
 const SHOW_STRUCTURE_GUIDE_LINES: &str = "editor.show-structure-guide-lines";
 
 /// The settings that are on or off, each with whether it is on by default.
-const SWITCHES: [(&str, bool); 8] = [
+const SWITCHES: [(&str, bool); 12] = [
     ("editor.select-subword-on-double-click", false),
     ("editor.cut-or-copy-line-without-selection", true),
     ("editor.track-changes", true),
@@ -23,6 +23,10 @@ const SWITCHES: [(&str, bool); 8] = [
     ("editor.indicator-margin", true),
     (HIGHLIGHT_CURRENT_LINE, true),
     (SHOW_STRUCTURE_GUIDE_LINES, true),
+    ("editor.show-editing-context", true),
+    ("editor.show-caret-position", true),
+    ("editor.show-indentation", true),
+    ("editor.show-line-endings", true),
 ];
 
 /// A text with blocks, whose first line has the name `Target` at byte 12.

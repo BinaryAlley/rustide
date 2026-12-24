@@ -61,12 +61,12 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Display | Show selection matches | check box | on | — | marks the other places with the selected text | `editor.show-selection-matches` (SYMHIGH-021) |
   | Display | Show file health indicator | check box | on | — | — | as on (EDITOR-045) |
   | Display | Line spacing | list | 1.0 | — | — | as seen; other values are not decided |
-  | Display | Show editing context in the editor | check box as a heading | on | — | — | as on (EDITOR-041) |
-  | Display > editing context | Line/Col | check box | on | — | — | as on (EDITOR-046) |
+  | Display | Show editing context in the editor | check box as a heading | on | — | — | `editor.show-editing-context` (EDITOR-041) |
+  | Display > editing context | Line/Col | check box | on | — | — | `editor.show-caret-position` (EDITOR-046) |
   | Display > editing context | Selections | check box | on | — | — | not decided |
   | Display > editing context | Insert/Overwrite | check box | on | — | — | not decided |
-  | Display > editing context | Tab/Space | check box | on | — | — | as on (EDITOR-047) |
-  | Display > editing context | Line endings | check box | on | — | — | as on (EDITOR-048) |
+  | Display > editing context | Tab/Space | check box | on | — | — | `editor.show-indentation` (EDITOR-047) |
+  | Display > editing context | Line endings | check box | on | — | — | `editor.show-line-endings` (EDITOR-048) |
 
   The page has all these rows, in this order (decision). A row whose setting Rustide does not have yet is shown as
   not implemented (OPTIONS-033). "Sticky scroll" is a frame of its own inside "Settings"; the sentence in it is ours.

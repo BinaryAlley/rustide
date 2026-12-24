@@ -267,9 +267,15 @@ impl EditorView {
             .map_or_else(|| f32::from(window.viewport_size().width), |bounds| f32::from(bounds.size.width) + metrics.editor_scroll_bar_width.get());
         let text = |text: &str| f32::from(text_width(window, theme, text));
         let boxed = |item: &str| text(item) + 2.0 * (metrics.editor_bottom_bar_item_padding.get() + 1.0);
-        let items =
-            metrics.zoom_box_width.get() + text(WIDEST_CARET_POSITION) + boxed(model.settings().indentation.short_name()) + boxed(model.line_ending().name());
-        width - items - 4.0 * metrics.editor_bottom_bar_gap.get()
+        let gap = metrics.editor_bottom_bar_gap.get();
+        let items = [
+            (EditorSwitch::ShowCaretPosition, text(WIDEST_CARET_POSITION)),
+            (EditorSwitch::ShowIndentation, boxed(model.settings().indentation.short_name())),
+            (EditorSwitch::ShowLineEndings, boxed(model.line_ending().name())),
+        ];
+        let context: f32 =
+            items.into_iter().filter(|(item, _)| self.followed_settings.shows_in_bottom_bar(*item)).map(|(_, item_width)| item_width + gap).sum();
+        width - metrics.zoom_box_width.get() - gap - context
     }
 
     /// Decides whether the horizontal scroll bar is in this frame, where, and how much room the caret position beside it takes (EDITOR-039, EDITOR-136).
@@ -307,15 +313,6 @@ impl EditorView {
     fn render_bottom_bar(&self, middle: AnyElement, model: &EditorModel, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> AnyElement {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
-        let position = caret_position_text(model.caret_line().get().saturating_add(1), model.caret_character_column().saturating_add(1));
-        let boxed = |text: &'static str| {
-            div()
-                .px(to_pixels(metrics.editor_bottom_bar_item_padding))
-                .border_1()
-                .border_color(to_color(colors.zoom_box_border))
-                .text_color(to_color(colors.editor_bottom_bar_text))
-                .child(text)
-        };
         // An embedded editor zooms with the wheel and the commands, and has no zoom box (PEEK-005).
         let zoom_box = (!self.embedding.is_inside()).then(|| {
             div()
@@ -351,10 +348,29 @@ impl EditorView {
             .text_color(to_color(colors.editor_bottom_bar_text))
             .children(zoom_box)
             .child(middle)
-            .child(div().debug_selector(|| "editor-caret-position".to_owned()).min_w(self.caret_position_room.width()).flex().justify_end().child(position))
-            .child(boxed(model.settings().indentation.short_name()))
-            .child(boxed(model.line_ending().name()))
+            .children(self.render_editing_context(model, theme))
             .into_any_element()
+    }
+
+    /// Returns the items at the right end of the bottom bar that the settings ask for: the caret position, the indentation and the line ending (EDITOR-041).
+    fn render_editing_context(&self, model: &EditorModel, theme: &Theme) -> Vec<Div> {
+        let shows = |item: EditorSwitch| self.followed_settings.shows_in_bottom_bar(item);
+        let boxed = |selector: &'static str, text: &'static str| {
+            div()
+                .debug_selector(move || selector.to_owned())
+                .px(to_pixels(theme.metrics.editor_bottom_bar_item_padding))
+                .border_1()
+                .border_color(to_color(theme.colors.zoom_box_border))
+                .text_color(to_color(theme.colors.editor_bottom_bar_text))
+                .child(text)
+        };
+        let position = shows(EditorSwitch::ShowCaretPosition).then(|| {
+            let text = caret_position_text(model.caret_line().get().saturating_add(1), model.caret_character_column().saturating_add(1));
+            div().debug_selector(|| "editor-caret-position".to_owned()).min_w(self.caret_position_room.width()).flex().justify_end().child(text)
+        });
+        let indentation = shows(EditorSwitch::ShowIndentation).then(|| boxed("editor-indentation", model.settings().indentation.short_name()));
+        let line_ending = shows(EditorSwitch::ShowLineEndings).then(|| boxed("editor-line-ending", model.line_ending().name()));
+        position.into_iter().chain(indentation).chain(line_ending).collect()
     }
 
     /// Opens the zoom list under the zoom box (EDITOR-042).

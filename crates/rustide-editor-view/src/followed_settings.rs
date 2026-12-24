@@ -70,6 +70,31 @@ pub(crate) const HIGHLIGHT_CURRENT_LINE: Setting<bool> =
 pub(crate) const SHOW_STRUCTURE_GUIDE_LINES: Setting<bool> =
     Setting { name: "editor.show-structure-guide-lines", default: true, description: "Whether dashed lines join the beginning and the end of a block." };
 
+/// Whether the bottom bar tells about the place of the caret and about the file (EDITOR-041).
+pub(crate) const SHOW_EDITING_CONTEXT: Setting<bool> = Setting {
+    name: "editor.show-editing-context",
+    default: true,
+    description: "Whether the bottom bar of an editor tells about the place of the caret and about the file.",
+};
+
+/// Whether the bottom bar has the line and the character of the caret (EDITOR-046).
+pub(crate) const SHOW_CARET_POSITION: Setting<bool> = Setting {
+    name: "editor.show-caret-position",
+    default: true,
+    description: "Whether the line and the character of the caret are part of what the bottom bar tells.",
+};
+
+/// Whether the bottom bar has the kind of indentation (EDITOR-047).
+pub(crate) const SHOW_INDENTATION: Setting<bool> = Setting {
+    name: "editor.show-indentation",
+    default: true,
+    description: "Whether the kind of indentation, tabs or spaces, is part of what the bottom bar tells.",
+};
+
+/// Whether the bottom bar has the line endings (EDITOR-048).
+pub(crate) const SHOW_LINE_ENDINGS: Setting<bool> =
+    Setting { name: "editor.show-line-endings", default: true, description: "Whether the line endings of the file are part of what the bottom bar tells." };
+
 /// A setting that is on or off and that every open editor follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EditorSwitch {
@@ -89,6 +114,14 @@ pub(crate) enum EditorSwitch {
     HighlightCurrentLine,
     /// [`SHOW_STRUCTURE_GUIDE_LINES`].
     ShowStructureGuideLines,
+    /// [`SHOW_EDITING_CONTEXT`].
+    ShowEditingContext,
+    /// [`SHOW_CARET_POSITION`].
+    ShowCaretPosition,
+    /// [`SHOW_INDENTATION`].
+    ShowIndentation,
+    /// [`SHOW_LINE_ENDINGS`].
+    ShowLineEndings,
 }
 
 impl EditorSwitch {
@@ -102,6 +135,10 @@ impl EditorSwitch {
         Self::IndicatorMargin,
         Self::HighlightCurrentLine,
         Self::ShowStructureGuideLines,
+        Self::ShowEditingContext,
+        Self::ShowCaretPosition,
+        Self::ShowIndentation,
+        Self::ShowLineEndings,
     ];
 
     /// Returns its setting.
@@ -115,6 +152,10 @@ impl EditorSwitch {
             Self::IndicatorMargin => &INDICATOR_MARGIN,
             Self::HighlightCurrentLine => &HIGHLIGHT_CURRENT_LINE,
             Self::ShowStructureGuideLines => &SHOW_STRUCTURE_GUIDE_LINES,
+            Self::ShowEditingContext => &SHOW_EDITING_CONTEXT,
+            Self::ShowCaretPosition => &SHOW_CARET_POSITION,
+            Self::ShowIndentation => &SHOW_INDENTATION,
+            Self::ShowLineEndings => &SHOW_LINE_ENDINGS,
         }
     }
 
@@ -141,6 +182,11 @@ impl FollowedSettings {
     /// Returns whether `switch` is on.
     pub(crate) const fn is_on(self, switch: EditorSwitch) -> bool {
         self.switches_on & switch.bit() != 0
+    }
+
+    /// Returns whether the bottom bar has the item of `switch`, one of those that belong to the editing context (EDITOR-041).
+    pub(crate) const fn shows_in_bottom_bar(self, switch: EditorSwitch) -> bool {
+        self.is_on(EditorSwitch::ShowEditingContext) && self.is_on(switch)
     }
 }
 

@@ -9,8 +9,8 @@ use rustide_user_interface::{
 use crate::{
     change_tracking::CHANGE_TRACKING_MODE,
     followed_settings::{
-        CUT_OR_COPY_LINE_WITHOUT_SELECTION, HIGHLIGHT_CURRENT_LINE, INDICATOR_MARGIN, SELECT_SUBWORD_ON_DOUBLE_CLICK, SELECTION_MARGIN,
-        SHOW_STRUCTURE_GUIDE_LINES, SURROUND_SELECTIONS, TRACK_CHANGES,
+        CUT_OR_COPY_LINE_WITHOUT_SELECTION, HIGHLIGHT_CURRENT_LINE, INDICATOR_MARGIN, SELECT_SUBWORD_ON_DOUBLE_CLICK, SELECTION_MARGIN, SHOW_CARET_POSITION,
+        SHOW_EDITING_CONTEXT, SHOW_INDENTATION, SHOW_LINE_ENDINGS, SHOW_STRUCTURE_GUIDE_LINES, SURROUND_SELECTIONS, TRACK_CHANGES,
     },
     peek_definition::OPEN_DEFINITION_IN_PEEK_VIEW,
     selected_text::SHOW_SELECTION_MATCHES,
@@ -117,7 +117,9 @@ fn display_rows() -> Vec<OptionsItem> {
         OptionsItem::Setting(OptionsSetting::planned("Show file health indicator")),
         OptionsItem::Setting(OptionsSetting::planned_choice("Line spacing")),
         OptionsItem::Group {
-            heading: Some(OptionsHeading::CheckBox(OptionsSetting::planned("Show editing context in the editor"))),
+            heading: Some(OptionsHeading::CheckBox(
+                OptionsSetting::check_box(&SHOW_EDITING_CONTEXT, "Show editing context in the editor").harmless_for_agents(),
+            )),
             items: editing_context_rows(),
         },
     ]
@@ -126,10 +128,10 @@ fn display_rows() -> Vec<OptionsItem> {
 /// Returns the rows below "Show editing context in the editor".
 fn editing_context_rows() -> Vec<OptionsItem> {
     vec![
-        OptionsItem::Setting(OptionsSetting::planned("Line/Col")),
+        OptionsItem::Setting(OptionsSetting::check_box(&SHOW_CARET_POSITION, "Line/Col").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::planned("Selections")),
         OptionsItem::Setting(OptionsSetting::planned("Insert/Overwrite")),
-        OptionsItem::Setting(OptionsSetting::planned("Tab/Space")),
-        OptionsItem::Setting(OptionsSetting::planned("Line endings")),
+        OptionsItem::Setting(OptionsSetting::check_box(&SHOW_INDENTATION, "Tab/Space").harmless_for_agents()),
+        OptionsItem::Setting(OptionsSetting::check_box(&SHOW_LINE_ENDINGS, "Line endings").harmless_for_agents()),
     ]
 }
