@@ -47,6 +47,8 @@ pub struct TreeRow {
     pub text: SharedString,
     /// The icon's name. The place of the icon stays empty in a row without one.
     pub icon: Option<&'static str>,
+    /// The name of an icon drawn over that one, as large as it and see-through where it has nothing, such as the arrow of a linked file (SETREE-043).
+    pub icon_overlay: Option<&'static str>,
     /// Whether the row can be expanded, and whether it is.
     pub expansion: RowExpansion,
     /// Whether the text is bold.
@@ -86,6 +88,7 @@ impl TreeRow {
             depth,
             text: text.into(),
             icon: icon.into(),
+            icon_overlay: None,
             expansion: RowExpansion::None,
             is_bold: false,
             highlights: Vec::new(),

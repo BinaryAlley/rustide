@@ -108,6 +108,9 @@ fn add_files(
         };
         let key = parent_key.child(&file.name);
         let node = tree.add_child(parent, key.clone(), NodeKind::File(FileKind::of_path(&file.path)), file.name.clone(), Some(file.path.clone()));
+        if file.is_linked {
+            tree.mark_linked(node);
+        }
         add_files(tree, node, &key, contents, parents, Some(index));
     }
 }
@@ -128,6 +131,8 @@ struct ProjectFile {
     name: String,
     /// The file's path on disk.
     path: PathBuf,
+    /// Whether the file lies outside the folder of the project.
+    is_linked: bool,
     /// The file it nests under, from the `DependentUpon` metadata.
     dependent_upon: Option<String>,
 }
@@ -171,7 +176,8 @@ impl FolderContents {
         if let Some(name) = file_name
             && !folder.files.iter().any(|file| file.name.eq_ignore_ascii_case(name))
         {
-            folder.files.push(ProjectFile { name: name.clone(), path, dependent_upon: item.dependent_upon.clone() });
+            let is_linked = !path.starts_with(project_folder);
+            folder.files.push(ProjectFile { name: name.clone(), path, is_linked, dependent_upon: item.dependent_upon.clone() });
         }
     }
 

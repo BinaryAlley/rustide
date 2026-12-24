@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 use rustide_host_protocol::{EvaluatedProject, PackageReference, ProjectItem};
 
-use crate::{DependencyGroupKind, FileKind, NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree, project_tree_builder::add_project_contents};
+use crate::{
+    DependencyGroupKind, FileKind, NodeId, NodeKey, NodeKind, SolutionNode, SolutionTree, fixtures::project_of, project_tree_builder::add_project_contents,
+};
 
 /// Returns an item of `item_type` at `relative_path` under `project_folder`.
 fn item(project_folder: &Path, item_type: &str, relative_path: &str) -> ProjectItem {
@@ -118,6 +120,31 @@ fn add_project_contents_when_items_are_linked_or_outside_should_place_them_by_li
     // Assert
     assert_eq!(child_texts(&tree, project_node), ["Common", "Outside.txt", "Up.txt"]);
     assert_eq!(child_texts(&tree, child_named(&tree, project_node, "Common")), ["Shared.cs"]);
+}
+
+/// Covers SETREE-043: files outside the project's folder are linked, with and without a name for the link; its own files are not, whatever name they are given,
+/// and neither are folders.
+#[test]
+fn add_project_contents_when_files_lie_outside_the_project_folder_should_mark_only_them_as_linked() {
+    // Arrange
+    let project_folder = PathBuf::from("/solution/Sample.Library");
+    let mut named = item(Path::new("/solution/Shared"), "Compile", "Shared.cs");
+    named.link = Some("Common/Renamed.cs".to_owned());
+    let mut own = item(&project_folder, "Compile", "Own.cs");
+    own.link = Some("Elsewhere.cs".to_owned());
+    // The name of this folder begins like that of the project's.
+    let neighbor = item(Path::new("/solution/Sample.Library.Tests"), "None", "Neighbor.txt");
+    let project = EvaluatedProject { items: vec![named, own, neighbor], ..project_of(&[]) };
+    let (mut tree, project_node) = tree_with_project();
+
+    // Act
+    add_project_contents(&mut tree, project_node, &NodeKey::new("project"), &project_folder.join("Sample.Library.csproj"), &project);
+
+    // Assert
+    let is_linked = |parent, text| tree.node(child_named(&tree, parent, text)).map(SolutionNode::is_linked);
+    let common = child_named(&tree, project_node, "Common");
+    assert_eq!([is_linked(common, "Renamed.cs"), is_linked(project_node, "Neighbor.txt")], [Some(true); 2]);
+    assert_eq!([is_linked(project_node, "Elsewhere.cs"), is_linked(project_node, "Common")], [Some(false); 2]);
 }
 
 /// Covers SETREE-038, SETREE-028 and SETREE-029: folders, files and references are in the order of their characters, without regard to case and to hyphens at

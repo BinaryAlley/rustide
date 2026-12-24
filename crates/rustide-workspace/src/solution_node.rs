@@ -15,6 +15,8 @@ pub struct SolutionNode {
     text: String,
     /// The file or folder on disk the node stands for, if any.
     path: Option<PathBuf>,
+    /// Whether the node is a file from outside the folder of its project.
+    is_linked: bool,
     /// The node this one is a child of; `None` for the root.
     parent: Option<NodeId>,
     /// The node's children, in display order.
@@ -24,7 +26,7 @@ pub struct SolutionNode {
 impl SolutionNode {
     /// Creates a node with no parent and no children.
     pub(crate) const fn new(key: NodeKey, kind: NodeKind, text: String, path: Option<PathBuf>) -> Self {
-        Self { key, kind, text, path, parent: None, children: Vec::new() }
+        Self { key, kind, text, path, is_linked: false, parent: None, children: Vec::new() }
     }
 
     /// Returns the key that identifies the node across rebuilt trees.
@@ -47,6 +49,11 @@ impl SolutionNode {
         self.path.as_ref()
     }
 
+    /// Returns whether the node is a file of a project that lies outside the folder of the project file (SETREE-043).
+    pub const fn is_linked(&self) -> bool {
+        self.is_linked
+    }
+
     /// Returns the node this one is a child of, or `None` for the root.
     pub const fn parent(&self) -> Option<NodeId> {
         self.parent
@@ -55,6 +62,11 @@ impl SolutionNode {
     /// Returns the node's children, in display order.
     pub fn children(&self) -> &[NodeId] {
         &self.children
+    }
+
+    /// Makes the node a file from outside the folder of its project.
+    pub(crate) const fn mark_linked(&mut self) {
+        self.is_linked = true;
     }
 
     /// Makes the node a child of `parent`.

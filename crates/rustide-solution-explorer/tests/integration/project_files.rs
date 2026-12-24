@@ -238,6 +238,35 @@ fn enter_when_the_settings_file_says_what_it_does_to_projects_should_follow_it()
     }
 }
 
+/// Covers SETREE-043: a file from outside the project's folder has the arrow over the lower left of its icon, and the state says so; the project's own have
+/// not.
+#[test]
+fn render_when_a_file_is_linked_from_outside_the_project_should_have_an_arrow_over_its_icon() {
+    // Arrange
+    let mut shell = SearchShell::with_solution().expect("the shell can be set up");
+    let mut window = shell.open_window();
+    shell.load.evaluate_project_with("Sample.Library", &["Own.cs"]);
+    shell.context.run_until_parked();
+    shell.run_on(EXPAND_NODE, "Sample.Library");
+    window.run_until_parked();
+    let is_drawn_without_a_link = window.debug_bounds("icon-linked-file-arrow").is_some();
+
+    // Act
+    shell.load.evaluate_project_with("Sample.Library", &["Own.cs", "../Shared/Linked.yaml"]);
+    shell.context.run_until_parked();
+    window.run_until_parked();
+
+    // Assert
+    let is_linked = |text: &str| shell.row(text).and_then(|row| row.get("isLinked").cloned());
+    assert!(!is_drawn_without_a_link);
+    assert_eq!((is_linked("Own.cs"), is_linked("Linked.yaml"), is_linked("Sample.Library")), (Some(json!(false)), Some(json!(true)), Some(json!(false))));
+    let index = shell.rows().iter().position(|row| row.trim() == "Linked.yaml").expect("the file is shown");
+    let row = bounds_of(&mut window, row_selector(index));
+    let arrow = window.debug_bounds("icon-linked-file-arrow").expect("the arrow is drawn");
+    assert!(row.contains(&arrow.center()), "the arrow is in the row of the linked file: {arrow:?}, {row:?}");
+    assert_eq!(Some(arrow), window.debug_bounds("icon-yaml-file"), "it lies over the icon");
+}
+
 /// Covers SETREE-034: a project file opens also while its project still loads.
 #[test]
 fn enter_when_the_project_is_loading_should_open_its_file() {

@@ -3,6 +3,9 @@
 use rustide_user_interface::{FAILED_PROJECT_ICON, project_icon};
 use rustide_workspace::{DependencyGroupKind, FileKind, NodeKind};
 
+/// The name of the arrow that lies over the icon of a linked file (SETREE-043).
+pub(crate) const LINKED_FILE_ARROW: &str = "linked-file-arrow";
+
 /// Returns the name of the icon a node of `kind` shows, or `None` for the row below a project that is not loaded, which has none (SETREE-042).
 pub(crate) const fn node_icon(kind: NodeKind) -> Option<&'static str> {
     Some(match kind {

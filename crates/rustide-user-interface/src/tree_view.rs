@@ -858,8 +858,7 @@ impl RowRenderer<'_> {
             .when(self.marks.has_names_only, |names| names.child(div().w(px(metrics.options_tree_name_gap.get())).flex_none()))
             .when(!self.marks.has_names_only, |with_icon| {
                 let with_status = if self.has_status_slot { with_icon.child(self.status_slot(index, row)) } else { with_icon };
-                let icon_slot = div().flex_none().size(to_pixels(metrics.icon_size)).children(row.icon.map(|name| icon(name, self.window)));
-                with_status.child(icon_slot).child(div().w(px(ICON_TEXT_GAP)).flex_none())
+                with_status.child(self.icon_slot(row)).child(div().w(px(ICON_TEXT_GAP)).flex_none())
             })
             .child(self.text_area(index, row, is_implemented))
             .children(row.trailing_icon.map(|icon_name| {
@@ -898,6 +897,13 @@ impl RowRenderer<'_> {
             toggle_entity.update(app, |_, context| context.emit(TreeViewEvent::Toggled(index)));
         });
         slot
+    }
+
+    /// Returns the slot of the icon of `row`, with the icon and what lies over it. The slot stays, empty, for a row without an icon.
+    fn icon_slot(&self, row: &TreeRow) -> Div {
+        let overlay = row.icon_overlay.map(|name| div().absolute().top_0().left_0().child(icon(name, self.window)));
+        let slot = div().relative().flex_none().size(to_pixels(self.theme.metrics.icon_size));
+        slot.children(row.icon.map(|name| icon(name, self.window))).children(overlay)
     }
 
     /// Returns the slot of the row's status glyph, with the glyph and its tooltip when the row has a status. The slot stays, empty, for every other row

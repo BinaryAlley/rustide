@@ -573,6 +573,39 @@ fn navigation_bar_when_boxes_are_clicked_should_open_and_choose_rows() {
     assert_eq!(caret(&shell.fixture), u64::try_from(offset_of(CART, "Add").get()).unwrap_or(u64::MAX));
 }
 
+/// Covers DOCWELL-042 and SETREE-042: a project that failed to load has the glyph and the text it has in the Solution Explorer.
+#[test]
+fn navigation_bar_when_the_project_failed_to_load_should_show_it_as_the_solution_explorer_does() {
+    // Arrange
+    let fixture = EditorFixture::new().expect("the shell starts");
+    fixture.register_structure_provider(|_| true, Arc::new(FakeNavigationProvider::new(cart_outline)));
+    let solution = fixture.context.read(SolutionService::main).expect("the shell set its solution");
+    let project = fixture.file("Shop.csproj", CART).expect("the fixture folder holds files");
+    let solution_file = SolutionFile::parse(&project.with_file_name("Shop.slnx"), r#"<Solution><Project Path="Shop.csproj" /></Solution>"#);
+    let (sender, events) = async_channel::unbounded();
+    let load = SolutionLoad::with_events(events);
+    fixture.context.update(|app| solution.update(app, |service, service_context| service.open_load(load, service_context)));
+    let outcome = ProjectEvaluationOutcome::Failed { message: "broken".to_owned() };
+    for event in [
+        SolutionLoadEvent::SolutionRead(solution_file.expect("the solution file is valid")),
+        SolutionLoadEvent::ProjectEvaluated { project_path: project.clone(), outcome },
+        SolutionLoadEvent::Finished,
+    ] {
+        sender.try_send(event).expect("the load reads events");
+    }
+    fixture.context.run_until_parked();
+
+    // Act
+    let opened = fixture.run("file.open-file", &[("path", &project.to_string_lossy())]);
+    fixture.wait_for_structure();
+    let shown = navigation(&fixture);
+
+    // Assert
+    assert_eq!(opened, CommandOutcome::Completed);
+    assert_eq!(shown.pointer("/project/icon"), Some(&json!("failed-project")), "{shown}");
+    assert_eq!(shown.pointer("/project/name"), Some(&json!("Shop (unloaded)")), "{shown}");
+}
+
 /// Covers DOCWELL-046 and DOCWELL-048: the project list holds each project of the file in name order, and choosing one changes the first box.
 #[test]
 #[expect(clippy::too_many_lines, reason = "the test builds a two-project solution and checks its box, its list and the chosen project together")]

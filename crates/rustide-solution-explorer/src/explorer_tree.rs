@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::{
     expansion::Expansion,
     filtered_tree::FilteredTree,
-    node_icon::node_icon,
+    node_icon::{LINKED_FILE_ARROW, node_icon},
     shown_tree::ShownTree,
     visible_rows::{VisibleNode, VisibleRows},
 };
@@ -266,6 +266,7 @@ impl ExplorerTree {
 
             highlights: self.searched().and_then(|searched| searched.highlights(row.node_id)).unwrap_or_default().to_vec(),
             status,
+            icon_overlay: node.is_linked().then_some(LINKED_FILE_ARROW),
             ..TreeRow::new(row.depth, node.text().to_owned(), node_icon(node.kind()))
         }
     }
@@ -286,6 +287,7 @@ impl ExplorerTree {
             "text": node.text(),
             "depth": row.depth,
             "kind": format!("{:?}", node.kind()),
+            "isLinked": node.is_linked(),
             "expansion": expansion,
             "isSelected": self.selected.as_ref() == Some(node.key()),
             "isMatch": highlights.is_some(),

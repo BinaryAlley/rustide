@@ -170,6 +170,13 @@ impl SolutionTree {
         self.project_files.insert(project_node, files);
     }
 
+    /// Marks the node `node_id` as a file from outside the folder of its project (SETREE-043).
+    pub(crate) fn mark_linked(&mut self, node_id: NodeId) {
+        if let Some(node) = self.nodes.get_mut(node_id.get()) {
+            node.mark_linked();
+        }
+    }
+
     /// Adds a node under `parent` and returns its identifier. A `parent` this tree does not have adds the node to no
     /// parent, which leaves it unreachable.
     pub(crate) fn add_child(&mut self, parent: NodeId, key: NodeKey, kind: NodeKind, text: String, path: Option<PathBuf>) -> NodeId {

@@ -97,6 +97,10 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
   folders and for project folders.
 - **SETREE-021** — A file shows its full file name, including its extension, and an icon that depends on its type
   (see Icons).
+- **SETREE-043** — **A linked file**, one that belongs to a project and lies outside the folder of its project file, has a
+  small arrow over the lower left of its icon (see Icons), whatever its type (observed 2026-12-23 for a C# file and a YAML
+  file; other types are a decision). Its row shows the name that the project gives the link, or else the file's own, and
+  stands among the other files in the order of names (observed 2026-12-23). The state says `isLinked` (decision).
 - **SETREE-022** — A .NET SDK-style project shows a **Dependencies** node as its first child (after any nodes listed as
   out of scope below). Its children are groups, in this order where present: **Analyzers**, **Frameworks**,
   **Packages**, **Projects**.
@@ -234,7 +238,7 @@ drawings must be our own and visibly different in detail.
 | Properties folder | The folder icon with a white wrench over its lower left corner. |
 | wwwroot folder | A blue globe. |
 | C# file | A green "C#" mark, no page outline. |
-| C# file with a corner badge | The C# mark partly covered by a small page with an arrow at its lower left. Seen on one file in a Properties folder; meaning unknown (open question). |
+| Linked file, over the icon of its type | A small white square, about 9 × 9 px, over the lower left of the icon, with a dark arrow that points up and to the right. |
 | JSON file | A light gray page with a folded corner and curly braces on it. |
 | YAML file inside a project | A light gray page with a folded corner and a brace-like mark. |
 | Nested YAML file with arrow | A light gray page with a folded corner and a small blue arrow at its left. Meaning unknown (open question). |
@@ -310,6 +314,10 @@ appearance is recorded here.
   `<name>.json (Local)`).
 - **Container orchestration project nodes** with a blue whale-like icon, and container build files with the same
   icon. Rustide must draw its own container metaphor and must not use the container vendor's logo.
+- **The warning triangle of a package that was not restored** (open question 19): what the language host reports of a project
+  does not say whether its packages were restored.
+- **The References node** of a project of the older format (open question 18): the language host does not report such a
+  project's references to assemblies.
 - Keeping expanded nodes between sessions (open question 8).
 - Selecting several rows (open question 4): one row is selected at a time, because every command on the selection acts on
   one node. When it comes, every selected row has the look of SETREE-031 with a border of its own, also next to another

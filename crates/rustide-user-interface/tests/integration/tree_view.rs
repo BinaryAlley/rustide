@@ -260,6 +260,24 @@ fn set_rows_when_the_scroll_bar_has_its_own_name_should_show_it_under_that_name_
     assert_eq!(shown, [(false, false), (false, true)]);
 }
 
+/// Covers SETREE-043: what lies over an icon has its place and size.
+#[test]
+fn render_when_a_row_has_an_icon_overlay_should_draw_it_over_the_icon() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (tree_view, window) = context.add_window_view(|_, _| TreeView::new());
+    let row = TreeRow { icon_overlay: Some("linked-file-arrow"), ..TreeRow::new(1, "linked", "file") };
+
+    // Act
+    window.update(|_, app| tree_view.update(app, |view, view_context| view.set_rows(vec![row], None, view_context)));
+    window.run_until_parked();
+
+    // Assert
+    let overlay = window.debug_bounds("icon-linked-file-arrow");
+    assert!(overlay.is_some());
+    assert_eq!(overlay, window.debug_bounds("icon-file"));
+}
+
 /// Covers SETREE-008 and SETREE-042: a row without an icon leaves its place empty, so its text starts where that of other rows at its depth does.
 #[test]
 fn render_when_a_row_has_no_icon_should_start_its_text_where_other_rows_do() {

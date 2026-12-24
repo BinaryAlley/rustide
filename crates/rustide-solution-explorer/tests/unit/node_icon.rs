@@ -4,7 +4,7 @@ use std::path::Path;
 
 use rustide_workspace::{DependencyGroupKind, FileKind, NodeKind, ProjectKind};
 
-use crate::node_icon::node_icon;
+use crate::node_icon::{LINKED_FILE_ARROW, node_icon};
 
 /// Every kind of node.
 fn every_kind() -> Vec<NodeKind> {
@@ -50,6 +50,19 @@ fn node_icon_when_called_for_any_kind_should_name_an_icon_we_drew() {
         // Assert
         assert!(sources.join(format!("{name}.pcraft")).is_file(), "case: {kind:?}, icon: {name}");
     }
+}
+
+/// Covers SETREE-043.
+#[test]
+fn linked_file_arrow_when_drawn_over_an_icon_should_be_one_we_drew() {
+    // Arrange
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/source");
+
+    // Act
+    let source = sources.join(format!("{LINKED_FILE_ARROW}.pcraft"));
+
+    // Assert
+    assert!(source.is_file());
 }
 
 /// Covers SETREE-042.
