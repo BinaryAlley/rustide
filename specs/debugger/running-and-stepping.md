@@ -416,8 +416,8 @@ The stages are shared by the three specs of this folder.
   - **The list** is a tree with the columns Break When Thrown, Conditions and Additional Actions, which can be resized and
     moved ([../shell/list-columns.md](../shell/list-columns.md)). Additional Actions is hidden at first. A group is one row
     with an arrow, a check box and its name, collapsed at first. Below it stands first a row for all types that are not in
-    the list, then the types in alphabetical order, each with a check box and its full name (observed). One row is
-    selected at a time (decision).
+    the list, then the types in alphabetical order, each with a check box and its full name (observed). The first is called
+    `<All types that are not in this list>` (our own words). One row is selected at a time (decision).
   - **Groups**: only the one of the .NET runtime, called ".NET Runtime Exceptions", because the debugger knows no other
     (decision). Its types are the public ones that the documentation of the .NET class library lists, without the obsolete
     ones, those of a browser and those of one vendor's user interface frameworks (decision).
@@ -425,7 +425,8 @@ The stages are shared by the three specs of this folder.
     its conditions, put the defaults back; at the right the search box. Adding, deleting and the conditions are dimmed
     while no row is selected (observed). Deleting is dimmed too for a group and for the row of the types not in the list,
     which cannot be deleted (decision). The tooltips are in our own words.
-  - **The search box** shows the types whose names contain the text, whatever its capitals, below their group. Beginning a
+  - **The search box** shows the types whose names contain the text, whatever its capitals, below their group,
+    without the row of the types not in the list (decision). Beginning a
     search, and showing only what is checked, expands the groups, which can be collapsed again. When nothing is left the
     window says so. Esc empties the box (decision). Neither is kept over a restart (decision).
   - **The context menu** (observed): Add, Delete, Edit Conditions, Restore Defaults; a line; Continue When Unhandled in User
