@@ -98,6 +98,65 @@ fn neighbor_of_selected_when_the_selected_node_is_hidden_or_none_is_selected_sho
     assert_eq!(text_of(&tree, below), Some("build.md"));
 }
 
+/// Covers SETREE-035: a page goes as many rows as it is told, and stops at the ends.
+#[test]
+fn node_at_distance_when_there_are_fewer_rows_should_stop_at_the_ends() {
+    // Arrange
+    let mut tree = ExplorerTree::full(sample_tree("more.md"));
+    let source = node(&tree, "src");
+    tree.set_expanded(source, true);
+    let cases = [
+        (1, "Solution 'Sample' (0 of 0 projects)", "tools"),
+        (2, "Solution 'Sample' (0 of 0 projects)", "readme.md"),
+        (usize::MAX, "Solution 'Sample' (0 of 0 projects)", "build.md"),
+    ];
+    let without_selection = tree.node_at_distance(3, true);
+    tree.select(source);
+
+    for (distance, above, below) in cases {
+        // Act
+        let found = [false, true].map(|is_down| text_of(&tree, tree.node_at_distance(distance, is_down)));
+
+        // Assert
+        assert_eq!(found, [Some(above), Some(below)], "distance {distance}");
+    }
+    assert_eq!(without_selection, Some(tree.solution_tree().root()));
+}
+
+/// Covers SETREE-037: only visible rows are looked at, from the selected one on and around the end, without regard to case.
+#[test]
+fn next_beginning_with_when_rows_match_should_give_the_next_visible_one() {
+    // Arrange
+    let mut tree = ExplorerTree::full(sample_tree("\u{c4}hre.md"));
+    let source = node(&tree, "src");
+    tree.set_expanded(source, true);
+    let cases = [
+        ("src", "S", true, Some("Solution 'Sample' (0 of 0 projects)")),
+        ("src", "s", false, Some("src")),
+        ("src", "sr", true, Some("src")),
+        ("build.md", "t", true, Some("tools")),
+        ("tools", "READ", true, Some("readme.md")),
+        ("src", "notes", true, None),
+        ("src", "srcs", false, None),
+    ];
+
+    for (selected, word, is_after_selected, expected) in cases {
+        let selected_node = node(&tree, selected);
+        tree.select(selected_node);
+
+        // Act
+        let found = tree.next_beginning_with(word, is_after_selected);
+
+        // Assert
+        assert_eq!(text_of(&tree, found), expected, "from {selected}: {word}");
+    }
+    tree.clear_selected();
+    let tools = node(&tree, "tools");
+    tree.set_expanded(tools, true);
+    let from_the_top = tree.next_beginning_with("\u{e4}h", true);
+    assert_eq!(text_of(&tree, from_the_top), Some("\u{c4}hre.md"), "with nothing selected it begins at the first row");
+}
+
 #[test]
 fn follow_when_the_solution_changed_should_keep_what_is_expanded_and_selected() {
     // Arrange

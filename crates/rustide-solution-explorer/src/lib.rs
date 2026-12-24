@@ -1,6 +1,7 @@
 //! The Solution Explorer tool window: the open solution as a tree, with its toolbar, search box and context menus.
 
 mod context_menu;
+mod descendant_expansion;
 mod expansion;
 mod explorer_commands;
 mod explorer_search;
@@ -20,7 +21,9 @@ mod selection_saving;
 mod shown_tree;
 mod solution_explorer;
 mod tree_changes;
+mod tree_keys;
 mod tree_paths;
+mod typed_word;
 mod visible_rows;
 
 pub use solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};

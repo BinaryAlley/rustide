@@ -98,6 +98,11 @@ impl ExplorerTree {
         replaced
     }
 
+    /// Shows `rows` of the same tree, which were built with `expansion` expanded. Returns what was expanded and shown before, for the caller to drop.
+    pub(crate) const fn replace(&mut self, expansion: Expansion, rows: VisibleRows) -> (Expansion, VisibleRows) {
+        (mem::replace(&mut self.expansion, expansion), mem::replace(&mut self.rows, rows))
+    }
+
     /// Returns the node whose key is `key`, visible or inside a collapsed node, if the tree has one.
     pub(crate) fn find(&self, key: &NodeKey) -> Option<NodeId> {
         self.solution_tree().find(key).filter(|node_id| self.rows.tree().contains(*node_id))
@@ -128,16 +133,40 @@ impl ExplorerTree {
         self.selected().and_then(|node_id| self.rows.row_of(node_id))
     }
 
-    /// Returns the row that Down Arrow, when `is_down`, or Up Arrow goes to from the selected one: the next one, or the last or first again. From a node inside
-    /// a collapsed one it goes on from that one, and with nothing selected to the first row (SETREE-033).
+    /// Returns the row that Down Arrow, when `is_down`, or Up Arrow goes to from the selected one: the next one, or the last or first again (SETREE-033).
     pub(crate) fn neighbor_of_selected(&self, is_down: bool) -> Option<NodeId> {
+        self.node_at_distance(1, is_down)
+    }
+
+    /// Returns the node `distance` rows below the selected one when `is_down`, or above it otherwise, or the last or the first when there are not that many
+    /// (SETREE-033, SETREE-035). With nothing selected it is the first.
+    pub(crate) fn node_at_distance(&self, distance: usize, is_down: bool) -> Option<NodeId> {
+        let last = self.rows.row_count().saturating_sub(1);
+        self.node_at(match self.key_row() {
+            Some(row) if is_down => row.saturating_add(distance).min(last),
+            Some(row) => row.saturating_sub(distance),
+            None => 0,
+        })
+    }
+
+    /// Returns the first visible node, from the selected row on and on from the first row after the last, whose text begins with `word`, without regard to case
+    /// (SETREE-037). The selected row itself comes last when `is_after_selected`, and first otherwise. It looks at every visible row at most.
+    pub(crate) fn next_beginning_with(&self, word: &str, is_after_selected: bool) -> Option<NodeId> {
+        let start = self.key_row().map_or(0, |row| row.saturating_add(usize::from(is_after_selected)));
+        let rows = self.rows.rows_from(start).chain(self.rows.rows_from(0).take(start));
+        rows.map(|row| row.node_id).find(|node_id| self.node(*node_id).is_some_and(|node| begins_with(node.text(), word)))
+    }
+
+    /// Returns the row that the keys go on from: that of the selected node, or of the collapsed node it is inside of.
+    fn key_row(&self) -> Option<usize> {
         let mut start = self.selected();
-        while let Some(hidden) = start.filter(|node_id| self.rows.row_of(*node_id).is_none()) {
-            start = self.rows.tree().parent(hidden);
+        while let Some(node_id) = start {
+            if let Some(row) = self.rows.row_of(node_id) {
+                return Some(row);
+            }
+            start = self.rows.tree().parent(node_id);
         }
-        let Some(row) = start.and_then(|node_id| self.rows.row_of(node_id)) else { return self.node_at(0) };
-        let neighbor = if is_down { row.saturating_add(1) } else { row.saturating_sub(1) };
-        self.node_at(neighbor).or(start)
+        None
     }
 
     /// Returns what Right Arrow, when `is_right`, or Left Arrow does to the selected node: Right expands it, or goes to its first child when it is expanded;
@@ -278,6 +307,12 @@ impl ExplorerTree {
     fn key_of(&self, node_id: NodeId) -> Option<NodeKey> {
         self.node(node_id).map(|node| node.key().clone())
     }
+}
+
+/// Returns whether `text` begins with `word`, without regard to case.
+fn begins_with(text: &str, word: &str) -> bool {
+    let mut letters = text.chars().flat_map(char::to_lowercase);
+    word.chars().flat_map(char::to_lowercase).all(|letter| letters.next() == Some(letter))
 }
 
 #[cfg(test)]

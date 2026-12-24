@@ -58,6 +58,21 @@ impl ShownTree {
         }
     }
 
+    /// Returns whether `other` is this very tree, not one that was made later or for another search.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Full(tree), Self::Full(other_tree)) => Arc::ptr_eq(tree, other_tree),
+            (Self::Results(searched), Self::Results(other_searched)) => Arc::ptr_eq(searched, other_searched),
+            (Self::Filtered(filtered), Self::Filtered(other_filtered)) => Arc::ptr_eq(filtered, other_filtered),
+            (Self::Full(_) | Self::Results(_) | Self::Filtered(_), _) => false,
+        }
+    }
+
+    /// Returns whether `other` shows the same: all of the solution, what a search found, or the files with changes.
+    pub(crate) const fn is_same_view(&self, other: &Self) -> bool {
+        matches!((self, other), (Self::Full(_), Self::Full(_)) | (Self::Results(_), Self::Results(_)) | (Self::Filtered(_), Self::Filtered(_)))
+    }
+
     /// Returns the node that `node_id` is a child of, or `None` for the solution.
     pub(crate) fn parent(&self, node_id: NodeId) -> Option<NodeId> {
         self.solution_tree().node(node_id).and_then(SolutionNode::parent)

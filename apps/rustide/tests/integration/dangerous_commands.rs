@@ -483,6 +483,7 @@ const HARMLESS: &[&str] = &[
     "solution-explorer.copy",
     "solution-explorer.copy-full-path",
     "solution-explorer.edit-project-file",
+    "solution-explorer.expand-all-descendants",
     "solution-explorer.expand-node",
     "solution-explorer.file-nesting",
     "solution-explorer.forward",

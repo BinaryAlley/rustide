@@ -51,6 +51,8 @@ pub(crate) const OPEN: CommandId = CommandId::new("solution-explorer.open");
 pub(crate) const EDIT_PROJECT_FILE: CommandId = CommandId::new("solution-explorer.edit-project-file");
 /// Clicking a collapsed row's chevron: expands a node.
 pub(crate) const EXPAND_NODE: CommandId = CommandId::new("solution-explorer.expand-node");
+/// Numpad `*`: expands a node with everything below it (SETREE-036).
+pub(crate) const EXPAND_ALL_DESCENDANTS: CommandId = CommandId::new("solution-explorer.expand-all-descendants");
 /// Clicking an expanded row's chevron: collapses a node.
 pub(crate) const COLLAPSE_NODE: CommandId = CommandId::new("solution-explorer.collapse-node");
 /// Context menus and Ctrl+Shift+A: opens the dialog for a new item, or adds what it is given (FILEOP-020).
@@ -284,6 +286,7 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(SELECT_NODE, "Select Node").with_parameters(NODE_PARAMETERS),
         Command::new(EXPAND_NODE, "Expand Node").with_parameters(NODE_PARAMETERS),
         Command::new(COLLAPSE_NODE, "Collapse Node").with_parameters(NODE_PARAMETERS),
+        Command::new(EXPAND_ALL_DESCENDANTS, "Expand All Descendants").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(SEARCH, "Search Solution Explorer").with_shortcut("Ctrl+;").with_icon("search"),
         Command::new(SEARCH_FOR, "Search for Text").with_parameters(SEARCH_PARAMETERS),
         Command::new(CLEAR_SEARCH, "Clear Search"),

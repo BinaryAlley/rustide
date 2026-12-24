@@ -406,7 +406,7 @@ impl TreeView {
         }
         let last = self.rows.row_count.saturating_sub(1);
         let current = self.selected.filter(|index| *index <= last);
-        let page = self.page(context);
+        let page = self.rows_in_view(context);
         let step = |distance: usize, is_down: bool| match current {
             Some(position) if is_down => position.saturating_add(distance).min(last),
             Some(position) => position.saturating_sub(distance),
@@ -451,8 +451,9 @@ impl TreeView {
         state.base_handle.set_offset(offset);
     }
 
-    /// Returns how many rows Page Up and Page Down go: as many as fit in the tree, and at least one.
-    fn page(&self, app: &App) -> usize {
+    /// Returns how many whole rows fit in the tree as it was drawn last, and at least one. Page Up and Page Down go as far in [`Self::key_down`]; an owner that
+    /// handles these keys itself can go another way.
+    pub fn rows_in_view(&self, app: &App) -> usize {
         let theme = ActiveTheme::of(app);
         let row_height = self.row_geometry(&theme).row_height;
         usize::from(px(self.scroll.0.borrow().base_handle.bounds().size.height / px(row_height.get()))).max(1)

@@ -8,7 +8,9 @@ use std::{
 use rustide_host_protocol::{EvaluatedProject, ProjectItem};
 use rustide_platform::{is_temporary_file, normalize_lexically};
 
-use crate::{DependencyGroupKind, FileKind, NodeId, NodeKey, NodeKind, SolutionTree, file_nesting::nest_files, solution_file::file_stem_text};
+use crate::{
+    DependencyGroupKind, FileKind, NodeId, NodeKey, NodeKind, SolutionTree, file_nesting::nest_files, name_order::NameOrder, solution_file::file_stem_text,
+};
 
 /// The name of a web project's web root folder.
 const WEB_ROOT_FOLDER: &str = "wwwroot";
@@ -67,7 +69,7 @@ fn add_dependencies(tree: &mut SolutionTree, project_node: NodeId, project_key: 
         if names.is_empty() {
             continue;
         }
-        names.sort_by_key(|name| name.to_lowercase());
+        names.sort_by_cached_key(|name| NameOrder::of(name));
         names.dedup();
         let group_key = dependencies_key.child(group_kind.label());
         let group_node = tree.add_child(dependencies_node, group_key.clone(), NodeKind::DependencyGroup(group_kind), group_kind.label().to_owned(), None);
@@ -77,7 +79,7 @@ fn add_dependencies(tree: &mut SolutionTree, project_node: NodeId, project_key: 
     }
 }
 
-/// Adds the folders, then the files, of `contents` under `parent`, each group sorted by name ignoring case.
+/// Adds the folders, then the files, of `contents` under `parent`, each group in the order of names (SETREE-038).
 fn add_folder_contents(tree: &mut SolutionTree, parent: NodeId, parent_key: &NodeKey, contents: &FolderContents) {
     for (name, path, folder) in contents.folders.values() {
         let key = parent_key.child(name);
@@ -99,7 +101,7 @@ fn add_files(
     nesting_parent: Option<usize>,
 ) {
     let mut indices: Vec<usize> = (0..contents.files.len()).filter(|index| parents.get(*index).copied().flatten() == nesting_parent).collect();
-    indices.sort_by_key(|index| contents.files.get(*index).map(|file| file.name.to_lowercase()));
+    indices.sort_by_cached_key(|index| contents.files.get(*index).map(|file| NameOrder::of(&file.name)));
     for index in indices {
         let Some(file) = contents.files.get(index) else {
             continue;
@@ -113,8 +115,8 @@ fn add_files(
 /// The folders and files of one folder of a project, as its items place them.
 #[derive(Debug, Default)]
 struct FolderContents {
-    /// The subfolders, by lower-case name, with their display name and path.
-    folders: BTreeMap<String, (String, PathBuf, Self)>,
+    /// The subfolders in the order of their names, with their display name and path.
+    folders: BTreeMap<NameOrder, (String, PathBuf, Self)>,
     /// The files directly in this folder.
     files: Vec<ProjectFile>,
 }
@@ -163,7 +165,7 @@ impl FolderContents {
         let mut folder_path = project_folder.to_path_buf();
         for segment in folder_segments {
             folder_path.push(segment);
-            let entry = folder.folders.entry(segment.to_lowercase()).or_insert_with(|| (segment.clone(), folder_path.clone(), Self::default()));
+            let entry = folder.folders.entry(NameOrder::of(segment)).or_insert_with(|| (segment.clone(), folder_path.clone(), Self::default()));
             folder = &mut entry.2;
         }
         if let Some(name) = file_name
@@ -175,7 +177,7 @@ impl FolderContents {
 
     /// Removes the top-level folder `name`, matched ignoring case, and returns its display name, path and contents.
     fn take_folder(&mut self, name: &str) -> Option<(String, PathBuf, Self)> {
-        self.folders.remove(&name.trim_matches(['\\', '/']).to_lowercase())
+        self.folders.remove(&NameOrder::of(name.trim_matches(['\\', '/'])))
     }
 }
 

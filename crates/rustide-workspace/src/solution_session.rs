@@ -10,7 +10,7 @@ use rustide_host_protocol::ProjectEvaluationOutcome;
 use rustide_platform::normalize_lexically;
 
 use crate::{
-    FileKind, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, SolutionEntry, SolutionFile, SolutionNode, SolutionTree,
+    FileKind, LoadedProject, NodeId, NodeKey, NodeKind, ProjectKind, SolutionEntry, SolutionFile, SolutionNode, SolutionTree, name_order::NameOrder,
     project_tree_builder::add_project_contents, solution_tree::SharedFiles,
 };
 
@@ -127,14 +127,13 @@ impl SolutionSession {
         tree
     }
 
-    /// Adds `entries` under `parent`: solution folders, then projects, then files, each group sorted by name ignoring
-    /// case.
+    /// Adds `entries` under `parent`: solution folders, then projects, then files, each group in the order of names (SETREE-027, SETREE-038).
     fn add_entries(&self, tree: &mut SolutionTree, parent: NodeId, parent_key: &NodeKey, entries: &[SolutionEntry]) {
         let mut sorted: Vec<&SolutionEntry> = entries.iter().collect();
-        sorted.sort_by_key(|entry| match entry {
-            SolutionEntry::Folder { name, .. } => (0_u8, name.to_lowercase()),
-            SolutionEntry::Project { name, .. } => (1, name.to_lowercase()),
-            SolutionEntry::File { path } => (2, path.file_name().map_or_default(|name| name.to_string_lossy().to_lowercase())),
+        sorted.sort_by_cached_key(|entry| match entry {
+            SolutionEntry::Folder { name, .. } => (0_u8, NameOrder::of(name)),
+            SolutionEntry::Project { name, .. } => (1, NameOrder::of(name)),
+            SolutionEntry::File { path } => (2, NameOrder::of(&path.file_name().unwrap_or_default().to_string_lossy())),
         });
         for entry in sorted {
             match entry {

@@ -3,8 +3,8 @@
 use std::{iter, ops::Range, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
-    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, Pixels, Point, Render, Styled as _, Subscription, Task, Window, div, px,
+    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
+    Pixels, Point, Render, Styled as _, Subscription, Task, Window, div, px,
 };
 use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuItem};
 use rustide_user_interface::{
@@ -22,22 +22,22 @@ use crate::{
     expansion::Expansion,
     explorer_commands::{
         ADD_NEW_FOLDER, ADD_NEW_ITEM, BACK, CANCEL_NEW_ITEM, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE,
-        CONFIRM_NEW_ITEM, COPY_FULL_PATH, EDIT_PROJECT_FILE, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN, PENDING_CHANGES_FILTER,
-        PREVIEW_SELECTED_ITEMS, PROPERTIES, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE, SELECT_STARTUP_ITEM,
-        SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, build_solution_placeholder,
-        explorer_commands,
+        CONFIRM_NEW_ITEM, COPY_FULL_PATH, EDIT_PROJECT_FILE, EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FORWARD, HOME, KEY_CONTEXT, OPEN,
+        PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_NODE,
+        SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME, SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT,
+        build_solution_placeholder, explorer_commands,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
-    explorer_tree::{ArrowStep, ExplorerTree},
+    explorer_tree::ExplorerTree,
     file_operations::FileOperations,
     filtered_tree::FilteredTree,
     item_adding::NewSelection,
     new_item_form::NewItemForm,
-    search_box::run_later,
     search_history::SearchHistoryDirection,
     selection_saving::SelectionSaving,
     shown_tree::ShownTree,
     tree_changes::TreeChanges,
+    typed_word::TypedWord,
     visible_rows::VisibleRows,
 };
 
@@ -78,6 +78,10 @@ pub struct SolutionExplorer {
     changes_task: Option<Task<()>>,
     /// The tree control.
     pub(crate) tree_view: Entity<TreeView>,
+    /// Works out the tree with a node and everything below it expanded, while that takes (SETREE-036).
+    pub(crate) expanding: Option<Task<()>>,
+    /// The word typed last in the tree (SETREE-037).
+    pub(crate) typed_word: Option<TypedWord>,
     /// The open context menu and the subscription to its events.
     context_menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// A context menu asked for by a right-click, opened at the next render, where a window is at hand: the row and
@@ -129,6 +133,8 @@ impl SolutionExplorer {
                 changes_generation: 0,
                 changes_task: None,
                 tree_view,
+                expanding: None,
+                typed_word: None,
                 context_menu: None,
                 pending_context_menu: None,
                 new_item: None,
@@ -150,7 +156,7 @@ impl SolutionExplorer {
         if let Err(id) = StateRegistry::register_long(
             app,
             "solution-explorer.tree",
-            "The Solution Explorer: its toolbar buttons, its search box, its visible rows from firstRow on out of rowCount, the selected node with its row, and that node's context menu.",
+            "The Solution Explorer: its toolbar buttons, its search box, its visible rows from firstRow on out of rowCount, the selected node with its row, that node's context menu, and whether nodes are still being expanded.",
             state_reader,
         ) {
             tracing::warn!(id, "the Solution Explorer's state is already registered");
@@ -236,7 +242,7 @@ impl SolutionExplorer {
     }
 
     /// Returns the tree shown, to change what is selected or expanded in it.
-    fn shown_tree_mut(&mut self) -> Result<&mut ExplorerTree, String> {
+    pub(crate) fn shown_tree_mut(&mut self) -> Result<&mut ExplorerTree, String> {
         if self.search.results().is_some() {
             return self.search.results_mut().ok_or_else(no_solution);
         }
@@ -549,7 +555,7 @@ impl SolutionExplorer {
     }
 
     /// Runs `commands` on the node `node_id` of the tree shown. They run after the current update, because their handlers update the explorer themselves.
-    fn run_on_node(&self, commands: Vec<CommandId>, node_id: NodeId, context: &mut Context<'_, Self>) {
+    pub(crate) fn run_on_node(&self, commands: Vec<CommandId>, node_id: NodeId, context: &mut Context<'_, Self>) {
         let Some(key) = self.shown_tree().and_then(|tree| tree.node(node_id)).map(|node| node.key().clone()) else { return };
         let arguments = CommandArguments::default().with("node", key.as_str());
         context.defer(move |app| {
@@ -558,36 +564,6 @@ impl SolutionExplorer {
                 tracing::debug!(%command, ?outcome, "tree");
             }
         });
-    }
-
-    /// Handles a key pressed in the tree: the arrow keys, Enter (SETREE-033, SETREE-034) and Esc (FILEOP-004, SESEARCH-023). The search box is inside the
-    /// tree's focus, but handles these keys itself.
-    fn tree_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
-        if event.keystroke.modifiers.modified() || !self.focus_handle.is_focused(window) {
-            return;
-        }
-        match event.keystroke.key.as_str() {
-            "enter" => self.activate_selected(context),
-            key @ ("up" | "down") => {
-                if let Some(neighbor) = self.shown_tree().and_then(|tree| tree.neighbor_of_selected(key == "down")) {
-                    self.run_on_node(vec![SELECT_NODE], neighbor, context);
-                }
-            }
-            key @ ("left" | "right") => {
-                if let Some(step) = self.shown_tree().and_then(|tree| tree.arrow_step(key == "right")) {
-                    let (command, node_id) = match step {
-                        ArrowStep::Expand(node_id) => (EXPAND_NODE, node_id),
-                        ArrowStep::Collapse(node_id) => (COLLAPSE_NODE, node_id),
-                        ArrowStep::Select(node_id) => (SELECT_NODE, node_id),
-                    };
-                    self.run_on_node(vec![command], node_id, context);
-                }
-            }
-            "escape" if self.operations.is_running() => run_later(STOP_FILE_OPERATION, context),
-            "escape" if self.escape_from_tree(window, context) => {}
-            _ => return,
-        }
-        context.stop_propagation();
     }
 
     /// Returns whether the context menu of a node is open, also while the command chosen from it starts.
@@ -616,14 +592,21 @@ impl SolutionExplorer {
         Ok(())
     }
 
-    /// Expands the node whose key is `key` when `is_expanded`, or collapses it otherwise.
+    /// Expands the node whose key is `key` when `is_expanded`, or collapses it otherwise. The solution is always expanded (SETREE-011). Collapsing gives up
+    /// what is being expanded in the background (SETREE-036).
     fn set_node_expanded(&mut self, key: &str, is_expanded: bool, context: &mut Context<'_, Self>) -> Result<(), String> {
         let node_id = self.find_node(key)?;
         let tree = self.shown_tree_mut()?;
         if !tree.has_children(node_id) {
             return Err(format!("the node {key} has no children"));
         }
+        if !is_expanded && node_id == tree.solution_tree().root() {
+            return Err("the solution is always expanded".to_owned());
+        }
         tree.set_expanded(node_id, is_expanded);
+        if !is_expanded {
+            self.expanding = None;
+        }
         self.refresh_rows(context);
         Ok(())
     }
@@ -644,6 +627,7 @@ impl SolutionExplorer {
             "selectedRow": tree.and_then(ExplorerTree::selected_row),
             "contextMenu": selected.map(|(node, is_expanded)| menu_rows_state(&self.context_menu_for(node, is_expanded, app), app)),
             "isContextMenuOpen": self.context_menu.is_some(),
+            "isExpandingDescendants": self.expanding.is_some(),
         })
     }
 
@@ -673,6 +657,7 @@ impl SolutionExplorer {
         if let Ok(tree) = self.shown_tree_mut() {
             tree.collapse_all();
         }
+        self.expanding = None;
         self.refresh_rows(context);
     }
 
@@ -681,6 +666,7 @@ impl SolutionExplorer {
         let tree = self.shown_tree_mut()?;
         let node_id = tree.selected().ok_or_else(no_selection)?;
         tree.collapse_descendants(node_id);
+        self.expanding = None;
         self.refresh_rows(context);
         Ok(())
     }
@@ -905,6 +891,7 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         COLLAPSE_NODE => Rc::new(move |arguments, app| {
             explorer.update(app, |this, context| this.set_node_expanded(arguments.get("node").unwrap_or_default(), false, context))
         }),
+        EXPAND_ALL_DESCENDANTS => Rc::new(move |arguments, app| explorer.update(app, |this, context| this.expand_descendants(arguments.get("node"), context))),
         SEARCH => Rc::new(move |_, app| focus_search_box(&explorer, app)),
         SEARCH_FOR => Rc::new(move |arguments, app| {
             explorer.update(app, |this, context| this.search_for(arguments.get("text").unwrap_or_default(), context));
@@ -972,7 +959,7 @@ fn focus_search_box(explorer: &Entity<SolutionExplorer>, app: &mut App) -> Resul
 }
 
 /// Returns why a command that needs a solution failed.
-fn no_solution() -> String {
+pub(crate) fn no_solution() -> String {
     "no solution is open".to_owned()
 }
 

@@ -47,6 +47,25 @@ fn build_tree_when_projects_are_loading_should_show_folders_then_projects_with_t
     assert_eq!(child_texts(&tree, source_folder), ["Sample.App", "readme.md"]);
 }
 
+/// Covers SETREE-027 and SETREE-038: hyphens at the beginning of the names of solution folders, projects and files do not count.
+#[test]
+fn build_tree_when_names_begin_with_a_hyphen_should_order_them_by_the_letters_after_it() {
+    // Arrange
+    let text = r#"<Solution>
+  <Folder Name="/src/" /><Folder Name="/-docs/" /><Folder Name="/build/" />
+  <Project Path="b/Beta.csproj" /><Project Path="a/-Alpha.csproj" /><Project Path="c/-Gamma.csproj" />
+  <File Path="notes.md" /><File Path="-readme.md" /><File Path="_first.md" />
+</Solution>"#;
+    let solution = SolutionFile::parse(Path::new("/solutions/Order.slnx"), text).expect("the sample is a valid slnx file");
+
+    // Act
+    let tree = SolutionSession::new(solution).build_tree();
+
+    // Assert
+    let expected = ["build", "-docs", "src", "-Alpha", "Beta", "-Gamma", "_first.md", "notes.md", "-readme.md"];
+    assert_eq!(child_texts(&tree, tree.root()), expected);
+}
+
 #[test]
 fn apply_project_outcome_when_project_is_known_should_update_the_tree_and_version() {
     // Arrange

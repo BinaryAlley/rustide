@@ -357,6 +357,42 @@ fn serve_mcp_when_an_agent_edits_a_project_file_should_open_it_and_let_it_read_t
     assert_eq!(documents.pointer("/documents/0/tabColor"), Some(&json!("lavender")), "documents: {documents}");
 }
 
+/// Covers SETREE-036 and SETREE-011 through MCP (AGENTS.md rules 61 and 62).
+#[test]
+fn serve_mcp_when_an_agent_expands_all_descendants_should_let_it_read_everything_below_the_node() {
+    // Arrange
+    let context = TestAppContext::single();
+    let mut solution_fixture = SolutionFileFixture::default();
+    let folders = ["docs", "notes"].map(|name| (name.to_owned(), vec![format!("{name}.md")])).to_vec();
+    let solution_file = solution_fixture.create_with(SolutionFileOverrides { solution_folders: Override::Fixed(folders), ..SolutionFileOverrides::default() });
+    let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
+    let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).expect("the workbench is created once");
+    let (client, answering) = context.update(start_automation);
+    answering.detach();
+    let call = |name: &str, arguments: &Value| {
+        let initialize = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "1" } } });
+        let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+        let messages = [initialize, initialized, tool_call(2, name, arguments)];
+        let result = tool_result(mcp_session(&context, &client, vec![solution_file.folder().to_path_buf()], &messages).get(1));
+        context.run_until_parked();
+        result
+    };
+    open_solution_as_a_person(&context, &workbench, solution_file.path()).expect("the solution opens");
+    let (tree, _) = call("state_solution-explorer_tree", &json!({}));
+    let solution = tree.pointer("/rows/0/key").cloned().unwrap_or_default();
+
+    // Act
+    let (expanding, is_error) = call("command_solution-explorer_expand-all-descendants", &json!({ "node": solution }));
+    let (expanded, _) = call("state_solution-explorer_tree", &json!({}));
+    let (collapsing, is_refused) = call("command_solution-explorer_collapse-node", &json!({ "node": solution }));
+
+    // Assert
+    assert!(!is_error, "expanding needs no permission: {expanding}");
+    assert_eq!(expanded.get("isExpandingDescendants"), Some(&json!(false)), "tree: {expanded}");
+    assert!(["docs.md", "notes.md"].iter().all(|file| row_key(&expanded, file).is_some()), "tree: {expanded}");
+    assert!(is_refused, "the solution is always expanded: {collapsing}");
+}
+
 /// Returns the state of the document at `path` in the documents state `documents`.
 fn document_state<'state>(documents: &'state Value, path: &str) -> Option<&'state Value> {
     documents.get("documents")?.as_array()?.iter().find(|document| document.get("path") == Some(&json!(path)))?.get("state")

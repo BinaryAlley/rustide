@@ -2,7 +2,8 @@
 
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
 Observer: agent session, 2026-12-17; revised by an agent session, 2026-12-18, from the capture of the options page and
-the operator's decision on the defaults (SETREE-033, SETREE-034)
+the operator's decision on the defaults (SETREE-033, SETREE-034); revised 2026-12-24 from the observations of 2026-12-23
+that the open questions hold
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/use-solution-explorer ;
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio
@@ -43,7 +44,8 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
   triangle pointing right. An expanded node's chevron is a filled triangle pointing down and to the right.
 - **SETREE-010** — A node with no children shows no chevron, only the empty slot.
 - **SETREE-011** — The root row (the solution) shows no chevron. Its children start one indentation step to the
-  right of it.
+  right of it. It is always expanded: neither a double click nor a key collapses it (observed 2026-12-23), and the command
+  that collapses a node refuses it and says why (decision).
 - **SETREE-012** — Node text is drawn in the regular UI font, in near-white. The solution row's text is bold.
 - **SETREE-013** — Text that does not fit is cut off at the right edge of the tree, with no ellipsis.
 - **SETREE-014** — When the rows are taller than the tree, a vertical scroll bar appears at the right edge of the tree.
@@ -83,13 +85,21 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
 
 ### Order
 
-- **SETREE-027** — Under the solution, solution folders come first, then projects. Each group is in alphabetical
-  order, ignoring case (for example `build`, `docs`, `Solution Items`, `src`).
+- **SETREE-027** — Under the solution, solution folders come first, then projects. Each group is in the order of names
+  (SETREE-038), for example `build`, `docs`, `Solution Items`, `src`.
 - **SETREE-028** — Under a project, the special nodes come first in this order: **Dependencies**, **Properties**,
-  **wwwroot** (where present). Then the project's folders in alphabetical order, then its files in alphabetical order.
-- **SETREE-029** — Under a folder, subfolders come first, then files, each group in alphabetical order ignoring case.
+  **wwwroot** (where present). Then the project's folders in the order of names (SETREE-038), then its files in that
+  order.
+- **SETREE-029** — Under a folder, subfolders come first, then files, each group in the order of names (SETREE-038).
   For example, in a folder holding `Models/`, `Services/`, `Customer.cs` and `appsettings.json`, the order is
   `Models`, `Services`, `appsettings.json`, `Customer.cs`.
+- **SETREE-038** — **The order of names** is that of their characters, one after the other, without regard to case:
+  - Digits are characters like others: `File1`, `File10`, `File2` (observed 2026-12-23, for files and folders).
+  - A dot comes before an underscore, and both before letters: `.dotted.txt`, `_scored.txt`, `alpha.txt`, `Beta.txt`
+    (observed 2026-12-23). Other signs are in the order of their Unicode numbers (decision).
+  - Hyphens at the beginning do not count: `-dashed.txt` stands between `Beta.txt` and `File1.txt` (observed
+    2026-12-23). Of two names that are the same without them, the one with fewer comes first (decision).
+  - Nodes under **Dependencies** are in this order too (decision).
 
 ### Status glyphs
 
@@ -118,9 +128,9 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
   | File | opens it in its editor, which gets the focus (observed, SESEARCH-021 and SESEARCH-050) |
   | Project | opens its project file (SETREE-034) |
   | Any other node with children | expands or collapses it (Enter on a folder observed, SESEARCH-021; the rest inferred) |
-  | The solution, and a node without children | nothing (inferred) |
+  | The solution, and a node without children | nothing (observed for a double click on the solution 2026-12-23; the rest inferred) |
 
-  The other keys are open question 6.
+  The other keys are in SETREE-034 to SETREE-037.
 - **SETREE-034** — **Opening project files.** Enter and a double click on a project open its project file as text in the
   editor, which gets the focus, exactly as "Edit Project File" in its context menu does (SECTX-012) (capture: the
   options page has "Open project files with double-click or the Enter key when supported", on).
@@ -136,6 +146,39 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
     file (decision).
   - In the searched tree it is the same (SESEARCH-026). `solution-explorer.open` goes on to refuse nodes that are no
     files; a project's file is opened by `solution-explorer.edit-project-file` (decision).
+- **SETREE-035** — **Going far with the keyboard.** While the tree has the keyboard focus, and in the searched tree too
+  (SESEARCH-026):
+  - Home and End select the first and the last row and scroll there (observed 2026-12-23).
+  - Page Down selects the row as far below the selected one as makes the selected row the first and the new one the last
+    of those in view: one row less than fit whole. Page Up goes as far up. Both stop at the last and the first row
+    (observed 2026-12-23; that the way up is as long as the way down is inferred). At least one row is always gone
+    (decision).
+  - When the selected node is inside a collapsed one, they go on from that one, as Up and Down Arrow do; with nothing
+    selected, Page Up and Page Down select the first row (decision).
+- **SETREE-036** — **Numpad `+`, `-` and `*`** expand the selected node, collapse it, and expand it with everything below
+  it (observed 2026-12-23).
+  - On a node without children none of them does anything, and on the solution, which is always expanded, `+` and `-` do
+    nothing (decision).
+  - The `+`, `-` and `*` of the main keys do the same, because not every platform tells the two apart. While a word is
+    being typed (SETREE-037) and a visible row begins with that word and the sign after it, the sign belongs to the word
+    (decision).
+  - The command of `*` is `solution-explorer.expand-all-descendants`, "Expand All Descendants", which takes the key of a
+    node, or else the selected one. It is the counterpart of `solution-explorer.collapse-all-descendants` (decision).
+  - However much there is below the node, the window never waits: what is to be expanded is worked out in the background
+    and shown when it is complete. The state says so meanwhile with `isExpandingDescendants`. Collapsing anything by
+    command, key or mouse before it is complete gives it up, and what is expanded or selected meanwhile stays (decision).
+- **SETREE-037** — **Typing selects.** Typing letters while the tree has the keyboard focus selects the next row whose
+  text begins with them, without regard to case (observed 2026-12-23):
+  - Only visible rows count; nothing is expanded.
+  - The first letter looks from the row below the selected one on, and after the last row from the first one on, the
+    selected row last. So the same letter again, after the pause, goes to the next match.
+  - Letters that follow quickly add up to a word. A letter that comes 0.6 seconds or more after the one before begins a
+    new word (observed: after 0.5 seconds it was still added, after 0.7 seconds it was not; 0.6 is a decision).
+  - Each further letter looks from the selected row on, itself included, so the selection stays while it still matches
+    (decision). When nothing matches, the selection stays where it is (decision).
+  - Digits and other signs count as letters. A space counts only within a word (decision). Keys with Ctrl or Alt are no
+    typing.
+  - The row that is selected scrolls into view.
 
 ## Icons
 
@@ -233,8 +276,9 @@ appearance is recorded here.
   `<name>.json (Local)`).
 - **Container orchestration project nodes** with a blue whale-like icon, and container build files with the same
   icon. Rustide must draw its own container metaphor and must not use the container vendor's logo.
-- Selection behavior with the keyboard and mouse, expanding and collapsing behavior, type-to-select, and keeping
-  expanded nodes between sessions: not shown in the captures (see open questions).
+- Keeping expanded nodes between sessions (open question 8).
+- Selecting several rows (open question 4): one row is selected at a time, because every command on the selection acts on
+  one node.
 
 ## Open questions
 

@@ -120,6 +120,43 @@ fn add_project_contents_when_items_are_linked_or_outside_should_place_them_by_li
     assert_eq!(child_texts(&tree, child_named(&tree, project_node, "Common")), ["Shared.cs"]);
 }
 
+/// Covers SETREE-038, SETREE-028 and SETREE-029: folders, files and references are in the order of their characters, without regard to case and to hyphens at
+/// the beginning.
+#[test]
+fn add_project_contents_when_names_have_digits_signs_and_hyphens_should_order_them_by_character() {
+    // Arrange
+    let project_folder = PathBuf::from("/solution/Sample.Library");
+    let names = ["File2.txt", "-dashed.txt", "Beta.txt", "File10.txt", "_scored.txt", "alpha.txt", "File1.txt", ".dotted.txt"];
+    let folders = ["part2/a.txt", "-pages/a.txt", "part10/a.txt"];
+    let project = EvaluatedProject {
+        is_web_project: false,
+        is_test_project: false,
+        is_sdk_style: true,
+        properties_folder: None,
+        target_frameworks: Vec::new(),
+        root_namespace: None,
+        language_version: None,
+        item_patterns: Vec::new(),
+        items: names.iter().chain(&folders).map(|name| item(&project_folder, "None", name)).collect(),
+        package_references: ["Sample.Two", "-Sample.One"].map(|name| PackageReference { name: name.to_owned(), version: None }).to_vec(),
+        project_references: Vec::new(),
+        framework_references: Vec::new(),
+        analyzers: Vec::new(),
+        start_target: None,
+    };
+    let (mut tree, project_node) = tree_with_project();
+
+    // Act
+    add_project_contents(&mut tree, project_node, &NodeKey::new("project"), &project_folder.join("Sample.Library.csproj"), &project);
+
+    // Assert
+    let expected_files = [".dotted.txt", "_scored.txt", "alpha.txt", "Beta.txt", "-dashed.txt", "File1.txt", "File10.txt", "File2.txt"];
+    let expected: Vec<&str> = ["Dependencies", "-pages", "part10", "part2"].into_iter().chain(expected_files).collect();
+    assert_eq!(child_texts(&tree, project_node), expected);
+    let packages = child_named(&tree, child_named(&tree, project_node, "Dependencies"), "Packages");
+    assert_eq!(child_texts(&tree, packages), ["-Sample.One", "Sample.Two"]);
+}
+
 #[test]
 fn add_project_contents_when_dependencies_are_all_empty_should_show_an_empty_dependencies_node() {
     // Arrange

@@ -32,6 +32,7 @@ mod known_text;
 mod language_host_client;
 mod language_host_event;
 mod loaded_project;
+mod name_order;
 mod navigation_history;
 mod navigation_place;
 mod new_item;
