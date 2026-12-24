@@ -129,8 +129,8 @@ repeated here.
     the pane with the focus, the pane it is in (SPLIT-015) (inferred).
 - **SPLIT-023** — **The zoom of a new pane** (operator, 2026-12-23). When the editor is split, the new upper pane
   (SPLIT-005) starts at the level of the pane it was split from: the editor as it was, which keeps that level as the
-  lower pane. So a split changes the size of nothing on the screen: the new pane does not start at 100%, the level
-  of a newly opened document (EDITOR-043).
+  lower pane. So a split changes the size of nothing on the screen: the new pane does not start at the level of a newly
+  opened document, which is the one that the user set last in any editor (EDITOR-139).
 - **SPLIT-024** — **The zoom after the split is removed** (operator, 2026-12-23). The pane that stays (SPLIT-017,
   SPLIT-018) keeps the level it had, as it keeps its carets, selections and scroll position, and the other pane's
   level is forgotten with them.

@@ -531,6 +531,8 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
 - **EDITOR-043** — Zoom scales the editor's text, line height and left margins together (capture: all of them at 90%;
   inferred as a rule). It does not scale the bottom bar (EDITOR-041). Zoom belongs to each editor view: zooming one
   document does not zoom the others (public documentation: product blog). The zoom of a newly opened document is 100% (inferred).
+  *Revised (operator, 2026-12-23):* a newly opened document starts at the level that the user set last, and at 100%
+  only until the user has set one (EDITOR-139).
   *Revised (operator, 2026-12-23):* in an editor that is split in two panes the zoom belongs to each pane, not to the
   editor. The zoom box (EDITOR-042), Ctrl with the wheel (EDITOR-044) and the zoom commands (EDITOR-078) then act on
   one pane, and the state (EDITOR-085) has the zoom of each; [split-editor.md](split-editor.md) says which pane and
@@ -545,6 +547,24 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   multiple of 10 adds or subtracts 10 (155% becomes 165% or 145%) (inferred). One wheel notch is one step; on a
   touchpad or a wheel that reports smaller movements, movements add up until they make a notch's worth (inferred).
   The zoom box shows the new value at once (inferred).
+- **EDITOR-139** — **A document starts at the last zoom** (operator, 2026-12-23 and 2026-12-24). A document that is
+  opened starts at the zoom that the user set last, in this run of Rustide or an earlier one, whoever opens it, also
+  when the same file was open before at another zoom. Before the user has set one, it starts at 100%. A document that is
+  opened while Rustide still reads its settings waits for them, so that the first one after a start is right too
+  (decision). Documents that are open keep their zoom when another one is zoomed (EDITOR-043), and a new pane still
+  starts at that of the pane it is split from (SPLIT-023).
+- **EDITOR-140** — **What counts as set by the user** (operator, 2026-12-24; decision where marked). Every way of
+  zooming the editor of a document counts: Ctrl with the wheel (EDITOR-044), a level typed into the zoom box or chosen
+  from its list (EDITOR-042), and the zoom commands (EDITOR-078). What counts is the level that this gives, also when
+  it is the one that the editor had already (decision). In a split editor it is the level of the pane that is zoomed,
+  whether that pane has the focus or not (SPLIT-022); going to the other pane and removing the split set nothing. Not
+  counted are a level that is refused, the zoom of an agent, which changes the editor and nothing else, and the zoom of
+  an editor inside another one (PEEK-005), which zooms by itself and starts at 100% as before (decision).
+- **EDITOR-141** — **Where the last zoom is kept** (operator, 2026-12-23; decision for the name). It is the setting
+  `editor.last-zoom`, one for all solutions, a whole number of percent from 20 to 400. It is on no page of the options
+  window: it changes where the user zooms, and only there, so agents can read it (OPTIONS-083) and not set it. The
+  file is written in the background, once for steps that follow each other quickly, such as those of the wheel, and at
+  the latest when Rustide exits. A value in the file that is no such number counts as 100%.
 - **EDITOR-045** — The file health indicator shows a green round check glyph and "No issues found" when the file has
   no errors or warnings (capture; public documentation: options page, "Show file health indicator"). It needs
   diagnostics from language services; until then Rustide shows it only when it can tell the truth (AGENTS.md rule 30),
