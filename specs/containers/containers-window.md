@@ -534,7 +534,8 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
 - **CONTAINERS-110** (stage 1) — **Time limits.** A client that has not ended is ended by force, with everything it
   started, after: 30 seconds for a list, a description, a history or a log; 120 seconds for Start, Stop and Remove; 300
   seconds for Prune (decision). The window then says so (CONTAINERS-016) or the action fails with "The container
-  engine's client did not answer in time, so Rustide ended it." Nothing waits longer than that for a client.
+  engine's client did not answer in time, so Rustide ended it." Nothing waits longer than that for a client. The time
+  counts from when the client runs: how long the operating system takes to start it is not the client's time (decision).
 - **CONTAINERS-111** (stage 1) — **Size limits.** Rustide reads at most 16 MiB of a client's output and 64 KiB of its
   error output. A client that prints more is ended by force, and what was read is thrown away: a list or description
   that is cut off is not shown in part (decision). A log is not thrown away: reading stops at the limit and the last

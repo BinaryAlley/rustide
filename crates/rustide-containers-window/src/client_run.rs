@@ -72,8 +72,9 @@ impl ClientRun {
     /// ended because it took too long, [`EngineError::TooMuchOutput`] when it was ended because it printed too much, and [`EngineError::Failed`] with its error
     /// text when it ended with an error code, was ended from outside or was ended through `running`.
     pub(crate) fn finish(&self, running: &RunningClient) -> Result<ClientOutput, EngineError> {
-        let mut deadline = Instant::now() + self.time_limit;
         let (program, parts) = self.start(running)?;
+        // Starting a program can take long on a busy machine. That is not the client's time, which counts from when it runs (CONTAINERS-110).
+        let mut deadline = Instant::now() + self.time_limit;
         let (mut output, mut error_output, mut status) = (None, None, None);
         let mut was_cut = false;
         while output.is_none() || error_output.is_none() || (status.is_none() && !was_cut) {
