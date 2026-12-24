@@ -12,7 +12,7 @@ use rustide_workspace::{KeptBreakpoints, SharedBreakpoints, SharedBreakpointsFil
 
 use crate::{
     breakpoint_commands::EXPORT,
-    breakpoint_target::{BreakpointTarget, FILE_AND_LINE_PARAMETERS},
+    breakpoint_target::{BreakpointTarget, FILE_PARAMETER, LINE_PARAMETER},
     breakpoints_view::BreakpointsView,
     window_commands::{EXPORT_SELECTED, EXPORT_SHOWN, IMPORT, NOTHING_SELECTED, enable_when},
 };
@@ -38,7 +38,7 @@ const PATH_PARAMETER: CommandParameter = CommandParameter {
 };
 
 /// The inputs of [`EXPORT`].
-const LINE_PARAMETERS: &[CommandParameter] = &[FILE_AND_LINE_PARAMETERS[0], FILE_AND_LINE_PARAMETERS[1], PATH_PARAMETER];
+const LINE_PARAMETERS: &[CommandParameter] = &[FILE_PARAMETER, LINE_PARAMETER, PATH_PARAMETER];
 
 /// What exports and imports.
 #[derive(Debug, Clone)]

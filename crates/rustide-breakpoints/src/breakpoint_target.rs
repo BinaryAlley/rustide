@@ -14,19 +14,20 @@ pub(crate) const FILE: &str = "file";
 /// The name of the argument with the line.
 pub(crate) const LINE: &str = "line";
 
-/// The parameters of a command for the breakpoints of a line (BREAKPOINT-053).
-pub(crate) const PLACE_PARAMETERS: &[CommandParameter] = &FILE_AND_LINE_PARAMETERS;
+/// The argument with the file.
+pub(crate) const FILE_PARAMETER: CommandParameter = CommandParameter {
+    name: FILE,
+    description: "The path of the source file. Without it and the line, the command acts at the caret of the active document.",
+    kind: ParameterKind::Path,
+    is_required: false,
+};
 
-/// The same, for a command that has others too.
-pub(crate) const FILE_AND_LINE_PARAMETERS: [CommandParameter; 2] = [
-    CommandParameter {
-        name: FILE,
-        description: "The path of the source file. Without it and the line, the command acts at the caret of the active document.",
-        kind: ParameterKind::Path,
-        is_required: false,
-    },
-    CommandParameter { name: LINE, description: "The line, counted from one. It goes with the file.", kind: ParameterKind::Text, is_required: false },
-];
+/// The argument with the line.
+pub(crate) const LINE_PARAMETER: CommandParameter =
+    CommandParameter { name: LINE, description: "The line, counted from one. It goes with the file.", kind: ParameterKind::Text, is_required: false };
+
+/// The parameters of a command for the breakpoints of a line (BREAKPOINT-053).
+pub(crate) const PLACE_PARAMETERS: &[CommandParameter] = &[FILE_PARAMETER, LINE_PARAMETER];
 
 /// The line that a command for breakpoints acts on.
 #[derive(Debug, Clone)]
@@ -94,7 +95,12 @@ impl BreakpointTarget {
     /// Returns that there is none.
     pub(crate) fn required_breakpoints(&self, service: &BreakpointService) -> Result<Vec<BreakpointId>, String> {
         let there: Vec<BreakpointId> = self.breakpoints(service).iter().map(|listed| listed.id).collect();
-        if there.is_empty() { Err(format!("No breakpoint begins on line {}.", self.line)) } else { Ok(there) }
+        if there.is_empty() { Err(self.none_there()) } else { Ok(there) }
+    }
+
+    /// Returns the message that no breakpoint begins on the line.
+    pub(crate) fn none_there(&self) -> String {
+        format!("No breakpoint begins on line {}.", self.line)
     }
 
     /// Returns the breakpoint that begins on the line and whose statement holds the caret.

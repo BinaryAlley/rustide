@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use gpui::{App, Entity};
-use rustide_commands::{Command, CommandArguments, CommandId};
-use rustide_user_interface::{BreakpointId, BreakpointService, CommandDispatcher, DocumentWell, RegistrationError};
+use rustide_commands::{AgentAccess, AgentPermission, Command, CommandArguments, CommandId};
+use rustide_user_interface::{BreakpointId, BreakpointService, CommandDispatcher, DocumentWell, RUN_PROGRAMS, RegistrationError};
 
 use crate::{
     breakpoint_target::{BreakpointTarget, PLACE_PARAMETERS},
@@ -46,6 +46,10 @@ const LATER_COMMANDS: [Command; 3] = [
     Command::new(CONDITIONS, "Conditions...").with_shortcut("Alt+F9, C"),
     Command::new(ACTIONS, "Actions..."),
 ];
+
+/// What an agent needs to switch a breakpoint on (BREAKPOINT-088).
+const SWITCHES_ON: AgentAccess =
+    AgentAccess::DependsOnState { explanation: "It needs the permission Run Programs to enable a breakpoint that has an expression or a message." };
 
 /// What a command does with the breakpoints that begin on a line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +136,20 @@ impl BreakpointCommands {
         });
         Ok(())
     }
+
+    /// Returns the permissions that an agent needs to do `change` with the breakpoints on the line that `arguments` name: one that has an expression or a
+    /// message runs code of the program once it is on (BREAKPOINT-088). A line that the agent may not use needs none here, since the command refuses it.
+    fn needs(&self, change: Change, arguments: &CommandArguments, app: &App) -> Vec<&'static AgentPermission> {
+        let Ok(target) = BreakpointTarget::of(arguments, &self.documents, app) else { return Vec::new() };
+        let there = target.breakpoints(self.service.read(app));
+        let does_switch_on = match change {
+            Change::Remove | Change::Disable => false,
+            Change::Enable => true,
+            Change::Switch => !there.iter().any(|listed| listed.breakpoint.is_enabled),
+        };
+        let runs_code = there.iter().any(|listed| !listed.breakpoint.is_enabled && listed.breakpoint.settings.runs_code());
+        if does_switch_on && runs_code { vec![&RUN_PROGRAMS] } else { Vec::new() }
+    }
 }
 
 /// Registers the commands for the breakpoints of `service`, which without arguments act at the caret of the active one of `documents`.
@@ -166,7 +184,14 @@ pub(crate) fn register_breakpoint_commands(
     for (command, change) in changing {
         let changed = commands.clone();
         let handler = Rc::new(move |arguments: &CommandArguments, run_app: &mut App| changed.change(change, arguments, run_app));
-        CommandDispatcher::register(app, command.with_parameters(PLACE_PARAMETERS), Some(handler))?;
+        let id = command.id;
+        let access = match change {
+            Change::Remove | Change::Disable => AgentAccess::Harmless,
+            Change::Enable | Change::Switch => SWITCHES_ON,
+        };
+        CommandDispatcher::register(app, command.with_parameters(PLACE_PARAMETERS).with_agent_access(access), Some(handler))?;
+        let asked = commands.clone();
+        CommandDispatcher::set_agent_needs(app, id, Rc::new(move |arguments, asked_app| Ok(asked.needs(change, arguments, asked_app))));
     }
     Ok(())
 }

@@ -9,7 +9,7 @@ use rustide_user_interface::{CommandDispatcher, CommandHandler, DocumentWell};
 
 use crate::{
     breakpoint_commands::{ADD_TO_GROUP, LABELS, NEW_GROUP},
-    breakpoint_target::{BreakpointTarget, FILE_AND_LINE_PARAMETERS, PLACE_PARAMETERS},
+    breakpoint_target::{BreakpointTarget, FILE_PARAMETER, LINE_PARAMETER, PLACE_PARAMETERS},
     breakpoints_view::BreakpointsView,
     window_commands::{GROUP, argument},
     words_dialog::open_words_dialog,
@@ -18,8 +18,8 @@ use crate::{
 
 /// The inputs of [`ADD_TO_GROUP`].
 const GROUP_PARAMETERS: &[CommandParameter] = &[
-    FILE_AND_LINE_PARAMETERS[0],
-    FILE_AND_LINE_PARAMETERS[1],
+    FILE_PARAMETER,
+    LINE_PARAMETER,
     CommandParameter {
         name: GROUP,
         description: "The name of the group that the breakpoints of the line are put into. An empty one takes them out of theirs. It has to be given.",

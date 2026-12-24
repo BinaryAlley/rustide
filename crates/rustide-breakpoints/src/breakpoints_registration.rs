@@ -9,8 +9,8 @@ use crate::{
     breakpoint_column::COLUMNS_SETTING, breakpoint_commands::register_breakpoint_commands, breakpoint_exchange::register_breakpoint_exchange,
     breakpoint_margin::register_breakpoint_margin, breakpoint_marks::register_breakpoint_marks, breakpoint_settings::register_breakpoint_settings,
     breakpoints_state::register_breakpoints_state, breakpoints_view::BreakpointsView, breakpoints_window::register_breakpoints_window,
-    changing_all::register_changing_all, changing_shown::register_changing_shown, labels_and_groups::register_labels_and_groups,
-    window_commands::register_window_commands,
+    changing_all::register_changing_all, changing_shown::register_changing_shown, condition_commands::register_condition_commands,
+    labels_and_groups::register_labels_and_groups, window_commands::register_window_commands,
 };
 
 /// Adds breakpoints to the editors of `documents`: starts the [`BreakpointService`] for `solution`, which keeps them in `folder` or, without one, only in
@@ -31,6 +31,7 @@ pub fn register_breakpoints(
     SettingsRegistry::register(app, &COLUMNS_SETTING).map_err(|name| RegistrationError::DuplicateSetting { name })?;
     let view = app.new(|context| BreakpointsView::new(&service, context));
     register_breakpoint_commands(app, &service, documents)?;
+    register_condition_commands(app, &service, documents)?;
     register_changing_all(app, &service)?;
     register_breakpoints_state(app, &service)?;
     register_breakpoint_marks(app, &service, documents);

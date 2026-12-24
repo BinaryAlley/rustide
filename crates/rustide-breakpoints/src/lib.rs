@@ -22,6 +22,7 @@ mod breakpoints_view;
 mod breakpoints_window;
 mod changing_all;
 mod changing_shown;
+mod condition_commands;
 mod labels_and_groups;
 mod open_menu;
 mod row_argument;
