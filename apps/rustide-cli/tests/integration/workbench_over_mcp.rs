@@ -701,6 +701,20 @@ fn rows_of(entries: &Value, label: &str) -> Value {
     entries.as_array().into_iter().flatten().find(|entry| entry["label"] == label).map_or(Value::Null, |entry| entry["rows"].clone())
 }
 
+/// Returns `state`, the menus or a part of them, with Quick Find and Quick Replace disabled.
+fn without_quick_find(state: Value) -> Value {
+    match state {
+        Value::Array(entries) => entries.into_iter().map(without_quick_find).collect(),
+        Value::Object(fields) => {
+            let is_quick_find = fields.values().any(|value| matches!(value.as_str(), Some("edit.quick-find" | "edit.quick-replace")));
+            let change =
+                |(name, value): (String, Value)| if is_quick_find && name == "isEnabled" { (name, json!(false)) } else { (name, without_quick_find(value)) };
+            Value::Object(fields.into_iter().map(change).collect())
+        }
+        other => other,
+    }
+}
+
 /// Covers MENUBAR-021, MENUBAR-030, MENUBAR-052 and MENUBAR-054 through MCP (AGENTS.md rules 61 and 62): an agent reads the rows that a person sees, is told
 /// why the command of a row that is left out does nothing, and hides a toolbar.
 #[test]
@@ -730,7 +744,11 @@ fn serve_mcp_when_nothing_is_open_should_let_an_agent_read_the_rows_that_are_lef
     // Assert
     let [before, duplicating, hiding, after] = [0, 1, 2, 3].map(|index| tool_result(responses.get(index)));
     let standard = |menus: &Value| entry_of(&rows_of(&rows_of(menus, "View"), "Toolbars"), "view.toolbar-standard")["isChecked"].clone();
-    assert_eq!(before, (seen, false), "the agent reads what a person sees");
+    // With no text open, these two begin a search in files, which is the user's alone.
+    let find_rows =
+        ["edit.quick-find", "edit.quick-replace"].map(|id| entry_of(&rows_of(&rows_of(&seen, "Edit"), "Find and Replace"), id)["isEnabled"].clone());
+    assert_eq!(find_rows, [json!(true), json!(true)], "a person can search in files");
+    assert_eq!(before, (without_quick_find(seen), false), "the agent reads what a person sees, but for the two rows that it cannot run");
     assert_eq!(rows_of(&rows_of(&before.0, "File"), "Add"), Value::Null, "no solution is open");
     assert_eq!(entry_of(&rows_of(&before.0, "Edit"), "edit.duplicate"), Value::Null, "no document is open");
     let reason = duplicating.0.get("message").and_then(Value::as_str).unwrap_or_default();
