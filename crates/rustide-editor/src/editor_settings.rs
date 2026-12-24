@@ -1,6 +1,6 @@
 //! The [`EditorSettings`] type.
 
-use crate::{InvisibleCharacters, LineSpacing};
+use crate::{ColumnLayout, InvisibleCharacters, LineSpacing};
 
 /// The editor preferences a user can change. Until a settings store exists, every editor uses the defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -21,6 +21,13 @@ pub struct EditorSettings {
     pub line_spacing: LineSpacing,
     /// Which characters that cannot be seen by themselves are shown.
     pub invisible_characters: InvisibleCharacters,
+}
+
+impl EditorSettings {
+    /// Returns how many columns each character of a line takes, by which everything in the editor is placed (INVISCHAR-031).
+    pub const fn column_layout(&self) -> ColumnLayout {
+        ColumnLayout::new(self.tab_size, self.invisible_characters)
+    }
 }
 
 impl Default for EditorSettings {

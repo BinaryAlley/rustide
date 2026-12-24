@@ -15,10 +15,10 @@ use rustide_text::{
 };
 
 use crate::{
-    BracketPair, Brackets, ClassificationMap, ClassificationToUpdate, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider,
-    InvisibleCharacters, LineMeasuring, LineSpacing, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining, PaneCarets, PreparedChange,
-    ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion, TextToChange, TypingMode,
-    TypingOverSelection, UpdatedClassification, VirtualSpace, ZoomLevel,
+    BracketPair, Brackets, ClassificationMap, ClassificationToUpdate, ColumnLayout, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation,
+    IndentationProvider, InvisibleCharacters, LineMeasuring, LineSpacing, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining, PaneCarets,
+    PreparedChange, ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion, TextToChange,
+    TypingMode, TypingOverSelection, UpdatedClassification, VirtualSpace, ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{
         first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_deletion_end, word_left, word_part_around,
@@ -97,7 +97,7 @@ impl EditorModel {
 
     /// Creates a model of the text in `buffer`.
     fn of_buffer(buffer: TextBuffer, line_ending: LineEnding, settings: EditorSettings) -> Self {
-        let followers = TextFollowers::new(&buffer.snapshot(), settings.tab_size);
+        let followers = TextFollowers::new(&buffer.snapshot(), settings.column_layout());
         Self {
             buffer,
             selections: Selections::default(),
@@ -157,8 +157,15 @@ impl EditorModel {
     }
 
     /// Shows the characters that cannot be seen as `shown` says from now on.
-    pub const fn show_invisible_characters(&mut self, shown: InvisibleCharacters) {
+    /// When that changes how many columns characters take, the lines are measured anew: those of a long text in the background ([`Self::line_measuring`]).
+    pub fn show_invisible_characters(&mut self, shown: InvisibleCharacters) {
+        let before = self.settings.column_layout();
         self.settings.invisible_characters = shown;
+        let layout = self.settings.column_layout();
+        if layout != before {
+            self.followers.lay_out(&self.buffer.snapshot(), layout);
+            self.revision = self.revision.saturating_add(1);
+        }
     }
 
     /// Returns how large the text is drawn.
@@ -496,13 +503,13 @@ impl EditorModel {
     /// start or end of each line. Every row of the rectangle gets a caret (EDITOR-103).
     pub fn extend_column_selection(&mut self, movement: Movement) {
         let snapshot = self.buffer.snapshot();
-        let tab_size = self.settings.tab_size;
+        let layout = self.settings.column_layout();
         let mut column = self.column_selection.unwrap_or_else(|| {
             let primary = self.selection();
-            let anchor = (snapshot.line_of(primary.anchor), visual_column(&snapshot, primary.anchor, tab_size));
-            ColumnSelection { anchor, head: (snapshot.line_of(primary.head), ColumnEdge::At(visual_column(&snapshot, primary.head, tab_size))) }
+            let anchor = (snapshot.line_of(primary.anchor), visual_column(&snapshot, primary.anchor, layout));
+            ColumnSelection { anchor, head: (snapshot.line_of(primary.head), ColumnEdge::At(visual_column(&snapshot, primary.head, layout))) }
         });
-        column.head = column.moved_head(movement, &snapshot, tab_size);
+        column.head = column.moved_head(movement, &snapshot, layout);
         self.select_column(column.anchor, column.head);
         self.column_selection = Some(column);
     }
@@ -1833,9 +1840,9 @@ impl EditorModel {
             Movement::Up => self.vertical_target(caret, snapshot, -1),
             Movement::Down => self.vertical_target(caret, snapshot, 1),
             Movement::Row(row) => {
-                let goal = caret.goal_column.unwrap_or_else(|| visual_column(snapshot, head, self.settings.tab_size));
+                let goal = caret.goal_column.unwrap_or_else(|| visual_column(snapshot, head, self.settings.column_layout()));
                 let row_line = self.followers.outlining.display_map().line_of_row(row);
-                (offset_at_visual_column(snapshot, row_line, goal, self.settings.tab_size), Some(goal))
+                (offset_at_visual_column(snapshot, row_line, goal, self.settings.column_layout()), Some(goal))
             }
             Movement::PageUp(rows) => self.vertical_target(caret, snapshot, -isize::try_from(rows).unwrap_or(isize::MAX)),
             Movement::PageDown(rows) => self.vertical_target(caret, snapshot, isize::try_from(rows).unwrap_or(isize::MAX)),
@@ -1846,27 +1853,28 @@ impl EditorModel {
     fn vertical_target(&self, caret: Caret, snapshot: &TextSnapshot, rows: isize) -> (ByteOffset, Option<usize>) {
         let display = self.followers.outlining.display_map();
         let past_line_end = if caret.padding == Padding::Indentation { caret.virtual_space.head } else { 0 };
-        let goal = caret.goal_column.unwrap_or_else(|| visual_column(snapshot, caret.selection.head, self.settings.tab_size).saturating_add(past_line_end));
+        let goal =
+            caret.goal_column.unwrap_or_else(|| visual_column(snapshot, caret.selection.head, self.settings.column_layout()).saturating_add(past_line_end));
         let row = display.row_of_line(snapshot.line_of(caret.selection.head)).get();
         let target = row.saturating_add_signed(rows).min(display.row_count().saturating_sub(1));
         let line = display.line_of_row(DisplayRow::new(target));
-        (offset_at_visual_column(snapshot, line, goal, self.settings.tab_size), Some(goal))
+        (offset_at_visual_column(snapshot, line, goal, self.settings.column_layout()), Some(goal))
     }
 
     /// Selects the rectangle from `anchor` to `head` with one caret per line.
     fn select_column(&mut self, anchor: (LineIndex, usize), head: (LineIndex, ColumnEdge)) {
         let snapshot = self.buffer.snapshot();
-        let tab_size = self.settings.tab_size;
+        let layout = self.settings.column_layout();
         let (first, last) = (anchor.0.min(head.0), anchor.0.max(head.0));
         let carets = (first.get()..=last.get()).map(LineIndex::new).map(|line| {
             let end = snapshot.line_end(line).unwrap_or_default();
-            let end_column = visual_column(&snapshot, end, tab_size);
+            let end_column = visual_column(&snapshot, end, layout);
             let head_column = match head.1 {
                 ColumnEdge::At(column) => column,
                 ColumnEdge::LineEnd => end_column,
             };
             let selection =
-                Selection::new(offset_at_visual_column(&snapshot, line, anchor.1, tab_size), offset_at_visual_column(&snapshot, line, head_column, tab_size));
+                Selection::new(offset_at_visual_column(&snapshot, line, anchor.1, layout), offset_at_visual_column(&snapshot, line, head_column, layout));
             let virtual_space = VirtualSpace { anchor: anchor.1.saturating_sub(end_column), head: head_column.saturating_sub(end_column) };
             Caret { selection, goal_column: None, virtual_space, padding: Padding::Spaces }
         });
@@ -2502,14 +2510,14 @@ pub(crate) struct ColumnSelection {
 
 impl ColumnSelection {
     /// Returns the moving corner moved by `movement`.
-    fn moved_head(self, movement: Movement, snapshot: &TextSnapshot, tab_size: usize) -> (LineIndex, ColumnEdge) {
+    fn moved_head(self, movement: Movement, snapshot: &TextSnapshot, layout: ColumnLayout) -> (LineIndex, ColumnEdge) {
         let (line, edge) = self.head;
         let column = match edge {
             ColumnEdge::At(column) => column,
-            ColumnEdge::LineEnd => snapshot.line_end(line).map_or(0, |end| visual_column(snapshot, end, tab_size)),
+            ColumnEdge::LineEnd => snapshot.line_end(line).map_or(0, |end| visual_column(snapshot, end, layout)),
         };
-        let at_column = |offset: ByteOffset| ColumnEdge::At(visual_column(snapshot, offset, tab_size));
-        let offset = offset_at_visual_column(snapshot, line, column, tab_size);
+        let at_column = |offset: ByteOffset| ColumnEdge::At(visual_column(snapshot, offset, layout));
+        let offset = offset_at_visual_column(snapshot, line, column, layout);
         let last_line = LineIndex::new(snapshot.line_count().saturating_sub(1));
         match movement {
             Movement::Up | Movement::PageUp(_) => (LineIndex::new(line.get().saturating_sub(1)), edge),

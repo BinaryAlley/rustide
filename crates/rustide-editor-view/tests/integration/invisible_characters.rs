@@ -1,16 +1,24 @@
 //! Integration tests for showing characters that cannot be seen (specs/editor/invisible-characters.md): the settings, the command and the state.
 
+use std::{ops::Range, slice};
+
+use gpui::{Modifiers, Pixels, Point, point, px};
 use rustide_commands::{CommandAvailability, CommandId, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, StateRegistry};
+use rustide_theme::{Theme, ThemeColors};
+use rustide_user_interface::{CommandDispatcher, StateRegistry, to_color};
 use serde_json::{Value, json};
 
 use crate::{
     editor_fixture::EditorFixture,
-    peek_definition::{peek, peeking_fixture_on, run_peek},
+    peek_definition::{click, peek, peeking_fixture_on, run_peek},
+    text_surface_shell::{LOWER, SurfaceShell, lower_fill, place_of},
 };
 
 /// Edit > Advanced > View White Space.
 const VIEW_WHITE_SPACE: &str = "edit.view-white-space";
+
+/// The setting `View bidirectional text control characters`.
+const VIEW_BIDIRECTIONAL_CONTROLS: &str = "editor.view-bidirectional-control-characters";
 
 /// Returns what the state of the active document of `fixture` says at `name` about the characters that cannot be seen, or `null`.
 fn shown(fixture: &EditorFixture, name: &str) -> Value {
@@ -96,7 +104,10 @@ fn view_white_space_when_rustide_starts_again_should_be_as_it_was_left() {
 fn options_settings_when_read_should_list_the_settings_of_invisible_characters_on_their_page() {
     // Arrange
     let fixture = EditorFixture::new().expect("the shell can be set up");
-    let expected = [("editor.view-white-space", "View whitespace", false)];
+    let expected = [
+        ("editor.view-white-space", "View whitespace", false),
+        ("editor.view-bidirectional-control-characters", "View bidirectional text control characters", true),
+    ];
 
     // Act
     let settings = fixture.context.read(|app| StateRegistry::read(app, "options.settings")).unwrap_or(Value::Null);
@@ -108,4 +119,83 @@ fn options_settings_when_read_should_list_the_settings_of_invisible_characters_o
         let fields = ["label", "page", "default", "value", "isForUserOnly"].map(|field| setting.get(field).cloned().unwrap_or(Value::Null));
         assert_eq!(fields, [json!(label), json!("text-editor.general"), json!(default), json!(default), json!(false)], "{name}");
     }
+}
+
+/// Returns how wide the text in `range`, counted in bytes, is drawn in `shell`.
+fn width_of(shell: &mut SurfaceShell, range: Range<usize>) -> f32 {
+    shell.mark(&LOWER, slice::from_ref(&range));
+    shell.painted(lower_fill).first().map_or(0.0, |quad| quad.bounds.size.width.as_f32())
+}
+
+/// Returns how many sides of the boxes of placeholders are painted in `shell`.
+fn box_sides(shell: &mut SurfaceShell) -> usize {
+    let colors: ThemeColors = Theme::dark().colors;
+    let wanted = to_color(colors.character_placeholder);
+    shell.window.update(|drawn, _| drawn.painted_quads()).iter().filter(|quad| quad.border_color == wanted).count()
+}
+
+/// Covers INVISCHAR-010, INVISCHAR-011, INVISCHAR-013, INVISCHAR-031 and INVISCHAR-040: without anyone choosing it, a character that turns the direction of
+/// text is drawn as wide as the letters of its code, with a box, and with the setting off as one character without a box, at once.
+#[test]
+fn bidirectional_control_characters_when_drawn_should_have_a_box_while_the_setting_is_on() {
+    // Arrange: the control character is the three bytes from 2 to 5.
+    let mut shell = SurfaceShell::new("Plain.txt", "ab\u{202e}cd\n").expect("the editor opens");
+    let letter = width_of(&mut shell, 0..1);
+
+    // Act
+    let shown = (width_of(&mut shell, 2..5), box_sides(&mut shell));
+    shell.fixture.choose_setting(VIEW_BIDIRECTIONAL_CONTROLS, json!(false));
+    shell.draw();
+    let hidden = (width_of(&mut shell, 2..5), box_sides(&mut shell));
+
+    // Assert
+    // What is painted begins and ends at whole pixels.
+    assert!((shown.0 / letter - 6.0).abs() < 0.5, "{shown:?}, a letter is {letter} wide");
+    assert!((hidden.0 / letter - 1.0).abs() < 0.5, "{hidden:?}, a letter is {letter} wide");
+    assert_eq!((shown.1, hidden.1), (4, 0));
+}
+
+/// Covers INVISCHAR-030 and INVISCHAR-031: a click on a placeholder puts the caret at its nearer side, and one behind it goes to the letter that is drawn
+/// there.
+#[test]
+fn placeholder_when_clicked_should_put_the_caret_at_its_nearer_side() {
+    // Arrange
+    let mut shell = SurfaceShell::new("Plain.txt", "ab\u{202e}cd\n").expect("the editor opens");
+    let letter = width_of(&mut shell, 0..1) / shell.window.update(|window, _| window.scale_factor());
+    let middle = place_of(&mut shell, 2..5);
+    let behind = place_of(&mut shell, 5..6);
+    let beside = |place: Point<Pixels>, letters: f32| point(place.x + px(letters * letter), place.y);
+
+    // Act
+    let carets = [beside(middle, -2.0), beside(middle, 2.0), beside(behind, 0.4)].map(|position| {
+        click(&mut shell, position, Modifiers::default());
+        shell.fixture.selection()
+    });
+
+    // Assert
+    assert_eq!(carets, [(2, 2), (5, 5), (6, 6)]);
+}
+
+/// Covers INVISCHAR-032, INVISCHAR-040 and INVISCHAR-041: the state of every editor and of the peek view says whether these characters are shown and lists
+/// their placeholders, and the text stays as it is.
+#[test]
+fn bidirectional_control_characters_when_in_view_should_be_listed_with_their_places() {
+    // Arrange: the state is what an agent reads.
+    let text = "class Use { Target target; }\n// a\u{202e}b\u{2066}\n";
+    let (fixture, _service, _target) = peeking_fixture_on(text).expect("the fixture can be set up");
+    run_peek(&fixture);
+
+    // Act
+    let shown_at_first = ["viewsBidirectionalControlCharacters", "placeholders"].map(|name| shown(&fixture, name));
+    let inside_at_first = shown_inside(&fixture, "viewsBidirectionalControlCharacters");
+    fixture.choose_setting(VIEW_BIDIRECTIONAL_CONTROLS, json!(false));
+    let shown_later = ["viewsBidirectionalControlCharacters", "placeholders"].map(|name| shown(&fixture, name));
+    let inside_later = shown_inside(&fixture, "viewsBidirectionalControlCharacters");
+
+    // Assert: the second line begins at byte 29.
+    let expected = json!([{ "offset": 33, "line": 2, "code": "U+202E" }, { "offset": 37, "line": 2, "code": "U+2066" }]);
+    assert_eq!(shown_at_first, [json!(true), expected]);
+    assert_eq!(shown_later, [json!(false), json!([])]);
+    assert_eq!((inside_at_first, inside_later), (json!(true), json!(false)));
+    assert_eq!(fixture.text(), text);
 }

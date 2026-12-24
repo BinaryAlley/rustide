@@ -14,6 +14,7 @@ mod classification_family;
 mod classification_map;
 mod classification_to_update;
 mod colored_spans;
+mod column_layout;
 mod completion_history;
 mod completion_matching;
 mod completion_session;
@@ -40,6 +41,7 @@ mod navigation_outline;
 mod opening_brace_style;
 mod outlining;
 mod pane_carets;
+mod placeholder;
 mod reference_hint;
 mod reference_hints;
 mod region_index;
@@ -80,6 +82,7 @@ pub use caret_navigation::{offset_at_visual_column, visual_column};
 pub use caret_steps::{character_length_after, character_length_before, home_offset, word_deletion_length_after, word_step_after, word_step_before};
 pub use classification_map::ClassificationMap;
 pub use classification_to_update::{ClassificationToUpdate, UpdatedClassification};
+pub use column_layout::ColumnLayout;
 pub use completion_history::CompletionHistory;
 pub use completion_session::{
     COMPLETION_PAGE_ROWS, CompletionKey, CompletionMode, CompletionOpening, CompletionSelection, CompletionSession, KeyDecision, KindButton, ShownItem,
@@ -102,6 +105,7 @@ pub use navigation_outline::{NavigationMember, NavigationOutline, NavigationType
 pub use opening_brace_style::OpeningBraceStyle;
 pub use outlining::Outlining;
 pub use pane_carets::PaneCarets;
+pub use placeholder::Placeholder;
 pub use reference_hint::ReferenceHint;
 pub use reference_hints::ReferenceHints;
 pub use region_index::RegionIndex;

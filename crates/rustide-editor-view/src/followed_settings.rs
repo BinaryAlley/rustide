@@ -21,7 +21,7 @@ use rustide_user_interface::{Setting, SettingsRegistry};
 use crate::{
     EditorView,
     editor_geometry::{EditorGeometry, InheritanceMarginPlace},
-    invisible_characters::{VIEW_WHITE_SPACE, shown_by},
+    invisible_characters::{VIEW_BIDIRECTIONAL_CONTROL_CHARACTERS, VIEW_WHITE_SPACE, shown_by},
     line_spacing::LINE_SPACING,
     overwrite_mode::SHOW_TYPING_MODE,
     selection_count::SHOW_SELECTION_COUNT,
@@ -162,6 +162,8 @@ pub(crate) enum EditorSwitch {
     BracePairColorization,
     /// [`VIEW_WHITE_SPACE`].
     ViewWhiteSpace,
+    /// [`VIEW_BIDIRECTIONAL_CONTROL_CHARACTERS`].
+    ViewBidirectionalControlCharacters,
 }
 
 impl EditorSwitch {
@@ -186,6 +188,7 @@ impl EditorSwitch {
         Self::AutomaticDelimiterHighlighting,
         Self::BracePairColorization,
         Self::ViewWhiteSpace,
+        Self::ViewBidirectionalControlCharacters,
     ];
 
     /// Returns its setting.
@@ -210,6 +213,7 @@ impl EditorSwitch {
             Self::AutomaticDelimiterHighlighting => &AUTOMATIC_DELIMITER_HIGHLIGHTING,
             Self::BracePairColorization => &BRACE_PAIR_COLORIZATION,
             Self::ViewWhiteSpace => &VIEW_WHITE_SPACE,
+            Self::ViewBidirectionalControlCharacters => &VIEW_BIDIRECTIONAL_CONTROL_CHARACTERS,
         }
     }
 
@@ -274,6 +278,7 @@ impl EditorView {
             let before = mem::replace(&mut this.followed_settings, settings);
             if before != settings {
                 this.apply_followed_settings(settings_context);
+                this.measure_lines(settings_context);
                 if before.is_on(EditorSwitch::TrackChanges) != settings.is_on(EditorSwitch::TrackChanges) {
                     this.follow_change_tracking(settings_context);
                 }
@@ -308,6 +313,11 @@ impl EditorView {
         }
         let surrounds = settings.is_on(EditorSwitch::SurroundSelections);
         model.set_typing_over_selection(if surrounds { TypingOverSelection::Surrounds } else { TypingOverSelection::Replaces });
+        let layout = model.settings().column_layout();
         model.show_invisible_characters(shown_by(settings));
+        if model.settings().column_layout() != layout {
+            // What measures the lines by the old columns is of no use any more.
+            self.measuring_task = None;
+        }
     }
 }

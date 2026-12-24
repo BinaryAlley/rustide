@@ -18,7 +18,10 @@ type SeenMark = (usize, f32, f32, WhiteSpaceKind);
 
 /// Returns the marks of `text` in a view that is scrolled `scroll_left` columns to the right, with white space shown when `is_shown` says so.
 fn marks_of(text: &str, scroll_left: f32, is_shown: bool) -> Vec<SeenMark> {
-    let settings = EditorSettings { invisible_characters: InvisibleCharacters { should_show_white_space: is_shown }, ..EditorSettings::default() };
+    let settings = EditorSettings {
+        invisible_characters: InvisibleCharacters { should_show_white_space: is_shown, ..InvisibleCharacters::default() },
+        ..EditorSettings::default()
+    };
     let model = EditorModel::new(text, LineEnding::LineFeed, settings);
     let geometry = EditorGeometry::new(
         &Theme::dark().metrics,

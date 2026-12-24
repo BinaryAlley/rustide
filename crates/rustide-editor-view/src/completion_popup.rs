@@ -110,7 +110,7 @@ impl EditorView {
         let (model, geometry, bounds) = (self.model()?, self.geometry?, self.text_bounds.get()?);
         let snapshot = model.snapshot();
         let row = model.outlining().display_map().row_of_line(snapshot.line_of(word_start));
-        let column = to_float(visual_column(&snapshot, word_start, model.settings().tab_size));
+        let column = to_float(visual_column(&snapshot, word_start, model.settings().column_layout()));
         let line_top = bounds.origin.y + px(self.y_of_row(&geometry, row));
         Some(WordPlace {
             left: bounds.origin.x + px(geometry.x_of_column(column, self.scroll_left)),

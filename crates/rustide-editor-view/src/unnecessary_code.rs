@@ -252,7 +252,7 @@ fn columns_of<'model>(
         }
         let text = snapshot.line_text(line).unwrap_or_default();
         let mut faded_until = line_start;
-        for character in shown_characters(&text, row.first_column..row.first_column.saturating_add(column_count), model.settings().tab_size) {
+        for character in shown_characters(&text, row.first_column..row.first_column.saturating_add(column_count), model.settings().column_layout()) {
             let offset = line_start.get().saturating_add(character.offset);
             while let Some(piece) = of_line.next_if(|range| range.start.get() <= offset) {
                 faded_until = faded_until.max(piece.end);

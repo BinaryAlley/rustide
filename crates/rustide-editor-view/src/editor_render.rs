@@ -26,8 +26,8 @@ use crate::{
     editor_painter::{ChangeMarkMetrics, EditorPaint, paint_editor, text_area},
     embedded_editor::EMBEDDED_KEY_CONTEXT,
     followed_settings::EditorSwitch,
+    invisible_characters::InvisibleCharacterMarks,
     symbol_information::{OPEN_INFORMATION_KEY_CONTEXT, watch_pointer},
-    white_space_marks::{WhiteSpaceMetrics, white_space_in},
 };
 
 /// A caret position as wide as any the bottom bar makes room for, with seven digits for the line and for the column (EDITOR-039).
@@ -64,8 +64,7 @@ impl EditorView {
             marks: self.marks.behind_text(model, &frame, (&geometry, viewport), metrics.editor_caret_width.get(), &theme.colors),
             text_colors: self.text_colors(model, &frame, (&geometry, viewport), &theme.colors),
             faded: self.faded_columns(model, &frame, geometry.columns_in(viewport.width).saturating_add(2)),
-            white_space: white_space_in(model, &frame, (&geometry, viewport)),
-            white_space_metrics: WhiteSpaceMetrics::new(metrics, geometry.scale),
+            invisible_characters: InvisibleCharacterMarks::in_frame(model, &frame, (&geometry, viewport), theme),
             scroll_bar_marks: self.marks.in_scroll_bar(&theme.colors),
             scroll_bar_mark_place: (metrics.editor_scroll_mark_left.get(), metrics.editor_scroll_mark_width.get()),
             change_marks,

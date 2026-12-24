@@ -190,6 +190,8 @@ pub struct ThemeColors {
     pub faded_text_opacity: u8,
     /// The dots and arrows of visible white space (THEMEDARK-595).
     pub white_space_mark: ThemeColor,
+    /// The code of a character that cannot be seen, and the box around it (THEMEDARK-596).
+    pub character_placeholder: ThemeColor,
     /// Line numbers (THEMEDARK-051).
     pub line_number: ThemeColor,
     /// The caret line's number (THEMEDARK-051).

@@ -119,6 +119,7 @@ const fn dark_colors() -> ThemeColors {
         editor_text: ThemeColor::rgb(0xDC, 0xDC, 0xDC),
         faded_text_opacity: 0xAB,
         white_space_mark: ThemeColor::rgb(0x5A, 0x5A, 0x5A),
+        character_placeholder: ThemeColor::rgb(0xD7, 0xA6, 0x5A),
         line_number: ThemeColor::rgb(0x8A, 0x8A, 0x8A),
         line_number_current: ThemeColor::rgb(0xE0, 0xE0, 0xE0),
         indicator_margin: ThemeColor::rgb(0x33, 0x33, 0x33),

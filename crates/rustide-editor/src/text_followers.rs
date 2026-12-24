@@ -2,7 +2,7 @@
 
 use rustide_text::{Bias, ByteOffset, EditedText, TextBuffer, TextEdit, TextSnapshot, TextVersion};
 
-use crate::{ClassificationMap, Outlining, undo_history::RegionReach, unnecessary_code_map::UnnecessaryCodeMap, widest_line::WidestLine};
+use crate::{ClassificationMap, ColumnLayout, Outlining, undo_history::RegionReach, unnecessary_code_map::UnnecessaryCodeMap, widest_line::WidestLine};
 
 /// What is worked out from a text and moves along with its edits: the regions and rows, the width of the lines, and the classifications.
 ///
@@ -25,10 +25,10 @@ pub(crate) struct TextFollowers {
 
 impl TextFollowers {
     /// Works out the rows and widths of `snapshot`, which was just opened and has no regions and colors yet.
-    pub(crate) fn new(snapshot: &TextSnapshot, tab_size: usize) -> Self {
+    pub(crate) fn new(snapshot: &TextSnapshot, layout: ColumnLayout) -> Self {
         let mut outlining = Outlining::default();
         outlining.rebuild(snapshot);
-        let widest_line = WidestLine::new(snapshot, tab_size, outlining.display_map());
+        let widest_line = WidestLine::new(snapshot, layout, outlining.display_map());
         Self {
             outlining,
             widest_line,
@@ -53,6 +53,11 @@ impl TextFollowers {
         }
         self.widest_line.apply_edits(edits, before, after);
         self.follow_rows();
+    }
+
+    /// Measures the lines of `snapshot`, the text as it is now, anew after `layout` changed how many columns the characters take.
+    pub(crate) fn lay_out(&mut self, snapshot: &TextSnapshot, layout: ColumnLayout) {
+        self.widest_line = WidestLine::new(snapshot, layout, self.outlining.display_map());
     }
 
     /// Finds the widest line again after other rows show.

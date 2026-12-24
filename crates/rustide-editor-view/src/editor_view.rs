@@ -140,7 +140,7 @@ pub struct EditorView {
     /// Works out the regions in the background; replacing it cancels the previous computation.
     structure_task: Option<Task<()>>,
     /// Measures the lines of a long text in the background (EDITOR-136); another text replaces it.
-    measuring_task: Option<Task<()>>,
+    pub(crate) measuring_task: Option<Task<()>>,
     /// Classifies the text for coloring; `None` for files no classifier serves.
     classification: Option<DocumentClassification>,
     /// The language's language service, until the file is open; `None` for files none serves.
@@ -1249,7 +1249,7 @@ impl EditorView {
         let snapshot = model.snapshot();
         let head = model.selection().head;
         let row = self.offset_of_row(model.outlining().display_map().row_of_line(snapshot.line_of(head)));
-        let column = to_float(visual_column(&snapshot, head, model.settings().tab_size));
+        let column = to_float(visual_column(&snapshot, head, model.settings().column_layout()));
         self.reveal(Span { start: row, end: row + 1.0 }, Span { start: column, end: column + 1.0 }, None);
     }
 
@@ -1261,7 +1261,7 @@ impl EditorView {
         let (snapshot, display) = (model.snapshot(), model.outlining().display_map());
         let (first_line, last_line) = (snapshot.line_of(start), snapshot.line_of(end));
         let (first_row, last_row) = (display.row_of_line(first_line), display.row_of_line(last_line));
-        let column_of = |offset: ByteOffset| to_float(visual_column(&snapshot, offset, model.settings().tab_size));
+        let column_of = |offset: ByteOffset| to_float(visual_column(&snapshot, offset, model.settings().column_layout()));
         let columns = if display.is_hidden(first_line) {
             Span { start: self.scroll_left, end: self.scroll_left + 1.0 }
         } else {
@@ -1322,7 +1322,7 @@ impl EditorView {
     pub(crate) fn cell_of(&self, offset: ByteOffset) -> Option<(LineIndex, usize)> {
         let model = self.model()?;
         let snapshot = model.snapshot();
-        Some((snapshot.line_of(offset), visual_column(&snapshot, offset, model.settings().tab_size)))
+        Some((snapshot.line_of(offset), visual_column(&snapshot, offset, model.settings().column_layout())))
     }
 
     /// Returns the line and the visual column at `position` in the window, the column past the line's end when the
@@ -1344,10 +1344,10 @@ impl EditorView {
         let row = geometry.place_at(display, local_y.max(0.0), self.scroll_top).row;
         let line = display.line_of_row(row);
         let column = geometry.column_at(local_x, self.scroll_left);
-        let offset = offset_at_visual_column(&snapshot, line, column, model.settings().tab_size);
+        let offset = offset_at_visual_column(&snapshot, line, column, model.settings().column_layout());
         let line_end = snapshot.line_end(line).unwrap_or(offset);
         let collapsed = model.outlining().region_at_header(line, &snapshot).filter(|region| model.outlining().is_collapsed(region));
-        let past_text = column > visual_column(&snapshot, line_end, model.settings().tab_size);
+        let past_text = column > visual_column(&snapshot, line_end, model.settings().column_layout());
         Some(match collapsed {
             Some(region) if offset == line_end && past_text => rustide_editor::Outlining::collapsed_range(&region, &snapshot).end,
             _ => offset,

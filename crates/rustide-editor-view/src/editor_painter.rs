@@ -14,8 +14,9 @@ use crate::{
     EditorView,
     change_tracking::{FrameChangeMark, ScrollBarChangeMark},
     editor_frame::{CollapsedBox, EditorFrame, FrameOutline, FrameRectangle, FrameRow},
-    editor_geometry::{EditorGeometry, mark_top, vertical_thumb},
-    white_space_marks::{WhiteSpaceMark, WhiteSpaceMetrics, paint_white_space},
+    editor_geometry::{EditorGeometry, mark_top, to_float, vertical_thumb},
+    invisible_characters::InvisibleCharacterMarks,
+    text_pieces::runs_within,
 };
 
 /// Everything a frame needs to be painted.
@@ -34,10 +35,8 @@ pub(crate) struct EditorPaint {
     pub(crate) text_colors: Vec<(usize, Range<usize>, ThemeColor)>,
     /// The columns whose text is faded, each with the number of its line, none over another (SYNTAX-090).
     pub(crate) faded: Vec<(usize, Range<usize>)>,
-    /// The marks of the spaces and tabs (INVISCHAR-001).
-    pub(crate) white_space: Vec<WhiteSpaceMark>,
-    /// The sizes of these marks at the zoom.
-    pub(crate) white_space_metrics: WhiteSpaceMetrics,
+    /// The marks of characters that cannot be seen, and the order in which text is drawn.
+    pub(crate) invisible_characters: InvisibleCharacterMarks,
     /// The marks in the vertical scroll bar, from their top to their bottom, in the order in which they are painted.
     pub(crate) scroll_bar_marks: Vec<ColoredMarks<Range<f32>>>,
     /// The change marks beside added, changed and deleted lines (EDITOR-007, EDITOR-133).
@@ -191,7 +190,7 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
         window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| paint_marks(paint, &at, window));
         window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| {
             paint_rows(paint, &at, window, app);
-            paint_white_space(&paint.white_space, paint.white_space_metrics, colors, &at, window);
+            paint.invisible_characters.paint(colors, &at, window);
             paint_hints(paint, &at, window, app);
             paint_guides(paint, &at, window);
         });
@@ -266,9 +265,19 @@ fn paint_text(text: &str, origin: gpui::Point<Pixels>, color: Hsla, paint: &Edit
         return;
     }
     let run = TextRun { len: text.len(), font: paint.font.clone(), color, background_color: None, underline: None, strikethrough: None };
-    let line = window.text_system().shape_line(SharedString::from(text.to_owned()), paint.font_size, &[run], None);
-    if let Err(error) = line.paint(origin, px(paint.geometry.line_height), TextAlign::Left, None, window, app) {
-        tracing::warn!(%error, "a line of editor text could not be painted");
+    paint_runs(text, &[run], origin, paint, window, app);
+}
+
+/// Paints `text`, colored by `runs`, from `origin` on: each piece of it that is drawn by itself in the columns that it has in the text (INVISCHAR-012).
+fn paint_runs(text: &str, runs: &[TextRun], origin: gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
+    for piece in paint.invisible_characters.text_order.pieces(text) {
+        let column = text.get(..piece.start).map_or(0, |before| before.chars().count());
+        let drawn = SharedString::from(text.get(piece.clone()).unwrap_or_default().to_owned());
+        let line = window.text_system().shape_line(drawn, paint.font_size, &runs_within(runs, &piece), None);
+        let place = point(origin.x + px(to_float(column) * paint.geometry.character_width), origin.y);
+        if let Err(error) = line.paint(place, px(paint.geometry.line_height), TextAlign::Left, None, window, app) {
+            tracing::warn!(%error, "a line of editor text could not be painted");
+        }
     }
 }
 
@@ -304,7 +313,8 @@ fn paint_hints(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels
 
 /// Paints the text of `row` at `origin`, each of its runs in the color its classification has in the theme, or in the plain text color
 /// (specs/editor/syntax-coloring.md). Only the color changes, and links are underlined (SYNTAX-001). The text over a mark whose kind has a text color is
-/// in that color instead (DEBUGRUN-040). The text of unnecessary code is drawn see-through in whichever color it has (SYNTAX-090).
+/// in that color instead (DEBUGRUN-040). The text of unnecessary code is drawn see-through in whichever color it has (SYNTAX-090), but not a placeholder in it
+/// (INVISCHAR-011).
 pub(crate) fn paint_classified_text(row: &FrameRow, origin: gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
     if row.text.is_empty() {
         return;
@@ -319,6 +329,15 @@ pub(crate) fn paint_classified_text(row: &FrameRow, origin: gpui::Point<Pixels>,
     let colored = if of_marks.is_empty() { classified.collect() } else { with_text_colors(&row.text, row.first_column, classified.collect(), &of_marks) };
     let of_unnecessary: Vec<&Range<usize>> = paint.faded.iter().filter(|(line, _)| *line == row.number).map(|(_, columns)| columns).collect();
     let colored = with_fading(&row.text, row.first_column, colored, &of_unnecessary, paint.colors.faded_text_opacity);
+    let of_placeholders: Vec<(Range<usize>, ThemeColor)> = paint
+        .invisible_characters
+        .placeholders
+        .text_colors
+        .iter()
+        .filter(|(line, ..)| *line == row.number)
+        .map(|(_, columns, color)| (columns.clone(), *color))
+        .collect();
+    let colored = if of_placeholders.is_empty() { colored } else { with_text_colors(&row.text, row.first_column, colored, &of_placeholders) };
     let text_runs: Vec<TextRun> = colored
         .into_iter()
         .map(|run| {
@@ -327,10 +346,7 @@ pub(crate) fn paint_classified_text(row: &FrameRow, origin: gpui::Point<Pixels>,
             TextRun { len: run.length, font: paint.font.clone(), color, background_color: None, underline, strikethrough: None }
         })
         .collect();
-    let line = window.text_system().shape_line(SharedString::from(row.text.clone()), paint.font_size, &text_runs, None);
-    if let Err(error) = line.paint(origin, px(paint.geometry.line_height), TextAlign::Left, None, window, app) {
-        tracing::warn!(%error, "a line of editor text could not be painted");
-    }
+    paint_runs(&row.text, &text_runs, origin, paint, window, app);
 }
 
 /// Returns `runs` of the visible `text` of a row, which begins at the column `first_column` of its line, with the text in each of the `colored` columns

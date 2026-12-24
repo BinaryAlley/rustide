@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4cdcdac3f5c323776e4a673fec4394cab5121804a6cfd62ad7e92a6b1e62b887 # shrinks to text = "\t\t\t\t}", steps = [Edit(Type('\u{200e}')), Undo]

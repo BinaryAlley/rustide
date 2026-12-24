@@ -1194,6 +1194,18 @@ fn dark_theme_when_called_should_draw_white_space_darker_than_text() {
     assert!(theme.metrics.editor_tab_arrow_head > theme.metrics.editor_space_dot);
 }
 
+/// Covers THEMEDARK-596 and INVISCHAR-011: the code of a character that cannot be seen stands out from the code around it.
+#[test]
+fn dark_theme_when_called_should_draw_placeholders_in_a_color_of_their_own() {
+    // Act
+    let colors = dark_theme().colors;
+
+    // Assert
+    assert_eq!(colors.character_placeholder.to_rgba(), 0xD7A6_5AFF, "THEMEDARK-596");
+    assert_ne!(colors.character_placeholder, colors.editor_text);
+    assert_ne!(colors.character_placeholder, colors.white_space_mark);
+}
+
 /// Covers SYNTAX-085, SYNTAX-090 and THEMEDARK-550: the text of unnecessary code is 67% opaque, which over the editor's background comes near to the measured
 /// colors, as the specification says how near.
 #[test]
