@@ -192,7 +192,7 @@ over it and its tooltip open, and with its drop-down list open). They hold for e
   dock area, about 23% of the window width (inferred as a default; the capture shows the operator's arrangement).
 - **MAINWIN-020** — Between the tool window pane and the window's right edge is a 31 px vertical strip of
   auto-hidden tool window tabs. In the capture it holds one tab, "Properties", at its top.
-- **MAINWIN-021** — When a tool window pane is not the active one, its title bar has no accent line and no grip
+- **MAINWIN-021** — When a tool window pane is not the active one, its title bar has no grip
   dots: it shows only the title in a dimmer gray (THEMEDARK-039) and the three title bar buttons (window position menu,
   pin, close). The pane's top border is the ordinary 1 px border color.
 

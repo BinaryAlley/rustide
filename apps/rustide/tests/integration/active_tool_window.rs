@@ -156,22 +156,26 @@ impl PanelShell {
         self.press(position, MouseButton::Left);
     }
 
-    /// Returns the tool windows whose title bar has the accent line.
+    /// Returns the tool windows whose title bar is that of the active one, with the grip dots.
     fn marked(&mut self) -> Vec<ToolWindowId> {
-        self.tool_windows().into_iter().filter(|id| self.drawn(&format!("tool-window-active-line-{id}")).is_some()).collect()
+        self.tool_windows().into_iter().filter(|id| self.drawn(&format!("tool-window-active-grip-{id}")).is_some()).collect()
     }
 
-    /// Returns whether the accent line of `id` can be seen: as wide as the title bar, right above it, and with nothing drawn over it.
-    fn is_line_seen(&mut self, id: ToolWindowId) -> bool {
-        let (line, title) = (self.bounds(&format!("tool-window-active-line-{id}")), self.bounds(&format!("tool-window-title-{id}")));
-        let accent = to_color(Theme::dark().colors.accent);
+    /// Returns whether something in the accent color is drawn on the title bar of `id` or in the room above it.
+    fn has_accent(&mut self, id: ToolWindowId) -> bool {
+        let mut title = self.bounds(&format!("tool-window-title-{id}"));
+        let theme = Theme::dark();
+        let room = px(theme.metrics.accent_line_height.get());
+        title.origin.y -= room;
+        title.size.height += room;
+        let accent = to_color(theme.colors.accent);
         let scale_factor = self.shell.window.update(|window, _| window.scale_factor());
+        let area = title.scale(scale_factor);
         let quads = self.shell.window.update(|window, _| window.painted_quads());
-        // Near its left end, because a menu that was opened in the content may lie over the rest.
-        let place = point(line.left() + px(1.0), line.center().y).scale(scale_factor);
-        let on_top = quads.iter().filter(|quad| quad.bounds.contains(&place) && quad.content_mask.bounds.contains(&place)).max_by_key(|quad| quad.order);
-        (line.left(), line.right(), line.bottom()) == (title.left(), title.right(), title.top())
-            && on_top.is_some_and(|quad| quad.background.as_solid() == Some(accent))
+        quads.iter().any(|quad| {
+            let drawn = quad.bounds.intersect(&quad.content_mask.bounds).intersect(&area);
+            quad.background.as_solid() == Some(accent) && !drawn.is_empty()
+        })
     }
 
     /// Returns the tool window that the user works in.
@@ -183,14 +187,14 @@ impl PanelShell {
     fn mistake(&mut self, id: ToolWindowId, way: &str) -> Option<String> {
         let (marked, in_use) = (self.marked(), self.in_use());
         if marked != [id] || in_use != Some(id) {
-            return Some(format!("{id} by {way}: the line is on {marked:?}, in use is {in_use:?}"));
+            return Some(format!("{id} by {way}: marked is {marked:?}, in use is {in_use:?}"));
         }
-        (!self.is_line_seen(id)).then(|| format!("{id} by {way}: the line is hidden"))
+        self.has_accent(id).then(|| format!("{id} by {way}: its title bar has the accent color"))
     }
 }
 
-/// Covers DOCK-003, DOCK-018 and DOCK-072: whichever tool window at the bottom the user goes to, and however, it alone has the accent line; none has it in a
-/// document.
+/// Covers DOCK-003, DOCK-018 and DOCK-072: whichever tool window at the bottom the user goes to, and however, it alone has the grip dots, and no
+/// title bar has the accent color; none is marked in a document.
 #[test]
 fn activate_when_a_tool_window_is_docked_at_the_bottom_should_mark_its_title_bar_alone() {
     // Arrange
@@ -208,7 +212,7 @@ fn activate_when_a_tool_window_is_docked_at_the_bottom_should_mark_its_title_bar
             panels.go_to_document(other);
             let left = panels.marked();
             if !left.is_empty() {
-                mistakes.push(format!("{id} by {way}: in the document the line is on {left:?}"));
+                mistakes.push(format!("{id} by {way}: in the document marked is {left:?}"));
             }
         }
     }
@@ -264,9 +268,10 @@ fn activate_when_a_row_of_the_view_menu_is_chosen_should_mark_the_title_bar() {
     }
 }
 
-/// Covers DOCK-061 and DOCK-072: the accent line stays while a menu holds the keyboard, and a menu that opens over a document gives no tool window the line.
+/// Covers DOCK-061 and DOCK-072: the marks of the active tool window stay while a menu holds the keyboard, and a menu that opens over a document gives them to
+/// none.
 #[test]
-fn open_menu_when_a_tool_window_is_active_should_keep_its_line() {
+fn open_menu_when_a_tool_window_is_active_should_keep_its_marks() {
     // Arrange
     let mut panels = PanelShell::new().expect("the workbench opens");
     let mut mistakes = Vec::new();

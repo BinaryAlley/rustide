@@ -171,3 +171,31 @@ fn render_when_the_first_tab_is_selected_should_outline_it_on_both_sides() {
         .any(|bounds| bounds.size.width <= px(1.5) && (bounds.center().x - (changes.right() - px(0.5))).abs() <= px(1.0) && spans_height(*bounds, changes));
     assert!(!unselected_right, "an unselected tab has no side border of its own: {changes:?}, borders {borders:?}");
 }
+
+/// Covers DOCK-073: in a pane with tabs the line under the selected one is marked, under no other, and it goes along when another is selected.
+#[test]
+fn render_when_another_tab_is_selected_should_mark_only_that_one() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let docking = docking_with_shared_pane(&context).expect("the commands can be registered");
+    let mut window = draw(&mut context, &docking);
+    let mut marked = Vec::new();
+
+    // Act
+    for shown in [EXPLORER, CHANGES] {
+        let outcome = run_for(&context, SHOW_TOOL_WINDOW, shown);
+        window.run_until_parked();
+        let marks = ["tool-window-shown-mark-explorer", "tool-window-shown-mark-changes"].map(|selector| window.debug_bounds(selector));
+        let tabs = ["tool-window-tab-explorer", "tool-window-tab-changes"].map(|selector| window.debug_bounds(selector));
+        marked.push((outcome, marks, tabs));
+    }
+
+    // Assert
+    for (index, (outcome, marks, tabs)) in marked.into_iter().enumerate() {
+        assert_eq!(outcome, CommandOutcome::Completed);
+        assert_eq!(marks.map(|mark| mark.is_some()), [index == 0, index == 1]);
+        let mark = marks.into_iter().flatten().next().expect("one tab is marked");
+        let tab = tabs.into_iter().nth(index).flatten().expect("the selected tab is drawn");
+        assert_eq!((mark.left(), mark.right(), mark.bottom()), (tab.left(), tab.right(), tab.bottom()));
+    }
+}

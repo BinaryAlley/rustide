@@ -19,6 +19,9 @@ const EXPLORER_TAB: &str = "auto-hide-tab-explorer";
 /// The name of the output there.
 const OUTPUT_TAB: &str = "auto-hide-tab-output";
 
+/// The bar of the explorer's name while that has the accent color.
+const EXPLORER_MARK: &str = "tool-window-shown-mark-explorer";
+
 /// Something that the user does, with its name.
 type Deed = (&'static str, fn(&mut FocusShell));
 
@@ -219,4 +222,40 @@ fn show_when_a_window_was_closed_while_it_was_slid_into_view_should_bring_it_bac
         assert_eq!((hidden(&shell), shell.contents()), (before, contents), "{side:?}: back as it was");
         assert!(shell.has_focus(second), "{side:?}");
     }
+}
+
+/// Covers DOCK-073: a click on a name at the edge gives the bar under it the accent color, and a second click takes it away again.
+#[test]
+fn simulate_click_when_a_name_at_the_edge_is_clicked_should_mark_it_while_its_window_is_in_view() {
+    // Arrange
+    let mut focus_shell = explorer_in_view(false).expect("the explorer can be shown");
+    focus_shell.press("escape");
+    focus_shell.shell.open("first.txt");
+    let mut marks = Vec::new();
+
+    // Act
+    for _ in 0..2 {
+        focus_shell.click(EXPLORER_TAB);
+        focus_shell.window.run_until_parked();
+        marks.push((is_drawn(&mut focus_shell, EXPLORER.as_str()), is_drawn(&mut focus_shell, EXPLORER_MARK)));
+    }
+
+    // Assert
+    marks.sort_unstable();
+    assert_eq!(marks, [(false, false), (true, true)], "whether the window is in view, and whether its name is marked");
+}
+
+/// Covers DOCK-073: the mark lies under the name, as long as that, at the side of the main window's edge.
+#[test]
+fn render_when_a_window_is_slid_into_view_should_draw_the_mark_along_its_name() {
+    // Arrange
+    let mut focus_shell = explorer_in_view(true).expect("the explorer can be shown");
+
+    // Act
+    let [tab, mark] = [EXPLORER_TAB, EXPLORER_MARK].map(|selector| focus_shell.window.debug_bounds(selector));
+
+    // Assert
+    let (tab, mark) = (tab.expect("the name is drawn"), mark.expect("the mark is drawn"));
+    assert_eq!((mark.left(), mark.right(), mark.bottom()), (tab.left(), tab.right(), tab.bottom()));
+    assert!(mark.top() > tab.top(), "the name stands above the mark: {tab:?}, {mark:?}");
 }

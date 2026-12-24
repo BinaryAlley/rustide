@@ -34,8 +34,9 @@ questions.
   space (a grip pattern), and three buttons: the window position menu (a small downward-pointing filled triangle), a
   pin that switches auto-hide, and close (a cross). The pin shows the state (operator, 2026-12-19): **upright while the
   window is docked**, and **lying on its side while it is auto-hidden** and only slid into view (DOCK-034).
-- **DOCK-003** — The active tool window's title bar has a two-pixel accent-colored line along its top edge. Only the
-  active tool window has it (DOCK-018).
+- **DOCK-003** — The active tool window's title bar has the grip dots and its title in near-white (DOCK-018). *Revised
+  (operator, 2026-12-24):* it has no accent-colored line along its top edge, as the product has; the border of the pane
+  is all there is. The room of the line, two pixels, stays empty.
 - **DOCK-004** — Shift+Esc closes the active tool window, and Alt+- (Alt and minus) opens its window position menu
   (public documentation). Alt+F7 moves between tool windows (public documentation).
 
@@ -126,7 +127,7 @@ questions.
 
 ### Inactive title bar and splitters
 
-- **DOCK-018** — A docked tool window that is not the active one has no accent line and no grip dots on its title
+- **DOCK-018** — A docked tool window that is not the active one has no grip dots on its title
   bar: only its title, in a dimmer gray, and its three buttons. The pane's top border is the ordinary border color.
   This is the same observation as MAINWIN-021 (main window capture, with the keyboard focus in a document).
 - **DOCK-072** — **Which tool window is the active one** (reported by the operator 2026-12-24: at the bottom, nothing
@@ -139,7 +140,14 @@ questions.
   - It stays the active one while a menu, a list or a drop-down is open that gives the focus back (observed for the menus
     of the menu bar, DOCK-061).
   - At most one tool window is active, in all windows of Rustide together, and none while the user works in a document.
-  - Its tab in a tab group has no mark of its own: only the title bar changes (observed, answer 13).
+  - Its tab in a tab group shows nothing of that: only the title bar changes (observed, answer 13). Which tab is the
+    selected one is DOCK-073.
+- **DOCK-073** — **Which of the tabs is shown** (asked for by the operator, 2026-12-24; in the captures all lines are
+  gray). The line of a tab has the accent color (THEMEDARK-003) instead of gray while its window is the one in view:
+  - of the names on the edge of the main window (DOCK-012), the bar of the window that is slid into view, until it slides
+    back; so at most one bar has it;
+  - in the tab strip of a pane (DOCK-006), the line under the selected tab, two pixels thick,
+    whether or not the user works in that window (decision).
 - **DOCK-019** — Between a tool window pane and its neighbor (the document well or another pane) is a 6 px gap of
   frame background, the splitter (MAINWIN-018). The user resizes the two by dragging it, as the splitter beside a window
   slid into view (DOCK-060). *Revised (2026-12-24, observed, answer 9; before, the panes followed the pointer, the
