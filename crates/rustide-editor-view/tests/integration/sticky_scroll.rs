@@ -72,6 +72,31 @@ pub(crate) fn shell_with_code(is_on: bool) -> Result<SurfaceShell, String> {
     Ok(shell)
 }
 
+/// Returns a window with [`code`] that has U+202E before the first letter of each of `lines`, counted from 1 and in ascending order, scrolled by 60 rows, with
+/// the caret on line 80 and three sticky lines: 1, 3 and 5.
+///
+/// # Errors
+///
+/// Returns why the window could not be set up.
+pub(crate) fn shell_with_placeholders(lines: &[usize]) -> Result<SurfaceShell, String> {
+    let mut shell = shell_with_code(true)?;
+    // From the last on, so that the places of the others stay.
+    for line in lines.iter().rev() {
+        let text = code();
+        let range = line_range(&text, *line);
+        let indentation = text.get(range.clone()).map_or(0, |found| found.len() - found.trim_start().len());
+        let place = (range.start + indentation).to_string();
+        shell.run("editor.set-selection", &[("anchor", &place), ("head", &place)]);
+        shell.run("editor.insert-text", &[("text", "\u{202e}")]);
+    }
+    let caret = line_range(&shell.fixture.text(), 80).start.to_string();
+    shell.run("editor.set-selection", &[("anchor", "0"), ("head", "0")]);
+    scroll_down(&shell.fixture, 60);
+    shell.run("editor.set-selection", &[("anchor", &caret), ("head", &caret)]);
+    shell.draw();
+    Ok(shell)
+}
+
 /// Scrolls the text of `fixture` by `rows` rows down.
 pub(crate) fn scroll_down(fixture: &EditorFixture, rows: usize) {
     for _ in 0..rows {

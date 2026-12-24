@@ -2,12 +2,14 @@
 
 use std::fmt::Write as _;
 
-use rustide_editor::{BraceStructureProvider, DisplayRow, EditorModel, EditorSettings, Selection, Selections, StructureProvider, ZoomLevel};
+use rustide_editor::{
+    BraceStructureProvider, DisplayRow, EditorModel, EditorSettings, InvisibleCharacters, Selection, Selections, StructureProvider, TypingMode, ZoomLevel,
+};
 use rustide_text::{ByteOffset, LineEnding, LineIndex};
 use rustide_theme::Theme;
 
 use crate::{
-    editor_frame::{EditorFrame, Viewport, is_selected_at},
+    editor_frame::{EditorFrame, Viewport, is_selected_at, shown_cell},
     editor_geometry::{EditorGeometry, InheritanceMarginPlace},
 };
 
@@ -19,6 +21,13 @@ fn model(text: &str) -> EditorModel {
     let mut model = EditorModel::new(text, LineEnding::LineFeed, EditorSettings::default());
     let snapshot = model.snapshot();
     model.set_regions(BraceStructureProvider.regions(&snapshot), snapshot.version());
+    model
+}
+
+/// Returns a model of `text` with its regions found, in which the characters that turn the direction of text have placeholders.
+fn model_with_placeholders(text: &str) -> EditorModel {
+    let mut model = model(text);
+    model.show_invisible_characters(InvisibleCharacters { should_show_bidirectional_controls: true, ..InvisibleCharacters::default() });
     model
 }
 
@@ -290,4 +299,71 @@ fn is_selected_at_when_hidden_text_is_selected_should_count_the_box_that_stands_
 
     // Assert
     assert_eq!(is_selected, [true, true, true, false], "the box takes the columns 4 to 6");
+}
+
+/// Covers INVISCHAR-031 and OVERWRITE-020: while typing overwrites, the caret behind a placeholder stands where the character is drawn, and one that would
+/// replace the placeholder covers all of it.
+#[test]
+fn build_when_typing_overwrites_beside_a_placeholder_should_cover_the_character_where_it_is_drawn() {
+    for (case, offset, column, width) in [("the placeholder", 1, 1, 6.0), ("the character behind it", 4, 7, 1.0)] {
+        // Arrange: the placeholder takes the columns 1 to 7.
+        let mut editor = model_with_placeholders("a\u{202e}b");
+        editor.set_typing_mode(TypingMode::Overwriting);
+        editor.set_selection(Selection::caret(ByteOffset::new(offset)));
+        let geometry = geometry(&editor);
+
+        // Act
+        let frame = EditorFrame::build(&editor, &geometry, viewport(0.0));
+
+        // Assert
+        let carets: Vec<(f32, f32)> = frame.wide_carets.iter().map(|caret| (caret.left, caret.width)).collect();
+        assert_eq!(carets, [(geometry.x_of_column(rustide_editor::to_float(column), 0.0), width * geometry.character_width)], "case: {case}");
+    }
+}
+
+/// Covers INVISCHAR-031 and EDITOR-031: the thin caret behind a placeholder stands where the text behind it is drawn.
+#[test]
+fn build_when_the_caret_is_behind_a_placeholder_should_draw_it_where_the_text_goes_on() {
+    // Arrange
+    let mut editor = model_with_placeholders("a\u{202e}b");
+    editor.set_selection(Selection::caret(ByteOffset::new(4)));
+    let geometry = geometry(&editor);
+
+    // Act
+    let frame = EditorFrame::build(&editor, &geometry, viewport(0.0));
+
+    // Assert
+    let lefts: Vec<f32> = frame.carets.iter().map(|(left, _)| *left).collect();
+    assert_eq!(lefts, [geometry.x_of_column(7.0, 0.0)]);
+}
+
+/// Covers INVISCHAR-031 and TEXTDRAG-001: selected text behind a placeholder is taken where it is drawn, and a selected placeholder at each of its letters.
+#[test]
+fn is_selected_at_when_a_placeholder_is_in_the_line_should_go_by_what_is_drawn() {
+    for (case, start, end, expected) in [("the text behind it", 4, 5, vec![7]), ("the placeholder", 1, 4, vec![1, 2, 3, 4, 5, 6])] {
+        // Arrange
+        let mut editor = model_with_placeholders("a\u{202e}bc");
+        editor.set_selection(Selection::new(ByteOffset::new(start), ByteOffset::new(end)));
+
+        // Act
+        let selected: Vec<usize> = (0..12).filter(|column| is_selected_at(&editor, (LineIndex::new(0), *column))).collect();
+
+        // Assert
+        assert_eq!(selected, expected, "case: {case}");
+    }
+}
+
+/// Covers INVISCHAR-031 and TEXTDRAG-010: a place behind a placeholder is shown where it is drawn, and hidden text at the end of its box behind one.
+#[test]
+fn shown_cell_when_a_placeholder_is_in_the_line_should_go_by_what_is_drawn() {
+    // Arrange: the first line is drawn in 9 columns, and its box begins one column further.
+    let mut editor = model_with_placeholders("a\u{202e} {\n  b\n}\n");
+
+    // Act
+    let in_line = shown_cell(&editor, ByteOffset::new(5));
+    editor.toggle_outlining_at_line(LineIndex::new(0));
+    let hidden = shown_cell(&editor, ByteOffset::new(9));
+
+    // Assert
+    assert_eq!((in_line, hidden), ((LineIndex::new(0), 8), (LineIndex::new(0), 13)));
 }

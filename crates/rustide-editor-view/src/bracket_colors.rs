@@ -53,7 +53,7 @@ fn colored_columns(model: &EditorModel, frame: &EditorFrame, column_count: usize
         }
         let text = snapshot.line_text(line).unwrap_or_default();
         let mut brackets = of_line.iter().peekable();
-        for character in shown_characters(&text, row.first_column..row.first_column.saturating_add(column_count), model.settings().tab_size) {
+        for character in shown_characters(&text, row.first_column..row.first_column.saturating_add(column_count), model.settings().column_layout()) {
             while brackets.next_if(|bracket| bracket.offset < character.offset).is_some() {}
             if let Some(color) = brackets.next_if(|bracket| bracket.offset == character.offset).and_then(|bracket| color_of(bracket, colors)) {
                 colored.push((row.number, character.column..character.column.saturating_add(character.count), color));

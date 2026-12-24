@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::{
     editor_fixture::EditorFixture,
     peek_definition::{click, peek, peeking_fixture_on, run_peek},
+    sticky_scroll::{STICKY_SCROLL, shell_with_placeholders, sticky_numbers},
     text_surface_shell::{LOWER, SurfaceShell, lower_fill, place_of},
 };
 
@@ -248,4 +249,44 @@ fn zero_width_characters_when_drawn_should_have_a_box_while_the_setting_is_on() 
     // Assert
     assert!((shown.0 / letter - 6.0).abs() < 0.5, "{shown:?}, a letter is {letter} wide");
     assert_eq!((hidden, shown.1), (0, 4));
+}
+
+/// Returns how many dots of spaces are painted in `shell`.
+fn dots(shell: &mut SurfaceShell) -> usize {
+    shell.painted(|colors| colors.white_space_mark).len()
+}
+
+/// Covers INVISCHAR-034: a sticky line has the box of its placeholder and the marks of its white space, although its own row is out of view.
+#[test]
+fn sticky_lines_when_they_have_characters_that_cannot_be_seen_should_show_them() {
+    // Arrange: the sticky lines `namespace Shop`, `    class Basket` and `        void Fill()` have 15 spaces.
+    let mut shell = shell_with_placeholders(&[3]).expect("the window can be set up");
+    shell.run(VIEW_WHITE_SPACE, &[]);
+    shell.draw();
+    let numbers = sticky_numbers(&shell.fixture.state());
+
+    // Act
+    let with_sticky_lines = (box_sides(&mut shell), dots(&mut shell));
+    shell.fixture.choose_setting(STICKY_SCROLL, json!(false));
+    shell.draw();
+    let without = (box_sides(&mut shell), dots(&mut shell));
+
+    // Assert
+    assert_eq!(numbers, Some(vec![1, 3, 5]));
+    assert_eq!((with_sticky_lines.0, without.0), (4, 0));
+    assert_eq!(with_sticky_lines.1, without.1 + 15);
+}
+
+/// Covers INVISCHAR-042: the placeholders of sticky lines are listed, those of the lines behind them are not.
+#[test]
+fn placeholders_when_lines_are_sticky_should_be_listed_for_the_lines_that_can_be_seen() {
+    // Arrange: line 61 is at the top of the view, so the three sticky lines cover it and the two below it.
+    let shell = shell_with_placeholders(&[3, 62, 70]).expect("the window can be set up");
+
+    // Act
+    let placeholders = shown(&shell.fixture, "placeholders");
+
+    // Assert
+    let lines: Vec<Value> = placeholders.as_array().into_iter().flatten().filter_map(|each| each.get("line").cloned()).collect();
+    assert_eq!(lines, [json!(3), json!(70)]);
 }

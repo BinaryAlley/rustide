@@ -66,6 +66,8 @@ pub(crate) struct FrameRow {
     pub(crate) text_left: f32,
     /// The column of the line at which the visible text starts.
     pub(crate) first_column: usize,
+    /// Whether a character of the line is drawn as a placeholder in it (INVISCHAR-011).
+    pub(crate) has_placeholders: bool,
     /// The box that stands for the hidden text, when the row is a collapsed region (EDITOR-016).
     pub(crate) collapsed_box: Option<CollapsedBox>,
 }
@@ -204,7 +206,8 @@ impl EditorFrame {
         let text = snapshot.line_text(line).unwrap_or_default();
         let first_column = to_count(viewport.scroll_left.floor());
         let shown = ShownColumns { first: first_column, count: geometry.columns_in(viewport.width).saturating_add(2), layout };
-        let (visible, visible_start, runs) = visible_columns(&text, &model.colored_spans_on_line(line), shown);
+        let VisibleText { text: visible, first_column: visible_start, runs, has_placeholders } =
+            visible_columns(&text, &model.colored_spans_on_line(line), shown);
         let collapsed = collapsed_region_at(model.outlining(), snapshot, line, layout);
         let collapsed_box = collapsed.as_ref().map(|(_, replacement)| CollapsedBox {
             rectangle: FrameRectangle {
@@ -243,6 +246,7 @@ impl EditorFrame {
             runs,
             text_left: geometry.x_of_column(to_float(visible_start), viewport.scroll_left),
             first_column: visible_start,
+            has_placeholders,
             collapsed_box,
         });
     }
@@ -251,7 +255,7 @@ impl EditorFrame {
     /// one.
     fn add_caret(&mut self, input: &FrameInput<'_>, selection: Selection, space: VirtualSpace, top: f32) {
         let FrameInput { model, snapshot, geometry, viewport } = input;
-        let column = visual_column(snapshot, selection.head, model.settings().tab_size).saturating_add(space.head);
+        let column = visual_column(snapshot, selection.head, model.settings().column_layout()).saturating_add(space.head);
         let left = geometry.x_of_column(to_float(column), viewport.scroll_left);
         let Some(columns) = columns_of_wide_caret(model, selection) else {
             self.carets.push((left, top));
@@ -334,7 +338,7 @@ pub(crate) fn is_selected_at(model: &EditorModel, (line, column): (LineIndex, us
     if line > snapshot.last_line() {
         return false;
     }
-    let layout = model.settings().tab_size.into();
+    let layout = model.settings().column_layout();
     let row = RowText::new(&snapshot, line, collapsed_region_at(model.outlining(), &snapshot, line, layout).as_ref(), layout);
     let mut covered = model.selections().overlapping(row.range.clone()).filter_map(|(selection, space)| row.selected_columns(&snapshot, selection, space));
     covered.any(|(start, end)| (start..end).contains(&column))
@@ -343,7 +347,7 @@ pub(crate) fn is_selected_at(model: &EditorModel, (line, column): (LineIndex, us
 /// Returns the line and the visual column at which `offset` shows: in a collapsed region, those at the end of the box that stands for it (TEXTDRAG-010).
 pub(crate) fn shown_cell(model: &EditorModel, offset: ByteOffset) -> (LineIndex, usize) {
     let snapshot = model.snapshot();
-    let (display, layout) = (model.outlining().display_map(), ColumnLayout::from(model.settings().tab_size));
+    let (display, layout) = (model.outlining().display_map(), model.settings().column_layout());
     let line = snapshot.line_of(offset);
     let shown_line = display.line_of_row(display.row_of_line(line));
     let collapsed = if shown_line == line { None } else { collapsed_region_at(model.outlining(), &snapshot, shown_line, layout) };
@@ -483,17 +487,32 @@ struct ShownColumns {
     layout: ColumnLayout,
 }
 
+/// The part of a line that a row shows.
+struct VisibleText {
+    /// The text as it is drawn.
+    text: String,
+    /// The column at which it starts.
+    first_column: usize,
+    /// Its classified runs, in order, together covering all of it.
+    runs: Vec<ClassifiedRun>,
+    /// Whether a placeholder is in it.
+    has_placeholders: bool,
+}
+
 /// Returns the part of the line `text` that `shown` shows, with tabs drawn as spaces, placeholders as their codes and control characters as a
 /// replacement character, the column it starts at, and its runs classified by `spans`, the line's classified spans
 /// counted in bytes from the line's start.
-fn visible_columns(text: &str, spans: &[ClassifiedSpan], shown: ShownColumns) -> (String, usize, Vec<ClassifiedRun>) {
+fn visible_columns(text: &str, spans: &[ClassifiedSpan], shown: ShownColumns) -> VisibleText {
     let mut visible = String::new();
     let mut runs: Vec<ClassifiedRun> = Vec::new();
     let mut remaining_spans = spans.iter().peekable();
     let mut start = None;
+    let mut has_placeholders = false;
     for ShownCharacter { offset, column, glyph, count } in shown_characters(text, shown.first..shown.first.saturating_add(shown.count), shown.layout) {
         start.get_or_insert(column);
         visible.extend(iter::repeat_n(glyph, count));
+        // Only the letters of a code stand for a character of another kind than they are.
+        has_placeholders |= glyph.is_ascii() && text.as_bytes().get(offset).is_some_and(|byte| !byte.is_ascii());
         while remaining_spans.next_if(|span| span.range.end.get() <= offset).is_some() {}
         let classification = remaining_spans.peek().filter(|span| span.range.start.get() <= offset).map(|span| span.classification);
         let length = glyph.len_utf8().saturating_mul(count);
@@ -502,7 +521,7 @@ fn visible_columns(text: &str, spans: &[ClassifiedSpan], shown: ShownColumns) ->
             Some(_) | None => runs.push(ClassifiedRun { length, classification }),
         }
     }
-    (visible, start.unwrap_or(shown.first), runs)
+    VisibleText { text: visible, first_column: start.unwrap_or(shown.first), runs, has_placeholders }
 }
 
 #[cfg(test)]

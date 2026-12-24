@@ -1,6 +1,6 @@
 //! Drawing the sticky lines over the text, and what the pointer does on them (STICKY-010 to STICKY-017).
 
-use std::{ops::Range, rc::Rc};
+use std::{mem, ops::Range, rc::Rc};
 
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Context, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point,
@@ -8,7 +8,7 @@ use gpui::{
 };
 use rustide_editor::{DisplayRow, EditorModel, Selection, offset_at_visual_column, to_float};
 use rustide_text::ByteOffset;
-use rustide_theme::{ThemeColor, ThemeColors};
+use rustide_theme::{Theme, ThemeColor, ThemeColors};
 use rustide_user_interface::to_color;
 
 use crate::{
@@ -17,6 +17,7 @@ use crate::{
     editor_geometry::EditorGeometry,
     editor_painter::{EditorPaint, paint_classified_text, paint_line_number},
     editor_view::report,
+    invisible_characters::InvisibleCharacterMarks,
     split_editor::SplitPane,
     sticky_scroll::{covered_by, sticky_lines_menu},
 };
@@ -25,17 +26,21 @@ use crate::{
 type StickyText = (EditorFrame, Vec<(usize, Range<usize>, ThemeColor)>);
 
 impl EditorView {
-    /// Works out the text of the sticky lines of `model` in `viewport`, with the colors of marks and the fading that it has, and returns `paint`, which has the
-    /// frame below them, with them.
-    pub(crate) fn with_sticky_lines(&self, mut paint: EditorPaint, model: &EditorModel, viewport: Viewport) -> EditorPaint {
+    /// Works out the text of the sticky lines of `model` in `viewport`, with the colors of marks, the fading and the characters that cannot be seen that it has
+    /// (INVISCHAR-034), and returns `paint`, which has the frame below them, with them.
+    pub(crate) fn with_sticky_lines(&self, mut paint: EditorPaint, model: &EditorModel, viewport: Viewport, theme: &Theme) -> EditorPaint {
         let geometry = &paint.geometry;
         let Some((frame, text_colors)) = self.sticky_frame(model, (geometry, viewport), &paint.colors) else { return paint };
         let faded = self.faded_columns(model, &frame, geometry.columns_in(viewport.width).saturating_add(2));
+        let (frame, mut invisible_characters) = with_marks_of_each(frame, model, (geometry, viewport), theme);
         // A line can be in the frame below too, which has its colors then.
         let is_below = |number: usize| paint.frame.rows.iter().any(|row| row.number == number);
         paint.text_colors.extend(text_colors.into_iter().filter(|(number, ..)| !is_below(*number)));
         paint.faded.extend(faded.into_iter().filter(|(number, _)| !is_below(*number)));
+        let of_codes = invisible_characters.iter_mut().flat_map(|marks| mem::take(&mut marks.placeholders.text_colors));
+        paint.invisible_characters.placeholders.text_colors.extend(of_codes.filter(|(number, ..)| !is_below(*number)));
         paint.sticky_lines = frame;
+        paint.sticky_invisible_characters = invisible_characters;
         paint
     }
 
@@ -105,7 +110,7 @@ impl EditorView {
         if local_x < geometry.text_left {
             return snapshot.line_start(line);
         }
-        Some(offset_at_visual_column(&snapshot, line, geometry.column_at(local_x, self.scroll_left), model.settings().tab_size))
+        Some(offset_at_visual_column(&snapshot, line, geometry.column_at(local_x, self.scroll_left), model.settings().column_layout()))
     }
 
     /// Returns the top and the height of what can be seen of the text of `row`, which begins at `top` in the view when nothing covers it: in its sticky line
@@ -122,17 +127,35 @@ impl EditorView {
     }
 }
 
+/// Returns `frame`, the sticky lines of `model` at the place `(geometry, viewport)`, and what each of them shows of the characters that cannot be seen. They
+/// are apart because each line is painted over the one below it.
+fn with_marks_of_each(
+    frame: EditorFrame,
+    model: &EditorModel,
+    place: (&EditorGeometry, Viewport),
+    theme: &Theme,
+) -> (EditorFrame, Vec<InvisibleCharacterMarks>) {
+    let of_row = |row| {
+        let mut alone = EditorFrame { rows: vec![row], ..EditorFrame::default() };
+        let marks = InvisibleCharacterMarks::in_frame(model, &alone, place, theme);
+        alone.rows.pop().map(|shown| (shown, marks))
+    };
+    let (rows, marks) = frame.rows.into_iter().filter_map(of_row).unzip();
+    (EditorFrame { rows, ..EditorFrame::default() }, marks)
+}
+
 /// Paints the sticky lines of `paint` in `bounds`, each over the one below it, and the line at their lower edge (STICKY-010).
 fn paint_sticky_lines(bounds: Bounds<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
     let (geometry, colors) = (paint.geometry, &paint.colors);
     let at = |left: f32, top: f32| point(bounds.origin.x + px(left), bounds.origin.y + px(top));
-    for row in paint.sticky_lines.rows.iter().rev() {
+    for (row, marks) in paint.sticky_lines.rows.iter().zip(&paint.sticky_invisible_characters).rev() {
         let filled = |width: Pixels| Bounds::new(at(0.0, row.top), size(width, px(geometry.line_height)));
         window.paint_quad(fill(filled(bounds.size.width), to_color(colors.editor_surface)));
         window.paint_quad(fill(filled(px(geometry.indicator_right)), to_color(colors.indicator_margin)));
         let text_bounds = Bounds::from_corners(at(geometry.text_left, row.top), bounds.bottom_right());
         window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |text_window| {
             paint_classified_text(row, at(row.text_left, row.top), paint, text_window, app);
+            marks.paint(colors, &at, text_window);
         });
         paint_line_number(row, &at, paint, window, app);
     }

@@ -1,7 +1,7 @@
 //! Painting an [`EditorFrame`]: margins, selection, text, structure guides, outlining marks, the caret and the
 //! vertical scroll bar.
 
-use std::{ops::Range, rc::Rc};
+use std::{borrow::Cow, ops::Range, rc::Rc};
 
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, DispatchPhase, ElementInputHandler, Entity, FocusHandle, Font, Hsla, MouseMoveEvent, MouseUpEvent, PathBuilder,
@@ -25,6 +25,8 @@ pub(crate) struct EditorPaint {
     pub(crate) frame: EditorFrame,
     /// The lines that stay at the top, over all of that (STICKY-010).
     pub(crate) sticky_lines: EditorFrame,
+    /// The marks of characters that cannot be seen in each of these lines (INVISCHAR-034).
+    pub(crate) sticky_invisible_characters: Vec<InvisibleCharacterMarks>,
     /// The thickness of the line below them.
     pub(crate) sticky_lines_border: f32,
     /// The lines of the part that a search is limited to (QUICKFIND-038).
@@ -273,7 +275,8 @@ fn paint_runs(text: &str, runs: &[TextRun], origin: gpui::Point<Pixels>, paint: 
     for piece in paint.invisible_characters.text_order.pieces(text) {
         let column = text.get(..piece.start).map_or(0, |before| before.chars().count());
         let drawn = SharedString::from(text.get(piece.clone()).unwrap_or_default().to_owned());
-        let line = window.text_system().shape_line(drawn, paint.font_size, &runs_within(runs, &piece), None);
+        let of_piece = if piece.len() == text.len() { Cow::Borrowed(runs) } else { Cow::Owned(runs_within(runs, &piece)) };
+        let line = window.text_system().shape_line(drawn, paint.font_size, &of_piece, None);
         let place = point(origin.x + px(to_float(column) * paint.geometry.character_width), origin.y);
         if let Err(error) = line.paint(place, px(paint.geometry.line_height), TextAlign::Left, None, window, app) {
             tracing::warn!(%error, "a line of editor text could not be painted");

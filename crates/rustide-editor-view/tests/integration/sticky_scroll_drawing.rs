@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::{
     editor_fixture::EditorFixture,
     peek_definition::{location, peek, peeking_shell_on},
-    sticky_scroll::{MAXIMUM, STICKY_SCROLL, code, number_at, put_caret_on, scroll_down, shell_with_code, sticky_numbers},
+    sticky_scroll::{MAXIMUM, STICKY_SCROLL, code, number_at, put_caret_on, scroll_down, shell_with_code, shell_with_placeholders, sticky_numbers},
     text_surface_shell::{LOWER, SurfaceShell, line_range, lower_fill},
 };
 
@@ -180,6 +180,27 @@ fn sticky_line_when_clicked_should_take_the_caret_there() {
     assert_eq!(state.get("firstVisibleLine"), Some(&json!(3)), "the line itself is shown");
     assert_eq!(sticky_numbers(&state), Some(vec![1]));
     assert_eq!(number_at(&shell.fixture, "/caret/line"), 80);
+}
+
+/// Covers STICKY-015 and INVISCHAR-031: behind a placeholder in a sticky line a click takes the caret to the character that is drawn there.
+#[test]
+fn sticky_line_when_clicked_behind_a_placeholder_should_take_the_caret_to_the_character_there() {
+    // Arrange: `class Basket` is drawn from column 10 on, behind 4 spaces and the 6 letters of the placeholder.
+    let mut shell = shell_with_placeholders(&[3]).expect("the window can be set up");
+    let line = in_sticky_line(&mut shell, 1.0, 0.0);
+    let text = shell.fixture.text();
+    shell.mark(&LOWER, slice::from_ref(&line_range(&text, 80)));
+    let scale = shell.window.update(|window, _| window.scale_factor());
+    let step = shell.painted(lower_fill).first().map(|quad| quad.bounds).expect("line 80 is in view");
+    // The marked line has 12 spaces and 7 characters.
+    let character = step.size.width.as_f32() / scale / 19.0;
+    let text_left = step.left().as_f32() / scale;
+
+    // Act
+    click(&mut shell, point(px(text_left + 14.0 * character), line.y));
+
+    // Assert
+    assert_eq!(shell.fixture.state().get("caret"), Some(&json!({ "line": 3, "character": 10 })), "before the last letter of `class`");
 }
 
 /// Covers STICKY-015: a click left of the text goes to the start of the line, and neither a key held nor a further click selects anything.

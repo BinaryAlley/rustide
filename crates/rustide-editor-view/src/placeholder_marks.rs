@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use gpui::{BorderStyle, Bounds, Pixels, Window, outline, px, size};
-use rustide_editor::{ColumnLayout, DisplayRow, EditorModel, Placeholder, shown_characters, text_columns};
+use rustide_editor::{ColumnLayout, EditorModel, Placeholder, shown_characters, text_columns};
 use rustide_text::LineIndex;
 use rustide_theme::{ThemeColor, ThemeColors};
 use rustide_user_interface::to_color;
@@ -83,7 +83,7 @@ pub(crate) fn placeholders_in(
     let column_count = geometry.columns_in(viewport.width).saturating_add(2);
     let mut placeholders = FramePlaceholders::default();
     // The name of a collapsed region stands in the place of its line, whose text is not drawn then.
-    for row in frame.rows.iter().filter(|row| !row.text.is_empty()) {
+    for row in frame.rows.iter().filter(|row| row.has_placeholders && !row.text.is_empty()) {
         let text = snapshot.line_text(LineIndex::new(row.number.saturating_sub(1))).unwrap_or_default();
         for placed in placeholders_on(&text, row.first_column..row.first_column.saturating_add(column_count), layout) {
             placeholders.boxes.push(FrameRectangle {
@@ -108,13 +108,11 @@ pub(crate) fn paint_placeholder_boxes(boxes: &[FrameRectangle], colors: &ThemeCo
 
 impl EditorView {
     /// Returns the placeholders on the lines in view, for automation: the byte of the text where each character is, its line counted from 1, and its code
-    /// (INVISCHAR-041).
+    /// (INVISCHAR-041, INVISCHAR-042).
     pub(crate) fn placeholders_state(&self, model: &EditorModel) -> Value {
-        let (snapshot, display, layout) = (model.snapshot(), model.outlining().display_map(), model.settings().column_layout());
-        let first_row = self.row_at_top().get();
-        let rows = first_row..first_row.saturating_add(self.rows_below_top().saturating_add(1)).min(display.row_count());
+        let (snapshot, layout) = (model.snapshot(), model.settings().column_layout());
         let mut listed = Vec::new();
-        for line in rows.map(|row| display.line_of_row(DisplayRow::new(row))) {
+        for line in self.lines_in_sight(model) {
             let (Some(text), Some(start)) = (snapshot.line_text(line), snapshot.line_start(line)) else { continue };
             listed.extend(placeholders_on(&text, 0..usize::MAX, layout).into_iter().map(|placed| {
                 json!({ "offset": start.get().saturating_add(placed.offset), "line": line.get().saturating_add(1), "code": placed.placeholder.code() })

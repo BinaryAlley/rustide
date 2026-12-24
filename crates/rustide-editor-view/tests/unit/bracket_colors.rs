@@ -3,7 +3,7 @@
 use std::{fs, ops::Range, sync::Arc};
 
 use gpui::{Entity, TestAppContext};
-use rustide_editor::{EditorModel, EditorSettings, StructureKind, StructureRegion, TextMarks, ZoomLevel};
+use rustide_editor::{EditorModel, EditorSettings, InvisibleCharacters, StructureKind, StructureRegion, TextMarks, ZoomLevel};
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan, fixtures::FakeClassifier};
 use rustide_text::{ByteOffset, LineEnding, LineIndex};
 use rustide_theme::{Theme, ThemeColor};
@@ -82,6 +82,21 @@ fn colored_columns_when_a_region_is_collapsed_should_color_the_lines_that_are_sh
     let shown = colored(&model, 0.0);
     assert!(!shown.iter().any(|(line, ..)| *line == 3), "{shown:?}");
     assert!(shown.ends_with(&[(5, 0..1, 1), (5, 1..2, 1), (6, 0..1, 0)]), "{shown:?}");
+}
+
+/// Covers BRACKET-020 and INVISCHAR-031: behind a placeholder the color is on the bracket, where that is drawn.
+#[test]
+fn colored_columns_when_a_placeholder_is_before_the_brackets_should_color_them_where_they_are_drawn() {
+    // Arrange: the placeholder takes the columns 1 to 7.
+    let mut model = document("a\u{202e}(b)");
+    model.show_invisible_characters(InvisibleCharacters { should_show_bidirectional_controls: true, ..InvisibleCharacters::default() });
+
+    // Act
+    let (whole, scrolled) = (colored(&model, 0.0), colored(&model, 4.0));
+
+    // Assert
+    assert_eq!(whole, [(1, 7..8, 0), (1, 9..10, 0)]);
+    assert_eq!(scrolled, whole, "the view begins inside the placeholder");
 }
 
 /// Opens a C# file with `()` in an editor, whose brackets get the color of punctuation.

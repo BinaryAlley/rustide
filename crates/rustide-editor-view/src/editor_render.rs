@@ -56,8 +56,7 @@ impl EditorView {
         let display = model.outlining().display_map();
         let caret_row = display.row_of_line(snapshot.line_of(model.selection().head));
         let metrics = &theme.metrics;
-        let track_height = f32::from(size_now.height);
-        let (change_marks, scroll_bar_change_marks, mark_tooltips) = self.change_mark_frame(theme, model, &frame, &geometry, track_height);
+        let (change_marks, scroll_bar_change_marks, mark_tooltips) = self.change_mark_frame(theme, model, &frame, &geometry, viewport.height);
         let is_pane_with_focus = self.holds_focused_pane();
         let paint = EditorPaint {
             searched_area: self.marks.searched_area(model, &frame, (&geometry, viewport)),
@@ -72,6 +71,7 @@ impl EditorView {
             change_mark_metrics: ChangeMarkMetrics::of(metrics),
             frame,
             sticky_lines: EditorFrame::default(),
+            sticky_invisible_characters: Vec::new(),
             sticky_lines_border: metrics.sticky_lines_border.get(),
             geometry,
             colors: theme.colors.clone(),
@@ -93,7 +93,7 @@ impl EditorView {
             typing_receiver: self.typing_receiver.clone(),
             focus_handle: self.focus_handle.clone(),
         };
-        let paint = Rc::new(self.with_sticky_lines(paint, model, viewport));
+        let paint = Rc::new(self.with_sticky_lines(paint, model, viewport, theme));
         let over_text = self.render_over_text(model, &paint, theme, window, context);
         self.render_text_container(paint, scroll_bar_width, mark_tooltips, over_text, context)
     }

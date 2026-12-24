@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::{
     peek_definition::{peek, peeking_shell_on},
-    sticky_scroll::{code, number_at, scroll_down, shell_with_code},
+    sticky_scroll::{code, number_at, scroll_down, shell_with_code, shell_with_placeholders},
     text_surface_shell::{LOWER, SurfaceShell, line_range, lower_fill, numbered_lines, place_of},
 };
 
@@ -328,6 +328,43 @@ fn drag_when_the_pointer_is_over_a_sticky_line_should_drop_into_that_line() {
         expected.insert_str(target, "Step");
         assert_eq!(shell.fixture.text(), expected, "case: {case}");
         assert_eq!(number_at(&shell.fixture, "/caret/line"), 3, "case: {case}");
+    }
+}
+
+/// Covers TEXTDRAG-010, TEXTDRAG-012, TEXTDRAG-016 and INVISCHAR-031: behind a placeholder the text goes where the pointer is, and the drop caret is there, in
+/// a sticky line and in a row of the text.
+#[test]
+fn drag_when_the_place_is_behind_a_placeholder_should_drop_where_the_pointer_is() {
+    for (case, line, row_of_lines, characters) in [("a sticky line", 3, Some(1.5), 4), ("a row of the text", 70, None, 12)] {
+        // Arrange
+        let mut shell = shell_with_placeholders(&[line]).expect("the window can be set up");
+        let text = shell.fixture.text();
+        let step = line_range(&text, 80);
+        select(&mut shell, step.start + 12..step.start + 16);
+        let from = place_of(&mut shell, step.start + 13..step.start + 14);
+        // The place is two characters behind the placeholder, which has three bytes and six letters.
+        let target = line_range(&text, line).start + characters + 3 + 2;
+        let column = beginning_of(&mut shell, step.start + 1).x - beginning_of(&mut shell, step.start).x;
+        let to = match row_of_lines {
+            Some(rows) => {
+                let lines = bounds(&mut shell, "editor-sticky-lines").expect("there are sticky lines");
+                let left = beginning_of(&mut shell, step.start).x;
+                point(left + column * 12.0, lines.top() + px(rows * rustide_theme::Theme::dark().metrics.editor_line_height.get()))
+            }
+            None => beginning_of(&mut shell, target),
+        };
+
+        // Act
+        press(&mut shell, from, Modifiers::none());
+        move_to(&mut shell, to, Modifiers::none());
+        let place = dragged(&shell)["place"].clone();
+        let caret = bounds(&mut shell, DROP_CARET);
+        shell.window.simulate_keystrokes("escape");
+
+        // Assert
+        assert_eq!(place, json!({ "pane": null, "offset": target }), "case: {case}");
+        let caret = caret.expect("the drop caret is drawn");
+        assert!((caret.left() - to.x).abs() < column * 0.6, "case: {case}, {caret:?} is at {to:?}");
     }
 }
 

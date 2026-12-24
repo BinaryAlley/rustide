@@ -111,7 +111,7 @@ fn toggle(arguments: &CommandArguments, app: &mut App) {
 pub(crate) fn columns_of_wide_caret(model: &EditorModel, selection: Selection) -> Option<usize> {
     let overwritten = model.overwritten_by_typing(selection)?;
     let snapshot = model.snapshot();
-    let column = |offset: ByteOffset| visual_column(&snapshot, offset, model.settings().tab_size);
+    let column = |offset: ByteOffset| visual_column(&snapshot, offset, model.settings().column_layout());
     Some(column(overwritten.end).saturating_sub(column(overwritten.start)).max(1))
 }
 
