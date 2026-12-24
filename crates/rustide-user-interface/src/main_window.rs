@@ -2,7 +2,8 @@
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, ModifiersChangedEvent, MouseButton,
-    NavigationDirection, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
+    MouseDownEvent, NavigationDirection, ParentElement as _, Pixels, Point, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    px,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
@@ -24,6 +25,7 @@ use crate::{
     quiet_moment::QuietMoment,
     save_service::SaveService,
     shell_commands::EXIT,
+    shown_toolbars::ShownToolbars,
     status_bar::render_status_bar,
     status_bar_item::StatusBarMenuRequest,
     text_field_in_use::TextFieldInUse,
@@ -32,6 +34,7 @@ use crate::{
     toolbar_group::toolbar_with_groups,
     toolbar_list::ToolbarList,
     toolbar_separator,
+    toolbars_menu::toolbars_menu_rows,
     undo_list_popup::UndoListPopup,
     undo_service::UndoService,
 };
@@ -78,8 +81,9 @@ pub struct MainWindow {
     redo_list: ToolbarList<UndoListPopup>,
     /// The open documents, of which the active one gets the focus when its place is gone.
     documents: Entity<DocumentWell>,
-    /// The menu that a status bar item opened above the bar, and the subscription to its events (GITBAR-012).
-    status_menu: Option<(Entity<MenuPopup>, Subscription)>,
+    /// The menu that a status bar item opened above the bar (GITBAR-012) or a right click on the toolbar row at the pointer (MENUBAR-054), and the
+    /// subscription to its events.
+    open_menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// The main window's own focus, for when neither a document nor a tool window holds it.
     focus_handle: FocusHandle,
     /// What held the focus last.
@@ -114,6 +118,7 @@ impl MainWindow {
             }),
             context.observe_global_in::<StatusMessage>(window, |_, _, context| context.notify()),
             context.observe_global_in::<MainWindowOverlays>(window, |_, _, context| context.notify()),
+            context.observe_global_in::<ShownToolbars>(window, |_, _, context| context.notify()),
             context.observe_global_in::<NewProjectList>(window, |this, window, context| {
                 this.sync_new_project_list(window, context);
                 context.notify();
@@ -140,7 +145,7 @@ impl MainWindow {
             undo_list: ToolbarList::default(),
             redo_list: ToolbarList::default(),
             documents,
-            status_menu: None,
+            open_menu: None,
             focus_handle,
             focus_holder: FocusHolder::default(),
             _subscriptions: subscriptions,
@@ -242,13 +247,29 @@ impl MainWindow {
     fn sync_status_menu(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         let Some(request) = StatusBarMenuRequest::take(context) else { return };
         let popup = context.new(|popup_context| MenuPopup::new_above(request.items, request.origin, window, popup_context));
+        self.keep_menu(popup, context);
+    }
+
+    /// Opens the menu of the toolbars at `position` (MENUBAR-054).
+    fn open_toolbars_menu(&mut self, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
+        let rows = toolbars_menu_rows(context);
+        if rows.is_empty() {
+            return;
+        }
+        let popup = context.new(|popup_context| MenuPopup::new(rows, position, window, popup_context));
+        self.keep_menu(popup, context);
+        context.notify();
+    }
+
+    /// Shows `popup`, in place of the menu that is open, until it is dismissed.
+    fn keep_menu(&mut self, popup: Entity<MenuPopup>, context: &mut Context<'_, Self>) {
         let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, context| match event {
             MenuPopupEvent::Dismissed => {
-                this.status_menu = None;
+                this.open_menu = None;
                 context.notify();
             }
         });
-        self.status_menu = Some((popup, subscription));
+        self.open_menu = Some((popup, subscription));
     }
 
     /// Opens the popup of the New Project list under its button when the list is open, and closes it when it is closed
@@ -273,11 +294,15 @@ impl MainWindow {
 
     /// Returns the toolbar row: the grip, then the main toolbar's buttons, those with a list recording where the list hangs
     /// from (MAINWIN-012, MAINWIN-039 to MAINWIN-044). A press on the row leaves the focus where it is, so a button acts on
-    /// what the user is working in (FILECMD-005).
+    /// what the user is working in (FILECMD-005). A press with the right button opens the menu of the toolbars, also when all of them are hidden (MENUBAR-054).
     fn render_toolbar_row(&self, theme: &Theme, context: &Context<'_, Self>) -> impl IntoElement {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
-        let items = toolbar_with_groups(context).into_iter().map(|item| -> AnyElement {
+        let shown_items = toolbar_with_groups(context);
+        let grip = (!shown_items.is_empty()).then(|| {
+            div().w(px(5.0)).h(px(17.0)).mr(px(metrics.toolbar_grip_gap.get())).child(dot_grip(DotGripOrientation::Vertical, to_color(colors.grip_dots)))
+        });
+        let items = shown_items.into_iter().map(|item| -> AnyElement {
             match item {
                 ToolbarItem::Button(button) => match button.drop_down_command() {
                     Some(NAVIGATION_HISTORY_LIST) => button.recording_bounds(self.history_list.button()).into_any_element(),
@@ -292,15 +317,17 @@ impl MainWindow {
         });
         div()
             .on_any_mouse_down(|_, row_window, _| row_window.prevent_default())
+            .on_mouse_down(
+                MouseButton::Right,
+                context.listener(|this, event: &MouseDownEvent, window, context| this.open_toolbars_menu(event.position, window, context)),
+            )
             .flex()
             .flex_row()
             .items_center()
             .h(px(metrics.toolbar_row_height.get()))
             .flex_none()
             .pl(px(12.0))
-            .child(
-                div().w(px(5.0)).h(px(17.0)).mr(px(metrics.toolbar_grip_gap.get())).child(dot_grip(DotGripOrientation::Vertical, to_color(colors.grip_dots))),
-            )
+            .children(grip)
             .children(items)
     }
 
@@ -425,7 +452,7 @@ impl Render for MainWindow {
             .children(self.undo_list.popup())
             .children(self.redo_list.popup())
             .children(main_window_overlays(window, context))
-            .children(self.status_menu.as_ref().map(|(popup, _)| popup.clone()))
+            .children(self.open_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(modal_blocker(window, context))
     }
 }

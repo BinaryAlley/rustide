@@ -5,8 +5,8 @@ use std::rc::Rc;
 use gpui::{App, Context, Entity};
 use rustide_commands::{Command, CommandId};
 use rustide_user_interface::{
-    CommandDispatcher, DebugPhase, DebugService, DebugServiceError, GroupPlace, RegistrationError, ToolbarButton, ToolbarGroup, ToolbarItem,
-    register_toolbar_group,
+    CommandDispatcher, DebugPhase, DebugService, DebugServiceError, GroupPlace, NamedToolbar, RegistrationError, ToolbarButton, ToolbarGroup, ToolbarItem,
+    register_named_toolbar, register_toolbar_group,
 };
 use rustide_workspace::DebugStepKind;
 
@@ -57,6 +57,12 @@ const TOOLBAR_GROUPS: [(&str, u32, &[SessionControl]); 3] = [
     ),
     ("build.session-threads", 430, &[(SHOW_THREADS_IN_SOURCE, "show-threads-in-source", "Show Threads in Source")]),
 ];
+
+/// Shows and hides the toolbar with the controls of a session (MENUBAR-054).
+const DEBUG_TOOLBAR: Command = Command::new(CommandId::new("view.toolbar-debug"), "Debug");
+
+/// The groups of [`TOOLBAR_GROUPS`].
+const DEBUG_TOOLBAR_GROUPS: &[&str] = &["build.session", "build.session-steps", "build.session-threads"];
 
 /// Returns whether the program is paused in `phase`.
 const fn is_paused(phase: DebugPhase) -> bool {
@@ -109,8 +115,17 @@ fn toolbar_items(buttons: &[SessionControl], app: &App) -> Vec<ToolbarItem> {
     buttons.iter().map(|(command, icon, tooltip)| ToolbarItem::Button(ToolbarButton::new(*command, icon, *tooltip).with_row_height())).collect()
 }
 
+/// Checks that there are controls of a session.
+///
+/// # Errors
+///
+/// Returns, as a sentence, that there is no session.
+fn check_toolbar(app: &App) -> Result<(), String> {
+    if DebugService::phase(app).is_session() { Ok(()) } else { Err("The toolbar Debug is there only while a program is debugged.".to_owned()) }
+}
+
 /// Adds the commands of a debugging session to `app`, which start the startup item through `starts` and ask the session's service for the rest, and the
-/// session's controls on the toolbar (DEBUGRUN-010, DEBUGRUN-075).
+/// session's controls on the toolbar (DEBUGRUN-010, DEBUGRUN-075), which make up the toolbar Debug (MENUBAR-054).
 ///
 /// # Errors
 ///
@@ -164,7 +179,7 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
             ToolbarGroup { id, place: GroupPlace::new(place), items: Rc::new(move |drawn_app: &App| toolbar_items(buttons, drawn_app)) },
         )?;
     }
-    Ok(())
+    register_named_toolbar(app, NamedToolbar { command: DEBUG_TOOLBAR, groups: DEBUG_TOOLBAR_GROUPS, presence: Some(Rc::new(check_toolbar)) })
 }
 
 #[cfg(test)]

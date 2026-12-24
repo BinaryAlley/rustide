@@ -24,6 +24,7 @@ use crate::{
     recent_solutions::{RECENT_SOLUTIONS_MENU, register_recent_solutions},
     solution_during_session::{check_no_program_is_debugged, keep_solution_from_shell_commands},
     stopping_before_closing::{close_solution_or_ask_to_stop, exit_or_ask_to_stop, register_stopping_questions},
+    toolbars_menu::register_toolbars_menu,
     tools_menu::{register_tools_menu_commands, tools_menu},
     undo_commands::{register_undo_commands, undo_toolbar_group},
 };
@@ -129,6 +130,7 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     register_edit_menu_commands(app)?;
     register_options_commands(app)?;
     register_tools_menu_commands(app)?;
+    register_toolbars_menu(app)?;
     register_recent_solutions(app, solution, OPEN_ACCESS)?;
     let open_solution = solution.clone();
     let open: CommandHandler = Rc::new(move |arguments, handler_app| {

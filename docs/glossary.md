@@ -189,6 +189,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
   separators.
 - **Group place**: the number that orders the groups of one menu, of the main toolbar or of one part of the status
   bar (`GroupPlace`); the shell's own groups stand at 100, 200, 300 and so on.
+- **Named toolbar**: a part of the toolbar row with a name, such as Standard or Debug, which the user shows and hides
+  (`NamedToolbar`). It is made up of toolbar groups; those that no other one names belong to Standard. Which are hidden
+  (`ShownToolbars`) is kept with the window layout.
+- **Selected kind**: what is selected in the tool window that the user works in, as far as the menus go by it: files,
+  projects or something else (`SelectedKind`).
 - **Status bar item**: a text, an icon or a progress bar in the status bar, beside its message, with an optional tooltip
   and an optional command that a click on it runs (`StatusBarItem`).
 - **Priority** of a status bar item: the number that says which items are **left out** first when the window is too narrow
