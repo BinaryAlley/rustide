@@ -45,6 +45,8 @@ pub(crate) struct CSharpShell {
     pub(crate) context: TestAppContext,
     /// The open solution.
     pub(crate) solution: Entity<SolutionService>,
+    /// The open documents.
+    pub(crate) documents: Entity<DocumentWell>,
     /// The folder of the solution; removed when the shell is dropped.
     pub(crate) folder: TempDir,
 }
@@ -68,7 +70,7 @@ impl CSharpShell {
         }
         let context = TestAppContext::single();
         context.executor().allow_parking();
-        let solution = context.update(|app| {
+        let (solution, documents) = context.update(|app| {
             app.set_global(ActiveTheme(Theme::dark()));
             app.set_global(StatusMessage::default());
             LanguageHost::set(app, LanguageHostClient::with_connection(connect));
@@ -78,9 +80,9 @@ impl CSharpShell {
             register_text_editor(app).map_err(|error| error.to_string())?;
             register_shell_states(app, &solution).map_err(str::to_owned)?;
             register_csharp(app).map_err(|error| error.to_string())?;
-            Ok::<_, String>(solution)
+            Ok::<_, String>((solution, documents))
         })?;
-        Ok(Self { context, solution, folder })
+        Ok(Self { context, solution, documents, folder })
     }
 
     /// Returns the path of `name` in the solution's folder, whose parts `/` separates, with the separators of the operating system, as the host names it.

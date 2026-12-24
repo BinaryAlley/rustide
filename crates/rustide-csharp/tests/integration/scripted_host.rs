@@ -12,8 +12,9 @@ use rustide_host_protocol::{MessageToHost, PROTOCOL_VERSION};
 use rustide_workspace::{HostConnection, WorkspaceError};
 use serde_json::{Value, json};
 
-/// A language host that the test plays. It answers requests for colors by itself, with no colors or with those it was told, and records everything it is sent;
-/// every other request gets the answer that the test gives, whenever it does. Clones play the same host.
+/// A language host that the test plays. It answers requests for colors by itself, with no colors or with those it was told, and requests to describe a symbol
+/// once it was told how, and records everything it is sent; every other request gets the answer that the test gives, whenever it does. Clones play the same
+/// host.
 #[derive(Clone, Default)]
 pub(crate) struct ScriptedHost {
     /// What the test and the threads of the host share.
@@ -31,6 +32,8 @@ struct ScriptedHostState {
     colors: Value,
     /// Whether requests for colors stay without an answer.
     is_holding_colors: bool,
+    /// The outcome of every request to describe a symbol, or `None` while they stay without an answer.
+    description: Option<Value>,
 }
 
 impl ScriptedHostState {
@@ -41,14 +44,19 @@ impl ScriptedHostState {
         writer.flush()
     }
 
-    /// Records `message`, and answers it when it asks for colors.
+    /// Records `message`, and answers it when it asks for colors or for a description that the test gave.
     fn receive(&mut self, message: Value) -> io::Result<()> {
-        let answer = (message.get("type") == Some(&json!("classifyRequest")) && !self.is_holding_colors).then(|| {
+        let colors = (message.get("type") == Some(&json!("classifyRequest")) && !self.is_holding_colors).then(|| {
             let ranges = if self.colors.is_null() { json!([]) } else { self.colors.clone() };
             json!({ "type": "classifyResponse", "body": { "requestId": message.pointer("/body/requestId"), "outcome": { "kind": "classified", "ranges": ranges } } })
         });
+        let description = self
+            .description
+            .as_ref()
+            .filter(|_| message.get("type") == Some(&json!("describeSymbolRequest")))
+            .map(|outcome| json!({ "type": "describeSymbolResponse", "body": { "requestId": message.pointer("/body/requestId"), "outcome": outcome } }));
         self.received.push(message);
-        answer.map_or(Ok(()), |answer| self.send(&answer))
+        colors.or(description).map_or(Ok(()), |answer| self.send(&answer))
     }
 }
 
@@ -56,6 +64,11 @@ impl ScriptedHost {
     /// Returns whether this build's protocol has the request for unnecessary code. Where it does not, no test can wait for one.
     pub(crate) fn is_unnecessary_code_known() -> bool {
         serde_json::from_value::<MessageToHost>(json!({ "type": "unnecessaryCodeRequest", "body": { "requestId": 1, "path": "a.cs", "version": 1 } })).is_ok()
+    }
+
+    /// Returns whether this build's protocol has the request for diagnostics. Where it does not, no test can wait for one.
+    pub(crate) fn is_diagnostics_request_known() -> bool {
+        serde_json::from_value::<MessageToHost>(json!({ "type": "diagnosticsRequest", "body": { "requestId": 1, "path": "a.cs", "version": 1 } })).is_ok()
     }
 
     /// Returns what starts this host. Each start says at once that the host is ready.
@@ -72,6 +85,11 @@ impl ScriptedHost {
     /// Leaves requests for colors without an answer from now on.
     pub(crate) fn hold_colors(&self) {
         self.state.lock().is_holding_colors = true;
+    }
+
+    /// Gives requests to describe a symbol `outcome` as their answer from now on, or none.
+    pub(crate) fn describe(&self, outcome: Option<Value>) {
+        self.state.lock().description = outcome;
     }
 
     /// Returns the bodies of the messages of the type `message_type` that came so far, oldest first.
@@ -91,7 +109,16 @@ impl ScriptedHost {
     ///
     /// Returns the error of the write when the application no longer reads.
     pub(crate) fn answer(&self, request: &Value, outcome: &Value) -> io::Result<()> {
-        self.send(&json!({ "type": "unnecessaryCodeResponse", "body": { "requestId": request.get("requestId"), "outcome": outcome } }))
+        self.respond("unnecessaryCodeResponse", request, outcome)
+    }
+
+    /// Answers the request with the body `request` with a message of the type `message_type`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the write when the application no longer reads.
+    pub(crate) fn respond(&self, message_type: &str, request: &Value, outcome: &Value) -> io::Result<()> {
+        self.send(&json!({ "type": message_type, "body": { "requestId": request.get("requestId"), "outcome": outcome } }))
     }
 
     /// Sends `message` to the application.

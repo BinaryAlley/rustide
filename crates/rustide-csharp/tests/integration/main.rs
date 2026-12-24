@@ -3,6 +3,9 @@
 mod brackets;
 mod coloring_settings;
 mod colors_after_loading;
+mod diagnostics;
+mod diagnostics_drawing;
+mod diagnostics_shell;
 mod held_load;
 mod hostile_input;
 mod inheritance_margin;
