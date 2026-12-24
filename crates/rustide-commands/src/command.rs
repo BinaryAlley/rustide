@@ -123,7 +123,7 @@ impl Command {
         if let Some(name) = arguments.names().find(|name| !taken().any(|parameter| parameter.name == *name)) {
             return Err(CommandError::UnknownArgument { id: self.id, name: name.to_owned() });
         }
-        match taken().find(|parameter| parameter.is_required && arguments.get(parameter.name).is_none()) {
+        match taken().find(|parameter| parameter.is_required && arguments.guarded(parameter.name).is_none()) {
             Some(parameter) => Err(CommandError::MissingArgument { id: self.id, name: parameter.name }),
             None => Ok(()),
         }

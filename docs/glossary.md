@@ -174,6 +174,9 @@ this list (see `docs/technical/templates/RustConventions.md`).
   that works, or an answer to a question, names it.
 - **Acceptance**: whether AI agents can reach this Rustide now (`AgentAcceptance`). It follows the user's switch for MCP a
   moment later, and says why when it cannot.
+- **Guarded value**: a value that comes from a sensitive source, such as a word that a person selected in the output of a
+  debugged program, together with its **reading needs**, the permissions without which an AI agent may not read it. What is
+  made of it is as guarded, from where it is taken to where it is told (`Guarded`, `ReadingNeeds`).
 - **Permission need**: a permission that a command names, for any arguments or only for some values of one argument, such
   as the way to reset a branch that throws changes away (`PermissionNeed`).
 - **Group**: the rows of a menu, the buttons of the main toolbar or the items of the status bar that one feature adds
