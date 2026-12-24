@@ -50,8 +50,8 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Automatically surround selections when typing quotes or brackets | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-124 | on | on | fixed in the spec | — |
 | Editor | Selection margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-009 | on | on | fixed in the spec | — |
 | Editor | Indicator margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-003 | on | on | fixed in the spec | — |
-| Editor | Highlight current line | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-032 | on | on | fixed in the spec | — |
-| Editor | Show structure guide lines | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-020 | on | on | fixed in the spec | — |
+| Editor | Highlight current line | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-032 | on | on | setting exists | `editor.highlight-current-line` |
+| Editor | Show structure guide lines | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-020 | on | on | setting exists | `editor.show-structure-guide-lines` |
 | Editor | Show guides for declaration level constructs | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-020 | on | on | fixed in the spec | — |
 | Editor | Show guides for code level constructs | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-020 | on | on | fixed in the spec | — |
 | Editor | Show guides for comments and preprocessor regions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-020 | off | off | fixed in the spec | — |

@@ -31,6 +31,7 @@ mod editor_view;
 mod embedded_editor;
 mod failed_requests;
 mod focused_commands;
+mod followed_settings;
 mod go_to_line;
 mod go_to_line_dialog;
 mod grouped_results;

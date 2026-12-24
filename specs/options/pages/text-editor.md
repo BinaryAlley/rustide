@@ -55,8 +55,8 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Display | Automatically surround selections when typing quotes or brackets | check box | on | — | — | as on (EDITOR-124 and question 35 there) |
   | Display | Selection margin | check box | on | — | — | as on (EDITOR-009) |
   | Display | Indicator margin | check box | on | — | the strip for breakpoints and bookmarks | as on (EDITOR-003) |
-  | Display | Highlight current line | check box | on | — | — | as on (EDITOR-032) |
-  | Display | Show structure guide lines | check box | on | — | — | as on (EDITOR-020) |
+  | Display | Highlight current line | check box | on | — | — | `editor.highlight-current-line` (EDITOR-032) |
+  | Display | Show structure guide lines | check box | on | — | — | `editor.show-structure-guide-lines` (EDITOR-020) |
   | Display | Show error squiggles | check box | on | — | — | planned (ERRORLIST-050) |
   | Display | Show selection matches | check box | on | — | marks the other places with the selected text | `editor.show-selection-matches` (SYMHIGH-021) |
   | Display | Show file health indicator | check box | on | — | — | as on (EDITOR-045) |

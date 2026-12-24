@@ -601,6 +601,23 @@ fn toggle_all_and_stop_outlining_when_called_should_set_every_region() {
     assert!(!editor.toggle_outlining_at_line(LineIndex::new(4)));
 }
 
+/// Covers EDITOR-020.
+#[test]
+fn show_and_hide_structure_guides_when_called_should_change_nothing_but_the_guides() {
+    // Arrange
+    let mut editor = outlined("a {\n}\n");
+    let shown = *editor.settings();
+
+    // Act
+    editor.hide_structure_guides();
+    let hidden = *editor.settings();
+    editor.show_structure_guides();
+
+    // Assert
+    assert_eq!(hidden, EditorSettings { should_show_structure_guides: false, ..shown });
+    assert_eq!(*editor.settings(), EditorSettings { should_show_structure_guides: true, ..shown });
+}
+
 #[test]
 fn collapse_as_in_when_a_new_model_takes_the_place_of_the_same_text_should_collapse_the_same_regions_before_its_own_are_found() {
     // Arrange

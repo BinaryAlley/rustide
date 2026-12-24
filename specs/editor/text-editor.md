@@ -292,7 +292,8 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
 - **EDITOR-020** — Dashed vertical structure guide lines show the extent of each multi-line block: a block in braces,
   and also a parenthesized list spread over several lines, such as a parameter list or an argument list (capture;
   public documentation: options page, "Show structure guide lines"). A statement whose body is a single statement
-  without braces gets no guide (EDITOR-086).
+  without braces gets no guide (EDITOR-086). The setting `editor.show-structure-guide-lines`, on by default, says whether
+  they are drawn; without them nothing else changes (OPTEDITOR-001; decision).
 - **EDITOR-021** — A guide line sits at the indentation of the line where its construct begins: for a block, the
   first line of the declaration or statement that owns the block (for a method, the line with its modifiers and name,
   even when its parameter list continues over more lines); for a parenthesized list, the first line of the statement
@@ -402,7 +403,8 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
 - **EDITOR-032** — The caret's line is marked with a box around the line, without a fill: a 2 px border at top and
   bottom (THEMEDARK-055) and a thinner border at the left and right ends. The box spans from the text area's left
   edge to the vertical scroll bar and is the line's height (capture). Public documentation describes it as "a gray box"
-  around the caret's line (options page, "Highlight current line").
+  around the caret's line (options page, "Highlight current line"). The setting `editor.highlight-current-line`, on by
+  default, says whether the box is drawn; the number of the line keeps its color without it (EDITOR-005; decision).
 - **EDITOR-033** — While a selection is not empty, the caret line's box is not drawn (capture: second capture, with a
   selection on the caret's line, shows no box; inferred as a rule).
 

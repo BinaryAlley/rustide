@@ -1462,6 +1462,16 @@ impl EditorModel {
         self.settings.should_show_outlining = true;
     }
 
+    /// Shows the lines that join the beginning and the end of a block (EDITOR-020).
+    pub const fn show_structure_guides(&mut self) {
+        self.settings.should_show_structure_guides = true;
+    }
+
+    /// Hides the lines that join the beginning and the end of a block.
+    pub const fn hide_structure_guides(&mut self) {
+        self.settings.should_show_structure_guides = false;
+    }
+
     /// Goes through the next `count` steps of the history in `direction`, and returns the last of them. What has another side to take over goes there, and the
     /// steps between change the text together.
     fn go_through_history(&mut self, direction: HistoryDirection, count: usize) -> Result<Option<UndoEntry>, EditorError> {

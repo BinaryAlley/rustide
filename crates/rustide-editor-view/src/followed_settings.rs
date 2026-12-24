@@ -1,0 +1,110 @@
+//! The settings that every open editor follows by itself: [`FollowedSettings`], and the [`EditorSwitch`]es in them (OPTEDITOR-001).
+//!
+//! An editor reads them when it opens and again when a setting changes, and keeps them, so that drawing and typing ask a number that is at hand and never the
+//! settings registry. The editors of a peek view and both panes of a split editor follow like every other one.
+//!
+//! - A setting that is on or off is an [`EditorSwitch`]: an entry there, in [`EditorSwitch::ALL`] and in [`EditorSwitch::setting`], and nothing more. It is
+//!   registered and followed with the others, and what it changes asks [`FollowedSettings::is_on`].
+//! - A setting with another kind of value, such as a number or a choice, is a field of [`FollowedSettings`], read in [`FollowedSettings::read`] and registered
+//!   in [`register_followed_settings`].
+//! - What must happen once when a setting changes, beyond drawing the editor again, is in [`EditorView::apply_followed_settings`], which also runs for each
+//!   text that an editor opens.
+
+use std::mem;
+
+use gpui::{App, Context, Subscription};
+use rustide_commands::{CommandError, CommandId};
+use rustide_user_interface::{Setting, SettingsRegistry};
+
+use crate::EditorView;
+
+/// Whether the line of the caret has a box around it (EDITOR-032).
+pub(crate) const HIGHLIGHT_CURRENT_LINE: Setting<bool> =
+    Setting { name: "editor.highlight-current-line", default: true, description: "Whether the line of the caret has a box around it." };
+
+/// Whether dashed lines join the beginning and the end of a block (EDITOR-020).
+pub(crate) const SHOW_STRUCTURE_GUIDE_LINES: Setting<bool> =
+    Setting { name: "editor.show-structure-guide-lines", default: true, description: "Whether dashed lines join the beginning and the end of a block." };
+
+/// A setting that is on or off and that every open editor follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EditorSwitch {
+    /// [`HIGHLIGHT_CURRENT_LINE`].
+    HighlightCurrentLine,
+    /// [`SHOW_STRUCTURE_GUIDE_LINES`].
+    ShowStructureGuideLines,
+}
+
+impl EditorSwitch {
+    /// Every switch.
+    const ALL: &[Self] = &[Self::HighlightCurrentLine, Self::ShowStructureGuideLines];
+
+    /// Returns its setting.
+    const fn setting(self) -> &'static Setting<bool> {
+        match self {
+            Self::HighlightCurrentLine => &HIGHLIGHT_CURRENT_LINE,
+            Self::ShowStructureGuideLines => &SHOW_STRUCTURE_GUIDE_LINES,
+        }
+    }
+
+    /// Returns the bit that stands for it in [`FollowedSettings`].
+    const fn bit(self) -> u64 {
+        1 << self as u64
+    }
+}
+
+/// The settings that an editor follows, as they were when they last changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FollowedSettings {
+    /// The switches that are on, each by its bit.
+    switches_on: u64,
+}
+
+impl FollowedSettings {
+    /// Returns the settings as the settings registry holds them.
+    pub(crate) fn read(app: &App) -> Self {
+        let on = EditorSwitch::ALL.iter().filter(|switch| SettingsRegistry::get(app, switch.setting()));
+        Self { switches_on: on.fold(0, |bits, switch| bits | switch.bit()) }
+    }
+
+    /// Returns whether `switch` is on.
+    pub(crate) const fn is_on(self, switch: EditorSwitch) -> bool {
+        self.switches_on & switch.bit() != 0
+    }
+}
+
+/// Registers the settings that every open editor follows.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when one of them is already registered.
+pub(crate) fn register_followed_settings(app: &mut App) -> Result<(), CommandError> {
+    for switch in EditorSwitch::ALL {
+        SettingsRegistry::register(app, switch.setting()).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
+    }
+    Ok(())
+}
+
+impl EditorView {
+    /// Follows the settings while the returned subscription is kept: a change shows in this editor at once.
+    pub(crate) fn follow_editor_settings(context: &mut Context<'_, Self>) -> Subscription {
+        context.observe_global::<SettingsRegistry>(|this, settings_context| {
+            let settings = FollowedSettings::read(settings_context);
+            if mem::replace(&mut this.followed_settings, settings) != settings {
+                this.apply_followed_settings();
+                settings_context.notify();
+            }
+        })
+    }
+
+    /// Gives the model of the open text what it needs to know of the settings.
+    pub(crate) fn apply_followed_settings(&mut self) {
+        let settings = self.followed_settings;
+        let Ok(model) = self.model_mut() else { return };
+        if settings.is_on(EditorSwitch::ShowStructureGuideLines) {
+            model.show_structure_guides();
+        } else {
+            model.hide_structure_guides();
+        }
+    }
+}

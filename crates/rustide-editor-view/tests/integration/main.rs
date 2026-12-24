@@ -11,6 +11,7 @@ mod editor_context_menu;
 mod editor_fixture;
 mod editor_options;
 mod failed_classification;
+mod followed_settings;
 mod go_to_line;
 mod hostile_input;
 mod inheritance_margin;

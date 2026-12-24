@@ -48,6 +48,7 @@ use crate::{
     editor_navigation::NavigationReport,
     embedded_editor::{Embedding, FollowedText},
     failed_requests::FailedRequests,
+    followed_settings::FollowedSettings,
     go_to_line::GoToLineForm,
     horizontal_scroll_bar::HorizontalScrollBarPlace,
     inheritance_margin::InheritanceMargin,
@@ -110,6 +111,8 @@ pub struct EditorView {
     pub(crate) horizontal_scroll_bar: HorizontalScrollBarPlace,
     /// The room of the caret position beside it.
     pub(crate) caret_position_room: CaretPositionRoom,
+    /// The settings that the editor follows by itself, as they are now.
+    pub(crate) followed_settings: FollowedSettings,
     /// What the pointer is dragging.
     pub(crate) drag: Option<PointerDrag>,
     /// The text an input method is composing, which it may still replace.
@@ -138,8 +141,8 @@ pub struct EditorView {
     /// Whether the document is on screen, as the active one, so that its answers are kept up to date without anyone asking (SYNTAX-083).
     visibility: DocumentVisibility,
     /// Follows what the language services know, and the settings of the hints, of the marks, of the box about a symbol, of the inheritance margin and of the
-    /// navigation bar.
-    _subscriptions: [Subscription; 7],
+    /// navigation bar, and those that the editor follows by itself.
+    _subscriptions: [Subscription; 8],
     /// Loads the file.
     load_task: Option<Task<()>>,
     /// Closes when the save that was started last has ended. The next one waits for that.
@@ -385,6 +388,7 @@ impl EditorView {
                 geometry: None,
                 horizontal_scroll_bar: HorizontalScrollBarPlace::new(context),
                 caret_position_room: CaretPositionRoom::default(),
+                followed_settings: FollowedSettings::read(context),
                 drag: None,
                 marked: None,
                 structure_provider: opened.structure_provider,
@@ -599,6 +603,7 @@ impl EditorView {
             Ok((model, encoding)) => DocumentState::Ready { model: Box::new(model), encoding },
             Err(message) => DocumentState::Failed(message),
         };
+        self.apply_followed_settings();
         self.marks = EditorMarks::default();
         self.change_tracking_loaded(context);
         self.show_or_hide_hints(context);
@@ -668,7 +673,7 @@ impl EditorView {
     }
 
     /// Follows what changes outside the document, while the returned subscriptions are kept.
-    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 7] {
+    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 8] {
         [
             Self::follow_knowledge(context),
             Self::follow_hint_setting(context),
@@ -677,6 +682,7 @@ impl EditorView {
             Self::follow_inheritance_settings(context),
             Self::follow_fading_settings(context),
             Self::follow_navigation_setting(context),
+            Self::follow_editor_settings(context),
         ]
     }
 

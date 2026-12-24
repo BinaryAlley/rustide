@@ -8,6 +8,7 @@ use rustide_user_interface::{
 
 use crate::{
     change_tracking::CHANGE_TRACKING_MODE,
+    followed_settings::{HIGHLIGHT_CURRENT_LINE, SHOW_STRUCTURE_GUIDE_LINES},
     peek_definition::OPEN_DEFINITION_IN_PEEK_VIEW,
     selected_text::SHOW_SELECTION_MATCHES,
     symbol_navigation::{ENABLE_GO_TO_DEFINITION_ON_CLICK, GO_TO_DEFINITION_CLICK_MODIFIER},
@@ -99,8 +100,8 @@ fn display_rows() -> Vec<OptionsItem> {
         OptionsItem::Setting(OptionsSetting::planned("Automatically surround selections when typing quotes or brackets")),
         OptionsItem::Setting(OptionsSetting::planned("Selection margin")),
         OptionsItem::Setting(OptionsSetting::planned("Indicator margin")),
-        OptionsItem::Setting(OptionsSetting::planned("Highlight current line")),
-        OptionsItem::Setting(OptionsSetting::planned("Show structure guide lines")),
+        OptionsItem::Setting(OptionsSetting::check_box(&HIGHLIGHT_CURRENT_LINE, "Highlight current line").harmless_for_agents()),
+        OptionsItem::Setting(OptionsSetting::check_box(&SHOW_STRUCTURE_GUIDE_LINES, "Show structure guide lines").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::planned("Show error squiggles")),
         OptionsItem::Setting(OptionsSetting::check_box(&SHOW_SELECTION_MATCHES, "Show selection matches").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::planned("Show file health indicator")),

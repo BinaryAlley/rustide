@@ -25,6 +25,7 @@ use crate::{
     editor_geometry::{EditorGeometry, horizontal_thumb, marked_part, to_float},
     editor_painter::{ChangeMarkMetrics, EditorPaint, paint_editor, text_area},
     embedded_editor::EMBEDDED_KEY_CONTEXT,
+    followed_settings::EditorSwitch,
     symbol_information::{OPEN_INFORMATION_KEY_CONTEXT, watch_pointer},
 };
 
@@ -46,7 +47,10 @@ impl EditorView {
         let size_now = self.text_area_size(theme, window);
         let viewport =
             Viewport { scroll_top: self.scroll_top, scroll_left: self.scroll_left, width: f32::from(size_now.width), height: f32::from(size_now.height) };
-        let frame = EditorFrame::build(model, &geometry, viewport);
+        let mut frame = EditorFrame::build(model, &geometry, viewport);
+        if !self.followed_settings.is_on(EditorSwitch::HighlightCurrentLine) {
+            frame.caret_line_top = None;
+        }
         let display = model.outlining().display_map();
         let caret_row = display.row_of_line(snapshot.line_of(model.selection().head));
         let metrics = &theme.metrics;

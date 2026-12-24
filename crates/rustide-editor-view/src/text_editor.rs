@@ -16,6 +16,7 @@ use crate::{
     editor_commands::register_editor_commands,
     editor_context_menu::register_editor_context_menu,
     editor_options::register_editor_options,
+    followed_settings::register_followed_settings,
     go_to_line::register_go_to_line,
     horizontal_scroll_bar::HORIZONTAL_SCROLL_BAR_LOCATION,
     inheritance_margin::register_inheritance_margin,
@@ -121,6 +122,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_editor_context_menu(app)?;
     register_symbol_navigation(app)?;
     register_peek_definition(app)?;
+    register_followed_settings(app)?;
     register_editor_options(app)?;
     register_csharp_options(app)
 }
