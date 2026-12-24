@@ -614,6 +614,12 @@ For the specs in [../debugger/](../debugger/running-and-stepping.md). Each is it
 - **THEMEDARK-312** — Statements (observed): next statement #C5C870 with black text, its arrow #B47F0D; call of another
   current frame #71928E; calls of the other frames #4E4E4E.
 
+- **THEMEDARK-610** — The bar at a breakpoint (BREAKPOINT-015): the fill and border of a menu, its links in the color of
+  links, 220 × 22 px, and the line with the place 20 px (sizes observed, colors by decision).
+- **THEMEDARK-611** — A breakpoint in the scroll bar: the dot's color, #C3515C, darkened to #9B3B45 (decision; the
+  observation says only "dark red"). The border of a statement at the caret #C3515C, of a disabled one #8A8A8A
+  (decision).
+
 ### Code coverage
 
 For [../test/code-coverage.md](../test/code-coverage.md). Covered and partially covered are measured in a published
