@@ -35,6 +35,13 @@ impl Expansion {
         }
     }
 
+    /// Returns how many nodes this names: the expanded ones of a tree that starts collapsed, and the collapsed ones of a tree that starts expanded.
+    pub(crate) fn listed_count(&self) -> usize {
+        match self {
+            Self::Only(keys) | Self::AllBut(keys) => keys.len(),
+        }
+    }
+
     /// Expands the node whose key is `key` when `is_expanded`, or collapses it otherwise.
     pub(crate) fn set_expanded(&mut self, key: &NodeKey, is_expanded: bool) {
         let (keys, is_listed) = match self {

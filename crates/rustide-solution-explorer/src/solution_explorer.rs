@@ -56,6 +56,7 @@ use crate::{
     selection_saving::SelectionSaving,
     shown_tree::ShownTree,
     tree_changes::TreeChanges,
+    tree_following::TreeFollowing,
     typed_word::TypedWord,
     visible_rows::VisibleRows,
 };
@@ -84,6 +85,8 @@ pub struct SolutionExplorer {
     pub(crate) solution: Entity<SolutionService>,
     /// The whole tree of the open solution, if any, also while the results of a search are shown instead.
     pub(crate) full_tree: Option<ExplorerTree>,
+    /// The rows of the latest snapshot of the solution, while they are built in the background (SETREE-044).
+    pub(crate) following: Option<TreeFollowing>,
     /// The search box and what it found.
     pub(crate) search: ExplorerSearch,
     /// What saving the selected node saves; `None` while no node of the tree is selected.
@@ -91,9 +94,9 @@ pub struct SolutionExplorer {
     /// The providers of statuses, changed files and Git menu rows (GITLINK-001).
     providers: Entity<SolutionExplorerProviders>,
     /// Whether the pending changes filter is on (GITLINK-024).
-    is_pending_changes_filter_on: bool,
+    pub(crate) is_pending_changes_filter_on: bool,
     /// The tree the pending changes filter shows, also kept while the filter is off and updated as the providers change.
-    filtered_tree: Option<ExplorerTree>,
+    pub(crate) filtered_tree: Option<ExplorerTree>,
     /// The changed file nodes of the tree shown and the nodes above them, or `None` while no provider has a state to show.
     changes: Option<TreeChanges>,
     /// What the providers said last, so that a notification that says the same changes nothing.
@@ -118,7 +121,7 @@ pub struct SolutionExplorer {
     /// The drop-down of the File Nesting button.
     pub(crate) file_nesting_list: FileNestingList,
     /// Whether the nesting of files changed while the selected node had a row, so that it is to have one in the new tree too (SENEST-005).
-    is_selection_to_be_shown: bool,
+    pub(crate) is_selection_to_be_shown: bool,
     /// The dialog for a new item, while it is open.
     pub(crate) new_item: Option<NewItemForm>,
     /// The dialog for references to projects, while it is open (REFS-001).
@@ -161,6 +164,7 @@ impl SolutionExplorer {
             Self {
                 solution: solution.clone(),
                 full_tree: None,
+                following: None,
                 search: ExplorerSearch::new(context),
                 selection_saving: None,
                 providers: providers.clone(),
@@ -244,7 +248,7 @@ impl SolutionExplorer {
         if let Err(id) = StateRegistry::register_long(
             app,
             "solution-explorer.tree",
-            "The Solution Explorer: its toolbar buttons, which of them do not fit and whether the bar with those is open, its search box, its visible rows from firstRow on out of rowCount, the selected node with its row, that node's context menu, and whether nodes are still being expanded.",
+            "The Solution Explorer: its toolbar buttons, which of them do not fit and whether the bar with those is open, its search box, its visible rows from firstRow on out of rowCount, the selected node with its row, that node's context menu, whether nodes are still being expanded, and whether the rows are still those from before the latest change of the solution.",
             Rc::new(move |reader_app: &App, part: StatePart| shown.read(reader_app).state(part, reader_app)),
         ) {
             tracing::warn!(id, "the Solution Explorer's state is already registered");
@@ -423,6 +427,7 @@ impl SolutionExplorer {
             (None, None) => {}
             (None, full_tree) => {
                 let closed = full_tree.take();
+                self.following = None;
                 let filtered = self.filtered_tree.take();
                 self.changes = None;
                 self.last_sources = None;
@@ -452,30 +457,6 @@ impl SolutionExplorer {
             }
             (Some(tree), Some(_)) => self.follow_tree(tree, context),
         }
-    }
-
-    /// Shows `tree`, a later snapshot of the solution shown, in place of the one before.
-    fn follow_tree(&mut self, tree: Arc<SolutionTree>, context: &mut Context<'_, Self>) {
-        let has_selected_row = self.shown_tree().and_then(ExplorerTree::selected_row).is_some();
-        let Some(full_tree) = &mut self.full_tree else { return };
-        if Arc::ptr_eq(&tree, full_tree.solution_tree()) {
-            return;
-        }
-        if tree.file_nesting() != full_tree.solution_tree().file_nesting() {
-            self.is_selection_to_be_shown = has_selected_row || self.is_selection_to_be_shown;
-        }
-        let replaced = full_tree.follow(tree);
-        if self.search.results().is_none() {
-            self.follow_selection(context);
-            self.refresh_rows(context);
-        }
-        drop_in_background(replaced, context);
-        // The pending changes filter shows what it showed until its rows of the new tree are worked out, and so do the results of a search in it.
-        if !self.is_pending_changes_filter_on {
-            self.update_results(context);
-            self.select_new_item(context);
-        }
-        self.refresh_sources(context);
     }
 
     /// Expands the file that the selected one came to nest under when the nesting of files changed, if that hides a row that was there before (SENEST-005).
@@ -840,6 +821,7 @@ impl SolutionExplorer {
             "contextMenu": selected.map(|(shown, node_id)| menu_rows_state(&self.context_menu_for(shown, node_id, app), app)),
             "isContextMenuOpen": self.context_menu.is_some(),
             "isExpandingDescendants": self.expanding.is_some(),
+            "isFollowingSolution": self.is_following_solution(app),
         })
     }
 
@@ -1071,12 +1053,12 @@ fn compute_changes(tree: Arc<SolutionTree>, changed_files: &[Arc<[PathBuf]>], in
 }
 
 /// Returns an empty filtered tree over `tree`, which shows no rows until the changed files are worked out.
-fn empty_filtered_tree(tree: Arc<SolutionTree>) -> ExplorerTree {
+pub(crate) fn empty_filtered_tree(tree: Arc<SolutionTree>) -> ExplorerTree {
     ExplorerTree::results(empty_filtered_rows(tree))
 }
 
-/// Returns the rows of a filtered tree over `tree` that shows none.
-fn empty_filtered_rows(tree: Arc<SolutionTree>) -> VisibleRows {
+/// Returns the rows of an empty filtered tree over `tree`.
+pub(crate) fn empty_filtered_rows(tree: Arc<SolutionTree>) -> VisibleRows {
     VisibleRows::new(ShownTree::Filtered(Arc::new(FilteredTree::new(tree, Arc::default()))), &Expansion::all())
 }
 

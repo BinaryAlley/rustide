@@ -35,6 +35,9 @@ pub(crate) struct ExplorerTree {
     selected: Option<NodeKey>,
     /// The new path of the file of the selected node, which was renamed in Rustide, until a later snapshot has it.
     renamed_to: Option<PathBuf>,
+    /// The nodes expanded and collapsed since the rows of a later snapshot are being built elsewhere. `None` when none are, or when so much changed at once
+    /// that it is not listed.
+    changed_meanwhile: Option<Vec<NodeKey>>,
 }
 
 /// What a row shows that its node does not know.
@@ -63,12 +66,12 @@ impl ExplorerTree {
     /// Creates the full tree `tree`, with every node collapsed and none selected.
     pub(crate) fn full(tree: Arc<SolutionTree>) -> Self {
         let expansion = Expansion::none();
-        Self { rows: VisibleRows::new(ShownTree::Full(tree), &expansion), expansion, selected: None, renamed_to: None }
+        Self { rows: VisibleRows::new(ShownTree::Full(tree), &expansion), expansion, selected: None, renamed_to: None, changed_meanwhile: None }
     }
 
     /// Creates the results of a search from `rows`, which were built with every node expanded.
     pub(crate) fn results(rows: VisibleRows) -> Self {
-        Self { rows, expansion: Expansion::all(), selected: None, renamed_to: None }
+        Self { rows, expansion: Expansion::all(), selected: None, renamed_to: None, changed_meanwhile: None }
     }
 
     /// Returns the snapshot of the solution that the nodes belong to.
@@ -102,6 +105,7 @@ impl ExplorerTree {
     /// Shows the full tree `tree`, a later snapshot, keeping what is expanded and selected, or selecting what is beside a selected node that is gone. Returns
     /// the rows it replaces, for the caller to drop.
     pub(crate) fn follow(&mut self, tree: Arc<SolutionTree>) -> VisibleRows {
+        self.changed_meanwhile = None;
         let replaced = mem::replace(&mut self.rows, VisibleRows::new(ShownTree::Full(tree), &self.expansion));
         self.select_beside_gone(&replaced);
         replaced
@@ -168,6 +172,29 @@ impl ExplorerTree {
         candidates.filter_map(|candidate| tree.solution_tree().node(candidate)).map(SolutionNode::key).find(|key| self.find(key).is_some()).cloned()
     }
 
+    /// Returns what is expanded now, to build the rows of a later snapshot with while the user goes on. From here on this lists what is expanded and collapsed,
+    /// so that [`Self::finish_following`] need not compare all expanded nodes.
+    pub(crate) fn begin_following(&mut self) -> Expansion {
+        self.changed_meanwhile = Some(Vec::new());
+        self.expansion.clone()
+    }
+
+    /// Returns whether the changes since [`Self::begin_following`] are listed. They are not when very much was expanded or collapsed at once; the rows are to
+    /// be built again then.
+    pub(crate) const fn lists_changes(&self) -> bool {
+        self.changed_meanwhile.is_some()
+    }
+
+    /// Shows `rows`, those of a later snapshot built with what [`Self::begin_following`] returned, with what was expanded and collapsed since. Returns the rows
+    /// they replace, for the caller to drop.
+    pub(crate) fn finish_following(&mut self, rows: VisibleRows) -> VisibleRows {
+        let replaced = mem::replace(&mut self.rows, rows);
+        let changed = self.changed_meanwhile.take().unwrap_or_default();
+        self.apply_expansion_of(&changed);
+        self.select_beside_gone(&replaced);
+        replaced
+    }
+
     /// Shows `rows`, which were built with `expansion` expanded while the user may have gone on expanding and collapsing nodes. Returns the rows they replace,
     /// for the caller to drop.
     pub(crate) fn replace_rows(&mut self, rows: VisibleRows, expansion: &Expansion) -> VisibleRows {
@@ -176,16 +203,22 @@ impl ExplorerTree {
             self.rows.collapse_all();
             self.expansion.changes_since(&Expansion::none()).unwrap_or_default()
         });
-        for key in changed {
-            if let Some(node_id) = self.find(&key) {
-                self.rows.set_expanded(node_id, self.expansion.is_expanded(&key));
-            }
-        }
+        self.apply_expansion_of(&changed);
         replaced
     }
 
+    /// Has the rows show the nodes whose keys are `keys` expanded or collapsed as they are, where the tree has them.
+    fn apply_expansion_of(&mut self, keys: &[NodeKey]) {
+        for key in keys {
+            if let Some(node_id) = self.find(key) {
+                self.rows.set_expanded(node_id, self.expansion.is_expanded(key));
+            }
+        }
+    }
+
     /// Shows `rows` of the same tree, which were built with `expansion` expanded. Returns what was expanded and shown before, for the caller to drop.
-    pub(crate) const fn replace(&mut self, expansion: Expansion, rows: VisibleRows) -> (Expansion, VisibleRows) {
+    pub(crate) fn replace(&mut self, expansion: Expansion, rows: VisibleRows) -> (Expansion, VisibleRows) {
+        self.changed_meanwhile = None;
         (mem::replace(&mut self.expansion, expansion), mem::replace(&mut self.rows, rows))
     }
 
@@ -309,11 +342,15 @@ impl ExplorerTree {
         if let Some(key) = self.key_of(node_id) {
             self.expansion.set_expanded(&key, is_expanded);
             self.rows.set_expanded(node_id, is_expanded);
+            if let Some(changed) = &mut self.changed_meanwhile {
+                changed.push(key);
+            }
         }
     }
 
     /// Collapses every node except the root (SETOOL-007).
     pub(crate) fn collapse_all(&mut self) {
+        self.changed_meanwhile = None;
         self.expansion = Expansion::none();
         self.rows.collapse_all();
     }
@@ -331,6 +368,7 @@ impl ExplorerTree {
             self.collapse_all();
             return;
         }
+        self.changed_meanwhile = None;
         for expanded in self.rows.expanded_within(node_id) {
             self.set_expanded(expanded, false);
         }

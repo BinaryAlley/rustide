@@ -31,6 +31,7 @@ mod selection_saving;
 mod shown_tree;
 mod solution_explorer;
 mod tree_changes;
+mod tree_following;
 mod tree_keys;
 mod tree_paths;
 mod typed_word;
