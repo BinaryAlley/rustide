@@ -75,6 +75,9 @@ Each stage is useful alone, after the ones before it.
 
   At the right end of the toolbar is the search box, 246 px wide, with the hint "Search (Ctrl+I)", a magnifier and an
   arrow that opens its list (TESTEXP-043) at its right end (observed).
+
+  In a window too narrow for the toolbar, what does not fit is left out and shown in a bar as SETOOL-022 says, with the
+  counters as one control and the commands `test.toolbar-overflow` and `test.close-toolbar-overflow` (decision).
 - **TESTEXP-003** (stage 1) — **While tests run**, the first button is a red square, "Cancel", and the other run buttons
   are disabled (observed). It appears when the build is done; while the build runs, the run can be cancelled too
   (decision; the product shows the button only afterwards).
@@ -572,7 +575,7 @@ Each stage is useful alone, after the ones before it.
 
   | State | Holds |
   |---|---|
-  | `test-explorer.window` | the toolbar with each button's command, tooltip, whether it is enabled and `isImplemented` (NOTDONE-006); the status line; the counters and the columns, each with `isImplemented`; the selection; the details as they are shown; where they stand and the list's share (TESTEXP-006); an open menu with its rows |
+  | `test-explorer.window` | the toolbar with each button's command, tooltip, whether it is enabled and `isImplemented` (NOTDONE-006); `toolbarOverflow`, what of it does not fit (SETOOL-022); the status line; the counters and the columns, each with `isImplemented`; the selection; the details as they are shown; where they stand and the list's share (TESTEXP-006); an open menu with its rows |
   | `test-explorer.tests` | a long state: the rows of the list in their order, groups and tests alike, each with its key, by which a command names the row (TESTEXP-110), its level, name, kind, number of tests for a group, state, whether outdated, duration, first line of the message, and for a test its fully qualified name, project, target framework, file and line; beside each of these texts, whether it was cut (TESTEXP-130) |
   | `test-explorer.run` | whether tests are being found or run; the run's number; what it is doing (building, finding, running); how many tests it covers and how many have finished; how the last run ended, with its numbers and its time, and for one that ended as `incomplete` how many tests have no result or were not run, by reason; the warnings and errors of the status line |
 
@@ -588,7 +591,7 @@ Each stage is useful alone, after the ones before it.
   | `editor.run-tests`, `editor.debug-tests`, `solution-explorer.run-tests`, `solution-explorer.debug-tests` | Run Programs, as before |
   | `test.cancel` | harmless |
   | `test.clear-results`, `test.clear-all-results-in-view`, `test.clear-all-results` | harmless: the tests can be run again |
-  | `view.test-explorer`, `test.select`, `test.expand`, `test.collapse`, `test.expand-all`, `test.collapse-all`, `test.open-run-menu`, `test.open-options-menu`, `test.open-playlist-menu`, `test.open-context-menu`, `test.close-menu`, `test.move-details-border`, `test.show-output`, `test.copy-details`, `test.select-all-details` | harmless |
+  | `view.test-explorer`, `test.select`, `test.expand`, `test.collapse`, `test.expand-all`, `test.collapse-all`, `test.open-run-menu`, `test.open-options-menu`, `test.open-playlist-menu`, `test.open-context-menu`, `test.close-menu`, `test.toolbar-overflow`, `test.close-toolbar-overflow`, `test.move-details-border`, `test.show-output`, `test.copy-details`, `test.select-all-details` | harmless |
   | `test.go-to-test`, `test.go-to-stack-entry` | harmless; refused for a file an agent may not open (TESTEXP-115) |
   | `test.clear-all-filters`, `test.filter-by-state`, `test.sort`, `test.group-by`, `test.search`, `test.toggle-wrap-text`, `test.move-column`, `test.set-column-width` | harmless; they change only what the window shows |
   | `test.options` | never: it opens the options window (OPTIONS-080) |

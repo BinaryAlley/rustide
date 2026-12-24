@@ -71,6 +71,17 @@ does not include.
   right edge, with the missing buttons in one row, looking and working as they do in the toolbar (observed 2026-12-23,
   question 9). The bar closes after a button in it was used, with Escape and with a click elsewhere (decision). A separator
   never stands at the end of what is left (decision).
+  - The bar also closes when the window becomes wide enough for all buttons. While a list opened from it is open, it
+    stays, and closes with the list. A click on a disabled button leaves it open. The focus goes back to where it was
+    (decision).
+  - The mark has the tooltip "More buttons". It is marked as not implemented while one of the buttons behind it is, so
+    that this shows without opening the bar (NOTDONE-003, decision).
+  - Opening and closing the bar are the commands `solution-explorer.toolbar-overflow`, which fails while every button is
+    shown, and `solution-explorer.close-toolbar-overflow`. The state `solution-explorer.tree` lists every button in
+    `toolbar` as before, and has `toolbarOverflow` with `leftOut`, the commands of the buttons that were left out when
+    the window was drawn last, and `isOpen` (decision).
+  - Toolbars of other tool windows that do the same refer to this requirement. A search box at the end of a toolbar gets
+    narrower first, down to a least width, and is left out last (decision).
 
 ### Buttons
 
