@@ -16,7 +16,7 @@ use crate::{
 /// Opening a menu or a list does not change it, and while the focus is nowhere, as when Rustide runs without a window, it is the active document.
 #[derive(Debug, Clone)]
 pub enum EditTarget {
-    /// The text field that has the keyboard focus.
+    /// The text field that has the keyboard focus. Its text can be kept from agents: whoever takes it out goes by [`TextField::check_reading`].
     TextField(Entity<TextField>),
     /// The active document.
     Document(Box<DocumentEntry>),
@@ -83,10 +83,11 @@ impl EditTarget {
     ///
     /// # Errors
     ///
-    /// Returns why the steps could not be taken.
+    /// Returns why the steps could not be taken. An agent gets none in a text field that could bring back what is kept from it (DEBUGRUN-082).
     pub(crate) fn take_steps(&self, direction: UndoDirection, count: usize, app: &mut App) -> Result<(), String> {
         match self {
             Self::TextField(field) => {
+                field.read(app).check_steps(app)?;
                 field.update(app, |taken, context| taken.take_steps(direction, count, context));
                 Ok(())
             }

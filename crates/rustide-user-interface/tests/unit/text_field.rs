@@ -6,9 +6,10 @@ use gpui::{
     Bounds, ClipboardItem, Entity, EntityInputHandler as _, Focusable as _, Hsla, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Subscription,
     TestAppContext, VisualTestContext, point, px, size,
 };
+use rustide_commands::{CommandOrigin, ReadingNeeds};
 
 use super::{TextField, TextFieldEvent, TextFieldStyle};
-use crate::UndoDirection;
+use crate::{CommandDispatcher, READ_PROGRAM_OUTPUT, UndoDirection};
 
 /// The style the tests draw fields in.
 const STYLE: TextFieldStyle =
@@ -696,4 +697,99 @@ fn for_user_only_when_called_should_make_the_field_one_that_is_for_the_user_only
     window.simulate_input("2");
     let (is_for_user_only, text) = field.read_with(&window, |kept, _| (kept.is_for_user_only(), kept.text().to_owned()));
     assert_eq!((was_for_user_only, is_for_user_only, text.as_str()), (false, true, "12"));
+}
+
+/// Covers DEBUGRUN-082 (Copying): while the text is kept from agents, one that copies or cuts gets the name of the permission, and neither the clipboard nor
+/// the text changes. With the permission, and for a person with the keys, both work.
+#[test]
+fn copy_and_cut_when_the_text_is_kept_from_agents_should_refuse_only_them() {
+    // Arrange
+    let mut fixture = FieldFixture::new("token7413");
+    fixture.window.write_to_clipboard(ClipboardItem::new_string("kept".to_owned()));
+    let field = fixture.field.clone();
+    fixture.window.update(|_, app| {
+        field.update(app, |shown, context| {
+            shown.set_reading_needs(&ReadingNeeds::from(Some(&READ_PROGRAM_OUTPUT)));
+            shown.select_all(context);
+        });
+    });
+    let as_agent = |fixture: &mut FieldFixture, names_on: &[&'static str]| {
+        let names_on = names_on.iter().copied().collect();
+        let agent_field = fixture.field.clone();
+        fixture.window.update(|_, app| {
+            CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names_on, |agent_app| {
+                agent_field.update(agent_app, |shown, context| [shown.copy_selection(context), shown.cut_selection(context)])
+            })
+        })
+    };
+
+    // Act
+    let refused = as_agent(&mut fixture, &[]);
+    let after_refusal = (fixture.clipboard(), fixture.read().0);
+    fixture.window.simulate_keystrokes("ctrl-x");
+    let of_person = (fixture.clipboard(), fixture.read().0);
+    fixture.window.simulate_keystrokes("ctrl-z");
+    let allowed = as_agent(&mut fixture, &[READ_PROGRAM_OUTPUT.name]);
+
+    // Assert
+    for outcome in refused {
+        assert!(outcome.as_ref().is_err_and(|message| message.contains(READ_PROGRAM_OUTPUT.name)), "{outcome:?}");
+    }
+    assert_eq!(after_refusal, (Some("kept".to_owned()), "token7413".to_owned()));
+    assert_eq!(of_person, (Some("token7413".to_owned()), String::new()));
+    assert_eq!((allowed, fixture.read().0), ([Ok(()), Ok(())], String::new()));
+}
+
+/// Covers DEBUGRUN-082 (Copying): the steps of a field stay kept from agents as long as one of them can bring the text back, whatever the field shows now, and
+/// no longer than that.
+#[test]
+fn check_steps_when_the_text_was_kept_from_agents_should_refuse_them_until_the_steps_are_gone() {
+    // Arrange
+    let mut fixture = FieldFixture::new("token7413");
+    let field = fixture.field.clone();
+    let needs = ReadingNeeds::from(Some(&READ_PROGRAM_OUTPUT));
+    let check = |fixture: &mut FieldFixture| {
+        let checked = fixture.field.clone();
+        fixture.window.update(|_, app| {
+            CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), [].into(), |agent_app| {
+                (checked.read(agent_app).check_reading(agent_app).is_ok(), checked.read(agent_app).check_steps(agent_app).is_ok())
+            })
+        })
+    };
+
+    // Act
+    fixture.window.update(|_, app| field.update(app, |shown, _| shown.set_reading_needs(&needs)));
+    let at_first = check(&mut fixture);
+    fixture.window.simulate_keystrokes("ctrl-a s");
+    fixture.window.update(|_, app| field.update(app, |shown, _| shown.set_reading_needs(&ReadingNeeds::default())));
+    let after_typing = check(&mut fixture);
+    fixture.window.update(|_, app| {
+        field.update(app, |shown, context| {
+            shown.set_text("shop", context);
+            shown.set_reading_needs(&ReadingNeeds::default());
+        });
+    });
+    let after_another_text = check(&mut fixture);
+
+    // Assert
+    assert_eq!([at_first, after_typing, after_another_text], [(false, false), (true, false), (true, true)]);
+}
+
+/// Covers DEBUGRUN-082: a text that is kept from agents does not get into a log with the field.
+#[test]
+fn fmt_when_the_text_is_kept_from_agents_should_not_show_it() {
+    // Arrange
+    let mut fixture = FieldFixture::new("token7413");
+    let field = fixture.field.clone();
+
+    // Act
+    let shown = [ReadingNeeds::default(), ReadingNeeds::from(Some(&READ_PROGRAM_OUTPUT))].map(|needs| {
+        fixture.window.update(|_, app| {
+            field.update(app, |shown, _| shown.set_reading_needs(&needs));
+            format!("{:?}", field.read(app))
+        })
+    });
+
+    // Assert
+    assert_eq!(shown.map(|text| text.contains("token7413")), [true, false]);
 }

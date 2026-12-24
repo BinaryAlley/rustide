@@ -53,13 +53,15 @@ impl FocusedAction {
         }
     }
 
-    /// Returns whether it, the command `id`, can do something where the user works right now.
+    /// Returns whether it, the command `id`, can do something where the user works right now. An agent that may not read the text field there learns only when
+    /// it runs the command that it cannot, and never whether anything is selected (DEBUGRUN-082).
     pub(crate) fn is_enabled(self, id: CommandId, app: &App) -> bool {
         let is_ready = match EditTarget::current(app) {
             Some(EditTarget::TextField(field)) => {
                 let field = field.read(app);
                 match self {
                     _ if !field.is_enabled() => false,
+                    Self::Cut | Self::Copy | Self::Delete if field.check_reading(app).is_err() => true,
                     Self::Cut | Self::Copy => !field.selection().is_empty(),
                     Self::Delete => !field.text().is_empty(),
                     Self::Paste | Self::SelectAll => true,
@@ -78,12 +80,12 @@ impl FocusedAction {
     ///
     /// # Errors
     ///
-    /// Returns why it does nothing: a text field has no such command.
+    /// Returns why it does nothing: a text field has no such command, or the text is kept from the agent that runs it.
     fn run_on_field(self, field: &Entity<TextField>, app: &mut App) -> Result<(), String> {
         field.update(app, |focused, context| {
             match self {
-                Self::Cut => focused.cut_selection(context),
-                Self::Copy => focused.copy_selection(context),
+                Self::Cut => return focused.cut_selection(context),
+                Self::Copy => return focused.copy_selection(context),
                 Self::Paste => focused.paste_clipboard(context),
                 Self::Delete => focused.delete_forward(context),
                 Self::SelectAll => focused.select_all(context),

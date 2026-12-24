@@ -7,11 +7,12 @@ use gpui::{
     IntoElement, KeyDownEvent, Keystroke, ParentElement as _, Pixels, Point, Render, SharedString, Size, Styled as _, UTF16Selection, Window, canvas, div,
     point, size,
 };
+use rustide_commands::ReadingNeeds;
 use rustide_editor::{Movement, character_length_after, character_length_before, word_deletion_length_after, word_step_before};
 use rustide_text::LineEnding;
 
 use crate::{
-    CaretBlink, UndoDirection,
+    AgentPermissions, CaretBlink, UndoDirection,
     text_field_area::FieldScrolling,
     text_field_caret::{CaretPlace, DrawnText},
     text_field_in_use::TextFieldInUse,
@@ -152,13 +153,21 @@ pub struct TextField {
     focus_after_key: FocusAfterKey,
     /// Whose commands act on the field while it is the text field in use.
     command_reach: CommandReach,
+    /// What an agent needs to read the text.
+    reading_needs: ReadingNeeds,
+    /// What an agent needs to read every text that a step can bring back.
+    needs_of_steps: ReadingNeeds,
 }
 
 impl EventEmitter<TextFieldEvent> for TextField {}
 
 impl fmt::Debug for TextField {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("TextField").field("text", &self.text).field("anchor", &self.anchor).field("head", &self.head).finish_non_exhaustive()
+        let mut shown = formatter.debug_struct("TextField");
+        if self.reading_needs.is_empty() {
+            shown.field("text", &self.text);
+        }
+        shown.field("anchor", &self.anchor).field("head", &self.head).finish_non_exhaustive()
     }
 }
 
@@ -206,6 +215,8 @@ impl TextField {
             previous_focus: None,
             focus_after_key: FocusAfterKey::GiveBack,
             command_reach: CommandReach::Everybody,
+            reading_needs: ReadingNeeds::default(),
+            needs_of_steps: ReadingNeeds::default(),
         }
     }
 
@@ -229,6 +240,34 @@ impl TextField {
     /// Returns whether the field is for the user only ([`Self::for_user_only`]).
     pub const fn is_for_user_only(&self) -> bool {
         matches!(self.command_reach, CommandReach::UserOnly)
+    }
+
+    /// Makes `needs` what an agent needs to read the text that the field has now. An owner that shows or takes over a text which is kept from agents, such as
+    /// one out of a sensitive output, says so each time the text changes (DEBUGRUN-082). While a permission of these is off, no command that an agent runs
+    /// takes the text out of the field, and none takes back or repeats a step while one of them can bring such a text back. The user's keys and commands act on
+    /// it as on any other field.
+    pub fn set_reading_needs(&mut self, needs: &ReadingNeeds) {
+        let has_steps = !(self.done.is_empty() && self.undone.is_empty());
+        self.needs_of_steps = if has_steps { mem::take(&mut self.needs_of_steps).and(needs) } else { needs.clone() };
+        self.reading_needs.clone_from(needs);
+    }
+
+    /// Checks whether whoever asks right now may take the text out of the field ([`Self::set_reading_needs`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns what an agent gets in place of it. It names a permission that is off.
+    pub fn check_reading(&self, app: &App) -> Result<(), String> {
+        AgentPermissions::check_needs(app, &self.reading_needs)
+    }
+
+    /// Checks whether whoever asks right now may take steps back or make them again ([`Self::set_reading_needs`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns what an agent is told. It names a permission that is off.
+    pub(crate) fn check_steps(&self, app: &App) -> Result<(), String> {
+        AgentPermissions::check_needs(app, &self.needs_of_steps)
     }
 
     /// Selects the text in `range`, given as byte offsets, with the caret at its end, so that typing replaces it. What lies outside the text is left out, and
@@ -304,16 +343,27 @@ impl TextField {
     }
 
     /// Copies the selected text to the clipboard, with the line breaks of the operating system. The clipboard stays as it is when nothing is selected.
-    pub fn copy_selection(&self, app: &App) {
+    ///
+    /// # Errors
+    ///
+    /// Returns what an agent is told that may not read the text ([`Self::check_reading`]). Nothing was copied then.
+    pub fn copy_selection(&self, app: &App) -> Result<(), String> {
+        self.check_reading(app)?;
         if let Some(selected) = self.text.get(self.selection()).filter(|selected| !selected.is_empty()) {
             app.write_to_clipboard(ClipboardItem::new_string(LineEnding::of_system().apply_to(selected)));
         }
+        Ok(())
     }
 
     /// Copies the selected text to the clipboard and deletes it.
-    pub fn cut_selection(&mut self, context: &mut Context<'_, Self>) {
-        self.copy_selection(context);
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of [`Self::copy_selection`]. The text stays as it is then.
+    pub fn cut_selection(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.copy_selection(context)?;
         self.change(self.selection(), "", "Cut", context);
+        Ok(())
     }
 
     /// Replaces the selection with the text on the clipboard, if there is any.
@@ -387,8 +437,8 @@ impl TextField {
                 ("delete", _) if is_control => self.delete_after(word_deletion_length_after(self.text_after_caret().chars()), DELETE_WORD, context),
                 ("delete", _) => self.delete_forward(context),
                 ("a", _) if is_shortcut => self.select_all(context),
-                ("c", _) if is_shortcut => self.copy_selection(context),
-                ("x", _) if is_shortcut => self.cut_selection(context),
+                ("c", _) if is_shortcut => note_refusal(self.copy_selection(context)),
+                ("x", _) if is_shortcut => note_refusal(self.cut_selection(context)),
                 ("v", _) if is_shortcut => self.paste_clipboard(context),
                 _ => return,
             }
@@ -579,6 +629,13 @@ fn undo_direction_of(keystroke: &Keystroke, app: &App) -> Option<UndoDirection> 
         "y" if is_control && !modifiers.shift => Some(UndoDirection::Redo),
         "backspace" if modifiers.alt && !modifiers.secondary(app) => Some(if modifiers.shift { UndoDirection::Redo } else { UndoDirection::Undo }),
         _ => None,
+    }
+}
+
+/// Notes that a key of the field did nothing, if `outcome` says so. Keys are pressed by people, who are never refused.
+fn note_refusal(outcome: Result<(), String>) {
+    if let Err(reason) = outcome {
+        tracing::warn!(reason, "a key of a text field was refused");
     }
 }
 
