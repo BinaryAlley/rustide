@@ -43,15 +43,15 @@ public sealed class MessageCodecEncodeTests
         Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":1}}""" + "\n", line);
     }
 
-    /// <summary>Covers SYNTAX-092: the host announces protocol version 16, which finds unnecessary code and is told which strings to color.</summary>
+    /// <summary>Covers DIAG-040: the host announces protocol version 17, which finds the errors, warnings and messages of a document.</summary>
     [Fact]
-    public void EncodeLine_WhenTheHostAnnouncesItsProtocolVersion_ShouldWriteVersion16()
+    public void EncodeLine_WhenTheHostAnnouncesItsProtocolVersion_ShouldWriteVersion17()
     {
         // Act
         string line = Encode(new HostReadyNotification(ProtocolVersion.Current));
 
         // Assert
-        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":16}}""" + "\n", line);
+        Assert.Equal("""{"type":"hostReadyNotification","body":{"protocolVersion":17}}""" + "\n", line);
     }
 
     [Fact]

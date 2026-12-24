@@ -2,10 +2,10 @@
 
 use crate::{
     BuildOutputNotification, BuildSolutionResponse, BuildStartedNotification, ClassifyResponse, CompletionCommitResponse, CompletionDescriptionResponse,
-    CompletionResponse, CountReferencesResponse, DescribeSymbolResponse, DiscoverTestsResponse, EvaluateProjectsResponse, HighlightSymbolResponse,
-    HostReadyNotification, InheritanceMarginResponse, LanguageKnowledgeChangedNotification, OpenWorkspaceResponse, ProjectBuildFinishedNotification,
-    ProjectBuildStartedNotification, ProjectEvaluatedNotification, RunTestsResponse, SymbolLocationResponse, TestOutputNotification, TestResultsNotification,
-    TestRunStartedNotification, TestsDiscoveredNotification, UnnecessaryCodeResponse,
+    CompletionResponse, CountReferencesResponse, DescribeSymbolResponse, DiagnosticsResponse, DiscoverTestsResponse, EvaluateProjectsResponse,
+    HighlightSymbolResponse, HostReadyNotification, InheritanceMarginResponse, LanguageKnowledgeChangedNotification, OpenWorkspaceResponse,
+    ProjectBuildFinishedNotification, ProjectBuildStartedNotification, ProjectEvaluatedNotification, RunTestsResponse, SymbolLocationResponse,
+    TestOutputNotification, TestResultsNotification, TestRunStartedNotification, TestsDiscoveredNotification, UnnecessaryCodeResponse,
 };
 
 /// Any message the host sends to the frontend.
@@ -42,6 +42,8 @@ pub enum MessageFromHost {
     SymbolLocationResponse(SymbolLocationResponse),
     /// See [`UnnecessaryCodeResponse`].
     UnnecessaryCodeResponse(UnnecessaryCodeResponse),
+    /// See [`DiagnosticsResponse`].
+    DiagnosticsResponse(DiagnosticsResponse),
     /// See [`BuildStartedNotification`].
     BuildStartedNotification(BuildStartedNotification),
     /// See [`ProjectBuildStartedNotification`].
