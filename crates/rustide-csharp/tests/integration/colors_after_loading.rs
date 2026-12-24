@@ -241,7 +241,7 @@ fn play_failing_host_and_its_successor() -> (impl Fn() -> Result<HostConnection,
 }
 
 /// Returns how to start a host that does not exist: the tree then shows the projects as not loaded, which is nothing these tests are about.
-fn no_host() -> HostLaunchOptions {
+pub(crate) fn no_host() -> HostLaunchOptions {
     HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"))
 }
 
