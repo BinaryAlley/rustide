@@ -159,9 +159,24 @@ questions.
 
 - **DOCK-026** — A tool window is dragged by its title bar; a document by its tab (public documentation). Dragging
   shows the dock guides (DOCK-013 to DOCK-016; the targets observed, also for a window that floats already); releasing
-  over a guide docks the window in the shaded area (public documentation).
+  over a guide docks the window in the shaded area (public documentation). The drag by the title bar begins with the fifth
+  pixel that the pointer has moved, in any direction; a press with a shorter move drags nothing. *Revised (2026-12-24,
+  observed, answer 3, for the horizontal direction; before, it began with the fourth pixel).*
 - **DOCK-057** — **One window at a time.** Dragging the title bar of a docked tab group takes out only the window in view;
   the others stay docked (operator, 2026-12-19).
+- **DOCK-063** — **Dragging a window out by its tab** (observed 2026-12-23, answer 29). A tab in the tab strip of a docked
+  group takes its own window out, whether that is in view or not, and the others stay docked.
+  - The drag begins when the pointer is more than 20 px away from the row of tabs. Nearer than that and along the row
+    nothing happens, and the click selects the tab as always. That it counts the same beside the row as above and below it
+    is a decision.
+  - From then on it is like a drag by the title bar (DOCK-026, DOCK-027): the dock targets show, a drop on one docks the
+    window there, and Esc ends the drag. As there, the window leaves its place in Rustide only when it is dropped, so that
+    the documents are laid out once (decision).
+  - Dropped away from every target the window floats at the size its pane had (DOCK-043), with the place of its tab under
+    the pointer, so it hangs above the pointer. Its title bar can be out of reach then; Alt+- opens its menu (DOCK-021).
+  - When the window was in view, the one whose tab was after its tab is in view in the group now, or the one before it when
+    it was the last (decision). The same holds when a window leaves its group in another way: by its title bar, by Float or
+    by docking elsewhere (decision).
 - **DOCK-027** — Holding Ctrl while dragging moves the window without docking it at a guide (public documentation).
 - **DOCK-043** — A tool window dropped away from every dock target floats where it was dropped, in its own window, at
   the size its pane had (operator, 2026-12-17).

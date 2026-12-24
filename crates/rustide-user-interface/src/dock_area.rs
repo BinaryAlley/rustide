@@ -32,7 +32,7 @@ use crate::{
     pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture},
     slid_out_place::SlidOutPlace,
     to_color,
-    tool_window_frame::{FramePlace, TitlePress, position_menu_items, render_group_frame, run_for},
+    tool_window_frame::{DragHandle, FramePlace, HandlePress, position_menu_items, render_group_frame, run_for},
     tool_window_in_use::ToolWindowFocusWatch,
     vertical_label::{LabelTurn, VerticalLabel},
     window_placing::put_at,
@@ -100,10 +100,12 @@ enum Drag {
         /// The size that it gets then.
         next: f32,
     },
-    /// A title bar is pressed; it becomes a window drag once the pointer moves far enough.
+    /// A title bar or a tab is pressed; it becomes a window drag once the pointer moves far enough.
     Pressed {
         /// The tool window.
         id: ToolWindowId,
+        /// What of it is pressed.
+        handle: DragHandle,
         /// Where the press was.
         start: Point<Pixels>,
     },
@@ -169,7 +171,6 @@ pub struct DockArea {
     docking: Entity<DockingService>,
     /// Where the parts were drawn in the last frame.
     drawn: Rc<RefCell<DrawnBounds>>,
-
     /// The drag in progress.
     drag: Option<Drag>,
     /// The open window position menu and its subscription.
@@ -339,9 +340,35 @@ impl DockArea {
             .detach();
     }
 
-    /// Starts watching a press on the title bar of `id`.
-    fn press_title(&mut self, id: ToolWindowId, position: Point<Pixels>, context: &mut Context<'_, Self>) {
-        self.drag = Some(Drag::Pressed { id, start: position });
+    /// Starts watching a press on `handle` of the tool window `id`.
+    fn press_handle(&mut self, id: ToolWindowId, handle: DragHandle, position: Point<Pixels>, context: &mut Context<'_, Self>) {
+        self.drag = Some(Drag::Pressed { id, handle, start: position });
+        context.notify();
+    }
+
+    /// Follows the pointer to `position` after a press at `start` on `handle` of the tool window `id`, and begins the drag of the window once it is far enough:
+    /// a few pixels from a press on the title bar (DOCK-026), or away from the row of tabs (DOCK-063).
+    fn pull_handle(
+        &mut self,
+        (id, handle, start): (ToolWindowId, DragHandle, Point<Pixels>),
+        position: Point<Pixels>,
+        is_control_held: bool,
+        context: &mut Context<'_, Self>,
+    ) {
+        let metrics = ActiveTheme::of(context).metrics;
+        let drawn = self.drawn.borrow();
+        let pane = self.docking.read(context).layout().group_of(id).and_then(|group| drawn.group(group.id));
+        let is_far_enough = match handle {
+            DragHandle::TitleBar => f32::from((position.x - start.x).abs()).max(f32::from((position.y - start.y).abs())) > DRAG_THRESHOLD,
+            DragHandle::Tab => pane.is_some_and(|bounds| distance_from_tabs(bounds, position, &metrics) > metrics.tab_pull_distance.get()),
+        };
+        if !is_far_enough {
+            return;
+        }
+        let grab = pane.map_or_else(|| point(px(0.0), px(0.0)), |bounds| start - bounds.origin);
+        let aim = Aim::default().moved(Some(position), is_control_held, &drawn, &metrics);
+        drop(drawn);
+        self.drag = Some(Drag::Window { id, grab, pane_size: pane.map(|bounds| bounds.size), aim });
         context.notify();
     }
 
@@ -465,19 +492,7 @@ impl DockArea {
                     context.notify();
                 }
             }
-            Some(Drag::Pressed { id, start }) => {
-                let moved = f32::from((position.x - start.x).abs()).max(f32::from((position.y - start.y).abs()));
-                if moved >= DRAG_THRESHOLD {
-                    let drawn = self.drawn.borrow();
-                    let dragged = self.docking.read(context).layout().group_of(id).and_then(|group| drawn.group(group.id));
-                    let grab = dragged.map_or_else(|| point(px(0.0), px(0.0)), |bounds| start - bounds.origin);
-                    let pane_size = dragged.map(|bounds| bounds.size);
-                    let aim = Aim::default().moved(Some(position), is_control_held, &drawn, &ActiveTheme::of(context).metrics);
-                    drop(drawn);
-                    self.drag = Some(Drag::Window { id, grab, pane_size, aim });
-                    context.notify();
-                }
-            }
+            Some(Drag::Pressed { id, handle, start }) => self.pull_handle((id, handle, start), position, is_control_held, context),
             Some(Drag::Window { id, grab, pane_size, aim: last }) => {
                 let aim = last.moved(Some(position), is_control_held, &self.drawn.borrow(), &ActiveTheme::of(context).metrics);
                 self.drag = Some(Drag::Window { id, grab, pane_size, aim });
@@ -593,14 +608,14 @@ impl DockArea {
             }
             DockNode::Group(group) => {
                 let entity = context.entity().downgrade();
-                let on_press: TitlePress = Rc::new(move |id, event, _, press_app| {
-                    if entity.update(press_app, |this, this_context| this.press_title(id, event.position, this_context)).is_err() {
+                let on_press: HandlePress = Rc::new(move |id, handle, event, _, press_app| {
+                    if entity.update(press_app, |this, this_context| this.press_handle(id, handle, event.position, this_context)).is_err() {
                         tracing::debug!("the dock area is gone");
                     }
                 });
                 let group = group.clone();
                 let docking = self.docking.clone();
-                let frame = render_group_frame(&group, &docking, FramePlace::Docked, Some(on_press), window, context)?;
+                let frame = render_group_frame(&group, &docking, FramePlace::Docked, Some(&on_press), window, context)?;
                 Some(div().relative().size_full().child(frame).child(self.pane_recorder(DockPane::Group(group.id), path)).into_any_element())
             }
             DockNode::Split(split) => Some(self.render_split(split, path, &theme, window, context)),
@@ -709,7 +724,6 @@ impl DockArea {
                 if side == DockSide::Bottom { tab.flex_col().child(label).child(bar_element) } else { tab.flex_col().child(bar_element).child(label) }
             };
             let click_docking = docking.clone();
-
             tab.on_click(move |_, click_window, click_app| click_auto_hide_tab(&click_docking, id, click_window, click_app)).on_hover(
                 move |is_hovered, _, hover_app| {
                     if *is_hovered && SettingsRegistry::get(hover_app, &SHOW_AUTO_HIDDEN_WINDOWS_ON_HOVER) {
@@ -839,6 +853,14 @@ impl Render for DockArea {
     }
 }
 
+/// Returns how far `position` is from the row of tabs at the bottom of the pane at `pane`, across or along it, or 0 on the row.
+fn distance_from_tabs(pane: Bounds<Pixels>, position: Point<Pixels>, metrics: &ThemeMetrics) -> f32 {
+    let top = pane.bottom() - px(metrics.tab_strip_height.get());
+    let beside = (pane.left() - position.x).max(position.x - pane.right());
+    let across = (top - position.y).max(position.y - pane.bottom());
+    f32::from(beside.max(across)).max(0.0)
+}
+
 /// Returns the strip of a splitter that moves along `axis`, without what a press on it does: as wide as a splitter, as long as its room, and with the pointer
 /// that says which way it moves (DOCK-019). `name` tells it from the other splitters.
 fn splitter_strip(name: String, axis: SplitAxis, theme: &Theme) -> Stateful<Div> {
@@ -875,6 +897,7 @@ fn slid_out_splitter_zone(side: DockSide, width: f32, theme: &Theme) -> Div {
         DockSide::Bottom => zone.left_0().right_0().top_0().h(over_border),
     }
 }
+
 /// Slides in the window that is out over its edge, if there is one, because the user pressed the mouse where the documents and the docked tool windows are
 /// (DOCK-061).
 fn slide_in_for_press(docking: &Entity<DockingService>, app: &mut App) {

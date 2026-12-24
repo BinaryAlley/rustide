@@ -141,6 +141,8 @@ pub struct ThemeMetrics {
     pub menu_shadow: LogicalPixels,
     /// The height of the tab strip of a tool window group (DOCK-005).
     pub tab_strip_height: LogicalPixels,
+    /// How far the pointer pulls a tab away from that strip before its window comes out (DOCK-063).
+    pub tab_pull_distance: LogicalPixels,
     /// The space on each side of a tab's label, half the gap between two labels.
     pub tab_padding: LogicalPixels,
     /// The side of a square dock target.

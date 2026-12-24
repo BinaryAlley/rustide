@@ -407,6 +407,7 @@ impl DockLayout {
     pub fn float(&mut self, id: ToolWindowId, bounds: FloatingBounds) -> Result<(), DockingError> {
         self.require(id)?;
         let left_group = self.root.groups().into_iter().find(|group| group.windows.contains(&id)).map(|group| group.id);
+        let next = self.next_in_view(id);
         match left_group.and_then(|_| self.group_of_mut(id)) {
             Some(docked) => {
                 docked.windows.retain(|window| *window != id);
@@ -415,6 +416,9 @@ impl DockLayout {
                 }
             }
             None => self.detach(id),
+        }
+        if let Some(next) = next {
+            self.select(next);
         }
         if let Some(group) = left_group {
             self.previous_group.insert(id, group);
@@ -791,10 +795,23 @@ impl DockLayout {
 
     /// Takes `id` from where it is so that it can be docked elsewhere, open, and removes the groups that are left empty, except `kept`.
     fn leave_place(&mut self, id: ToolWindowId, kept: Option<GroupId>) {
+        let next = self.next_in_view(id);
         self.detach(id);
+        if let Some(next) = next {
+            self.select(next);
+        }
         self.closed.remove(&id);
         self.previous_group.remove(&id);
         self.prune_empty_groups(kept);
+    }
+
+    /// Returns the window that its group shows once `id`, which is in view there, has left it: the one whose tab is after its tab, or the one before it when it
+    /// is the last (DOCK-063). `None` when it is not in view or is alone.
+    fn next_in_view(&self, id: ToolWindowId) -> Option<ToolWindowId> {
+        let group = self.group_of(id).filter(|group| self.shown_window(group) == Some(id))?;
+        let open = self.open_windows(group);
+        let mut after = open.iter().copied().skip_while(|window| *window != id).skip(1);
+        after.next().or_else(|| open.iter().copied().take_while(|window| *window != id).last())
     }
 
     /// Takes `id` out of its group; removes the group when it is left empty, and a split left with one child.

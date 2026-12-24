@@ -19,8 +19,17 @@ use crate::{
 /// The width of the title bar buttons of a tool window.
 const TITLE_BUTTON_WIDTH: f32 = 16.0;
 
-/// What a press on a title bar does beyond the shell's own handling: the dock area starts a drag from it.
-pub(crate) type TitlePress = Rc<dyn Fn(ToolWindowId, &MouseDownEvent, &mut Window, &mut App)>;
+/// What a press on a title bar or on a tab does beyond the shell's own handling: the dock area starts a drag from it.
+pub(crate) type HandlePress = Rc<dyn Fn(ToolWindowId, DragHandle, &MouseDownEvent, &mut Window, &mut App)>;
+
+/// What a tool window is dragged by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DragHandle {
+    /// The title bar (DOCK-026).
+    TitleBar,
+    /// Its tab in a tab group (DOCK-063).
+    Tab,
+}
 
 /// Where a group frame is drawn, which decides its title bar buttons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,7 +76,7 @@ pub(crate) fn render_group_frame(
     group: &ToolWindowGroup,
     docking: &Entity<DockingService>,
     place: FramePlace,
-    on_title_press: Option<TitlePress>,
+    on_press: Option<&HandlePress>,
     window: &mut Window,
     app: &mut App,
 ) -> Option<AnyElement> {
@@ -96,7 +105,7 @@ pub(crate) fn render_group_frame(
         .when(!border_around_strip, |content| {
             content.border(border_width).border_color(border_color).when(has_tabs && place == FramePlace::Docked, gpui::Styled::border_b_0)
         })
-        .child(render_title_bar(TitleBar { id: shown, title: entry.title().clone(), is_active, place }, on_title_press, &theme, window, app))
+        .child(render_title_bar(TitleBar { id: shown, title: entry.title().clone(), is_active, place }, on_press.cloned(), &theme, window, app))
         .child(div().flex_1().min_h_0().child(entry.view().clone()));
     let frame = div()
         .id(gpui::ElementId::Name(format!("tool-window-group-{}", group.id.0).into()))
@@ -116,7 +125,7 @@ pub(crate) fn render_group_frame(
         })
         .on_key_down(|event, _, key_app| press_key(event, key_app))
         .child(content)
-        .when(has_tabs, |frame| frame.child(render_tab_strip(&titles, shown, &theme)));
+        .when(has_tabs, |frame| frame.child(render_tab_strip(&titles, shown, on_press, &theme)));
     Some(frame.into_any_element())
 }
 
@@ -144,7 +153,7 @@ struct TitleBar {
 }
 
 /// Returns the title bar of a group (DOCK-002, DOCK-003, DOCK-010, DOCK-018).
-fn render_title_bar(bar: TitleBar, on_press: Option<TitlePress>, theme: &Theme, window: &mut Window, app: &mut App) -> AnyElement {
+fn render_title_bar(bar: TitleBar, on_press: Option<HandlePress>, theme: &Theme, window: &mut Window, app: &mut App) -> AnyElement {
     let TitleBar { id, title, is_active, place } = bar;
     let colors = &theme.colors;
     let metrics = &theme.metrics;
@@ -181,7 +190,7 @@ fn render_title_bar(bar: TitleBar, on_press: Option<TitlePress>, theme: &Theme, 
                 return;
             }
             if let Some(on_press) = &on_press {
-                on_press(id, event, press_window, press_app);
+                on_press(id, DragHandle::TitleBar, event, press_window, press_app);
             }
         })
         .on_mouse_down(MouseButton::Right, move |_, _, press_app| run_for(POSITION_MENU, id, press_app))
@@ -234,8 +243,8 @@ fn render_title_button(title_button: TitleButton, window: &mut Window, app: &mut
     TooltipMemory::attach(button, &format!("{name}-{id}"), move |_| tooltip.into(), false, window, app)
 }
 
-/// Returns the tab strip of a group showing `titles`, with `selected` selected (DOCK-005 to DOCK-007).
-fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: ToolWindowId, theme: &Theme) -> AnyElement {
+/// Returns the tab strip of a group showing `titles`, with `selected` selected (DOCK-005 to DOCK-007). A press on a tab also does what `on_press` says.
+fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: ToolWindowId, on_press: Option<&HandlePress>, theme: &Theme) -> AnyElement {
     let colors = &theme.colors;
     let metrics = &theme.metrics;
     let line = to_color(colors.pane_border);
@@ -262,6 +271,9 @@ fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: Too
             .when(!is_selected, |tab| tab.child(div().absolute().top_0().left_0().right_0().h(px(1.0)).bg(line)))
             .text_color(to_color(if is_selected { colors.text_primary } else { colors.text_dim }))
             .child(title.clone())
+            .when_some(on_press.cloned(), |tab, press| {
+                tab.on_mouse_down(MouseButton::Left, move |event, press_window, app| press(id, DragHandle::Tab, event, press_window, app))
+            })
             .on_click(move |_, _, app| run_for(SHOW_TOOL_WINDOW, id, app))
     });
     div()
