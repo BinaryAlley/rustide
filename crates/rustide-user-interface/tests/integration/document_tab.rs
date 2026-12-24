@@ -93,6 +93,7 @@ fn short_and_long(window: &mut VisualTestContext) -> (f32, f32) {
 /// Returns why the shell's commands could not be registered.
 fn open_short_and_long(context: &mut TestAppContext) -> Result<VisualTestContext, CommandError> {
     let (_solution, documents, _created) = shell(context, |_| true)?;
+    choose(context, NEW_TABS_TO_THE_RIGHT, json!(true));
     for name in [SHORT, &long_name(), "z.txt"] {
         run(context, OPEN_FILE, Some(&file(name)));
     }
@@ -272,6 +273,7 @@ fn render_when_a_document_changes_should_give_its_label_the_room_it_needs_now() 
     // Arrange
     let mut context = TestAppContext::single();
     let (_solution, documents, created) = shell(&context, |_| true).expect("the commands are new");
+    choose(&context, NEW_TABS_TO_THE_RIGHT, json!(true));
     for name in ["notes.txt", "other.txt"] {
         run(&context, OPEN_FILE, Some(&file(name)));
     }
@@ -1061,7 +1063,7 @@ fn render_when_the_cross_of_a_row_is_clicked_should_close_the_document_and_the_l
     // Assert
     let state = window_state(&mut window);
     let titles: Vec<&Value> = state["documents"].as_array().map_or_else(Vec::new, |all| all.iter().map(|document| &document["title"]).collect());
-    assert_eq!(titles, ["Customer.cs", "readme.md"]);
+    assert_eq!(titles, ["readme.md", "Customer.cs"]);
     assert_eq!(state["active"], file("Customer.cs").to_string_lossy().as_ref());
     assert_eq!(state["tabList"]["isOpen"], false);
 }
@@ -1084,7 +1086,7 @@ fn render_when_the_cross_of_a_changed_document_is_clicked_should_ask_and_keep_it
     focus_shell.window.run_until_parked();
 
     // Assert
-    assert_eq!(focus_shell.shell.tabs().0, vec![changed, active], "nothing is closed before the answer");
+    assert_eq!(focus_shell.shell.tabs().0, vec![active, changed], "nothing is closed before the answer");
     assert!(!focus_shell.shell.state("shell.question")["id"].is_null(), "the question is open");
     assert_eq!(focus_shell.shell.state("shell.documents")["tabList"]["isOpen"], false);
 }

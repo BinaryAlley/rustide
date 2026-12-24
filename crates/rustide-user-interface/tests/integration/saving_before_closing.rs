@@ -69,7 +69,7 @@ fn answer_question_when_the_documents_were_saved_meanwhile_should_go_on_without_
         assert_eq!(outcome, CommandOutcome::Completed, "{command}, {answer}");
         assert_eq!(question_number(&shell), None, "{command}, {answer}: nothing is left to ask");
         if command == CLOSE {
-            let expected = if answer == "cancel" { vec![first, second] } else { vec![second] };
+            let expected = if answer == "cancel" { vec![second, first] } else { vec![second] };
             assert_eq!(shell.tabs().0, expected, "{answer}");
         }
     }
@@ -83,7 +83,7 @@ fn answer_question_when_a_document_is_changed_while_files_are_written_should_ask
         ("the document that is closed", CLOSE, &["a.txt"][..], "a.txt"),
         ("the document that was saved before exiting", EXIT, &["a.txt"], "a.txt"),
         ("another document before exiting", EXIT, &["a.txt"], "b.txt"),
-        ("one that was saved before another one was written", EXIT, &["a.txt", "b.txt"], "a.txt"),
+        ("one that was saved before another one was written", EXIT, &["b.txt", "a.txt"], "b.txt"),
     ];
 
     for (case, command, changed_before, changed_while_saving) in cases {
@@ -108,8 +108,8 @@ fn answer_question_when_a_document_is_changed_while_files_are_written_should_ask
         shell.context.run_until_parked();
 
         // Assert
-        assert_eq!(open_while_saving, [first.clone(), second.clone()], "case: {case}");
-        assert_eq!(shell.tabs().0, [first.clone(), second.clone()], "case: {case}: nothing is closed");
+        assert_eq!(open_while_saving, [second.clone(), first.clone()], "case: {case}");
+        assert_eq!(shell.tabs().0, [second.clone(), first.clone()], "case: {case}: nothing is closed");
         assert_eq!(items(&shell), [format!("{changed_while_saving}*")], "case: {case}: what is unsaved now");
         assert!(question_number(&shell) > number && number.is_some(), "case: {case}: it is a new question");
         assert_eq!(shell.state(QUESTION)["kind"], kind, "case: {case}");
@@ -169,7 +169,7 @@ fn answer_question_when_a_save_before_exiting_fails_should_keep_the_documents_an
     assert!(was_asked);
     assert_eq!(question_number(&shell), None, "the question does not come back by itself");
     assert_eq!(shell.changes_and_saves(&first), Some((true, 1)), "the save was tried, and the changes are still there");
-    assert_eq!(shell.tabs().0, [first, second], "nothing is closed");
+    assert_eq!(shell.tabs().0, [second, first], "nothing is closed");
     assert!(shell.status().contains("the disk is full"), "the status bar says why: {}", shell.status());
 }
 

@@ -103,6 +103,12 @@ fn open_all(context: &TestAppContext, names: &[String]) {
     }
 }
 
+/// Opens one document for each name as [`open_all`] does, with new tabs at the right, so that the tabs stand in the order of `names` (DOCWELL-004).
+fn open_left_to_right(context: &TestAppContext, names: &[String]) {
+    choose(context, NEW_TABS_TO_THE_RIGHT, json!(true));
+    open_all(context, names);
+}
+
 /// Returns the names of `count` documents, `tab00.txt` onwards.
 pub(crate) fn many_names(count: usize) -> Vec<String> {
     (0..count).map(|index| format!("tab{index:02}.txt")).collect()
@@ -241,7 +247,7 @@ fn open_file_when_an_editor_can_open_the_file_should_add_a_tab_and_activate_it_o
 
     // Assert
     assert_eq!((first, second, again), (CommandOutcome::Completed, CommandOutcome::Completed, CommandOutcome::Completed));
-    assert_eq!(tabs(&context, &documents), (vec![file("a.txt"), file("b.txt")], Some(file("a.txt"))), "opening an open file activates its tab");
+    assert_eq!(tabs(&context, &documents), (vec![file("b.txt"), file("a.txt")], Some(file("a.txt"))), "opening an open file activates its tab");
     assert_eq!(created.borrow().len(), 2);
 }
 
@@ -384,9 +390,7 @@ fn close_document_when_the_active_document_closes_should_activate_the_one_active
     // Arrange
     let context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
-    for name in ["a.txt", "b.txt", "c.txt"] {
-        run(&context, OPEN_FILE, Some(&file(name)));
-    }
+    open_left_to_right(&context, &["a.txt", "b.txt", "c.txt"].map(str::to_owned));
     run(&context, ACTIVATE_DOCUMENT, Some(&file("a.txt")));
 
     // Act
@@ -408,9 +412,7 @@ fn next_and_previous_document_when_run_should_walk_the_tabs_in_order_and_wrap() 
     let context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
     let empty = run(&context, NEXT_DOCUMENT, None);
-    for name in ["a.txt", "b.txt", "c.txt"] {
-        run(&context, OPEN_FILE, Some(&file(name)));
-    }
+    open_left_to_right(&context, &["a.txt", "b.txt", "c.txt"].map(str::to_owned));
 
     // Act
     run(&context, NEXT_DOCUMENT, None);
@@ -430,9 +432,7 @@ fn pin_tab_when_run_should_move_the_tab_before_the_unpinned_ones_and_back() {
     // Arrange
     let context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
-    for name in ["a.txt", "b.txt", "c.txt"] {
-        run(&context, OPEN_FILE, Some(&file(name)));
-    }
+    open_left_to_right(&context, &["a.txt", "b.txt", "c.txt"].map(str::to_owned));
 
     // Act
     let pinned = run(&context, PIN_TAB, None);
@@ -527,7 +527,7 @@ fn close_document_when_the_document_has_unsaved_changes_should_keep_it_open_and_
     // Arrange
     let context = TestAppContext::single();
     let (documents, created) = documents(&context).expect("the commands are new");
-    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+    open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
     change(&context, &created, "a.txt");
 
     // Act
@@ -591,7 +591,7 @@ fn answer_save_prompt_when_the_answer_is_cancel_should_keep_the_document_open_an
     // Arrange
     let context = TestAppContext::single();
     let (documents, created) = documents(&context).expect("the commands are new");
-    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+    open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
     change(&context, &created, "a.txt");
     run(&context, CLOSE_DOCUMENT, Some(&file("a.txt")));
 
@@ -633,7 +633,7 @@ fn answer_save_prompt_when_the_answer_is_unknown_should_fail_and_keep_the_prompt
     // Arrange
     let context = TestAppContext::single();
     let (documents, created) = documents(&context).expect("the commands are new");
-    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+    open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
     change(&context, &created, "a.txt");
     run(&context, CLOSE_DOCUMENT, Some(&file("a.txt")));
     let prompt_before = save_prompt(&context);
@@ -666,7 +666,7 @@ fn close_document_and_exit_when_the_save_prompt_is_open_should_fail_and_keep_the
     // Arrange
     let context = TestAppContext::single();
     let (documents, created) = documents(&context).expect("the commands are new");
-    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+    open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
     change(&context, &created, "a.txt");
     run(&context, CLOSE_DOCUMENT, Some(&file("a.txt")));
     let prompt_before = save_prompt(&context);
@@ -697,7 +697,7 @@ fn exit_when_two_documents_have_unsaved_changes_should_open_the_prompt_listing_b
     // Arrange
     let context = TestAppContext::single();
     let (documents, created) = documents(&context).expect("the commands are new");
-    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
+    open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
     run(&context, PIN_TAB, Some(&file("c.txt")));
     run(&context, ACTIVATE_DOCUMENT, Some(&file("b.txt")));
     change(&context, &created, "a.txt");
@@ -741,7 +741,7 @@ fn answer_save_prompt_when_exit_is_cancelled_should_keep_every_document_open_and
     // Arrange
     let context = TestAppContext::single();
     let (documents, created) = documents(&context).expect("the commands are new");
-    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+    open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
     change(&context, &created, "a.txt");
     change(&context, &created, "b.txt");
     run(&context, EXIT, None);
@@ -767,7 +767,7 @@ fn answer_save_prompt_when_the_save_fails_should_keep_the_document_open_and_chan
     // Arrange
     let context = TestAppContext::single();
     let (documents, created) = documents(&context).expect("the commands are new");
-    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+    open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
     change(&context, &created, "a.txt");
     if let Some(view) = view_named(&context, &created, "a.txt") {
         context.update(|app| view.update(app, |fake, _| fake.save_outcome = Err("the disk is full".to_owned())));
@@ -848,7 +848,7 @@ fn exit_when_two_changed_documents_have_the_same_name_should_tell_them_apart_by_
     let (_documents, created) = documents(&context).expect("the commands are new");
     let (first, second) = (Path::new("first").join("a.txt"), Path::new("second").join("a.txt"));
     let names = [first.to_string_lossy().into_owned(), second.to_string_lossy().into_owned(), "b.txt".to_owned()];
-    open_all(&context, &names);
+    open_left_to_right(&context, &names);
     for name in &names {
         change(&context, &created, name);
     }
@@ -871,7 +871,7 @@ fn answer_question_when_another_document_was_changed_before_exiting_should_ask_a
         // Arrange
         let context = TestAppContext::single();
         let (documents, created) = documents(&context).expect("the commands are new");
-        open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
+        open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned()]);
         change(&context, &created, "a.txt");
         run(&context, EXIT, None);
         let number = save_prompt(&context).unwrap_or_default()["id"].as_u64();
@@ -920,6 +920,7 @@ fn read_when_documents_are_open_should_show_each_one_with_its_editor_state() {
     // Arrange
     let context = TestAppContext::single();
     let (_documents, created) = documents(&context).expect("the commands are new");
+    choose(&context, NEW_TABS_TO_THE_RIGHT, json!(true));
     run(&context, OPEN_FILE, Some(&file("a.txt")));
     run(&context, OPEN_FILE, Some(&file("b.txt")));
     let views = created.borrow().clone();
@@ -948,6 +949,7 @@ fn render_when_tabs_are_clicked_should_activate_and_close_their_documents() {
     // Arrange
     let mut context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
+    choose(&context, NEW_TABS_TO_THE_RIGHT, json!(true));
     run(&context, OPEN_FILE, Some(&file("a.txt")));
     run(&context, OPEN_FILE, Some(&file("b.txt")));
     let well = documents.clone();
@@ -992,7 +994,7 @@ fn move_tab_when_run_should_reorder_the_tabs_and_keep_the_pinned_boundary() {
     // Arrange
     let context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
-    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned(), "d.txt".to_owned()]);
+    open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned(), "d.txt".to_owned()]);
     run(&context, PIN_TAB, Some(&file("c.txt")));
     let c_text = file("c.txt").to_string_lossy().into_owned();
     let d_text = file("d.txt").to_string_lossy().into_owned();
@@ -1128,7 +1130,7 @@ fn choose_from_tab_list_when_run_should_close_the_list_and_activate_the_document
     // Arrange
     let context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
-    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
+    open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
     run(&context, TAB_LIST, None);
 
     // Act
@@ -1190,7 +1192,7 @@ fn render_when_tabs_do_not_fit_in_one_row_should_hide_the_last_ones_and_show_the
     let mut context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
     let names = many_names(40);
-    open_all(&context, &names);
+    open_left_to_right(&context, &names);
     run(&context, ACTIVATE_DOCUMENT, names.first().map(|name| file(name)).as_deref());
 
     // Act
@@ -1273,14 +1275,14 @@ fn row_names(state: &Value) -> Vec<Vec<String>> {
     state["rows"].as_array().map_or_else(Vec::new, |rows| rows.iter().map(|row| paths_in(row).into_iter().map(name).collect()).collect())
 }
 
-/// Opens `count` documents, pins those called `pinned` in this order, and shows them in a window.
+/// Opens `count` documents, whose tabs stand in the order of their names, pins those called `pinned` in this order, and shows them in a window.
 ///
 /// # Errors
 ///
 /// Returns why the shell's commands could not be registered.
 fn open_with_pinned(context: &mut TestAppContext, count: usize, pinned: &[&str]) -> Result<VisualTestContext, CommandError> {
     let (documents, _created) = documents(context)?;
-    open_all(context, &many_names(count));
+    open_left_to_right(context, &many_names(count));
     for name in pinned {
         run(context, PIN_TAB, Some(&file(name)));
     }
@@ -1436,7 +1438,7 @@ fn render_when_the_wheel_turns_up_should_return_to_one_row_and_keep_the_active_t
     let mut context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
     let names = many_names(40);
-    open_all(&context, &names);
+    open_left_to_right(&context, &names);
     run(&context, ACTIVATE_DOCUMENT, Some(&file("tab00.txt")));
     let mut window = open_window(&mut context, &documents);
     let first = tab_bounds(&mut window, "tab00.txt").expect("the first tab is drawn");
@@ -1492,7 +1494,7 @@ fn render_when_a_hidden_document_is_chosen_from_the_list_should_bring_its_tab_in
     let mut context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
     let names = many_names(40);
-    open_all(&context, &names);
+    open_left_to_right(&context, &names);
     run(&context, ACTIVATE_DOCUMENT, Some(&file("tab00.txt")));
     let mut window = open_window(&mut context, &documents);
     let hidden_before = paths_in(&window_state(&mut window)["hidden"]);
@@ -1570,7 +1572,7 @@ fn render_when_a_tab_is_dragged_along_the_strip_should_move_it() {
     // Arrange
     let mut context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
-    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
+    open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
     let mut window = open_window(&mut context, &documents);
     let first = tab_bounds(&mut window, "a.txt").expect("the first tab is drawn");
     let last = tab_bounds(&mut window, "c.txt").expect("the last tab is drawn");
@@ -1588,7 +1590,7 @@ fn render_when_an_unpinned_tab_is_dragged_before_a_pinned_one_should_stop_after_
     // Arrange
     let mut context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
-    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
+    open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
     run(&context, PIN_TAB, Some(&file("a.txt")));
     let mut window = open_window(&mut context, &documents);
     let pinned = tab_bounds(&mut window, "a.txt").expect("the pinned tab is drawn");
@@ -1606,7 +1608,7 @@ fn render_when_esc_is_pressed_during_a_drag_should_put_the_tab_back() {
     // Arrange
     let mut context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
-    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
+    open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
     let mut window = open_window(&mut context, &documents);
     let first = tab_bounds(&mut window, "a.txt").expect("the first tab is drawn");
     let last = tab_bounds(&mut window, "c.txt").expect("the last tab is drawn");
@@ -1630,7 +1632,7 @@ fn render_when_a_drag_leaves_the_strip_vertically_should_leave_the_tab_order_alo
     // Arrange
     let mut context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
-    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
+    open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
     let mut window = open_window(&mut context, &documents);
     let first = tab_bounds(&mut window, "a.txt").expect("the first tab is drawn");
     let last = tab_bounds(&mut window, "c.txt").expect("the last tab is drawn");
@@ -1649,6 +1651,7 @@ fn open_when_a_document_is_not_a_file_should_keep_it_without_a_tab_color() {
     // Arrange
     let mut context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
+    choose(&context, NEW_TABS_TO_THE_RIGHT, json!(true));
     let view = context.new(|view_context| {
         let mut view = FakeDocumentView::new(Path::new("git-repository"), view_context);
         view.is_file = false;
@@ -1716,7 +1719,7 @@ fn render_when_a_tab_is_double_clicked_should_only_activate_its_document() {
         // Arrange
         let mut context = TestAppContext::single();
         let (documents, _created) = documents(&context).expect("the commands are new");
-        open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
+        open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
         let mut window = open_window(&mut context, &documents);
         let position = tab_bounds(&mut window, "a.txt").expect("the first tab is drawn").center();
         let status = context.read(StatusMessage::text);
@@ -1742,7 +1745,7 @@ fn render_when_a_dragged_tab_comes_onto_its_neighbor_should_change_places_with_i
     // Arrange
     let mut context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
-    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
+    open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
     let mut window = open_window(&mut context, &documents);
     let press = tab_bounds(&mut window, "a.txt").expect("the first tab is drawn").origin + point(px(12.0), px(10.0));
     let places = |shown: &mut VisualTestContext| ["a.txt", "b.txt", "c.txt"].map(|name| tab_bounds(shown, name).unwrap_or_default());
@@ -1782,7 +1785,7 @@ fn render_when_a_tab_is_dragged_onto_a_wide_neighbor_should_not_change_to_and_fr
     let mut context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
     let wide = format!("{}.txt", "customer".repeat(3));
-    open_all(&context, &["a.txt".to_owned(), wide.clone(), "c.txt".to_owned()]);
+    open_left_to_right(&context, &["a.txt".to_owned(), wide.clone(), "c.txt".to_owned()]);
     let mut window = open_window(&mut context, &documents);
     let press = tab_bounds(&mut window, "a.txt").expect("the first tab is drawn").origin + point(px(12.0), px(10.0));
     window.simulate_mouse_down(press, MouseButton::Left, Modifiers::none());
@@ -1858,7 +1861,7 @@ fn render_when_an_inactive_tab_is_clicked_with_the_middle_button_should_close_on
     // Arrange
     let mut context = TestAppContext::single();
     let (documents, _created) = documents(&context).expect("the commands are new");
-    open_all(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
+    open_left_to_right(&context, &["a.txt".to_owned(), "b.txt".to_owned(), "c.txt".to_owned()]);
     let mut window = open_window(&mut context, &documents);
     let inactive = tab_bounds(&mut window, "a.txt").expect("the first tab is drawn").center();
 

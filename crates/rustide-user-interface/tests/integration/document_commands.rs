@@ -5,8 +5,13 @@ use std::path::Path;
 
 use rustide_commands::CommandOutcome;
 use rustide_user_interface::{SelectedItems, save_changed_documents};
+use serde_json::json;
 
-use crate::file_command_shell::{EXPLORER, FileCommandShell, OUTPUT, UNTOUCHED, one};
+use crate::{
+    chosen_settings::choose,
+    document_well::NEW_TABS_TO_THE_RIGHT,
+    file_command_shell::{EXPLORER, FileCommandShell, OUTPUT, UNTOUCHED, one},
+};
 
 /// Save Selected Items, on the toolbar and in the File menu (FILECMD-005).
 const SAVE: &str = "file.save";
@@ -34,7 +39,7 @@ fn save_when_the_active_document_and_another_are_changed_should_save_the_active_
     assert_eq!(outcome, CommandOutcome::Completed);
     assert_eq!(shell.changes_and_saves(&active), Some((false, 1)));
     assert_eq!(shell.changes_and_saves(&background), Some((true, 0)), "a changed document in the background does not matter to this command");
-    assert_eq!(shell.tabs(), (vec![background, active.clone()], Some(active)), "saving moves no tab and activates nothing");
+    assert_eq!(shell.tabs(), (vec![active.clone(), background], Some(active)), "saving moves no tab and activates nothing");
 }
 
 /// Covers FILECMD-023, FILECMD-024 and the edge case of changed background documents: an unchanged active document keeps
@@ -82,7 +87,7 @@ fn save_when_a_changed_file_is_selected_in_the_focused_explorer_should_save_that
     assert_eq!(outcome, CommandOutcome::Completed);
     assert_eq!(shell.changes_and_saves(&selected), Some((false, 1)));
     assert_eq!(shell.changes_and_saves(&active), Some((true, 0)));
-    assert_eq!(shell.tabs(), (vec![selected, active.clone()], Some(active)));
+    assert_eq!(shell.tabs(), (vec![active.clone(), selected], Some(active)));
 }
 
 /// Covers FILECMD-022 and FILECMD-023: with the focus in the explorer, the command is enabled exactly when it
@@ -164,6 +169,7 @@ fn save_when_the_user_left_the_explorer_should_save_the_active_document_again() 
 
     for (case, leaving_command, argument) in cases {
         let shell = FileCommandShell::new().expect("the shell can be set up");
+        choose(&shell.context, NEW_TABS_TO_THE_RIGHT, json!(true));
         let selected = shell.open("left-selected.txt");
         let first = shell.open("left-first.txt");
         let second = shell.open("left-second.txt");

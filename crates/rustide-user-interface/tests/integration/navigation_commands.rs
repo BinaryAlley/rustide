@@ -628,6 +628,6 @@ fn navigate_backward_when_run_should_not_close_or_reorder_documents() {
         .get("documents")
         .and_then(Value::as_array)
         .map_or_else(Vec::new, |all| all.iter().filter_map(|document| document.get("path").and_then(Value::as_str)).map(PathBuf::from).collect());
-    assert_eq!(paths, [first, second]);
+    assert_eq!(paths, [second, first]);
     assert!(paths.iter().all(|path| Path::new(path).is_absolute()));
 }
