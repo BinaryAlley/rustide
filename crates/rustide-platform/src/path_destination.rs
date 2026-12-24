@@ -163,8 +163,17 @@ fn needs_separator(path: &[u8]) -> bool {
     !ends_in_separator && !is_drive_alone
 }
 
-/// Returns the path that leads from `start` on over `rest`.
+/// Returns the path that leads from `start` on over `rest`. Ordinary names are joined as the system does it. One that reads like a path of its own stays below
+/// what stands before it ([`push_part`]).
 fn joined(start: &Path, rest: &Components<'_>) -> PathBuf {
+    let is_ordinary = |part: Component<'_>| match part {
+        Component::Normal(name) => !name.as_encoded_bytes().iter().any(|byte| matches!(byte, b'/' | b':')),
+        Component::CurDir | Component::ParentDir => true,
+        Component::Prefix(_) | Component::RootDir => false,
+    };
+    if rest.clone().all(is_ordinary) {
+        return start.join(rest.as_path());
+    }
     let mut path = start.to_path_buf();
     for part in rest.clone() {
         push_part(&mut path, part);
