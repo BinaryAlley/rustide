@@ -15,9 +15,9 @@ use rustide_commands::{Command, CommandArguments, CommandError, CommandId, Comma
 use rustide_platform::{FolderDepth, FolderWatch, FolderWatchEvents};
 use rustide_user_interface::{
     AgentPermissions, BackgroundDrop, CHANGE_CLOSED_FILES, ClosedFolder, ClosedFolders, CommandAgentNeeds, CommandDispatcher, CommandHandler, CommandRunCheck,
-    ConventionFileChanges, DocumentEntry, DocumentWell, Evaluations, ExitWork, FileAccess, GIT_FOLDER_REFUSAL, LanguageHost, MaybeStartingCommandHandler, OutputService, Question,
-    QuestionId, QuestionService, RUN_PROGRAMS, RecentSolutions, RenamedFiles, SaveProblem, SavePurpose, SavedDocuments, Setting, SettingsRegistry,
-    SolutionService, StatePart, StateRegistry, StatusMessage, ToolbarButtonBounds, agent_refusal, drop_in_background, follow_changed_files,
+    ConventionFileChanges, DocumentEntry, DocumentWell, Evaluations, ExitWork, FileAccess, GIT_FOLDER_REFUSAL, LanguageHost, MaybeStartingCommandHandler,
+    OutputService, Question, QuestionId, QuestionService, RUN_PROGRAMS, RecentSolutions, RenamedFiles, SaveProblem, SavePurpose, SavedDocuments, Setting,
+    SettingsRegistry, SolutionService, StatePart, StateRegistry, StatusMessage, ToolbarButtonBounds, agent_refusal, drop_in_background, follow_changed_files,
     refresh_main_window_overlays, register_exit_work, save_documents,
 };
 use rustide_workspace::{AgentWriting, OutputEntry, OutputText};

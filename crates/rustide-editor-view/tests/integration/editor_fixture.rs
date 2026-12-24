@@ -15,8 +15,8 @@ use rustide_language::{LanguageService, fixtures::FakeLanguageService};
 use rustide_syntax::{Classifier, fixtures::FakeClassifier};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, CommandDispatcher, DockArea, DockingService, DocumentWell, DocumentWellView, Setting, SettingsRegistry, SolutionService, StateRegistry,
-    StatusMessage, register_shell_commands, register_shell_states,
+    ActiveTheme, CommandDispatcher, DockArea, DockingService, DocumentWell, DocumentWellView, MainWindow, Setting, SettingsRegistry, SolutionService,
+    StateRegistry, StatusMessage, register_shell_commands, register_shell_states,
 };
 use rustide_workspace::HostLaunchOptions;
 use serde_json::Value;
@@ -125,6 +125,16 @@ impl EditorFixture {
         let docking = self.docking.clone();
         let documents = self.documents.clone();
         let (_area, window) = self.context.add_window_view(move |window, window_context| DockArea::new(docking, documents, window, window_context));
+        window.run_until_parked();
+        window.clone()
+    }
+
+    /// Opens the main window, makes it the active one and lets it draw.
+    pub(crate) fn open_main_window(&mut self) -> VisualTestContext {
+        let (documents, docking) = (self.documents.clone(), self.docking.clone());
+        let solution = self.context.update(|app| app.new(|_| SolutionService::new(HostLaunchOptions::from_environment())));
+        let (_main, window) = self.context.add_window_view(move |window, window_context| MainWindow::new(solution, docking, documents, window, window_context));
+        window.update(|active, _| active.activate_window());
         window.run_until_parked();
         window.clone()
     }

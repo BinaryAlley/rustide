@@ -14,7 +14,7 @@ use std::mem;
 
 use gpui::{App, Context, Subscription};
 use rustide_commands::{CommandError, CommandId};
-use rustide_editor::{EditorModel, Indentation, LineSpacing, RectangleEditing, TypingOverSelection};
+use rustide_editor::{EditorModel, LineSpacing, RectangleEditing, TypingOverSelection};
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{Setting, SettingsRegistry};
 
@@ -151,6 +151,13 @@ pub(crate) const BOX_SELECTION: Setting<bool> = Setting {
     description: "Whether a selected rectangle is one box, which is copied and pasted as a block and which an arrow key leaves, instead of a caret on each line.",
 };
 
+/// Whether the coding conventions of a project go before the editor's own settings (CONVENTION-001).
+pub(crate) const FOLLOW_PROJECT_CODING_CONVENTIONS: Setting<bool> = Setting {
+    name: "editor.follow-project-coding-conventions",
+    default: true,
+    description: "Whether what a project says in .editorconfig files about indentation, line breaks and saving goes before the editor's own settings.",
+};
+
 /// A setting that is on or off and that every open editor follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EditorSwitch {
@@ -206,6 +213,8 @@ pub(crate) enum EditorSwitch {
     ShowFileHealthIndicator,
     /// [`SHOW_ERRORS_IN_SCROLL_BAR`].
     ShowErrorsInScrollBar,
+    /// [`FOLLOW_PROJECT_CODING_CONVENTIONS`].
+    FollowProjectCodingConventions,
 }
 
 impl EditorSwitch {
@@ -237,6 +246,7 @@ impl EditorSwitch {
         Self::BoxSelection,
         Self::ShowFileHealthIndicator,
         Self::ShowErrorsInScrollBar,
+        Self::FollowProjectCodingConventions,
     ];
 
     /// Returns its setting.
@@ -268,6 +278,7 @@ impl EditorSwitch {
             Self::BoxSelection => &BOX_SELECTION,
             Self::ShowFileHealthIndicator => &SHOW_FILE_HEALTH_INDICATOR,
             Self::ShowErrorsInScrollBar => &SHOW_ERRORS_IN_SCROLL_BAR,
+            Self::FollowProjectCodingConventions => &FOLLOW_PROJECT_CODING_CONVENTIONS,
         }
     }
 
@@ -336,9 +347,15 @@ impl EditorView {
             let before = mem::replace(&mut this.followed_settings, settings);
             if before != settings {
                 this.apply_followed_settings(settings_context);
+                if before.is_on(EditorSwitch::FollowProjectCodingConventions) != settings.is_on(EditorSwitch::FollowProjectCodingConventions) {
+                    this.follow_conventions_option(settings_context);
+                }
                 this.measure_lines(settings_context);
                 if before.is_on(EditorSwitch::TrackChanges) != settings.is_on(EditorSwitch::TrackChanges) {
                     this.follow_change_tracking(settings_context);
+                }
+                if before.is_on(EditorSwitch::FollowProjectCodingConventions) != settings.is_on(EditorSwitch::FollowProjectCodingConventions) {
+                    this.follow_conventions_option(settings_context);
                 }
                 settings_context.notify();
             }
@@ -364,15 +381,14 @@ impl EditorView {
     pub(crate) fn apply_followed_settings(&mut self, app: &App) {
         let settings = self.followed_settings;
         self.take_over_line_spacing(app);
-        let own_indentation = self.own_indentation.filter(|_| settings.is_on(EditorSwitch::AdaptiveFormatting));
+        self.apply_conventions();
         let Ok(model) = self.model_mut() else { return };
         if settings.is_on(EditorSwitch::ShowStructureGuideLines) {
             model.show_structure_guides();
         } else {
             model.hide_structure_guides();
         }
-        let (tab_size, indent_size) = (model.settings().tab_size, model.settings().indent_size);
-        model.set_indentation(tab_size, indent_size, own_indentation.unwrap_or(Indentation::Spaces));
+
         model.set_rectangle_editing(if settings.is_on(EditorSwitch::BoxSelection) { RectangleEditing::Box } else { RectangleEditing::Carets });
         let surrounds = settings.is_on(EditorSwitch::SurroundSelections);
         model.set_typing_over_selection(if surrounds { TypingOverSelection::Surrounds } else { TypingOverSelection::Replaces });

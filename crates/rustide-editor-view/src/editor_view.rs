@@ -27,14 +27,16 @@ use rustide_editor::{
 use rustide_language::{DocumentDiagnostics, FormattingTrigger, LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_platform::{PathDestination, with_own_separators};
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
-use rustide_text::{Bias, ByteOffset, EncodingDetection, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
+use rustide_text::{
+    Bias, ByteOffset, CodingConventions, EncodingDetection, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion,
+};
 use rustide_user_interface::{
     ActiveTheme, CaretBlink, DocumentSave, DocumentSaveAs, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup,
     OpenSolutionSaves, ReadingTurns, RecoveredText, SaveTarget, SettingsRegistry, Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField,
     TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection, UnfinishedSaves, UnsavedText,
     WaitingAccess, drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
 };
-use rustide_workspace::{DocumentPlace, FileFingerprint, FileSave, RecoveredSave, TextFile, TextFileError};
+use rustide_workspace::{ConventionFiles, DocumentPlace, FileFingerprint, FileSave, RecoveredSave, TextFile, TextFileError};
 use serde_json::{Value, json};
 
 use crate::{
@@ -42,6 +44,7 @@ use crate::{
     change_tracking::ChangeTracking,
     classified_ranges::ClassifiedRanges,
     code_formatting::EditorFormatting,
+    coding_conventions::FollowedConventions,
     coming_back::{ComingBack, put_selections},
     compared_editor::next_version_text,
     comparison_summary::show_folded_caret,
@@ -113,7 +116,7 @@ pub struct EditorView {
     /// The document's file, or the identifier of a document that has none.
     path: PathBuf,
     /// The name of a document that has no file, or `None` when it has one.
-    new_name: Option<SharedString>,
+    pub(crate) new_name: Option<SharedString>,
     /// Whether the file is loading, failed to load, or is open.
     state: DocumentState,
     /// The view's focus handle.
@@ -176,15 +179,19 @@ pub struct EditorView {
     /// Whether the document is on screen, as the active one, so that its answers are kept up to date without anyone asking (SYNTAX-083).
     visibility: DocumentVisibility,
     /// Follows what the language services know, the edits of other documents, and the settings of the hints, of the marks, of the box about a symbol, of the
-    /// inheritance margin and of the navigation bar, and those that the editor follows by itself. The last one ends a command that formats when the
-    /// editor closes.
-    _subscriptions: [Subscription; 12],
+    /// inheritance margin and of the navigation bar, those that the editor follows by itself, and the files with coding conventions. The last one ends a
+    /// command that formats when the editor closes.
+    _subscriptions: [Subscription; 14],
     /// Loads the file.
     load_task: Option<Task<()>>,
     /// How the encoding of the file was found when it was opened, which goes on to count for this editor (ENCODING-006); `None` until then.
     pub(crate) detection: Option<EncodingDetection>,
     /// What the file was indented with when it was read, unless that could not be told (EDITOR-143).
     pub(crate) own_indentation: Option<Indentation>,
+    /// The coding conventions that the document follows, with what its file is written like by itself (CONVENTION-001).
+    pub(crate) conventions: FollowedConventions,
+    /// Reads the coding conventions again.
+    pub(crate) conventions_task: Option<Task<()>>,
     /// Closes when the save that was started last has ended. The next one waits for that.
     last_save: Option<Receiver<()>>,
     /// The fingerprint of the content that the file had when the document last read or wrote it, over which it can be saved without asking (OUTSIDE-040). A
@@ -530,6 +537,8 @@ impl EditorView {
                 load_task: None,
                 detection: None,
                 own_indentation: None,
+                conventions: FollowedConventions::default(),
+                conventions_task: None,
                 last_save: None,
                 disk_content: Arc::default(),
                 destination: None,
@@ -642,10 +651,11 @@ impl EditorView {
         }
     }
 
-    /// Returns what the file is written like, once it is open.
+    /// Returns what the file is written like, once it is open: the encoding that saving uses, and the line ending that it has by itself, whatever the coding
+    /// conventions say about new lines.
     pub(crate) fn written_as(&self) -> Option<WrittenAs> {
         match &self.state {
-            DocumentState::Ready { model, encoding } => Some((*encoding, model.line_ending())),
+            DocumentState::Ready { encoding, .. } => Some((*encoding, self.conventions.own().1)),
             DocumentState::Loading | DocumentState::Failed(_) => None,
         }
     }
@@ -655,11 +665,10 @@ impl EditorView {
         *self.disk_content.lock()
     }
 
-    /// Lets the file be written like `written_as` from now on.
-    pub(crate) fn set_written_as(&mut self, written_as: WrittenAs) {
-        if let DocumentState::Ready { model, encoding } = &mut self.state {
-            *encoding = written_as.0;
-            model.set_line_ending(written_as.1);
+    /// Lets saving use `encoding` from now on.
+    pub(crate) const fn set_encoding(&mut self, encoding: TextEncoding) {
+        if let DocumentState::Ready { encoding: used, .. } = &mut self.state {
+            *used = encoding;
         }
     }
 
@@ -698,6 +707,7 @@ impl EditorView {
         let detection = *self.detection.get_or_insert_with(|| SystemEncoding::detection(context));
         let pending = ReadingTurns::take(context, &path);
         self.coming_back.waits_to_be_shown = pending.is_in_line();
+        let has_conventions = self.has_conventions();
         let read = context.background_spawn(async move {
             let turn = pending.begin().await;
             let destination = match access.follow(&path) {
@@ -708,7 +718,8 @@ impl EditorView {
             // A save that was cut off is finished first, so that its text is the one that is read (FILECMD-042).
             let saves = RecoveredSave::of_file(&path);
             let file = TextFile::read_marked(&path, detection).map(|(file, fingerprint)| (ReadyText::from(file), fingerprint));
-            (Ok((destination, file, saves)), turn)
+            let conventions = has_conventions.then(|| ConventionFiles::conventions_of(&path));
+            (Ok((destination, file, saves, conventions)), turn)
         });
         let settings_loaded = if self.embedding.is_inside() { Task::ready(()) } else { SettingsRegistry::loaded(context) };
         self.load_task = Some(context.spawn(async move |view, task_context| {
@@ -717,7 +728,7 @@ impl EditorView {
             settings_loaded.await;
             let finished = view.update(task_context, |this, update_context| {
                 this.is_refused = result.is_err();
-                let file = result.and_then(|(destination, file, saves)| {
+                let file = result.and_then(|(destination, file, saves, conventions)| {
                     this.destination = Some(destination);
                     for save in saves {
                         UnfinishedSaves::report(update_context, save);
@@ -725,9 +736,9 @@ impl EditorView {
                     this.not_text = file.as_ref().err().filter(|error| matches!(error, TextFileError::NotText { .. })).map(TextFileError::reason);
                     let (text, fingerprint) = file.map_err(|error| error.to_string())?;
                     *this.disk_content.lock() = Some(fingerprint);
-                    Ok(text)
+                    Ok((text, conventions))
                 });
-                this.finish_load(file, update_context);
+                this.show_read_text(file, update_context);
             });
             if let Err(error) = finished {
                 tracing::debug!(%error, "an editor closed before its file loaded");
@@ -745,8 +756,13 @@ impl EditorView {
         self.load_error().map(|_| self.failed_reading_count)
     }
 
-    /// Shows the file read, or why it could not be.
+    /// Shows a text, or why there is none. Its coding conventions are those known last, until they are read again.
     pub(crate) fn finish_load(&mut self, result: Result<ReadyText, String>, context: &mut Context<'_, Self>) {
+        self.show_read_text(result.map(|text| (text, None)), context);
+    }
+
+    /// Shows the file read, with its coding conventions when they were read, or why it could not be.
+    fn show_read_text(&mut self, result: Result<(ReadyText, Option<CodingConventions>), String>, context: &mut Context<'_, Self>) {
         self.load_task = None;
         // The language service sees one document per file (PEEK-006): an embedded editor shows the text of whoever has the file open, and gives way to a
         // document that opens it.
@@ -762,10 +778,12 @@ impl EditorView {
         // A version in a comparison can be another text later, which must not have the number of this one. A document that is read again goes on after the
         // versions that it had, so that whoever still knows one of them never takes the new text for it.
         let version = if self.shows_version() { next_version_text() } else { self.version_after_all().unwrap_or_default() };
-        self.own_indentation = result.as_ref().ok().and_then(|file| file.indentation);
-        let opened = result.map(|file| {
-            let line_ending = file.line_ending.unwrap_or_else(LineEnding::of_system);
-            let mut model = EditorModel::of_snapshot(file.snapshot.at_version(version), line_ending, EditorSettings::default());
+        self.own_indentation = result.as_ref().ok().and_then(|(file, _)| file.indentation);
+        let mut has_read_conventions = false;
+        let opened = result.map(|(file, conventions)| {
+            has_read_conventions = conventions.is_some();
+            self.conventions = self.conventions.of_text(&file, conventions.filter(|_| self.has_conventions()));
+            let mut model = EditorModel::of_snapshot(file.snapshot.at_version(version), self.conventions.own().1, EditorSettings::default());
             model.set_indentation_provider(self.indentation_provider.clone());
             model.set_bracket_pairs(self.bracket_pairs);
             model.set_opening_brace_style(self.opening_brace_style);
@@ -781,6 +799,10 @@ impl EditorView {
         }
         self.show_opened_text(opened, None, context);
         self.scroll_to_returning_place();
+        if !has_read_conventions {
+            // The option can have been switched on meanwhile.
+            self.read_conventions(context);
+        }
         self.give_text_to_embedded(context);
     }
 
@@ -863,6 +885,7 @@ impl EditorView {
         if let Ok(model) = self.model_mut() {
             model.mark_saved_at(written.text.point);
         }
+        self.note_written(written.text.encoding, context);
         self.change_tracking_loaded(context);
         self.change_tracking.note_saved(written.text.snapshot);
         self.follow_change_tracking_after_save(context);
@@ -910,6 +933,7 @@ impl EditorView {
         Self::release_embedded_on(&old_path, context);
         self.take_file_from_embedded(context);
         self.take_language_of_path(context);
+        self.read_conventions(context);
     }
 
     /// Takes over what the language of the document's path gives an editor, and takes away what the language before has found in the text.
@@ -1006,7 +1030,7 @@ impl EditorView {
     }
 
     /// Follows what changes outside the document, while the returned subscriptions are kept.
-    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 12] {
+    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 14] {
         [
             Self::follow_knowledge(context),
             Self::follow_host_stops(context),
@@ -1019,6 +1043,8 @@ impl EditorView {
             Self::follow_navigation_setting(context),
             Self::follow_editor_settings(context),
             Self::follow_open_rename(context),
+            Self::follow_convention_files(context),
+            Self::follow_window_activation(context),
             context.on_release(Self::let_go),
         ]
     }
@@ -1828,6 +1854,7 @@ impl EditorView {
                     saved.mark_saved_at(point);
                 }
                 this.change_tracking.note_saved(saved_snapshot);
+                this.note_written(encoding, update_context);
                 this.follow_change_tracking_after_save(update_context);
                 update_context.notify();
                 DocumentSave::Saved
@@ -1975,7 +2002,7 @@ impl EditorView {
         };
         let state = self.with_quick_actions(self.with_invisible_characters(with_selection_count(state, self.model())), app);
         let state = self.with_change_tracking(self.with_fading(self.with_diagnostics(self.with_inheritance(self.with_context_menu(state, app)), app)));
-        self.with_text_drag(self.with_peek_view(self.with_split(state), app), app)
+        self.with_text_drag(self.with_peek_view(self.with_split(self.with_coding_conventions(state)), app), app)
     }
 
     /// Returns `state` with the inheritance margin's fields added (INHERIT-041).
@@ -2376,6 +2403,10 @@ impl rustide_user_interface::DocumentView for EditorView {
         self.is_dirty() || self.draws_other_name()
     }
 
+    fn prepare_save(&mut self, context: &mut Context<'_, Self>) -> Option<Task<Result<(), String>>> {
+        self.tidy_before_saving(context)
+    }
+
     fn save(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
         let saving = self.start_save(None, context);
         context.background_spawn(async move {
@@ -2407,6 +2438,9 @@ impl rustide_user_interface::DocumentView for EditorView {
     }
 
     fn set_visibility(&mut self, visibility: DocumentVisibility, context: &mut Context<'_, Self>) {
+        if (self.visibility, visibility) == (DocumentVisibility::Hidden, DocumentVisibility::Shown) {
+            self.read_conventions(context);
+        }
         self.visibility = visibility;
         self.show_or_hide_embedded(visibility, context);
         match visibility {
