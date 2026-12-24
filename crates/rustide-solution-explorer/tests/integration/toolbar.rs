@@ -4,7 +4,7 @@
 use gpui::{Modifiers, VisualTestContext, px, size};
 use rustide_commands::CommandOutcome;
 use rustide_theme::Theme;
-use rustide_user_interface::to_color;
+use rustide_user_interface::{StatePart, to_color};
 use serde_json::{Value, json};
 
 use crate::search_shell::{SearchShell, bounds_of, click};
@@ -73,6 +73,14 @@ fn has_separator_after(window: &mut VisualTestContext, command: &str) -> bool {
     })
 }
 
+/// Returns the key of the project whose row has the text `text`, not of a reference to it, or of the first row with that text when no project has it.
+fn project_or_first_key(shell: &SearchShell, text: &str) -> String {
+    let is_project = |row: &Value| row.get("kind").and_then(Value::as_str).is_some_and(|kind| kind.starts_with("Project("));
+    let rows = shell.rows_in_parts_of(StatePart::MAXIMUM_COUNT);
+    let project = rows.iter().find(|row| row.get("text") == Some(&json!(text)) && is_project(row));
+    project.and_then(|row| row.get("key")).and_then(Value::as_str).map_or_else(|| shell.key(text), str::to_owned)
+}
+
 /// Covers SETOOL-021 and SETOOL-009: every button is higher than it is wide, and the box of File Nesting, which is on, is around its icon and not its arrow.
 #[test]
 fn render_when_a_solution_is_open_should_draw_buttons_of_one_height_and_a_checked_box_around_the_icon() {
@@ -119,7 +127,7 @@ fn select_node_when_the_kind_of_the_row_changes_should_show_show_all_files_and_r
 
     for (row, has_show_all_files, has_refresh) in cases {
         // Act
-        let outcome = shell.run_on("solution-explorer.select-node", row);
+        let outcome = shell.run("solution-explorer.select-node", &[("node", &project_or_first_key(&shell, row))]);
 
         // Assert
         let mut expected = vec!["solution-explorer.switch-views", "solution-explorer.pending-changes-filter", "solution-explorer.sync-with-active-document"];

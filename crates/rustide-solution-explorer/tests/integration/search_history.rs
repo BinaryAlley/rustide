@@ -899,12 +899,15 @@ fn render_when_the_search_is_cleared_should_keep_the_buttons_until_the_solution_
 
     // Assert
     let after_clearing = BUTTONS.map(|selector| window.debug_bounds(selector).is_some());
+    let switch_views = bounds_of(&mut window, SWITCH_VIEWS_BUTTON);
     let solution = shell.solution.clone();
     solution.update(&mut shell.context, SolutionService::close);
     shell.context.run_until_parked();
     let after_closing = BUTTONS.map(|selector| window.debug_bounds(selector).is_some());
     assert_eq!((after_clearing, after_closing), ([true; 3], [false; 3]));
-    assert_eq!(bounds_of(&mut window, SWITCH_VIEWS_BUTTON), switch_views_before);
+    assert_eq!(switch_views.left() - switch_views_before.left(), switch_views.size.width * 3.0, "the three keep their places");
+    let first_button = bounds_of(&mut window, "solution-explorer.properties-button");
+    assert_eq!(first_button.origin, switch_views_before.origin, "the three leave no gap: what is there without a solution begins at the left end again");
 }
 
 /// Covers SETOOL-018, SESEARCH-009, SESEARCH-096 and SESEARCH-097: a click does what the command does, and the box follows with its text and its cross.
