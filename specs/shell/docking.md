@@ -203,8 +203,9 @@ questions.
   How the tab looks and where it goes among the other tabs is in DOCK-039 to DOCK-041; what happens to the freed
   room is in DOCK-042.
 - **DOCK-033** — **Showing an auto-hidden window.** Clicking its tab slides the window into view and gives it the focus
-  (public documentation). So does giving it the focus by other means, such as its shortcut or the View menu. When it
-  loses the focus, it slides out of view again (public documentation). Clicking the tab of the window that is already
+  (public documentation). So does giving it the focus by other means, such as its shortcut or the View menu. When the
+  user goes on in a document or in another tool window, it slides out of view again (public documentation; DOCK-061 has
+  the details). Clicking the tab of the window that is already
   slid into view slides it back in, collapsing it; a click on another auto-hide tab shows that other window instead
   (operator, 2026-12-22). A press on an auto-hide tab is not a click outside the slid-out window, and it moves the
   focus nowhere, so the window that is out keeps the focus and stays out until the click is handled; otherwise the
@@ -214,6 +215,22 @@ questions.
     `docking.show-auto-hidden-windows-on-hover` (options page, "Show auto-hidden windows on mouse over"), **off by
     default** (operator, 2026-12-18), which agents may change.
   - On, moving the pointer onto the tab does the same as a click (public documentation), the focus included (decision).
+- **DOCK-061** — **What slides a window back, and what does not** (observed 2026-12-23, answer 26; before, every press of
+  the mouse outside the window slid it back).
+  - It slides back on a press in the area that holds the documents and the docked tool windows, such as on the text of a
+    document or on the title bar of a docked tool window, which has the focus then; on Esc, which goes to the active
+    document (DOCK-059); and on a click on its own tab (DOCK-033).
+  - It stays in view, with the focus, while a menu of the menu bar is open and after Esc has closed that; on a click on an
+    empty part of the toolbar row; on a click on the bare part of a strip, beside the tabs; while the pointer rests on
+    another tab of the strip (DOCK-033 has the setting that changes this); and while the main window is resized
+    (DOCK-060).
+  - After a click on its own tab the focus is in the main window and not in the document, so that the next keys change no
+    text. Shortcuts work.
+  - A window that came into view without the focus (BUILD-050) follows the same rules.
+- **DOCK-062** — **Closing a window slid into view and getting it back** (observed 2026-12-23, answer 30). Its close button
+  closes that window only, whatever OPTENV-022 says, and its tab leaves the strip; the other windows of its hidden group
+  keep their tabs, and none of them comes into view. Its command in the View menu brings it back hidden at the same edge,
+  with its tab at the same place among the others, and slid into view at the size it had (DOCK-060), with the focus.
 - **DOCK-034** — While an auto-hidden window is slid into view, its pin docks it again, so that it stays visible
   (public documentation: the slid-out window can be pinned to stay fully visible). Until then its title bar shows the
   pin lying on its side (DOCK-002), and afterwards the upright one.
@@ -338,7 +355,9 @@ questions.
   can run it too, as it changes nothing but the focus.
 - **DOCK-044** — **When what has the focus goes away** (decision, 2026-12-19): a tool window that is closed, slides back or whose
   floating window closes, and the last document, too. The focus then goes to the active document, otherwise to the main
-  window, so that every shortcut works at once. When nothing had the focus before, nothing takes it.
+  window, so that every shortcut works at once. When nothing had the focus before, nothing takes it. *Revised
+  (2026-12-24, observed, answer 26; before, this held for every way to slide back):* after a click on the tab of the window
+  slid into view the focus goes to the main window, also when a document is open (DOCK-061).
 - **DOCK-045** — **Shortcuts work in floating windows** as in the main window, for every command that is not bound to one
   place such as the editor's text (decision, 2026-12-19).
 

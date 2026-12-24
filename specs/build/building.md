@@ -204,8 +204,8 @@ build specs are in [shared-behavior.md](shared-behavior.md).
   it (public documentation: an option; that it is on is a decision, shared-behavior.md, open question 1). An auto-hidden
   Output window slides out and stays auto-hidden: neither its pin nor anything else about its place changes (operator,
   2026-12-19). The keyboard focus stays where it is (BUILDBASE-004), so the user can go on typing while it is out. It
-  stays out, also after the build has ended, until the user presses the mouse outside it or another window takes its
-  place; typing does not slide it in (decision). The build of a test run chooses the output and shows no window
+  stays out, also after the build has ended, until the user goes on elsewhere with the mouse (DOCK-061) or another window
+  takes its place; typing does not slide it in (decision). The build of a test run chooses the output and shows no window
   (TESTEXP-032 of [../test/test-explorer.md](../test/test-explorer.md)).
 - **BUILD-051** (stage 1) — **When a build fails**, the Error List is shown (public documentation: on by default, only
   if a project failed). When it succeeds, with warnings too, or is cancelled, no window is shown (public documentation
