@@ -58,7 +58,7 @@ about application domains and partial trust, which only the old .NET Framework h
   | General | Suppress JIT optimization on module load (Managed only) | check box in a list (new) | off | — | easier to debug, slower to run | `debug.suppress-optimization` (OPTDEBUG-023) |
   | General | Prevent using precompiled images on module load (Managed only, resets on restart) | check box in a list (new) | off | — | — | `debug.prevent-precompiled-code` (OPTDEBUG-023) |
   | General | Step over properties and operators (Managed only) | check box in a list (new) | on | — | — | `debug.step-over-properties` (OPTDEBUG-024) |
-  | General | Enable property evaluation and other implicit function calls | check box in a list (new) | on | — | the variables windows run code of the program to show values | planned: there are no variables windows |
+  | General | Enable property evaluation and other implicit function calls | check box in a list (new) | on | — | the variables windows run code of the program to show values | planned: the debugger cannot switch it off (VARIABLES-071) |
   | General | ↳ Call string-conversion function on objects in variables windows | check box in a list (new) | on | depends on the one above (inferred) | shows an object as its text instead of its type; for C# only | planned: as the one above |
   | General | Enable source server support | check box in a list (new) | off | — | fetches sources from a server named by the symbol file | planned: Rustide fetches no sources |
   | General | ↳ Print source server diagnostic messages to the Output window | check box in a list (new) | off, disabled | depends on "Enable source server support" | — | planned: as the one above |
@@ -69,7 +69,7 @@ about application domains and partial trust, which only the old .NET Framework h
   | General | Highlight entire source line for breakpoints and current statement (C++ only) | check box in a list (new) | off | — | — | left out: C++ only |
   | General | Require source files to exactly match the original version | check box in a list (new) | on | — | asks for the right file when the source is not the one that was built | `debug.require-matching-source` (OPTDEBUG-025) |
   | General | Redirect all Output window text to the Immediate window | check box in a list (new) | off | — | — | planned: there is no Immediate window |
-  | General | Show raw structure of objects in variables windows | check box in a list (new) | off | — | ignores all views made for a type | planned: there are no variables windows |
+  | General | Show raw structure of objects in variables windows | check box in a list (new) | off | — | ignores all views made for a type | planned: there are no views made for a type, so the raw structure is always shown (VARIABLES-065) |
   | General | Enable JavaScript debugging for ASP.NET in the browser | check box in a list (new) | off | — | — | left out: Rustide debugs no scripts |
   | General | Load dll exports (Native only) | check box in a list (new) | off | — | — | left out: native only |
   | General | Ignore GPU memory access exceptions if the data written didn't change the value | check box in a list (new) | off | — | — | left out: Rustide debugs no GPU code |

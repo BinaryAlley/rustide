@@ -764,6 +764,13 @@ controls named. THEMEDARK-483 to THEMEDARK-499 are kept for this feature and not
 - **THEMEDARK-642** — Search box of Exception Settings: 776 px, narrower when there is less room (observed). The line for
   the name of a type is as tall as the toolbar, and its text box is 400 px wide (decision).
 
+### Variables windows
+
+- **THEMEDARK-700** (VARIABLES-002) — Columns of Locals and Autos: Name 618 px (observed), Value 930 px, half of the width of the observed
+  window (inferred), Type the rest.
+- **THEMEDARK-701** (VARIABLES-006) — The value that changed keeps the color of THEMEDARK-311 in a selected row (decision).
+- **THEMEDARK-702** (VARIABLES-003) — Toolbar: search box 222 px, box of the search depth 40 px (observed).
+
 ### Containers window
 
 Observed in the operator's captures of 2026-12-22 (CONTAINERS-003, CONTAINERS-004). THEMEDARK-508 to THEMEDARK-539 are

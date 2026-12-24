@@ -167,6 +167,77 @@ Observed 2026-12-25 with a console program of our own; the captures named are ke
 - **VARIABLES-052** (stage 1) — Commands open a row, evaluate an expression and set a value, also headless and through
   MCP. Evaluating and setting need the permission of DEBUGRUN-073.
 
+### Decisions for stage 1
+
+These say what the requirements above leave open, for Locals and Autos, and what the pinned debugger cannot do (tried,
+2026-12-24 and 2026-12-25).
+
+- **VARIABLES-060** (stage 1) — **The current frame** is the newest one of the pause until the user chooses another, and
+  the newest again at the next pause. Locals and Autos follow it (decision). What comes for an earlier pause or an earlier
+  frame is dropped (AGENTS.md rule 25). Nothing in Rustide lets the user choose a frame yet: the list of the toolbar
+  (DEBUGRUN-011) and the Call Stack will.
+- **VARIABLES-061** (stage 1) — **When what is fetched** (decision). The variables of the current frame are fetched at
+  each pause, also while no window shows them. The members of a value are fetched when its row is opened, and again at the
+  next pause for a row that is still open. They come 100 at a time. While there are more, the last row below the value
+  says how many of them are shown, and opening it fetches the next 100. A row that was opened so far is fetched so far
+  again at the next pause. Nothing waits for an answer.
+- **VARIABLES-062** (stage 1) — **While something is fetched** (decision): the rows of the pause before stay in their
+  place, dimmed, until the new ones are there, each opened value by itself. Without earlier rows there is one that says
+  "Loading...". When the debugger refuses, a row says why in its place; for all variables of the frame it is the text in
+  place of rows.
+- **VARIABLES-063** (stage 1) — **Which row is the same** from pause to pause (decision): the one with the same name below
+  the same row, and of several with one name, such as variables of blocks beside each other, the one at the same place
+  among them. That decides which rows stay open and selected, and what has changed (VARIABLES-006): the text of the value
+  is another one than at the pause before. A row that was not known then is not red. All of it ends with the method: when
+  the current frame is in another method or file, all rows are closed and none is red. When another frame of the same
+  pause is chosen, none is red either, but in the same method the open rows stay open.
+- **VARIABLES-064** (stage 1) — **What Autos takes** (decision): from the variables of Locals, in their order, those whose
+  names stand in the statement that the current frame is at or in the one before it in the file, with `this` where that
+  word stands there, and `$exception` always. A name behind a dot is that of a member and does not count. The braces of a
+  block are no statements here. The text is that of the open document. While the file is not open as a text whose
+  statements Rustide knows, Autos says so in place of rows. A field that is used without `this` is not listed.
+- **VARIABLES-065** (stage 1) — **What the debugger does not tell** (tried), and Rustide therefore does not show (AGENTS.md
+  rule 30): what a call returned in the last step (VARIABLES-010), which members are private and whether one is a property
+  or a field (VARIABLES-004), "Non-Public members", the text of an object and the count of a collection (VARIABLES-005).
+  An object shows its type in braces. Every variable of the frame has the icon of a variable, and every member that of a
+  field. A member whose code fails or takes too long has the value `<error>`, in the words of the debugger.
+- **VARIABLES-066** (stage 1) — **Hexadecimal Display** (decision) shows whole numbers and the number of a character with
+  `0x` and as many digits as the type has, such as `0x0000000c` for an `int` of 12, and a negative one as its bits. It
+  holds for all windows and is kept as the setting `debug.hexadecimal-display`, off at first. Rustide converts the text;
+  the debugger is asked nothing, so nothing turns red.
+- **VARIABLES-067** (stage 1) — **Keys and mouse** (decision, as in other trees of Rustide): a click selects, with Ctrl and
+  Shift several; a click on the triangle, a double click, Enter, Right and Left open and close a row. **Copy** puts a line
+  for each selected row on the clipboard, in the order of the list, with name, value and type separated by tabs; **Copy
+  Value** the values alone. Values are copied whole, also where the row cuts them off. **Collapse Parent** closes the row
+  that the selected one is below, and selects it.
+- **VARIABLES-068** (stage 1) — **What is kept** (decision): the columns of all variables windows as one setting,
+  `debug.variables-columns`. Open rows and what is selected are not kept over a session. Both windows are closed at
+  first, below the documents, and open in the arrangement of debugging sessions (DEBUGRUN-003).
+- **VARIABLES-069** (stage 1) — **Commands** (decision). They work without a window. `window` is `locals` or `autos`, or
+  left out for the one that a command named or a person used last, at first Locals.
+
+  | Id | Arguments | What it does | An agent needs |
+  |---|---|---|---|
+  | `view.locals`, `view.autos` | | shows the window | nothing |
+  | `variables.select-row` | `row`, `selection`, `window` | selects the row with this `id` of the state: `only`, `toggle` or `range` | Read Program Output |
+  | `variables.toggle-row` | `row`, `window` | opens or closes the row, or fetches the next 100 | Read Program Output and Run Programs |
+  | `variables.select-all` | `window` | selects all rows | Read Program Output |
+  | `variables.collapse-parent` | `window` | Collapse Parent | Read Program Output |
+  | `variables.copy`, `variables.copy-value` | `window` | Copy, Copy Value | Read Program Output |
+  | `variables.toggle-hexadecimal` | | turns Hexadecimal Display around | nothing |
+  | `variables.move-column`, `variables.set-column-width` | as LISTCOL-011 | arrange the columns | nothing |
+
+  The rows of the context menu and the controls of the toolbar that belong to later stages are there and not implemented
+  (AGENTS.md rule 30).
+- **VARIABLES-070** (stage 1) — **States** (decision): `debug.locals` and `debug.autos`, each a long one. Always: `isShown`,
+  the `toolbar`, the `columns` and `columnWidths`, and `isHexadecimal`. The rest is what a program holds and as sensitive as
+  what it writes (DEBUGRUN-082): `rows`, each with `id`, `level`, `name`, `value`, `type`, `isChanged`, `isDimmed`,
+  `isSelected`, and `isExpanded` when it can be opened; `rowCount`, `firstRow`, the `message` in place of rows, and the
+  `contextMenu`. An agent without **Read Program Output** gets `withheld` in place of all of these.
+- **VARIABLES-071** (stage 1) — **Opening a row runs code of the program** (VARIABLES-050): the debugger runs its properties.
+  That is why an agent needs Run Programs for it, next to the permission to read. The debugger has no switch for it, so
+  the options for property evaluation and string conversion of OPTDEBUG-001 stay unavailable (tried).
+
 ## Measurements
 
 Sizes are screen pixels at 100%, measured on captures.
@@ -198,3 +269,4 @@ Sizes are screen pixels at 100%, measured on captures.
 2. What do the windows show while the program runs?
    **Observed 2026-12-25:** the last rows, dimmed; see VARIABLES-089. Captures 2026-12-25-03-17-00.png and
    2026-12-25-03-17-02.png.
+3. Which text do Copy and Hexadecimal Display of the product give (VARIABLES-066, VARIABLES-067)?
