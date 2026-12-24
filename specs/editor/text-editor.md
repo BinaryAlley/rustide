@@ -606,7 +606,10 @@ All keys below are the documented defaults of the General profile (public docume
   the selection (replacement inferred).
 - **EDITOR-065** — Backspace deletes the character before the caret, Delete the character after it; with a non-empty
   selection, either deletes the selection (inferred). Ctrl+Backspace deletes to the start of the word, Ctrl+Delete to
-  its end.
+  its end. *Revised (observed 2026-12-23, question 38):* Ctrl+Delete deletes up to where the next word or sign begins:
+  the rest of the word or run of signs after the caret, if any, and the spaces and tabs after it. The line break after
+  them stays. With the caret at the end of a line it deletes the line break and the next line's indentation; when that
+  line is empty or blank, its own line break stays (inferred). All text fields do the same (TEXTFIELD-001).
 - **EDITOR-066** — Enter breaks the line at the caret. The new line is indented like the line above (public
   documentation: "Block" indenting matches the previous line; "Smart" indenting by language comes with language
   support). *Revised (operator, 2026-12-18):* the new line gets no white space; its caret stands at the indentation
@@ -1301,4 +1304,4 @@ captured item. Single-pixel samples as above.
     In a C# file the same: with the caret before `total` in `int total = 0;` it left `int = 0;`. Captures
     2026-12-23-23-04-14.png (before), 2026-12-23-23-04-31.png (first row), 2026-12-23-23-04-43.png (the first seven),
     2026-12-23-23-04-47.png (the last), 2026-12-23-23-05-13.png and 2026-12-23-23-05-15.png (C#).
-    *Differs from EDITOR-065*, in which Ctrl+Delete deletes to the end of the word.
+    EDITOR-065 says so since 2026-12-24; before, it had Ctrl+Delete delete to the end of the word.
