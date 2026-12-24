@@ -67,8 +67,12 @@ does not include.
 - **SETOOL-008** — **Show All Files** is a toggle. When on, the tree also shows files and folders on disk that the
   project does not include (public documentation). (How they look is an open question.)
 - **SETOOL-009** — **File Nesting** is a toggle with a dropdown. While file nesting is on, the button is drawn in its
-  checked state: a lighter fill and a one-pixel accent-colored border around the icon and its dropdown arrow. Its
-  dropdown chooses the nesting settings (see `file-nesting.md`).
+  checked state: a lighter fill and a one-pixel accent-colored border around the icon, but not its dropdown arrow. Its
+  dropdown chooses the nesting settings (see `file-nesting.md`). *Revised (observed 2026-12-23):* the arrow is outside the
+  box.
+- **SETOOL-021** — **Look of the buttons.** Each button is 22 px wide, with an arrow wider, and 24 px high with its 1 px
+  border. Under the pointer, pressed, checked, and checked under the pointer they look as MAINWIN-040, MAINWIN-043 and
+  MAINWIN-052 say (observed 2026-12-23).
 - **SETOOL-010** — **Switch Views** switches between the solution view and the other available views (public
   documentation names the folder view). In milestone 1 the folder view is in the backlog; the button is shown and
   marked unsupported (AGENTS.md rule 30) until it lands.
@@ -155,7 +159,7 @@ the PNG captures.
 |---|---|---|
 | Toolbar band height (title bar bottom to search box top) | about 31 px | pixel rows, docked capture |
 | Icon size | 16 × 16 px | extent of drawn icons |
-| Checked button box (File Nesting) | 22 × 22 px including its 1 px border, wider when the dropdown arrow is included | pixel rows and columns |
+| Button box, also the checked one of File Nesting | 22 × 24 px including its 1 px border, without the dropdown arrow | pixel rows and columns, 2026-12-23 |
 | Checked button fill, Dark | #2E2E2E | pixel sample |
 | Checked button border, Dark | #7160E8 (accent) | pixel sample |
 | Separator, Dark | #3D3D3D, 1 px wide, 20 px tall, vertically centered | pixel column |

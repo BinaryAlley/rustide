@@ -117,15 +117,17 @@ fn point_at(window: &mut VisualTestContext, position: Point<Pixels>) {
     });
 }
 
-/// Returns whether the button of `command` in `window` is drawn as one that can be used: it gets a box under the pointer.
+/// Returns whether the button of `command` in `window` is drawn as one that can be used: it gets a box under the pointer, a darker one when
+/// it is checked (THEMEDARK-125).
 fn looks_enabled(window: &mut VisualTestContext, command: &str) -> bool {
     let bounds = bounds_of(window, button(command));
-    let fill = to_color(Theme::dark().colors.highlight_fill);
+    let colors = Theme::dark().colors;
+    let fills = [colors.highlight_fill, colors.toolbar_checked_hover_fill].map(to_color);
     point_at(window, bounds.center());
     let (quads, scale_factor) = window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));
     point_at(window, point(px(1.0), px(1.0)));
     let around = bounds.scale(scale_factor);
-    quads.iter().any(|quad| quad.background.as_solid() == Some(fill) && around.contains(&quad.bounds.center()))
+    quads.iter().any(|quad| quad.background.as_solid().is_some_and(|fill| fills.contains(&fill)) && around.contains(&quad.bounds.center()))
 }
 
 /// Covers FINDFILES-073 and THEMEDARK-103: each window draws its own buttons as those that it can use.

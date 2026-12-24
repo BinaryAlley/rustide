@@ -27,5 +27,6 @@ mod source_control_shell;
 mod startup_mark;
 mod startup_project;
 mod state_parts;
+mod toolbar;
 mod tree_keys;
 mod undo_redo;

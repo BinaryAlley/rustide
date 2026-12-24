@@ -284,6 +284,11 @@ Fills and lines are single-color pixel runs and exact; text is the darkest sampl
 
 - **THEMEDARK-103** — Toolbar button under the pointer: fill #3D3D3D, 1 px border #707070 (the values of the
   highlighted menu row, THEMEDARK-048). Divider between a split button's two parts: #666666.
+- **THEMEDARK-124** — Toolbar button while it is pressed: fill #2E2E2E, 1 px border #707070, checked or not (observed
+  2026-12-23 on the Solution Explorer's toolbar for a button that is not checked; the same for a checked one is a
+  decision). A button with an arrow looks pressed as a whole (decision).
+- **THEMEDARK-125** — Checked toolbar button (THEMEDARK-007) under the pointer: fill #333333, 1 px border #707070 (observed
+  2026-12-23, same toolbar).
 - **THEMEDARK-104** — Toolbar button with its drop-down list open: fill #2E2E2E (the menu fill, THEMEDARK-020), 1 px
   border #707070 on its top, left and right sides. The list below it uses the menu colors (THEMEDARK-020 to
   THEMEDARK-025).
@@ -999,7 +1004,8 @@ The wavy lines of DIAG-024. The lines under errors and warnings have colors of t
 
 1. Please capture the hover and pressed states of a toolbar button, a menu item, a tree row and a tab, so their colors
    can be measured. *Partly answered (2026-12-18):* a toolbar button under the pointer and with its drop-down open,
-   THEMEDARK-103 and THEMEDARK-104; a toolbar button held down with the mouse is still not captured.
+   THEMEDARK-103 and THEMEDARK-104; (2026-12-23) a toolbar button held down with the mouse and a checked one under the
+   pointer, THEMEDARK-124 and THEMEDARK-125.
 2. Answered (2026-12-18): THEMEDARK-016 with focus, THEMEDARK-122 without.
 3. Answered (2026-12-18): THEMEDARK-114 to THEMEDARK-116.
 4. Please give the UI font name and size (Tools > Options shows the environment font; the OS shows the system font),

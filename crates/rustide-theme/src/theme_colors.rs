@@ -33,6 +33,10 @@ pub struct ThemeColors {
     pub separator: ThemeColor,
     /// The fill of a checked toolbar button.
     pub toolbar_checked_fill: ThemeColor,
+    /// The fill of a checked toolbar button under the pointer (THEMEDARK-125).
+    pub toolbar_checked_hover_fill: ThemeColor,
+    /// The fill of a toolbar button while it is pressed (THEMEDARK-124).
+    pub toolbar_pressed_fill: ThemeColor,
     /// The search box's fill.
     pub search_box_fill: ThemeColor,
     /// The search box's border.

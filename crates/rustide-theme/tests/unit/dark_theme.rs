@@ -717,9 +717,12 @@ fn dark_theme_when_called_should_draw_the_containers_window_with_its_measured_va
 
 /// Covers SESEARCH-006, SESEARCH-007, SESEARCH-011, SESEARCH-012, SESEARCH-014, SESEARCH-043, SESEARCH-046 and SESEARCH-068.
 #[test]
-fn dark_theme_when_called_should_color_the_solution_explorer_search_with_its_measured_values() {
+fn dark_theme_when_called_should_color_the_solution_explorer_toolbar_and_search_with_their_measured_values() {
     // Arrange
-    let cases: [(&str, ColorToken, ThemeColor); 21] = [
+    let cases: [(&str, ColorToken, ThemeColor); 24] = [
+        ("THEMEDARK-007 checked button", |colors| colors.toolbar_checked_fill, ThemeColor::rgb(0x2E, 0x2E, 0x2E)),
+        ("THEMEDARK-124 pressed button", |colors| colors.toolbar_pressed_fill, ThemeColor::rgb(0x2E, 0x2E, 0x2E)),
+        ("THEMEDARK-125 checked button under the pointer", |colors| colors.toolbar_checked_hover_fill, ThemeColor::rgb(0x33, 0x33, 0x33)),
         ("THEMEDARK-011 box fill, empty and at rest", |colors| colors.search_box_fill, ThemeColor::rgb(0x38, 0x38, 0x38)),
         ("THEMEDARK-012 box border", |colors| colors.search_box_border, ThemeColor::rgb(0x42, 0x42, 0x42)),
         ("THEMEDARK-013 placeholder", |colors| colors.text_secondary, ThemeColor::rgb(0xD6, 0xD6, 0xD6)),

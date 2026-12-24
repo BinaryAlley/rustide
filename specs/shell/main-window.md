@@ -165,6 +165,12 @@ over it and its tooltip open, and with its drop-down list open). They hold for e
   fill and 1 px border of MAINWIN-040 over its 22 × 24 px, without a divider (inferred from the split button). A
   disabled button does not change under the pointer (inferred; capture: the disabled Navigate Forward next to the
   hovered Navigate Backward is unchanged).
+- **MAINWIN-052** — **Pressed and checked buttons.** While the mouse button is held down on an enabled button, it has the look
+  of THEMEDARK-124. A checked button has that of THEMEDARK-007, and under the pointer that of THEMEDARK-125. In a button with
+  an arrow the checked box is around the glyph part only, not the arrow; under the pointer and pressed there is one box around
+  both parts, with the line of MAINWIN-040 between them, also when the arrow runs no command of its own. While its list is
+  open, a checked button looks as MAINWIN-041 says (decision). Observed 2026-12-23 on the Solution Explorer's toolbar; it
+  holds for every toolbar, as MAINWIN-040 to MAINWIN-043 do (decision).
 - **MAINWIN-044** — The toolbar's second group, New Project, Open File, Save Selected Items and Save All, is specified
   in [file-commands.md](file-commands.md) (FILECMD-001 to FILECMD-041). Its New Project button, captured with its list
   open (2026-12-18), has the same size and open look as Navigate Backward, which confirms MAINWIN-041 for a second

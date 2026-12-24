@@ -899,9 +899,9 @@ impl SolutionExplorer {
         let mut items = Vec::new();
         if self.search.history().has_searches() {
             let buttons = [
-                ToolbarButton::new(BACK, "navigate-backward", "Back to the previous view").with_disabled_icon("navigate-backward-disabled"),
-                ToolbarButton::new(FORWARD, "navigate-forward", "Forward to the next view").with_disabled_icon("navigate-forward-disabled"),
-                ToolbarButton::new(HOME, "home", "Show the whole solution"),
+                toolbar_button(BACK, "navigate-backward", "Back to the previous view").with_disabled_icon("navigate-backward-disabled"),
+                toolbar_button(FORWARD, "navigate-forward", "Forward to the next view").with_disabled_icon("navigate-forward-disabled"),
+                toolbar_button(HOME, "home", "Show the whole solution"),
             ];
             items.extend(buttons.map(|button| ToolbarItem::Button(button.keeping_focus())));
         }
@@ -1072,26 +1072,29 @@ fn add_project(explorer: &Entity<SolutionExplorer>, adding: CommandId, arguments
     }
 }
 
+/// Returns a button of the toolbar with the icon `icon` that runs `command`, with the tooltip `tooltip`, as high as they all are (SETOOL-021).
+fn toolbar_button(command: CommandId, icon: &'static str, tooltip: &'static str) -> ToolbarButton {
+    ToolbarButton::new(command, icon, tooltip).with_row_height()
+}
+
 /// Returns the toolbar's buttons and separators that are always there, in the order they are drawn (SETOOL-001 to SETOOL-005, GITLINK-024).
 fn usual_toolbar_items(is_pending_changes_filter_on: bool, are_selected_files_previewed: bool) -> [ToolbarItem; 11] {
     [
-        ToolbarItem::Button(ToolbarButton::new(SWITCH_VIEWS, "switch-views", "Switch between the solution and the other available views")),
+        ToolbarItem::Button(toolbar_button(SWITCH_VIEWS, "switch-views", "Switch between the solution and the other available views")),
         ToolbarItem::Separator,
         ToolbarItem::Button(
-            ToolbarButton::new(PENDING_CHANGES_FILTER, "pending-changes-filter", "Pending Changes Filter (Ctrl+[, P)")
+            toolbar_button(PENDING_CHANGES_FILTER, "pending-changes-filter", "Pending Changes Filter (Ctrl+[, P)")
                 .with_drop_down()
                 .checked(is_pending_changes_filter_on),
         ),
-        ToolbarItem::Button(ToolbarButton::new(SYNC_WITH_ACTIVE_DOCUMENT, "sync-with-active-document", "Sync with Active Document (Ctrl+[, S)")),
-        ToolbarItem::Button(ToolbarButton::new(COLLAPSE_ALL, "collapse-all", "Collapse All")),
-        ToolbarItem::Button(ToolbarButton::new(SHOW_ALL_FILES, "show-all-files", "Show All Files")),
+        ToolbarItem::Button(toolbar_button(SYNC_WITH_ACTIVE_DOCUMENT, "sync-with-active-document", "Sync with Active Document (Ctrl+[, S)")),
+        ToolbarItem::Button(toolbar_button(COLLAPSE_ALL, "collapse-all", "Collapse All")),
+        ToolbarItem::Button(toolbar_button(SHOW_ALL_FILES, "show-all-files", "Show All Files")),
         ToolbarItem::Separator,
-        ToolbarItem::Button(ToolbarButton::new(FILE_NESTING, "file-nesting", "File nesting: on. Settings: Default").with_drop_down().checked(true)),
+        ToolbarItem::Button(toolbar_button(FILE_NESTING, "file-nesting", "File nesting: on. Settings: Default").with_drop_down().checked(true)),
         ToolbarItem::Separator,
-        ToolbarItem::Button(ToolbarButton::new(PROPERTIES, "wrench", "Properties (Alt+Enter)")),
-        ToolbarItem::Button(
-            ToolbarButton::new(PREVIEW_SELECTED_ITEMS, "preview-selected-items", "Preview Selected Items").checked(are_selected_files_previewed),
-        ),
+        ToolbarItem::Button(toolbar_button(PROPERTIES, "wrench", "Properties (Alt+Enter)")),
+        ToolbarItem::Button(toolbar_button(PREVIEW_SELECTED_ITEMS, "preview-selected-items", "Preview Selected Items").checked(are_selected_files_previewed)),
     ]
 }
 

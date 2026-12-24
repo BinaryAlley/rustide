@@ -43,6 +43,8 @@ const fn dark_colors() -> ThemeColors {
         text_disabled: ThemeColor::rgb(0x5C, 0x5C, 0x5C),
         separator: ThemeColor::rgb(0x3D, 0x3D, 0x3D),
         toolbar_checked_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
+        toolbar_checked_hover_fill: ThemeColor::rgb(0x33, 0x33, 0x33),
+        toolbar_pressed_fill: ThemeColor::rgb(0x2E, 0x2E, 0x2E),
         search_box_fill: ThemeColor::rgb(0x38, 0x38, 0x38),
         search_box_border: ThemeColor::rgb(0x42, 0x42, 0x42),
         search_box_hover_fill: ThemeColor::rgb(0x3D, 0x3D, 0x3D),
