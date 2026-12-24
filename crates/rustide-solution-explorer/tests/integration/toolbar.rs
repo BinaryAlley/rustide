@@ -131,6 +131,53 @@ fn select_node_when_the_kind_of_the_row_changes_should_show_show_all_files_and_r
     }
 }
 
+/// Covers SETOOL-023 and SETOOL-002: a project that is still being loaded has no Show All Files, and gets it once it is loaded. With nothing selected the
+/// button is there.
+#[test]
+fn state_when_the_selected_project_is_being_loaded_should_leave_show_all_files_out_until_it_is() {
+    // Arrange
+    let mut shell = SearchShell::new().expect("the shell can be set up");
+    shell.open_solution();
+    shell.load.read_solution();
+    shell.context.run_until_parked();
+    let has_show_all_files = || buttons(&shell).iter().any(|command| command == SHOW_ALL_FILES);
+    let with_nothing_selected = (shell.selected(), has_show_all_files());
+
+    // Act
+    let outcome = shell.run_on("solution-explorer.select-node", "Sample.App");
+    let while_loading = has_show_all_files();
+    shell.load.finish_everything();
+    shell.context.run_until_parked();
+
+    // Assert
+    assert_eq!(with_nothing_selected, (None, true));
+    assert_eq!((outcome, while_loading), (CommandOutcome::Completed, false));
+    assert_eq!((shell.selected().as_deref(), has_show_all_files()), (Some("Sample.App"), true));
+}
+
+/// Covers SETOOL-006 and AGENTS.md rule 30: Refresh is there, marked as not implemented, for a project of the older format, but not for its files or for a
+/// project of the newer one.
+#[test]
+fn select_node_when_a_project_has_the_older_format_should_show_refresh_marked_as_not_implemented() {
+    // Arrange
+    let shell = SearchShell::with_solution().expect("the shell can be set up");
+    shell.load.evaluate_changed_project("Sample.Library", &["Lamp.cs"], |project| project.is_sdk_style = false);
+    shell.context.run_until_parked();
+    shell.run_on("solution-explorer.expand-node", "Sample.Library");
+    let cases = [("Sample.Library", Some(json!(false))), ("Lamp.cs", None), ("Sample.App", None)];
+
+    for (row, expected) in cases {
+        // Act
+        let outcome = shell.run_on("solution-explorer.select-node", row);
+
+        // Assert
+        let toolbar = shell.state().get("toolbar").and_then(Value::as_array).cloned().unwrap_or_default();
+        let refresh = toolbar.iter().find(|entry| entry.get("command") == Some(&json!(REFRESH)));
+        assert_eq!(outcome, CommandOutcome::Completed, "row: {row}");
+        assert_eq!(refresh.and_then(|entry| entry.get("isImplemented")).cloned(), expected, "row: {row}");
+    }
+}
+
 /// Covers SETOOL-007: the solution keeps its direct children, the nodes inside them are collapsed too, and a shown row is selected: the nearest one above a row
 /// that is hidden now.
 #[test]

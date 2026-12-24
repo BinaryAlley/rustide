@@ -24,7 +24,7 @@ use rustide_user_interface::{
     outside_text, register_column_commands, register_exit_work, register_menu_group, register_options_page, register_tool_window, show_in_preview, tool_window,
     tool_window_toolbar, toolbar_state,
 };
-use rustide_workspace::{NodeId, NodeKey, NodeKind, ProjectState, SolutionNode, SolutionTree};
+use rustide_workspace::{LoadedProject, NodeId, NodeKey, NodeKind, ProjectState, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
 
 use crate::{
@@ -35,7 +35,7 @@ use crate::{
         CANCEL_REFERENCES, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COMPARE_FILES, COMPARE_WITH,
         CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH, CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE,
         EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FILE_NESTING_LIST, FORWARD, HOME, KEY_CONTEXT, MANAGE_PROJECT_PACKAGES, OPEN,
-        PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES,
+        PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REFRESH, REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES,
         SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_FILE_NESTING_SET, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME,
         SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, build_solution_placeholder,
         configure_startup_projects_placeholder, explorer_commands, properties_placeholder, restore_packages_placeholder,
@@ -930,8 +930,14 @@ impl SolutionExplorer {
     }
 
     /// Returns the toolbar's buttons and separators, in the order they are drawn: the buttons of the search history from the first search on, in one group with
-    /// Switch Views, then the others (SETOOL-002, SETOOL-015, SETOOL-016).
+    /// Switch Views, then the others. Some depend on the selected node, and without a solution there is only Properties (SETOOL-002, SETOOL-006, SETOOL-015,
+    /// SETOOL-016, GITLINK-024).
     fn toolbar_items(&self, app: &App) -> Vec<ToolbarItem> {
+        let plain_button = |command, icon, tooltip: &'static str| ToolbarItem::Button(toolbar_button(command, icon, tooltip));
+        let properties = plain_button(PROPERTIES, "wrench", "Properties (Alt+Enter)");
+        if self.full_tree.is_none() {
+            return vec![properties];
+        }
         let mut items = Vec::new();
         if self.search.history().has_searches() {
             let buttons = [
@@ -941,9 +947,56 @@ impl SolutionExplorer {
             ];
             items.extend(buttons.map(|button| ToolbarItem::Button(button.keeping_focus())));
         }
-        let previews_selected_files = SettingsRegistry::get(app, &PREVIEWS_SELECTED_FILES);
-        items.extend(usual_toolbar_items(self.is_pending_changes_filter_on, self.file_nesting_button(app), previews_selected_files));
+        let pending_changes_filter = toolbar_button(PENDING_CHANGES_FILTER, "pending-changes-filter", "Pending Changes Filter (Ctrl+[, P)")
+            .with_drop_down()
+            .checked(self.is_pending_changes_filter_on);
+        let preview_selected_items = toolbar_button(PREVIEW_SELECTED_ITEMS, "preview-selected-items", "Preview Selected Items")
+            .checked(SettingsRegistry::get(app, &PREVIEWS_SELECTED_FILES));
+        items.extend([
+            plain_button(SWITCH_VIEWS, "switch-views", "Switch between the solution and the other available views"),
+            ToolbarItem::Separator,
+            ToolbarItem::Button(pending_changes_filter),
+            plain_button(SYNC_WITH_ACTIVE_DOCUMENT, "sync-with-active-document", "Sync with Active Document (Ctrl+[, S)"),
+        ]);
+        items.extend(self.can_refresh_selected(app).then(|| plain_button(REFRESH, "refresh", "Refresh")));
+        items.push(plain_button(COLLAPSE_ALL, "collapse-all", "Collapse All"));
+        items.extend(self.can_show_all_files(app).then(|| plain_button(SHOW_ALL_FILES, "show-all-files", "Show All Files")));
+        items.extend([
+            ToolbarItem::Separator,
+            ToolbarItem::Button(self.file_nesting_button(app)),
+            ToolbarItem::Separator,
+            properties,
+            ToolbarItem::Button(preview_selected_items),
+        ]);
         items
+    }
+
+    /// Returns whether Show All Files has something to do: nothing is selected, or the solution, or a loaded project or something in one (SETOOL-002,
+    /// SETOOL-023).
+    fn can_show_all_files(&self, app: &App) -> bool {
+        let Some((tree, node)) = self.selected_node() else { return true };
+        node.kind() == NodeKind::Solution
+            || iter::successors(Some(node), |below| tree.node(below.parent()?)).any(|ancestor| self.loaded_project(ancestor, app).is_some())
+    }
+
+    /// Returns whether the selected node can be read again: it is a loaded project of the older format (SETOOL-006). The tree does not show the references of
+    /// such a project.
+    fn can_refresh_selected(&self, app: &App) -> bool {
+        self.selected_node().and_then(|(_, node)| self.loaded_project(node, app)).is_some_and(|project| !project.is_sdk_style)
+    }
+
+    /// Returns the tree shown and the node selected in it.
+    fn selected_node(&self) -> Option<(&ExplorerTree, &SolutionNode)> {
+        let tree = self.shown_tree()?;
+        tree.selected().and_then(|node_id| tree.node(node_id)).map(|node| (tree, node))
+    }
+
+    /// Returns the project that `node` stands for, if it is one that is loaded.
+    fn loaded_project<'app>(&self, node: &SolutionNode, app: &'app App) -> Option<&'app LoadedProject> {
+        if !matches!(node.kind(), NodeKind::Project(_)) {
+            return None;
+        }
+        self.solution.read(app).session()?.project_state(node.path()?)?.last_evaluated().map(Arc::as_ref)
     }
 }
 
@@ -1112,28 +1165,6 @@ fn add_project(explorer: &Entity<SolutionExplorer>, adding: CommandId, arguments
 /// Returns a button of the toolbar with the icon `icon` that runs `command`, with the tooltip `tooltip`, as high as they all are (SETOOL-021).
 pub(crate) fn toolbar_button(command: CommandId, icon: &'static str, tooltip: impl Into<SharedString>) -> ToolbarButton {
     ToolbarButton::new(command, icon, tooltip).with_row_height()
-}
-
-/// Returns the toolbar's buttons and separators that are always there, with `file_nesting` among them, in the order they are drawn (SETOOL-001 to SETOOL-005,
-/// GITLINK-024).
-fn usual_toolbar_items(is_pending_changes_filter_on: bool, file_nesting: ToolbarButton, are_selected_files_previewed: bool) -> [ToolbarItem; 11] {
-    [
-        ToolbarItem::Button(toolbar_button(SWITCH_VIEWS, "switch-views", "Switch between the solution and the other available views")),
-        ToolbarItem::Separator,
-        ToolbarItem::Button(
-            toolbar_button(PENDING_CHANGES_FILTER, "pending-changes-filter", "Pending Changes Filter (Ctrl+[, P)")
-                .with_drop_down()
-                .checked(is_pending_changes_filter_on),
-        ),
-        ToolbarItem::Button(toolbar_button(SYNC_WITH_ACTIVE_DOCUMENT, "sync-with-active-document", "Sync with Active Document (Ctrl+[, S)")),
-        ToolbarItem::Button(toolbar_button(COLLAPSE_ALL, "collapse-all", "Collapse All")),
-        ToolbarItem::Button(toolbar_button(SHOW_ALL_FILES, "show-all-files", "Show All Files")),
-        ToolbarItem::Separator,
-        ToolbarItem::Button(file_nesting),
-        ToolbarItem::Separator,
-        ToolbarItem::Button(toolbar_button(PROPERTIES, "wrench", "Properties (Alt+Enter)")),
-        ToolbarItem::Button(toolbar_button(PREVIEW_SELECTED_ITEMS, "preview-selected-items", "Preview Selected Items").checked(are_selected_files_previewed)),
-    ]
 }
 
 /// Says whether something can be done in the Solution Explorer now.

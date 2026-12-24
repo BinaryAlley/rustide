@@ -19,6 +19,8 @@ pub(crate) const SYNC_WITH_ACTIVE_DOCUMENT: CommandId = CommandId::new("solution
 pub(crate) const COLLAPSE_ALL: CommandId = CommandId::new("solution-explorer.collapse-all");
 /// Toolbar: Show All Files.
 pub(crate) const SHOW_ALL_FILES: CommandId = CommandId::new("solution-explorer.show-all-files");
+/// Toolbar: Refresh, for a project of the older format (SETOOL-006).
+pub(crate) const REFRESH: CommandId = CommandId::new("solution-explorer.refresh");
 /// Toolbar: File Nesting, which switches nesting off and on (SETOOL-009).
 pub(crate) const FILE_NESTING: CommandId = CommandId::new("solution-explorer.file-nesting");
 /// The arrow of File Nesting: opens the list of its settings (SENEST-006).
@@ -262,12 +264,13 @@ const FOCUSED_SHORTCUTS: [&str; 10] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 62] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 63] = [
     ("solution-explorer.navigate-to-project", "Navigate to Project", Some("F12"), None),
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
     ("solution-explorer.sync-with-active-document", "Sync with Active Document", Some("Ctrl+[, S"), Some("sync-with-active-document")),
     ("solution-explorer.show-all-files", "Show All Files", None, Some("show-all-files")),
+    ("solution-explorer.refresh", "Refresh", None, Some("refresh")),
     ("solution-explorer.add-custom-file-nesting", "Add Custom Settings...", None, Some("plus")),
     ("solution-explorer.search-within-file-contents", "Search within file contents", None, None),
     ("solution-explorer.rebuild-solution", "Rebuild Solution", None, None),
