@@ -411,10 +411,90 @@ The stages are shared by the three specs of this folder.
     unhandled, because it pauses at no other by itself; Output then says that an unhandled exception ended the program.
     The status bar says that too and leaves out the type, which stands in Output: an agent reads the status bar without
     Read Program Output (DEBUGRUN-082).
-- **DEBUGRUN-064** (stage 2) — **The window Exception Settings** (Ctrl+Alt+E) is a tree "Break When Thrown" with a
-  column Conditions: groups of exceptions by platform, with check boxes of three states, and the types below them
-  (observed). Its toolbar has a filter, add, remove, edit the conditions, and put the defaults back, and a search box at
-  the right (observed). Rustide shows only the groups its debugger knows (decision).
+- **DEBUGRUN-064** (stage 2) — **The window Exception Settings** (Debug > Windows > Exception Settings, Ctrl+Alt+E) says at
+  which exceptions the program pauses (operator's captures, 2026-12-24).
+  - **The list** is a tree with the columns Break When Thrown, Conditions and Additional Actions, which can be resized and
+    moved ([../shell/list-columns.md](../shell/list-columns.md)). Additional Actions is hidden at first. A group is one row
+    with an arrow, a check box and its name, collapsed at first. Below it stands first a row for all types that are not in
+    the list, then the types in alphabetical order, each with a check box and its full name (observed). One row is
+    selected at a time (decision).
+  - **Groups**: only the one of the .NET runtime, called ".NET Runtime Exceptions", because the debugger knows no other
+    (decision). Its types are the public ones that the documentation of the .NET class library lists, without the obsolete
+    ones, those of a browser and those of one vendor's user interface frameworks (decision).
+  - **The toolbar**, left to right (observed): show only what is checked; a line; add a type, delete the selected one, edit
+    its conditions, put the defaults back; at the right the search box. Adding, deleting and the conditions are dimmed
+    while no row is selected (observed). Deleting is dimmed too for a group and for the row of the types not in the list,
+    which cannot be deleted (decision). The tooltips are in our own words.
+  - **The search box** shows the types whose names contain the text, whatever its capitals, below their group. Beginning a
+    search, and showing only what is checked, expands the groups, which can be collapsed again. When nothing is left the
+    window says so. Esc empties the box (decision). Neither is kept over a restart (decision).
+  - **The context menu** (observed): Add, Delete, Edit Conditions, Restore Defaults; a line; Continue When Unhandled in User
+    Code, with a check mark when it is on for the row; a line; Show Columns with Additional Actions.
+  - **Keys**: Space turns the check box of the selected row around, Del deletes the type, Right and Left expand and collapse
+    a group, and Enter does so too (decision).
+- **DEBUGRUN-065** (stage 2) — **A checked type pauses the program where it is thrown**, whether or not something handles it
+  (documentation). An unchecked one does not: then only DEBUGRUN-063 and DEBUGRUN-067 hold. At first nothing is checked
+  (decision; the captures show one type of a vendor's framework checked, which Rustide does not list).
+  - **Exact types**: only the type itself counts, not those derived from it (observed with the pinned debugger).
+  - **The row of the types not in the list** stands for every other type, also those of the program and those that were
+    deleted from the list.
+  - **The box of a group** is checked when all below it are, empty when none is, and filled with a square otherwise
+    (observed). A click checks all, or unchecks all when all are checked (decision). It counts the row of the types not in
+    the list too, and all types, whatever a search shows (decision).
+  - **During a session** a change holds at once, while the program runs and while it is paused (tried with the pinned
+    debugger, 2026-12-24).
+  - **An unhandled exception of a checked type** pauses the program twice: where it is thrown, and again as unhandled when it
+    runs on (tried with the pinned debugger).
+  - **Conditions** are not available (decision, 2026-12-24): the pinned debugger cannot limit a pause to modules. Rustide
+    could do it only by pausing at each such exception and going on at once, which slows the program down (DEBUGRUN-063).
+    The column stays empty, and Edit Conditions is marked as not implemented.
+- **DEBUGRUN-066** (stage 2) — **Adding, deleting and the defaults.**
+  - **Add** opens a line with a text box above the list; Enter adds the type and Esc closes the line (decision; no capture
+    shows how the name is asked for). The new type stands in alphabetical order and is checked (documentation). A type that
+    is in the list already is checked. Rustide cannot tell whether a type exists (documentation).
+  - **Names** are full names with their namespace. Spaces around one are dropped, and the plus sign before a nested type is
+    written as a dot, as the debugger does. A name can have letters, digits, `_`, `.`, `<`, `>`, `[` and `]`, begins with a
+    letter or `_`, and is at most 500 characters long; any other is refused with the reason. A generic type is named with
+    its arguments, such as `Shop.App.Wrapped<int>`. One with several arguments is refused, because a comma ends a name for
+    the debugger (tried with the pinned debugger). At most 1,000 types can be added (decision).
+  - **Delete** takes a type out of the list without a question. It then counts as not in the list.
+  - **Restore Defaults** brings back the deleted types, takes out the added ones, and unchecks everything, without a
+    question. The columns stay as they are (decision).
+- **DEBUGRUN-067** (stage 2) — **An exception that code of the user does not handle but other code does**, such as the
+  framework's, pauses the program (documentation). **Continue When Unhandled in User Code** switches that off for a type,
+  for the types not in the list, or for a whole group; the column Additional Actions says for which it is off
+  (documentation). It holds only while the debugger is limited to the user's code (documentation; tried with the pinned
+  debugger). An exception that an asynchronous method throws and code of the user catches does not pause it (tried).
+- **DEBUGRUN-068** (stage 2) — **What is kept**: which types are checked, added, deleted and continued at, in the user's own
+  settings as `debug.exceptions`, and the columns as `debug.exception-settings-columns`. Both hold for every solution and
+  are never written into one (decision). The settings file holds only what differs from the defaults (decision).
+- **DEBUGRUN-069** (stage 2) — **Commands and states** (decision). All commands work without a window, and none needs a
+  permission: they change what a program that the user starts is paused at, and can be undone. The states withhold nothing.
+
+  | Id | Arguments | What it does |
+  |---|---|---|
+  | `view.exception-settings` | | shows the window |
+  | `debug.set-exception-break` | `type` or `group`, `on` | checks or unchecks a type of the list, or a group. The type `*` is the row of the types not in the list. A type that is not in the list is refused |
+  | `debug.set-exception-continue` | `type` or `group`, `on` | Continue When Unhandled in User Code, for the same |
+  | `debug.add-exception` | `type` | adds a type and checks it |
+  | `debug.delete-exception` | `type` | deletes a type |
+  | `debug.restore-exception-defaults` | | Restore Defaults |
+  | `exception-settings.select-row` | `type` or `group` | selects a row that is shown |
+  | `exception-settings.toggle-group` | `group` | expands or collapses a group |
+  | `exception-settings.search` | `text` | fills the search box |
+  | `exception-settings.show-only-enabled` | | shows only what is checked, or everything again |
+  | `exception-settings.add` | | opens the line for the name, or closes it |
+  | `exception-settings.delete` | | deletes the selected type |
+  | `exception-settings.edit-conditions` | | not implemented |
+  | `exception-settings.continue-when-unhandled` | | turns Continue When Unhandled in User Code around for the selected row |
+  | `exception-settings.toggle-column` | `column` | shows or hides Additional Actions |
+  | `exception-settings.move-column`, `exception-settings.set-column-width` | as LISTCOL-011 | arrange the columns |
+
+  The state `debug.exception-settings` has the `groups`, each with `group`, `name`, `breaks` (`all`, `some` or `none`) and
+  its `types`: each with `type`, `breaks`, `continuesWhenUnhandled` and `isAdded`, the first one being `*`. The state
+  `exception-settings.window` tells what the window shows: the toolbar, the text of the search box, whether only what is
+  checked is shown, whether the line for a name is open, the columns with their widths, the rows on the screen, the text in
+  place of rows, and the context menu.
 
 ### Settings and automation
 
@@ -584,6 +664,7 @@ THEMEDARK-308 to THEMEDARK-312.
 | Fill of the next statement | the statement's text, 15 px tall | capture |
 | Elapsed time | 18 px after the statement, 12 px text, #969696 | operator's capture, 2026-12-24 |
 | Exception window | 414 × 110 px, 180 px with its settings open; its tip is 12 px | capture |
+| Rows of Exception Settings | 17 px, without lines between them; the box of a row is 12 px | operator's capture, 2026-12-24 |
 | Rows of Call Stack | 17 px, separated by lines of 1 px | row pitch |
 
 ## Edge cases
