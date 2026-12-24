@@ -9,7 +9,7 @@ use std::{
 use async_channel::Receiver;
 use rustide_debug_adapter::{
     AdapterBreakpointId, AdapterRequest, AdapterResponse, BreakpointLine, BreakpointStatus, CallFrameId, DebugAdapterClient, DebugAdapterError,
-    DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason, SourceFile, ThrownException, VariableSetId,
+    DebugAdapterEvent, DebuggedThreadId, ExceptionBreaks, LaunchRequest, OutputCategory, PauseReason, SourceFile, ThrownException, VariableSetId,
 };
 
 use crate::{
@@ -71,6 +71,8 @@ pub struct DebugSession {
     /// What the debugger said about breakpoints that it has not named in an answer yet, while it owes such answers: an event may overtake the answer
     /// that tells the identifier it speaks of.
     early_bindings: Vec<(AdapterBreakpointId, BreakpointBinding)>,
+    /// The exceptions that the program is to pause at, once they were chosen (DEBUGRUN-065).
+    exception_breaks: Option<ExceptionBreaks>,
     /// The exit code of the program, once the debugger told it.
     exit_code: Option<i64>,
     /// Whether the debugger was asked to let the program run on or take a step, and has neither answered nor said that the program runs.
@@ -104,6 +106,7 @@ impl DebugSession {
             breakpoint_revision: 0,
             awaited_breakpoint_answers: 0,
             early_bindings: Vec::new(),
+            exception_breaks: None,
             exit_code: None,
             is_resuming: false,
             asked_to_run_at: None,
@@ -218,6 +221,22 @@ impl DebugSession {
             self.breakpoints.insert(file.source.path.clone(), file);
         }
         step.events.push(DebugSessionEvent::BreakpointsChanged);
+        step
+    }
+
+    /// Makes the program pause at the exceptions of `breaks`, in place of those chosen earlier (DEBUGRUN-065, DEBUGRUN-067). The debugger is told at once,
+    /// while the program runs as well as while it is paused, or as soon as it has taken the program, which is before the program starts. One that is never
+    /// told pauses only at exceptions that nothing handles. When it refuses, the session says so as [`DebugSessionEvent::CommandRefused`]. Nothing happens
+    /// once the session has ended.
+    pub fn set_exception_breaks(&mut self, breaks: ExceptionBreaks) -> DebugSessionStep {
+        let mut step = DebugSessionStep::default();
+        if self.has_ended() {
+            return step;
+        }
+        self.exception_breaks = Some(breaks);
+        if self.handover == Handover::Done {
+            self.tell_exception_breaks(&mut step);
+        }
         step
     }
 
@@ -460,6 +479,13 @@ impl DebugSession {
         self.ask(request, AnswerPurpose::SettingBreakpoints { revision: file.revision }, step);
     }
 
+    /// Tells the debugger the exceptions that the program is to pause at, once they were chosen.
+    fn tell_exception_breaks(&self, step: &mut DebugSessionStep) {
+        if let Some(breaks) = &self.exception_breaks {
+            self.ask(AdapterRequest::set_exception_breakpoints(breaks), AnswerPurpose::SettingExceptionBreaks, step);
+        }
+    }
+
     /// Takes that the debugger has answered, one way or the other, to breakpoints that it was told as `revision`, and returns the file they are of,
     /// unless its breakpoints were set again since. What the debugger said early holds only as long as it owes such an answer.
     fn answered_breakpoints(&mut self, revision: u64) -> Option<&mut FileBreakpoints> {
@@ -515,6 +541,7 @@ impl DebugSession {
                 self.tell_breakpoints(file, step);
             }
             self.breakpoints = files;
+            self.tell_exception_breaks(step);
             self.ask(AdapterRequest::ConfigurationDone, AnswerPurpose::Configuring, step);
         }
     }
@@ -541,7 +568,7 @@ impl DebugSession {
                     step.events.push(DebugSessionEvent::StateChanged);
                 }
             }
-            AnswerPurpose::Pausing => {}
+            AnswerPurpose::Pausing | AnswerPurpose::SettingExceptionBreaks => {}
             AnswerPurpose::Resuming { pause_count } | AnswerPurpose::Stepping { pause_count } => {
                 if pause_count == self.pause_count {
                     self.run_on(step);
@@ -699,6 +726,9 @@ impl DebugSession {
                     file.mark_not_bound(&format!("The debugger did not take the breakpoint: {message}"));
                     step.events.push(DebugSessionEvent::BreakpointsChanged);
                 }
+            }
+            AnswerPurpose::SettingExceptionBreaks => {
+                step.events.push(DebugSessionEvent::CommandRefused { reason: format!("The debugger did not take the exceptions to pause at: {message}") });
             }
         }
     }

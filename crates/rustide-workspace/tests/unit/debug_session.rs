@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use rustide_debug_adapter::{
     AdapterBreakpointId, AdapterRequest, BreakpointLine, BreakpointStatus, CallFrame, CallFrameId, DebugAdapterEvent, DebuggedThreadId, DebuggedVariable,
-    LaunchRequest, OutputCategory, PauseReason, SourceFile, VariableScope, VariableSetId,
+    ExceptionBreaks, ExceptionSelection, LaunchRequest, OutputCategory, PauseReason, SourceFile, VariableScope, VariableSetId,
     fixtures::{FakeAdapterProcess, FakeDebugAdapter, ReceivedMessage},
 };
 use serde_json::{Value, json};
@@ -1786,4 +1786,85 @@ fn handle_event_when_the_program_ends_after_an_exception_should_not_pass_on_a_ze
         let type_name = played.session.unhandled_exception().map(|exception| exception.type_name.as_deref());
         assert_eq!(type_name, expected_type, "case: {case}");
     }
+}
+
+/// Returns the choice that every exception of the type `type_name` pauses the program where it is thrown.
+fn breaks_at(type_name: &str) -> ExceptionBreaks {
+    ExceptionBreaks { thrown: ExceptionSelection::Only(vec![type_name.to_owned()]), unhandled_by_user: ExceptionSelection::None }
+}
+
+/// Covers DEBUGRUN-065: exceptions that are chosen before the debugger is ready are told to it before the program starts, and only the last choice.
+#[test]
+fn set_exception_breaks_when_the_debugger_is_not_ready_yet_should_tell_them_before_the_program_starts() {
+    // Arrange
+    let mut played = PlayedSession::start().expect("the session starts its debugger");
+
+    // Act
+    for type_name in ["System.Exception", "System.FormatException"] {
+        let step = played.session.set_exception_breaks(breaks_at(type_name));
+        assert_eq!(step.pending.len(), 0, "the debugger is told nothing yet");
+    }
+    let opened = played.answer_next();
+    let launched = played.answer_next();
+    played.report(DebugAdapterEvent::Initialized);
+    let told = played.receive().map(|(_, request)| request);
+    let then = played.receive().map(|(_, request)| request);
+
+    // Assert
+    assert!(matches!((opened, launched), (Some(AdapterRequest::Initialize { .. }), Some(AdapterRequest::Launch(_)))), "the program is handed over");
+    let expected = AdapterRequest::set_exception_breakpoints(&breaks_at("System.FormatException"));
+    assert_eq!((told, then), (Some(expected), Some(AdapterRequest::ConfigurationDone)));
+}
+
+/// Covers DEBUGRUN-065: exceptions that are chosen while the program runs or is paused are told to the debugger at once, and the session stays as it is.
+#[test]
+fn set_exception_breaks_when_the_program_runs_or_is_paused_should_tell_them_at_once() {
+    let cases: [(fn() -> Option<PlayedSession>, &str); 2] = [(PlayedSession::start_running, "running"), (PlayedSession::start_paused, "paused")];
+    for (start, state) in cases {
+        // Arrange
+        let mut played = start().expect("the session comes this far");
+        let events_before = played.events.clone();
+
+        // Act
+        let step = played.session.set_exception_breaks(breaks_at("System.FormatException"));
+        played.take(step);
+        let told = played.answer_next();
+
+        // Assert
+        assert_eq!(told, Some(AdapterRequest::set_exception_breakpoints(&breaks_at("System.FormatException"))), "state: {state}");
+        assert_eq!((played.session.state().name(), &played.events), (state, &events_before));
+    }
+}
+
+/// Covers DEBUGRUN-065 and AGENTS.md rule 30: when the debugger does not take the chosen exceptions, the user is told, and the session goes on.
+#[test]
+fn set_exception_breaks_when_the_debugger_refuses_should_say_so_and_go_on() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+
+    // Act
+    let step = played.session.set_exception_breaks(breaks_at("System.FormatException"));
+    played.take(step);
+    let refused = played.refuse_next("no such\nfilter");
+
+    // Assert
+    assert!(refused.is_some(), "the debugger is told");
+    let expected = DebugSessionEvent::CommandRefused { reason: "The debugger did not take the exceptions to pause at: no such filter".to_owned() };
+    assert_eq!(played.events.last(), Some(&expected));
+    assert_eq!(played.session.state().name(), "running");
+}
+
+/// Covers DEBUGRUN-065: nothing is told to a debugger whose session has ended.
+#[test]
+fn set_exception_breaks_when_the_session_has_ended_should_do_nothing() {
+    // Arrange
+    let mut played = PlayedSession::start_running().expect("the program runs");
+    let stopped = played.session.stop();
+    played.take(stopped);
+
+    // Act
+    let step = played.session.set_exception_breaks(breaks_at("System.FormatException"));
+
+    // Assert
+    assert_eq!((step.pending.len(), step.events.len()), (0, 0));
 }

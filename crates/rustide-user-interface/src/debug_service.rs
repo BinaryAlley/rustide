@@ -9,7 +9,9 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 use rustide_commands::{CommandOrigin, Guarded};
-use rustide_debug_adapter::{ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, OutputCategory, PauseReason, SourceFile, has_symbols};
+use rustide_debug_adapter::{
+    ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, ExceptionBreaks, OutputCategory, PauseReason, SourceFile, has_symbols,
+};
 use rustide_workspace::{
     BreakpointBinding, DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind,
     HELD_OUTPUT_PATIENCE, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, in_one_line,
@@ -59,6 +61,9 @@ impl Global for MainDebug {}
 ///   debugged has no output of this name. An agent reads that output only with the permission Read Program Output (DEBUGRUN-082).
 /// - Whoever needs the modules that the program loads subscribes to the service, which emits a [`DebuggedModule`] for each. [`DebugService::warn`] tells the
 ///   user something about the session that did not go as wished, without stopping it.
+/// - A feature by which the user chooses the exceptions to pause at tells them with [`DebugService::set_exception_breaks`], when it is registered and on every
+///   change. The service keeps them, for a session that goes on and for every later one. Without such a feature a program pauses only at exceptions that
+///   nothing handles (DEBUGRUN-063, DEBUGRUN-065).
 ///
 /// The service registers no command. The commands of a session belong to the feature that starts programs, which runs them through this service
 /// (DEBUGRUN-075).
@@ -69,6 +74,8 @@ pub struct DebugService {
     last_written_in: Option<OutputCategory>,
     /// The session, or the debugger that is being started for one.
     run: Option<DebugRun>,
+    /// The exceptions that programs pause at, once a feature has told them (DEBUGRUN-065).
+    exception_breaks: Option<ExceptionBreaks>,
     /// What the state tells of how the last session ended.
     last_end: Option<Value>,
     /// The start whose session or debugger ended last, with how far it had come.
@@ -120,7 +127,7 @@ impl DebugService {
                 this.end_everything(quit_context);
                 async {}
             });
-            Self { output: None, last_written_in: None, run: None, last_end: None, last_outcome: None, _quit: quit }
+            Self { output: None, last_written_in: None, run: None, exception_breaks: None, last_end: None, last_outcome: None, _quit: quit }
         });
         app.set_global(MainDebug(service.clone()));
         // The output comes with the first session, and the user can switch its permission on before (DEBUGRUN-082).
@@ -217,7 +224,8 @@ impl DebugService {
         OutputService::choose(context, DEBUG_OUTPUT);
         let DebugStart { number, project, name, launch, connect } = start;
         let module_name = launch.module_name();
-        let (session, step) = DebugSession::start(DebugAdapterClient::with_connection(connect, ANSWER_TIME_LIMIT), launch);
+        let (mut session, step) = DebugSession::start(DebugAdapterClient::with_connection(connect, ANSWER_TIME_LIMIT), launch);
+        let set = self.exception_breaks.clone().map(|breaks| session.set_exception_breaks(breaks));
         let adapter_events = session.adapter_events();
         let following = context.spawn(async move |service, task_context| {
             while let Ok(event) = adapter_events.recv().await {
@@ -245,8 +253,25 @@ impl DebugService {
             self.set_breakpoints(source, lines, context);
         }
         self.apply(number, step, context);
+        if let Some(step) = set {
+            self.apply(number, step, context);
+        }
         Self::tell(context);
         Ok(())
+    }
+
+    /// Makes the program of the session, and of every later one, pause at the exceptions of `breaks` in place of those told before (DEBUGRUN-065). The
+    /// debugger of a session is told at once. What it refuses is told in the status bar.
+    pub fn set_exception_breaks(&mut self, breaks: ExceptionBreaks, context: &mut Context<'_, Self>) {
+        if self.exception_breaks.as_ref() == Some(&breaks) {
+            return;
+        }
+        self.exception_breaks = Some(breaks.clone());
+        if let Some(run) = &mut self.run {
+            let number = run.number;
+            let step = run.session.set_exception_breaks(breaks);
+            self.apply(number, step, context);
+        }
     }
 
     /// Asks the debugger to let the paused program run on (DEBUGRUN-075).

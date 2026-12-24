@@ -14,7 +14,7 @@ use std::{
 use gpui::{App, Context, Entity, Hsla, TestAppContext, VisualTestContext};
 use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::{
-    AdapterRequest, DebuggedThreadId, LaunchRequest,
+    AdapterRequest, DebuggedThreadId, ExceptionBreaks, ExceptionSelection, LaunchRequest,
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram, ReceivedMessage},
 };
 use rustide_theme::Theme;
@@ -1021,4 +1021,54 @@ fn session_when_the_one_before_ended_by_an_exception_should_tell_its_own_exit_co
     // Assert
     assert!(is_told && has_run_on && has_crashed && has_ended, "session: {}", debugged.session());
     assert_eq!(debugged.session(), json!({"state": "stopped", "lastEnd": {"startNumber": 2, "how": "exited", "exitCode": 0}}));
+}
+
+/// Returns the choice that every exception of the type `type_name` pauses the program where it is thrown.
+fn breaks_at(type_name: &str) -> ExceptionBreaks {
+    ExceptionBreaks { thrown: ExceptionSelection::Only(vec![type_name.to_owned()]), unhandled_by_user: ExceptionSelection::None }
+}
+
+/// Returns what `program` was told about exceptions so far, in order.
+fn told_exceptions(program: &FakeDebuggedProgram) -> Vec<AdapterRequest> {
+    program.requests().into_iter().filter(|request| matches!(request, AdapterRequest::SetExceptionBreakpoints { .. })).collect()
+}
+
+/// Covers DEBUGRUN-065: the exceptions that a feature has told hold for every later session, a change reaches the debugger of the session at once, and the
+/// same choice is not told again.
+#[test]
+fn set_exception_breaks_when_told_before_and_during_a_session_should_reach_the_debugger_of_every_session() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    let set = |type_name: &str| debugged.command(|service, context| service.set_exception_breaks(breaks_at(type_name), context));
+    let request = |type_name: &str| AdapterRequest::set_exception_breakpoints(&breaks_at(type_name));
+    set("System.FormatException");
+
+    // Act
+    let first = debugged.begin_running(1).expect("the program runs");
+    let at_the_start = told_exceptions(&first);
+    set("System.IO.IOException");
+    set("System.IO.IOException");
+    let is_told = first.wait_for_request(|told| told == &request("System.IO.IOException")).is_some();
+    first.exit(0);
+    let has_ended = debugged.wait_for_state("stopped");
+    let second = debugged.begin_running(2).expect("the program runs");
+
+    // Assert
+    assert_eq!(at_the_start, [request("System.FormatException")]);
+    assert_eq!((is_told, has_ended), (true, true));
+    assert_eq!(told_exceptions(&first), [request("System.FormatException"), request("System.IO.IOException")]);
+    assert_eq!(told_exceptions(&second), [request("System.IO.IOException")]);
+}
+
+/// Covers DEBUGRUN-063: while no feature has told any exceptions, the debugger is told nothing about them.
+#[test]
+fn begin_when_no_exceptions_were_told_should_tell_the_debugger_nothing_about_them() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+
+    // Act
+    let program = debugged.begin_running(1).expect("the program runs");
+
+    // Assert
+    assert_eq!(told_exceptions(&program), []);
 }

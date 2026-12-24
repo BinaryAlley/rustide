@@ -65,16 +65,25 @@ fn dotnet() -> PathBuf {
     env::var_os("RUSTIDE_DOTNET").map_or_else(|| PathBuf::from("dotnet"), PathBuf::from)
 }
 
-/// Writes [`PROGRAM`] as a console project into `folder` and builds it. Returns the source file and the built assembly.
+/// Writes [`PROGRAM`] as a console project into `folder` and builds it, as [`build_program_of`] does.
 ///
 /// # Errors
 ///
 /// Returns what went wrong, with what the build wrote.
 fn build_program(folder: &Path) -> Result<(PathBuf, PathBuf), String> {
+    build_program_of(PROGRAM, folder)
+}
+
+/// Writes `program` as a console project into `folder` and builds it. Returns the source file and the built assembly.
+///
+/// # Errors
+///
+/// Returns what went wrong, with what the build wrote.
+pub(crate) fn build_program_of(program: &str, folder: &Path) -> Result<(PathBuf, PathBuf), String> {
     let source = folder.join("Program.cs");
     let project =
         "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>";
-    let written = fs::write(&source, PROGRAM)
+    let written = fs::write(&source, program)
         .and_then(|()| fs::write(folder.join("Shop.App.csproj"), project))
         .and_then(|()| fs::write(folder.join("nuget.config"), "<configuration><packageSources><clear /></packageSources></configuration>"));
     written.map_err(|error| format!("the project could not be written: {error}"))?;
@@ -92,7 +101,7 @@ fn build_program(folder: &Path) -> Result<(PathBuf, PathBuf), String> {
 }
 
 /// Returns the request that launches the built `assembly` in `folder` with `arguments` and lets it run.
-fn launch_of(folder: &Path, assembly: &Path, arguments: &[&str]) -> LaunchRequest {
+pub(crate) fn launch_of(folder: &Path, assembly: &Path, arguments: &[&str]) -> LaunchRequest {
     let mut all_arguments = vec![assembly.to_string_lossy().into_owned()];
     all_arguments.extend(arguments.iter().map(|argument| (*argument).to_owned()));
     LaunchRequest {

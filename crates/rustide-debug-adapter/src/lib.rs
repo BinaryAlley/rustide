@@ -16,7 +16,10 @@ mod debugged_thread_id;
 mod debugged_variable;
 mod error;
 mod exception_break_mode;
+mod exception_breaks;
 mod exception_details;
+mod exception_filter_option;
+mod exception_selection;
 #[cfg(any(test, feature = "fixtures"))]
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
@@ -48,7 +51,10 @@ pub use debugged_thread_id::DebuggedThreadId;
 pub use debugged_variable::DebuggedVariable;
 pub use error::DebugAdapterError;
 pub use exception_break_mode::ExceptionBreakMode;
+pub use exception_breaks::ExceptionBreaks;
 pub use exception_details::ExceptionDetails;
+pub use exception_filter_option::ExceptionFilterOption;
+pub use exception_selection::ExceptionSelection;
 pub use launch_request::LaunchRequest;
 pub use message_codec::{MAXIMUM_MESSAGE_LENGTH, decode_message, encode_refusal, encode_request, read_adapter_message, write_adapter_message};
 pub use message_from_adapter::MessageFromAdapter;
