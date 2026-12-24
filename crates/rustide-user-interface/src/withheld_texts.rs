@@ -42,9 +42,10 @@ struct WithheldSource {
 struct WithheldForm {
     /// The hash of the text without capitals.
     hash: u64,
-    /// What it was made of, which can be itself.
-    source: Arc<WithheldSource>,
-    /// Whether the person came back to it from something else, and it is no piece of its source. The next change is then compared less strictly.
+    /// What it was made of, which can be itself. There are several when it is known from outputs that need different permissions: each needs one that the ones
+    /// before it do not need.
+    sources: Vec<Arc<WithheldSource>>,
+    /// Whether the person came back to it from something else, and it is no piece of its sources. The next change is then compared less strictly.
     came_back: bool,
 }
 
@@ -57,50 +58,66 @@ impl fmt::Debug for WithheldTexts {
 }
 
 impl WithheldTexts {
-    /// Takes note of `text`, which came from a sensitive output. A text that everybody may read is none.
-    pub(crate) fn note(&mut self, text: &Guarded<String>) {
+    /// Takes note of `text`, which came from a sensitive output, and returns what an agent needs to read it. That is more than `text` says when another output
+    /// had the same text. A text that everybody may read is none, and stays so.
+    pub(crate) fn note(&mut self, text: &Guarded<String>) -> ReadingNeeds {
         if text.needs().is_empty() || text.unguarded().is_empty() {
-            return;
+            return text.needs().clone();
         }
         let source = WithheldSource::of(text);
         let hash = self.hash_of(&source.text);
-        let known = self.forms.iter().map(|form| &form.source).find(|known| known.text == source.text && known.needs == source.needs).map(Arc::clone);
-        self.keep(WithheldForm { hash, source: known.unwrap_or_else(|| Arc::new(source)), came_back: false });
+        let known = self.forms.iter().flat_map(|form| &form.sources).find(|known| known.text == source.text && known.needs == source.needs).map(Arc::clone);
+        let mut sources = vec![known.unwrap_or_else(|| Arc::new(source))];
+        if let Some(earlier) = self.form_of(&folded(text.unguarded())) {
+            add_sources(&mut sources, &earlier.sources);
+        }
+        let needs = needs_of(&sources);
+        self.keep(WithheldForm { hash, sources, came_back: false });
+        needs
     }
 
     /// Returns what an agent needs to read `text`, which a person has made of `before` in a box, and takes note of it when that is anything.
     pub(crate) fn take_change(&mut self, before: &Guarded<String>, text: &str) -> ReadingNeeds {
-        if !before.needs().is_empty() && self.form_of(&folded(before.unguarded())).is_none() {
+        let is_known = self.form_of(&folded(before.unguarded())).is_some_and(|form| is_covered(before.needs(), &needs_of(&form.sources)));
+        if !is_known {
             self.note(before);
         }
-        let Some((needs, form)) = self.find(before, text) else { return ReadingNeeds::default() };
+        let Some(form) = self.find(before, text) else { return ReadingNeeds::default() };
+        let needs = needs_of(&form.sources);
         self.keep(form);
         needs
     }
 
     /// Returns what an agent needs to read `text`, which a person has made of `before` in a box.
     pub(crate) fn needs_after_change(&self, before: &Guarded<String>, text: &str) -> ReadingNeeds {
-        self.find(before, text).map_or_default(|(needs, _)| needs)
+        self.find(before, text).map_or_default(|form| needs_of(&form.sources))
     }
 
-    /// Returns `text`, which a person has made of `before`, as a withheld one with what an agent needs to read it, or `None` when it is another text.
-    fn find(&self, before: &Guarded<String>, text: &str) -> Option<(ReadingNeeds, WithheldForm)> {
+    /// Returns `text`, which a person has made of `before`, as a withheld one, or `None` when it is another text. It is compared with what `before` was made
+    /// of, and looked for among the known ones, and both count.
+    fn find(&self, before: &Guarded<String>, text: &str) -> Option<WithheldForm> {
         if text.is_empty() {
             return None;
         }
         let text = folded(text);
-        let hash = self.hash_of(&text);
+        let mut sources = Vec::new();
         if !before.needs().is_empty() {
             let earlier = self.form_of(&folded(before.unguarded()));
-            let source = earlier.map_or_else(|| Arc::new(WithheldSource::of(before)), |form| Arc::clone(&form.source));
             let is_loose = earlier.is_some_and(|form| form.came_back);
-            if source.has_piece_in(&text) || (!is_loose && source.is_like(&text)) {
-                return Some((before.needs().clone(), WithheldForm { hash, source, came_back: false }));
-            }
+            let mut compared = earlier.map_or_default(|form| form.sources.clone());
+            add_sources(&mut compared, &[Arc::new(WithheldSource::of(before))]);
+            compared.retain(|source| source.has_piece_in(&text) || (!is_loose && source.is_like(&text)));
+            sources = compared;
         }
-        let known = self.form_of(&text)?;
-        let came_back = !known.source.has_piece_in(&text);
-        Some((known.source.needs.clone(), WithheldForm { hash, source: Arc::clone(&known.source), came_back }))
+        let is_change = !sources.is_empty();
+        if let Some(known) = self.form_of(&text) {
+            add_sources(&mut sources, &known.sources);
+        }
+        if sources.is_empty() {
+            return None;
+        }
+        let came_back = !is_change && !sources.iter().any(|source| source.has_piece_in(&text));
+        Some(WithheldForm { hash: self.hash_of(&text), sources, came_back })
     }
 
     /// Returns the known text that is `text`, which has no capitals.
@@ -109,15 +126,18 @@ impl WithheldTexts {
         self.forms.iter().find(|form| form.hash == hash)
     }
 
-    /// Makes `form` the text that was used last, but for its source, which is known longer than what was made of it. The ones that were not used for longest
-    /// are forgotten when there are too many.
+    /// Makes `form` the text that was used last, but for its sources, which are known longer than what was made of them. The ones that were not used for
+    /// longest are forgotten when there are too many.
     fn keep(&mut self, form: WithheldForm) {
-        let source_hash = self.hash_of(&form.source.text);
+        let source_hashes: Vec<u64> = form.sources.iter().map(|source| self.hash_of(&source.text)).collect();
         self.forms.retain(|known| known.hash != form.hash);
-        let source_form = self.forms.iter().position(|known| known.hash == source_hash).and_then(|index| self.forms.remove(index));
-        self.forms.push_back(form);
-        self.forms.extend(source_form);
-        while self.forms.len() > MAXIMUM_FORM_COUNT || (self.forms.len() > 2 && self.source_bytes() > MAXIMUM_SOURCE_BYTES) {
+        let mut used_last = vec![form];
+        for hash in source_hashes {
+            used_last.extend(self.forms.iter().position(|known| known.hash == hash).and_then(|index| self.forms.remove(index)));
+        }
+        let fewest = used_last.len();
+        self.forms.extend(used_last);
+        while self.forms.len() > MAXIMUM_FORM_COUNT || (self.forms.len() > fewest && self.source_bytes() > MAXIMUM_SOURCE_BYTES) {
             self.forms.pop_front();
         }
     }
@@ -125,7 +145,7 @@ impl WithheldTexts {
     /// Returns how many bytes the texts that came from outputs have together.
     fn source_bytes(&self) -> usize {
         let mut counted = HashSet::new();
-        self.forms.iter().filter(|form| counted.insert(Arc::as_ptr(&form.source))).map(|form| form.source.text.len()).sum()
+        self.forms.iter().flat_map(|form| &form.sources).filter(|source| counted.insert(Arc::as_ptr(source))).map(|source| source.text.len()).sum()
     }
 
     /// Returns the hash of `text`.
@@ -151,6 +171,25 @@ impl WithheldSource {
         let begins_alike = text.chars().next() == self.text.chars().next();
         let ends_alike = text.chars().next_back() == self.text.chars().next_back();
         text == self.text || (text.chars().nth(1).is_some() && (begins_alike || ends_alike))
+    }
+}
+
+/// Returns what an agent needs to read what was made of all of `sources`.
+fn needs_of(sources: &[Arc<WithheldSource>]) -> ReadingNeeds {
+    sources.iter().fold(ReadingNeeds::default(), |needs, source| needs.and(&source.needs))
+}
+
+/// Returns whether who has the permissions of `known` has those of `needs`, too.
+fn is_covered(needs: &ReadingNeeds, known: &ReadingNeeds) -> bool {
+    known.clone().and(needs) == *known
+}
+
+/// Adds those of `others` to `sources` that need a permission which none of `sources` needs, so that there are never more than there are permissions.
+fn add_sources(sources: &mut Vec<Arc<WithheldSource>>, others: &[Arc<WithheldSource>]) {
+    for source in others {
+        if !is_covered(&source.needs, &needs_of(sources)) {
+            sources.push(Arc::clone(source));
+        }
     }
 }
 

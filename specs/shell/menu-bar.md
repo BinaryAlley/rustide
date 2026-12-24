@@ -262,6 +262,8 @@ The File menu names the active document in some items; this spec writes it as Cu
     (2026-12-19):* every tool window can offer a command of its own for any of these rows, as a built-in window does for
     its list: Copy and Select All in Output, Select All in the Error List. The row and its shortcut run it while the
     window is in use; a row for which the window offers nothing is disabled (decision).
+  - Delete is disabled in a text field while nothing is selected and nothing stands behind the caret, since it would do
+    nothing (AGENTS.md rule 30; decision, 2026-12-24).
   - Paste is also disabled when the clipboard holds no text (inferred; the capture shows it disabled, and what was on
     the clipboard is not known). Cut and Copy are enabled with nothing selected, since they take the whole line
     (EDITOR-071; capture: enabled, the selection is not visible). In a text field they need a selection (inferred).

@@ -63,7 +63,7 @@ impl FocusedAction {
                     _ if !field.is_enabled() => false,
                     Self::Cut | Self::Copy | Self::Delete if field.check_reading(app).is_err() => true,
                     Self::Cut | Self::Copy => !field.selection().is_empty(),
-                    Self::Delete => !field.text().is_empty(),
+                    Self::Delete => field.can_delete_forward(),
                     Self::Paste | Self::SelectAll => true,
                     Self::Duplicate => false,
                 }
@@ -80,18 +80,18 @@ impl FocusedAction {
     ///
     /// # Errors
     ///
-    /// Returns why it does nothing: a text field has no such command, or the text is kept from the agent that runs it.
+    /// Returns why it does nothing: a text field has no such command, it is disabled, or the text is kept from the agent that runs it.
     fn run_on_field(self, field: &Entity<TextField>, app: &mut App) -> Result<(), String> {
-        field.update(app, |focused, context| {
-            match self {
-                Self::Cut => return focused.cut_selection(context),
-                Self::Copy => return focused.copy_selection(context),
-                Self::Paste => focused.paste_clipboard(context),
-                Self::Delete => focused.delete_forward(context),
-                Self::SelectAll => focused.select_all(context),
-                Self::Duplicate => return Err("A text field has no lines to duplicate.".to_owned()),
+        field.update(app, |focused, context| match self {
+            Self::Cut => focused.cut_selection(context),
+            Self::Copy => focused.copy_selection(context),
+            Self::Paste => focused.change_by_command(TextField::paste_clipboard, context),
+            Self::Delete => focused.change_by_command(TextField::delete_forward, context),
+            Self::SelectAll => {
+                focused.select_all(context);
+                Ok(())
             }
-            Ok(())
+            Self::Duplicate => Err("A text field has no lines to duplicate.".to_owned()),
         })
     }
 

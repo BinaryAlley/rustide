@@ -3,13 +3,13 @@
 use std::{cell::RefCell, ops::Range, rc::Rc, time::Duration};
 
 use gpui::{
-    Bounds, ClipboardItem, Entity, EntityInputHandler as _, Focusable as _, Hsla, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Subscription,
-    TestAppContext, VisualTestContext, point, px, size,
+    Bounds, ClipboardItem, Context, Entity, EntityInputHandler as _, Focusable as _, Hsla, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
+    Subscription, TestAppContext, VisualTestContext, point, px, size,
 };
-use rustide_commands::{CommandOrigin, ReadingNeeds};
+use rustide_commands::{CommandOrigin, Guarded, ReadingNeeds};
 
 use super::{TextField, TextFieldEvent, TextFieldStyle};
-use crate::{CommandDispatcher, READ_PROGRAM_OUTPUT, UndoDirection};
+use crate::{CommandDispatcher, READ_PROGRAM_OUTPUT, SharedSearch, UndoDirection};
 
 /// The style the tests draw fields in.
 const STYLE: TextFieldStyle =
@@ -773,6 +773,95 @@ fn check_steps_when_the_text_was_kept_from_agents_should_refuse_them_until_the_s
 
     // Assert
     assert_eq!([at_first, after_typing, after_another_text], [(false, false), (true, false), (true, true)]);
+}
+
+/// Does `change` with the field of `fixture`, whose text is kept from agents, for an agent with the permissions `names_on`.
+fn change_as_agent<T>(fixture: &mut FieldFixture, names_on: &[&'static str], change: impl FnOnce(&mut TextField, &mut Context<'_, TextField>) -> T) -> T {
+    let (field, names_on) = (fixture.field.clone(), names_on.iter().copied().collect());
+    fixture.window.update(|_, app| {
+        field.update(app, |shown, _| shown.set_reading_needs(&ReadingNeeds::from(Some(&READ_PROGRAM_OUTPUT))));
+        CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names_on, |agent_app| field.update(agent_app, change))
+    })
+}
+
+/// Covers DEBUGRUN-082 (Changing): an agent changes a field only when it may read it. Whichever way the change goes, the text and the steps stay as they are.
+#[test]
+fn change_by_command_when_the_text_is_kept_from_agents_should_refuse_only_them() {
+    let changes: [fn(&mut TextField, &mut Context<'_, TextField>); 4] = [
+        TextField::delete_forward,
+        TextField::paste_clipboard,
+        |field, context| field.type_text("x", context),
+        |field, context| field.replace_text("x", "Replace", context),
+    ];
+    for (index, change) in changes.into_iter().enumerate() {
+        // Arrange
+        let mut fixture = FieldFixture::new("token7413");
+        fixture.window.write_to_clipboard(ClipboardItem::new_string("pasted".to_owned()));
+        fixture.window.simulate_keystrokes("home");
+
+        // Act
+        let refused = change_as_agent(&mut fixture, &[], |field, context| field.change_by_command(change, context));
+        change_as_agent(&mut fixture, &[], change);
+        let after_refusal = fixture.read().0;
+        let step_count = fixture.field.read_with(&fixture.window, |field, _| field.step_count(UndoDirection::Undo));
+        let allowed = change_as_agent(&mut fixture, &[READ_PROGRAM_OUTPUT.name], |field, context| field.change_by_command(change, context));
+        let after_agent = fixture.read().0;
+        let field = fixture.field.clone();
+        let of_person = fixture.window.update(|_, app| field.update(app, |typed, context| typed.change_by_command(change, context)));
+
+        // Assert
+        assert!(refused.as_ref().is_err_and(|message| message.contains(READ_PROGRAM_OUTPUT.name)), "{index}: {refused:?}");
+        assert_eq!((after_refusal.as_str(), step_count), ("token7413", 0), "{index}");
+        assert_eq!((allowed, of_person), (Ok(()), Ok(())), "{index}");
+        assert_ne!(after_agent, "token7413", "{index}");
+    }
+}
+
+/// A command that finds the field disabled changes nothing and says so (AGENTS.md rule 30).
+#[test]
+fn change_by_command_when_the_field_is_disabled_should_say_so() {
+    // Arrange
+    let mut fixture = FieldFixture::new("one");
+    let field = fixture.field.clone();
+
+    // Act
+    let outcome = fixture.window.update(|_, app| {
+        field.update(app, |shown, context| {
+            shown.set_enabled(false, context);
+            shown.change_by_command(TextField::delete_forward, context)
+        })
+    });
+
+    // Assert
+    assert!(outcome.is_err(), "{outcome:?}");
+    assert_eq!(fixture.read().0, "one");
+}
+
+/// Covers DEBUGRUN-082 (Changing): what an agent with the permission makes of the text is remembered, so that it is kept from agents again once the permission
+/// is off and a person brings it back.
+#[test]
+fn delete_forward_when_an_agent_may_read_the_text_should_remember_what_it_leaves() {
+    // Arrange
+    let mut fixture = FieldFixture::new("to7");
+    fixture.window.simulate_keystrokes("home");
+
+    // Act
+    change_as_agent(&mut fixture, &[READ_PROGRAM_OUTPUT.name], TextField::delete_forward);
+
+    // Assert
+    let left = fixture.read().0;
+    let typed = fixture.window.update(|_, app| SharedSearch::with_typed_text(app, &Guarded::open("s".to_owned()), left.clone()));
+    assert_eq!((left.as_str(), typed.needs()), ("o7", &ReadingNeeds::from(Some(&READ_PROGRAM_OUTPUT))));
+}
+
+/// Covers DEBUGRUN-082: Enter tells the owner the text, and a log of that event does not have it.
+#[test]
+fn fmt_when_a_text_was_submitted_should_not_show_it() {
+    // Act
+    let shown = format!("{:?}", TextFieldEvent::Submitted("token7413".to_owned()));
+
+    // Assert
+    assert!(shown.contains("Submitted") && !shown.contains("token7413"), "{shown}");
 }
 
 /// Covers DEBUGRUN-082: a text that is kept from agents does not get into a log with the field.

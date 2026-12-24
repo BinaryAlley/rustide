@@ -147,10 +147,12 @@ impl SharedSearch {
         Ok(guarded.with_value(changed))
     }
 
-    /// Takes note of `text`, which goes from a sensitive output into a search box. Everything that a person makes of it there is compared with it. A text that
-    /// everybody may read changes nothing.
-    pub fn note_withheld(app: &mut App, text: &Guarded<String>) {
-        app.default_global::<WithheldTexts>().note(text);
+    /// Takes note of `text`, which goes from a sensitive output into a search box, and returns it as the box holds it. Everything that a person makes of it
+    /// there is compared with it. When another output had the same text, an agent needs the permissions of both. A text that everybody may read changes
+    /// nothing.
+    pub fn note_withheld(app: &mut App, text: &Guarded<String>) -> Guarded<String> {
+        let known = app.default_global::<WithheldTexts>().note(text);
+        Guarded::new(text.unguarded().clone(), known)
     }
 
     /// Returns `text`, which was typed into a box that held `before`, as what the box holds now, and takes note of it when it is withheld from agents.

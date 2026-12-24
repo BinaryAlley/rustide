@@ -2,10 +2,11 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use gpui::{AppContext as _, Entity, TestAppContext, px, white};
+use gpui::{App, AppContext as _, Entity, TestAppContext, px, white};
+use rustide_commands::{CommandOrigin, ReadingNeeds};
 
 use super::UndoService;
-use crate::{DocumentWell, TextField, TextFieldStyle, UndoDirection, text_field_in_use::TextFieldInUse};
+use crate::{CommandDispatcher, DocumentWell, READ_PROGRAM_OUTPUT, StatePart, TextField, TextFieldStyle, UndoDirection, text_field_in_use::TextFieldInUse};
 
 /// The service with a text field in use in which `count` characters were typed, and how often its observers were told something since.
 fn service_with_steps(count: usize, context: &TestAppContext) -> (Entity<UndoService>, Entity<TextField>, Rc<Cell<usize>>) {
@@ -121,4 +122,34 @@ fn take_steps_when_there_are_fewer_should_say_how_many_there_are() {
         // Assert
         assert_eq!(refusal, Err(expected.to_owned()), "case: {count} steps");
     }
+}
+
+/// Covers DEBUGRUN-082 (Copying): how often a person changed a text that is kept from agents, and how, is told to no agent, neither by the state nor by what
+/// its commands answer. The person sees all of it.
+#[test]
+fn to_json_when_the_field_is_kept_from_agents_should_not_tell_its_steps() {
+    // Arrange
+    let shown = [0, 3].map(|count| {
+        let context = TestAppContext::single();
+        let (service, field, _notifications) = service_with_steps(count, &context);
+        context.update(|app| field.update(app, |kept, _| kept.set_reading_needs(&ReadingNeeds::from(Some(&READ_PROGRAM_OUTPUT)))));
+        let read = |app: &mut App| {
+            let state = service.read(app).to_json(UndoDirection::Undo, StatePart::default(), app);
+            let refusals = [1, 9].map(|steps| UndoService::take_steps(UndoDirection::Undo, steps, None, app).err());
+            let opened = service.update(app, |asked, service_context| asked.open_list(UndoDirection::Undo, service_context)).err();
+            (state, refusals, opened, UndoService::can_take(UndoDirection::Undo, app))
+        };
+
+        // Act
+        let of_agent = context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), [].into(), read));
+        let of_person = context.read(|app| service.read(app).to_json(UndoDirection::Undo, StatePart::default(), app));
+        (of_agent, of_person)
+    });
+
+    // Assert
+    let [(of_none, _), (of_three, of_person)] = shown;
+    assert_eq!(of_none, of_three);
+    assert!(of_three.0["withheld"].as_str().is_some_and(|words| words.contains(READ_PROGRAM_OUTPUT.name)), "{}", of_three.0);
+    assert!(of_three.2.is_some_and(|words| words.contains(READ_PROGRAM_OUTPUT.name)));
+    assert_eq!(of_person["stepCount"], 3);
 }

@@ -426,14 +426,27 @@ The stages are shared by the three specs of this folder.
     the text from the output, such as the two letters that were left while the person deleted it, the next change of it
     is compared for three characters in a row only. A word that the person types letter by letter is then an ordinary
     one, although it begins like the withheld text (decision, 2026-12-24).
-  - **How much is known.** Rustide knows the last 1,000 such texts, in memory only and until it ends. A text that comes
+  - **How much is known.** Rustide knows the last 1,000 such texts, in memory only and until it ends, and of the texts
+    that came from the output no more than 1 MiB together; the one used last is known in any case. A text that comes
     from the output stays known longer than its changed forms (decision, 2026-12-24).
+  - **Two outputs.** A text that is known from two outputs, or is like the text of one and known from another, needs the
+    permissions of both (decision, 2026-12-24).
   - **Copying.** An agent cannot copy or cut out of a box that holds such a text: the command is refused and names the
-    permission. It cannot undo or redo in a box either while one of the steps there can bring such a text back
-    (decision, 2026-12-24).
+    permission. It cannot undo or redo in a box either while one of the steps there can bring such a text back, and is
+    not told how many steps there are (decision, 2026-12-24).
+  - **Changing.** An agent cannot change a box that holds such a text either: Delete, Paste, Cut and every other command
+    that changes a text field are refused in the same words. What an agent with the permission makes of the text is
+    known like what a person makes of it. A person is refused nothing (decision, 2026-12-24).
   - **Why a command failed** is told to a person in full, also when the reason repeats some of such a text or tells
     something of the output. An agent gets the words that name the permission instead, and the status bar gives it
-    nothing of the reason (decision, 2026-12-24).
+    nothing of the reason. A log has only that the command failed (decision, 2026-12-24).
+  - **Whether the text is an expression** is not told to an agent. Where the status bar shows a person how many matches
+    there are, or nothing because the text is no expression, an agent gets the words that name the permission in both
+    cases. The buttons that search in the window Find in Files count as enabled for an agent unless something else than
+    the text is wrong (decision, 2026-12-24).
+  - **Incremental search** compares what is typed as the search boxes do. While its text is withheld, an agent does not
+    learn whether it is found. A text that goes from the box of Quick Find to the window Find in Files is not compared
+    with what the window showed before (decision, 2026-12-24).
   - **What a person moves on purpose** is open: text that a person copies from the output and pastes elsewhere, also into
     a search box, is treated like typed text, and so is the selection in a document that has the same words (decision).
   - **The permission switched off in another Rustide** counts here before the next state is read, as before the next

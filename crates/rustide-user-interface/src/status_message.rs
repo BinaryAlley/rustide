@@ -18,8 +18,8 @@ pub struct StatusMessage {
     shown: Guarded<Message>,
     /// The last message that everybody may read, which is told in place of a guarded one.
     open: Message,
-    /// What stands in front of the text while messages come and go, if anything does.
-    standing: Option<Guarded<SharedString>>,
+    /// What stands in front of the text while messages come and go, if anything does. That there is nothing can be guarded, too.
+    standing: Guarded<Option<SharedString>>,
 }
 
 /// A message, which is there until the next one.
@@ -101,10 +101,11 @@ impl StatusMessage {
     }
 
     /// Does what [`Self::set_standing_text`] does for a text that tells something of what an agent reads only with `needs`, such as how many matches there are
-    /// in a sensitive output ([`crate::ToolWindowText::permission`]). While a permission of these is off, the state tells an agent that it is withheld.
+    /// in a sensitive output ([`crate::ToolWindowText::permission`]). While a permission of these is off, the state tells an agent that it is withheld. It does
+    /// so in the same words when `standing` is `None`, because that there is no number tells something as well, such as that a text is no expression.
     pub fn set_standing_text_about(app: &mut App, standing: Option<SharedString>, needs: impl Into<ReadingNeeds>) {
         let message = Self::current(app);
-        let guarded = standing.map(|text| Guarded::new(text, needs));
+        let guarded = Guarded::new(standing, needs);
         if message.standing != guarded {
             app.set_global(Self { standing: guarded, ..message });
         }
@@ -133,13 +134,12 @@ impl StatusMessage {
 
     /// Returns what stands in front of the message, if anything does.
     pub fn standing_text(app: &App) -> Option<SharedString> {
-        app.try_global::<Self>().and_then(|message| message.standing.as_ref()).map(|standing| standing.unguarded().clone())
+        app.try_global::<Self>().and_then(|message| message.standing.unguarded().clone())
     }
 
     /// Returns what the state tells whoever reads it now of what stands in front of the message: the text, or that it is withheld.
     pub(crate) fn standing_text_for_reader(app: &App) -> Option<SharedString> {
-        let standing = app.try_global::<Self>()?.standing.as_ref()?;
-        Some(AgentPermissions::read(app, standing).cloned().unwrap_or_else(SharedString::from))
+        AgentPermissions::read(app, &app.try_global::<Self>()?.standing).cloned().unwrap_or_else(|withheld| Some(withheld.into()))
     }
 
     /// Returns the message for whoever reads the status bar now.

@@ -322,7 +322,8 @@ of which can be undone and some redone. A **global action** is one action that c
   states ([reading-long-state.md](reading-long-state.md)): their list is `steps`, in the order of UNDOREDO-020, each
   with its name; `stepCount` is the number of steps there are and `firstStep` the position of the first one returned.
   Each also holds what the history belongs to (a document's path, a text field, or nothing), whether the list is open,
-  and how many rows are selected in it. They can be read whether or not the list is open.
+  and how many rows are selected in it. They can be read whether or not the list is open. Of the steps of a text field
+  that are kept from an agent (DEBUGRUN-082) it gets only words that say so.
 - **UNDOREDO-064** — The toolbar's state lists both buttons with command, tooltip, whether each is enabled and
   `isImplemented`, as FILECMD-041 says. The Edit menu's state shows the rows with their current labels.
 - **UNDOREDO-065** — An undo by an agent takes back the last step whoever made it: people and agents share one history

@@ -127,7 +127,7 @@ fn undo_direction_commands() -> DirectionCommands {
         list: Command::new(UNDO_LIST, "Undo List"),
         close_list: Command::new(CLOSE_UNDO_LIST, "Close Undo List"),
         state: "shell.undo-steps",
-        state_description: "The steps Undo can take back, the most recent first, each with its name; what their history belongs to, a document, a text field or nothing; whether the Undo list is open, how many of its rows are selected and its count line; the action on several files that Undo Last Global Action goes through, or null; and the last time that such an action was undone or redone in files that were not open, with its operation, status (running, finished or stopped) and the reason why nothing was changed, or null.",
+        state_description: "The steps Undo can take back, the most recent first, each with its name; what their history belongs to, a document, a text field or nothing; whether the Undo list is open, how many of its rows are selected and its count line; the action on several files that Undo Last Global Action goes through, or null; and the last time that such an action was undone or redone in files that were not open, with its operation, status (running, finished or stopped) and the reason why nothing was changed, or null. While the history is that of a text field that holds or had a text which is kept from AI agents, an agent gets only that history, withheld, which says so and names the permission that the user can switch on, and the two about actions on several files.",
     }
 }
 
@@ -141,7 +141,7 @@ fn redo_direction_commands() -> DirectionCommands {
         list: Command::new(REDO_LIST, "Redo List"),
         close_list: Command::new(CLOSE_REDO_LIST, "Close Redo List"),
         state: "shell.redo-steps",
-        state_description: "The steps Redo can make again, the one it makes next first, each with its name; what their history belongs to, a document, a text field or nothing; whether the Redo list is open, how many of its rows are selected and its count line; the action on several files that Redo Last Global Action goes through, or null; and the last time that such an action was undone or redone in files that were not open, with its operation, status (running, finished or stopped) and the reason why nothing was changed, or null.",
+        state_description: "The steps Redo can make again, the one it makes next first, each with its name; what their history belongs to, a document, a text field or nothing; whether the Redo list is open, how many of its rows are selected and its count line; the action on several files that Redo Last Global Action goes through, or null; and the last time that such an action was undone or redone in files that were not open, with its operation, status (running, finished or stopped) and the reason why nothing was changed, or null. While the history is that of a text field that holds or had a text which is kept from AI agents, an agent gets only that history, withheld, which says so and names the permission that the user can switch on, and the two about actions on several files.",
     }
 }
 
@@ -149,7 +149,7 @@ fn redo_direction_commands() -> DirectionCommands {
 fn register_direction(app: &mut App, service: &Entity<UndoService>, commands: DirectionCommands) -> Result<(), CommandError> {
     let DirectionCommands { direction, one, several, global, list, close_list, state, state_description } = commands;
     for id in [one.id, list.id] {
-        CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app| UndoService::step_count(direction, enabled_app) > 0));
+        CommandDispatcher::set_enablement(app, id, Rc::new(move |enabled_app| UndoService::can_take(direction, enabled_app)));
     }
     register_global(app, direction, global)?;
     let one_needs: CommandAgentNeeds = Rc::new(move |arguments, needs_app| Ok(UndoService::agent_needs(direction, 1, arguments.get("path"), needs_app)));

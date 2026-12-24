@@ -7,12 +7,12 @@ use gpui::{
     IntoElement, KeyDownEvent, Keystroke, ParentElement as _, Pixels, Point, Render, SharedString, Size, Styled as _, UTF16Selection, Window, canvas, div,
     point, size,
 };
-use rustide_commands::ReadingNeeds;
+use rustide_commands::{CommandOrigin, Guarded, ReadingNeeds};
 use rustide_editor::{Movement, character_length_after, character_length_before, word_deletion_length_after, word_step_before};
 use rustide_text::LineEnding;
 
 use crate::{
-    AgentPermissions, CaretBlink, UndoDirection,
+    AgentPermissions, CaretBlink, CommandDispatcher, UndoDirection,
     text_field_area::FieldScrolling,
     text_field_caret::{CaretPlace, DrawnText},
     text_field_in_use::TextFieldInUse,
@@ -20,6 +20,7 @@ use crate::{
     text_wrapping::TextWrapping,
     to_count, to_float,
     utf16_offsets::{offset_of_utf16, utf16_length},
+    withheld_texts::WithheldTexts,
 };
 
 /// The key context of a text field: the keys it handles itself reach no shortcut of the views around it.
@@ -34,8 +35,8 @@ const DELETE_WORD: &str = "Delete Word";
 /// What the step of Enter is called in a field with several lines.
 const NEW_LINE: &str = "New Line";
 
-/// What a text field tells its owner.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a text field tells its owner. The form for debugging leaves the text out, because the field can hold one that is kept from AI agents (DEBUGRUN-082).
+#[derive(Clone, PartialEq, Eq)]
 pub enum TextFieldEvent {
     /// The user changed the text. A text the owner sets itself is not reported.
     Changed,
@@ -161,6 +162,16 @@ pub struct TextField {
 
 impl EventEmitter<TextFieldEvent> for TextField {}
 
+impl fmt::Debug for TextFieldEvent {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Changed => "Changed",
+            Self::Submitted(_) => "Submitted(..)",
+            Self::Cancelled => "Cancelled",
+        })
+    }
+}
+
 impl fmt::Debug for TextField {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut shown = formatter.debug_struct("TextField");
@@ -244,8 +255,8 @@ impl TextField {
 
     /// Makes `needs` what an agent needs to read the text that the field has now. An owner that shows or takes over a text which is kept from agents, such as
     /// one out of a sensitive output, says so each time the text changes (DEBUGRUN-082). While a permission of these is off, no command that an agent runs
-    /// takes the text out of the field, and none takes back or repeats a step while one of them can bring such a text back. The user's keys and commands act on
-    /// it as on any other field.
+    /// takes the text out of the field or changes it, and none takes back or repeats a step while one of them can bring such a text back. The user's keys and
+    /// commands act on it as on any other field.
     pub fn set_reading_needs(&mut self, needs: &ReadingNeeds) {
         let has_steps = !(self.done.is_empty() && self.undone.is_empty());
         self.needs_of_steps = if has_steps { mem::take(&mut self.needs_of_steps).and(needs) } else { needs.clone() };
@@ -371,6 +382,27 @@ impl TextField {
         if let Some(text) = context.read_from_clipboard().and_then(|item| item.text()) {
             self.change(self.selection(), &text, "Paste", context);
         }
+    }
+
+    /// Does `change`, which changes the text, as a command: whoever runs a command on the field in use changes it through this, so that nothing is done without
+    /// a word (AGENTS.md rule 30).
+    ///
+    /// # Errors
+    ///
+    /// Returns what an agent is told that may not read the text ([`Self::check_reading`]), whatever the text is, or that the field is disabled. Nothing has
+    /// changed then.
+    pub fn change_by_command(&mut self, change: impl FnOnce(&mut Self, &mut Context<'_, Self>), context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_reading(context)?;
+        if !self.is_enabled {
+            return Err("The text field cannot be changed now.".to_owned());
+        }
+        change(self, context);
+        Ok(())
+    }
+
+    /// Returns whether [`Self::delete_forward`] has something to delete.
+    pub fn can_delete_forward(&self) -> bool {
+        self.is_enabled && !(self.selection().is_empty() && self.text_after_caret().is_empty())
     }
 
     /// Deletes the selection, or the character after the caret.
@@ -566,19 +598,34 @@ impl TextField {
     }
 
     /// Replaces the bytes `range` of the text with `text`, leaving the caret after it. When that changes the text it is a step called `name`, and the owner
-    /// is told.
+    /// is told. Every change but the owner's own and a step goes through here, so an agent that may not read the text changes nothing, whatever it ran.
     fn replace(&mut self, range: Range<usize>, text: &str, name: &'static str, context: &mut Context<'_, Self>) {
+        if let Err(reason) = self.check_reading(context) {
+            tracing::warn!(reason, "a change of a text field was refused to an AI agent");
+            return;
+        }
         let typed = text_for(self.lines, text);
         let start = self.text.floor_char_boundary(range.start);
         let end = self.text.floor_char_boundary(range.end).max(start);
         if self.text.get(start..end) != Some(typed.as_str()) {
+            let before = self.text_before_agent(context);
             self.record_step(name, start..end, &typed);
             self.splice(start..end, &typed, context);
+            if let Some(changed) = before {
+                context.default_global::<WithheldTexts>().take_change(&changed, &self.text);
+            }
             context.emit(TextFieldEvent::Changed);
         }
         let caret = start.saturating_add(typed.len());
         self.marked = None;
         self.select(caret, CaretPlace::before(caret), context);
+    }
+
+    /// Returns the text when it is kept from agents and one that may read it changes it now. What it makes of the text has to be known, because a person can
+    /// bring it back once the permission is off. The owner of a search box takes note only of what a person types ([`crate::SharedSearch::take_typed_text`]).
+    fn text_before_agent(&self, app: &App) -> Option<Guarded<String>> {
+        let is_of_agent = !self.reading_needs.is_empty() && matches!(CommandDispatcher::origin(app), CommandOrigin::Agent(_));
+        is_of_agent.then(|| Guarded::new(self.text.clone(), &self.reading_needs))
     }
 
     /// Puts `inserted` in place of the bytes `range`, which are whole characters, and works out the rows that this changes.

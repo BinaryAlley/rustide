@@ -53,6 +53,12 @@ impl UndoService {
         EditTarget::with_history(app).map_or(0, |target| target.step_count(direction, app))
     }
 
+    /// Returns whether Undo, or Redo, can do something in the history in use. For an agent from which that is kept it always can, and refuses when it runs, so
+    /// that nobody learns from it whether the text was changed (DEBUGRUN-082).
+    pub(crate) fn can_take(direction: UndoDirection, app: &App) -> bool {
+        EditTarget::with_history(app).is_some_and(|target| target.check_steps(app).is_err() || target.step_count(direction, app) > 0)
+    }
+
     /// Returns the names of the steps at the positions `range` of the list for `direction`, in the order of its rows (UNDOREDO-020).
     pub(crate) fn step_names(direction: UndoDirection, range: Range<usize>, app: &App) -> Vec<SharedString> {
         EditTarget::with_history(app).map_or_else(Vec::new, |target| target.step_names(direction, range, app))
@@ -64,9 +70,10 @@ impl UndoService {
     /// # Errors
     ///
     /// Returns why nothing was taken: no such document is open, it has fewer steps than that (UNDOREDO-062), or one of the steps belongs to a global action
-    /// that cannot be gone through now.
+    /// that cannot be gone through now. An agent from which the steps are kept is told only that.
     pub(crate) fn take_steps(direction: UndoDirection, count: usize, path: Option<&str>, app: &mut App) -> Result<Option<u64>, String> {
         let Some(target) = Self::target(path, app)? else { return Err(nothing_to_take(direction)) };
+        target.check_steps(app)?;
         let available = target.step_count(direction, app);
         let verb = direction.word().to_lowercase();
         match (available, count.cmp(&available)) {
@@ -121,8 +128,9 @@ impl UndoService {
     ///
     /// # Errors
     ///
-    /// Returns why the list does not open: it would be empty.
+    /// Returns why the list does not open: it would be empty, or its steps are kept from the agent that asks.
     pub(crate) fn open_list(&mut self, direction: UndoDirection, context: &mut Context<'_, Self>) -> Result<(), String> {
+        EditTarget::with_history(context).map_or(Ok(()), |target| target.check_steps(context))?;
         if !self.is_list_open(direction) {
             let history = HistoryState::now(context).filter(|history| history.step_count(direction) > 0).ok_or_else(|| nothing_to_take(direction))?;
             self.open_list = Some(OpenList { direction, selected_count: 1, history });
@@ -149,9 +157,18 @@ impl UndoService {
         }
     }
 
-    /// Returns the steps for `direction` as automation shows them: those of `part`, and what the list shows (UNDOREDO-063).
+    /// Returns the steps for `direction` as automation shows them: those of `part`, and what the list shows (UNDOREDO-063). Of steps that are kept from whoever
+    /// reads there are only the words that say so (DEBUGRUN-082).
     pub(crate) fn to_json(&self, direction: UndoDirection, part: StatePart, app: &App) -> Value {
         let target = EditTarget::with_history(app);
+        if let Some((kept, withheld)) = target.as_ref().and_then(|owner| Some((owner, owner.check_steps(app).err()?))) {
+            return json!({
+                "history": kept.to_json(),
+                "withheld": withheld,
+                "globalAction": GlobalActions::last(direction, app).map(|name| name.to_string()),
+                "lastGlobalOperation": GlobalActions::last_operation(app),
+            });
+        }
         let step_count = target.as_ref().map_or(0, |owner| owner.step_count(direction, app));
         let range = part.start()..part.start().saturating_add(part.count()).min(step_count);
         let names = target.as_ref().filter(|_| !range.is_empty()).map_or_else(Vec::new, |owner| owner.step_names(direction, range.clone(), app));

@@ -157,6 +157,53 @@ fn needs_after_change_when_another_output_was_used_since_should_return_the_needs
     assert_eq!(needs, ReadingNeeds::from(Some(&READ_PROGRAM_OUTPUT)));
 }
 
+/// Covers DEBUGRUN-082 (Two outputs): a text that both of two outputs had needs the permissions of both, in either order, also when it comes back later and
+/// when it is only like the text of one of them.
+#[test]
+fn take_change_when_a_text_is_known_from_two_outputs_should_need_both_permissions() {
+    let both = ReadingNeeds::from(Some(&READ_PROGRAM_OUTPUT)).and(Some(&READ_THE_CLIPBOARD));
+    let of_first = guarded(SECRET);
+    let of_second = |text: &str| Guarded::new(text.to_owned(), Some(&READ_THE_CLIPBOARD));
+    for (noted, before) in [
+        ([of_first.clone(), of_second(SECRET)], Guarded::open("s".to_owned())),
+        ([of_second(SECRET), of_first.clone()], Guarded::open("s".to_owned())),
+        ([of_first.clone(), of_second("token9")], of_second("token9")),
+        ([of_second("token9"), of_first], of_second("token9")),
+    ] {
+        // Arrange
+        let mut withheld = WithheldTexts::default();
+        for text in &noted {
+            withheld.note(text);
+        }
+
+        // Act
+        let without_noting = withheld.needs_after_change(&before, SECRET);
+        let at_once = withheld.take_change(&before, SECRET);
+        let once_back = withheld.take_change(&Guarded::open("s".to_owned()), SECRET);
+
+        // Assert
+        assert_eq!([&without_noting, &at_once, &once_back], [&both; 3], "{:?}", noted.map(|text| text.needs().clone()));
+    }
+}
+
+/// Covers DEBUGRUN-082 (Two outputs): a change is compared with each of the two texts, and needs the permission of the one that it is like.
+#[test]
+fn take_change_when_a_change_is_like_one_of_two_texts_should_need_its_permission() {
+    // Arrange
+    let mut withheld = WithheldTexts::default();
+    withheld.note(&guarded(SECRET));
+    withheld.note(&Guarded::new("token7413".to_owned(), Some(&READ_THE_CLIPBOARD)));
+    withheld.note(&Guarded::new("rope".to_owned(), Some(&READ_THE_CLIPBOARD)));
+    let of_both = Guarded::new(SECRET.to_owned(), ReadingNeeds::from(Some(&READ_PROGRAM_OUTPUT)).and(Some(&READ_THE_CLIPBOARD)));
+
+    // Act
+    let changed = withheld.take_change(&of_both, "oken741");
+    let another = withheld.take_change(&of_both, "shop");
+
+    // Assert
+    assert_eq!((&changed, another), (of_both.needs(), ReadingNeeds::default()));
+}
+
 /// Covers DEBUGRUN-082: no text gets into a log with the value.
 #[test]
 fn fmt_when_texts_are_known_should_not_show_them() {

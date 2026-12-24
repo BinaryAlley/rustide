@@ -149,6 +149,34 @@ fn set_standing_text_about_when_an_agent_reads_the_status_bar_should_withhold_it
     assert!(read_as_agent(&[]).contains("3 of 17"), "a text that is about nothing sensitive is withheld");
 }
 
+/// Covers DEBUGRUN-082 (Why a command failed): that nothing stands there can tell something, too. An agent gets the same words then, and a person sees nothing.
+#[test]
+fn set_standing_text_about_when_there_is_none_should_tell_an_agent_only_that_it_is_withheld() {
+    // Arrange
+    let status_bar = StatusBarShell::new(|_| Vec::new(), |_| Vec::new()).expect("the shell can be set up");
+    let read_as_agent = || {
+        status_bar.shell.context.update(|app| {
+            CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), [].into(), |agent_app| {
+                StateRegistry::read(agent_app, "shell.status-bar").unwrap_or_default()
+            })
+        })
+    };
+
+    // Act
+    let told = [Some("3 of 17".into()), None].map(|standing| {
+        status_bar.shell.context.update(|app| StatusMessage::set_standing_text_about(app, standing, Some(&READ_PROGRAM_OUTPUT)));
+        read_as_agent()
+    });
+    let of_a_person = status_bar.state();
+    status_bar.shell.context.update(|app| StatusMessage::set_standing_text(app, None));
+    let of_nothing = read_as_agent();
+
+    // Assert
+    assert_eq!(told[0], told[1]);
+    assert!(told[1]["standingText"].as_str().is_some_and(|words| words.contains(READ_PROGRAM_OUTPUT.name)), "{}", told[1]);
+    assert_eq!((&of_a_person["standingText"], &of_nothing["standingText"]), (&json!(null), &json!(null)));
+}
+
 /// Covers QUICKFIND-013 and MAINWIN-048: where room is short the message is cut off, and what stands in front of it is not.
 #[test]
 fn set_standing_text_when_the_message_is_long_should_cut_off_only_the_message() {

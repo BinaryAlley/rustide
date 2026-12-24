@@ -79,15 +79,28 @@ impl EditTarget {
         }
     }
 
+    /// Checks whether whoever asks right now may take the steps and learn how many there are. In a text field they can bring back what is kept from an agent
+    /// (DEBUGRUN-082).
+    ///
+    /// # Errors
+    ///
+    /// Returns what the agent is told. It names a permission that is off.
+    pub(crate) fn check_steps(&self, app: &App) -> Result<(), String> {
+        match self {
+            Self::TextField(field) => field.read(app).check_steps(app),
+            Self::Document(_) | Self::ToolWindow(_) => Ok(()),
+        }
+    }
+
     /// Undoes, or redoes, `count` steps at once.
     ///
     /// # Errors
     ///
     /// Returns why the steps could not be taken. An agent gets none in a text field that could bring back what is kept from it (DEBUGRUN-082).
     pub(crate) fn take_steps(&self, direction: UndoDirection, count: usize, app: &mut App) -> Result<(), String> {
+        self.check_steps(app)?;
         match self {
             Self::TextField(field) => {
-                field.read(app).check_steps(app)?;
                 field.update(app, |taken, context| taken.take_steps(direction, count, context));
                 Ok(())
             }
