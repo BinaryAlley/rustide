@@ -21,7 +21,7 @@ use rustide_user_interface::{Setting, SettingsRegistry};
 use crate::{
     EditorView,
     editor_geometry::{EditorGeometry, InheritanceMarginPlace},
-    invisible_characters::{VIEW_BIDIRECTIONAL_CONTROL_CHARACTERS, VIEW_WHITE_SPACE, shown_by},
+    invisible_characters::{VIEW_BIDIRECTIONAL_CONTROL_CHARACTERS, VIEW_WHITE_SPACE, VIEW_ZERO_WIDTH_CHARACTERS, shown_by},
     line_spacing::LINE_SPACING,
     overwrite_mode::SHOW_TYPING_MODE,
     selection_count::SHOW_SELECTION_COUNT,
@@ -164,6 +164,8 @@ pub(crate) enum EditorSwitch {
     ViewWhiteSpace,
     /// [`VIEW_BIDIRECTIONAL_CONTROL_CHARACTERS`].
     ViewBidirectionalControlCharacters,
+    /// [`VIEW_ZERO_WIDTH_CHARACTERS`].
+    ViewZeroWidthCharacters,
 }
 
 impl EditorSwitch {
@@ -189,6 +191,7 @@ impl EditorSwitch {
         Self::BracePairColorization,
         Self::ViewWhiteSpace,
         Self::ViewBidirectionalControlCharacters,
+        Self::ViewZeroWidthCharacters,
     ];
 
     /// Returns its setting.
@@ -214,6 +217,7 @@ impl EditorSwitch {
             Self::BracePairColorization => &BRACE_PAIR_COLORIZATION,
             Self::ViewWhiteSpace => &VIEW_WHITE_SPACE,
             Self::ViewBidirectionalControlCharacters => &VIEW_BIDIRECTIONAL_CONTROL_CHARACTERS,
+            Self::ViewZeroWidthCharacters => &VIEW_ZERO_WIDTH_CHARACTERS,
         }
     }
 

@@ -31,6 +31,13 @@ pub(crate) const VIEW_BIDIRECTIONAL_CONTROL_CHARACTERS: Setting<bool> = Setting 
     description: "Whether characters that turn the direction of text are drawn as their codes, and all code in the order that it has in the file.",
 };
 
+/// Whether the characters without a width have placeholders (INVISCHAR-021).
+pub(crate) const VIEW_ZERO_WIDTH_CHARACTERS: Setting<bool> = Setting {
+    name: "editor.view-zero-width-characters",
+    default: false,
+    description: "Whether characters that take no room of their own are drawn as their codes.",
+};
+
 /// Edit > Advanced > View White Space (MENUBAR-031).
 const TOGGLE_WHITE_SPACE: CommandId = CommandId::new("edit.view-white-space");
 
@@ -39,6 +46,7 @@ pub(crate) const fn shown_by(settings: FollowedSettings) -> InvisibleCharacters 
     InvisibleCharacters {
         should_show_white_space: settings.is_on(EditorSwitch::ViewWhiteSpace),
         should_show_bidirectional_controls: settings.is_on(EditorSwitch::ViewBidirectionalControlCharacters),
+        should_show_zero_width: settings.is_on(EditorSwitch::ViewZeroWidthCharacters),
     }
 }
 
@@ -106,6 +114,7 @@ impl EditorView {
         json!({
             "viewsWhiteSpace": shown.should_show_white_space,
             "viewsBidirectionalControlCharacters": shown.should_show_bidirectional_controls,
+            "viewsZeroWidthCharacters": shown.should_show_zero_width,
             "placeholders": self.placeholders_state(model),
         })
     }

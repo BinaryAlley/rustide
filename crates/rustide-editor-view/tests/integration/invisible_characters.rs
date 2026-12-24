@@ -20,6 +20,9 @@ const VIEW_WHITE_SPACE: &str = "edit.view-white-space";
 /// The setting `View bidirectional text control characters`.
 const VIEW_BIDIRECTIONAL_CONTROLS: &str = "editor.view-bidirectional-control-characters";
 
+/// The setting `View zero-width characters`.
+const VIEW_ZERO_WIDTH: &str = "editor.view-zero-width-characters";
+
 /// Returns what the state of the active document of `fixture` says at `name` about the characters that cannot be seen, or `null`.
 fn shown(fixture: &EditorFixture, name: &str) -> Value {
     fixture.state().get("invisibleCharacters").and_then(|fields| fields.get(name)).cloned().unwrap_or(Value::Null)
@@ -107,6 +110,7 @@ fn options_settings_when_read_should_list_the_settings_of_invisible_characters_o
     let expected = [
         ("editor.view-white-space", "View whitespace", false),
         ("editor.view-bidirectional-control-characters", "View bidirectional text control characters", true),
+        ("editor.view-zero-width-characters", "View zero-width characters", false),
     ];
 
     // Act
@@ -198,4 +202,50 @@ fn bidirectional_control_characters_when_in_view_should_be_listed_with_their_pla
     assert_eq!(shown_later, [json!(false), json!([])]);
     assert_eq!((inside_at_first, inside_later), (json!(true), json!(false)));
     assert_eq!(fixture.text(), text);
+}
+
+/// Covers INVISCHAR-020, INVISCHAR-021, INVISCHAR-032, INVISCHAR-040 and INVISCHAR-041: characters without a width have placeholders once the setting is on, in
+/// the document and in the peek view, and a byte order mark at the start of the file has none.
+#[test]
+fn zero_width_characters_when_the_setting_is_turned_on_should_be_listed_with_their_places() {
+    // Arrange: the second line begins at byte 29.
+    let text = "class Use { Target target; }\nna\u{200b}me\u{feff}\n";
+    let (fixture, _service, _target) = peeking_fixture_on(text).expect("the fixture can be set up");
+    run_peek(&fixture);
+
+    // Act
+    let before = ["viewsZeroWidthCharacters", "placeholders"].map(|name| shown(&fixture, name));
+    let inside_before = shown_inside(&fixture, "viewsZeroWidthCharacters");
+    fixture.choose_setting(VIEW_ZERO_WIDTH, json!(true));
+    let after = ["viewsZeroWidthCharacters", "placeholders"].map(|name| shown(&fixture, name));
+    let inside_after = shown_inside(&fixture, "viewsZeroWidthCharacters");
+    let kept = fixture.text();
+    fixture.open("Marked.txt", "\u{feff}name").expect("the file opens");
+    let in_marked = shown(&fixture, "placeholders");
+
+    // Assert
+    let expected = json!([{ "offset": 31, "line": 2, "code": "U+200B" }, { "offset": 36, "line": 2, "code": "U+FEFF" }]);
+    assert_eq!(before, [json!(false), json!([])]);
+    assert_eq!(after, [json!(true), expected]);
+    assert_eq!((inside_before, inside_after), (json!(false), json!(true)));
+    assert_eq!(kept, text);
+    assert_eq!(in_marked, json!([]), "the mark is not part of the text");
+}
+
+/// Covers INVISCHAR-020: a character without a width is drawn as wide as the letters of its code, with a box, while the setting is on.
+#[test]
+fn zero_width_characters_when_drawn_should_have_a_box_while_the_setting_is_on() {
+    // Arrange: the character is the three bytes from 2 to 5.
+    let mut shell = SurfaceShell::new("Plain.txt", "ab\u{200b}cd\n").expect("the editor opens");
+    let letter = width_of(&mut shell, 0..1);
+
+    // Act
+    let hidden = box_sides(&mut shell);
+    shell.fixture.choose_setting(VIEW_ZERO_WIDTH, json!(true));
+    shell.draw();
+    let shown = (width_of(&mut shell, 2..5), box_sides(&mut shell));
+
+    // Assert
+    assert!((shown.0 / letter - 6.0).abs() < 0.5, "{shown:?}, a letter is {letter} wide");
+    assert_eq!((hidden, shown.1), (0, 4));
 }
