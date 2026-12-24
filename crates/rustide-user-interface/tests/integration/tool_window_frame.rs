@@ -49,6 +49,13 @@ fn draw(context: &mut TestAppContext, docking: &Entity<DockingService>) -> Visua
     window
 }
 
+/// Returns whether a line in the accent color runs along the bottom of `tab` (DOCK-073).
+fn has_accent_line_at_bottom(window: &mut VisualTestContext, tab: Bounds<Pixels>) -> bool {
+    let accent = to_color(Theme::dark().colors.accent);
+    let lines = lines_painted(window, accent);
+    lines.iter().any(|bounds| bounds.size.height < tab.size.height / 4.0 && (bounds.bottom() - tab.bottom()).abs() <= px(1.0) && spans_width(*bounds, tab))
+}
+
 /// Returns the visible parts of the lines painted in `color`, in logical pixels. A plain border is painted as one strip per edge, clipped to that edge.
 fn lines_painted(window: &mut VisualTestContext, color: gpui::Hsla) -> Vec<Bounds<Pixels>> {
     let (quads, scale_factor) = window.update(|drawn, _| (drawn.painted_quads(), drawn.scale_factor()));
@@ -95,10 +102,8 @@ fn render_when_two_windows_share_a_pane_should_draw_them_as_tabs() {
             && spans_height(*bounds, changes)
     });
     assert!(divider, "a vertical line sets the tabs apart: tabs {explorer:?} and {changes:?}, borders {borders:?}");
-    let bottom = borders
-        .iter()
-        .any(|bounds| bounds.size.height <= px(1.5) && (bounds.center().y - (changes.bottom() - px(0.5))).abs() <= px(1.0) && spans_width(*bounds, changes));
-    assert!(bottom, "the selected tab has a line along its bottom: {changes:?}, borders {borders:?}");
+    let bottom = has_accent_line_at_bottom(&mut window, changes);
+    assert!(bottom, "the selected tab has the accent line along its bottom: {changes:?}, borders {borders:?}");
     let top_over_selected = borders.iter().any(|bounds| {
         bounds.size.height <= px(1.5)
             && (bounds.center().y - (changes.top() + px(0.5))).abs() <= px(1.0)
@@ -162,10 +167,8 @@ fn render_when_the_first_tab_is_selected_should_outline_it_on_both_sides() {
     };
     assert!(outline_at(explorer.left() + px(0.5)), "the selected first tab has a left outline: {explorer:?}, borders {borders:?}");
     assert!(outline_at(explorer.right() - px(0.5)), "the selected first tab has a right outline: {explorer:?}, borders {borders:?}");
-    let bottom = borders
-        .iter()
-        .any(|bounds| bounds.size.height <= px(1.5) && (bounds.center().y - (explorer.bottom() - px(0.5))).abs() <= px(1.0) && spans_width(*bounds, explorer));
-    assert!(bottom, "the selected first tab has a line along its bottom: {explorer:?}, borders {borders:?}");
+    let bottom = has_accent_line_at_bottom(&mut window, explorer);
+    assert!(bottom, "the selected first tab has the accent line along its bottom: {explorer:?}, borders {borders:?}");
     let unselected_right = borders
         .iter()
         .any(|bounds| bounds.size.width <= px(1.5) && (bounds.center().x - (changes.right() - px(0.5))).abs() <= px(1.0) && spans_height(*bounds, changes));

@@ -825,9 +825,7 @@ impl DockArea {
                 strikethrough: None,
             };
             let length = f32::from(window.text_system().shape_line(title.clone(), px(font_size), &[run], None).width).ceil();
-            let is_shown = service.slid_out() == Some(id);
-            let bar_element = div().flex_none().bg(to_color(if is_shown { colors.accent } else { colors.auto_hide_bar }));
-            let bar_element = bar_element.when(is_shown, |mark| mark.debug_selector(|| shown_mark(id)));
+            let bar_element = auto_hide_bar(id, service.slid_out() == Some(id), theme);
             let name = SharedString::from(format!("auto-hide-tab-{id}"));
             let selector = name.to_string();
             let tab = div().id(name).debug_selector(move || selector).relative().flex().flex_none().text_color(to_color(colors.text_dim));
@@ -1046,6 +1044,12 @@ fn slide_in_for_press(docking: &Entity<DockingService>, app: &mut App) {
         let outcome = CommandDispatcher::run(SLIDE_IN, &CommandArguments::default(), app);
         tracing::trace!(?outcome, "pressed beside the slid-out window");
     }
+}
+
+/// Returns the bar beside the label of the auto-hide tab of `id`, which has the accent color while its window `is_shown` (DOCK-039, DOCK-073).
+fn auto_hide_bar(id: ToolWindowId, is_shown: bool, theme: &Theme) -> Div {
+    let color = if is_shown { theme.colors.accent } else { theme.colors.auto_hide_bar };
+    div().flex_none().bg(to_color(color)).when(is_shown, |mark| mark.debug_selector(|| shown_mark(id)))
 }
 
 /// Handles a click on the auto-hide tab of `id`: shows its window, or slides it back in when it is already out (DOCK-033). The main window has the focus then,

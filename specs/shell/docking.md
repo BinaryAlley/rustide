@@ -49,8 +49,8 @@ questions.
   (operator capture, 2026-12-21). A 1 px line in the pane border color runs over the top of every unselected tab and
   continues to the right edge past the last tab (operator capture, 2026-12-21).
 - **DOCK-006** — The selected tab is a proper tab header joined to the pane's content: there is no line at its top, and
-  it is outlined by 1 px lines along its left and right sides and its bottom in the pane border color, also when it is
-  the first tab (operator capture, 2026-12-21). Unselected tabs sit below the one-pixel line that separates them from
+  it is outlined by 1 px lines along its left and right sides in the pane border color, also when it is the first tab
+  (operator capture, 2026-12-21). The line along its bottom has the accent color (DOCK-073). Unselected tabs sit below the one-pixel line that separates them from
   the content. A docked pane with a tab strip has no bottom border of its own below the tabs: there is no horizontal
   line under the unselected tabs, only the selected tab's bottom line, and the pane's left and right borders end at the
   top of the strip, so no side lines run beside the tabs (operator capture, 2026-12-21).
