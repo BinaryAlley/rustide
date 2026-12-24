@@ -334,7 +334,8 @@ not captured.
     and without a comment after it. A directive is used when anything in the file needs it: code, an attribute, or the
     `cref` of a documentation comment. A `global using` is never faded, because other files may need it.
   - **Redundant cast**: one without which the program does exactly the same. A cast that changes the value or its type,
-    or that decides which method is called, is not faded.
+    or that decides which method is called, is not faded. Of casts that need each other, as in `(object)a == (object)b`,
+    where one could go but not both, none is.
   - **Unneeded `this`**: one without which the name means the same member. It is needed where a parameter or a local
     variable has the member's name, before an extension method, and where it is the object itself.
   - **Statement that can never run**: one after a `return`, `throw`, `break` or `continue`, or below a condition that is
@@ -384,7 +385,8 @@ not captured.
     open, is answered as cancelled.
   - Each piece has its place and its kind: unused `using`, redundant cast, unneeded `this`, or unreachable statement. The
     pieces come in the order of the text; of two that begin at the same place the longer one is first. A piece may lie
-    inside another, but no two overlap only in part, and none is empty.
+    inside another, but no two overlap only in part, and none is empty. The frontend leaves out a piece that does not fit
+    the text of its version, such as one that ends past it or inside a character, and keeps the others.
   - Every request is answered exactly once, a cancelled one too.
 
 ### Typing
