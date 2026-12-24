@@ -586,5 +586,5 @@ access key underlines inside a drop-down; the submenu of Find Results open.
    Carets first, since Rustide has commands for them (MENUBAR-031). *Answered (observed, 2026-12-19):* MENUBAR-031.
 8. Which name should the submenu of row 22 have? Default: "Repeated Edit Suggestions" (MENUBAR-032).
 9. Which name should row 5 of the Tools menu have? Default: "Database Server" (MENUBAR-033).
-10. Does a toolbar that was hidden stay hidden after a restart? Not observed. Default: until this is answered, Standard is
-    shown again at each start (MENUBAR-054).
+10. Does a toolbar that was hidden stay hidden after a restart? *Answered (decision, 2026-12-24):* yes. Which toolbars are
+    shown is kept with the window layout, and Reset Window Layout shows Standard again. Not observed in the product.
