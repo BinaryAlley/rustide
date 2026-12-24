@@ -711,7 +711,7 @@ fn without_quick_find(state: Value) -> Value {
                 |(name, value): (String, Value)| if is_quick_find && name == "isEnabled" { (name, json!(false)) } else { (name, without_quick_find(value)) };
             Value::Object(fields.into_iter().map(change).collect())
         }
-        other => other,
+        plain @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)) => plain,
     }
 }
 
