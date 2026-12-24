@@ -146,7 +146,7 @@ Requirements are marked **observed**, **public documentation** with the number o
   order: Events, Process Memory (MB), CPU (% of all processors), then the counters (observed). The scale's largest and
   smallest value stand at the left and the right of the graph, the largest at the top and 0 at the bottom (observed).
 - **DIAGTOOLS-041** (stage 1) — **Process Memory** draws the private bytes of the process in megabytes as a filled area
-  with a line on it (observed). At the right of the heading is a legend: GC, Snapshot, Private Bytes, each with its mark
+  with a line on it (observed; DIAGTOOLS-112 says what they are). At the right of the heading is a legend: GC, Snapshot, Private Bytes, each with its mark
   (observed). If there is not enough room, the names go and the marks stay (observed).
 - **DIAGTOOLS-042** (stage 1) — **Its scale grows with the data and never shrinks** in a session (observed). The
   observed numbers fit the largest value plus a tenth: a value of 240 MB gave 264 (inferred). Until the first value
@@ -267,6 +267,23 @@ Requirements are marked **observed**, **public documentation** with the number o
 - **DIAGTOOLS-111** (stage 1) — **Long sessions**: the memory that the data takes has a limit. The product stops the
   collection when it uses more than a share of the disk or an amount of memory, after a shortest time (observed
   defaults: 20%, 8192 MB, 5 minutes). Rustide thins out the oldest values instead (decision).
+- **DIAGTOOLS-112** (stage 1) — **Private bytes** are the memory that belongs to the program alone. Each system counts it in
+  its own way (decision):
+  - Windows: what the system has promised to the process and shares with no other one, in memory or in the page file,
+    also when the program has not touched it yet;
+  - Linux: the memory without a file behind it that the process really uses, in memory (`RssAnon`) or swapped out
+    (`VmSwap`). Memory that is only reserved is not in it, so the number is smaller than on Windows for the same program;
+  - macOS: the physical footprint of the process, which Activity Monitor shows as its memory, compressed memory included.
+- **DIAGTOOLS-113** (stage 1) — **Where the numbers come from** (decision). Memory and processor time are asked of the
+  operating system. Garbage collections are told by the program's own .NET runtime over its documented diagnostics
+  connection; those before the connection stood, in the first moments of the program, have no mark. A value of the
+  processor is an average over the time since the value before; what the program works while it is paused, for example
+  when the debugger works out an expression, is not in it. When the program pauses, one more value is taken, so that the
+  graphs reach up to the pause.
+- **DIAGTOOLS-114** (stage 1) — **The runtime is not waited for without end, nor trusted** (decision). It has 30 seconds of
+  session time to begin telling about garbage collections; a pause does not count, because a paused program cannot
+  answer. After that, or when it sends something that makes no sense, garbage collections are no longer collected in this
+  session (DIAGTOOLS-008), while memory and processor go on. The end of the program is no failure.
 
 ### Automation
 
