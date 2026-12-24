@@ -7,30 +7,33 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, point, px, relative,
+    App, AppContext as _, ClipboardItem, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, point, px, relative,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, CommandHandler, DefaultPlace, DockingService, FileAccess, GroupPlace, ListRows as _,
     MenuPopup, MenuPopupEvent, NavigationService, RegistrationError, RowExpansion, SelectionChange, SolutionService, SplitAxis, StateRegistry, ToolWindowEntry,
-    ToolWindowId, ToolWindowNavigation, icon, menu_rows_state, moving_line, open_main_at_place, register_tool_window, severity_icon, share_argument,
-    share_number, to_color, to_pixels, tool_window, tool_window_toolbar, toolbar_state,
+    ToolWindowId, ToolWindowNavigation, icon, menu_rows_state, moving_line, open_main_at_place, pointer_capture, register_tool_window, severity_icon,
+    share_argument, share_number, to_color, to_pixels, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::{Severity, SourcePosition};
 use serde_json::{Value, json};
 
 use crate::{
     TestExplorerOptions, TestExplorerService,
+    detail_line::DetailLine,
+    details_selection::{DetailsSelection, ShownTexts},
     details_split::DetailsSplit,
     open_menu::OpenMenu,
     stack_trace::{ShownStackTrace, is_solution_file},
     test_columns::test_content,
     test_commands::{
-        CLOSE_MENU, COLLAPSE, EXPAND, FILTER_BY_STATE, GO_TO_STACK_ENTRY, GO_TO_TEST, MOVE_DETAILS_BORDER, OPEN_CONTEXT_MENU, OPEN_OPTIONS_MENU,
-        OPEN_PLAYLIST_MENU, OPEN_RUN_MENU, SELECT, SHOW_OUTPUT, SORT, TEST_EXPLORER_KEY_CONTEXT, options_handler, register_implemented, register_test_menu,
-        show_command,
+        CLOSE_MENU, COLLAPSE, COPY_DETAILS, EXPAND, FILTER_BY_STATE, GO_TO_STACK_ENTRY, GO_TO_TEST, MOVE_DETAILS_BORDER, OPEN_CONTEXT_MENU, OPEN_OPTIONS_MENU,
+        OPEN_PLAYLIST_MENU, OPEN_RUN_MENU, SELECT, SELECT_ALL_DETAILS, SHOW_OUTPUT, SORT, TEST_EXPLORER_KEY_CONTEXT, options_handler, register_implemented,
+        register_test_menu, show_command,
     },
     test_counter::TestCounter,
     test_details::TestDetails,
@@ -48,6 +51,9 @@ const PLACE: DefaultPlace = DefaultPlace::BelowDocuments(GroupPlace::new(500));
 
 /// The state of the window.
 const WINDOW_STATE: &str = "test-explorer.window";
+
+/// The window's own commands for the rows of the Edit menu that act on the text of the details (TESTEXP-050).
+const EDIT_COMMANDS: &[(CommandId, CommandId)] = &[(CommandId::new("edit.copy"), COPY_DETAILS), (CommandId::new("edit.select-all"), SELECT_ALL_DETAILS)];
 
 /// What stands in place of the rows while the open solution has no tests (TESTEXP-013).
 const NO_TESTS: &str = "No tests were found: add a test project to the solution, or build the solution.";
@@ -84,12 +90,12 @@ pub fn register_test_explorer(
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Test Explorer's window: its toolbar with each control's command, tooltip, whether it is enabled and whether it is implemented; the status line with the numbers of warnings and errors at its right end, which test.show-output shows the output of, and its progress line (moving, growing or null); the counters, each with its name (all, passed, failed, skipped or notRun), its number, its tooltip and whether a click on it is implemented; the columns, each with whether a click on its heading is implemented; the rows on the screen with the text of each column; the text in place of rows; how many rows are selected; the details of the one selected row, where a text is given as far as it is kept and a field beside it says whether it was cut, and stackTraceLines lists the lines of a test's stack trace that are shown, each with its text, the file and the line it names and whether it is a link, which test.go-to-stack-entry opens by its place in that list; detailsPlace, which says whether the details stand right of the list or below it; listShare, the part of their room that the list has, which test.move-details-border changes; and the open menu with its rows. The state test-explorer.tests holds all rows.",
+        "The Test Explorer's window: its toolbar with each control's command, tooltip, whether it is enabled and whether it is implemented; the status line with the numbers of warnings and errors at its right end, which test.show-output shows the output of, and its progress line (moving, growing or null); the counters, each with its name (all, passed, failed, skipped or notRun), its number, its tooltip and whether a click on it is implemented; the columns, each with whether a click on its heading is implemented; the rows on the screen with the text of each column; the text in place of rows; how many rows are selected; the details of the one selected row, where a text is given as far as it is kept and a field beside it says whether it was cut, and stackTraceLines lists the lines of a test's stack trace that are shown, each with its text, the file and the line it names and whether it is a link, which test.go-to-stack-entry opens by its place in that list, and selectedText is what is selected of the text of the details, or null, which test.copy-details copies; detailsPlace, which says whether the details stand right of the list or below it; listShare, the part of their room that the list has, which test.move-details-border changes; and the open menu with its rows. The state test-explorer.tests holds all rows.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
     let entry = ToolWindowEntry::new("Test Explorer", &window, app);
-    let registered = tool_window(entry, PLACE).with_navigation(navigation(&window)).closed_at_first();
+    let registered = tool_window(entry, PLACE).with_navigation(navigation(&window)).with_edit_commands(EDIT_COMMANDS).closed_at_first();
     register_tool_window(app, docking, TEST_EXPLORER_WINDOW, registered, show_command())?;
     Ok(())
 }
@@ -138,6 +144,8 @@ struct TestExplorerWindow {
     stack_trace: Arc<ShownStackTrace>,
     /// Whether a background thread is asking the solution which of the lines are links. One does at a time.
     is_finding_links: bool,
+    /// What is selected of the text of the details.
+    details_selection: DetailsSelection,
     /// The focus handle of the whole window.
     focus_handle: FocusHandle,
     /// The subscriptions to the tests, the solution and the list control.
@@ -179,6 +187,7 @@ impl TestExplorerWindow {
             buttons: MenuButtons::default(),
             stack_trace: Arc::default(),
             is_finding_links: false,
+            details_selection: DetailsSelection::default(),
             focus_handle,
             _subscriptions: subscriptions,
         };
@@ -216,7 +225,27 @@ impl TestExplorerWindow {
             });
             Ok(())
         });
+        let (copied, selected) = (window.clone(), window.clone());
+        let copy_details: CommandHandler = Rc::new(move |_, handler_app| {
+            let shown = copied.read(handler_app);
+            let text = shown.details_selection.text(&shown.shown_details(handler_app).1).ok_or("No text of the details is selected.")?;
+            handler_app.write_to_clipboard(ClipboardItem::new_string(text));
+            Ok(())
+        });
+        let select_all_details: CommandHandler = Rc::new(move |_, handler_app| {
+            selected.update(handler_app, |this, context| {
+                let (_, texts) = this.shown_details(context);
+                context.notify();
+                if this.details_selection.select_all(texts) {
+                    Ok(())
+                } else {
+                    Err("The details show no text, because not exactly one row is selected.".to_owned())
+                }
+            })
+        });
         vec![
+            (COPY_DETAILS, copy_details),
+            (SELECT_ALL_DETAILS, select_all_details),
             (OPEN_RUN_MENU, opening(Some(OpenMenu::Run))),
             (OPEN_PLAYLIST_MENU, opening(Some(OpenMenu::Playlist))),
             (OPEN_OPTIONS_MENU, opening(Some(OpenMenu::Options))),
@@ -296,7 +325,19 @@ impl TestExplorerWindow {
         let message = self.message(&rows, context).map(SharedString::from);
         self.list.update(context, |list, list_context| list.set_rows(rows, message, list_context));
         self.find_links(context);
+        if !self.details_selection.is_empty() {
+            let (_, texts) = self.shown_details(context);
+            self.details_selection.keep_only_for(&texts);
+        }
         context.notify();
+    }
+
+    /// Returns the lines that the details show, and their texts, which can be selected (TESTEXP-050).
+    fn shown_details(&self, app: &App) -> (Vec<DetailLine>, ShownTexts) {
+        let details = TestDetails::of(self.service.read(app));
+        let lines = details.lines(&self.stack_trace.shown(details.texts()), solution_folder(&self.solution, app));
+        let texts = details.shown_texts(&lines);
+        (lines, texts)
     }
 
     /// Returns the text that stands in place of `rows` when the open solution has no tests (TESTEXP-013), or `None` without a solution (TESTEXP-014).
@@ -451,6 +492,10 @@ impl TestExplorerWindow {
             SplitAxis::Row => "right",
             SplitAxis::Column => "below",
         };
+        let mut details_state = details.state(&toolbar_state(&details_items(app), app), &stack_trace, solution_folder(&self.solution, app));
+        if let Some(fields) = details_state.as_object_mut() {
+            fields.insert("selectedText".to_owned(), json!(self.details_selection.text(&self.shown_details(app).1)));
+        }
         json!({
             "toolbar": toolbar,
             "statusLine": run.status_line(app),
@@ -461,7 +506,7 @@ impl TestExplorerWindow {
             "rows": rows,
             "message": list.message().map(SharedString::as_ref),
             "selectedCount": service.selection().count(),
-            "details": details.state(&toolbar_state(&details_items(app), app), &stack_trace, solution_folder(&self.solution, app)),
+            "details": details_state,
             "detailsPlace": details_place,
             "listShare": share_number(self.split.share()),
             "openMenu": open_menu,
@@ -516,6 +561,54 @@ impl TestExplorerWindow {
             .child(status_counts)
             .children(progress_line)
     }
+
+    /// Returns the details of the selected row below their buttons. The mouse selects their text (TESTEXP-050).
+    fn render_details(&mut self, theme: &Theme, window: &Window, context: &mut Context<'_, Self>) -> Stateful<Div> {
+        let (lines, texts) = self.shown_details(context);
+        let (content, layouts) = DetailLine::render_all(&lines, self.details_selection.of(&texts), theme, window, context);
+        self.details_selection.set_drawn(layouts, &texts);
+        let text = div()
+            .id("test-explorer-details-text")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.details_selection.scroll)
+            .cursor_text()
+            .on_mouse_down(
+                MouseButton::Left,
+                context.listener(|this, event: &MouseDownEvent, _, press_context| {
+                    let (_, shown) = this.shown_details(press_context);
+                    this.details_selection.begin(shown, event.position);
+                    press_context.notify();
+                }),
+            )
+            .child(content);
+        let dragging = self.details_selection.is_dragging().then(|| {
+            pointer_capture(
+                context.listener(|this, event: &MouseMoveEvent, _, move_context| {
+                    // The button may have been released outside of the window.
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        this.details_selection.drag_to(event.position, px(ActiveTheme::of(move_context).metrics.list_row_height.get()));
+                    } else {
+                        this.details_selection.end_drag();
+                    }
+                    move_context.notify();
+                }),
+                context.listener(|this, _: &MouseUpEvent, _, release_context| {
+                    this.details_selection.end_drag();
+                    release_context.notify();
+                }),
+            )
+        });
+        div()
+            .id("test-explorer-details")
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(div().id("test-explorer-details-toolbar").flex_none().child(tool_window_toolbar(details_items(context), context)))
+            .child(text)
+            .children(dragging)
+    }
 }
 
 impl Focusable for TestExplorerWindow {
@@ -530,26 +623,12 @@ impl Render for TestExplorerWindow {
         let theme = ActiveTheme::of(context);
         let metrics = &theme.metrics;
         let counters = TestCounter::all(self.service.read(context).rows());
-        let details = TestDetails::of(self.service.read(context));
-        let stack_trace = self.stack_trace.shown(details.texts());
         let is_cancel_shown = self.run.read(context).is_cancel_shown();
         let toolbar = tool_window_toolbar(run_items((self.open_menu, is_cancel_shown), &self.buttons, context), context)
             .child(TestCounter::render_all(&counters, &theme, window, context))
             .children(view_items(self.open_menu, &self.buttons, metrics, context));
         let status_line = self.render_status_line(&theme, window, context);
-        let folder = solution_folder(&self.solution, context).map(Path::to_path_buf);
-        let details_pane = div()
-            .id("test-explorer-details")
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(div().id("test-explorer-details-toolbar").flex_none().child(tool_window_toolbar(details_items(context), context)))
-            .child(div().id("test-explorer-details-text").flex_1().min_h_0().overflow_y_scroll().child(details.render(
-                (&stack_trace, folder.as_deref()),
-                &theme,
-                window,
-                context,
-            )));
+        let details_pane = self.render_details(&theme, window, context);
         div()
             .id("test-explorer-window")
             .key_context(TEST_EXPLORER_KEY_CONTEXT)

@@ -4,10 +4,10 @@ use std::ops::Range;
 
 use rustide_text::{ComparedRow, TextSnapshot};
 
-use crate::open_comparison::ComparisonSide;
+use crate::{LinePlace, LineSelection, open_comparison::ComparisonSide};
 
 /// A place in a version: the row of the comparison, and the byte in its line.
-pub(crate) type ComparisonPlace = (usize, usize);
+pub(crate) type ComparisonPlace = LinePlace;
 
 /// The text that is marked on one side, from where the mouse was pressed to where it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,13 +23,7 @@ pub(crate) struct ComparisonSelection {
 impl ComparisonSelection {
     /// Returns which bytes of `row` are marked, whose line is `length` bytes long, and whether its line break is marked too, or `None` when nothing of it is.
     pub(crate) fn range_in(&self, row: usize, length: usize) -> Option<(Range<usize>, bool)> {
-        let (start, end) = (self.anchor.min(self.head), self.anchor.max(self.head));
-        if start == end || row < start.0 || row > end.0 {
-            return None;
-        }
-        let from = if row == start.0 { start.1.min(length) } else { 0 };
-        let to = if row == end.0 { end.1.min(length) } else { length };
-        Some((from..to, row < end.0))
+        LineSelection { anchor: self.anchor, head: self.head }.range_in(row, length)
     }
 
     /// Returns the marked text of `text`, whose lines are in `rows`, or `None` when nothing is marked. A gap is no line, so it leaves none behind.

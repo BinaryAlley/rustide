@@ -388,7 +388,14 @@ Each stage is useful alone, after the ones before it.
 
 - **TESTEXP-050** (stage 1) — The details show the selected row and follow the selection at once. At the top are the
   buttons Run and Debug for it (observed; Debug is stage D), each its icon and its name, with a line between them
-  (observed, operator's capture of 2026-12-22, 2026-12-22-15-28-36.png). Text can be selected and copied (inferred).
+  (observed, operator's capture of 2026-12-22, 2026-12-22-15-28-36.png). Text can be selected and copied (inferred):
+  the mouse selects from where it is pressed to where it is released, over several lines too, and Ctrl+A in the window
+  selects all text of the details, `test.select-all-details`; Ctrl+C copies what is selected, `test.copy-details`. The
+  rows Select All and Copy of the Edit menu do the same while the window is in use (MENUBAR-030). The copied text has
+  the lines as they are drawn, without the glyphs, and a space between the texts of one line. A drag over a link selects
+  its text and does not open it. What is selected is the field `selectedText` of the details in the state, `null` when
+  nothing is; it is gone as soon as the details show anything else. With no text selected, or none to select, the
+  commands fail and say so (decision).
   With several rows selected, or none, the details are empty but for the two buttons (inferred).
 - **TESTEXP-051** (stage 1) — **For a test** (observed): the heading "Test Detail Summary"; the state's glyph and the
   full name; "Source:" with the file as a link and the line; "Duration:"; then, only those that exist, each foldable:
@@ -571,7 +578,7 @@ Each stage is useful alone, after the ones before it.
   | `editor.run-tests`, `editor.debug-tests`, `solution-explorer.run-tests`, `solution-explorer.debug-tests` | Run Programs, as before |
   | `test.cancel` | harmless |
   | `test.clear-results`, `test.clear-all-results-in-view`, `test.clear-all-results` | harmless: the tests can be run again |
-  | `view.test-explorer`, `test.select`, `test.expand`, `test.collapse`, `test.expand-all`, `test.collapse-all`, `test.open-run-menu`, `test.open-options-menu`, `test.open-playlist-menu`, `test.open-context-menu`, `test.close-menu`, `test.move-details-border`, `test.show-output` | harmless |
+  | `view.test-explorer`, `test.select`, `test.expand`, `test.collapse`, `test.expand-all`, `test.collapse-all`, `test.open-run-menu`, `test.open-options-menu`, `test.open-playlist-menu`, `test.open-context-menu`, `test.close-menu`, `test.move-details-border`, `test.show-output`, `test.copy-details`, `test.select-all-details` | harmless |
   | `test.go-to-test`, `test.go-to-stack-entry` | harmless; refused for a file an agent may not open (TESTEXP-115) |
   | `test.clear-all-filters`, `test.filter-by-state`, `test.sort`, `test.group-by`, `test.search`, `test.toggle-wrap-text` | harmless; they change only what the window shows |
   | `test.options` | never: it opens the options window (OPTIONS-080) |

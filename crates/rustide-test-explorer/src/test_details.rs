@@ -2,29 +2,17 @@
 
 use std::{path::Path, sync::Arc};
 
-use gpui::{
-    AnyElement, App, Div, Font, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px,
-};
-use rustide_commands::CommandArguments;
-use rustide_theme::Theme;
-use rustide_user_interface::{CommandDispatcher, editor_font, icon, to_color};
 use serde_json::{Value, json};
 
 use crate::{
     TestExplorerService, TestItem, TestState,
+    detail_line::{DetailLine, DetailTextKind},
+    details_selection::ShownTexts,
     result_text::{ResultText, ResultTexts, kept_part},
     stack_trace::StackTraceLine,
-    test_commands::{GO_TO_STACK_ENTRY, GO_TO_TEST},
     test_duration::duration_text,
     test_rows::TestRow,
 };
-
-/// The debug selector of the link to the source of the test, which only tests use.
-const SOURCE_LINK: &str = "test-explorer-details-source";
-
-/// The identifier of a line of the stack trace that is a link, and the start of its debug selector, which ends in the line's place among the lines shown.
-const STACK_ENTRY_LINK: &str = "test-explorer-details-stack-entry";
 
 /// The states in the order in which the details of a group list them: that of their names (TESTEXP-053).
 const OUTCOME_ORDER: [TestState; 4] = [TestState::Failed, TestState::NotRun, TestState::Passed, TestState::Skipped];
@@ -118,22 +106,25 @@ impl TestDetails {
         }
     }
 
-    /// Returns the details below their buttons, as they are drawn, with `stack_trace` as the lines of the stack trace of a test (TESTEXP-052), while the
-    /// solution in `solution_folder` is open (TESTEXP-027).
-    pub(crate) fn render(&self, (stack_trace, solution_folder): (&[StackTraceLine], Option<&Path>), theme: &Theme, window: &Window, app: &mut App) -> Div {
-        let code = editor_font(&theme.fonts, window, app);
-        let content = div().flex().flex_col().p(px(theme.metrics.test_explorer_details_inset.get())).text_color(to_color(theme.colors.text_primary));
+    /// Returns the lines of the details below their buttons, with `stack_trace` as the lines of the stack trace of a test (TESTEXP-052), while the solution in
+    /// `solution_folder` is open (TESTEXP-027). They are drawn, selected and copied as they are here.
+    pub(crate) fn lines(&self, stack_trace: &[StackTraceLine], solution_folder: Option<&Path>) -> Vec<DetailLine> {
         match self {
-            Self::Empty => content,
-            Self::Test(row) => {
-                let source = row.test.as_deref().and_then(|test| test.openable_source(solution_folder));
-                render_test((row, source, stack_trace), content, &code, theme, window)
-            }
-            Self::Group(row) => render_group(row, content, &code, theme, window),
+            Self::Empty => Vec::new(),
+            Self::Test(row) => test_lines(row, row.test.as_deref().and_then(|test| test.openable_source(solution_folder)), stack_trace),
+            Self::Group(row) => group_lines(row),
         }
     }
-}
 
+    /// Returns the texts of `lines`, which these details show, for selecting in them (TESTEXP-050).
+    pub(crate) fn shown_texts(&self, lines: &[DetailLine]) -> ShownTexts {
+        let row = match self {
+            Self::Empty => None,
+            Self::Test(row) | Self::Group(row) => Some(row.key),
+        };
+        ShownTexts::new(row, lines)
+    }
+}
 /// Returns the name of the group `row` without its number of tests.
 fn group_name(row: &TestRow) -> &str {
     row.name.strip_suffix(&format!(" ({})", row.test_count)).unwrap_or(&row.name)
@@ -164,8 +155,8 @@ fn source_state(test: &TestItem, solution_folder: Option<&Path>) -> Option<Value
 }
 
 /// Returns the note that a text which the details show was cut, in the place of what was left out (TESTEXP-130).
-fn cut_note(theme: &Theme) -> Div {
-    div().flex_none().text_color(to_color(theme.colors.text_secondary)).child(CUT_NOTE)
+fn cut_note() -> DetailLine {
+    DetailLine::text(CUT_NOTE.into(), DetailTextKind::Note)
 }
 
 /// Returns the lines under "Outcomes" for the group `row`: for each state that occurs among its tests, the number and the state's name.
@@ -184,107 +175,55 @@ fn line_text(line: u32) -> String {
     format!("line {line}")
 }
 
-/// Returns a line of the details: the parts of it side by side, as tall as a row of the list.
-fn line(theme: &Theme) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .flex_none()
-        .items_center()
-        .gap(px(theme.metrics.list_leading_icon_gap.get()))
-        .min_h(px(theme.metrics.list_row_height.get()))
-        .whitespace_nowrap()
+/// Returns the line with the time that `row` took after `label`, if it has one.
+fn duration_line(row: &TestRow, label: &'static str) -> Option<DetailLine> {
+    let duration = duration_text(row.duration_microseconds?);
+    Some(DetailLine::row(Some("test-waiting"), [(label.into(), DetailTextKind::Plain), (duration.into(), DetailTextKind::Number)]))
 }
 
-/// Returns `text` in the editor's font, bold, as the numbers of the details are written (TESTEXP-053).
-fn number(text: String, code: &Font, theme: &Theme) -> Div {
-    div().font(code.clone()).text_size(px(theme.fonts.editor_size.get())).font_weight(FontWeight::BOLD).child(text)
-}
-
-/// Returns the heading `text` of the details, bold.
-fn heading(text: &'static str, theme: &Theme) -> Div {
-    line(theme).font_weight(FontWeight::BOLD).child(text)
-}
-
-/// Adds the details of the test `row` to `content`, with a link to `source`, if it has one that is opened, and `stack_trace` as the lines of its stack
+/// Returns the lines of the details of the test `row`, with a link to `source`, if it has one that is opened, and `stack_trace` as the lines of its stack
 /// trace.
-fn render_test(
-    (row, source, stack_trace): (&TestRow, Option<(&Path, u32)>, &[StackTraceLine]),
-    content: Div,
-    code: &Font,
-    theme: &Theme,
-    window: &Window,
-) -> Div {
+fn test_lines(row: &TestRow, source: Option<(&Path, u32)>, stack_trace: &[StackTraceLine]) -> Vec<DetailLine> {
     let (name, is_name_cut) = shown_name(row);
-    let source = source.map(|(path, source_line)| {
-        let link = div()
-            .id(SOURCE_LINK)
-            .debug_selector(|| SOURCE_LINK.to_owned())
-            .cursor_pointer()
-            .text_color(to_color(theme.colors.link_text))
-            .child(kept_part(&file_name(path)).0.to_owned())
-            .on_click(|_, _, click_app| click_app.defer(|app| drop(CommandDispatcher::run(GO_TO_TEST, &CommandArguments::default(), app))));
-        line(theme).child(icon("file", window)).child("Source:").child(link).child(line_text(source_line))
-    });
-    let duration = row
-        .duration_microseconds
-        .map(|microseconds| line(theme).child(icon("test-waiting", window)).child("Duration:").child(number(duration_text(microseconds), code, theme)));
-    let texts = row.texts.as_deref();
-    let text_section = |label: &'static str, text: Option<&ResultText>| {
-        text.map(|kept| {
-            let lines = kept.text.lines().map(|shown| text_line(SharedString::from(shown.to_owned())).into_any_element());
-            render_section(label, lines, kept.is_cut, code, theme)
-        })
-    };
-    let stack_trace_section = texts.and_then(|all| all.stack_trace.as_ref()).map(|kept| {
-        let lines = stack_trace.iter().enumerate().map(|(entry, shown)| stack_line(entry, shown, theme));
-        render_section("Stack Trace:", lines, kept.is_cut, code, theme)
-    });
-    content
-        .child(heading("Test Detail Summary", theme))
-        .child(line(theme).child(icon(row.state.icon(row.is_outdated), window)).child(name.to_owned()))
-        .children(is_name_cut.then(|| cut_note(theme)))
-        .children(source)
-        .children(duration)
-        .children(text_section("Message:", texts.and_then(|all| all.message.as_ref())))
-        .children(stack_trace_section)
-        .children(text_section("Standard Output:", texts.and_then(|all| all.standard_output.as_ref())))
-}
-
-/// Returns the section `label` of the details with `lines` in the editor's font, and a note when the text that they are of was cut (TESTEXP-130).
-fn render_section(label: &'static str, lines: impl Iterator<Item = AnyElement>, is_cut: bool, code: &Font, theme: &Theme) -> Div {
-    let note = is_cut.then(|| cut_note(theme));
-    div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .child(line(theme).child(label))
-        .child(div().flex().flex_col().font(code.clone()).text_size(px(theme.fonts.editor_size.get())).children(lines))
-        .children(note)
-}
-
-/// Returns the line `text` of a text of the test framework, unchanged (TESTEXP-051).
-fn text_line(text: SharedString) -> Div {
-    div().flex_none().whitespace_nowrap().child(text)
-}
-
-/// Returns the line `shown` of the stack trace, which is the line `entry` among those shown: a link in the theme's color of links that opens its file
-/// when it is one, and plain text otherwise (TESTEXP-052).
-fn stack_line(entry: usize, shown: &StackTraceLine, theme: &Theme) -> AnyElement {
-    let text = text_line(shown.text.clone());
-    if shown.link().is_none() {
-        return text.into_any_element();
+    let mut lines = vec![
+        DetailLine::row(None, [("Test Detail Summary".into(), DetailTextKind::Heading)]),
+        DetailLine::row(Some(row.state.icon(row.is_outdated)), [(name.to_owned().into(), DetailTextKind::Plain)]),
+    ];
+    lines.extend(is_name_cut.then(cut_note));
+    lines.extend(source.map(|(path, source_line)| {
+        let link = kept_part(&file_name(path)).0.to_owned();
+        let texts =
+            [("Source:".into(), DetailTextKind::Plain), (link.into(), DetailTextKind::SourceLink), (line_text(source_line).into(), DetailTextKind::Plain)];
+        DetailLine::row(Some("file"), texts)
+    }));
+    lines.extend(duration_line(row, "Duration:"));
+    let Some(texts) = row.texts.as_deref() else { return lines };
+    if let Some(message) = &texts.message {
+        lines.extend(section("Message:", code_lines(message), message.is_cut));
     }
-    text.id((STACK_ENTRY_LINK, entry))
-        .debug_selector(move || format!("{STACK_ENTRY_LINK}-{entry}"))
-        .cursor_pointer()
-        .text_color(to_color(theme.colors.link_text))
-        .on_click(move |_, _, click_app| {
-            click_app.defer(move |app| drop(CommandDispatcher::run(GO_TO_STACK_ENTRY, &CommandArguments::default().with("entry", entry.to_string()), app)));
-        })
-        .into_any_element()
+    if let Some(trace) = &texts.stack_trace {
+        let entries = stack_trace.iter().enumerate().map(|(entry, shown)| {
+            let kind = if shown.link().is_some() { DetailTextKind::StackEntryLink(entry) } else { DetailTextKind::Code };
+            DetailLine::text(shown.text.clone(), kind)
+        });
+        lines.extend(section("Stack Trace:", entries, trace.is_cut));
+    }
+    if let Some(output) = &texts.standard_output {
+        lines.extend(section("Standard Output:", code_lines(output), output.is_cut));
+    }
+    lines
 }
 
+/// Returns the lines of `text`, a text of the test framework, unchanged (TESTEXP-051).
+fn code_lines(text: &ResultText) -> impl Iterator<Item = DetailLine> {
+    text.text.lines().map(|shown| DetailLine::text(shown.to_owned().into(), DetailTextKind::Code))
+}
+
+/// Returns the section `label` of the details with `lines`, and a note when the text that they are of was cut (TESTEXP-130).
+fn section(label: &'static str, lines: impl Iterator<Item = DetailLine>, is_cut: bool) -> impl Iterator<Item = DetailLine> {
+    let heading = DetailLine::row(None, [(label.into(), DetailTextKind::Plain)]);
+    std::iter::once(heading).chain(lines).chain(is_cut.then(cut_note))
+}
 /// Returns the line `shown` of the stack trace as the window's state lists it: its text, the file and the line that it names, and whether it is a link.
 fn stack_line_state(shown: &StackTraceLine) -> Value {
     let place = shown.place.as_ref();
@@ -297,24 +236,21 @@ fn stack_line_state(shown: &StackTraceLine) -> Value {
     })
 }
 
-/// Adds the details of the group `row` to `content`.
-fn render_group(row: &TestRow, content: Div, code: &Font, theme: &Theme, window: &Window) -> Div {
-    let duration = row
-        .duration_microseconds
-        .map(|microseconds| line(theme).child(icon("test-waiting", window)).child("Total Duration:").child(number(duration_text(microseconds), code, theme)));
-    let outcome_lines =
-        outcomes(row).into_iter().map(|(state, text)| line(theme).child(icon(state.icon(false), window)).child(number(text, code, theme)).into_any_element());
+/// Returns the lines of the details of the group `row`.
+fn group_lines(row: &TestRow) -> Vec<DetailLine> {
     let (name, is_name_cut) = shown_name(row);
-    content
-        .child(heading("Group Summary", theme))
-        .child(line(theme).child(name.to_owned()))
-        .children(is_name_cut.then(|| cut_note(theme)))
-        .child(line(theme).child("Tests in group:").child(number(row.test_count.to_string(), code, theme)))
-        .children(duration)
-        .child(line(theme).child("Outcomes"))
-        .children(outcome_lines)
+    let mut lines = vec![
+        DetailLine::row(None, [("Group Summary".into(), DetailTextKind::Heading)]),
+        DetailLine::row(None, [(name.to_owned().into(), DetailTextKind::Plain)]),
+    ];
+    lines.extend(is_name_cut.then(cut_note));
+    let test_count = row.test_count.to_string();
+    lines.push(DetailLine::row(None, [("Tests in group:".into(), DetailTextKind::Plain), (test_count.into(), DetailTextKind::Number)]));
+    lines.extend(duration_line(row, "Total Duration:"));
+    lines.push(DetailLine::row(None, [("Outcomes".into(), DetailTextKind::Plain)]));
+    lines.extend(outcomes(row).into_iter().map(|(state, text)| DetailLine::row(Some(state.icon(false)), [(text.into(), DetailTextKind::Number)])));
+    lines
 }
-
 #[cfg(test)]
 #[path = "../tests/unit/test_details.rs"]
 mod tests;

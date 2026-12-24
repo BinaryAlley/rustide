@@ -3,6 +3,7 @@
 mod clearing_results;
 mod details;
 mod details_border;
+mod details_selection;
 mod exiting;
 mod finding_after_runs;
 mod finding_tests;

@@ -38,6 +38,10 @@ pub(crate) const GO_TO_STACK_ENTRY: CommandId = CommandId::new("test.go-to-stack
 pub(crate) const MOVE_DETAILS_BORDER: CommandId = CommandId::new("test.move-details-border");
 /// Shows the output of the tests in the Output window: a click on the numbers of warnings and errors (TESTEXP-004).
 pub(crate) const SHOW_OUTPUT: CommandId = CommandId::new("test.show-output");
+/// Copies what is selected of the text of the details (TESTEXP-050).
+pub(crate) const COPY_DETAILS: CommandId = CommandId::new("test.copy-details");
+/// Selects all text of the details (TESTEXP-050).
+pub(crate) const SELECT_ALL_DETAILS: CommandId = CommandId::new("test.select-all-details");
 /// Opens the menu of the Run button.
 pub(crate) const OPEN_RUN_MENU: CommandId = CommandId::new("test.open-run-menu");
 /// Opens the menu of the Options button.
@@ -165,7 +169,7 @@ const VIEW_OUTPUT: CommandId = CommandId::new("view.output");
 const OPTIONS_PAGE: &str = "test.general";
 
 /// The commands that are built, each with what an agent needs for it: nothing, but for the one that no agent can run.
-const IMPLEMENTED: [Command; 18] = [
+const IMPLEMENTED: [Command; 20] = [
     Command::new(SELECT, "Select Test").with_parameters(SELECT_PARAMETERS),
     Command::new(EXPAND, "Expand").with_shortcut("Ctrl+Right Arrow").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_parameters(FOLD_PARAMETERS),
     Command::new(COLLAPSE, "Collapse").with_shortcut("Ctrl+Left Arrow").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_parameters(FOLD_PARAMETERS),
@@ -178,6 +182,8 @@ const IMPLEMENTED: [Command; 18] = [
     Command::new(GO_TO_STACK_ENTRY, "Go To Stack Trace Entry").with_parameters(STACK_ENTRY_PARAMETERS),
     Command::new(MOVE_DETAILS_BORDER, "Move Details Border").with_parameters(DETAILS_BORDER_PARAMETERS),
     Command::new(SHOW_OUTPUT, "Show Test Output"),
+    Command::new(COPY_DETAILS, "Copy").with_shortcut("Ctrl+C").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_icon("copy"),
+    Command::new(SELECT_ALL_DETAILS, "Select All").with_shortcut("Ctrl+A").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT),
     Command::new(OPEN_RUN_MENU, "Open Run Menu"),
     Command::new(OPEN_OPTIONS_MENU, "Open Options Menu"),
     Command::new(OPEN_PLAYLIST_MENU, "Open Playlist File").with_icon("open-playlist-file"),
