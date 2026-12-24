@@ -10,7 +10,7 @@ use std::{fs::DirBuilder, io, path::Path};
 /// # Errors
 ///
 /// Returns the error of the operating system when that is not possible.
-pub(crate) fn create_private_folder(path: &Path) -> io::Result<()> {
+pub fn create_private_folder(path: &Path) -> io::Result<()> {
     let mut builder = DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

@@ -2,29 +2,10 @@
 
 use std::{env, ffi::OsString, path::PathBuf};
 
-/// The operating systems as far as the place of the user's configuration differs between them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Platform {
-    /// Windows.
-    Windows,
-    /// macOS.
-    MacOs,
-    /// Linux, and everything else that follows the XDG Base Directory specification.
-    Other,
-}
+use crate::user_folder::{Platform, UserFolder};
 
-impl Platform {
-    /// Returns the platform Rustide was built for.
-    const fn current() -> Self {
-        if cfg!(windows) {
-            Self::Windows
-        } else if cfg!(target_os = "macos") {
-            Self::MacOs
-        } else {
-            Self::Other
-        }
-    }
-}
+/// The folder in which programs keep the user's configuration.
+const CONFIGURATION: UserFolder = UserFolder { replacing_variable: "XDG_CONFIG_HOME", windows_variable: "APPDATA", names_in_home: &[".config"] };
 
 /// Returns Rustide's folder in the user's configuration folder, whether it exists or not, or `None` when the environment names no such folder.
 ///
@@ -34,20 +15,9 @@ pub fn configuration_folder() -> Option<PathBuf> {
     folder_on(Platform::current(), |name| env::var_os(name))
 }
 
-/// Returns Rustide's configuration folder on `platform` with the environment variables that `variable` reads. A variable that is empty or a relative path
-/// counts as not set, as the XDG Base Directory specification says.
+/// Returns Rustide's configuration folder on `platform` with the environment variables that `variable` reads.
 fn folder_on(platform: Platform, variable: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    let folder_in = |name: &str| variable(name).map(PathBuf::from).filter(|folder| folder.is_absolute());
-    let usual_folder = || match platform {
-        Platform::Windows => folder_in("APPDATA"),
-        Platform::MacOs => folder_in("HOME").map(|home| home.join("Library").join("Application Support")),
-        Platform::Other => folder_in("HOME").map(|home| home.join(".config")),
-    };
-    let name = match platform {
-        Platform::Windows | Platform::MacOs => "Rustide",
-        Platform::Other => "rustide",
-    };
-    folder_in("XDG_CONFIG_HOME").or_else(usual_folder).map(|folder| folder.join(name))
+    CONFIGURATION.of_rustide_on(platform, variable)
 }
 
 #[cfg(test)]

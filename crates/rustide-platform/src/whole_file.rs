@@ -67,6 +67,20 @@ pub fn replace_whole_file(saves: Option<&SavesFolder>, path: &Path, (expected, c
     save(saves, path, (content, Some(expected)))
 }
 
+/// Puts a new file with the content `content` at `path`, in place of one that is there, for a file of Rustide's own that it can do without.
+///
+/// Everybody sees the earlier file or the new one as a whole, as with [`write_whole_file`], and with the same gap on Windows. But this does not wait for the
+/// disk, so a power failure can leave a damaged file. The new file keeps nothing of the earlier one, and a link at `path` is replaced and not followed.
+///
+/// # Errors
+///
+/// Returns the error of the operating system when the file cannot be written. Then everything is as it was.
+pub fn put_whole_file(path: &Path, content: &[u8]) -> io::Result<()> {
+    let temporary = TemporaryFile::create_beside(path, None, content)?;
+    File::options().write(true).open(temporary.path())?.write_all(content)?;
+    temporary.put_in_place(path)
+}
+
 /// Gives the file at `path` the content `content`, with the temporary file in `saves` if possible, and if `expected` is given only when the file still holds
 /// that. Returns whether it did.
 ///
