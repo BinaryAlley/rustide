@@ -39,7 +39,7 @@ const ROWS: [(&str, bool); 34] = [
     ("Show raw structure of objects in variables windows", false),
     ("Warn when using custom debugger visualizers against potentially unsafe processes", false),
     ("Enable Diagnostic Tools while debugging", false),
-    ("Show elapsed time in the editor while debugging", false),
+    ("Show elapsed time in the editor while debugging", true),
     ("Enable Hot Reload", false),
     ("Show Run To Click button while debugging", false),
     ("Automatically close the console when debugging stops", false),
@@ -194,6 +194,7 @@ fn options_settings_when_read_should_keep_what_protects_the_user_from_agents() {
         ("debug.require-matching-source", true),
         ("debug.bring-to-front-on-pause", false),
         ("debug.highlight-statements", false),
+        ("debug.show-elapsed-time", false),
     ];
     let debugging = shell_with_section().expect("the shell can be set up");
 

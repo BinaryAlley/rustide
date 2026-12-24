@@ -9,15 +9,14 @@ use rustide_platform::{can_be_file_in_shared_folder, can_be_local_file};
 use rustide_text::{Bias, ByteOffset, TextVersion};
 use rustide_theme::ThemeColor;
 use rustide_user_interface::{
-    CommandDispatcher, DebugService, DocumentWell, FileAccess, MarkWords, RegistrationError, Setting, SettingsRegistry, SolutionService, StateRegistry,
-    StatusMessage, TextMarkKind, TextSurfaceHandle, open_at_place,
+    CommandDispatcher, DebugService, DocumentWell, FileAccess, HIGHLIGHT_STATEMENTS, MarkWords, RegistrationError, Setting, SettingsRegistry, SolutionService,
+    StateRegistry, StatusMessage, TextMarkKind, TextSurfaceHandle, open_at_place,
 };
 use rustide_workspace::PausedFrames;
 use serde_json::{Map, Value, json};
 
 use crate::{
     debug_commands::SHOW_NEXT_STATEMENT,
-    debugger_options::HIGHLIGHT_STATEMENTS,
     loaded_modules::{LoadedModules, SourceState},
     next_statement::NextStatement,
     other_calls::OtherCalls,
@@ -454,7 +453,9 @@ fn marks_in(surface: Option<TextSurfaceHandle>, statement: &NextStatement, app: 
     };
     let (start, version) = (range.start, text.version());
     let marks = TextMarks::new(Arc::from([range]), version);
-    marks.map(|made| MarkedStatement { surface, start, version, marks: made }).map_err(|error| format!("The next statement in {name} cannot be marked: {error}."))
+    marks
+        .map(|made| MarkedStatement { surface, start, version, marks: made })
+        .map_err(|error| format!("The next statement in {name} cannot be marked: {error}."))
 }
 
 /// Adds what shows the next statement of a paused program and the calls that led to it in `documents`, with the state `debug.next-statement`, the setting for

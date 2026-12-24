@@ -70,7 +70,7 @@ fn marks_when_the_caret_the_breakpoint_or_the_setting_changes_should_follow() {
     shell.run_at("debug.disable-breakpoint", &shell.cart(), 5);
     let disabled = look(&mut window);
     shell.run_at("debug.enable-breakpoint", &shell.cart(), 5);
-    shell.choose_setting("debug.highlight-breakpoints", json!(false));
+    shell.choose_setting("debug.highlight-statements", json!(false));
     let not_highlighted = look(&mut window);
 
     // Assert

@@ -45,7 +45,7 @@ fn delete_all_when_run_should_ask_first() {
 fn delete_all_when_the_user_wants_no_question_should_delete_at_once() {
     // Arrange
     let shell = shell_with_two().expect("the shell can be set up");
-    shell.choose_setting("debug.ask-before-deleting-all-breakpoints", json!(false));
+    shell.choose_setting("debug.confirm-delete-all-breakpoints", json!(false));
 
     // Act
     let outcome = shell.run(DELETE_ALL, &[]);

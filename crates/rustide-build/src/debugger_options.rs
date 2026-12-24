@@ -1,9 +1,9 @@
-//! The options of the debugger that a session follows (OPTDEBUG-021 to OPTDEBUG-026), and what they say about the start of a program.
+//! The options of the debugger that a session follows (OPTDEBUG-021 to OPTDEBUG-025), and what they say about the start of a program.
 
 use std::collections::BTreeMap;
 
 use gpui::App;
-use rustide_user_interface::{RegistrationError, Setting, SettingsRegistry};
+use rustide_user_interface::{RegistrationError, Setting, SettingsRegistry, register_statement_highlighting};
 
 /// Whether only the user's own code counts for steps (OPTDEBUG-021).
 pub(crate) const MY_CODE_ONLY: Setting<bool> = Setting {
@@ -47,35 +47,22 @@ pub(crate) const REQUIRE_MATCHING_SOURCE: Setting<bool> = Setting {
     description: "Whether the next statement is marked only in a source file that is the same as when the program was built. In a file that was changed since then the mark could stand at another statement. A change counts from the next pause on.",
 };
 
-/// Whether the next statement and the statements with breakpoints have a fill (OPTDEBUG-026).
-pub(crate) const HIGHLIGHT_STATEMENTS: Setting<bool> = Setting {
-    name: "debug.highlight-statements",
-    default: true,
-    description: "Whether the next statement and the statements with breakpoints have a colored background. The signs in the margin are there either way.",
-};
-
 /// Every setting of this file.
-const SETTINGS: [&Setting<bool>; 7] = [
-    &MY_CODE_ONLY,
-    &WARN_WITHOUT_MY_CODE,
-    &SUPPRESS_OPTIMIZATION,
-    &PREVENT_PRECOMPILED_CODE,
-    &STEP_OVER_PROPERTIES,
-    &REQUIRE_MATCHING_SOURCE,
-    &HIGHLIGHT_STATEMENTS,
-];
+const SETTINGS: [&Setting<bool>; 6] =
+    [&MY_CODE_ONLY, &WARN_WITHOUT_MY_CODE, &SUPPRESS_OPTIMIZATION, &PREVENT_PRECOMPILED_CODE, &STEP_OVER_PROPERTIES, &REQUIRE_MATCHING_SOURCE];
 
 /// The variables by which the .NET runtime is told how to compile, each with the setting that, while it is on, gives it the value beside it (OPTDEBUG-023).
 const RUNTIME_VARIABLES: [(&Setting<bool>, &str, &str); 2] =
     [(&SUPPRESS_OPTIMIZATION, "DOTNET_JITMinOpts", "1"), (&PREVENT_PRECOMPILED_CODE, "DOTNET_ReadyToRun", "0")];
 
-/// Registers the settings.
+/// Registers the settings, and the one that the breakpoints follow too (OPTDEBUG-026).
 ///
 /// # Errors
 ///
 /// Returns [`RegistrationError::DuplicateSetting`] when one of them is registered already.
 pub(crate) fn register_debugger_settings(app: &mut App) -> Result<(), RegistrationError> {
-    SETTINGS.into_iter().try_for_each(|setting| SettingsRegistry::register(app, setting).map_err(|name| RegistrationError::DuplicateSetting { name }))
+    SETTINGS.into_iter().try_for_each(|setting| SettingsRegistry::register(app, setting).map_err(|name| RegistrationError::DuplicateSetting { name }))?;
+    register_statement_highlighting(app)
 }
 
 /// Returns the environment variables that a program gets which is started under the debugger now (OPTDEBUG-023). An option that is off adds none, so that a

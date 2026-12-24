@@ -9,9 +9,7 @@ use std::{
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 use rustide_commands::{CommandOrigin, Guarded};
-use rustide_debug_adapter::{
-    ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, ExceptionBreaks, OutputCategory, PauseReason, SourceFile, has_symbols,
-};
+use rustide_debug_adapter::{ANSWER_TIME_LIMIT, DebugAdapterClient, DebugAdapterEvent, ExceptionBreaks, OutputCategory, PauseReason, SourceFile, has_symbols};
 use rustide_workspace::{
     BreakpointBinding, DebugAnswer, DebugSession, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind,
     HELD_OUTPUT_PATIENCE, OutputEntry, OutputLimits, OutputLineKind, OutputText, PausedFrames, in_one_line,

@@ -119,6 +119,7 @@ mod solution_service;
 mod solution_service_added_items;
 mod stage2_sweep;
 mod starting_commands;
+mod statement_highlighting;
 mod status_bar_groups;
 mod status_bar_item;
 mod status_bar_message;

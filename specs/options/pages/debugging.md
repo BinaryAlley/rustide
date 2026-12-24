@@ -51,7 +51,7 @@ about application domains and partial trust, which only the old .NET Framework h
   | General | Enable address-level debugging | check box in a list (new) | on | — | disassembly, registers and breakpoints at addresses | planned: there is no disassembly |
   | General | ↳ Show disassembly if source is not available | check box in a list (new) | off | depends on the one above (inferred) | — | planned: as the one above |
   | General | Enable breakpoint filters | check box in a list (new) | on | — | limits a breakpoint to certain processes, threads or computers | planned: breakpoints have no filters |
-  | General | Use the new exception window | check box in a list (new) | on | — | — | planned: there is no exception window |
+  | General | Use the new exception window | check box in a list (new) | on | — | — | planned: no window at the statement tells of a thrown exception yet; the option is not about Exception Settings |
   | General | Enable My Code Only | check box in a list (new) | on | — | steps into and shows only the user's own code | `debug.my-code-only` (OPTDEBUG-021) |
   | General | ↳ Warn if no user code on start debugging (Managed only) | check box in a list (new) | on | depends on the one above (documentation) | — | `debug.warn-without-my-code` (OPTDEBUG-022) |
   | General | Automatically deoptimize debugged functions when possible | check box in a list (new) | on | for .NET 8 and later, and for C++ | — | planned: the debugger cannot do it for single functions |

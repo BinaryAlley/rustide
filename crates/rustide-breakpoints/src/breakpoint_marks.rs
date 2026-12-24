@@ -5,10 +5,8 @@ use std::{collections::HashMap, mem, ops::Range, path::PathBuf, rc::Rc, sync::Ar
 use gpui::{App, AppContext as _, Context, Entity, EntityId, Global, Subscription};
 use rustide_editor::TextMarks;
 use rustide_text::{ByteOffset, TextSnapshot};
-use rustide_user_interface::{BreakpointService, DocumentWell, SettingsRegistry, TextMarkKind, TextSurfaceHandle};
+use rustide_user_interface::{BreakpointService, DocumentWell, HIGHLIGHT_STATEMENTS, SettingsRegistry, TextMarkKind, TextSurfaceHandle};
 use rustide_workspace::{BreakpointBinding, SourcePosition};
-
-use crate::breakpoint_settings::HIGHLIGHT_BREAKPOINTS;
 
 /// A breakpoint that is on. All kinds lie under the marks of a search and of the next statement.
 const ENABLED: TextMarkKind = TextMarkKind {
@@ -175,7 +173,7 @@ impl BreakpointMarks {
 
     /// Makes the marks of the document with the view `view` again.
     fn mark(&mut self, view: EntityId, context: &mut Context<'_, Self>) {
-        let is_highlighted = SettingsRegistry::get(context, &HIGHLIGHT_BREAKPOINTS);
+        let is_highlighted = SettingsRegistry::get(context, &HIGHLIGHT_STATEMENTS);
         let Some(text) = self.texts.get_mut(&view) else { return };
         let service = self.service.read(context);
         let line = caret_line(&text.surface, context);

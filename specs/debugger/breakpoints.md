@@ -160,10 +160,9 @@ those of [running-and-stepping.md](running-and-stepping.md).
 - **BREAKPOINT-056** (stage 1) — **The state** `debug.breakpoints` (decision) lists the breakpoints by file and place: file,
   line and character counted from one, whether it is enabled, its binding (`none` without a session, `pending`, `bound` or
   `notBound`) with the reason, and how often the program has paused there in this session.
-- **BREAKPOINT-057** (stage 1) — **Settings** (decision; OPTDEBUG-001). `debug.ask-before-deleting-all-breakpoints`, on at
-  first, is the option of BREAKPOINT-005. `debug.highlight-breakpoints`, on at first, is the part of "Highlight current
-  statement and statements with breakpoints" that belongs to breakpoints: off, the statements have neither fill nor border,
-  and the dots stay (observed 2026-12-23).
+- **BREAKPOINT-057** (stage 1) — **Settings** (decision; OPTDEBUG-001). `debug.confirm-delete-all-breakpoints`, on at
+  first, is the option of BREAKPOINT-005. The breakpoints follow `debug.highlight-statements` too, as the next statement does
+  (OPTDEBUG-026): off, the statements have neither fill nor border, and the dots stay (observed 2026-12-23).
 
 ## Measurements
 
