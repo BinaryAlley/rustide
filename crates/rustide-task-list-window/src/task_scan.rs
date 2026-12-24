@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 use rustide_editor::StructureProvider;
 use rustide_editor_view::StructureProviders;
 use rustide_platform::PathDestination;
-use rustide_text::{TextSnapshot, TextVersion};
+use rustide_text::{EncodingDetection, TextSnapshot, TextVersion};
 use rustide_user_interface::FileAccess;
 use rustide_workspace::{NodeKind, SolutionTree, TextFile};
 
@@ -127,6 +127,8 @@ pub(crate) struct TaskScan {
     pub(crate) known: Arc<FileRecords>,
     /// What finds the tasks in a text.
     pub(crate) finder: Arc<TokenFinder>,
+    /// How the encodings of the files on the disk are found (ENCODING-020). Another way comes with a finder of another generation.
+    pub(crate) detection: EncodingDetection,
     /// The languages, which say where the comments of a text are (TASKLIST-010).
     pub(crate) providers: StructureProviders,
     /// What an agent may use that was given no folders of its own. The files that it may use are the ones open to agents (TASKLIST-064).
@@ -362,7 +364,7 @@ impl TaskScan {
         if let Some(same) = self.unchanged(looked, source).filter(|_| stamp.is_some()) {
             return FileRecord { file: Arc::clone(looked.file), ..same };
         }
-        let read = stamp.filter(|now| now.length <= LARGEST_FILE).and_then(|_| TextFile::read(path).ok());
+        let read = stamp.filter(|now| now.length <= LARGEST_FILE).and_then(|_| TextFile::read_as(path, self.detection).ok());
         let found = read.map(|text_file| {
             if self.finder.may_have_tasks(&text_file.text) {
                 self.finder.tasks_in(&TextSnapshot::new(&text_file.text, TextVersion::default()), provider)

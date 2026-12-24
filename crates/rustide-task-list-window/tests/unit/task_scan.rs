@@ -14,7 +14,7 @@ use gpui::TestAppContext;
 use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_editor::{StructureProvider, StructureRegion, fixtures::FakeStructureProvider};
 use rustide_editor_view::{LanguageSupport, StructureProviders, register_language};
-use rustide_text::{ByteOffset, TextSnapshot, TextVersion};
+use rustide_text::{ByteOffset, EncodingDetection, TextSnapshot, TextVersion};
 use rustide_user_interface::{AgentFolders, CommandDispatcher, FileAccess, FolderPlace};
 use tempfile::TempDir;
 
@@ -108,6 +108,7 @@ fn look(files: ScannedFiles, documents: Vec<OpenDocument>, known: &Arc<FileRecor
         first_edit: 0,
         known: Arc::clone(known),
         finder: Arc::clone(tokens.0),
+        detection: EncodingDetection::default(),
         providers: providers(),
         agents: everybody(),
         reads_everything: true,
@@ -127,6 +128,7 @@ fn look_with(agents: &FileAccess, reads_everything: bool, documents: Vec<OpenDoc
         first_edit: 0,
         known: Arc::clone(known.0),
         finder: finder(0),
+        detection: EncodingDetection::default(),
         providers: providers(),
         agents: agents.clone(),
         reads_everything,
@@ -346,6 +348,7 @@ fn run_when_it_is_stopped_while_it_looks_through_a_file_should_leave_the_other_f
         first_edit: 0,
         known: Arc::default(),
         finder: finder(0),
+        detection: EncodingDetection::default(),
         providers: providers_with(language),
         agents: everybody(),
         reads_everything: true,
@@ -380,6 +383,7 @@ fn run_when_the_looks_before_it_were_stopped_should_look_through_only_what_they_
             first_edit: 0,
             known: Arc::default(),
             finder: finder(0),
+            detection: EncodingDetection::default(),
             providers: providers.clone(),
             agents: everybody(),
             reads_everything: true,
@@ -419,6 +423,7 @@ fn run_when_a_finished_file_has_changed_since_should_look_through_it_again() {
             first_edit: 0,
             known: Arc::default(),
             finder: finder(generation),
+            detection: EncodingDetection::default(),
             providers: providers_with(language),
             agents: allowed.clone(),
             reads_everything: true,
@@ -554,6 +559,7 @@ fn run_when_the_document_of_a_file_that_was_not_read_is_closed_should_still_coun
         first_edit: 0,
         known: Arc::new(known),
         finder: finder(0),
+        detection: EncodingDetection::default(),
         providers: providers(),
         agents: agent_with(&given),
         reads_everything: false,
