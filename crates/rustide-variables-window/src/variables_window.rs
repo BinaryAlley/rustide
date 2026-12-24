@@ -1,0 +1,271 @@
+//! The [`VariablesWindow`] type and the registration of the windows (specs/debugger/variables.md).
+
+use std::rc::Rc;
+
+use gpui::{
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Point,
+    Render, SharedString, Styled as _, Subscription, Window, div,
+};
+use rustide_commands::{CommandArguments, CommandId};
+use rustide_user_interface::{
+    ActiveTheme, AgentPermissions, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, DocumentWell, GroupPlace, ListRows as _,
+    MenuPopup, MenuPopupEvent, READ_PROGRAM_OUTPUT, RegistrationError, SettingsRegistry, StatePart, StateRegistry, ToolWindowEntry, follow_column_setting,
+    menu_rows_state, register_tool_window, tool_window, tool_window_toolbar, toolbar_state,
+};
+use serde_json::{Map, Value, json};
+
+use crate::{
+    variable_column::{COLUMNS_SETTING, VariableColumn},
+    variable_row::VariableRowKey,
+    variable_rows::VariableRows,
+    variables_columns::variables_content,
+    variables_service::{HEXADECIMAL, VariablesService},
+    variables_toolbar::toolbar_items,
+    variables_view::VariablesView,
+    variables_window_kind::VariablesWindowKind,
+    window_commands::{SELECT_ROW, TOGGLE_ROW, VARIABLES_KEY_CONTEXT, context_menu, register_commands},
+};
+
+/// Adds Locals and Autos to `app`: their settings, their commands, the states `debug.locals` and `debug.autos`, and the tool windows in `docking`, which
+/// Debug > Windows shows. From then on the variables of a paused program are fetched at each pause. The text of a statement comes from `documents`.
+///
+/// # Errors
+///
+/// Returns a [`RegistrationError`] when something with the same name is registered already, so also when this is called twice.
+pub fn register_variables_windows(app: &mut App, documents: &Entity<DocumentWell>, docking: &Entity<DockingService>) -> Result<(), RegistrationError> {
+    SettingsRegistry::register(app, &COLUMNS_SETTING).map_err(|name| RegistrationError::DuplicateSetting { name })?;
+    SettingsRegistry::register(app, &HEXADECIMAL).map_err(|name| RegistrationError::DuplicateSetting { name })?;
+    let service = app.new(|context| VariablesService::new(documents, context));
+    register_commands(app, &service)?;
+    for kind in VariablesWindowKind::ALL {
+        let window = app.new(|context| VariablesWindow::new(kind, &service, docking, context));
+        let shown = window.clone();
+        let (state, description) = kind.state();
+        StateRegistry::register_long(app, state, description, Rc::new(move |reader_app, part| shown.read(reader_app).state(part, reader_app)))
+            .map_err(|id| RegistrationError::DuplicateState { id })?;
+        let entry = tool_window(ToolWindowEntry::new(kind.title(), &window, app), DefaultPlace::BelowDocuments(GroupPlace::new(kind.place())));
+        register_tool_window(app, docking, kind.tool_window(), entry.closed_at_first(), kind.show_command())?;
+    }
+    Ok(())
+}
+
+/// One of the windows: the toolbar and the tree. What is shown, open and selected belongs to the [`VariablesService`].
+#[derive(Debug)]
+struct VariablesWindow {
+    /// Which window it is.
+    kind: VariablesWindowKind,
+    /// The variables.
+    service: Entity<VariablesService>,
+    /// The tool windows, which know whether this one can be seen.
+    docking: Entity<DockingService>,
+    /// The list control.
+    list: Entity<ColumnList<VariableRows>>,
+    /// The row that was selected last when the list was refreshed, to show it once another is.
+    selected: Option<VariableRowKey>,
+    /// The open context menu and the subscription to its events.
+    context_menu: Option<(Entity<MenuPopup>, Subscription)>,
+    /// Where a context menu was asked for by a right-click. It is opened at the next render, where a window is at hand.
+    pending_context_menu: Option<Point<Pixels>>,
+    /// The focus handle of the window.
+    focus_handle: FocusHandle,
+    /// The subscriptions to the variables and the list control.
+    _subscriptions: [Subscription; 2],
+    /// The subscriptions that keep the columns as the setting says.
+    _column_subscriptions: [Subscription; 2],
+}
+
+impl VariablesWindow {
+    /// Creates the window `kind` that shows the variables of `service`.
+    fn new(kind: VariablesWindowKind, service: &Entity<VariablesService>, docking: &Entity<DockingService>, context: &mut Context<'_, Self>) -> Self {
+        let focus_handle = context.focus_handle();
+        let columns = variables_content(&ActiveTheme::of(context).metrics);
+        let (selecting, list_focus) = (service.clone(), focus_handle.clone());
+        let list =
+            context.new(|_| ColumnList::new(kind.name(), columns, VariableRows::default(), move |app| &selecting.read(app).view(kind).selection, list_focus));
+        let subscriptions = [
+            context.observe(service, |this, _, observer_context| this.refresh(observer_context)),
+            context.subscribe(&list, |this, _, event: &ColumnListEvent<VariableRowKey>, list_context| this.handle_list_event(*event, list_context)),
+        ];
+        let column_subscriptions = follow_column_setting(&list, COLUMNS_SETTING, context);
+        Self {
+            kind,
+            service: service.clone(),
+            docking: docking.clone(),
+            list,
+            selected: None,
+            context_menu: None,
+            pending_context_menu: None,
+            focus_handle,
+            _subscriptions: subscriptions,
+            _column_subscriptions: column_subscriptions,
+        }
+    }
+
+    /// Shows the variables as they are now, and the row selected last if that is another one than before.
+    fn refresh(&mut self, context: &mut Context<'_, Self>) {
+        let view = self.service.read(context).view(self.kind);
+        let (rows, message) = (view.rows.clone(), view.message.clone().map(SharedString::from));
+        let selected = view.selection.current(&rows);
+        let is_moved = selected != self.selected;
+        self.selected = selected;
+        self.list.update(context, |list, list_context| {
+            list.set_rows(rows, message, list_context);
+            if let Some(key) = selected.filter(|_| is_moved) {
+                list.scroll_to(key, list_context);
+            }
+        });
+        context.notify();
+    }
+
+    /// Reacts to the mouse and the keys in the list by running the commands that these stand for (AGENTS.md rule 22). They run after the current update.
+    fn handle_list_event(&mut self, event: ColumnListEvent<VariableRowKey>, context: &mut Context<'_, Self>) {
+        match event {
+            ColumnListEvent::Selected { key, change } => self.run_on_row(SELECT_ROW, key, &[("selection", change.name())], context),
+            ColumnListEvent::Activated(key) => self.toggle(key, context),
+            ColumnListEvent::ContextMenuRequested { key, position } => {
+                // A click on one of several selected rows keeps them all.
+                if let Some(row) = key.filter(|clicked| !self.service.read(context).view(self.kind).selection.contains(*clicked)) {
+                    self.run_on_row(SELECT_ROW, row, &[], context);
+                }
+                self.pending_context_menu = Some(position);
+                context.notify();
+            }
+            // There are no check boxes, and the headings neither sort nor filter. What the user does with the columns goes into their setting.
+            ColumnListEvent::CheckClicked(_)
+            | ColumnListEvent::HeadingClicked(_)
+            | ColumnListEvent::FilterRequested(_)
+            | ColumnListEvent::WidthsChanged
+            | ColumnListEvent::ColumnMoved => {}
+        }
+    }
+
+    /// Runs `command` on the row `key` of this window with `more` arguments, after the current update.
+    fn run_on_row(&self, command: CommandId, key: VariableRowKey, more: &[(&'static str, &'static str)], context: &mut Context<'_, Self>) {
+        let of_row = CommandArguments::default().with("row", key.to_text()).with("window", self.kind.name());
+        let arguments = more.iter().fold(of_row, |arguments, (name, value)| arguments.with(*name, *value));
+        context.defer(move |app| {
+            let outcome = CommandDispatcher::run(command, &arguments, app);
+            tracing::debug!(%command, ?outcome, "variables window");
+        });
+    }
+
+    /// Opens or closes the row `key`, or fetches further members, when there is something to do.
+    fn toggle(&self, key: VariableRowKey, context: &mut Context<'_, Self>) {
+        let can_open = self.view(context).rows.row_of(key).is_some_and(|row| row.is_expanded.is_some() || matches!(key, VariableRowKey::More(_)));
+        if can_open {
+            self.run_on_row(TOGGLE_ROW, key, &[], context);
+        }
+    }
+
+    /// Returns what the window shows.
+    fn view<'app>(&self, app: &'app App) -> &'app VariablesView {
+        self.service.read(app).view(self.kind)
+    }
+
+    /// Opens the context menu at `position` in the window.
+    fn open_context_menu(&mut self, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
+        let items = context_menu(self.service.read(context), self.kind);
+        let popup = context.new(|popup_context| MenuPopup::new(items, position, window, popup_context));
+        let subscription = context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
+            MenuPopupEvent::Dismissed => {
+                this.context_menu = None;
+                this.list.update(popup_context, |list, list_context| list.set_context_menu_open(false, list_context));
+                popup_context.notify();
+            }
+        });
+        self.context_menu = Some((popup, subscription));
+        self.list.update(context, |list, list_context| list.set_context_menu_open(true, list_context));
+    }
+
+    /// Handles a key pressed in the window: Right and Left open and close the row that was selected last, and the list has the others.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, context: &mut Context<'_, Self>) {
+        if !self.focus_handle.is_focused(window) {
+            return;
+        }
+        let view = self.view(context);
+        let selected = view.selection.current_selected(&view.rows).and_then(|key| view.rows.row_of(key));
+        let turned = match (event.keystroke.key.as_str(), selected.and_then(|row| row.is_expanded)) {
+            ("right", Some(false)) | ("left", Some(true)) if !event.keystroke.modifiers.modified() => selected.map(|row| row.key),
+            (_, _) => None,
+        };
+        if let Some(key) = turned {
+            self.toggle(key, context);
+        } else if !self.list.update(context, |list, list_context| list.key_down(event, list_context)) {
+            return;
+        }
+        context.stop_propagation();
+    }
+
+    /// Returns what a person sees of the window, with the rows of `part` (VARIABLES-070). What the program holds is withheld from an agent that may not read
+    /// what a program writes.
+    fn state(&self, part: StatePart, app: &App) -> Value {
+        let list = self.list.read(app);
+        let service = self.service.read(app);
+        let mut state = Map::new();
+        state.insert("isShown".to_owned(), json!(self.docking.read(app).is_shown(self.kind.tool_window())));
+        state.insert("toolbar".to_owned(), toolbar_state(&toolbar_items(&ActiveTheme::of(app).metrics, self.kind.tool_window()), app));
+        state.insert("columns".to_owned(), list.columns_state());
+        state.insert("columnWidths".to_owned(), list.column_widths_state(app));
+        state.insert("isHexadecimal".to_owned(), json!(service.is_hexadecimal()));
+        if let Err(withheld) = AgentPermissions::check_reading(app, &READ_PROGRAM_OUTPUT) {
+            state.insert("withheld".to_owned(), json!(withheld));
+            return Value::Object(state);
+        }
+        let view = self.view(app);
+        let count = view.rows.row_count();
+        let end = part.start().saturating_add(part.count()).min(count);
+        state.insert("rows".to_owned(), (part.start()..end).filter_map(|position| row_state(view, position)).collect());
+        state.insert("rowCount".to_owned(), json!(count));
+        state.insert("firstRow".to_owned(), json!(part.start()));
+        state.insert("message".to_owned(), json!(view.message));
+        state.insert("isFetching".to_owned(), json!(service.is_fetching()));
+        state.insert("contextMenu".to_owned(), menu_rows_state(&context_menu(service, self.kind), app));
+        state.insert("isContextMenuOpen".to_owned(), json!(self.context_menu.is_some()));
+        Value::Object(state)
+    }
+}
+
+impl Focusable for VariablesWindow {
+    fn focus_handle(&self, _app: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for VariablesWindow {
+    fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
+        if let Some(position) = self.pending_context_menu.take() {
+            self.open_context_menu(position, window, context);
+        }
+        if self.focus_handle.is_focused(window) {
+            // The shortcuts of the rows act on the window that has the focus.
+            self.service.update(context, |service, _| service.use_window(self.kind));
+        }
+        div()
+            .id(self.kind.name())
+            .track_focus(&self.focus_handle)
+            .key_context(VARIABLES_KEY_CONTEXT)
+            .flex()
+            .flex_col()
+            .size_full()
+            .on_key_down(context.listener(Self::key_down))
+            .child(tool_window_toolbar(toolbar_items(&ActiveTheme::of(context).metrics, self.kind.tool_window()), context))
+            .child(div().flex_1().min_h_0().child(self.list.clone()))
+            .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
+    }
+}
+
+/// Returns the row of `view` at `position` as state: what commands call it, what it says in each column, and how it is drawn.
+fn row_state(view: &VariablesView, position: usize) -> Option<Value> {
+    let row = view.rows.row(position)?;
+    let mut state = Map::new();
+    state.insert("id".to_owned(), json!(row.key.to_text()));
+    state.insert("level".to_owned(), json!(row.level));
+    for column in VariableColumn::ALL {
+        state.insert(column.id().to_owned(), json!(row.text(column, view.rows.is_hexadecimal())));
+    }
+    state.insert("isChanged".to_owned(), json!(row.is_changed));
+    state.insert("isDimmed".to_owned(), json!(row.is_dimmed));
+    state.insert("isSelected".to_owned(), json!(view.selection.contains(row.key)));
+    state.extend(row.is_expanded.map(|is_expanded| ("isExpanded".to_owned(), json!(is_expanded))));
+    Some(Value::Object(state))
+}

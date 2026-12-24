@@ -449,6 +449,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
   of a value (`VariableSetId`), by which they are asked for, in parts if there are many. A variable or member as the
   debugger shows it is a `DebuggedVariable`: name, value as text, type, and the set of its members if it has any. The
   names of sets hold only until the program runs on.
+- **Current frame**: the frame of the paused program whose variables are shown: the newest one until the user chooses
+  another (`DebugService::current_frame`).
+- **Variables window**: a tool window with variables as a tree: Locals and Autos (`VariablesWindowKind`). A **node** is a
+  variable or a member in it that is the same one from pause to pause (`NodeId`). A **statement name** is a word in a
+  statement that can be the name of a variable, by which Autos chooses.
 - **Thrown exception**: the exception that a thread of the debugged program is paused at, as the debugger describes it
   (`ThrownException`): a sentence about what happened, why the debugger paused for it (`ExceptionBreakMode`), and the
   exception object with its type, message, stack trace and the exception inside it (`ExceptionDetails`).

@@ -1,0 +1,86 @@
+//! The [`VariableRow`] type and what tells rows apart.
+
+use std::{borrow::Cow, sync::Arc};
+
+use rustide_debug_adapter::DebuggedVariable;
+
+use crate::{hexadecimal::in_hexadecimal, node_numbers::NodeId, variable_column::VariableColumn};
+
+/// What tells a row apart from every other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum VariableRowKey {
+    /// The row of this variable or member.
+    Variable(NodeId),
+    /// The row below the members of this value that stands for those which are not fetched yet.
+    More(NodeId),
+    /// The row below this value that says what is with its members.
+    Note(NodeId),
+}
+
+/// What a row shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RowContent {
+    /// A variable or a member, as the debugger told it.
+    Variable(Arc<DebuggedVariable>),
+    /// A sentence in place of members.
+    Sentence(String),
+}
+
+/// A row of a window with variables.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VariableRow {
+    /// What tells it apart.
+    pub(crate) key: VariableRowKey,
+    /// How many values it is inside of.
+    pub(crate) level: usize,
+    /// What it shows.
+    pub(crate) content: RowContent,
+    /// Whether the value is another one than at the pause before (VARIABLES-006).
+    pub(crate) is_changed: bool,
+    /// Whether it is from an earlier pause, or the program runs (VARIABLES-007, VARIABLES-062).
+    pub(crate) is_dimmed: bool,
+    /// Whether it is open; `None` when there is nothing inside.
+    pub(crate) is_expanded: Option<bool>,
+}
+
+impl VariableRowKey {
+    /// Returns the row that a command calls `text`, as [`Self::to_text`] writes it.
+    pub(crate) fn from_text(text: &str) -> Option<Self> {
+        match text.split_once('-') {
+            None => NodeId::from_text(text).map(Self::Variable),
+            Some((id, "more")) => NodeId::from_text(id).map(Self::More),
+            Some((id, "note")) => NodeId::from_text(id).map(Self::Note),
+            Some(_) => None,
+        }
+    }
+
+    /// Returns what commands and states call the row.
+    pub(crate) fn to_text(self) -> String {
+        match self {
+            Self::Variable(id) => id.to_text(),
+            Self::More(id) => format!("{}-more", id.to_text()),
+            Self::Note(id) => format!("{}-note", id.to_text()),
+        }
+    }
+}
+
+impl VariableRow {
+    /// Returns the row below the value `owner` that says `sentence`, with the key that `key` makes of the value.
+    pub(crate) const fn sentence(key: VariableRowKey, level: usize, sentence: String) -> Self {
+        Self { key, level, content: RowContent::Sentence(sentence), is_changed: false, is_dimmed: false, is_expanded: None }
+    }
+
+    /// Returns the whole text of the row in `column`, with whole numbers in hexadecimal if `is_hexadecimal` says so (VARIABLES-066).
+    pub(crate) fn text(&self, column: VariableColumn, is_hexadecimal: bool) -> Cow<'_, str> {
+        match (&self.content, column) {
+            (RowContent::Variable(variable), VariableColumn::Name) => Cow::Borrowed(&variable.name),
+            (RowContent::Variable(variable), VariableColumn::Value) => {
+                let converted = if is_hexadecimal { in_hexadecimal(&variable.value, &variable.type_name) } else { None };
+                converted.map_or(Cow::Borrowed(variable.value.as_str()), Cow::Owned)
+            }
+            (RowContent::Variable(variable), VariableColumn::Type) => Cow::Borrowed(&variable.type_name),
+            (RowContent::Sentence(sentence), VariableColumn::Name) => Cow::Borrowed(sentence),
+            (RowContent::Sentence(_), VariableColumn::Value | VariableColumn::Type) => Cow::Borrowed(""),
+        }
+    }
+}

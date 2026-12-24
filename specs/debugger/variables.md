@@ -233,8 +233,9 @@ These say what the requirements above leave open, for Locals and Autos, and what
 - **VARIABLES-070** (stage 1) — **States** (decision): `debug.locals` and `debug.autos`, each a long one. Always: `isShown`,
   the `toolbar`, the `columns` and `columnWidths`, and `isHexadecimal`. The rest is what a program holds and as sensitive as
   what it writes (DEBUGRUN-082): `rows`, each with `id`, `level`, `name`, `value`, `type`, `isChanged`, `isDimmed`,
-  `isSelected`, and `isExpanded` when it can be opened; `rowCount`, `firstRow`, the `message` in place of rows, and the
-  `contextMenu`. An agent without **Read Program Output** gets `withheld` in place of all of these.
+  `isSelected`, and `isExpanded` when it can be opened; `rowCount`, `firstRow`, the `message` in place of rows,
+  `isFetching` while the debugger is asked for something, and the `contextMenu` with `isContextMenuOpen`. An agent
+  without **Read Program Output** gets `withheld` in place of all of these.
 - **VARIABLES-071** (stage 1) — **Opening a row runs code of the program** (VARIABLES-050): the debugger runs its properties.
   That is why an agent needs Run Programs for it, next to the permission to read. The debugger has no switch for it, so
   the options for property evaluation and string conversion of OPTDEBUG-001 stay unavailable (tried).
