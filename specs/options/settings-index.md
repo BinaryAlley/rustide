@@ -42,7 +42,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Track changes | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007 | on | on | setting exists | `editor.track-changes` |
 | Editor | Tracking mode | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007, EDITOR-133 to EDITOR-135 | Git changes | Git changes | setting exists | `editor.change-tracking-mode` |
 | Editor | Auto-detect UTF-8 encoding without signature | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | ENCODING-002 | on | on | setting exists | `editor.auto-detect-utf8-encoding` |
-| Editor | Follow project coding conventions | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | the project's `.editorconfig` |
+| Editor | Follow project coding conventions | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | CONVENTION-001 | on | on | setting exists | `editor.follow-project-coding-conventions` |
 | Editor | Sticky scroll | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | STICKY-030 | off | off | setting exists | `editor.sticky-scroll` |
 | Editor | Maximum sticky lines | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | STICKY-031 | 5 | 5 | setting exists | `editor.maximum-sticky-lines` |
 | Editor | When number of scopes exceeds the maximum | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | STICKY-032 | Prefer inner scopes | Prefer inner scopes | setting exists | `editor.sticky-lines-to-prefer` |

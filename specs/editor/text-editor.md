@@ -380,7 +380,8 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   line at the top of the view, with only empty editor below it, and no further. With collapsed regions, the last
   line means the last visible row (inferred).
 - **EDITOR-030** — Tabs are shown at the tab size, 4 columns by default; indentation is 4 columns by default (public
-  documentation). The captured file is indented with four spaces per level (capture).
+  documentation). The conventions of a project go before both, and before the kind of indentation and of line breaks
+  that the file shows ([coding-conventions.md](coding-conventions.md)). The captured file is indented with four spaces per level (capture).
 
 ### Caret and current line
 
