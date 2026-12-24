@@ -230,7 +230,10 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
   - The rows of the changed solution are worked out while the window goes on, and shown all at once when they are complete.
     Until then the rows are those from before, and they can be used as usual. Rows of two states of the solution are never
     mixed.
-  - When the solution changes again before the rows are complete, they are given up, and those of the latest change follow.
+  - When the solution changes again before the rows are complete, they are still completed and shown, and those of the
+    latest change follow; the changes in between are left out. So a solution that keeps changing, as while it loads, is
+    shown meanwhile and not only once it stops. When the solution is closed or another one is opened, everything that is
+    being worked out is given up.
   - What is expanded, collapsed and selected meanwhile stays, and so does how far the tree is scrolled.
   - The state says with `isFollowingSolution` that the rows of a changed solution are being worked out.
 
