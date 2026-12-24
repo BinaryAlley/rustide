@@ -30,6 +30,7 @@ use crate::{
     symbol_highlights::register_highlights,
     symbol_information::register_symbol_information,
     symbol_navigation::register_symbol_navigation,
+    text_drop::register_text_drag,
     unnecessary_code::register_unnecessary_code,
 };
 
@@ -125,6 +126,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_peek_definition(app)?;
     register_sticky_scroll(app)?;
     register_followed_settings(app)?;
+    register_text_drag(app)?;
     register_editor_options(app)?;
     register_csharp_options(app)
 }

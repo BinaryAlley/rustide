@@ -182,6 +182,11 @@ impl EditorGeometry {
         to_count(((x - self.text_left) / self.character_width + scroll_left).round())
     }
 
+    /// Returns the column whose character cell `x` is in when the view is scrolled `scroll_left` columns right.
+    pub(crate) fn column_under(&self, x: f32, scroll_left: f32) -> usize {
+        to_count(((x - self.text_left) / self.character_width + scroll_left).floor())
+    }
+
     /// Returns the left edge of `column` when the view is scrolled `scroll_left` columns right.
     pub(crate) fn x_of_column(&self, column: f32, scroll_left: f32) -> f32 {
         self.text_left + (column - scroll_left) * self.character_width

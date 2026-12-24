@@ -53,8 +53,9 @@ Each requirement names its source: **documented** or **decision**.
   focus (decision).
 - **TEXTDRAG-022** — Dropping into the selection itself changes nothing, and the selection stays. When the text is moved,
   the two edges of a single selection count as inside; copying there puts a second one beside it (decision).
-- **TEXTDRAG-023** — Several selections and the pieces of a rectangle are dropped as Copy would take them (EDITOR-101): the pieces that are not empty, in the order of the text, with a line break between them, as one text at one
-  place. A move takes all pieces out (decision). A rectangle does not become a rectangle again (decision).
+- **TEXTDRAG-023** — Several selections and the pieces of a rectangle are dropped as Copy would take them (EDITOR-101):
+  the pieces that are not empty, in the order of the text, with a line break between them, as one text at one place. A
+  move takes all pieces out (decision). A rectangle does not become a rectangle again (decision).
 - **TEXTDRAG-024** — A move within a document is one step of undo, "Move Selected Text", and a copy one, "Copy Selected
   Text". Between two documents each has a step of its own (decision).
 - **TEXTDRAG-025** — Text hidden in a collapsed region goes along when its row is selected, and is expanded where it
@@ -77,8 +78,8 @@ Each requirement names its source: **documented** or **decision**.
   (AGENTS.md rule 22). `path` is the document the text comes from; without it that is the text with the keyboard, the
   peek view included. `offset` is the place in the target, in bytes. `toPath` is another open document that gets the text;
   without it the text stays in the same document. `copy` is `true` or `false`, which is what it is when left out. `pane`,
-  `upper` or `lower`, is the pane of a split target that gets it, by default the one with the focus. The command works
-  whatever the setting says.
+  `upper` or `lower`, is the pane of a split target that gets it, by default the one with the focus. A target behind another
+  document gets the text there and does not come to the front (decision). The command works whatever the setting says.
 - **TEXTDRAG-041** — The command fails with a message, and changes nothing, when nothing is selected, when the place is in
   the selection (TEXTDRAG-022), past the end of the text or not a number, when another argument has a value that it cannot
   have, when the target is not open, and when a text that would change is read-only. An offset inside a character goes to

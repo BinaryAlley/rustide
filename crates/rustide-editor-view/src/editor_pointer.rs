@@ -45,7 +45,9 @@ impl EditorView {
                 self.select_lines(line, line, context)
             }
             EditorArea::Text => {
-                if Self::is_go_to_definition_click(event.modifiers, context) && self.language_document().is_some() {
+                if self.press_selected_text(event, context) {
+                    Ok(())
+                } else if Self::is_go_to_definition_click(event.modifiers, context) && self.language_document().is_some() {
                     self.click_to_definition(event.position, context)
                 } else {
                     self.click_count = self.click_count.saturating_add(1);
@@ -60,7 +62,7 @@ impl EditorView {
 
     /// Clicks the text at `position` with the modifier key that goes to a definition (GODEF-007): places the caret there, as every click does, and runs
     /// Go To Definition for the user, or Peek Definition while the click peeks (PEEK-014), as the key of the command does (AGENTS.md rule 22).
-    fn click_to_definition(&mut self, position: Point<Pixels>, context: &mut Context<'_, Self>) -> Result<(), String> {
+    pub(crate) fn click_to_definition(&mut self, position: Point<Pixels>, context: &mut Context<'_, Self>) -> Result<(), String> {
         let Some(offset) = self.offset_at(position) else { return Ok(()) };
         self.set_selection(Selection::caret(offset), context)?;
         let command = if Self::peeks_on_click(context) { PEEK_DEFINITION } else { GO_TO_DEFINITION };

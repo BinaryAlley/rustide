@@ -68,6 +68,8 @@ mod symbol_results;
 mod symbol_results_columns;
 mod symbol_results_rows;
 mod symbol_results_window;
+mod text_drag;
+mod text_drop;
 mod text_editor;
 mod text_room;
 mod unnecessary_code;

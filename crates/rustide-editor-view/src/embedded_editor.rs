@@ -609,6 +609,13 @@ impl EditorView {
         }
     }
 
+    /// Returns the top and the height of the room between the rows for the embedded editor, from the top of the text area, wherever the view is scrolled.
+    pub(crate) fn embedded_room(&self, geometry: &EditorGeometry) -> Option<(f32, f32)> {
+        let display = self.model()?.outlining().display_map();
+        let gap = display.gap()?;
+        Some((geometry.y_of_shown_row(display, gap.row, self.scroll_top) + geometry.line_height, to_float(gap.rows) * geometry.line_height))
+    }
+
     /// Returns the embedded editor with its strip, where its room is, and what keeps the pointer in the margins beside it from reaching the rows. Nothing
     /// is drawn while the room is out of view (PEEK-017). The pane of a split editor that the embedded editor is not in gets the room empty (PEEK-021).
     pub(crate) fn render_embedded(
@@ -619,11 +626,8 @@ impl EditorView {
         window: &mut Window,
         context: &mut Context<'_, Self>,
     ) -> Vec<AnyElement> {
-        let (Some(slot), Some(model)) = (self.embedding.slot.as_ref(), self.model()) else { return Vec::new() };
-        let display = model.outlining().display_map();
-        let Some(gap) = display.gap() else { return Vec::new() };
-        let top = geometry.y_of_shown_row(display, gap.row, self.scroll_top) + geometry.line_height;
-        let height = to_float(gap.rows) * geometry.line_height;
+        let Some(slot) = self.embedding.slot.as_ref() else { return Vec::new() };
+        let Some((top, height)) = self.embedded_room(geometry) else { return Vec::new() };
         let view_height = self.text_bounds.get().map_or(f32::INFINITY, |bounds| f32::from(bounds.size.height));
         if top + height <= 0.0 || top >= view_height {
             return Vec::new();

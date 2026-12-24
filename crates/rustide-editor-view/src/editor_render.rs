@@ -96,7 +96,8 @@ impl EditorView {
         self.render_text_container(paint, scroll_bar_width, mark_tooltips, over_text, context)
     }
 
-    /// Returns what lies over the text canvas, from the lowest to the uppermost: icons, the marked block, the embedded editor and the sticky lines.
+    /// Returns what lies over the text canvas, from the lowest to the uppermost: icons, the marked block, the embedded editor, the sticky lines and the caret
+    /// that shows where dragged text would go.
     fn render_over_text(
         &self,
         model: &EditorModel,
@@ -111,6 +112,7 @@ impl EditorView {
         elements.extend(self.render_marked_block(&paint.geometry, theme));
         elements.extend(self.render_embedded(&paint.geometry, scroll_bar_width, theme, window, context));
         elements.extend(self.render_sticky_lines(paint, scroll_bar_width, context));
+        elements.extend(self.render_drop_caret(&paint.geometry, theme));
         elements
     }
 
@@ -465,9 +467,12 @@ impl Render for EditorView {
         let completion_list = self.render_completion_list(&theme, window, context);
         let information = self.render_information(&theme, window, context);
         let inheritance_menu = self.inheritance_menu.as_ref().map(|(popup, _)| popup.clone());
-        root.children(navigation_bar)
+        let text_drag = self.render_text_drag(&theme, window, context);
+        self.with_drag_keys(root, context)
+            .children(navigation_bar)
             .children(panes)
             .children(self.render_split_drag(context))
+            .children(text_drag)
             .children(self.zoom_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(navigation_popup)

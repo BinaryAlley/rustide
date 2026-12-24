@@ -268,6 +268,7 @@ const HARMLESS: &[&str] = &[
     "editor.focus-navigation-bar",
     "editor.indent",
     "editor.insert-text",
+    "editor.move-selection",
     "editor.navigation-bar.choose",
     "editor.navigation-bar.close",
     "editor.navigation-bar.leave",

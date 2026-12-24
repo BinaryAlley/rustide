@@ -10,8 +10,8 @@ use rustide_user_interface::{
 use crate::{
     change_tracking::CHANGE_TRACKING_MODE,
     followed_settings::{
-        AUTOMATIC_DELIMITER_HIGHLIGHTING, BRACE_PAIR_COLORIZATION, CUT_OR_COPY_LINE_WITHOUT_SELECTION, HIGHLIGHT_CURRENT_LINE, INDICATOR_MARGIN,
-        SELECT_SUBWORD_ON_DOUBLE_CLICK, SELECTION_MARGIN, SHOW_CARET_POSITION, SHOW_EDITING_CONTEXT, SHOW_INDENTATION, SHOW_LINE_ENDINGS,
+        AUTOMATIC_DELIMITER_HIGHLIGHTING, BRACE_PAIR_COLORIZATION, CUT_OR_COPY_LINE_WITHOUT_SELECTION, DRAG_AND_DROP_TEXT_EDITING, HIGHLIGHT_CURRENT_LINE,
+        INDICATOR_MARGIN, SELECT_SUBWORD_ON_DOUBLE_CLICK, SELECTION_MARGIN, SHOW_CARET_POSITION, SHOW_EDITING_CONTEXT, SHOW_INDENTATION, SHOW_LINE_ENDINGS,
         SHOW_STRUCTURE_GUIDE_LINES, SURROUND_SELECTIONS, TRACK_CHANGES,
     },
     line_spacing::{LINE_SPACING, LINE_SPACING_NAMES},
@@ -50,6 +50,8 @@ const GENERAL_PAGE: OptionsEntry = OptionsEntry {
         "bracket",
         "brace",
         "delimiter",
+        "drag",
+        "drop",
     ],
 };
 
@@ -79,7 +81,7 @@ pub(crate) fn register_editor_options(app: &mut App) -> Result<(), CommandError>
 /// Returns the rows of the group "Settings", from top to bottom.
 fn settings_rows() -> Vec<OptionsItem> {
     vec![
-        OptionsItem::Setting(OptionsSetting::planned("Drag and drop text editing")),
+        OptionsItem::Setting(OptionsSetting::check_box(&DRAG_AND_DROP_TEXT_EDITING, "Drag and drop text editing").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::check_box(&SELECT_SUBWORD_ON_DOUBLE_CLICK, "Select subword on double click").harmless_for_agents()),
         OptionsItem::Setting(
             OptionsSetting::check_box(&CUT_OR_COPY_LINE_WITHOUT_SELECTION, "Cut or Copy the current line without selection").harmless_for_agents(),

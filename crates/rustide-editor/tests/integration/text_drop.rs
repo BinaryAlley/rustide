@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use rustide_editor::{BraceStructureProvider, EditorModel, EditorSettings, Selection, Selections, StructureProvider, TextTransfer};
+use rustide_editor::{BraceStructureProvider, EditorError, EditorModel, EditorSettings, Selection, Selections, StructureProvider, TextTransfer};
 use rustide_text::{ByteOffset, LineEnding, LineIndex};
 
 /// A drop: what the case is called, the text, the selections as anchor and head, the place, what becomes of the text, the text afterwards, and the selection
@@ -27,13 +27,17 @@ fn selections_of(model: &EditorModel) -> Vec<(usize, usize)> {
 }
 
 /// Drops the selected text of `model` at `place` in the same text.
-fn drop_selected(model: &mut EditorModel, place: usize, transfer: TextTransfer) {
+///
+/// # Errors
+///
+/// Returns why the text cannot be dropped there.
+fn drop_selected(model: &mut EditorModel, place: usize, transfer: TextTransfer) -> Result<(), EditorError> {
     let (text, taken) = (model.copy().text, model.selected_ranges());
     let moved: &[Range<ByteOffset>] = match transfer {
         TextTransfer::Move => &taken,
         TextTransfer::Copy => &[],
     };
-    model.drop_text(&text, moved, at(place), transfer).expect("the text can be dropped there");
+    model.drop_text(&text, moved, at(place), transfer)
 }
 
 /// Covers TEXTDRAG-020, TEXTDRAG-021 and TEXTDRAG-023: the text goes in as it is and is selected with the caret at its end; several pieces arrive as one text.
@@ -56,7 +60,7 @@ fn drop_text_when_the_text_is_from_the_same_document_should_put_it_there_and_sel
         let mut model = with_selections(text, LineEnding::LineFeed, selected);
 
         // Act
-        drop_selected(&mut model, place, transfer);
+        drop_selected(&mut model, place, transfer).expect("the text can be dropped there");
 
         // Assert
         assert_eq!(model.snapshot().to_text(), expected, "case: {case}");
@@ -70,7 +74,7 @@ fn drop_text_when_undone_should_bring_back_the_text_and_the_selection_in_one_ste
     for (transfer, name) in [(TextTransfer::Move, "Move Selected Text"), (TextTransfer::Copy, "Copy Selected Text")] {
         // Arrange
         let mut model = with_selections("one two three", LineEnding::LineFeed, &[(0, 4)]);
-        drop_selected(&mut model, 8, transfer);
+        drop_selected(&mut model, 8, transfer).expect("the text can be dropped there");
         let (count, names) = (model.undo_step_count(), model.undo_step_names(0..1));
 
         // Act
@@ -188,7 +192,7 @@ fn drop_text_when_regions_are_collapsed_should_expand_what_it_touches() {
         model.set_selection(Selection::new(at(selected.0), at(selected.1)));
 
         // Act
-        drop_selected(&mut model, place, TextTransfer::Move);
+        drop_selected(&mut model, place, TextTransfer::Move).expect("the text can be dropped there");
 
         // Assert
         assert_eq!(model.snapshot().to_text(), expected, "case: {case}");

@@ -64,6 +64,7 @@ use crate::{
     split_editor::EditorSplit,
     sticky_scroll::DrawnCaret,
     symbol_information::InformationBox,
+    text_drag::TextDrag,
     text_room::TextRoom,
     unnecessary_code::UnnecessaryCodeRequests,
 };
@@ -218,6 +219,8 @@ pub struct EditorView {
     pub(crate) split: Option<EditorSplit>,
     /// What the pointer is dragging of the split: the split button or the divider (SPLIT-003, SPLIT-016).
     pub(crate) split_drag: Option<SplitDrag>,
+    /// The selected text that the pointer has taken, of this document or of the peek view in it (TEXTDRAG-001).
+    pub(crate) text_drag: Option<TextDrag>,
     /// The editor embedded between the lines of this one, and for an embedded editor what it is embedded in (PEEK-018).
     pub(crate) embedding: Embedding,
     /// The definitions peeked at from this document, while its peek view is open (PEEK-010).
@@ -448,6 +451,7 @@ impl EditorView {
                 loadings: HashMap::new(),
                 split: None,
                 split_drag: None,
+                text_drag: None,
                 embedding,
                 peek: None,
             };
@@ -1486,7 +1490,8 @@ impl EditorView {
             }
         };
         let state = with_selection_count(state, self.model());
-        self.with_peek_view(self.with_split(self.with_change_tracking(self.with_fading(self.with_inheritance(self.with_context_menu(state, app))))), app)
+        let state = self.with_change_tracking(self.with_fading(self.with_inheritance(self.with_context_menu(state, app))));
+        self.with_text_drag(self.with_peek_view(self.with_split(state), app), app)
     }
 
     /// Returns `state` with the inheritance margin's fields added (INHERIT-041).

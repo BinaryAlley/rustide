@@ -7,7 +7,7 @@ use rustide_text::{ByteOffset, LineEnding, LineIndex};
 use rustide_theme::Theme;
 
 use crate::{
-    editor_frame::{EditorFrame, Viewport},
+    editor_frame::{EditorFrame, Viewport, is_selected_at},
     editor_geometry::{EditorGeometry, InheritanceMarginPlace},
 };
 
@@ -234,4 +234,60 @@ fn build_when_column_carets_pass_a_shorter_line_should_draw_them_in_one_column_w
     assert_eq!(frame.selection.len(), 3, "EDITOR-104: the rectangle is filled on the empty line too");
     assert!(frame.selection.windows(2).all(|pair| pair.first().map(|fill| (fill.left, fill.width)) == pair.last().map(|fill| (fill.left, fill.width))));
     assert_eq!(frame.caret_line_top, None, "EDITOR-117: no caret line box with several carets");
+}
+
+/// Covers TEXTDRAG-001: a selected line break counts as selected text, and beside the selection nothing does.
+#[test]
+fn is_selected_at_when_lines_are_selected_should_tell_the_selected_characters_from_the_others() {
+    // Arrange
+    let mut editor = model("ab\n\tcd\nef");
+    editor.set_selection(Selection::new(ByteOffset::new(1), ByteOffset::new(6)));
+    let cases = [
+        ("before the selection", 0, 0, false),
+        ("the first selected character", 0, 1, true),
+        ("the selected line break", 0, 2, true),
+        ("behind the line break", 0, 3, false),
+        ("in a tab", 1, 3, true),
+        ("the last selected character", 1, 5, true),
+        ("behind the selection", 1, 6, false),
+        ("another line", 2, 0, false),
+        ("a line that is not there", 9, 0, false),
+    ];
+
+    for (case, line, column, expected) in cases {
+        // Act
+        let is_selected = is_selected_at(&editor, (LineIndex::new(line), column));
+
+        // Assert
+        assert_eq!(is_selected, expected, "case: {case}");
+    }
+}
+
+/// Covers TEXTDRAG-001: of a rectangle, the columns past the end of a short line are selected too.
+#[test]
+fn is_selected_at_when_a_rectangle_is_selected_should_count_its_columns_past_the_line_end() {
+    // Arrange
+    let mut editor = model("abcdef\nab\nabcdef");
+    editor.select_column_rectangle((LineIndex::new(0), 1), (LineIndex::new(2), 4));
+
+    // Act
+    let is_selected = [0, 1, 3, 4].map(|column| is_selected_at(&editor, (LineIndex::new(1), column)));
+
+    // Assert
+    assert_eq!(is_selected, [false, true, true, false]);
+}
+
+/// Covers TEXTDRAG-001 and TEXTDRAG-025: the box of a collapsed region is selected with the text that it stands for.
+#[test]
+fn is_selected_at_when_hidden_text_is_selected_should_count_the_box_that_stands_for_it() {
+    // Arrange
+    let mut editor = model("a {\n  b\n}\nc\n");
+    editor.toggle_outlining_at_line(LineIndex::new(0));
+    editor.set_selection(Selection::new(ByteOffset::new(0), ByteOffset::new(9)));
+
+    // Act
+    let is_selected = [0, 4, 6, 7].map(|column| is_selected_at(&editor, (LineIndex::new(0), column)));
+
+    // Assert
+    assert_eq!(is_selected, [true, true, true, false], "the box takes the columns 4 to 6");
 }

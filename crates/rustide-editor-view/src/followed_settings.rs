@@ -66,6 +66,13 @@ pub(crate) const INDICATOR_MARGIN: Setting<bool> = Setting {
     description: "Whether the margin at the left edge of the editor is there, which shows breakpoints and the like.",
 };
 
+/// Whether selected text can be dragged to another place (TEXTDRAG-043, OPTEDITOR-001).
+pub(crate) const DRAG_AND_DROP_TEXT_EDITING: Setting<bool> = Setting {
+    name: "editor.drag-and-drop-text-editing",
+    default: true,
+    description: "Whether selected text can be dragged to another place with the mouse, and copied there with Ctrl.",
+};
+
 /// Whether the line of the caret has a box around it (EDITOR-032).
 pub(crate) const HIGHLIGHT_CURRENT_LINE: Setting<bool> =
     Setting { name: "editor.highlight-current-line", default: true, description: "Whether the line of the caret has a box around it." };
@@ -128,6 +135,8 @@ pub(crate) enum EditorSwitch {
     SelectionMargin,
     /// [`INDICATOR_MARGIN`].
     IndicatorMargin,
+    /// [`DRAG_AND_DROP_TEXT_EDITING`].
+    DragAndDropTextEditing,
     /// [`HIGHLIGHT_CURRENT_LINE`].
     HighlightCurrentLine,
     /// [`SHOW_STRUCTURE_GUIDE_LINES`].
@@ -161,6 +170,7 @@ impl EditorSwitch {
         Self::SurroundSelections,
         Self::SelectionMargin,
         Self::IndicatorMargin,
+        Self::DragAndDropTextEditing,
         Self::HighlightCurrentLine,
         Self::ShowStructureGuideLines,
         Self::ShowEditingContext,
@@ -183,6 +193,7 @@ impl EditorSwitch {
             Self::SurroundSelections => &SURROUND_SELECTIONS,
             Self::SelectionMargin => &SELECTION_MARGIN,
             Self::IndicatorMargin => &INDICATOR_MARGIN,
+            Self::DragAndDropTextEditing => &DRAG_AND_DROP_TEXT_EDITING,
             Self::HighlightCurrentLine => &HIGHLIGHT_CURRENT_LINE,
             Self::ShowStructureGuideLines => &SHOW_STRUCTURE_GUIDE_LINES,
             Self::ShowEditingContext => &SHOW_EDITING_CONTEXT,

@@ -20,13 +20,14 @@ const AUTOMATIC_DELIMITER_HIGHLIGHTING: &str = "editor.automatic-delimiter-highl
 const BRACE_PAIR_COLORIZATION: &str = "editor.brace-pair-colorization";
 
 /// The settings that are on or off, each with whether it is on by default.
-const SWITCHES: [(&str, bool); 14] = [
+const SWITCHES: [(&str, bool); 15] = [
     ("editor.select-subword-on-double-click", false),
     ("editor.cut-or-copy-line-without-selection", true),
     ("editor.track-changes", true),
     ("editor.surround-selections", true),
     ("editor.selection-margin", true),
     ("editor.indicator-margin", true),
+    ("editor.drag-and-drop-text-editing", true),
     (HIGHLIGHT_CURRENT_LINE, true),
     (SHOW_STRUCTURE_GUIDE_LINES, true),
     ("editor.show-editing-context", true),

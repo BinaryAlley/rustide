@@ -60,6 +60,8 @@ mod symbol_results_commands;
 mod symbol_results_in_the_background;
 mod symbol_results_window;
 mod symbol_results_window_shown_again;
+mod text_drag;
+mod text_drop;
 mod text_editor;
 mod text_from_disk;
 mod text_surface;
