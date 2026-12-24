@@ -217,6 +217,32 @@ fn group_when_made_should_hold_the_breakpoint() {
     assert_eq!(shell.rows(), ["Apple.cs, line 5 character 9", "Cart.cs, line 5 character 9", "Cart.cs, line 7 character 9", "Slow parts"]);
 }
 
+/// Covers BREAKPOINT-068 and BREAKPOINT-074: the selected breakpoints go into a group that there is, or into none, and a missing or strange argument is
+/// refused.
+#[test]
+fn add_to_group_when_breakpoints_are_selected_should_put_them_into_it() {
+    // Arrange
+    let shell = shell_with_three().expect("the shell can be set up");
+    let add = |group: &str| shell.run("breakpoints.add-to-group", &[("group", group)]);
+    put_into_new_group(&shell, "5", "Slow");
+    let without = add("Slow");
+    select(&shell, "7");
+
+    // Act
+    let added = (add("SLOW"), shell.rows());
+    let refused = [add("Missing"), shell.run("breakpoints.add-to-group", &[]), shell.run("breakpoints.set-enabled", &[("group", "Slow"), ("on", "maybe")])];
+    let left = (add(""), shell.rows().last().cloned());
+    shell.run("breakpoints.add-to-new-group", &[]);
+    let dialog = field(&shell, "/dialog/kind");
+
+    // Assert
+    assert!([&without].into_iter().chain(&refused).all(|outcome| matches!(outcome, CommandOutcome::Failed { .. })), "{without:?} {refused:?}");
+    let expected = ["Apple.cs, line 5 character 9", "Slow", "  Cart.cs, line 5 character 9", "  Cart.cs, line 7 character 9"].map(str::to_owned);
+    assert_eq!(added, (CommandOutcome::Completed, expected.to_vec()));
+    assert_eq!(left, (CommandOutcome::Completed, Some("  Cart.cs, line 5 character 9".to_owned())));
+    assert_eq!(dialog, json!("new-group"));
+}
+
 /// Covers BREAKPOINT-065: deleting a group leaves the breakpoints that are in it, and deleting selected breakpoints does not ask.
 #[test]
 fn delete_when_rows_are_selected_should_delete_them_and_no_member_of_a_group() {

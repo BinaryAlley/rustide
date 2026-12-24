@@ -89,6 +89,27 @@ fn delete_when_an_agent_deletes_a_shared_group_should_leave_what_it_is_not_given
     assert_eq!(shell.rows().iter().filter(|row| *row == "Both").count(), 1);
 }
 
+/// Covers BREAKPOINT-042 and BREAKPOINT-076: an agent opens the source of a breakpoint that it is given, and not that of another, in the words for none.
+#[test]
+fn go_to_source_when_an_agent_runs_it_should_open_only_files_in_its_folders() {
+    // Arrange
+    let shell = shell_with_one_outside("Theirs").expect("the shell can be set up");
+    let go = |path: &Path| shell.run_for(AGENT, "breakpoints.go-to-source", &[("file", &path.to_string_lossy()), ("line", "5")]);
+
+    // Act
+    let refused = [go(&shell.files.path("Outside/Safe.cs")), go(&shell.files.path("Outside/Missing.cs"))];
+    let before = shell.state("shell.documents").to_string();
+    let allowed = go(&shell.cart());
+    let after = shell.state("shell.documents").to_string();
+
+    // Assert
+    assert!(matches!(&refused[0], CommandOutcome::Failed { .. }), "{refused:?}");
+    assert_eq!(refused[0], refused[1]);
+    assert!(!before.contains("Safe.cs") && !before.contains("Cart.cs"), "{before}");
+    assert_eq!(allowed, CommandOutcome::Completed);
+    assert!(after.contains("Cart.cs"), "{after}");
+}
+
 /// Covers BREAKPOINT-077: what changes all rows is refused to an agent without Run Programs, before anything happens.
 #[test]
 fn changing_shown_when_an_agent_has_no_permission_should_be_refused() {
