@@ -29,17 +29,18 @@ use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
 use rustide_text::{Bias, ByteOffset, EncodingDetection, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
-    ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup, OpenSolutionSaves, SettingsRegistry,
+    ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, HeldRepeat, LanguageKnowledge, MenuPopup, OpenSolutionSaves, ReadingTurns, SettingsRegistry,
     Span, StatusMessage, SurfaceCorner, SystemEncoding, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep, TextSurfaceFocus, TextSurfaceHandle,
     TypingReceiver, UndoDirection, UnfinishedSaves, drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
 };
-use rustide_workspace::{RecoveredSave, TextFile};
+use rustide_workspace::{DocumentPlace, RecoveredSave, TextFile, TextFileError};
 use serde_json::{Value, json};
 
 use crate::{
     change_tracking::ChangeTracking,
     classified_ranges::ClassifiedRanges,
     code_formatting::EditorFormatting,
+    coming_back::{ComingBack, put_selections},
     completion_list_view::{EditorCompletion, completion_mode_name},
     diagnostics::DiagnosticsRequests,
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
@@ -170,6 +171,10 @@ pub struct EditorView {
     destination: Option<PathDestination>,
     /// Whether the file was not read because it is closed to the agent that opened it.
     is_refused: bool,
+    /// Whether the file was read and is no text.
+    is_no_text: bool,
+    /// What is still to happen because the document came back with its solution.
+    pub(crate) coming_back: ComingBack,
     /// The open zoom list and the subscription to its events.
     pub(crate) zoom_menu: Option<(Entity<MenuPopup>, Subscription)>,
     /// The open context menu and the subscription to its events (EDCTX-003).
@@ -443,6 +448,8 @@ impl EditorView {
                 last_save: None,
                 destination: None,
                 is_refused: false,
+                is_no_text: false,
+                coming_back: ComingBack::default(),
                 zoom_menu: None,
                 context_menu: None,
                 pending_context_menu: None,
@@ -567,24 +574,31 @@ impl EditorView {
         FileAccess::now(app).check(&self.path, self.destination.as_ref())
     }
 
-    /// Starts reading the file on a background thread, where it turns out first whether an agent that opens it may see it. An embedded editor reads on
-    /// behalf of the one who asked for it. A document also waits for the settings, which are read when Rustide starts: they have the zoom that it opens at
-    /// (EDITOR-139).
+    /// Starts reading the file on a background thread, when it is its turn, where it turns out first whether an agent that opens it may see it. An embedded
+    /// editor reads on behalf of the one who asked for it. A document also waits for the settings, which are read when Rustide starts: they have the zoom
+    /// that it opens at (EDITOR-139).
     pub(crate) fn load(&mut self, context: &mut Context<'_, Self>) {
         let path = self.path.clone();
         let access = self.embedding.access().cloned().unwrap_or_else(|| FileAccess::now(context));
         let files_in_change = FilesInChange::of(context);
         let detection = *self.detection.get_or_insert_with(|| SystemEncoding::detection(context));
+        let pending = ReadingTurns::take(context, &path);
+        self.coming_back.waits_to_be_shown = pending.is_in_line();
         let read = context.background_spawn(async move {
-            let destination = access.follow(&path)?;
+            let turn = pending.begin().await;
+            let destination = match access.follow(&path) {
+                Ok(destination) => destination,
+                Err(refusal) => return (Err(refusal), turn),
+            };
             files_in_change.settled(&destination).await;
             // A save that was cut off is finished first, so that its text is the one that is read (FILECMD-042).
             let saves = RecoveredSave::of_file(&path);
-            Ok((destination, TextFile::read_as(&path, detection), saves))
+            (Ok((destination, TextFile::read_as(&path, detection), saves)), turn)
         });
         let settings_loaded = if self.embedding.is_inside() { Task::ready(()) } else { SettingsRegistry::loaded(context) };
         self.load_task = Some(context.spawn(async move |view, task_context| {
-            let result = read.await;
+            // The next document is read once this one is shown.
+            let (result, _turn) = read.await;
             settings_loaded.await;
             let finished = view.update(task_context, |this, update_context| {
                 this.is_refused = result.is_err();
@@ -593,6 +607,7 @@ impl EditorView {
                     for save in saves {
                         UnfinishedSaves::report(update_context, save);
                     }
+                    this.is_no_text = matches!(file, Err(TextFileError::NotText { .. }));
                     file.map_err(|error| error.to_string())
                 });
                 this.finish_load(file, update_context);
@@ -626,12 +641,16 @@ impl EditorView {
             model.set_opening_brace_style(self.opening_brace_style);
             model.set_zoom(zoom);
             marked_block = kept.as_ref().and_then(|place| place.put(&mut model));
+            if let Some(place) = &self.coming_back.place {
+                put_selections(&mut model, place);
+            }
             (model, file.encoding)
         });
         if kept.is_some() {
             self.set_marked_block(marked_block);
         }
         self.show_opened_text(opened, None, context);
+        self.scroll_to_returning_place();
         self.give_text_to_embedded(context);
     }
 
@@ -754,6 +773,10 @@ impl EditorView {
     /// text, the box about a symbol, the fading of unnecessary code, and the errors, warnings and messages follow too, and a waiting command that formats.
     pub(crate) fn refresh_semantics(&mut self, context: &mut Context<'_, Self>) {
         self.follow_formatting(context);
+        if self.coming_back.waits_to_be_shown {
+            self.update_language_document();
+            return;
+        }
         self.request_semantics(SEMANTIC_DELAY, context);
         self.follow_counting(context);
         self.follow_highlights(context);
@@ -988,6 +1011,7 @@ impl EditorView {
                     if let Ok(open) = this.model_mut() {
                         open.finish_line_measuring(widths);
                     }
+                    this.end_returning();
                     update_context.notify();
                 });
                 if let Err(error) = applied {
@@ -1924,6 +1948,9 @@ impl rustide_user_interface::DocumentView for EditorView {
         self.show_or_hide_embedded(visibility, context);
         match visibility {
             DocumentVisibility::Shown => {
+                if mem::take(&mut self.coming_back.waits_to_be_shown) {
+                    self.follow_change_tracking(context);
+                }
                 self.resume_inheritance();
                 self.refresh_semantics(context);
             }
@@ -1949,6 +1976,18 @@ impl rustide_user_interface::DocumentView for EditorView {
 
     fn is_refused(&self) -> bool {
         self.is_refused
+    }
+
+    fn place(&self) -> Option<DocumentPlace> {
+        self.current_place()
+    }
+
+    fn put_place(&mut self, place: DocumentPlace, context: &mut Context<'_, Self>) {
+        self.return_to(place, context);
+    }
+
+    fn is_not_showable(&self) -> bool {
+        self.is_no_text
     }
 
     fn caret_position(&self) -> Option<TextPosition> {

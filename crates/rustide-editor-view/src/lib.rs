@@ -9,6 +9,7 @@ mod caret_position;
 mod change_tracking;
 mod classified_ranges;
 mod code_formatting;
+mod coming_back;
 mod completion_commands;
 mod completion_description;
 mod completion_list_view;

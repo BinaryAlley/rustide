@@ -439,9 +439,10 @@ impl EditorView {
         self.follow_change_tracking(context);
     }
 
-    /// Brings the marks up to date after the text changed, was loaded from disk or was saved.
+    /// Brings the marks up to date after the text changed, was loaded from disk or was saved. Those of a document that came back with others wait until it is
+    /// shown (SOLSTATE-034).
     pub(crate) fn follow_change_tracking(&mut self, context: &mut Context<'_, Self>) {
-        if self.embedding.is_inside() {
+        if self.embedding.is_inside() || self.coming_back.waits_to_be_shown {
             return;
         }
         let Some(model) = self.model() else { return };
