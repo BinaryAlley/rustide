@@ -30,8 +30,8 @@ value ("grid" in brackets says so), the group is the grid's category, and an ast
 bold, which such grids use for values that differ from the default (inferred).
 
 **Proposal:** keep, without what only concerns the C++ compiler, the old .NET Framework or frameworks of one vendor that
-are no longer supported. Debugging itself does not exist in Rustide yet; what its debugger can do decides which of these
-options can work at all (AGENTS.md rules 4 and 27).
+are no longer supported. What Rustide's debugger can do decides which of these options can work at all (AGENTS.md rules
+4 and 27).
 
 ## Requirements
 
@@ -45,57 +45,108 @@ about application domains and partial trust, which only the old .NET Framework h
 
   | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
   |---|---|---|---|---|---|---|
-  | General | Ask before deleting all breakpoints | check box in a list (new) | on | — | — | `debug.ask-before-deleting-all-breakpoints` (BREAKPOINT-057) |
-  | General | Break all processes when one process breaks | check box in a list (new) | on | — | — | not decided |
-  | General | Break when exceptions cross AppDomain or managed/native boundaries (Managed only) | check box in a list (new) | off | — | — | not decided |
-  | General | Enable address-level debugging | check box in a list (new) | on | — | disassembly, registers and breakpoints at addresses | not decided |
-  | General | ↳ Show disassembly if source is not available | check box in a list (new) | off | depends on the one above (inferred) | — | not decided |
-  | General | Enable breakpoint filters | check box in a list (new) | on | — | limits a breakpoint to certain processes, threads or computers | not decided |
-  | General | Use the new exception window | check box in a list (new) | on | — | — | not decided |
-  | General | Enable My Code Only | check box in a list (new) | on | — | steps into and shows only the user's own code | not decided |
-  | General | ↳ Warn if no user code on start debugging (Managed only) | check box in a list (new) | on | depends on the one above (documentation) | — | not decided |
-  | General | Automatically deoptimize debugged functions when possible | check box in a list (new) | on | for .NET 8 and later, and for C++ | — | not decided |
-  | General | Suppress JIT optimization on module load (Managed only) | check box in a list (new) | off | — | easier to debug, slower to run | not decided |
-  | General | Prevent using precompiled images on module load (Managed only, resets on restart) | check box in a list (new) | off | — | — | not decided |
-  | General | Step over properties and operators (Managed only) | check box in a list (new) | on | — | — | not decided |
-  | General | Enable property evaluation and other implicit function calls | check box in a list (new) | on | — | the variables windows run code of the program to show values | not decided |
-  | General | ↳ Call string-conversion function on objects in variables windows | check box in a list (new) | on | depends on the one above (inferred) | shows an object as its text instead of its type; for C# only | not decided |
-  | General | Enable source server support | check box in a list (new) | off | — | fetches sources from a server named by the symbol file | not decided |
-  | General | ↳ Print source server diagnostic messages to the Output window | check box in a list (new) | off, disabled | depends on "Enable source server support" | — | not decided |
-  | General | ↳ Allow source server for partial trust assemblies (Managed only) | check box in a list (new) | off, disabled | as above | — | not decided |
-  | General | ↳ Always run untrusted source server commands without prompting | check box in a list (new) | off, disabled | as above | switches off a question | not decided |
-  | General | Enable Source Link support | check box in a list (new) | on | — | downloads sources from the web address in the symbol file | not decided |
-  | General | ↳ Fall back to the credential helper for all Source Link requests | check box in a list (new) | off | depends on the one above (documentation) | used when a download is refused | not decided |
-  | General | Highlight entire source line for breakpoints and current statement (C++ only) | check box in a list (new) | off | — | — | not decided |
-  | General | Require source files to exactly match the original version | check box in a list (new) | on | — | asks for the right file when the source is not the one that was built | not decided |
-  | General | Redirect all Output window text to the Immediate window | check box in a list (new) | off | — | — | not decided |
-  | General | Show raw structure of objects in variables windows | check box in a list (new) | off | — | ignores all views made for a type | not decided |
-  | General | Enable JavaScript debugging for ASP.NET in the browser | check box in a list (new) | off | — | — | not decided |
-  | General | Load dll exports (Native only) | check box in a list (new) | off | — | — | not decided |
-  | General | Ignore GPU memory access exceptions if the data written didn't change the value | check box in a list (new) | off | — | — | not decided |
-  | General | Warn when using custom debugger visualizers against potentially unsafe processes (Managed only) | check box in a list (new) | on | — | a visualizer runs code in the program | not decided |
-  | General | Enable Windows debug heap allocator (Native only) | check box in a list (new) | off | — | — | not decided |
-  | General | Enable Diagnostic Tools while debugging | check box in a list (new) | on | — | opens a window with memory, processor use and events | not decided |
-  | General | Show elapsed time in the editor while debugging | check box in a list (new) | on | — | how long the last step took | `debug.show-elapsed-time` (DEBUGRUN-042) |
-  | General | Enable Hot Reload | check box in a list (new) | on | the same setting as on the page Hot Reload (inferred) | — | not decided |
-  | General | ↳ Automatically apply changes on continue (Native only) | check box in a list (new) | on | depends on the one above (inferred) | — | not decided |
-  | General | ↳ Warn about stale code (Native only) | check box in a list (new) | on | as above | — | not decided |
-  | General | Show Run To Click button while debugging | check box in a list (new) | off | — | — | not decided |
-  | General | Automatically close the console when debugging stops | check box in a list (new) | off | — | — | not decided |
-  | General | Load debug symbols in external process (Native only) | check box in a list (new) | on | — | saves memory | not decided |
+  | General | Ask before deleting all breakpoints | check box in a list (new) | on | — | — | `debug.confirm-delete-all-breakpoints` (OPTDEBUG-027) |
+  | General | Break all processes when one process breaks | check box in a list (new) | on | — | — | planned: a session has one process (DEBUGRUN-001) |
+  | General | Break when exceptions cross AppDomain or managed/native boundaries (Managed only) | check box in a list (new) | off | — | — | left out: only the old .NET Framework has application domains |
+  | General | Enable address-level debugging | check box in a list (new) | on | — | disassembly, registers and breakpoints at addresses | planned: there is no disassembly |
+  | General | ↳ Show disassembly if source is not available | check box in a list (new) | off | depends on the one above (inferred) | — | planned: as the one above |
+  | General | Enable breakpoint filters | check box in a list (new) | on | — | limits a breakpoint to certain processes, threads or computers | planned: breakpoints have no filters |
+  | General | Use the new exception window | check box in a list (new) | on | — | — | planned: there is no exception window |
+  | General | Enable My Code Only | check box in a list (new) | on | — | steps into and shows only the user's own code | `debug.my-code-only` (OPTDEBUG-021) |
+  | General | ↳ Warn if no user code on start debugging (Managed only) | check box in a list (new) | on | depends on the one above (documentation) | — | `debug.warn-without-my-code` (OPTDEBUG-022) |
+  | General | Automatically deoptimize debugged functions when possible | check box in a list (new) | on | for .NET 8 and later, and for C++ | — | planned: the debugger cannot do it for single functions |
+  | General | Suppress JIT optimization on module load (Managed only) | check box in a list (new) | off | — | easier to debug, slower to run | `debug.suppress-optimization` (OPTDEBUG-023) |
+  | General | Prevent using precompiled images on module load (Managed only, resets on restart) | check box in a list (new) | off | — | — | `debug.prevent-precompiled-code` (OPTDEBUG-023) |
+  | General | Step over properties and operators (Managed only) | check box in a list (new) | on | — | — | `debug.step-over-properties` (OPTDEBUG-024) |
+  | General | Enable property evaluation and other implicit function calls | check box in a list (new) | on | — | the variables windows run code of the program to show values | planned: there are no variables windows |
+  | General | ↳ Call string-conversion function on objects in variables windows | check box in a list (new) | on | depends on the one above (inferred) | shows an object as its text instead of its type; for C# only | planned: as the one above |
+  | General | Enable source server support | check box in a list (new) | off | — | fetches sources from a server named by the symbol file | planned: Rustide fetches no sources |
+  | General | ↳ Print source server diagnostic messages to the Output window | check box in a list (new) | off, disabled | depends on "Enable source server support" | — | planned: as the one above |
+  | General | ↳ Allow source server for partial trust assemblies (Managed only) | check box in a list (new) | off, disabled | as above | — | left out: only the old .NET Framework has partial trust |
+  | General | ↳ Always run untrusted source server commands without prompting | check box in a list (new) | off, disabled | as above | switches off a question | planned: as "Enable source server support" |
+  | General | Enable Source Link support | check box in a list (new) | on | — | downloads sources from the web address in the symbol file | planned: Rustide fetches no sources |
+  | General | ↳ Fall back to the credential helper for all Source Link requests | check box in a list (new) | off | depends on the one above (documentation) | used when a download is refused | planned: as the one above |
+  | General | Highlight entire source line for breakpoints and current statement (C++ only) | check box in a list (new) | off | — | — | left out: C++ only |
+  | General | Require source files to exactly match the original version | check box in a list (new) | on | — | asks for the right file when the source is not the one that was built | `debug.require-matching-source` (OPTDEBUG-025) |
+  | General | Redirect all Output window text to the Immediate window | check box in a list (new) | off | — | — | planned: there is no Immediate window |
+  | General | Show raw structure of objects in variables windows | check box in a list (new) | off | — | ignores all views made for a type | planned: there are no variables windows |
+  | General | Enable JavaScript debugging for ASP.NET in the browser | check box in a list (new) | off | — | — | left out: Rustide debugs no scripts |
+  | General | Load dll exports (Native only) | check box in a list (new) | off | — | — | left out: native only |
+  | General | Ignore GPU memory access exceptions if the data written didn't change the value | check box in a list (new) | off | — | — | left out: Rustide debugs no GPU code |
+  | General | Warn when using custom debugger visualizers against potentially unsafe processes (Managed only) | check box in a list (new) | on | — | a visualizer runs code in the program | planned: there are no visualizers |
+  | General | Enable Windows debug heap allocator (Native only) | check box in a list (new) | off | — | — | left out: native only |
+  | General | Enable Diagnostic Tools while debugging | check box in a list (new) | on | — | opens a window with memory, processor use and events | planned: there is no such window |
+  | General | Show elapsed time in the editor while debugging | check box in a list (new) | on | — | how long the last step took | `debug.show-elapsed-time` (OPTDEBUG-027) |
+  | General | Enable Hot Reload | check box in a list (new) | on | the same setting as on the page Hot Reload (inferred) | — | planned: there is no Hot Reload |
+  | General | ↳ Automatically apply changes on continue (Native only) | check box in a list (new) | on | depends on the one above (inferred) | — | left out: native only |
+  | General | ↳ Warn about stale code (Native only) | check box in a list (new) | on | as above | — | left out: native only |
+  | General | Show Run To Click button while debugging | check box in a list (new) | off | — | — | planned: there is no such button |
+  | General | Automatically close the console when debugging stops | check box in a list (new) | off | — | — | planned: a debugged program has no console yet (DEBUGRUN-006) |
+  | General | Load debug symbols in external process (Native only) | check box in a list (new) | on | — | saves memory | left out: native only |
   | General | Bring Rustide to the foreground when breaking in the debugger | check box in a list (new) | on | — | — | `debug.bring-to-front-on-pause` (DEBUGRUN-004) |
-  | General | Enable fast expression evaluation (Managed only) | check box in a list (new) | on | — | works out simple properties without running them in the program | not decided |
-  | General | Enable the External Sources node in Solution Explorer | check box in a list (new) | off | — | shows decompiled code there | not decided |
-  | General | Keep expanded data tips open until clicked away | check box in a list (new) | off | — | — | not decided |
-  | General | Automatically decompile to source when needed (Managed only) | check box in a list (new) | on | — | when stepping into code without sources | not decided |
-  | General | Highlight current statement and statements with breakpoints | check box in a list (new) | on | — | — | `debug.highlight-breakpoints` for the breakpoints (BREAKPOINT-057) |
-  | General | Show variable values inline in editor while debugging | check box in a list (new) | on | — | — | not decided |
-
-  For the user only (OPTIONS-081, proposal): the option that runs commands of source servers without asking, the two
-  that fetch sources from servers, and the warning about visualizers, because they protect the user.
+  | General | Enable fast expression evaluation (Managed only) | check box in a list (new) | on | — | works out simple properties without running them in the program | planned: Rustide evaluates no expressions |
+  | General | Enable the External Sources node in Solution Explorer | check box in a list (new) | off | — | shows decompiled code there | planned: there is no such node |
+  | General | Keep expanded data tips open until clicked away | check box in a list (new) | off | — | — | planned: there are no data tips |
+  | General | Automatically decompile to source when needed (Managed only) | check box in a list (new) | on | — | when stepping into code without sources | planned: Rustide decompiles nothing |
+  | General | Highlight current statement and statements with breakpoints | check box in a list (new) | on | — | — | `debug.highlight-statements` (OPTDEBUG-026) |
+  | General | Show variable values inline in editor while debugging | check box in a list (new) | on | — | — | planned: Rustide shows no values |
 
   Names changed: "My Code Only", "exception window", "elapsed time in the editor" and "credential helper" stand for
   product names.
+
+  The last column says what Rustide does with each row (decision, 2026-12-24): a setting is on the page and works, a
+  planned one is there in the not-implemented red, and one that is left out is not on the page. The order and the
+  indentation are those of the capture. The words in brackets after a label are not shown, since all code that Rustide
+  debugs is managed. "Resets on restart" does not hold in Rustide: every option keeps its value.
+
+- **OPTDEBUG-021** (stage 1) — **Enable My Code Only**, `debug.my-code-only`, on by default. My Code is the code of the
+  modules with symbols, without what its attributes mark as not the user's. On, a step does not stop elsewhere. Off, a
+  step also stops in methods with symbols that are marked so. Code without symbols has no lines to stop at, on or off:
+  the debugger cannot show it (decision: that is what the pinned debugger does; tested with it). The value counts from
+  the next start of the debugger on, because the debugger takes it only with the program.
+- **OPTDEBUG-022** (stage 1) — **Warn if no user code on start debugging**, `debug.warn-without-my-code`, on by default,
+  disabled while My Code Only is off. When the module of the started program itself is loaded without symbols, the
+  status bar and a warning line in the output "Debug" name the module and say that breakpoints in it are not reached and
+  that steps pass over it, once in each session (decision: no dialog, so that nothing waits for an answer). The session
+  goes on. Without My Code Only there is no warning. Both values count when the module is loaded.
+- **OPTDEBUG-023** (stage 1) — **How the code of the program is compiled**, from the next start of the debugger on. The
+  two options set documented variables of the .NET runtime in the environment of the program that is started, which the
+  programs that it starts inherit. While an option is off, Rustide sets nothing, and a variable that the user has set
+  counts as before.
+  - `debug.suppress-optimization`, off by default: on, `DOTNET_JITMinOpts` is `1`, so no code is optimized when it is
+    compiled at run time. The pinned debugger already does this for every module with symbols, whatever the option says
+    and without a way to switch it off, so the option adds the modules without symbols (tested with it).
+  - `debug.prevent-precompiled-code`, off by default: on, `DOTNET_ReadyToRun` is `0`, so also the framework is compiled
+    at run time instead of using the code that it brings. The program starts more slowly.
+- **OPTDEBUG-024** (stage 1) — **Step over properties and operators**, `debug.step-over-properties`, on by default. On,
+  Step Into does not stop in the getter or setter of a property or in an operator. Off, it does. The value counts from
+  the next start of the debugger on.
+- **OPTDEBUG-025** (stage 1) — **Require source files to exactly match the original version**,
+  `debug.require-matching-source`, on by default. The compiler writes a checksum of every source file into the symbol
+  file. On, the file of the next statement is compared with it, off the user interface thread. When it differs, the
+  document is shown with the caret at the line that the debugger tells, but the statement is not marked, and the status
+  bar and the state `debug.next-statement` say why (decision: a mark at the wrong statement misleads).
+  - Each file is compared once in a session, when the program first pauses in it. So a user who edits and saves a file
+    during the session keeps the marks, which move with the text (DEBUGRUN-035).
+  - What cannot be compared counts as matching: there is no symbol file beside a loaded module that names the source
+    file, it cannot be read or is larger than 256 MiB, or its checksum is not SHA-256, which the .NET SDK writes.
+  - The symbol file is read only when the module's path is that of an ordinary file on this computer (DEBUGRUN-081).
+  - Off, nothing is compared, and the statement is marked where the debugger says. A change counts from the next pause
+    on. The gray marks of the other calls (DEBUGRUN-041) are not compared.
+- **OPTDEBUG-026** (stage 1) — **Highlight current statement and statements with breakpoints**,
+  `debug.highlight-statements`, on by default. Off, the next statement has no yellow fill and its text keeps its colors,
+  while the arrow in the margin stays; the same holds for the red fill and the dot of a breakpoint (observed). A change
+  counts at once, also while the program is paused (observed). The gray fill of the other calls stays, because nothing
+  else shows them (decision).
+- **OPTDEBUG-027** (stage 1) — **Options of other features**: `debug.confirm-delete-all-breakpoints` belongs to the
+  breakpoints and `debug.show-elapsed-time` to the next statement; both are on by default. Their rows work as soon as
+  the feature has registered the setting, and are in the not-implemented red until then.
+- **OPTDEBUG-028** (stage 1) — **For the user only** (OPTIONS-081, decision): the question before all breakpoints are
+  deleted, the warning about missing user code and the comparison of source files, because they protect the user. When
+  they come: the option that runs commands of source servers without asking, the two that fetch sources from servers,
+  and the warning about visualizers. Agents may change the other options that work.
+- **OPTDEBUG-029** (stage 1) — **Debug > Options...**, `debug.options`, opens the options window at this page. When the
+  window is open already it goes to the page, as `tools.options` does. No agent can run it.
 
 ### Debugging > .NET / C++ Hot Reload
 

@@ -279,7 +279,7 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-031** (stage 1) — Braces count as places to stop: the opening brace of a body and the closing brace of a
   loop or a method (observed).
 - **DEBUGRUN-032** (stage 1) — **Only the user's own code**: steps do not stop in code without symbols, such as the
-  framework's (observed; the option "Enable My Code Only", OPTDEBUG-001, is on).
+  framework's (observed; the option "Enable My Code Only" is on, and OPTDEBUG-021 says what it changes).
 - **DEBUGRUN-033** (stage 1) — A breakpoint that is reached during a step ends it there (inferred).
 - **DEBUGRUN-034** (stage 2) — **Run to Cursor** (Ctrl+F10) runs until the line of the caret (public documentation).
   **Set Next Statement** moves the next statement without running what is between (inferred). Both are in the editor's
@@ -589,7 +589,7 @@ THEMEDARK-308 to THEMEDARK-312.
 ## Edge cases
 
 - **The source changed after the build**: the product asks for the right file (OPTDEBUG-001). In stage 1 Rustide says
-  so and shows the file it has (decision).
+  so and shows the file it has (decision), without a mark on the statement (OPTDEBUG-025).
 - **Closing Rustide or the solution during a session** asks whether to stop it (inferred; DEBUGRUN-028).
 - **Building during a session** is not possible; the commands are dimmed (inferred). One that is run all the same
   fails, says that a program is being debugged, and builds nothing (decision).
@@ -698,6 +698,7 @@ arrangement of windows during the session was the operator's. The captures named
     dot stayed in the margin, and so did the round red mark of the exception, the time after the statement and the
     exception window. Captures 2026-12-23-23-12-11.png (on) and 2026-12-23-23-13-29.png (off). What it does to the
     green and gray fills of other frames was not looked at.
+    *Decided (2026-12-24):* Rustide has the setting (OPTDEBUG-026).
 12. Should opening another solution during a session ask as closing does (DEBUGRUN-028)? Default: no; the session
     ends with the solution that it belongs to.
     **Observed 2026-12-23**, what the product does: it does not come to that. While the program was paused, the rows
