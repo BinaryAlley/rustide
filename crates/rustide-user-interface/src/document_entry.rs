@@ -142,7 +142,6 @@ impl DocumentEntry {
         let followed_view = view.clone();
         let refused_view = view.clone();
         let caret_view = view.clone();
-
         let line_view = view.clone();
         let text_view = view.clone();
         let selection_view = view.clone();
