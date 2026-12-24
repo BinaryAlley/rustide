@@ -18,7 +18,7 @@ use crate::{
 const RUN_ALL: &str = "test.run-all";
 
 /// Covers TESTEXP-125, TESTEXP-036 and AGENTS.md rule 30: a host that calls a run of five tests complete after the result of one has not run the other four,
-/// so the run does not read as one in which nothing failed. This fails: the run counts as finished with one test that passed and none that failed.
+/// so the run does not read as one in which nothing failed.
 #[test]
 fn run_all_when_the_host_completes_the_run_without_every_result_should_not_read_as_a_success() {
     // Arrange
@@ -40,7 +40,7 @@ fn run_all_when_the_host_completes_the_run_without_every_result_should_not_read_
 }
 
 /// Covers TESTEXP-039 and TESTEXP-036: when the host ends while it still looks for the tests of the run, the run is broken off, and its tests, which have no
-/// result yet, have failed with a message that says so. This fails: the tests stay as if they had never been asked for.
+/// result yet, have failed with a message that says so.
 #[test]
 fn run_all_when_the_host_ends_before_the_tests_begin_should_fail_the_tests_of_the_run() {
     // Arrange
@@ -63,7 +63,7 @@ fn run_all_when_the_host_ends_before_the_tests_begin_should_fail_the_tests_of_th
 }
 
 /// Covers TESTEXP-010: after each build the tests of all test projects are found, also after the build of a run of one test, which built another test project
-/// again too. This fails: only the project of the chosen test is looked at, so a test written in another one stays unknown until the next build.
+/// again too.
 #[test]
 fn run_when_its_build_built_another_test_project_should_find_the_tests_of_that_one_too() {
     // Arrange

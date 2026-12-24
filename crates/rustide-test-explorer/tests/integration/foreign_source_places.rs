@@ -28,8 +28,7 @@ fn test_at(fixture: &mut TestItemFixture, name: &str, file: &str) -> TestItem {
     })
 }
 
-/// Covers TESTEXP-027 and TESTEXP-130: Go To Test on a source on another computer, a pipe or a device fails with a sentence and opens nothing. This fails:
-/// Go To Test opens every whole path that the test program names, so a click makes Rustide ask another computer, which learns who asks.
+/// Covers TESTEXP-027 and TESTEXP-130: Go To Test on a source on another computer, a pipe or a device fails with a sentence and opens nothing.
 #[test]
 fn go_to_test_when_the_source_is_on_another_computer_or_a_device_should_fail_and_open_nothing() {
     // Arrange
