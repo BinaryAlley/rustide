@@ -13,6 +13,7 @@ mod configurations_agent_folders;
 mod debug_menu;
 mod debugging;
 mod debugging_agent_access;
+mod debugging_arrangement;
 mod debugging_closing;
 mod debugging_closing_edges;
 mod debugging_commands;

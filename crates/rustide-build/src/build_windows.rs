@@ -27,7 +27,7 @@ pub(crate) const SHOW_ERROR_LIST_ON_FAILURE: Setting<bool> = Setting {
 };
 
 /// The Output window.
-const OUTPUT_WINDOW: ToolWindowId = ToolWindowId::new("output");
+pub(crate) const OUTPUT_WINDOW: ToolWindowId = ToolWindowId::new("output");
 
 /// The Error List.
 const ERROR_LIST_WINDOW: ToolWindowId = ToolWindowId::new("error-list");

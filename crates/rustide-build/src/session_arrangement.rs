@@ -1,0 +1,32 @@
+//! The arrangement of tool windows that debugging sessions have (DEBUGRUN-003).
+
+use gpui::{App, Entity};
+use rustide_user_interface::{DebugService, DockingService, ToolWindowArrangement};
+
+use crate::build_windows::OUTPUT_WINDOW;
+
+/// The arrangement of debugging sessions. It names each window that DEBUGRUN-003 has open at first and that exists.
+static SESSION_ARRANGEMENT: ToolWindowArrangement = ToolWindowArrangement { name: "debugging", opens: &[OUTPUT_WINDOW] };
+
+/// Lets the tool windows of `docking` be in the arrangement of debugging sessions from the beginning of each session to its end. A pause changes nothing, and
+/// neither does a start that is given up before there is a session (DEBUGRUN-076, DEBUGRUN-085).
+pub(crate) fn follow_sessions(app: &mut App, docking: &Entity<DockingService>) {
+    let docking = docking.clone();
+    let debug = DebugService::global(app);
+    let mut was_there = DebugService::phase(app).is_session();
+    app.observe(&debug, move |_, observer_app| {
+        let is_there = DebugService::phase(observer_app).is_session();
+        if was_there == is_there {
+            return;
+        }
+        was_there = is_there;
+        docking.update(observer_app, |service, context| {
+            if is_there {
+                service.use_arrangement(SESSION_ARRANGEMENT, context);
+            } else {
+                service.leave_arrangement(SESSION_ARRANGEMENT, context);
+            }
+        });
+    })
+    .detach();
+}
