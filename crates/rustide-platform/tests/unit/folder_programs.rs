@@ -1,6 +1,8 @@
 //! Unit tests for the commands that open a folder or a terminal in it.
 
-use std::{ffi::OsStr, path::Path};
+#[cfg(windows)]
+use std::ffi::OsStr;
+use std::path::Path;
 
 use crate::folder_programs::{browser_command, file_manager_command, terminal_candidates, terminal_command};
 
