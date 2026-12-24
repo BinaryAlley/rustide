@@ -21,7 +21,7 @@ use tempfile::TempDir;
 use crate::{
     task_file::{FileKey, TaskFile},
     task_list::{MOST_TASKS, TaskList},
-    task_scan::{FileRecord, FileRecords, OpenDocument, ScannedFiles, TaskIds, TaskScan, TaskSource},
+    task_scan::{FileRecord, FileRecords, FinishedFiles, OpenDocument, ScannedFiles, TaskIds, TaskScan, TaskSource},
     task_token::TaskTokens,
     token_finder::TokenFinder,
 };
@@ -113,6 +113,7 @@ fn look(files: ScannedFiles, documents: Vec<OpenDocument>, known: &Arc<FileRecor
         reads_everything: true,
         ids: Arc::clone(tokens.1),
         is_stopped: Arc::default(),
+        finished: Arc::default(),
     };
     Arc::new(scan.run().expect("nothing stops the look"))
 }
@@ -131,6 +132,7 @@ fn look_with(agents: &FileAccess, reads_everything: bool, documents: Vec<OpenDoc
         reads_everything,
         ids: Arc::clone(known.1),
         is_stopped: Arc::default(),
+        finished: Arc::default(),
     };
     Arc::new(scan.run().expect("nothing stops the look"))
 }
@@ -349,6 +351,7 @@ fn run_when_it_is_stopped_while_it_looks_through_a_file_should_leave_the_other_f
         reads_everything: true,
         ids: Arc::default(),
         is_stopped: Arc::clone(&provider.is_stopped),
+        finished: Arc::default(),
     };
 
     // Act
@@ -357,6 +360,88 @@ fn run_when_it_is_stopped_while_it_looks_through_a_file_should_leave_the_other_f
     // Assert
     assert!(records.is_none(), "{records:?}");
     assert_eq!(provider.looked_through.load(Ordering::Relaxed), 1, "the file that is looked through is the last one");
+}
+
+/// Covers TASKLIST-025: looks that are stopped again and again come to an end, since each goes on where the ones before it stopped. No file is looked
+/// through twice, and each task has an id of its own.
+#[test]
+fn run_when_the_looks_before_it_were_stopped_should_look_through_only_what_they_had_not_finished() {
+    // Arrange
+    let folder = Path::new("nowhere");
+    let provider = Arc::new(StoppingProvider::default());
+    let language: Arc<dyn StructureProvider> = Arc::<StoppingProvider>::clone(&provider);
+    let documents = ["A.cs", "B.cs", "C.cs"].map(|name| document(&folder.join(name), Some(("// TODO: one\n", 1)))).to_vec();
+    let (providers, finished, ids) = (providers_with(language), Arc::default(), Arc::default());
+    let next_look = || {
+        provider.is_stopped.store(false, Ordering::Relaxed);
+        let scan = TaskScan {
+            files: ScannedFiles::Everything(None),
+            documents: documents.clone(),
+            first_edit: 0,
+            known: Arc::default(),
+            finder: finder(0),
+            providers: providers.clone(),
+            agents: everybody(),
+            reads_everything: true,
+            ids: Arc::clone(&ids),
+            is_stopped: Arc::clone(&provider.is_stopped),
+            finished: Arc::clone(&finished),
+        };
+        scan.run()
+    };
+
+    // Act
+    let looks = [next_look(), next_look(), next_look()];
+
+    // Assert
+    assert_eq!(looks.each_ref().map(Option::is_some), [false, false, true], "each look but the last one is stopped after a file");
+    assert_eq!(provider.looked_through.load(Ordering::Relaxed), 3, "each file is looked through once");
+    let [_, _, last] = looks;
+    let mut found: Vec<u64> = last.iter().flat_map(tasks).map(|(id, _)| id).collect();
+    found.sort_unstable();
+    assert_eq!(found, [1, 2, 3]);
+}
+
+/// Covers TASKLIST-025, TASKLIST-013 and TASKLIST-064: what a stopped look had finished counts only while the text and the tokens are the same, and the file
+/// is still on the same side: open to agents or not.
+#[test]
+fn run_when_a_finished_file_has_changed_since_should_look_through_it_again() {
+    // Arrange
+    let path = Path::new("nowhere").join("A.cs");
+    let agents = [everybody(), agent_with(Path::new("elsewhere"))];
+    let [open, closed] = &agents;
+    let look = |(text, version): (&str, u64), generation: u64, allowed: &FileAccess, finished: &Arc<FinishedFiles>, ids: &Arc<TaskIds>| {
+        let provider = Arc::new(StoppingProvider::default());
+        let language: Arc<dyn StructureProvider> = Arc::<StoppingProvider>::clone(&provider);
+        let scan = TaskScan {
+            files: ScannedFiles::Everything(None),
+            documents: vec![document(&path, Some((text, version)))],
+            first_edit: 0,
+            known: Arc::default(),
+            finder: finder(generation),
+            providers: providers_with(language),
+            agents: allowed.clone(),
+            reads_everything: true,
+            ids: Arc::clone(ids),
+            is_stopped: Arc::default(),
+            finished: Arc::clone(finished),
+        };
+        let records = scan.run().unwrap_or_default();
+        (tasks(&records).into_iter().map(|(_, description)| description).collect::<Vec<_>>(), provider.looked_through.load(Ordering::Relaxed))
+    };
+    let first = ("// TODO: one\n", 1);
+    let cases = [(first, 0, open, "TODO: one", 0), (("// TODO: two\n", 2), 0, open, "TODO: two", 1), (first, 1, open, "TODO: one", 1), (first, 0, closed, "TODO: one", 1)];
+
+    for (text, generation, allowed, expected, expected_count) in cases {
+        let (finished, ids) = (Arc::default(), Arc::default());
+        look(first, 0, open, &finished, &ids);
+
+        // Act
+        let again = look(text, generation, allowed, &finished, &ids);
+
+        // Assert
+        assert_eq!(again, (vec![expected.to_owned()], expected_count), "{text:?}, tokens {generation}");
+    }
 }
 
 /// Covers TASKLIST-014: a file has no more tasks kept than it takes to know that the list does not keep them all.
@@ -469,6 +554,7 @@ fn run_when_the_document_of_a_file_that_was_not_read_is_closed_should_still_coun
         reads_everything: false,
         ids: Arc::default(),
         is_stopped: Arc::default(),
+        finished: Arc::default(),
     };
 
     // Act

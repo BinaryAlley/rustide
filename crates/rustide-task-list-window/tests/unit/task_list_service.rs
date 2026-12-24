@@ -372,6 +372,22 @@ fn look_again_when_every_file_is_looked_through_already_should_never_show_what_t
     assert!(seen.borrow().iter().flatten().all(|priority| *priority == TaskPriority::High), "{seen:?}");
 }
 
+/// Covers TASKLIST-025: a look that comes to its end leaves nothing behind for the next one, which goes by what the list knows then.
+#[test]
+fn finish_round_when_every_file_was_looked_through_should_forget_what_stopped_looks_had_finished() {
+    // Arrange
+    let tasks = Tasks::new().expect("the service can be set up");
+    let finished = |service: &TaskListService| Arc::clone(&service.finished);
+    let before = tasks.read(finished);
+
+    // Act
+    tasks.ask(PERSON);
+
+    // Assert
+    assert!(!Arc::ptr_eq(&before, &tasks.read(finished)));
+    assert_eq!(tasks.read(|service| texts(service.rows()).len()), 3);
+}
+
 /// Covers TASKLIST-075: automation gives every task only while no file is left out and every file was checked since the folders changed last.
 #[test]
 fn gives_every_task_when_a_file_is_left_out_or_the_folders_have_changed_should_say_no() {
