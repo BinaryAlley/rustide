@@ -36,6 +36,9 @@ const AGENT: CommandOrigin = CommandOrigin::Agent(Some(CONNECTION));
 /// Longer than the settings are collected before they are written.
 const WRITING_WAIT: Duration = Duration::from_secs(2);
 
+/// In how many orders the settings file and a document are read: enough for either to be first.
+const ORDERS_OF_READING: u64 = 20;
+
 /// Returns the zoom of the active document, in percent.
 fn zoom(fixture: &EditorFixture) -> Option<u64> {
     fixture.state().get("zoomPercent").and_then(Value::as_u64)
@@ -371,26 +374,30 @@ fn open_file_when_the_settings_file_has_a_level_should_start_at_it_or_at_100_per
     }
 }
 
-/// Covers EDITOR-139: a document that is opened while the settings file is still being read waits for the level in it.
+/// Covers EDITOR-139: a document that is opened while the settings file is still being read waits for the level in it, whichever of the two files is read
+/// first.
 #[test]
 fn open_file_when_the_settings_are_still_being_read_should_start_at_the_level_in_them() {
     // Arrange
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
     fs::write(folder.path().join("settings.json"), json!({ LAST_ZOOM: 150 }).to_string()).expect("the settings file can be written");
-    let fixture = EditorFixture::new().expect("the shell can be set up");
-    let path = fixture.file("first.txt", "text\n").expect("the file can be written");
-    let arguments = CommandArguments::default().with("path", path.to_string_lossy());
 
-    // Act
-    let outcome = fixture.context.update(|app| {
-        SettingsRegistry::start(app, Some(folder.path().to_path_buf()));
-        CommandDispatcher::run(CommandId::new("file.open-file"), &arguments, app)
-    });
-    fixture.settle();
+    for seed in 0..ORDERS_OF_READING {
+        let fixture = EditorFixture::with_seed(seed).expect("the shell can be set up");
+        let path = fixture.file("first.txt", "text\n").expect("the file can be written");
+        let arguments = CommandArguments::default().with("path", path.to_string_lossy());
 
-    // Assert
-    assert_eq!(outcome, CommandOutcome::Completed);
-    assert_eq!((fixture.status().as_str(), zoom(&fixture)), ("ready", Some(150)));
+        // Act
+        let outcome = fixture.context.update(|app| {
+            SettingsRegistry::start(app, Some(folder.path().to_path_buf()));
+            CommandDispatcher::run(CommandId::new("file.open-file"), &arguments, app)
+        });
+        fixture.settle();
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Completed, "seed: {seed}");
+        assert_eq!((fixture.status().as_str(), zoom(&fixture)), ("ready", Some(150)), "seed: {seed}");
+    }
 }
 
 /// Covers EDITOR-141 and ADR 0004: the level is a registered setting, with a description.
