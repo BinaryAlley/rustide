@@ -3,7 +3,8 @@
 Observed in: Visual Studio 2022 (version not recorded), Windows, Dark theme as captured
 Observer: agent session, 2026-12-17; revised by an agent session, 2026-12-18, from the capture of the options page and
 the operator's decision on the defaults (DOCK-033), and 2026-12-19, from an operator-provided capture of a floating
-"Find and Replace" window while it is dragged
+"Find and Replace" window while it is dragged; revised by an agent session, 2026-12-24, from the observations of
+2026-12-23 that answer the open questions
 Sources: operator-provided captures of the product (not kept in the repository);
 https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio;
 https://learn.microsoft.com/en-us/visualstudio/ide/customizing-window-layouts-in-visual-studio (page dated
@@ -221,22 +222,40 @@ questions.
   window already (DOCK-041), right beside it, and the user changes between them there (operator, 2026-12-19). When the
   group is docked again, its tabs are back, with the window that was in view selected.
 - **DOCK-060** — **Resizing a window slid into view** (operator, 2026-12-23: the resize pointer showed at the edge of a
-  docked window at the bottom, and not at that of one that is not pinned). A window slid into view is resized like a
-  docked one (DOCK-019). Beside its inner edge, the one toward the documents, lies a splitter as wide as the one beside a
-  docked pane, with the same pointer over it: the one for resizing up and down where the window is at the bottom or top
-  edge of the main window, and the one for resizing left and right where it is at the left or right edge. Dragging the
-  splitter moves the inner edge with the pointer, so that the window grows or shrinks; its other edges stay.
-  - The splitter is not drawn, and the documents show through it (decision, until open question 21 is answered). A
-    press on it is not a click outside the window: the window stays in view and keeps the focus.
-  - The size is a share of the width or height of the area that holds the panes, at least 5% and at most 95% of it, as
-    for a splitter between panes. It belongs to the hidden tab group: each of its windows slides into view at that size
-    from then on (DOCK-048). Until the user resizes it, a window slides into view at the size it had so far.
-  - The size is not kept with the layout (DOCK-049): it lasts until Rustide exits, and Reset Window Layout (DOCK-036)
-    forgets it. Whether it is to be kept is open question 22.
-  - Esc during the drag ends it, and the window keeps the size it has by then, like a splitter (DOCK-059).
-  - The command is `window.resize-slid-out-window` with the share. Without a window slid into view it refuses and says
-    so. Agents can run it too, as it changes nothing but a size on the screen. The state `shell.docking` gives the share
-    as `slidOutShare`, which is empty while no window is slid into view or the one that is has not been resized.
+  docked window at the bottom, and not at that of one that is not pinned). A window slid into view is resized by the
+  splitter beside its inner edge, the one toward the documents; its other edges stay. *Revised (2026-12-24, observed,
+  answers 21 to 25 and 27; before, the splitter was not drawn and as wide as the one beside a docked pane, the edge
+  followed the pointer, and the size was a share of the area that belonged to the hidden group and was not kept):*
+  - **Where the window stands.** Its outer border line lies directly beside the part of the strip that holds the names of
+    the hidden windows, 6 px (the main window's margin) outside the border of the documents. Along that edge it is as long
+    as the area that holds the panes, so it does not reach over the strip or the margin of a neighboring edge.
+  - **The splitter** is a strip in the frame background over the whole inner edge, outside the window's border line, and
+    nothing shows through it. It is 3 px wide at the bottom, the right and the top, and 6 px at the left. The pointer that
+    says which way it moves shows over the strip, and at the bottom and the right over the border line beside it, too.
+    Resting the pointer on it changes nothing. While the button is held on it, it is darker (THEMEDARK-540). A press on
+    it is not a click outside the window: the window stays in view and keeps the focus. A press without a move changes
+    nothing.
+  - **Dragging** leaves the window as large as it is. A line as wide and as long as the splitter follows the pointer, a
+    shade over what lies below it (THEMEDARK-541), and stops at the least and the greatest size. The window takes the new
+    size when the button is released.
+  - **The size is a number of pixels**, from border line to border line. Each window has its own, a width for the left
+    and right edge and a height for the top and bottom edge. Resizing one window changes no other window of its hidden
+    group, and the size of the docked group and the sizes of its windows slid into view do not change each other. A
+    window that was never resized slides into view with 23% of the area that holds the panes (decision; the sizes that
+    the product gives at first follow no rule that was seen).
+  - **The least size** is 27 px at every edge, which is the title bar with no content to speak of. **The greatest size**
+    leaves 14 px of what lies behind visible beyond the splitter.
+  - **A smaller main window** shows the window only as large as the greatest size allows then. The window's own size does
+    not change by that, and it is back as soon as there is room. It never gets smaller than the least size by that
+    (decision).
+  - **It is kept** with the layout (DOCK-049), also while the window is docked, floats or is closed. Reset Window Layout
+    (DOCK-036) forgets it.
+  - Esc during the drag ends it, and the window stays as large as it is (DOCK-059).
+  - The command is `window.resize-slid-out-window` with the `size` in pixels. A size below the least one gives the least
+    one; a size above the greatest one is kept, and the window shows as large as there is room. Without a window slid into
+    view the command refuses and says so. Agents can run it too, as it changes nothing but a size on the screen. The
+    state `shell.docking` gives the window's own size as `slidOutSize`, which is empty while no window is slid into view or
+    the one that is has not been resized at such an edge.
 
 ### First place and title
 
@@ -261,8 +280,9 @@ questions.
   windows are retained). That floating, auto-hidden and closed states are kept as well is inferred from that wording.
 - **DOCK-049** — **What is kept** (decision, 2026-12-19). The places of DOCK-035, the last docked place of each window
   (DOCK-023, DOCK-029), and the order and the selected tab of a group. Sizes of docked windows are kept as shares of the
-  main window, places and sizes of floating ones in logical pixels. Which window is active and which one is slid into
-  view is not kept. The layout belongs to the user, not to a solution. A change is written half a second after the last
+  main window, places and sizes of floating ones in logical pixels. The sizes that windows slid into view were given are
+  kept, too, for each window (DOCK-060; *revised 2026-12-24, observed, answer 22; before, they were not kept*). Which
+  window is active and which one is slid into view is not kept. The layout belongs to the user, not to a solution. A change is written half a second after the last
   one, and before the exit if it is still due (EXITING-013).
   - The file is `window-layout.json` (ADR 0008). Only a different content is a change: the focus, a window that slides in
     or out, and what is taken back within the half second write nothing (decision, 2026-12-20).
@@ -382,6 +402,10 @@ scale (100%, MAINWIN measurements; inferred).
 | Drop preview, Dark | over a #1E1E1E background it measures #3F386F; estimated as the accent color at roughly 35–40% opacity | pixel samples over two known backgrounds |
 | Drop preview border, Dark | #3F3F3F to #404040, about 5 px | pixel row |
 | Splitter between panes, Dark | 6 px of frame background (MAINWIN-018, main window capture) | pixel row |
+| Splitter beside a window slid into view, Dark | 3 px of frame background at the bottom, right and top edge, 6 px at the left (answers 21, 27 and 28) | pixel rows and columns |
+| Zone of its resize pointer | the splitter, and at the bottom and right edge the window's border line of 1 px beside it (answer 28) | scanned one pixel at a time |
+| Window slid into view, least size | 27 px from border line to border line (answers 24 and 27) | pixel rows and columns |
+| Window slid into view, greatest size | the splitter and 14 px of what lies behind stay visible (answers 24, 25 and 27) | pixel rows and columns, three sizes of the main window |
 | Window position menu | menu fill #2E2E2E, border #424242 then #383838, as other menus; no separator between its five rows | pixel column of the published documentation screenshot (its display scale is not 100%, so sizes are not taken from it) |
 | Right auto-hide strip, Dark | 31 px wide (main window capture, MAINWIN-020); fill #1F1F1F, the frame background | pixel row; pixel sample |
 | Auto-hide tab label line, right strip | 12 px across: descenders reach 7 px from the strip's inner edge, the baseline is 9 px in, lowercase tops 16 px in, capitals and ascenders 18 px in | pixel rows of the auto-hide capture, matching the main window capture (label x 1896–1907 in a strip starting at x 1889) |

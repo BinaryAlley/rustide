@@ -759,6 +759,17 @@ kept for this feature and not used yet.
   (decision, not observed).
 - **THEMEDARK-507** — Columns of Layers: # 40 px, Size 80 px (decision, not observed).
 
+### Windows slid into view
+
+Observed in the captures of 2026-12-23 (DOCK-060, answers 21 and 27 of `specs/shell/docking.md`). THEMEDARK-542 to
+THEMEDARK-549 are kept for docking and not used yet.
+
+- **THEMEDARK-540** — Splitter beside a window slid into view: the frame background, #1F1F1F (THEMEDARK-036), and
+  #0F0F0F while the button is held on it.
+- **THEMEDARK-541** — Line that follows the pointer while that splitter is dragged: black at 50% opacity, which gives
+  #0F0F0F over the editor's background (THEMEDARK-046). Beside a window at the left edge it is black at 25%, which gives
+  #171717.
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -794,6 +805,7 @@ kept for this feature and not used yet.
 | Task List, THEMEDARK-480 and THEMEDARK-481 | as listed | sizes: pixel rows of the operator's capture of 2026-12-22; glyphs: captures of 2026-12-23; the other colors not measured, taken from the controls they name |
 | Containers window, THEMEDARK-500 to THEMEDARK-503 | as listed | pixel runs along rows and columns and the brightest pixel of the glyphs, operator's capture of 2026-12-22 |
 | Containers window, THEMEDARK-504 to THEMEDARK-507 | as listed | not measured; decisions |
+| Windows slid into view, THEMEDARK-540 and THEMEDARK-541 | as listed | pixel runs, the observer's captures of 2026-12-23; the opacities calculated |
 
 ## Edge cases
 

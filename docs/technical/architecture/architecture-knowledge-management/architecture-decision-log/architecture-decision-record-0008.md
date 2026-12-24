@@ -24,7 +24,8 @@ Rustide, and several Rustides can write it at once.
    of the room), `documents` (exactly one) and `group` (its `windows` in order, the `selected` one, and `isAutoHidden`).
    `floating` has groups with a place. `closed` names the windows that are closed; they still stand in the group to which
    they come back. `lastDockedHere` in a group names the windows that Dock puts back there. Nothing refers to anything
-   by a number.
+   by a number. `slidOutSizes` has the `width` and the `height` that a window slides into view with, by its identifier,
+   for the windows that the user has resized (added 2026-12-24, without a new `format`: an older Rustide ignores it).
 5. **Places and sizes are whole logical pixels**, with the identifier of the monitor, because the same numbers can mean
    two monitors where each has a scaling of its own. On a desktop that does not let a program choose places, as on
    Wayland, only sizes are written.
