@@ -46,6 +46,22 @@ fn deserialize_when_the_frame_has_no_source_should_return_it_without_one() {
     assert_eq!(frame.ok(), Some(expected));
 }
 
+/// Covers DEBUGRUN-044: the protocol lets a debugger leave out the end of the statement and the module.
+#[test]
+fn deserialize_when_the_frame_has_only_what_the_protocol_requires_should_return_zeros_for_the_end() {
+    // Arrange
+    let cases = [(r#""endLine":32,"#, 32), ("", 0)];
+
+    for (end, expected) in cases {
+        // Act
+        let frame = serde_json::from_str::<CallFrame>(&format!(r#"{{"column":5,{end}"id":1,"line":32,"name":"a"}}"#));
+
+        // Assert
+        let told = frame.map(|told| (told.line, told.column, told.end_line, told.end_column, told.module_id)).ok();
+        assert_eq!(told, Some((32, 5, expected, 0, String::new())), "{end}");
+    }
+}
+
 #[test]
 fn deserialize_when_the_frame_is_not_as_the_debugger_writes_it_should_fail() {
     // Arrange
