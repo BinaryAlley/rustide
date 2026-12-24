@@ -14,6 +14,7 @@ mod close_button;
 mod closed_files;
 mod column_commands;
 mod column_list;
+mod column_list_check;
 mod column_list_columns;
 mod column_list_look;
 mod column_list_order;

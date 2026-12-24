@@ -304,7 +304,7 @@ impl TaskListWindow {
                 }
             }
             // Its columns have no filters.
-            ColumnListEvent::FilterRequested(_) => {}
+            ColumnListEvent::CheckClicked(_) | ColumnListEvent::FilterRequested(_) => {}
         }
     }
 

@@ -176,7 +176,11 @@ impl ErrorListWindow {
                 context.notify();
             }
             // Its headings cannot be clicked, and its columns have no filters. What the user does with the columns goes into their setting.
-            ColumnListEvent::HeadingClicked(_) | ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged | ColumnListEvent::ColumnMoved => {}
+            ColumnListEvent::CheckClicked(_)
+            | ColumnListEvent::HeadingClicked(_)
+            | ColumnListEvent::FilterRequested(_)
+            | ColumnListEvent::WidthsChanged
+            | ColumnListEvent::ColumnMoved => {}
         }
     }
 

@@ -13,8 +13,9 @@ use rustide_theme::{LogicalPixels, Theme};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    ActiveTheme, ColumnArrangement, ColumnSorting, ColumnWidth, CommandDispatcher, ListCell, ListColumn, ListRows, ListSelection, RowExpansion,
+    ActiveTheme, CheckState, ColumnArrangement, ColumnSorting, ColumnWidth, CommandDispatcher, ListCell, ListColumn, ListRows, ListSelection, RowExpansion,
     SelectionChange, SortDirection, TooltipView,
+    check_box::{mixed_check_box, outlined_check_box},
     dotted_line::dotted_outline,
     drop_in_background, editor_font, icon,
     list_scroll_bar::ListScrollBar,
@@ -71,6 +72,8 @@ pub enum ColumnListEvent<K> {
     },
     /// The user opens the row with this key, with a double-click or Enter, or clicks the arrow that folds it ([`ListCell::in_tree`]).
     Activated(K),
+    /// The user clicked the check box in the row with this key ([`ListCell::with_check`]).
+    CheckClicked(K),
     /// The user right-clicked at `position` in the window.
     ContextMenuRequested {
         /// The row, or `None` for a heading or a row that cannot be selected.
@@ -167,6 +170,8 @@ struct FrameColumns {
 /// - It can show a tree: the owner gives it the rows that are unfolded, each with its level, and marks the cells of one column as those of a tree
 ///   ([`ListCell::in_tree`]). The arrow of a row that can be folded activates the row when it is clicked, and the owner folds it or unfolds it and gives the
 ///   list the rows that are there then. Which keys fold is up to the owner, which sees every key first.
+/// - A cell can have a check box ([`ListCell::with_check`]). A click on it changes nothing itself either: the owner runs its command
+///   ([`ColumnListEvent::CheckClicked`]), and the box shows what the cell says after that.
 /// - Its rows can stand in groups inside each other: the owner gives it the rows that are shown, with a cell across all columns for each group
 ///   ([`ListCell::across_the_columns`]), and says how many levels there are ([`Self::set_group_levels`]), for which the columns make room. The owner collapses
 ///   and expands a group when its row is activated.
@@ -1024,11 +1029,12 @@ impl<R: ListRows> ColumnList<R> {
             let indent = if cell.is_indented_as_a_whole() { px(metrics.list_level_indent.get()) * cell.level() } else { Pixels::ZERO };
             let contents = div().debug_selector(move || format!("{name}-row-{position}-{id}")).flex_1().min_w_0().flex().items_center().pl(indent);
             let fold_slot = cell.tree_expansion().map(|expansion| self.render_fold_slot(entity, (position, key), expansion, theme, window));
+            let check = cell.check().map(|state| self.render_check_box(entity, (position, key), state, theme));
             let leading_icon = cell.leading_icon().map(|icon_name| {
                 let gap = px(metrics.list_leading_icon_gap.get());
                 div().debug_selector(move || format!("{name}-row-{position}-{id}-icon")).flex_none().mr(gap).child(icon(icon_name, window))
             });
-            let contents = contents.children(expander).children(fold_slot).children(leading_icon).child(content);
+            let contents = contents.children(expander).children(fold_slot).children(check).children(leading_icon).child(content);
             place.relative().children(guide).child(contents).into_any_element()
         });
         self.render_room_for_levels(theme).into_iter().chain(cells).collect()
@@ -1072,6 +1078,25 @@ impl<R: ListRows> ColumnList<R> {
                 });
             },
         )
+    }
+
+    /// Returns the check box of the row `key` at `position`, which says `state`. A click on it tells the owner, and the row around it does not hear of it.
+    fn render_check_box(&self, entity: &Entity<Self>, (position, key): (usize, R::Key), state: CheckState, theme: &Theme) -> Div {
+        let (colors, metrics, clicked) = (&theme.colors, &theme.metrics, entity.clone());
+        let name = format!("{}-row-{position}-check", self.name);
+        let size = (metrics.list_check_box_size, metrics.list_check_box_size);
+        let (outline, mark) = (colors.dialog_check_box_outline, colors.dialog_check_box_mark);
+        let drawn = match state {
+            CheckState::Checked | CheckState::Unchecked => outlined_check_box(state == CheckState::Checked, name.clone(), size, outline, mark),
+            CheckState::Mixed => mixed_check_box(name.clone(), size, outline, mark),
+        };
+        drawn.debug_selector(move || name).mr(px(metrics.list_check_box_gap.get())).on_mouse_down(MouseButton::Left, move |_, _, app| {
+            app.stop_propagation();
+            clicked.update(app, |list, context| {
+                list.focus_heading(None, context);
+                context.emit(ColumnListEvent::CheckClicked(key));
+            });
+        })
     }
 
     /// Returns the text of the row at `position`, with `fill` behind its letters. Of a long one in letters that are all `letter_width` wide, only the part that

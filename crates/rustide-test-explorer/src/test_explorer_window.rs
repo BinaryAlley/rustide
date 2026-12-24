@@ -391,8 +391,8 @@ impl TestExplorerWindow {
                 let outcome = CommandDispatcher::run(SORT, &CommandArguments::default(), app);
                 tracing::debug!(column, ?outcome, "a heading of the Test Explorer clicked");
             }),
-            // Its columns have no filters yet (TESTEXP-046). What the user does with the columns goes into their setting.
-            ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged | ColumnListEvent::ColumnMoved => {}
+            // Its rows have no check boxes, and its columns no filters yet (TESTEXP-046). What the user does with the columns goes into their setting.
+            ColumnListEvent::CheckClicked(_) | ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged | ColumnListEvent::ColumnMoved => {}
         }
     }
 

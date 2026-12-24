@@ -642,6 +642,20 @@ pub struct ThemeMetrics {
     pub task_list_path_width: LogicalPixels,
     /// The Task List's column Column.
     pub task_list_column_width: LogicalPixels,
+    /// The column Break When Thrown of Exception Settings (THEMEDARK-640, as the two below).
+    pub exception_settings_break_width: LogicalPixels,
+    /// Its column Conditions.
+    pub exception_settings_conditions_width: LogicalPixels,
+    /// Its column Additional Actions.
+    pub exception_settings_actions_width: LogicalPixels,
+    /// The search box in the toolbar of Exception Settings (THEMEDARK-642).
+    pub exception_settings_search_box_width: LogicalPixels,
+    /// The text box for the name of a type in Exception Settings (THEMEDARK-642).
+    pub exception_settings_name_box_width: LogicalPixels,
+    /// The width and height of a check box in a row of a list with columns (THEMEDARK-641).
+    pub list_check_box_size: LogicalPixels,
+    /// The space between that box and the text behind it (THEMEDARK-641).
+    pub list_check_box_gap: LogicalPixels,
     /// The space between the left side of the Output window's text area and the text (OUTPUT-004).
     pub output_text_inset: LogicalPixels,
     /// The box with the outputs in the Output window's toolbar (OUTPUT-002).

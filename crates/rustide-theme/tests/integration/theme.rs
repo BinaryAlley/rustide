@@ -279,6 +279,23 @@ fn dark_when_called_should_size_the_results_of_go_to_implementation_as_measured(
     assert!(metrics.symbol_results_project_width > metrics.find_results_number_width);
 }
 
+/// Covers THEMEDARK-640 to THEMEDARK-642: the columns and the boxes of Exception Settings are as wide as measured, and the box of a row fits the row.
+#[test]
+fn dark_when_called_should_size_exception_settings_as_measured() {
+    // Act
+    let metrics = Theme::dark().metrics;
+
+    // Assert
+    assert_eq!(metrics.exception_settings_break_width, LogicalPixels::new(933.0));
+    assert_eq!(metrics.exception_settings_conditions_width, LogicalPixels::new(466.0));
+    assert_eq!(metrics.exception_settings_search_box_width, LogicalPixels::new(776.0));
+    assert_eq!(metrics.list_check_box_size, LogicalPixels::new(12.0));
+    assert!(metrics.exception_settings_conditions_width > metrics.exception_settings_actions_width, "the hidden column is the narrowest");
+    assert!(metrics.exception_settings_name_box_width < metrics.exception_settings_break_width, "a name is typed over the names");
+    assert!(metrics.list_check_box_size < metrics.list_row_height, "the box fits its row");
+    assert!(metrics.list_check_box_gap < metrics.list_check_box_size, "the text belongs to its box");
+}
+
 /// Covers THEMEDARK-480: the boxes of the Task List's toolbar and its columns are as wide as measured, and the hidden columns have room for what they show.
 #[test]
 fn dark_when_called_should_size_the_task_list_as_measured() {

@@ -233,6 +233,8 @@ impl ResultsWindow {
                 context.notify();
                 return;
             }
+            // Its rows have no check boxes.
+            ColumnListEvent::CheckClicked(_) => return,
             ColumnListEvent::HeadingClicked(column) => {
                 let sorting = ColumnSorting::after_click(self.set.read(context).sorting, column);
                 context.defer(move |app| {

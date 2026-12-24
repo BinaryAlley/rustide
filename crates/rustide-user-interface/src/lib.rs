@@ -20,6 +20,7 @@ mod change_marks;
 mod changed_files;
 mod changed_on_disk;
 mod check_box;
+mod check_state;
 mod closed_folder;
 mod closed_folders;
 mod color_tabs_by;
@@ -321,6 +322,7 @@ pub use change_marks::{ChangeMarkKind, ChangeMarkProvider, ChangeMarks, ChangeMa
 pub use changed_files::{ChangedFileLister, ChangedFileSaver, ChangedFilesHook, register_changed_files};
 pub use changed_on_disk::follow_changed_files;
 pub use check_box::{check_box, mixed_check_box, outlined_check_box, radio_button};
+pub use check_state::CheckState;
 pub use closed_folder::ClosedFolder;
 pub use closed_folders::ClosedFolders;
 pub use column_arrangement::ColumnArrangement;

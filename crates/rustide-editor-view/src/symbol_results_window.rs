@@ -174,6 +174,7 @@ impl SymbolResultsWindow {
             },
             // What the user does with the columns goes into their setting.
             ColumnListEvent::ContextMenuRequested { .. }
+            | ColumnListEvent::CheckClicked(_)
             | ColumnListEvent::HeadingClicked(_)
             | ColumnListEvent::FilterRequested(_)
             | ColumnListEvent::WidthsChanged
