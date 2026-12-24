@@ -666,6 +666,14 @@ pub struct ThemeMetrics {
     pub breakpoints_search_box_width: LogicalPixels,
     /// The dialogs of the Breakpoints window (THEMEDARK-662).
     pub breakpoints_dialog_width: LogicalPixels,
+    /// The column Name of the windows with variables; Type has what is left (THEMEDARK-700).
+    pub variables_name_width: LogicalPixels,
+    /// Their column Value.
+    pub variables_value_width: LogicalPixels,
+    /// The search box in their toolbar (THEMEDARK-702).
+    pub variables_search_box_width: LogicalPixels,
+    /// The box with the depth of the search in their toolbar (THEMEDARK-702).
+    pub variables_depth_box_width: LogicalPixels,
     /// The width and height of a check box in a row of a list with columns (THEMEDARK-641).
     pub list_check_box_size: LogicalPixels,
     /// The space between that box and the text behind it (THEMEDARK-641).

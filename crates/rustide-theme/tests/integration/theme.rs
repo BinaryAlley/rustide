@@ -314,6 +314,22 @@ fn dark_when_called_should_size_the_breakpoints_window_as_measured() {
     assert!(metrics.breakpoints_search_box_width > metrics.toolbar_search_box_minimum_width, "the box can still shrink");
 }
 
+/// Covers THEMEDARK-311 and THEMEDARK-700 to THEMEDARK-702: a value that changed is red, and the columns and the boxes of the variables windows are as wide
+/// as measured.
+#[test]
+fn dark_when_called_should_color_and_size_the_variables_windows_as_measured() {
+    // Act
+    let theme = Theme::dark();
+    let metrics = theme.metrics;
+
+    // Assert
+    assert_eq!(theme.colors.changed_value_text, ThemeColor::rgb(0xF7, 0xA1, 0xA1));
+    assert_eq!(metrics.variables_name_width, LogicalPixels::new(618.0));
+    assert_eq!(metrics.variables_search_box_width, LogicalPixels::new(222.0));
+    assert_eq!(metrics.variables_depth_box_width, LogicalPixels::new(40.0));
+    assert!(metrics.variables_value_width > metrics.variables_name_width, "a value has more room than its name");
+}
+
 /// Covers THEMEDARK-480: the boxes of the Task List's toolbar and its columns are as wide as measured, and the hidden columns have room for what they show.
 #[test]
 fn dark_when_called_should_size_the_task_list_as_measured() {

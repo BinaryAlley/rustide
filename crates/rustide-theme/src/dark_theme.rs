@@ -365,6 +365,7 @@ const fn dark_colors() -> ThemeColors {
         line_note_text: ThemeColor::rgb(0x96, 0x96, 0x96),                      // THEMEDARK-620
         list_faded_text: ThemeColor::rgb(0x7B, 0x7B, 0x7B),                     // THEMEDARK-420
         list_warning_text: ThemeColor::rgb(0xFF, 0xDE, 0x91),                   // THEMEDARK-421
+        changed_value_text: ThemeColor::rgb(0xF7, 0xA1, 0xA1),                  // THEMEDARK-311
         tool_window_tab_frame: ThemeColor::rgb(0x99, 0x99, 0x99),               // THEMEDARK-501
     }
 }
@@ -701,6 +702,10 @@ const fn dark_metrics() -> ThemeMetrics {
         breakpoints_file_width: LogicalPixels::new(300.0),
         breakpoints_search_box_width: LogicalPixels::new(296.0),
         breakpoints_dialog_width: LogicalPixels::new(790.0),
+        variables_name_width: LogicalPixels::new(618.0),
+        variables_value_width: LogicalPixels::new(930.0),
+        variables_search_box_width: LogicalPixels::new(222.0),
+        variables_depth_box_width: LogicalPixels::new(40.0),
         list_check_box_size: LogicalPixels::new(12.0),
         list_check_box_gap: LogicalPixels::new(4.0),
         output_text_inset: LogicalPixels::new(13.0),
