@@ -126,6 +126,10 @@ this list (see `docs/technical/templates/RustConventions.md`).
   remembers things about that solution for this user on this computer (`SolutionStateFolder`, `SolutionState`). Every file
   in it begins with a **mark**, a checksum made with the user's secret **key** (`StateKey`); without the right one a file
   counts as not there.
+- **Place of a document**: where the user is in it: its carets, its selections and what is in view, as lines and columns
+  (`DocumentPlace`).
+- **Reading turn**: when a document is read of those that are opened together, as when they come back with a solution
+  (`ReadingTurns`).
 - **Save prompt**: the question whether to save documents with unsaved changes before they close, Rustide exits, or Git
   reads their files.
 - **Exit work**: what a feature has to finish before Rustide ends, such as changing a repository or writing a file, with the

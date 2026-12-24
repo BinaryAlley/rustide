@@ -17,6 +17,7 @@ use rustide_platform::put_whole_file;
 use crate::{
     SolutionStateError, SolutionStateLock, StateFileName,
     hidden_folder::{EntryKind, entry_kind, hidden_folder_in, in_the_way, prepare_hidden_folder},
+    remembered_document::path_inside,
     state_key::{KEY_FILE_NAME, StateKey},
 };
 
@@ -153,6 +154,11 @@ impl SolutionStateFolder {
         let mut path = self.path().to_path_buf();
         path.extend(name.parts());
         path
+    }
+
+    /// Returns whether the file at `path`, written plainly, is inside the folder that the solution file is in, going by its name alone. The disk is not asked.
+    pub fn is_beside(&self, path: &Path) -> bool {
+        path_inside(path, &self.shared.solution_folder).is_some()
     }
 
     /// Returns the folder that the solution file is in.

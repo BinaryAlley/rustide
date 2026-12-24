@@ -22,6 +22,7 @@ use crate::{
     options_window::OptionsWindow,
     question_commands::register_question_commands,
     recent_solutions::{RECENT_SOLUTIONS_MENU, register_recent_solutions},
+    solution_documents::register_solution_documents,
     solution_during_session::{check_no_program_is_debugged, keep_solution_from_shell_commands},
     stopping_before_closing::{close_solution_or_ask_to_stop, exit_or_ask_to_stop, register_stopping_questions},
     toolbars_menu::register_toolbars_menu,
@@ -122,6 +123,7 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     register_document_commands(app, documents)?;
     register_document_well_settings(app)?;
     register_environment_settings(app)?;
+    register_solution_documents(app)?;
     documents.update(app, |well, context| well.color_tabs(solution, context));
     register_navigation_commands(app, documents)?;
     register_message_commands(app, documents)?;

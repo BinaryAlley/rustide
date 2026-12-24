@@ -1,17 +1,20 @@
 //! The [`DocumentWell`] type: the open documents, in tab order, and which one is active.
 
 use std::{
+    collections::HashSet,
+    mem,
     path::{Path, PathBuf},
     rc::Rc,
 };
 
-use gpui::{Context, Entity, EventEmitter, Subscription};
+use gpui::{App, Context, Entity, EventEmitter, Subscription};
 use rustide_platform::{is_same_path, plain_path};
 use serde_json::{Value, json};
 
 use crate::{
-    DocumentEntry, DocumentError, DocumentFocus, DocumentVisibility, SettingsRegistry, SolutionService, TabLayout,
+    DocumentEntry, DocumentError, DocumentFocus, DocumentVisibility, ReadingTurns, SettingsRegistry, SolutionService, TabLayout,
     document_well_settings::{INSERT_NEW_TABS_TO_THE_RIGHT, PINNED_TABS_HAVE_THEIR_OWN_ROW},
+    returning_document::ReturningDocument,
     tab_color::TabColor,
     tab_coloring::{ColorsByPath, TabColoring},
     text_field_in_use::TextFieldInUse,
@@ -38,6 +41,8 @@ struct OpenDocument {
     is_pinned: bool,
     /// Its tab's color, if it has one (DOCWELL-013). It is kept here because finding it can take a look at every project.
     color: Option<TabColor>,
+    /// Which use of a document in this well the last one of this document was.
+    last_use: u64,
     /// Keeps the well redrawn when the document changes.
     _subscription: Subscription,
 }
@@ -51,6 +56,8 @@ pub(crate) struct OpenTab<'well> {
     pub(crate) is_pinned: bool,
     /// The tab's color, if it has one.
     pub(crate) color: Option<TabColor>,
+    /// Which use of a document in the well, as [`DocumentWell::uses`] counts them, the last one of this document was.
+    pub(crate) last_use: u64,
 }
 
 /// The tabs as the tab strip last drew them.
@@ -83,6 +90,10 @@ pub struct DocumentWell {
     documents: Vec<OpenDocument>,
     /// The paths of the open documents, the most recently active first.
     recent: Vec<PathBuf>,
+    /// How often a document has become the active one because somebody wanted it, or came back with a solution.
+    uses: u64,
+    /// How often the documents, their order, the pinned ones or the active one have changed.
+    arrangement: u64,
     /// How the tab strip lays out the tabs.
     tab_layout: TabLayout,
     /// The tabs as the tab strip last drew them.
@@ -100,7 +111,7 @@ impl EventEmitter<DocumentWellEvent> for DocumentWell {}
 impl OpenDocument {
     /// Returns the document's tab.
     const fn tab(&self) -> OpenTab<'_> {
-        OpenTab { entry: &self.entry, is_pinned: self.is_pinned, color: self.color }
+        OpenTab { entry: &self.entry, is_pinned: self.is_pinned, color: self.color, last_use: self.last_use }
     }
 }
 
@@ -118,6 +129,21 @@ impl DocumentWell {
     /// Returns the tabs in tab order.
     pub(crate) fn tabs(&self) -> impl Iterator<Item = OpenTab<'_>> + Clone {
         self.documents.iter().map(OpenDocument::tab)
+    }
+
+    /// Returns the paths of the open documents, the one used last first.
+    pub(crate) fn recent(&self) -> &[PathBuf] {
+        &self.recent
+    }
+
+    /// Returns how often a document has become the active one so far. Closing the active one, which leads to another, does not count.
+    pub(crate) const fn uses(&self) -> u64 {
+        self.uses
+    }
+
+    /// Returns a number that differs each time other documents are open, or the same ones in another order, pinned otherwise or used otherwise.
+    pub(crate) const fn arrangement(&self) -> u64 {
+        self.arrangement
     }
 
     /// Returns the active document.
@@ -148,17 +174,62 @@ impl DocumentWell {
             self.make_active(open, focus, context);
             return;
         }
+        let color = entry.is_file_document().then(|| self.coloring.color_of(&path, context)).flatten();
+        let index = if SettingsRegistry::get(context, &INSERT_NEW_TABS_TO_THE_RIGHT) { self.documents.len() } else { self.pinned_count() };
+        self.documents.insert(index, OpenDocument { color, ..Self::follow(entry, context) });
+        self.make_active(path, focus, context);
+    }
+
+    /// Returns `entry` as an open document that is neither pinned nor colored. The well is drawn again whenever it changes.
+    fn follow(entry: DocumentEntry, context: &mut Context<'_, Self>) -> OpenDocument {
         let well = context.entity().downgrade();
-        let redraw: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |changed_app| {
+        let redraw: Rc<dyn Fn(&mut App)> = Rc::new(move |changed_app| {
             if well.update(changed_app, |_, well_context| well_context.notify()).is_err() {
                 tracing::debug!("a document changed after the well was closed");
             }
         });
         let subscription = entry.observe(context, redraw);
-        let color = entry.is_file_document().then(|| self.coloring.color_of(&path, context)).flatten();
-        let index = if SettingsRegistry::get(context, &INSERT_NEW_TABS_TO_THE_RIGHT) { self.documents.len() } else { self.pinned_count() };
-        self.documents.insert(index, OpenDocument { entry, is_pinned: false, color, _subscription: subscription });
-        self.make_active(path, focus, context);
+        OpenDocument { entry, is_pinned: false, color: None, last_use: 0, _subscription: subscription }
+    }
+
+    /// Adds the documents `returning`, which come back with their solution, in their order (SOLSTATE-020, SOLSTATE-030). The others stand beside them where new
+    /// tabs go, separately for the pinned ones and the rest. With a `focus`, the one that was used last becomes the active document; without one, the active
+    /// document stays that, and those that come back are the ones used before it (SOLSTATE-026, SOLSTATE-028).
+    pub(crate) fn bring_back(&mut self, returning: Vec<ReturningDocument>, focus: Option<DocumentFocus>, context: &mut Context<'_, Self>) {
+        self.uses += 1;
+        self.arrangement += 1;
+        let active = self.active().cloned();
+        let mut order_of_use: Vec<(usize, PathBuf)> = returning.iter().map(|document| (document.recency, document.path.clone())).collect();
+        order_of_use.sort_by_key(|(recency, _)| *recency);
+        let mut returned = Vec::with_capacity(returning.len());
+        for ReturningDocument { path, is_pinned, entry, .. } in returning {
+            let open = self.position(&path).map(|index| self.documents.remove(index));
+            let Some(document) = open.or_else(|| entry.map(|entry| Self::follow(entry, context))) else { continue };
+            returned.push(OpenDocument { is_pinned: is_pinned || document.is_pinned, last_use: self.uses, ..document });
+        }
+        let are_new_ones_last = SettingsRegistry::get(context, &INSERT_NEW_TABS_TO_THE_RIGHT);
+        let (first, last) = if are_new_ones_last { (returned, mem::take(&mut self.documents)) } else { (mem::take(&mut self.documents), returned) };
+        let (pinned, others): (Vec<_>, Vec<_>) = first.into_iter().chain(last).partition(|document| document.is_pinned);
+        self.documents = pinned.into_iter().chain(others).collect();
+        let staying = active.as_ref().filter(|_| focus.is_none()).map(|entry| entry.path().to_path_buf());
+        let mut known = HashSet::new();
+        let all_uses = staying.into_iter().chain(order_of_use.into_iter().map(|(_, path)| path)).chain(mem::take(&mut self.recent));
+        self.recent = all_uses.filter(|path| known.insert(path.clone())).collect();
+        self.show_after_return(active, focus, context);
+        self.color_again(context);
+        context.notify();
+    }
+
+    /// Tells the documents which of them is on screen, after others came back while `before` was the active one, and moves the focus as `focus` says.
+    fn show_after_return(&self, before: Option<DocumentEntry>, focus: Option<DocumentFocus>, context: &mut Context<'_, Self>) {
+        let Some(path) = self.recent.first().cloned() else { return };
+        if let Some(hidden) = before.filter(|entry| entry.path() != path) {
+            context.defer(move |app| hidden.set_visibility(DocumentVisibility::Hidden, app));
+        }
+        if focus == Some(DocumentFocus::Moves) {
+            Self::request_focus(path, context);
+        }
+        self.tell_active(DocumentVisibility::Shown, context);
     }
 
     /// Activates the document at `path`.
@@ -200,6 +271,7 @@ impl DocumentWell {
         let index = self.require(path)?;
         let own_path = self.own_path(path)?;
         let closed = self.documents.remove(index);
+        self.arrangement += 1;
         if closed.entry.is_dirty(context) {
             context.emit(DocumentWellEvent::ChangesDiscarded(own_path.clone()));
         }
@@ -232,6 +304,7 @@ impl DocumentWell {
         document.is_pinned = !document.is_pinned;
         let pinned_count = self.pinned_count();
         self.documents.insert(pinned_count, document);
+        self.arrangement += 1;
         context.notify();
         Ok(())
     }
@@ -254,6 +327,7 @@ impl DocumentWell {
         let pinned_count = self.pinned_count();
         let target = if document.is_pinned { index.min(pinned_count) } else { index.max(pinned_count) };
         self.documents.insert(target, document);
+        self.arrangement += 1;
         context.notify();
         Ok(())
     }
@@ -301,7 +375,7 @@ impl DocumentWell {
     }
 
     /// Returns the entries of the tab list: every open document, sorted by name ignoring case (DOCWELL-031).
-    pub(crate) fn tab_list_entries(&self, app: &gpui::App) -> Vec<OpenTab<'_>> {
+    pub(crate) fn tab_list_entries(&self, app: &App) -> Vec<OpenTab<'_>> {
         let mut entries: Vec<(String, OpenTab<'_>)> = self.tabs().map(|tab| (tab.entry.title(app).to_lowercase(), tab)).collect();
         entries.sort_by(|(first_name, first), (second_name, second)| first_name.cmp(second_name).then_with(|| first.entry.path().cmp(second.entry.path())));
         entries.into_iter().map(|(_, tab)| tab).collect()
@@ -336,7 +410,7 @@ impl DocumentWell {
 
     /// Returns the well as automation shows it: the documents in tab order, each with its own state, how the tabs
     /// are laid out and drawn, and the tab list.
-    pub fn to_json(&self, app: &gpui::App) -> Value {
+    pub fn to_json(&self, app: &App) -> Value {
         let active = self.recent.first();
         let is_active = |entry: &DocumentEntry| active.is_some_and(|path| path == entry.path());
         let path_texts = |paths: &[PathBuf]| paths.iter().map(|path| path.to_string_lossy().into_owned()).collect::<Vec<_>>();
@@ -415,6 +489,7 @@ impl DocumentWell {
         // It is the first hidden tab of its kind now, and the hidden pinned tabs come before the hidden unpinned ones.
         let hidden_index = if is_pinned { 0 } else { self.drawn.hidden.iter().take_while(|hidden_path| self.is_pinned(hidden_path)).count() };
         self.drawn.hidden.insert(hidden_index, displaced);
+        self.arrangement += 1;
         context.notify();
     }
 
@@ -466,6 +541,11 @@ impl DocumentWell {
         }
         self.recent.retain(|recent| *recent != path);
         self.recent.insert(0, path.clone());
+        self.uses += 1;
+        self.arrangement += 1;
+        if let Some(document) = self.position(&path).and_then(|index| self.documents.get_mut(index)) {
+            document.last_use = self.uses;
+        }
         if focus == DocumentFocus::Moves {
             Self::request_focus(path, context);
         }
@@ -473,9 +553,13 @@ impl DocumentWell {
         context.notify();
     }
 
-    /// Tells the active document whether it is on screen, once whatever happens now is over: the document's own view may be the one that asked for it.
+    /// Tells the active document whether it is on screen, once whatever happens now is over: the document's own view may be the one that asked for it. One that
+    /// waits for its turn to be read has it now (SOLSTATE-022).
     fn tell_active(&self, visibility: DocumentVisibility, context: &mut Context<'_, Self>) {
         if let Some(entry) = self.active().cloned() {
+            if visibility == DocumentVisibility::Shown {
+                ReadingTurns::read_next(context, entry.path());
+            }
             context.defer(move |app| entry.set_visibility(visibility, app));
         }
     }

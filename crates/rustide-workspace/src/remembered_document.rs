@@ -51,7 +51,7 @@ impl RememberedDocument {
 }
 
 /// Returns `path` relative to `folder`, with `/` between its parts, or `None` when it is not inside or no text.
-fn path_inside(path: &Path, folder: &Path) -> Option<String> {
+pub(crate) fn path_inside(path: &Path, folder: &Path) -> Option<String> {
     let mut parts = path.components();
     let above: PathBuf = parts.by_ref().take(folder.components().count()).collect();
     let names = parts.map(|part| part.as_os_str().to_str()).collect::<Option<Vec<_>>>()?;

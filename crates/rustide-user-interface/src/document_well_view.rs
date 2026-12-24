@@ -199,7 +199,7 @@ impl DocumentWellView {
         self.measurer.begin_frame(theme, context);
         let mut tabs: Vec<DocumentTab> = well
             .tabs()
-            .map(|OpenTab { entry, is_pinned, color }| {
+            .map(|OpenTab { entry, is_pinned, color, .. }| {
                 let path = entry.path();
                 let state = TabState { is_active: active_path == Some(path), is_pinned, color };
                 let measure = self.measurer.measure(path, entry.label(context), state.is_active, theme, window);

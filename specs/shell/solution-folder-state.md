@@ -71,8 +71,8 @@ project, 2026-12-19).
   (operator for the scroll position). The place is remembered as lines and columns. If the file has changed since, each
   is as near as the new text allows, and the first visible line is the same number or the last there is (decision).
 - **SOLSTATE-022** (stage 1) — **Quick, however many there are.** The tabs are there at once. The documents on screen are
-  read first, the others afterwards in the background, and one that the user chooses is read next. Opening a solution
-  takes no longer to the first usable document because forty others were open (decision).
+  read first, the others afterwards in the background, a few at a time, and one that the user chooses is read next. None
+  of the others is begun while the one chosen last is being read. Opening a solution takes no longer to the first usable document because forty others were open (decision).
 - **SOLSTATE-023** (stage 1) — **A file that is gone** is left out. The status bar says once "3 files that were open no
   longer exist." or "Customer.cs no longer exists." (decision). One that cannot be read at the moment, because a drive is
   not there, is left out too, but remembered until the solution is closed with other documents.
@@ -102,9 +102,9 @@ project, 2026-12-19).
 - **SOLSTATE-031** (stage 1) — **What did not come back is not forgotten by that.** If an agent opened the solution, or the
   solution is closed before its documents were there again, what is remembered stays as it was (decision, 2026-12-24).
 - **SOLSTATE-032** (stage 1) — **Limits**: at most 2,000 documents, the ones in front, and 100 carets in each; of a
-  document with more carets the main one is remembered. A file with more than 16 MiB counts as not there. In what is
-  read, a document whose path or whose place makes no sense is left out, or comes back at its start
-  (decision, 2026-12-24).
+  document with more carets the main one is remembered. If what is remembered takes more than 16 MiB, it counts as not
+  there. In what is read, a document whose path makes no sense is left out, and one whose place makes no sense comes
+  back at its start (decision, 2026-12-24).
 - **SOLSTATE-033** (stage 1) — **A place that does not answer holds nothing up.** Rustide waits at most one second to learn
   whether the files outside the solution's folder are there. What is not known by then counts as a file that cannot be
   read at the moment (SOLSTATE-023) (decision, 2026-12-24).

@@ -1,0 +1,381 @@
+//! The [`SolutionDocuments`] type.
+
+use std::{
+    collections::{HashMap, HashSet},
+    mem,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
+
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, Subscription, Task, WeakEntity};
+use rustide_commands::{CommandError, CommandId, CommandOrigin};
+use rustide_workspace::{FilePresence, RememberedDocument, RememberedDocuments, SolutionStateFolder};
+
+use crate::{
+    CommandDispatcher, DocumentFocus, DocumentWell, ExitWork, ModalDialog, ReadingTurns, Setting, SettingsRegistry, SolutionService, SolutionState,
+    StatusMessage, TextField, ToolWindowId, document_memory::DocumentMemory, document_well::OpenTab, documents_for_opener::documents_for_opener,
+    found_files::find_files, register_exit_work, returning_document::ReturningDocument, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
+};
+
+/// Whether the documents that were open with a solution are opened again with it (SOLSTATE-050, OPTPROJ-001).
+pub const REOPEN_DOCUMENTS: Setting<bool> = Setting {
+    name: "documents.reopen-with-solution",
+    default: true,
+    description: "Whether opening a solution also opens the documents that were open when it was closed. They are remembered either way.",
+};
+
+/// How long a change waits before it is written, so that several are written together (SOLSTATE-024).
+const WRITING_DELAY: Duration = Duration::from_secs(5);
+
+/// How long Rustide waits for the file when it exits (EXITING-011).
+const WRITING_PATIENCE: Duration = Duration::from_secs(2);
+
+/// Remembers which documents are open with a solution, and opens them again with it (specs/shell/solution-folder-state.md, SOLSTATE-020 to SOLSTATE-034).
+///
+/// Only a Rustide with a window does that: the application calls [`Self::start`] once. An editor takes part with [`crate::DocumentView::place`],
+/// [`crate::DocumentView::put_place`], [`crate::DocumentView::is_not_showable`] and [`ReadingTurns`].
+#[derive(Debug)]
+pub struct SolutionDocuments {
+    /// The open documents.
+    documents: Entity<DocumentWell>,
+    /// The open solution.
+    solution: Entity<SolutionService>,
+    /// What reads and writes the file.
+    memory: DocumentMemory,
+    /// How far it is with the open solution.
+    phase: Phase,
+    /// How things were when the last solution was closed, or when this started.
+    before: BeforeOpening,
+    /// The arrangement of the documents that was written or waits for that.
+    seen_arrangement: u64,
+    /// Writes the last changes after a while.
+    writing: Option<Task<()>>,
+    /// The documents that came back.
+    brought_back: HashSet<PathBuf>,
+    /// The documents whose file cannot be read at the moment, each with the one before it (SOLSTATE-023).
+    unreachable: Vec<(Option<PathBuf>, RememberedDocument)>,
+    /// What there is to say about documents that did not come back.
+    report: ReturnReport,
+    /// Follow the documents and the solution.
+    _subscriptions: [Subscription; 2],
+}
+
+/// The service of the application.
+struct MainSolutionDocuments(Entity<SolutionDocuments>);
+
+impl Global for MainSolutionDocuments {}
+
+/// How far the service is with the open solution.
+#[derive(Debug)]
+enum Phase {
+    /// There is no solution, or nothing can be remembered about it.
+    Closed,
+    /// The documents are about to come back. What is remembered stays as it is until then (SOLSTATE-031). Dropping the task gives up.
+    Returning {
+        /// Finds the documents.
+        _task: Task<()>,
+    },
+    /// What is open is remembered in this folder.
+    Remembering(SolutionStateFolder),
+    /// What is remembered stays as it is, because an agent opened the solution (SOLSTATE-031).
+    LeftAlone,
+}
+
+/// How things were before a solution was opened, which tells what the user did since.
+#[derive(Debug, Default)]
+struct BeforeOpening {
+    /// How often a document had become the active one.
+    uses: u64,
+    /// Where the user worked, or `None` while there was no window to work in.
+    workplace: Option<Workplace>,
+}
+
+/// Where the user works, besides the active document.
+#[derive(Debug, PartialEq, Eq)]
+struct Workplace {
+    /// The tool window.
+    tool_window: Option<ToolWindowId>,
+    /// The text field.
+    text_field: Option<Entity<TextField>>,
+}
+
+/// What the status bar says about documents that did not come back, once all others were read (SOLSTATE-023).
+#[derive(Debug, Default)]
+struct ReturnReport {
+    /// The names of the files that are gone.
+    gone: Vec<String>,
+    /// The names of the files that no editor shows any more.
+    not_showable: Vec<String>,
+    /// The documents that are still being read, with what follows them.
+    unread: HashMap<PathBuf, Subscription>,
+}
+
+impl Workplace {
+    /// Returns where the user works now, or `None` without a window.
+    fn current(app: &App) -> Option<Self> {
+        ModalDialog::main_window(app)?;
+        Some(Self { tool_window: ToolWindowInUse::current(app), text_field: TextFieldInUse::current(app) })
+    }
+}
+
+impl ReturnReport {
+    /// Takes the message out, or returns `None` when there is nothing to say.
+    fn take_message(&mut self) -> Option<String> {
+        let gone = count_message(&mem::take(&mut self.gone), "no longer exists.", "no longer exist.");
+        let not_showable = count_message(&mem::take(&mut self.not_showable), "can no longer be shown.", "can no longer be shown.");
+        let sentences: Vec<String> = gone.into_iter().chain(not_showable).collect();
+        (!sentences.is_empty()).then(|| sentences.join(" "))
+    }
+}
+
+impl SolutionDocuments {
+    /// Begins to remember the open documents of `documents` with the solution that is open in `solution`. When Rustide exits, it waits for the last write.
+    pub fn start(app: &mut App, solution: &Entity<SolutionService>, documents: &Entity<DocumentWell>) {
+        let service = app.new(|context| {
+            let subscriptions = [
+                context.observe(documents, |this: &mut Self, _, documents_context| this.documents_changed(documents_context)),
+                context.observe(solution, |this, _, solution_context| this.tell(solution_context)),
+            ];
+            Self {
+                documents: documents.clone(),
+                solution: solution.clone(),
+                memory: DocumentMemory::new(context),
+                phase: Phase::Closed,
+                before: BeforeOpening::default(),
+                seen_arrangement: 0,
+                writing: None,
+                brought_back: HashSet::new(),
+                unreachable: Vec::new(),
+                report: ReturnReport::default(),
+                _subscriptions: subscriptions,
+            }
+        });
+        let finishing = service.clone();
+        let finish = Rc::new(move |finish_app: &mut App| finishing.update(finish_app, Self::finish));
+        if let Err(error) = register_exit_work(app, ExitWork { name: "Open documents", limit: WRITING_PATIENCE, finish }) {
+            tracing::error!(%error, "Rustide does not wait for the open documents to be remembered when it exits");
+        }
+        app.set_global(MainSolutionDocuments(service));
+    }
+
+    /// Takes in that the solution was read which [`SolutionState::folder`] belongs to now.
+    pub(crate) fn solution_opened(app: &mut App, is_opened_by_agent: bool) {
+        if let Some(service) = Self::main(app) {
+            service.update(app, |this, context| this.begin_return(is_opened_by_agent, context));
+        }
+    }
+
+    /// Takes in that the open solution, if any, is closed, before anything else is about the next one.
+    pub(crate) fn solution_closes(app: &mut App) {
+        if let Some(service) = Self::main(app) {
+            service.update(app, |this, context| this.close(context));
+        }
+    }
+
+    /// Returns the service of `app`, if one was started.
+    fn main(app: &App) -> Option<Entity<Self>> {
+        app.try_global::<MainSolutionDocuments>().map(|main| main.0.clone())
+    }
+
+    /// Begins to bring back the documents of the solution that was just read.
+    fn begin_return(&mut self, is_opened_by_agent: bool, context: &mut Context<'_, Self>) {
+        let Some(folder) = SolutionState::folder(context) else { return };
+        let read = self.memory.read(folder.clone());
+        // Until then the setting has its default.
+        let settings = SettingsRegistry::loaded(context);
+        let returning = context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+            settings.await;
+            let remembered = read.await.ok().flatten().unwrap_or_default().documents;
+            let finding = task_context.update(|app| {
+                let wanted = if SettingsRegistry::get(app, &REOPEN_DOCUMENTS) { documents_for_opener(remembered, is_opened_by_agent) } else { Vec::new() };
+                find_files(wanted, &folder, app)
+            });
+            let found = finding.await;
+            let next = if is_opened_by_agent { Phase::LeftAlone } else { Phase::Remembering(folder) };
+            if service.update(task_context, |this, return_context| this.bring_back(found, next, return_context)).is_err() {
+                tracing::debug!("documents were to come back after their service was gone");
+            }
+        });
+        self.phase = Phase::Returning { _task: returning };
+    }
+
+    /// Opens those of the documents `found` whose file is there, and goes on in the phase `next`.
+    fn bring_back(&mut self, found: Vec<(RememberedDocument, FilePresence)>, next: Phase, context: &mut Context<'_, Self>) {
+        self.phase = next;
+        let mut present = Vec::new();
+        let mut before = None;
+        for (document, presence) in found {
+            let path = document.path.clone();
+            match presence {
+                FilePresence::Present => present.push(document),
+                FilePresence::Gone => {
+                    self.report.gone.push(name_of(&path));
+                    continue;
+                }
+                FilePresence::Unreachable => self.unreachable.push((before, document)),
+            }
+            before = Some(path);
+        }
+        if !present.is_empty() {
+            self.open(present, context);
+        }
+        // What the user opened, closed or moved until now is remembered too.
+        self.documents_changed(context);
+        self.tell(context);
+    }
+
+    /// Opens the documents `present` beside those that are open already.
+    fn open(&mut self, present: Vec<RememberedDocument>, context: &mut Context<'_, Self>) {
+        let documents = self.documents.clone();
+        // The person who opened the solution opens them, whoever runs a command at the moment.
+        let (returning, without_editor) = CommandDispatcher::run_for(context, CommandOrigin::User, |app| {
+            ReadingTurns::line_up(app, |open_app| ReturningDocument::open_all(present, &documents, open_app))
+        });
+        self.brought_back = returning.iter().map(|document| document.path.clone()).collect();
+        self.report.not_showable.extend(without_editor.iter().map(|path| name_of(path)));
+        for document in &returning {
+            let Some(entry) = document.entry.as_ref().filter(|entry| entry.is_loading(context)) else { continue };
+            let (service, path) = (context.weak_entity(), document.path.clone());
+            let read = Rc::new(move |read_app: &mut App| {
+                if service.update(read_app, |this, read_context| this.document_changed(&path, read_context)).is_err() {
+                    tracing::debug!("a document that came back was read after its service was gone");
+                }
+            });
+            self.report.unread.insert(document.path.clone(), entry.observe(context, read));
+        }
+        // The user goes first: what they opened or went to meanwhile stays (SOLSTATE-026).
+        let is_document_chosen = documents.read(context).uses() != self.before.uses;
+        let has_gone_elsewhere = self.before.workplace.is_some() && Workplace::current(context) != self.before.workplace;
+        let focus = if has_gone_elsewhere { DocumentFocus::Stays } else { DocumentFocus::Moves };
+        documents.update(context, |well, well_context| well.bring_back(returning, (!is_document_chosen).then_some(focus), well_context));
+    }
+
+    /// Follows the document at `path`, which came back and was being read: one that cannot be shown is closed.
+    fn document_changed(&mut self, path: &Path, context: &mut Context<'_, Self>) {
+        let entry = self.documents.read(context).find(path).cloned();
+        if entry.as_ref().is_some_and(|entry| entry.is_loading(context)) || self.report.unread.remove(path).is_none() {
+            return;
+        }
+        if entry.is_some_and(|entry| entry.is_not_showable(context)) {
+            self.report.not_showable.push(name_of(path));
+            self.brought_back.remove(path);
+            if let Err(error) = self.documents.update(context, |well, well_context| well.close(path, well_context)) {
+                tracing::debug!(%error, "a document that cannot be shown was closed already");
+            }
+        }
+        self.tell(context);
+    }
+
+    /// Says in the status bar which documents did not come back, once the solution is loaded and all others were read.
+    fn tell(&mut self, context: &mut Context<'_, Self>) {
+        if self.report.unread.is_empty()
+            && !self.solution.read(context).is_loading()
+            && let Some(message) = self.report.take_message()
+        {
+            StatusMessage::set(context, message);
+        }
+    }
+
+    /// Follows the open documents: when others are open, or in another order, that is written after a while.
+    fn documents_changed(&mut self, context: &mut Context<'_, Self>) {
+        let arrangement = self.documents.read(context).arrangement();
+        if arrangement == self.seen_arrangement || !matches!(self.phase, Phase::Remembering(_)) {
+            return;
+        }
+        self.seen_arrangement = arrangement;
+        let documents = self.documents.read(context);
+        self.report.unread.retain(|path, _| documents.find(path).is_some());
+        self.tell(context);
+        if self.writing.is_none() {
+            self.writing = Some(context.spawn(async move |service: WeakEntity<Self>, task_context: &mut AsyncApp| {
+                task_context.background_executor().timer(WRITING_DELAY).await;
+                let written = service.update(task_context, |this, write_context| {
+                    this.writing = None;
+                    if let Phase::Remembering(folder) = &this.phase {
+                        this.memory.write(folder.clone(), this.open_with(folder, write_context));
+                    }
+                });
+                if written.is_err() {
+                    tracing::debug!("the open documents were to be written after their service was gone");
+                }
+            }));
+        }
+    }
+
+    /// Remembers what is open with the solution for the last time, and gets ready for the next one.
+    fn close(&mut self, context: &Context<'_, Self>) {
+        self.write_last(context);
+        self.brought_back.clear();
+        self.unreachable.clear();
+        self.report = ReturnReport::default();
+        self.before = BeforeOpening { uses: self.documents.read(context).uses(), workplace: Workplace::current(context) };
+    }
+
+    /// Remembers what is open with the solution, unless it is not yet known what was. Files that cannot be read stay remembered only if nothing else has
+    /// changed (SOLSTATE-023).
+    fn write_last(&mut self, app: &App) {
+        self.writing = None;
+        let Phase::Remembering(folder) = mem::replace(&mut self.phase, Phase::Closed) else { return };
+        let unreachable = mem::take(&mut self.unreachable);
+        let mut open = self.open_with(&folder, app);
+        let paths: HashSet<PathBuf> = open.documents.iter().map(|document| document.path.clone()).collect();
+        if paths == self.brought_back {
+            self.unreachable = unreachable;
+            open = self.open_with(&folder, app);
+        }
+        self.memory.write(folder, open);
+    }
+
+    /// Writes what is open for the last time, and returns what ends when that is done.
+    fn finish(&mut self, context: &mut Context<'_, Self>) -> Task<Result<(), String>> {
+        self.write_last(context);
+        let finished = self.memory.finish();
+        context.background_spawn(async move { finished.await.map_err(|_| "the open documents are not remembered any more".to_owned()) })
+    }
+
+    /// Returns the open documents that belong to the solution whose folder is `folder` (SOLSTATE-029), and those whose file cannot be read at the moment.
+    fn open_with(&self, folder: &SolutionStateFolder, app: &App) -> RememberedDocuments {
+        let well = self.documents.read(app);
+        let belongs = |tab: &OpenTab<'_>| tab.entry.is_file_document() && (tab.last_use > self.before.uses || folder.is_beside(tab.entry.path()));
+        let belonging: Vec<OpenTab<'_>> = well.tabs().filter(belongs).collect();
+        let paths: HashSet<&Path> = belonging.iter().map(|tab| tab.entry.path()).collect();
+        let in_order_of_use = well.recent().iter().map(PathBuf::as_path).filter(|path| paths.contains(path));
+        let recency: HashMap<&Path, usize> = in_order_of_use.enumerate().map(|(index, path)| (path, index)).collect();
+        let remember = |tab: OpenTab<'_>| RememberedDocument {
+            path: tab.entry.path().to_path_buf(),
+            is_pinned: tab.is_pinned,
+            recency: recency.get(tab.entry.path()).copied().unwrap_or(usize::MAX),
+            place: tab.entry.place(app),
+        };
+        let mut documents: Vec<RememberedDocument> = belonging.into_iter().map(remember).collect();
+        for (before, document) in &self.unreachable {
+            let index = before.as_ref().and_then(|path| documents.iter().position(|open| open.path == *path)).map_or(0, |index| index + 1);
+            documents.insert(index, RememberedDocument { recency: usize::MAX, ..document.clone() });
+        }
+        RememberedDocuments { documents }
+    }
+}
+
+/// Registers the setting that brings the documents back.
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when it is already registered.
+pub(crate) fn register_solution_documents(app: &mut App) -> Result<(), CommandError> {
+    SettingsRegistry::register(app, &REOPEN_DOCUMENTS).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })
+}
+
+/// Returns the sentence about the files with `names`: the name of a single one with `one`, or how many there are with `several`.
+fn count_message(names: &[String], one: &str, several: &str) -> Option<String> {
+    match names {
+        [] => None,
+        [name] => Some(format!("{name} {one}")),
+        _ => Some(format!("{} files that were open {several}", names.len())),
+    }
+}
+
+/// Returns the name of the file at `path`.
+fn name_of(path: &Path) -> String {
+    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+}

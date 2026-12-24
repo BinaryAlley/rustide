@@ -109,6 +109,8 @@ impl SolutionStateFolder {
     pub fn read(&self, file: &StateFileName) -> Option<Vec<u8>>;
     /// Returns the content of `file` as `read` does, or `None` when it has more than `limit` bytes.
     pub fn read_at_most(&self, file: &StateFileName, limit: u64) -> Option<Vec<u8>>;
+    /// Returns whether the file at `path` is inside the folder that the solution file is in, going by its name alone.
+    pub fn is_beside(&self, path: &Path) -> bool;
     /// Marks `content` and puts it in the place of `file` in one step, with the folders and the key that it needs.
     pub fn write(&self, file: &StateFileName, content: &[u8]) -> Result<(), SolutionStateError>;
     /// Gives `file` the name `new_name` in one step, in place of a file that has it. Without `file` nothing happens.

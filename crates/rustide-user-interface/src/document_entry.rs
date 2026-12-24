@@ -12,6 +12,8 @@ use gpui::{AnyView, App, Context, Entity, FocusHandle, Global, SharedString, Sub
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
+use rustide_text::{LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
+use rustide_workspace::DocumentPlace;
 use serde_json::Value;
 
 use crate::{
@@ -27,6 +29,9 @@ type DocumentSaver = Rc<dyn Fn(&mut App) -> Task<Result<(), String>>>;
 
 /// Puts the document's caret at a position.
 type DocumentPositioner = Rc<dyn Fn(TextPosition, &mut App)>;
+
+/// Puts the document at a place.
+type DocumentPlacer = Rc<dyn Fn(DocumentPlace, &mut App)>;
 
 /// Tells the document's view whether it is on screen.
 type DocumentVisibilitySetter = Rc<dyn Fn(DocumentVisibility, &mut App)>;
@@ -88,6 +93,12 @@ pub struct DocumentEntry {
     destination: DocumentReader<Option<PathDestination>>,
     /// Reads whether the file is closed to the agent that opened it.
     is_refused: DocumentReader<bool>,
+    /// Reads where the user is in the document.
+    place: DocumentReader<Option<DocumentPlace>>,
+    /// Puts the document at a place.
+    put_place: DocumentPlacer,
+    /// Reads whether the file turned out to be none that the editor can show.
+    is_not_showable: DocumentReader<bool>,
     /// Reads where the main caret is.
     caret_position: DocumentReader<Option<TextPosition>>,
     /// Puts a single caret at a position.
@@ -141,6 +152,7 @@ impl DocumentEntry {
         let loading_view = view.clone();
         let followed_view = view.clone();
         let refused_view = view.clone();
+        let placed_view = view.clone();
         let caret_view = view.clone();
         let line_view = view.clone();
         let text_view = view.clone();
@@ -167,6 +179,9 @@ impl DocumentEntry {
             is_loading: Rc::new(move |reader_app| loading_view.read(reader_app).is_loading()),
             destination: Rc::new(move |reader_app| followed_view.read(reader_app).destination().cloned()),
             is_refused: Rc::new(move |reader_app| refused_view.read(reader_app).is_refused()),
+            place: reader(view, V::place),
+            put_place: Rc::new(move |place, place_app| placed_view.update(place_app, |placed, context| placed.put_place(place, context))),
+            is_not_showable: reader(view, V::is_not_showable),
             caret_position: Rc::new(move |reader_app| caret_view.read(reader_app).caret_position()),
             go_to_position: positioner(view, V::go_to_position),
             line_text: Rc::new(move |line, reader_app| line_view.read(reader_app).line_text(line)),
@@ -287,6 +302,21 @@ impl DocumentEntry {
     /// Returns whether the file was not read because it is closed to the agent that opened it.
     pub(crate) fn is_refused(&self, app: &App) -> bool {
         (self.is_refused)(app)
+    }
+
+    /// Returns where the user is in the document, or `None` when there is nothing to remember (SOLSTATE-021).
+    pub fn place(&self, app: &App) -> Option<DocumentPlace> {
+        (self.place)(app)
+    }
+
+    /// Puts the document at `place`, as near as its text allows, once it was read (SOLSTATE-021).
+    pub fn put_place(&self, place: DocumentPlace, app: &mut App) {
+        (self.put_place)(place, app);
+    }
+
+    /// Returns whether the file was read and is none that its editor can show.
+    pub fn is_not_showable(&self, app: &App) -> bool {
+        (self.is_not_showable)(app)
     }
 
     /// Returns where the document's main caret is, or `None` while it has none.
@@ -449,6 +479,12 @@ impl DocumentEntry {
     pub fn observe(&self, app: &mut App, callback: Rc<dyn Fn(&mut App)>) -> Subscription {
         (self.observe)(app, callback)
     }
+}
+
+/// Returns what reads something from the document of `view` by `read`, one of the functions of a [`DocumentView`].
+fn reader<V: DocumentView, T: 'static>(view: &Entity<V>, read: fn(&V) -> T) -> DocumentReader<T> {
+    let read_view = view.clone();
+    Rc::new(move |app| read(read_view.read(app)))
 }
 
 /// Returns what puts the caret at a position in the document of `view` by `go`, one of the ways in which a [`DocumentView`] goes to a position.

@@ -6,6 +6,8 @@ use gpui::{App, Context, Entity, Focusable, Render, SharedString, Task};
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
 use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
+use rustide_text::{LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
+use rustide_workspace::DocumentPlace;
 use serde_json::Value;
 
 use crate::{DocumentVisibility, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection};
@@ -31,6 +33,11 @@ use crate::{DocumentVisibility, TextFromDisk, TextStep, TextSurfaceHandle, UndoD
 /// global action ([`crate::GlobalActions`]), for which it has to find its steps again with [`DocumentView::step_ids`]. A change that can have very many places
 /// is worked out in the background instead, from [`DocumentView::text_to_change`], and put in place with [`DocumentView::put_change`], which must not take
 /// longer the more places there are (AGENTS.md rule 24).
+///
+/// Documents that were open with a solution come back with it (specs/shell/solution-folder-state.md, SOLSTATE-020 to SOLSTATE-034), however many there are. An
+/// editor remembers where the user was with [`DocumentView::place`] and [`DocumentView::put_place`]. It takes its turn with [`crate::ReadingTurns::take`] when
+/// it is asked to open its file, and waits for it in the background right before it reads. When it stands in line
+/// ([`crate::PendingTurn::is_in_line`]), it asks nothing of a language service or another program before it is shown for the first time.
 ///
 /// Some files are closed to AI agents, and [`crate::FileAccess`] decides which (GITBASE-098, MCPOPTIONS-054). The shell asks it before it lets an agent open,
 /// save or undo in a document. The editor does what only it can:
@@ -75,6 +82,23 @@ pub trait DocumentView: Render + Focusable {
     /// Returns whether the document is still being read. An editor that reads its file in the background returns `true` until it has read it or failed
     /// to, and notifies its observers then: whoever opened the document to show a place in it waits for that, and shows the place when there is a caret.
     fn is_loading(&self) -> bool {
+        false
+    }
+
+    /// Returns where the user is in the document: its carets, its selections and what is in view, or `None` when there is nothing to remember. While the
+    /// document is being read or could not be read, this is the place that [`Self::put_place`] was given, so that it is not forgotten.
+    fn place(&self) -> Option<DocumentPlace> {
+        None
+    }
+
+    /// Puts the document at `place`, where it was when its solution was closed, as near as its text allows now: every number can be past the end of it. While
+    /// the document is being read, the editor keeps the place and does this once it has the text. It is no jump: nothing is reported to the navigation history,
+    /// and the document does not take the focus.
+    fn put_place(&mut self, _place: DocumentPlace, _context: &mut Context<'_, Self>) {}
+
+    /// Returns whether the file was read and is none that this editor can show, such as one that is no text. A document that came back with its solution is
+    /// closed then (SOLSTATE-023). A file that could not be read is not meant.
+    fn is_not_showable(&self) -> bool {
         false
     }
 

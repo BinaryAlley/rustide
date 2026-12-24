@@ -551,3 +551,38 @@ fn write_when_the_solution_path_names_no_file_should_fail_and_create_nothing() {
     assert!(matches!(written, Err(SolutionStateError::Unwritable { .. })), "{written:?}");
     assert!(!files.path(".rt").exists() && !files.path("Shop/.rt").exists());
 }
+
+/// Covers SOLSTATE-032: a file that is longer than its reader allows counts as not there, and one that is exactly as long does not.
+#[test]
+fn read_at_most_when_the_file_is_longer_should_find_nothing() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    files.remember("documents.json", b"12345");
+    let state = files.state_folder();
+
+    // Act
+    let found = [0, 4, 5, 6, u64::MAX].map(|limit| state.read_at_most(&named("documents.json"), limit).is_some());
+
+    // Assert
+    assert_eq!(found, [false, false, true, true, true]);
+}
+
+/// Covers SOLSTATE-029: what is beside the solution is what its folder has in it, at any depth and in any spelling that means the same.
+#[test]
+fn is_beside_when_paths_are_in_different_folders_should_hold_for_those_below_the_solutions_folder() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let state = files.state_folder();
+    let is_beside = |path: &str| state.is_beside(&files.path(path));
+
+    // Act
+    let inside = ["Shop/a.cs", "Shop/App/Deep/b.cs"].map(is_beside);
+    let outside = ["Shop", "Shopping/a.cs", "a.cs", "Outside/Shop/a.cs"].map(is_beside);
+
+    // Assert
+    assert_eq!(inside, [true; 2]);
+    assert_eq!(outside, [false; 4]);
+    if cfg!(windows) {
+        assert!(is_beside("SHOP/a.cs"), "Windows ignores case");
+    }
+}
