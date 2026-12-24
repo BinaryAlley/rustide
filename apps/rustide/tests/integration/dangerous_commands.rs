@@ -228,6 +228,7 @@ const HARMLESS: &[&str] = &[
     "edit.toggle-completion-mode",
     "edit.toggle-line-comment",
     "edit.toggle-outlining-expansion",
+    "edit.toggle-overwrite-mode",
     "edit.track-value-source",
     "edit.uncomment-selection",
     "edit.undo-list",
