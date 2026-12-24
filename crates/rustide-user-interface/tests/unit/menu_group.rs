@@ -7,7 +7,7 @@ use rustide_commands::{CommandId, MenuItem};
 
 use crate::{
     CommandDispatcher, GroupPlace, MenuGroup,
-    menu_group::{has_submenu_rows, menus_with_groups, set_submenu_visibility, visible_rows},
+    menu_group::{has_submenu_rows, menus_with_groups, set_submenu_icon, set_submenu_visibility, submenu_icon, visible_rows},
     register_menu_group, register_submenu_rows,
 };
 
@@ -92,6 +92,25 @@ fn visible_rows_when_a_submenu_comes_and_goes_should_list_it_only_while_its_visi
     // Assert
     assert_eq!(left_out, [outer(vec![row])]);
     assert_eq!(listed, items);
+}
+
+/// Covers MENUBAR-056: a submenu has the icon that its label was given last, and none before; the others have none.
+#[test]
+fn submenu_icon_when_a_label_was_given_icons_should_return_the_last_one() {
+    // Arrange
+    let context = TestAppContext::single();
+    let before = context.read(|app| submenu_icon("Reports", app));
+    context.update(|app| {
+        set_submenu_icon(app, "Reports", "folder-open");
+        set_submenu_icon(app, "Reports", "gear");
+    });
+
+    // Act
+    let given = context.read(|app| ["Reports", "Outer"].map(|label| submenu_icon(label, app)));
+
+    // Assert
+    assert_eq!(before, None);
+    assert_eq!(given, [Some("gear"), None]);
 }
 
 #[test]

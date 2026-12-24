@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome, shortcut_keystrokes};
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{CommandDispatcher, submenu_icon};
 use serde_json::{Value, json};
 
 use crate::{
@@ -52,7 +52,7 @@ const NEW_BREAKPOINT: &[Row] = &[
 const ROWS_WITHOUT_A_SESSION: &[Row] = &[
     Row::Line,
     Row::Opens("New Profile"),
-    Row::Runs(START, "Start"),
+    Row::Runs(START, "Start Debugging"),
     Row::Runs(START_WITHOUT_DEBUGGING, "Start Without Debugging"),
     Row::Red("debug.hot-reload", "Apply Code Changes"),
     Row::Red("debug.performance-profiler", "Performance Profiler..."),
@@ -230,7 +230,7 @@ fn debug_menu_when_there_is_no_session_should_list_its_rows_in_order() {
 }
 
 /// Covers DEBUGRUN-013 and DEBUGRUN-075: during a session the menu lists the rows that the table names for it and leaves out those that it names for no
-/// session; Start reads Continue while the program is paused. When the session has ended the rows are those without a session again.
+/// session; Start Debugging reads Continue while the program is paused. When the session has ended the rows are those without a session again.
 #[test]
 fn debug_menu_when_the_program_is_paused_should_list_the_rows_of_a_session() {
     // Arrange
@@ -270,10 +270,7 @@ fn debug_menu_when_the_session_changes_should_enable_the_rows_whose_commands_can
     let while_running = enabled(&[START, BREAK_ALL, STOP_DEBUGGING, STEP_INTO, STEP_OVER, STEP_OUT]);
 
     // Assert
-    assert_eq!(
-        at_rest,
-        [(START, Some(true), true), (START_WITHOUT_DEBUGGING, Some(true), true), (STEP_INTO, Some(true), true), (STEP_OVER, Some(false), false)]
-    );
+    assert_eq!(at_rest, [(START, Some(true), true), (START_WITHOUT_DEBUGGING, Some(true), true), (STEP_INTO, Some(true), true), (STEP_OVER, Some(true), true)]);
     assert_eq!(
         while_running,
         [
@@ -285,6 +282,42 @@ fn debug_menu_when_the_session_changes_should_enable_the_rows_whose_commands_can
             (STEP_OUT, Some(false), false),
         ]
     );
+}
+
+/// Covers DEBUGRUN-013: the row of Start has its longer name also while the program starts and runs, and only the row has it: the command is called Start.
+#[test]
+fn start_row_when_the_program_is_not_paused_should_read_start_debugging_while_the_command_is_called_start() {
+    for state in ["stopped", "starting", "running"] {
+        // Arrange
+        let (debugging, _program) = DebuggingShell::in_state(state).expect("the session gets into the state");
+
+        // Act
+        let row = rows(&debugging.shell).into_iter().find(|row| row.get("command") == Some(&json!(START))).unwrap_or_default();
+
+        // Assert
+        assert_eq!(row.get("label"), Some(&json!("Start Debugging")), "{state}");
+        let label = debugging.shell.context.read(|app| CommandDispatcher::label(app, CommandId::new(START)));
+        assert_eq!(label.as_ref(), "Start", "{state}");
+    }
+}
+
+/// Covers DEBUGRUN-013, DEBUGRUN-014, MENUBAR-056 and AGENTS.md rule 16: of the rows that open a submenu only New Profile has an icon, the gear, which was
+/// drawn.
+#[test]
+fn submenu_icon_when_the_menu_is_registered_should_be_the_gear_of_new_profile_only() {
+    // Arrange
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+    let rows = ROWS_WITHOUT_A_SESSION.iter().chain(ROWS_WHILE_PAUSED).chain(WINDOWS);
+    let submenus = rows.filter_map(|row| if let Row::Opens(label) | Row::Holds(label, _) = row { Some(*label) } else { None }).chain(["Windows"]);
+
+    for label in submenus {
+        // Act
+        let icon = debugging.shell.context.read(|app| submenu_icon(label, app));
+
+        // Assert
+        assert_eq!(icon, (label == "New Profile").then_some("gear"), "{label}");
+    }
+    assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/source/gear.pcraft").is_file(), "the gear was not drawn");
 }
 
 /// Covers DEBUGRUN-014 and NOTDONE-002: the Windows submenu is the first row of the menu and holds the debugger's windows in their groups, those that show

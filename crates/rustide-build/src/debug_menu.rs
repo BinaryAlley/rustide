@@ -4,7 +4,10 @@ use std::rc::Rc;
 
 use gpui::{App, SharedString};
 use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
-use rustide_user_interface::{CommandDispatcher, DebugService, GroupPlace, MenuGroup, RegistrationError, register_menu_group, set_submenu_visibility};
+use rustide_user_interface::{
+    CommandDispatcher, DebugPhase, DebugService, GroupPlace, MenuGroup, RegistrationError, register_menu_group, register_menu_group_rows, set_submenu_icon,
+    set_submenu_visibility,
+};
 
 use crate::{
     build_menu::RUNS_PROGRAMS,
@@ -188,29 +191,35 @@ const WINDOWS: [Row; 23] = [
 const NEW_BREAKPOINT: &[Row] =
     &[Row::later("debug.new-breakpoint-group"), Row::later("debug.new-function-breakpoint"), Row::later("debug.new-data-breakpoint")];
 
+/// The identifier of the group of [`START_ROWS`].
+const START_GROUP: &str = "debug.menu-start";
+
+/// The label of the submenu for a new launch profile, which has the gear for its icon (DEBUGRUN-013).
+const NEW_PROFILE: &str = "New Profile";
+
+/// The rows about starting, ending and attaching. That of Start is called so except while the program is paused (DEBUGRUN-013).
+const START_ROWS: &[Row] = &[
+    Row::Submenu(NEW_PROFILE, &[]),
+    Row::Labelled(START, "Start Debugging"),
+    Row::Command(START_WITHOUT_DEBUGGING),
+    Row::Command(BREAK_ALL),
+    Row::Command(STOP_DEBUGGING),
+    Row::Command(DETACH_ALL),
+    Row::Command(TERMINATE_ALL),
+    Row::Command(RESTART),
+    Row::Labelled(HOT_RELOAD, "Apply Code Changes"),
+    Row::later("debug.performance-profiler"),
+    Row::later("debug.relaunch-performance-profiler"),
+    Row::later("debug.attach-to-process"),
+    Row::Command(REATTACH_TO_PROCESS),
+    Row::later("debug.debug-dump-file"),
+    Row::Submenu("Other Debug Targets", &[Row::later("debug.debug-installed-app-package")]),
+];
+
 /// The groups of rows between two separators below the Windows submenu, top to bottom, each with its identifier (DEBUGRUN-013). The rows of Disable All and
 /// Enable All Breakpoints are there only with some breakpoints, one in the place of the other.
 const GROUPS: [(&str, &[Row]); 7] = [
-    (
-        "debug.menu-start",
-        &[
-            Row::Submenu("New Profile", &[]),
-            Row::Command(START),
-            Row::Command(START_WITHOUT_DEBUGGING),
-            Row::Command(BREAK_ALL),
-            Row::Command(STOP_DEBUGGING),
-            Row::Command(DETACH_ALL),
-            Row::Command(TERMINATE_ALL),
-            Row::Command(RESTART),
-            Row::Labelled(HOT_RELOAD, "Apply Code Changes"),
-            Row::later("debug.performance-profiler"),
-            Row::later("debug.relaunch-performance-profiler"),
-            Row::later("debug.attach-to-process"),
-            Row::Command(REATTACH_TO_PROCESS),
-            Row::later("debug.debug-dump-file"),
-            Row::Submenu("Other Debug Targets", &[Row::later("debug.debug-installed-app-package")]),
-        ],
-    ),
+    (START_GROUP, START_ROWS),
     ("debug.menu-steps", &[Row::Command(STEP_INTO), Row::Command(STEP_OVER), Row::Command(STEP_OUT)]),
     ("debug.menu-watch", &[Row::Command(QUICK_WATCH)]),
     (
@@ -227,6 +236,13 @@ const GROUPS: [(&str, &[Row]); 7] = [
     ("debug.menu-dump", &[Row::Command(SAVE_DUMP_AS)]),
     ("debug.menu-options", &[Row::later("debug.options"), Row::Command(DEBUG_PROPERTIES)]),
 ];
+
+/// Returns [`START_ROWS`] as they are now: while the program is paused, the row of Start is called as its command is then, Continue (DEBUGRUN-013).
+fn start_rows(app: &App) -> Vec<MenuItem> {
+    let is_paused = matches!(DebugService::phase(app), DebugPhase::Paused);
+    let shown = |row: Row| if is_paused && matches!(row, Row::Labelled(START, _)) { Row::Command(START) } else { row };
+    START_ROWS.iter().copied().map(|row| shown(row).to_item()).collect()
+}
 
 /// Returns what the row of the startup project's debug properties is called: after the project, or Debug Properties alone while there is no startup
 /// project (DEBUGRUN-013).
@@ -252,6 +268,8 @@ pub(crate) fn register_debug_menu(app: &mut App) -> Result<(), RegistrationError
         let items = rows.iter().copied().map(Row::to_item).collect();
         register_menu_group(app, MenuGroup { id, menu: DEBUG_MENU, place: GroupPlace::new(place.saturating_mul(100)), items })?;
     }
+    register_menu_group_rows(app, START_GROUP, Rc::new(start_rows))?;
+    set_submenu_icon(app, NEW_PROFILE, "gear");
     for id in ONLY_DURING_A_SESSION.into_iter().chain(WINDOWS_OF_A_SESSION.map(CommandId::new)) {
         CommandDispatcher::set_visibility(app, id, Rc::new(|listed_app| DebugService::phase(listed_app).is_session()));
     }

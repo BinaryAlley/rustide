@@ -417,7 +417,9 @@ pub use marked_text::MarkedText;
 pub use mcp_commands::register_mcp;
 pub use menu_choice::MenuChoice;
 pub use menu_geometry::{MenuGeometry, MenuRowShape};
-pub use menu_group::{MenuGroup, SubmenuRowsReader, register_menu_group, register_menu_group_rows, register_submenu_rows, set_submenu_visibility};
+pub use menu_group::{
+    MenuGroup, SubmenuRowsReader, register_menu_group, register_menu_group_rows, register_submenu_rows, set_submenu_icon, set_submenu_visibility, submenu_icon,
+};
 pub use menu_popup::{MenuPopup, MenuPopupEvent};
 pub use menu_strip::{MenuStrip, TopLevelMenu};
 pub use message_place::{go_to_place, open_at_name, open_at_place, open_main_at_place, place_in_document};

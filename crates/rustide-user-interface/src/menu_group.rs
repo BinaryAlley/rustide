@@ -14,7 +14,7 @@ use crate::{
 /// Returns the rows of a submenu as they are now, such as those of the recent solutions or of the local repositories (RECENTSLN-001, GITBAR-013).
 pub type SubmenuRowsReader = Rc<dyn Fn(&App) -> Vec<MenuItem>>;
 
-/// What says which rows the submenus and groups that change while Rustide runs have, and which submenus are there.
+/// What says which rows the submenus and groups that change while Rustide runs have, which submenus are there, and which of their rows have an icon.
 #[derive(Default)]
 struct SubmenuRows {
     /// Each submenu's label and the reader of its rows.
@@ -23,6 +23,8 @@ struct SubmenuRows {
     groups: Vec<(&'static str, SubmenuRowsReader)>,
     /// The label of each submenu that comes and goes, and what says whether it is there.
     visibilities: Vec<(&'static str, CommandVisibility)>,
+    /// The label of each submenu whose row has an icon, and the name of the icon.
+    icons: Vec<(&'static str, &'static str)>,
 }
 
 impl Global for SubmenuRows {}
@@ -73,6 +75,22 @@ pub fn set_submenu_visibility(app: &mut App, label: &'static str, visibility: Co
 fn is_submenu_visible(label: &str, app: &App) -> bool {
     let visibility = app.try_global::<SubmenuRows>().and_then(|registered| registered.visibilities.iter().find(|(known, _)| *known == label));
     visibility.is_none_or(|(_, visibility)| visibility(app))
+}
+
+/// Makes every menu draw the icon named `icon` in the row that opens a submenu labelled `label` (MENUBAR-056); it replaces an earlier icon of the same label.
+/// It is drawn as the icon of a command's row is, and marked with its row while nothing in the submenu is implemented.
+///
+/// As with [`set_submenu_visibility`], the label alone says which submenu is meant, in whichever menu it stands.
+pub fn set_submenu_icon(app: &mut App, label: &'static str, icon: &'static str) {
+    let icons = &mut app.default_global::<SubmenuRows>().icons;
+    icons.retain(|(known, _)| *known != label);
+    icons.push((label, icon));
+}
+
+/// Returns the name of the icon in the row that opens the submenu `label`, or `None` when it has none.
+pub fn submenu_icon(label: &str, app: &App) -> Option<&'static str> {
+    let registered = app.try_global::<SubmenuRows>()?;
+    registered.icons.iter().find(|(known, _)| *known == label).map(|(_, icon)| *icon)
 }
 
 /// Returns whether a feature gives the submenu `label` rows right now.

@@ -27,7 +27,7 @@ type SessionControl = (CommandId, &'static str, &'static str);
 /// Says whether a command has something to do while the session is as far as given.
 type PhaseCheck = fn(DebugPhase) -> bool;
 
-/// The commands of a session, each with what says in which phases it has something to do. Without a session, the two that start one have something to do
+/// The commands of a session, each with what says in which phases it has something to do. Without a session, the three that start one have something to do
 /// only when the startup item can be started (DEBUGRUN-075). Stop Debugging is not among them: it has something to do before there is a session as well
 /// (DEBUGRUN-085).
 const PHASES: [(CommandId, PhaseCheck); 7] = [
@@ -36,7 +36,7 @@ const PHASES: [(CommandId, PhaseCheck); 7] = [
     (BREAK_ALL, is_running),
     (SHOW_NEXT_STATEMENT, is_paused),
     (STEP_INTO, starts_or_resumes),
-    (STEP_OVER, is_paused),
+    (STEP_OVER, starts_or_resumes),
     (STEP_OUT, is_paused),
 ];
 
@@ -138,8 +138,11 @@ fn check_toolbar(app: &App) -> Result<(), String> {
 ///
 /// Returns a [`RegistrationError`] when one of the commands or of the toolbar groups is registered already.
 pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartService>) -> Result<(), RegistrationError> {
-    let starting: [(Command, bool, SessionRequest); 2] =
-        [(start_command(), false, DebugService::resume), (step_into_command(), true, |service, context| service.step(DebugStepKind::Into, context))];
+    let starting: [(Command, bool, SessionRequest); 3] = [
+        (start_command(), false, DebugService::resume),
+        (step_into_command(), true, |service, context| service.step(DebugStepKind::Into, context)),
+        (step_over_command(), true, |service, context| service.step(DebugStepKind::Over, context)),
+    ];
     for (command, should_stop_at_entry, ask) in starting {
         let (id, of_command) = (command.id, starts.clone());
         CommandDispatcher::register_maybe_starting(
@@ -153,11 +156,10 @@ pub(crate) fn register_session_commands(app: &mut App, starts: &Entity<StartServ
             }),
         )?;
     }
-    let asking: [(Command, SessionRequest); 5] = [
+    let asking: [(Command, SessionRequest); 4] = [
         (continue_command(), DebugService::resume),
         (stop_debugging_command(), DebugService::stop),
         (break_all_command(), DebugService::pause),
-        (step_over_command(), |service, context| service.step(DebugStepKind::Over, context)),
         (step_out_command(), |service, context| service.step(DebugStepKind::Out, context)),
     ];
     for (command, ask) in asking {
