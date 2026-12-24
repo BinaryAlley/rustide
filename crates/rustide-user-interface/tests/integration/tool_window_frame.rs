@@ -1,18 +1,40 @@
 //! Integration tests for the frame of a tool window group: its title bar, its tab strip and the borders around them (specs/shell/docking.md DOCK-005 to
 //! DOCK-007).
 
-use gpui::{AppContext as _, Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, Modifiers, MouseButton, ParentElement as _,
+    Pixels, Render, Styled as _, TestAppContext, VisualTestContext, Window, div, px, size,
+};
 use rustide_commands::{Command, CommandError, CommandId, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, DefaultPlace, DockArea, DockSide, DockingService, DocumentWell, SHOW_TOOL_WINDOW, StatusMessage, ToolWindowEntry, ToolWindowId,
-    register_docking_commands, register_tool_window, to_color, tool_window,
+    ToolWindowInUse, register_docking_commands, register_tool_window, to_color, tool_window,
 };
 
 use crate::docking::{BlankToolWindow, EXPLORER, run_for};
 
 /// The tool window that shares the pane with [`EXPLORER`] as its second tab.
 const CHANGES: ToolWindowId = ToolWindowId::new("changes");
+
+/// A tool window with a control that keeps every press to itself, as the thumb of a scroll bar and the check box of a row do.
+struct ToolWindowWithControl {
+    /// Its focus handle.
+    focus_handle: FocusHandle,
+}
+
+impl Focusable for ToolWindowWithControl {
+    fn focus_handle(&self, _app: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for ToolWindowWithControl {
+    fn render(&mut self, _window: &mut Window, _context: &mut Context<'_, Self>) -> impl IntoElement {
+        let control = div().debug_selector(|| "control".to_owned()).size(px(40.0)).on_mouse_down(MouseButton::Left, |_, _, app| app.stop_propagation());
+        div().track_focus(&self.focus_handle).size_full().child(control)
+    }
+}
 
 /// Creates a docking service with [`EXPLORER`] on the right and [`CHANGES`] as a tab after it.
 ///
@@ -203,4 +225,32 @@ fn render_when_another_tab_is_selected_should_mark_only_that_one() {
         // The borders at the sides of the tab go down to its lower edge.
         assert!(mark.size.width < tab.size.width && mark.size.width > tab.size.width * 0.8, "{mark:?} under {tab:?}");
     }
+}
+
+/// Covers DOCK-072: a press on a control that keeps it to itself makes the tool window around it the active one all the same, and gives it the focus.
+#[test]
+fn press_when_a_control_keeps_it_to_itself_should_make_the_tool_window_the_active_one() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let docking = docking_with_shared_pane(&context).expect("the commands are new");
+    let id = ToolWindowId::new("with-control");
+    let focus_handle = context.update(|app| {
+        let view = app.new(|view_context| ToolWindowWithControl { focus_handle: view_context.focus_handle() });
+        let entry = ToolWindowEntry::new("With control", &view, app);
+        let show = Command::new(CommandId::new("test.show-with-control"), "With control");
+        register_tool_window(app, &docking, id, tool_window(entry, DefaultPlace::Edge(DockSide::Bottom)), show).expect("the tool window is new");
+        view.focus_handle(app)
+    });
+    assert_eq!(run_for(&context, SHOW_TOOL_WINDOW, id), CommandOutcome::Completed);
+    assert_eq!(run_for(&context, SHOW_TOOL_WINDOW, EXPLORER), CommandOutcome::Completed);
+    let mut window = draw(&mut context, &docking);
+    let before = window.update(|shown, app| (ToolWindowInUse::current(app) == Some(id), focus_handle.is_focused(shown)));
+    let control = window.debug_bounds("control").expect("the control is drawn").center();
+
+    // Act
+    window.simulate_mouse_down(control, MouseButton::Left, Modifiers::none());
+
+    // Assert
+    let after = window.update(|shown, app| (ToolWindowInUse::current(app) == Some(id), focus_handle.is_focused(shown)));
+    assert_eq!((before, after), ((false, false), (true, true)));
 }

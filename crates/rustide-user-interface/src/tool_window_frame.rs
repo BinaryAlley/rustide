@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _,
+    AnyElement, App, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, prelude::FluentBuilder as _, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
@@ -116,7 +116,7 @@ pub(crate) fn render_group_frame(
     let is_active = ToolWindowInUse::current(app) == Some(shown);
     let active_docking = docking.clone();
     let content_focus = entry.focus_handle().clone();
-    let (right_docking, right_focus) = (docking.clone(), content_focus.clone());
+    let [enter_by_left, enter_by_right] = [MouseButton::Left, MouseButton::Right].map(|button| entering(button, shown, docking, &content_focus));
     let border_width = px(theme.metrics.pane_border_width.get());
     let border_color = to_color(if place.is_floating() { colors.accent } else { colors.pane_border });
     // A floating window's accent border goes around its tab strip too; a docked pane's side borders end at the strip, which has no frame of its own.
@@ -130,7 +130,16 @@ pub(crate) fn render_group_frame(
             content.border(border_width).border_color(border_color).when(has_tabs && place == FramePlace::Docked, gpui::Styled::border_b_0)
         })
         .child(render_title_bar(TitleBar { id: shown, title: entry.title().clone(), is_active, place }, on_press.cloned(), &theme, window, app))
-        .child(div().debug_selector(|| format!("tool-window-content-{shown}")).flex_1().min_h_0().child(entry.view().clone()));
+        .child(
+            div()
+                .debug_selector(|| format!("tool-window-content-{shown}"))
+                .flex_1()
+                .min_h_0()
+                // A control can keep a press to itself, such as the thumb of a scroll bar, so the frame hears of it first. What takes the focus itself, such as
+                // a text box, gets it after this.
+                .capture_any_mouse_down(enter_by_left)
+                .child(entry.view().clone()),
+        );
     let frame = div()
         .id(gpui::ElementId::Name(format!("tool-window-group-{}", group.id.0).into()))
         .flex()
@@ -147,18 +156,30 @@ pub(crate) fn render_group_frame(
             }
         })
         // The right button opens a menu, which gives the focus back to what had it before: the window has to have it first.
-        .capture_any_mouse_down(move |event, mouse_window, mouse_app| {
-            if event.button == MouseButton::Right && ToolWindowInUse::current(mouse_app) != Some(shown) {
-                activate(shown, &right_docking, mouse_app);
-                mouse_window.focus(&right_focus, mouse_app);
-            }
-        })
+        .capture_any_mouse_down(enter_by_right)
         // Otherwise the main window around the frame takes the focus from it at the same press.
         .on_mouse_down(MouseButton::Right, |_, mouse_window, _| mouse_window.prevent_default())
         .on_key_down(|event, _, key_app| press_key(event, key_app))
         .child(content)
         .when(has_tabs, |frame| frame.child(render_tab_strip(&titles, shown, on_press, &theme)));
     Some(frame.into_any_element())
+}
+
+/// Returns what a press of `button` does before anything under the pointer hears of it: it makes the tool window `id` of `docking` the one that the user works
+/// in, with the focus on its content, `focus`. When it is that already, nothing happens, so that the focus stays where it is in it.
+fn entering(
+    button: MouseButton,
+    id: ToolWindowId,
+    docking: &Entity<DockingService>,
+    focus: &FocusHandle,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<> {
+    let (docking, focus) = (docking.clone(), focus.clone());
+    move |event, window, app| {
+        if event.button == button && ToolWindowInUse::current(app) != Some(id) {
+            activate(id, &docking, app);
+            window.focus(&focus, app);
+        }
+    }
 }
 
 /// Makes the tool window `id` of `docking` the one that the user works in, because its frame or its content was pressed.
