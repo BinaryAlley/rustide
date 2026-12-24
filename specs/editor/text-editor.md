@@ -1189,11 +1189,12 @@ captured item. Single-pixel samples as above.
   highlighted box around other occurrences of a word (seen on one word in a capture).
 - Reference hint rows above declarations, test status hints, quick action glyphs (a small screwdriver seen left of the
   text), completion lists, error squiggles, the file health indicator's contents and code cleanup.
-- The navigation bar (DOCWELL-020). Splitting the editor is in [split-editor.md](split-editor.md).
+- The navigation bar (DOCWELL-020). Splitting the editor is in [split-editor.md](split-editor.md),
+  sticky scroll in [sticky-scroll.md](sticky-scroll.md).
 - The option that lets a single caret stand past a line's end everywhere (EDITOR-116 allows it only for column
   carets).
 - The option that makes Shift+Alt+arrows a box selection instead of column carets (EDITOR-103); drag and drop of
-  text, word wrap, visible white space, sticky scroll, line spacing options, the scroll bar's map mode, bookmarks and
+  text, word wrap, visible white space, line spacing options, the scroll bar's map mode, bookmarks and
   breakpoints; Hide Selection and Stop Hiding Current (user-defined regions); Format Document and Format Selection
   (they need language services); next and previous highlighted reference.
 - Converting a file to another encoding (how files are read and written is in [file-encodings.md](file-encodings.md));

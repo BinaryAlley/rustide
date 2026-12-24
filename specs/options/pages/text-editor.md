@@ -43,10 +43,10 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Settings > mouse click | Use modifier key: | list | Ctrl | Alt, Ctrl, Ctrl + Alt (documentation) | the key to hold for it | `editor.go-to-definition-click-modifier` (GODEF-007) |
   | Settings > mouse click | Open definition in peek view | check box | off | — | shows the definition inside the document, without going there | `editor.open-definition-in-peek-view` (PEEK-014) |
   | Settings | Enable image hover preview | check box | on | — | shows the image a piece of text names while the pointer is over it | not decided |
-  | Settings > Sticky scroll | Group the current scopes within a scrollable region of the editor window | check box | off | — | the first lines of the surrounding blocks stay at the top while scrolling | as off |
-  | Settings > Sticky scroll | Maximum sticky lines: | number | 5 | — | — | not decided |
-  | Settings > Sticky scroll | a sentence: they never take more than half of the view | text | — | — | — | — |
-  | Settings > Sticky scroll | When number of scopes exceeds the maximum: | list | Prefer inner scopes | Prefer outer scopes, Prefer inner scopes (documentation) | which lines are left out | not decided |
+  | Settings > Sticky scroll | Group the current scopes within a scrollable region of the editor window | check box | off | — | the first lines of the surrounding blocks stay at the top while scrolling | `editor.sticky-scroll` (STICKY-030) |
+  | Settings > Sticky scroll | Maximum sticky lines: | number | 5 | 1 to 100 (decision) | how many of them there are at most | `editor.maximum-sticky-lines` (STICKY-031) |
+  | Settings > Sticky scroll | a sentence: they never take more than half of the view | text | — | — | — | in our own words (STICKY-031) |
+  | Settings > Sticky scroll | When number of scopes exceeds the maximum: | list | Prefer inner scopes | Prefer outer scopes, Prefer inner scopes (documentation) | which lines are left out | `editor.sticky-lines-to-prefer` (STICKY-032) |
   | Display | View whitespace | check box | off | — | shows spaces and tabs | as off; the menu row exists (MENUBAR-031) |
   | Display | Automatically indent when word wrap is enabled | check box | on | — | — | not decided |
   | Display | View bidirectional text control characters | check box | on | — | shows characters that turn the direction of the text, with which code can be made to look like something else | not decided |
