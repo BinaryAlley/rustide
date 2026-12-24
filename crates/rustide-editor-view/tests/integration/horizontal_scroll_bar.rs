@@ -15,7 +15,7 @@ use crate::{
 const BAR: &str = "editor-horizontal-scroll-bar";
 
 /// Its thumb.
-const THUMB: &str = "editor-horizontal-scroll-thumb";
+pub(crate) const THUMB: &str = "editor-horizontal-scroll-thumb";
 
 /// The setting that says where the bar is.
 const LOCATION: &str = "editor.horizontal-scroll-bar-location";
@@ -33,7 +33,7 @@ fn wide_text() -> String {
 /// # Errors
 ///
 /// Returns why the window or the file could not be opened.
-fn wide_shell(place: &str) -> Result<SurfaceShell, String> {
+pub(crate) fn wide_shell(place: &str) -> Result<SurfaceShell, String> {
     let mut shell = SurfaceShell::new("Wide.txt", &wide_text())?;
     shell.fixture.choose_setting(LOCATION, json!(place));
     shell.draw();
@@ -46,7 +46,7 @@ fn wide_shell(place: &str) -> Result<SurfaceShell, String> {
 /// # Errors
 ///
 /// Returns why the window could not be set up or a file could not be written or opened.
-fn wide_peek_shell(is_split: bool, has_keyboard: bool) -> Result<SurfaceShell, String> {
+pub(crate) fn wide_peek_shell(is_split: bool, has_keyboard: bool) -> Result<SurfaceShell, String> {
     let (mut shell, service, _target) = peeking_shell_on("class Use { Target target; }\nclass Other;\n")?;
     let wide = shell.fixture.file("Wide.cs", format!("// first\n// second\nclass Target; // {}\n{}", "x".repeat(600), numbered_lines(200)))?;
     service.set_symbol_locations(SymbolRelation::Definition, vec![location(&wide, 3, 7, 13)]);
@@ -63,12 +63,12 @@ fn wide_peek_shell(is_split: bool, has_keyboard: bool) -> Result<SurfaceShell, S
 }
 
 /// Returns `place` moved to the right by `distance` pixels.
-fn beside(place: Point<Pixels>, distance: f32) -> Point<Pixels> {
+pub(crate) fn beside(place: Point<Pixels>, distance: f32) -> Point<Pixels> {
     point(place.x + px(distance), place.y)
 }
 
 /// Returns whether two lengths are the same, but for rounding to pixels.
-fn is_near(first: Pixels, second: Pixels) -> bool {
+pub(crate) fn is_near(first: Pixels, second: Pixels) -> bool {
     f32::from(first - second).abs() <= 1.0
 }
 
@@ -81,7 +81,7 @@ fn scroll_right(shell: &mut SurfaceShell, columns: f32) {
 }
 
 /// Returns the first line in view of the editor inside the peek view, counted from 1.
-fn first_line_inside(shell: &SurfaceShell) -> Option<u64> {
+pub(crate) fn first_line_inside(shell: &SurfaceShell) -> Option<u64> {
     peek(&shell.fixture).pointer("/editor/firstVisibleLine").and_then(Value::as_u64)
 }
 

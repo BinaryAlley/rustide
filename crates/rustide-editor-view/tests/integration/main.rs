@@ -30,6 +30,7 @@ mod peek_definition_kept_view;
 mod peek_definition_shared_with_agents;
 mod prepared_changes;
 mod reference_hints;
+mod scroll_arrows;
 mod selected_text;
 mod split_editor;
 mod split_editor_edge_cases;

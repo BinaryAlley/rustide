@@ -108,7 +108,7 @@ fn is_csharp(path: &Path) -> bool {
 /// # Errors
 ///
 /// Returns why the window or the file could not be opened.
-fn shell_with_navigation_bar() -> Result<SurfaceShell, String> {
+pub(crate) fn shell_with_navigation_bar() -> Result<SurfaceShell, String> {
     let mut shell = SurfaceShell::new("notes.txt", "notes\n")?;
     let provider = FakeNavigationProvider::new(|snapshot| NavigationOutline::new(Vec::new(), snapshot));
     shell.fixture.register_structure_provider(is_csharp, Arc::new(provider));
