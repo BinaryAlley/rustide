@@ -115,6 +115,9 @@ struct LineDrag {
 /// - It can show a tree: the owner gives it the rows that are unfolded, each with its level, and marks the cells of one column as those of a tree
 ///   ([`ListCell::in_tree`]). The arrow of a row that can be folded activates the row when it is clicked, and the owner folds it or unfolds it and gives the
 ///   list the rows that are there then. Which keys fold is up to the owner, which sees every key first.
+/// - Its rows can stand in groups inside each other: the owner gives it the rows that are shown, with a cell across all columns for each group
+///   ([`ListCell::across_the_columns`]), and says how many levels there are ([`Self::set_group_levels`]), for which the columns make room. The owner collapses
+///   and expands a group when its row is activated.
 /// - What a person sees can be read: [`Self::columns_state`], [`Self::rows_state`] and [`Self::message`] are for the owner's state.
 pub struct ColumnList<R: ListRows> {
     /// What the list is called in element ids and debug selectors, such as `error-list`.
@@ -159,6 +162,8 @@ pub struct ColumnList<R: ListRows> {
     own_row_height: Option<LogicalPixels>,
     /// Whether its rows stand in groups, so that the first heading begins behind the strip of the groups.
     has_groups: bool,
+    /// How many levels of groups stand inside each other, with their names before the columns.
+    group_levels: usize,
     /// Whether a context menu of the list is open, which has the focus then.
     is_context_menu_open: bool,
     /// The scroll position.
@@ -222,6 +227,7 @@ impl<R: ListRows> ColumnList<R> {
             message: None,
             own_row_height: None,
             has_groups: false,
+            group_levels: 0,
             is_context_menu_open: false,
             scroll: UniformListScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
@@ -286,6 +292,15 @@ impl<R: ListRows> ColumnList<R> {
     pub fn set_sorting(&mut self, sorting: Option<ColumnSorting>, context: &mut Context<'_, Self>) {
         if self.sorting != sorting {
             self.sorting = sorting;
+            context.notify();
+        }
+    }
+
+    /// Makes room before the columns and their headings for the names of `levels` levels of groups that stand inside each other (TASKLIST-038), or for none
+    /// with 0. The rows of the groups are those with a cell across all columns ([`ListCell::across_the_columns`]).
+    pub fn set_group_levels(&mut self, levels: usize, context: &mut Context<'_, Self>) {
+        if self.group_levels != levels {
+            self.group_levels = levels;
             context.notify();
         }
     }
@@ -497,7 +512,19 @@ impl<R: ListRows> ColumnList<R> {
         if self.arrangement.is_none() {
             return px(0.0);
         }
-        px(self.shown_columns().map(|column| self.width_of(column, theme).unwrap_or_else(|| self.narrowest(column.id, theme))).sum())
+        let columns: f32 = self.shown_columns().map(|column| self.width_of(column, theme).unwrap_or_else(|| self.narrowest(column.id, theme))).sum();
+        self.room_for_levels(theme) + px(columns)
+    }
+
+    /// Returns how far the columns begin behind the left edge, for the names of the groups that stand inside each other.
+    fn room_for_levels(&self, theme: &Theme) -> Pixels {
+        let after_the_first = |levels: usize| px(theme.metrics.list_nested_columns_left.get()) + px(theme.metrics.list_level_indent.get()) * levels;
+        self.group_levels.checked_sub(1).map_or(Pixels::ZERO, after_the_first)
+    }
+
+    /// Returns the empty room before the first column for the names of the groups that stand inside each other, if there are any.
+    fn render_room_for_levels(&self, theme: &Theme) -> Option<AnyElement> {
+        (self.group_levels > 0).then(|| div().flex_none().w(self.room_for_levels(theme)).into_any_element())
     }
 
     /// Returns the part of a row that holds `cells`, or the headings. It is as wide as they need, at least as wide as the list, and moved as far as the list
@@ -713,7 +740,7 @@ impl<R: ListRows> ColumnList<R> {
                     menu_context.emit(ColumnListEvent::ContextMenuRequested { key: None, position: event.position });
                 }),
             )
-            .child(div().size_full().overflow_hidden().flex().child(self.scrolled_to_the_side(needed_width, headings)))
+            .child(div().size_full().overflow_hidden().flex().child(self.scrolled_to_the_side(needed_width, self.render_room_for_levels(theme).into_iter().chain(headings))))
     }
 
     /// Returns the strip for the marks of the groups in the heading of the first column of the list `name`, with a line directly behind it. Its width is up
@@ -759,7 +786,11 @@ impl<R: ListRows> ColumnList<R> {
     /// Returns the cells of the row `key` at `position`, drawn. `is_selected` says whether the row is selected.
     fn render_cells(&self, entity: &Entity<Self>, (position, key, is_selected): (usize, R::Key, bool), theme: &Theme, window: &Window) -> Vec<AnyElement> {
         let (name, metrics) = (self.name, &theme.metrics);
-        let cells = self.with_cells((self.content.cells)(&self.rows, position)).map(|(column, cell)| {
+        let all = (self.content.cells)(&self.rows, position);
+        if let Some((column, cell)) = self.content.columns.first().zip(all.first().filter(|cell| cell.is_across_the_columns())) {
+            return vec![self.render_across_the_columns(entity, (position, key, is_selected), (column, cell), theme, window)];
+        }
+        let cells = self.with_cells(all).map(|(column, cell)| {
             let id = column.id;
             let place = self.column_box(column, theme).overflow_hidden().px(px(metrics.list_cell_inset.get()));
             let shown = match cell.shown_icon() {
@@ -786,7 +817,25 @@ impl<R: ListRows> ColumnList<R> {
             let contents = contents.children(expander).children(fold_slot).children(leading_icon).child(shown);
             place.relative().children(guide).child(contents).into_any_element()
         });
-        cells.collect()
+        self.render_room_for_levels(theme).into_iter().chain(cells).collect()
+    }
+
+    /// Returns the only cell of the row `key` at `position`, `cell` of `column`, drawn across all columns with its expander before it. `is_selected` says
+    /// whether the row is selected.
+    fn render_across_the_columns(
+        &self,
+        entity: &Entity<Self>,
+        (position, key, is_selected): (usize, R::Key, bool),
+        (column, cell): (&ListColumn, &ListCell),
+        theme: &Theme,
+        window: &Window,
+    ) -> AnyElement {
+        let (name, id, metrics) = (self.name, column.id, &theme.metrics);
+        let left = px(metrics.list_nested_expander_left.get()) + px(metrics.list_level_indent.get()) * cell.level();
+        let expander = cell.expansion().icon_name().map(|icon_name| div().flex_none().child(icon(icon_name, window)));
+        let place = div().debug_selector(move || format!("{name}-row-{position}-{id}")).h_full().flex_1().min_w_0().flex().items_center();
+        let text = self.render_text(entity, (position, key, is_selected), column, cell, theme);
+        place.pl(left).pr(px(metrics.list_cell_inset.get())).children(expander).child(text).into_any_element()
     }
 
     /// Returns the room of the arrow that folds the row `key` at `position`, with the arrow when the row can be folded. A click on it activates the row,
@@ -899,7 +948,8 @@ impl<R: ListRows> ColumnList<R> {
             return shown.flex().justify_end().child(div().debug_selector(selector).flex_none().child(styled)).into_any_element();
         }
         let shown = shown.debug_selector(selector).text_overflow(TextOverflow::Truncate(CUT_OFF_MARK.into()));
-        if text.is_empty() || !column.has_tooltip || self.is_context_menu_open {
+        let has_tooltip = column.has_tooltip || cell.is_across_the_columns();
+        if text.is_empty() || !has_tooltip || self.is_context_menu_open {
             return shown.child(styled).into_any_element();
         }
         let described = entity.clone();

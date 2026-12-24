@@ -27,6 +27,8 @@ pub struct ListCell {
     expansion: RowExpansion,
     /// Whether the row stands under the row of a group, behind the strip of the groups and with a guide at its left.
     is_under_group: bool,
+    /// Whether the cell is the only one of its row and stands across all columns.
+    is_across_the_columns: bool,
     /// How far the text is indented, as in a tree.
     level: usize,
     /// Whether the text is bold, as that of a row that stands for the rows under it.
@@ -51,6 +53,7 @@ impl ListCell {
             classifications: Vec::new(),
             expansion: RowExpansion::None,
             is_under_group: false,
+            is_across_the_columns: false,
             level: 0,
             is_bold: false,
             tree_expansion: None,
@@ -122,6 +125,15 @@ impl ListCell {
     #[must_use]
     pub const fn under_group(mut self) -> Self {
         self.is_under_group = true;
+        self
+    }
+
+    /// Returns the cell as the whole row of a group in a list whose groups stand inside each other ([`crate::ColumnList::set_group_levels`]): it is drawn
+    /// from the left edge of the list across all columns, whether its own is hidden or not, with its expander ([`Self::with_expansion`]) before the text, and
+    /// further right by its level ([`Self::at_level`]). It is the first cell of its row, and the others are not drawn (TASKLIST-038).
+    #[must_use]
+    pub const fn across_the_columns(mut self) -> Self {
+        self.is_across_the_columns = true;
         self
     }
 
@@ -206,6 +218,11 @@ impl ListCell {
         self.is_under_group
     }
 
+    /// Returns whether the cell is the only one of its row and stands across all columns.
+    pub(crate) const fn is_across_the_columns(&self) -> bool {
+        self.is_across_the_columns
+    }
+
     /// Returns how far the text is indented.
     pub(crate) const fn level(&self) -> usize {
         self.level
@@ -221,10 +238,10 @@ impl ListCell {
         self.tree_expansion
     }
 
-    /// Returns whether all that the cell shows is indented by its level, and not its text alone: the cell of a row of a tree, or a text with an icon
-    /// before it.
+    /// Returns whether all that the cell shows is indented by its level, and not its text alone: the cell of a row of a tree, one across all columns,
+    /// or a text with an icon before it.
     pub(crate) const fn is_indented_as_a_whole(&self) -> bool {
-        self.tree_expansion.is_some() || self.leading_icon.is_some()
+        self.tree_expansion.is_some() || self.leading_icon.is_some() || self.is_across_the_columns
     }
 
     /// Returns the name of the icon before the text.

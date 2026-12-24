@@ -574,6 +574,8 @@ const fn dark_metrics() -> ThemeMetrics {
         list_expander_left: LogicalPixels::new(6.0),
         list_guide_left: LogicalPixels::new(49.0),
         list_guide_width: LogicalPixels::new(4.0),
+        list_nested_expander_left: LogicalPixels::new(7.0),
+        list_nested_columns_left: LogicalPixels::new(25.0),
         list_fold_slot_width: LogicalPixels::new(14.0),
         list_leading_icon_gap: LogicalPixels::new(5.0),
         test_explorer_duration_width: LogicalPixels::new(75.0),

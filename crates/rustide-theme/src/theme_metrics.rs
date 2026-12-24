@@ -442,6 +442,12 @@ pub struct ThemeMetrics {
     pub list_guide_left: LogicalPixels,
     /// How wide that guide is (THEMEDARK-337).
     pub list_guide_width: LogicalPixels,
+    /// The space between the left edge of a list whose groups stand inside each other and the box of the expander of an outermost group, which is as large as
+    /// an icon and has the name of the group directly behind it (THEMEDARK-482).
+    pub list_nested_expander_left: LogicalPixels,
+    /// How far the columns of such a list and their headings begin behind its left edge with one level of groups. Each level more adds
+    /// [`Self::list_level_indent`] (THEMEDARK-482).
+    pub list_nested_columns_left: LogicalPixels,
     /// The room before the icon of a row in a tree, in which the arrow that folds the row stands (TESTEXP-020).
     pub list_fold_slot_width: LogicalPixels,
     /// The space between the icon before a text and that text (TESTEXP-020).
