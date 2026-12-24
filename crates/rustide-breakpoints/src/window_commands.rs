@@ -181,7 +181,7 @@ pub(crate) const fn show_command() -> Command {
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_window_commands(app: &mut App, view: &Entity<BreakpointsView>, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
     for command in LATER_COMMANDS {
-        CommandDispatcher::register(app, command, None)?;
+        CommandDispatcher::register(app, command.not_implemented(), None)?;
     }
     register_row_commands(app, view)?;
     register_selected_commands(app, view)?;
