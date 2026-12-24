@@ -4,9 +4,9 @@ use std::{cell::RefCell, collections::BTreeMap, fmt, mem, ops::Range, rc::Rc};
 
 use gpui::{
     AnyElement, App, Bounds, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Font, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollHandle, ScrollStrategy,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled, StyledText, TextOverflow, UniformListScrollHandle, Window, canvas, div, point,
-    prelude::FluentBuilder as _, px, relative, uniform_list,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, ScrollStrategy, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, StyledText, TextOverflow, UniformListScrollHandle, Window, canvas, div, point, prelude::FluentBuilder as _, px,
+    relative, uniform_list,
 };
 use rustide_commands::CommandId;
 use rustide_theme::{LogicalPixels, Theme};
@@ -15,7 +15,8 @@ use serde_json::{Map, Value, json};
 use crate::{
     ActiveTheme, ColumnArrangement, ColumnSorting, ColumnWidth, CommandDispatcher, ListCell, ListColumn, ListRows, ListSelection, RowExpansion,
     SelectionChange, SortDirection, TooltipView, dotted_line::dotted_outline, drop_in_background, editor_font, icon, list_scroll_bar::ListScrollBar,
-    pointer_capture::pointer_capture, single_line::CUT_OFF_MARK, text_measure::text_width_in_editor_font, to_color, triangle::triangle,
+    pointer_capture::pointer_capture, side_scroll::SideScroll, single_line::CUT_OFF_MARK, text_measure::text_width_in_editor_font, to_color,
+    triangle::triangle,
 };
 
 /// The icon of a filter in a heading.
@@ -170,10 +171,8 @@ pub struct ColumnList<R: ListRows> {
     scroll: UniformListScrollHandle,
     /// The scroll bar.
     scroll_bar: ListScrollBar,
-    /// The scroll position to the side.
-    side_scroll: ScrollHandle,
-    /// The scroll bar for scrolling to the side.
-    side_scroll_bar: ListScrollBar,
+    /// The scroll position to the side, with its scroll bar.
+    side_scroll: SideScroll,
 }
 
 impl<R: ListRows> fmt::Debug for ColumnListContent<R> {
@@ -231,8 +230,7 @@ impl<R: ListRows> ColumnList<R> {
             is_context_menu_open: false,
             scroll: UniformListScrollHandle::new(),
             scroll_bar: ListScrollBar::default(),
-            side_scroll: ScrollHandle::new(),
-            side_scroll_bar: ListScrollBar::horizontal(),
+            side_scroll: SideScroll::new(),
         }
     }
 
@@ -530,7 +528,7 @@ impl<R: ListRows> ColumnList<R> {
     /// Returns the part of a row that holds `cells`, or the headings. It is as wide as they need, at least as wide as the list, and moved as far as the list
     /// is scrolled to the side.
     fn scrolled_to_the_side(&self, needed_width: Pixels, cells: impl IntoIterator<Item = AnyElement>) -> Div {
-        div().relative().left(self.side_scroll.offset().x).flex_none().min_w_full().w(needed_width).h_full().flex().flex_row().children(cells)
+        div().relative().left(self.side_scroll.offset()).flex_none().min_w_full().w(needed_width).h_full().flex().flex_row().children(cells)
     }
 
     /// Returns the part of the line behind the column `column` that is in the heading `heading`, its own or the next one: the line and what is beside it.
@@ -574,17 +572,6 @@ impl<R: ListRows> ColumnList<R> {
         if self.drag.take().is_some() {
             context.emit(ColumnListEvent::WidthsChanged);
             context.notify();
-        }
-    }
-
-    /// Scrolls back to where there is something, where `needed_width` is what the widest row needs now: there can be less to scroll to than before, and a wheel
-    /// goes too far at first. The headings and the rows are drawn where the list is scrolled to, before anybody else looks at that.
-    fn stay_inside(&self, needed_width: Pixels) {
-        let offset = self.side_scroll.offset();
-        let most = (needed_width - self.side_scroll.bounds().size.width).max(px(0.0));
-        let inside = offset.x.clamp(-most, px(0.0));
-        if offset.x != inside {
-            self.side_scroll.set_offset(point(inside, offset.y));
         }
     }
 
@@ -890,7 +877,7 @@ impl<R: ListRows> ColumnList<R> {
     /// counts as wide as the window, because how wide it is now is known only after this.
     fn letters_in_view(&self, letter_width: Pixels, length: usize, window: &Window) -> Range<usize> {
         let index = |distance: Pixels| usize::from(px((distance / letter_width).max(0.0)));
-        let left = -self.side_scroll.offset().x;
+        let left = -self.side_scroll.offset();
         let end = index(left + window.viewport_size().width).saturating_add(LETTERS_AROUND).min(length);
         index(left).saturating_sub(LETTERS_AROUND).min(end)..end
     }
@@ -991,40 +978,19 @@ impl<R: ListRows> ColumnList<R> {
         let has_scroll_bar = right_inset > 0.0;
         let scroll_bar =
             has_scroll_bar.then(|| self.scroll_bar.render(&vertical, format!("{name}-scroll-bar"), |list: &mut Self| &mut list.scroll_bar, theme, context));
-        // It only knows how far one can scroll to the side. The rows and the headings read its offset.
-        let to_the_side = div()
-            .id("to-the-side")
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left_0()
-            .right(px(right_inset))
-            .overflow_x_scroll()
-            .restrict_scroll_to_axis()
-            .track_scroll(&self.side_scroll)
-            .child(div().flex_none().h(px(1.0)).w(needed_width));
+
         div()
             .id("area")
             .debug_selector(move || format!("{name}-rows"))
             .relative()
             .flex_1()
             .min_h_0()
-            .child(to_the_side)
+            .child(self.side_scroll.track(needed_width, px(right_inset)))
             .child(div().size_full().pr(px(right_inset)).child(rows))
             .child(self.scroll_bar.keep_in_step(&vertical, has_scroll_bar, context))
-            .child(self.side_scroll_bar.keep_in_step(&self.side_scroll, self.side_scroll_bar.is_needed(&self.side_scroll), context))
+            .child(self.side_scroll.keep_in_step(context))
             .children(self.render_message(theme))
             .children(scroll_bar)
-    }
-
-    /// Returns the scroll bar for scrolling to the side, if there is anything to scroll to, in a row of its own that ends where the other one begins.
-    fn render_side_scroll_bar(&self, right_inset: f32, theme: &Theme, context: &Context<'_, Self>) -> Option<Div> {
-        let name = self.name;
-        self.side_scroll_bar.is_needed(&self.side_scroll).then(|| {
-            let selector = format!("{name}-horizontal-scroll-bar");
-            let bar = self.side_scroll_bar.render(&self.side_scroll, selector, |list: &mut Self| &mut list.side_scroll_bar, theme, context);
-            div().relative().flex_none().h(px(ListScrollBar::WIDTH)).mr(px(right_inset)).child(bar)
-        })
     }
 }
 
@@ -1035,7 +1001,7 @@ impl<R: ListRows> Render for ColumnList<R> {
         let needed_width = self.needed_width(text_font.as_ref(), &theme, window);
         let has_scroll_bar = self.scroll_bar.is_needed(&self.scroll.0.borrow().base_handle);
         let right_inset = if has_scroll_bar { ListScrollBar::WIDTH } else { 0.0 };
-        self.stay_inside(needed_width);
+        self.side_scroll.stay_inside(needed_width);
         let headings = match self.look {
             ColumnListLook::Table => Some(self.render_headings((right_inset, needed_width), &theme, window, context)),
             ColumnListLook::Text => None,
@@ -1058,7 +1024,7 @@ impl<R: ListRows> Render for ColumnList<R> {
                 self.render_area((needed_width, right_inset), &theme, context)
                     .when_some(text_font, |text, font| text.font(font).text_size(px(theme.fonts.editor_size.get()))),
             )
-            .children(self.render_side_scroll_bar(right_inset, &theme, context))
+            .children(self.side_scroll.render_bar(self.name, px(right_inset), |list: &mut Self| &mut list.side_scroll.bar, &theme, context))
             .children(dragging)
     }
 }

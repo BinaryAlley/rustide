@@ -193,6 +193,7 @@ mod shared_search;
 mod shell_commands;
 mod shell_states;
 mod shown_line;
+mod side_scroll;
 mod single_line;
 mod solution_builds;
 mod solution_explorer_provider;
