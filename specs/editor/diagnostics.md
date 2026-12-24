@@ -46,7 +46,8 @@ The work comes in stages:
 - **DIAG-007** — **No false errors** (decision). A file outside a project has only errors of syntax, because nobody knows what it may refer to.
   So has every file until its solution has been loaded for the first time, and a file of a project whose core library, the one with
   `System.Object`, is not known. A project that is loaded but lacks another project or package has the errors that this
-  causes, as in a build.
+  causes, as in a build. An answer says whether it is about syntax only, and so does the state, so that nobody takes the silence
+  about the rest for a clean file (AGENTS.md rule 30).
 
 ### When it is asked for (stage 1)
 
@@ -70,7 +71,7 @@ The work comes in stages:
   - Text typed inside a piece belongs to it. Text typed directly before or behind it does not.
   - When a part of a piece is deleted, the rest keeps the line.
   - When all of a piece is deleted or replaced, its diagnostic goes at once.
-  - An empty one stays at its place. It goes when text on both sides of it is deleted in one edit.
+  - An empty one stays at its place, and text typed there comes behind it. It goes when text on both sides of it is deleted in one edit.
 - **DIAG-021** — When an answer comes, it replaces all diagnostics of the document in one frame. An answer for an older version is moved
   forward by the rule of DIAG-020 or dropped (AGENTS.md rule 25), and never takes the place of one for a newer version. Undo and Redo
   are edits like any other.
@@ -109,7 +110,7 @@ The work comes in stages:
   Text Editor > General (OPTEDITOR-001). It hides the lines and nothing else (decision): asking, the box and the state go on, so the lines
   are there at once when it is switched on again. It takes effect at once in all open editors. Agents may change it.
 - **DIAG-036** — **The state** of a document has `diagnostics`, whatever the setting says: `{ items: [{ start, end, id, severity, message,
-  helpAddress }], omittedCount, isCurrent }`, with places in bytes of the current text and in the order of DIAG-041. `helpAddress` is `null`
+  helpAddress }], omittedCount, isSyntaxOnly, isCurrent }`, with places in bytes of the current text and in the order of DIAG-041. `helpAddress` is `null`
   when there is none. The whole field is `null` until the first answer, so that an agent can tell "nothing is wrong" from "not
   known yet". `isCurrent` says whether they are the answer for the current text and for what the
   language services know now: it is `false` from an edit until the next answer (AGENTS.md rule 61).
@@ -120,12 +121,12 @@ They come with version 17 of the protocol (AGENTS.md rule 26).
 
 - **DIAG-040** — `diagnosticsRequest` has `requestId`, `path` and `version`.
 - **DIAG-041** — `diagnosticsResponse` has `requestId` and an `outcome`, whose `kind` is one of:
-  - `completed`, with `diagnostics` and `omittedCount`;
+  - `completed`, with `diagnostics`, `omittedCount` and `isSyntaxOnly` (DIAG-007);
   - `cancelled`, also for a version that the host does not have and for a document that is not open;
   - `failed`, with a `message`.
 
   Each of the `diagnostics` has `start` and `length` in UTF-16 units, `id`, `severity` (`error`, `warning` or `message`),
-  `message` and `helpAddress`, which is `null` when there is none. They come in the order of the text; of two that start at the
+  `message` and `helpAddress`, which is `null` when there is none. No field is ever left out. They come in the order of the text; of two that start at the
   same place the longer is first, then the worse, then the one whose id comes first.
   Every request is answered exactly once, a cancelled one too.
 - **DIAG-042** — **Limits** (decision). They hold on both sides: the host keeps to them, and the frontend applies them again to what it gets.
@@ -145,8 +146,9 @@ They come with version 17 of the protocol (AGENTS.md rule 26).
   not touch them.
 - **DIAG-051** — An answer replaces the live entries of its document and no others. They move with edits as the lines do (DIAG-020), and go when the
   document is closed (decision: a file that is not open has only the entries of the build).
-- **DIAG-052** — **One error, one entry** (decision). A live entry and one of the build are the same when severity, code, file and project are equal and
-  both begin on the same line of the current text (ERRORLIST-033). The text is not compared, since languages and versions of
+- **DIAG-052** — **One error, one entry** (decision). A live entry and one of the build are the same when severity, code and file are equal and
+  both begin on the same line of the current text (ERRORLIST-033). The project of a live entry is that of its file, or none when the file
+  is in several. The text is not compared, since languages and versions of
   the compiler differ. The live entry is shown, and the build's is hidden, not removed.
 - **DIAG-053** — **The build's entries give way** (decision). While a document has an answer for its current text with meaning, the entries of the build
   for it that the C# compiler made (`CS` and digits) are hidden: what the compiler says now is newer. All others stay, such as
