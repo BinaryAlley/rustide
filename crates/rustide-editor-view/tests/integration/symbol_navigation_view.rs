@@ -104,7 +104,7 @@ fn symbol_navigation_when_it_opens_a_file_should_show_the_line_in_the_middle() {
     {
         // Arrange
         let (mut shell, service) = long_shell().expect("the window can be opened");
-        let target = shell.fixture.file("Target.cs", &numbered_lines(LINES)).expect("the file can be written");
+        let target = shell.fixture.file("Target.cs", numbered_lines(LINES)).expect("the file can be written");
         service.set_symbol_locations(relation, vec![place(&target, 400), place(&target, 600)]);
 
         // Act

@@ -24,6 +24,9 @@ const CONNECTION: AgentConnectionId = AgentConnectionId::new(1);
 /// The most pieces of work that a test lets happen while it waits for the rows to be made: far more than there ever are.
 const MANY_STEPS: usize = 100_000;
 
+/// The arguments of a command, each a name and a value.
+type Arguments = [(&'static str, &'static str)];
+
 /// A shell in which `Use.cs` is open and the results window shows two places of `Earlier`. The language service holds its answers from then on.
 struct ResultsShell {
     /// The shell.
@@ -120,7 +123,7 @@ fn go_to_implementation_when_the_rows_are_being_made_should_say_so_and_keep_the_
 /// Covers GODEF-005 and GODEF-020: making the rows belongs to the request, so a change of the text and another request end it, and the results stay.
 #[test]
 fn go_to_implementation_when_the_request_is_cancelled_while_the_rows_are_made_should_leave_the_results_as_they_were() {
-    let cases: [(&str, &str, &[(&str, &str)]); 3] = [
+    let cases: [(&str, &str, &Arguments); 3] = [
         ("the text changes", "editor.insert-text", &[("text", "x")]),
         ("another request starts", "edit.go-to-definition", &[]),
         ("a definition is peeked at", "edit.peek-definition", &[]),
@@ -177,20 +180,20 @@ fn read_part_when_there_are_more_places_than_a_part_should_give_that_part_and_th
     shell.fixture.settle();
     shell.fixture.run("symbol-results.select", &[("row", "1200")]);
     let cases = [
-        ("without a part", shell.state(), 0, 1..=200),
-        ("a part in the middle", shell.part(1_199, 3), 1_199, 1_200..=1_202),
-        ("a part over the end", shell.part(1_498, 10), 1_498, 1_499..=1_500),
-        ("the most of a part", shell.part(0, 5_000), 0, 1..=1_000),
-        ("a part of nothing", shell.part(3, 0), 3, 1..=0),
-        ("a part past the end", shell.part(usize::MAX, 10), usize::MAX, 1..=0),
+        ("without a part", shell.state(), 0, (1, 200)),
+        ("a part in the middle", shell.part(1_199, 3), 1_199, (1_200, 3)),
+        ("a part over the end", shell.part(1_498, 10), 1_498, (1_499, 2)),
+        ("the most of a part", shell.part(0, 5_000), 0, (1, 1_000)),
+        ("a part of nothing", shell.part(3, 0), 3, (4, 0)),
+        ("a part past the end", shell.part(usize::MAX, 10), usize::MAX, (1, 0)),
     ];
 
-    for (case, state, first, expected) in cases {
+    for (case, state, first, (first_line, count)) in cases {
         // Act
         let given = lines(&state);
 
         // Assert
-        assert_eq!(given, expected.collect::<Vec<u64>>(), "case: {case}");
+        assert_eq!(given, (first_line..first_line + count).collect::<Vec<u64>>(), "case: {case}");
         assert_eq!((state.get("locationCount"), state.get("firstLocation")), (Some(&json!(1_500)), Some(&json!(first))), "case: {case}");
         assert_eq!((state.get("selectedRow"), state.pointer("/groups/0/count")), (Some(&json!(1_200)), Some(&json!(1_500))), "case: {case}");
     }

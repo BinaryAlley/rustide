@@ -27,9 +27,10 @@ impl GroupedResults {
     /// Groups the places of `found` by the projects of `tree`, or all under [`MISCELLANEOUS_PROJECT`] without an open solution. It looks at every file of the
     /// solution and at every place, so it is work for the background.
     pub(crate) fn new(found: &SymbolLocations, tree: Option<&SolutionTree>) -> Self {
-        let index = tree.map(|tree| (tree, tree.project_index()));
+        let index = tree.map(SolutionTree::project_index);
         let (entries, groups) = grouped_entries(&found.locations, |path| {
-            let project = index.as_ref().and_then(|(tree, projects)| tree.node(projects.project_of(path)?));
+            let node_id = index.as_ref().and_then(|projects| projects.project_of(path));
+            let project = tree.zip(node_id).and_then(|(solution, project_id)| solution.node(project_id));
             project.map_or_else(|| MISCELLANEOUS_PROJECT.to_owned(), |node| node.text().to_owned())
         });
         let (entries, groups): (Arc<[_]>, Arc<[_]>) = (Arc::from(entries), Arc::from(groups));
