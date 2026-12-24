@@ -148,13 +148,13 @@ pub(crate) fn editor_context_menu() -> Vec<MenuItem> {
 }
 
 impl EditorView {
-    /// Opens the context menu at `position` in the window after the current update, so that reading the active editor for
+    /// Opens a context menu with the rows `items` at `position` in the window after the current update, so that reading the active editor for
     /// the visibility of the menu's commands does not happen while this editor is being updated (EDCTX-003).
-    pub(crate) fn defer_open_context_menu(position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
+    pub(crate) fn defer_open_context_menu(items: Vec<MenuItem>, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
         let view = context.weak_entity();
         window.defer(context, move |deferred_window, app| {
             let Ok(press_beside) = view.update(app, |_, view_context| Self::press_beside_menus(view_context)) else { return };
-            let popup = app.new(|popup_context| MenuPopup::new(editor_context_menu(), position, deferred_window, popup_context).handing_on(press_beside));
+            let popup = app.new(|popup_context| MenuPopup::new(items, position, deferred_window, popup_context).handing_on(press_beside));
             let Ok(()) = view.update(app, |editor, view_context| {
                 let subscription = view_context.subscribe(&popup, |this, _, event: &MenuPopupEvent, popup_context| match event {
                     MenuPopupEvent::Dismissed => {

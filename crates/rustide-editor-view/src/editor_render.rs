@@ -22,6 +22,7 @@ use crate::{
     change_tracking::{FrameChangeMark, ScrollBarChangeMark, ScrollBarLayout},
     completion_commands::OPEN_LIST_KEY_CONTEXT,
     editor_commands::{KEY_CONTEXT, ZOOM_PRESET_COMMANDS},
+    editor_context_menu::editor_context_menu,
     editor_frame::{EditorFrame, Viewport},
     editor_geometry::{EditorGeometry, horizontal_thumb, marked_part},
     editor_painter::{ChangeMarkMetrics, EditorPaint, paint_editor, text_area},
@@ -386,7 +387,7 @@ impl EditorView {
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         if let Some(position) = self.pending_context_menu.take() {
-            Self::defer_open_context_menu(position, window, context);
+            Self::defer_open_context_menu(editor_context_menu(), position, window, context);
         }
         // The view may have scrolled by the wheel or the scroll bar to text the semantic pass has not classified yet.
         self.refresh_semantics(context);

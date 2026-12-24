@@ -4,17 +4,17 @@
 use std::{borrow::Cow, path::PathBuf, rc::Rc};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, ParameterKind};
+use rustide_commands::{Command, CommandArguments, CommandError, CommandId, CommandOrigin, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
 use rustide_editor::{DisplayRow, EditorModel};
 use rustide_language::{LanguageServiceError, SymbolLocation, SymbolLocations, SymbolRelation};
 use rustide_text::{ByteOffset, LineIndex, TextVersion};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, Setting, SettingsRegistry, TooltipView, icon, main_document_well, open_at_place, text_width,
-    to_color, to_pixels,
+    ActiveTheme, AgentConnections, CommandDispatcher, FileAccess, Setting, SettingsRegistry, StatusMessage, TooltipView, icon, main_document_well,
+    menu_rows_state, open_at_place, open_document, save_document, text_width, to_color, to_pixels,
 };
 use rustide_workspace::SourcePosition;
 use serde_json::{Value, json};
@@ -45,8 +45,19 @@ const PEEK_CLOSE: CommandId = CommandId::new("editor.peek-close");
 /// Moves the keyboard between the peek view and the document (PEEK-013).
 const PEEK_SWITCH_FOCUS: CommandId = CommandId::new("editor.peek-switch-focus");
 
-/// Where Esc closes the peek view: in the text of the editor inside it, whose key context has the editor's word and that of embedded editors (PEEK-012).
+/// Saves the document that has the file of the current definition open (PEEK-028).
+const PEEK_SAVE: CommandId = CommandId::new("editor.peek-save");
+/// Copies the path of the file of the current definition (PEEK-028).
+const PEEK_COPY_FULL_PATH: CommandId = CommandId::new("editor.peek-copy-full-path");
+/// Opens the folder of the file of the current definition; it does nothing yet (PEEK-028).
+const PEEK_OPEN_CONTAINING_FOLDER: CommandId = CommandId::new("editor.peek-open-containing-folder");
+
+/// Where Esc closes the peek view, and Ctrl+S saves the file that it shows: in the text of the editor inside it, whose key context has the editor's word and
+/// that of embedded editors (PEEK-012).
 const CLOSE_KEY_CONTEXT: &str = "Editor && EmbeddedEditor";
+
+/// What the command that saves the file of the peek view is called while there is no such file.
+const SAVE_LABEL: &str = "Save Peeked File";
 
 /// The input of `editor.peek-show`.
 const SHOW_PARAMETERS: &[CommandParameter] = &[CommandParameter {
@@ -168,6 +179,7 @@ pub(crate) fn register_peek_definition(app: &mut App) -> Result<(), CommandError
         },
     )?;
     register_promote(app)?;
+    register_tab_menu(app)?;
     register_set_height(app)?;
     register_on_view(
         app,
@@ -204,9 +216,51 @@ fn register_promote(app: &mut App) -> Result<(), CommandError> {
     enable_with_view(app, PEEK_PROMOTE, |_| true);
     CommandDispatcher::register(
         app,
-        Command::new(PEEK_PROMOTE, "Promote Peek View to Document").with_shortcut("Ctrl+Alt+Home").with_shortcut_context(KEY_CONTEXT),
+        Command::new(PEEK_PROMOTE, "Promote Peek View to Document")
+            .with_shortcut("Ctrl+Alt+Home")
+            .with_shortcut_context(KEY_CONTEXT)
+            .with_icon("keep-tab-open"),
         Some(promote),
     )
+}
+
+/// Registers the commands of the menu of the file's tab that nothing else has (PEEK-028).
+///
+/// # Errors
+///
+/// Returns [`CommandError::DuplicateId`] when one of the commands is already registered.
+fn register_tab_menu(app: &mut App) -> Result<(), CommandError> {
+    CommandDispatcher::set_label(
+        app,
+        PEEK_SAVE,
+        Rc::new(|label_app| peeked_file(label_app).map_or_else(|_| SAVE_LABEL.into(), |location| format!("Save {}", file_name(&location)).into())),
+    );
+    CommandDispatcher::set_enablement(
+        app,
+        PEEK_SAVE,
+        Rc::new(|enabled_app| peeked_file(enabled_app).is_ok_and(|location| open_document(enabled_app, &location.path).is_some())),
+    );
+    let save = Rc::new(|_: &CommandArguments, run_app: &mut App| {
+        let location = peeked_file(run_app)?;
+        save_document(&location.path, run_app)
+    });
+    let save_command = Command::new(PEEK_SAVE, SAVE_LABEL).with_shortcut("Ctrl+S").with_shortcut_context(CLOSE_KEY_CONTEXT).with_icon("save");
+    CommandDispatcher::register(app, save_command, Some(save))?;
+    enable_with_view(app, PEEK_COPY_FULL_PATH, |_| true);
+    let copy = Rc::new(|_: &CommandArguments, run_app: &mut App| {
+        let text = peeked_file(run_app)?.path.display().to_string();
+        run_app.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        StatusMessage::set(run_app, format!("Copied {text}"));
+        Ok(())
+    });
+    CommandDispatcher::register(app, Command::new(PEEK_COPY_FULL_PATH, "Copy Full Path").with_icon("copy"), Some(copy))?;
+    CommandDispatcher::register_placeholder(app, Command::new(PEEK_OPEN_CONTAINING_FOLDER, "Open Containing Folder"))
+}
+
+/// Returns the rows of the menu of the file's tab (PEEK-028).
+fn peek_tab_menu() -> Vec<MenuItem> {
+    let keep_open = MenuCommandRow { label: Some("Keep Tab Open"), ..MenuCommandRow::new(PEEK_PROMOTE) };
+    vec![MenuItem::Command(PEEK_SAVE), MenuItem::Command(PEEK_COPY_FULL_PATH), MenuItem::Command(PEEK_OPEN_CONTAINING_FOLDER), MenuItem::CommandRow(keep_open)]
 }
 
 /// Registers the command that sets the height of the peek view, which a drag of an edge runs too (PEEK-027).
@@ -259,6 +313,23 @@ fn enable_with_view(app: &mut App, id: CommandId, is_enabled: fn(&PeekSession) -
 /// Returns the editor of the active document, whose peek view the commands act on, or why there is none.
 fn peek_host(app: &App) -> Result<Entity<EditorView>, String> {
     document_editor(None, app)
+}
+
+/// Returns the place of the definition that the peek view of the active document shows.
+///
+/// # Errors
+///
+/// Returns that there is no such view.
+fn peeked_file(app: &App) -> Result<SymbolLocation, String> {
+    let host = peek_host(app)?;
+    let session = host.read(app).peek.as_ref().ok_or_else(|| NO_PEEK_VIEW.to_owned())?;
+    session.entries.get(session.current).map(|entry| entry.location.clone()).ok_or_else(|| NO_PEEK_VIEW.to_owned())
+}
+
+/// Opens the menu of the file's tab where `event` pressed it (PEEK-028).
+fn open_tab_menu(event: &MouseDownEvent, window: &mut Window, app: &mut App) {
+    let Ok(host) = peek_host(app) else { return };
+    app.update_entity(&host, |_, context| EditorView::defer_open_context_menu(peek_tab_menu(), event.position, window, context));
 }
 
 impl EditorView {
@@ -523,6 +594,7 @@ impl EditorView {
             "pane": self.embedded_pane().map(SplitPane::name),
             "current": session.current.saturating_add(1),
             "entries": entries,
+            "tabMenu": menu_rows_state(&peek_tab_menu(), app),
             "editor": session.entries.get(session.current).map(|entry| entry.editor.read(app).inside_state()),
         }))
     }
@@ -620,6 +692,7 @@ fn render_file_tab(shown: &PeekStrip, theme: &Theme, window: &Window) -> AnyElem
         .border_color(to_color(colors.embedded_editor_frame))
         .text_color(to_color(colors.peek_tab_text))
         .tooltip(TooltipView::builder(shown.path.clone()))
+        .on_mouse_down(MouseButton::Right, open_tab_menu)
         .child(shown.file.clone())
         .children(buttons)
         .into_any_element()

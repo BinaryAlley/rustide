@@ -14,7 +14,7 @@ use crate::{
     CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentFocus, DocumentWell, ExitWork, FileAccess, NavigationService, PathDialog,
     SolutionService, StateRegistry, StatusMessage, TabLayout,
     changed_files::{changed_files, save_changed_files, save_changed_files_only},
-    document_editors::{editor_for, set_main_document_well},
+    document_editors::{editor_for, open_document, set_main_document_well},
     options_window::OptionsWindow,
     register_exit_work,
     save_service::{SaveService, changed_documents},
@@ -353,6 +353,18 @@ pub fn save_changed_documents(documents: &Entity<DocumentWell>, app: &mut App) -
     let entries = changed_documents(documents, app);
     let extra = save_changed_files(app);
     save_entries_and_files(&entries, extra, app)
+}
+
+/// Starts saving the open document at `path` when it has unsaved changes, as Save does for the active document (FILECMD-021, FILECMD-024), for a feature that
+/// shows the file of another document, such as a peek view (PEEK-028). The status bar shows how it went.
+///
+/// # Errors
+///
+/// Returns why nothing is saved: no document at `path` is open, or it is closed to the agent that wants this.
+pub fn save_document(path: &Path, app: &mut App) -> Result<(), String> {
+    let entry = open_document(app, path).ok_or_else(|| DocumentError::NotOpen { path: path.display().to_string() }.to_string())?;
+    let changed: Vec<DocumentEntry> = Some(entry).filter(|open| open.is_dirty(app)).into_iter().collect();
+    start_saving_with(&changed, &[], Vec::new(), app)
 }
 
 /// Starts saving `entries` and the changed files `files` of other features, whose saving those have started as `extra`, and reports what the access of

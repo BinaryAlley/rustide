@@ -54,12 +54,12 @@ fn change_in_a_tab(fixture: &EditorFixture, target: &Path, source: &str, text: &
 
 /// Returns the rows of the menu, as the state of the active document lists them.
 fn rows(fixture: &EditorFixture) -> Vec<Value> {
-    peek(fixture)["tabMenu"].as_array().cloned().unwrap_or_default()
+    peek(fixture).get("tabMenu").and_then(Value::as_array).cloned().unwrap_or_default()
 }
 
 /// Returns whether a context menu of the active document is open.
 fn is_menu_open(shell: &SurfaceShell) -> bool {
-    shell.fixture.state()["isContextMenuOpen"] == json!(true)
+    shell.fixture.state().get("isContextMenuOpen") == Some(&json!(true))
 }
 
 /// Covers PEEK-028 and AGENTS.md rule 61: the four rows, without separators, with the name of the file, the keys and the icons.
@@ -109,7 +109,8 @@ fn tab_menu_when_the_tab_is_pressed_with_the_right_button_should_open_until_esca
 
         // Assert
         assert!(is_open, "split: {is_split}");
-        assert!((menu.left() - pressed.x).abs() < px(3.0) && (menu.top() - pressed.y).abs() < px(3.0), "split: {is_split}: {menu:?} at {pressed:?}");
+        let is_beside = menu.left() <= pressed.x && pressed.x <= menu.right() && (menu.top() - pressed.y).abs() < px(3.0);
+        assert!(is_beside, "split: {is_split}: at the pointer, moved to the left as far as the window needs: {menu:?} at {pressed:?}");
         assert_eq!(row_count, 4, "split: {is_split}: the rows of this menu, not those of the text");
         assert!(!is_menu_open(&shell), "split: {is_split}: Esc closes the menu");
         assert!(peek(&shell.fixture).is_object(), "split: {is_split}: and leaves the view");
