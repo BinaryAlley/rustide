@@ -75,7 +75,7 @@ fn added_in_rows(state: &Value) -> Vec<&'static str> {
     ADDED_FOLDERS.into_iter().filter(|name| rows.iter().any(|row| row.get("text") == Some(&json!(name)))).collect()
 }
 
-/// Returns whether `state` says that the rows are from before the latest change of the solution.
+/// Returns whether `state` says that the rows of a changed solution are being worked out.
 fn is_following(state: &Value) -> Option<bool> {
     state.get("isFollowingSolution").and_then(Value::as_bool)
 }
@@ -131,7 +131,7 @@ fn follow_when_few_nodes_are_expanded_should_show_the_new_rows_at_once() {
 
     // Assert
     assert!(seen.iter().all(|(in_solution, in_rows, _)| in_solution == in_rows), "steps: {seen:?}");
-    assert!(seen.iter().any(|(_, in_rows, following)| in_rows.is_empty() && *following == Some(true)), "the solution's tree is being built: {seen:?}");
+    assert!(seen.iter().all(|(.., following)| *following == Some(false)), "no rows are built in the background: {seen:?}");
     assert_eq!(seen.last(), Some(&(vec!["Added1"], vec!["Added1"], Some(false))));
 }
 

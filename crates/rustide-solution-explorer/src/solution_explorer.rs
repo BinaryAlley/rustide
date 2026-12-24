@@ -248,7 +248,7 @@ impl SolutionExplorer {
         if let Err(id) = StateRegistry::register_long(
             app,
             "solution-explorer.tree",
-            "The Solution Explorer: its toolbar buttons, which of them do not fit and whether the bar with those is open, its search box, its visible rows from firstRow on out of rowCount, the selected node with its row, that node's context menu, whether nodes are still being expanded, and whether the rows are still those from before the latest change of the solution.",
+            "The Solution Explorer: its toolbar buttons, which of them do not fit and whether the bar with those is open, its search box, its visible rows from firstRow on out of rowCount, the selected node with its row, that node's context menu, whether nodes are still being expanded, and whether the rows of a changed solution are still being worked out.",
             Rc::new(move |reader_app: &App, part: StatePart| shown.read(reader_app).state(part, reader_app)),
         ) {
             tracing::warn!(id, "the Solution Explorer's state is already registered");
@@ -821,7 +821,7 @@ impl SolutionExplorer {
             "contextMenu": selected.map(|(shown, node_id)| menu_rows_state(&self.context_menu_for(shown, node_id, app), app)),
             "isContextMenuOpen": self.context_menu.is_some(),
             "isExpandingDescendants": self.expanding.is_some(),
-            "isFollowingSolution": self.is_following_solution(app),
+            "isFollowingSolution": self.following.is_some(),
         })
     }
 

@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use gpui::{App, Context, Task};
+use gpui::{Context, Task};
 use rustide_user_interface::{BackgroundDrop, drop_in_background};
-use rustide_workspace::{SolutionSession, SolutionTree};
+use rustide_workspace::SolutionTree;
 
 use crate::{SolutionExplorer, explorer_tree::ExplorerTree, shown_tree::ShownTree, visible_rows::VisibleRows};
 
@@ -94,11 +94,5 @@ impl SolutionExplorer {
             self.select_new_item(context);
         }
         self.refresh_sources(context);
-    }
-
-    /// Returns whether the solution has changed since the snapshot whose nodes are shown (SETREE-044): the next one, or its rows, are still being built.
-    pub(crate) fn is_following_solution(&self, app: &App) -> bool {
-        let shown_version = self.full_tree.as_ref().map(|full_tree| full_tree.solution_tree().version());
-        self.solution.read(app).session().map(SolutionSession::version) != shown_version
     }
 }

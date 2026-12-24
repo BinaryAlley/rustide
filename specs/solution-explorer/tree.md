@@ -232,7 +232,7 @@ Examples in this spec use a neutral solution: `SampleSolution` with a web projec
     mixed.
   - When the solution changes again before the rows are complete, they are given up, and those of the latest change follow.
   - What is expanded, collapsed and selected meanwhile stays, and so does how far the tree is scrolled.
-  - The state says with `isFollowingSolution` that the rows are still those from before the latest change.
+  - The state says with `isFollowingSolution` that the rows of a changed solution are being worked out.
 
 ## Icons
 
