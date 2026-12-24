@@ -164,6 +164,27 @@ fn map_offset_when_the_output_was_emptied_should_stay_inside_the_text() {
     assert!(mapped.is_none_or(|offset| offset <= shell.line(0).end), "the offset is now {mapped:?}");
 }
 
+/// Covers QUICKFIND-036 and AGENTS.md rule 25: a text that begins anew, after the one before went away while nobody followed it, does not know the versions of
+/// that one.
+#[test]
+fn map_offset_when_the_text_began_anew_should_refuse_the_versions_before() {
+    // Arrange
+    let (mut shell, output) = SurfaceShell::with_lines(numbered(50)).expect("the shell can be set up");
+    let (version, place) = (shell.version(), shell.line(40).start);
+    shell.blur();
+    drop(output.clear());
+    shell.shell.settle();
+    output.append([plain("new")]);
+    shell.update(put_box);
+
+    // Act
+    let mapped = shell.read(|surface, app| surface.map_offset(place, version, Bias::Left, app));
+
+    // Assert
+    assert_eq!(shell.text().as_deref(), Some("new"));
+    assert_eq!(mapped, None);
+}
+
 /// Covers QUICKFIND-036: going to a match selects it, brings it into view and ends following the last line, so that lines that arrive move nothing.
 #[test]
 fn select_range_when_the_output_follows_its_end_should_show_the_range_and_stop_following() {

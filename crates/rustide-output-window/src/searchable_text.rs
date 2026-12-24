@@ -2,7 +2,7 @@
 
 use std::{mem, ops::Range};
 
-use rustide_editor::DisplayMap;
+use rustide_editor::{DisplayMap, TextMarks};
 use rustide_text::{Bias, ByteOffset, EditedText, LineIndex, TextBuffer, TextChange, TextEdit, TextError, TextSnapshot, TextVersion};
 use rustide_user_interface::{MarkedText, OutputPlace};
 use rustide_workspace::{OUTPUT_TAB_SIZE, OutputSnapshot};
@@ -16,6 +16,8 @@ use rustide_workspace::{OUTPUT_TAB_SIZE, OutputSnapshot};
 pub(crate) struct SearchableText {
     /// The text.
     buffer: TextBuffer,
+    /// The version that it began with. Those before it were of a text that this one does not come from.
+    first_version: TextVersion,
     /// The lines of it.
     lines: OutputSnapshot,
     /// The output that they are from, or `None` before the first one.
@@ -38,8 +40,10 @@ pub(crate) struct NextText {
 impl SearchableText {
     /// Creates a text without lines whose version is later than `last`, the one of the text before it.
     pub(crate) fn after(last: TextVersion) -> Self {
+        let first_version = last.next();
         Self {
-            buffer: TextBuffer::from_snapshot(TextSnapshot::new("", last.next())),
+            buffer: TextBuffer::from_snapshot(TextSnapshot::new("", first_version)),
+            first_version,
             lines: OutputSnapshot::default(),
             output: None,
             rows: DisplayMap::new(1, []),
@@ -129,7 +133,7 @@ impl MarkedText for SearchableText {
     }
 
     fn offset_now(&self, offset: ByteOffset, version: TextVersion, bias: Bias) -> Option<ByteOffset> {
-        self.buffer.map_offset(offset, version, bias).ok()
+        if version < self.first_version { None } else { self.buffer.map_offset(offset, version, bias).ok() }
     }
 
     fn display_map(&self) -> &DisplayMap {
@@ -138,6 +142,10 @@ impl MarkedText for SearchableText {
 
     fn tab_size(&self) -> usize {
         OUTPUT_TAB_SIZE
+    }
+
+    fn knows(&self, marks: &TextMarks) -> bool {
+        (self.first_version..=self.version()).contains(&marks.version())
     }
 }
 
