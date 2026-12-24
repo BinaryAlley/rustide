@@ -11,7 +11,7 @@ use gpui::{ClipboardItem, Modifiers, TestAppContext, VisualTestContext, Window};
 use rustide::{Workbench, main_window_bounds, open_main_window};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_git::GitServiceOptions;
-use rustide_user_interface::{CommandDispatcher, LanguageHost, SolutionService, StateRegistry};
+use rustide_user_interface::{CommandDispatcher, LanguageHost, SolutionService, SolutionState, StateRegistry};
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 
@@ -36,7 +36,10 @@ pub(crate) enum Place {
     Nowhere,
 }
 
-/// The workbench with an empty solution open, its main window, and a folder of files to open in it.
+/// The folder in [`EditShell::folder`] that stands for what belongs to this computer. The key that marks what Rustide remembers of the solution is there.
+pub(crate) const COMPUTER_FOLDER: &str = "computer";
+
+/// The workbench with an empty solution open, its main window, and a folder of files to open in it. It remembers things about the solution, as Rustide does.
 pub(crate) struct EditShell {
     /// The application.
     pub(crate) context: TestAppContext,
@@ -67,8 +70,11 @@ impl EditShell {
     pub(crate) fn with_solution(solution_text: &str, git_options: GitServiceOptions) -> Result<Self, Box<dyn Error>> {
         let context = TestAppContext::single();
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
-        let workbench = context.update(|app| Workbench::create_with_git(app, options, git_options))?;
         let folder = tempfile::tempdir()?;
+        let workbench = context.update(|app| {
+            SolutionState::start(app, Some(folder.path().join(COMPUTER_FOLDER)));
+            Workbench::create_with_git(app, options, git_options)
+        })?;
         let solution = folder.path().join("Sample.slnx");
         fs::write(&solution, solution_text)?;
         let (signal, loaded) = async_channel::bounded::<()>(1);

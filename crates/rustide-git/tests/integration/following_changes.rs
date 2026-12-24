@@ -165,6 +165,28 @@ fn changed_when_only_ignored_folders_changed_should_not_read() {
     assert_eq!((after_output, after_both), (false, true));
 }
 
+/// Covers SOLSTATE-002: what Rustide itself remembers beside the solution is no change by somebody else, also right after the folder was made, when the last
+/// read did not know yet that it is ignored.
+#[test]
+fn changed_when_only_the_folder_of_remembered_things_changed_should_not_read() {
+    // Arrange
+    let snapshot = sample_snapshot();
+    let shell = GitShell::with_snapshot(&snapshot).expect("the repository is read");
+    let folder = snapshot.top_folder.join(".rt");
+    let written = [folder.clone(), folder.join(".gitignore"), folder.join("Shop.slnx"), folder.join("Shop.slnx").join("builds").join("a.json")];
+
+    // Act
+    shell.changes.changed(written.clone());
+    shell.pass(Duration::from_secs(5));
+    let after_remembering = shell.next_read().is_some();
+    shell.changes.changed(written.into_iter().chain([snapshot.top_folder.join(".rtf").join("a.txt")]));
+    shell.pass(PAUSE);
+    let after_both = shell.next_read().is_some();
+
+    // Assert
+    assert_eq!((after_remembering, after_both), (false, true));
+}
+
 /// Covers GITBASE-017.
 #[test]
 fn changes_lost_when_reported_should_read_the_whole_state() {

@@ -529,3 +529,33 @@ fn add_items_when_no_loaded_project_takes_them_should_change_nothing() {
         assert_eq!(session, before, "case: {case}");
     }
 }
+
+/// Covers SOLSTATE-002: the folder in which Rustide remembers things does not show, whether the solution file names something in it or a project beside it
+/// takes every file there is.
+#[test]
+fn build_tree_when_something_is_in_the_folder_of_remembered_things_should_not_show_it() {
+    // Arrange
+    let text = r#"<Solution>
+  <Folder Name="/Items/"><File Path=".rt/Shop.slnx/documents.json" /><File Path="notes.txt" /><File Path=".rtf/more.txt" /></Folder>
+  <Project Path="Shop.csproj" />
+</Solution>"#;
+    let solution_path = Path::new("/solutions/Shop.slnx");
+    let mut session = SolutionSession::new(SolutionFile::parse(solution_path, text).expect("the solution is valid"));
+    let files = [".rt/.gitignore", ".rt/Shop.slnx/builds/a.json", "Cart.cs"].map(|file| resolve_path(Path::new("/solutions"), file));
+    let project = project_of(&files.each_ref().map(PathBuf::as_path));
+
+    // Act
+    let is_known = session
+        .apply_project_outcome(&resolve_path(Path::new("/solutions"), "Shop.csproj"), ProjectEvaluationOutcome::Evaluated { project: Box::new(project) });
+
+    // Assert
+    let tree = session.build_tree();
+    let [items, shown] = ["Items", "Shop"].map(|name| {
+        let root = tree.node(tree.root()).expect("the tree has a root");
+        let found = root.children().iter().copied().find(|child| tree.node(*child).is_some_and(|node| node.text() == name));
+        child_texts(&tree, found.expect("the node is in the tree"))
+    });
+    assert!(is_known);
+    assert_eq!(items, ["more.txt", "notes.txt"]);
+    assert_eq!(shown, ["Dependencies", "Cart.cs"]);
+}

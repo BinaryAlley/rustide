@@ -46,7 +46,9 @@ impl RustideProcess {
         command.args([OsString::from("mcp"), OsString::from("--solution"), repository.path("Shop.slnx").into()]);
         repository.prepare(command.env("RUSTIDE_DOTNET", "this-program-does-not-exist-anywhere"));
         let configuration = command.get_envs().find(|(name, _)| *name == "XDG_CONFIG_HOME").and_then(|(_, value)| value).map(PathBuf::from);
-        write_settings(&configuration.ok_or_else(|| io::Error::other("the configuration has no folder of its own"))?, &json!({ "mcp.enabled": true }))?;
+        let own_folder = configuration.ok_or_else(|| io::Error::other("the configuration has no folder of its own"))?;
+        write_settings(&own_folder, &json!({ "mcp.enabled": true }))?;
+        command.env("XDG_STATE_HOME", own_folder);
         let mut process = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let (Some(input), Some(output)) = (process.stdin.take(), process.stdout.take()) else { return Err(io::Error::other("the streams are piped")) };
         let mut rustide = Self { process, input, output: BufReader::new(output), request_count: 0 };

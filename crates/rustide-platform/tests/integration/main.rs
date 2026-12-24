@@ -14,6 +14,7 @@ mod free_memory;
 mod free_space;
 mod hidden_folder;
 mod local_connection;
+mod local_state_folder;
 #[cfg(windows)]
 mod named_files;
 mod new_file_bytes;

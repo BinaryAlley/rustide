@@ -1,23 +1,27 @@
 //! Hostile-input tests for [`rustide_workspace::SolutionFile`], [`rustide_workspace::LanguageHostClient`], [`rustide_workspace::NavigationHistory`],
-//! [`rustide_workspace::SearchQuery`], [`rustide_workspace::SettingsFile`] and [`rustide_workspace::DebugSession`]: solution files, host output, places,
-//! search texts, settings files and debugger events that no well-behaved tool, editor or user produces.
+//! [`rustide_workspace::SearchQuery`], [`rustide_workspace::SettingsFile`], [`rustide_workspace::DebugSession`] and [`rustide_workspace::SolutionStateFolder`]:
+//! solution files, host output, places, search texts, settings files, debugger events and things remembered about a solution that no well-behaved tool, editor
+//! or user produces.
 
 use std::{
     collections::BTreeMap,
     fmt::Write,
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, mpsc},
+    thread,
+    time::Duration,
 };
 
 use rustide_debug_adapter::{DebugAdapterEvent, DebuggedThreadId, LaunchRequest, OutputCategory, PauseReason, fixtures::FakeDebugAdapter};
 use rustide_host_protocol::{ClassifyOutcome, ClassifyRequest, ClassifyResponse, MessageFromHost, MessageToHost, PROTOCOL_VERSION, Utf16Offset};
+use rustide_testkit::link_folder;
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_workspace::{
     DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, EntryPlace, ErrorList, ErrorListEntry, LanguageHostEvent, NavigationHistory,
-    NavigationPlace, OutputEntry, OutputLimits, OutputText, SearchQuery, SearchedTree, SettingsFile, SettingsFileError, Severity, SolutionFile, SourcePosition,
-    WorkspaceError,
-    fixtures::{FakeLanguageHost, SampleSolutionLoad},
+    NavigationPlace, OutputEntry, OutputLimits, OutputText, SearchQuery, SearchedTree, SettingsFile, SettingsFileError, Severity, SolutionFile,
+    SolutionStateError, SolutionStateFolder, SourcePosition, StateFileName, WorkspaceError,
+    fixtures::{FakeLanguageHost, SampleSolutionLoad, SolutionOnDisk},
 };
 use serde_json::{Map, Value, json};
 
@@ -612,4 +616,494 @@ fn handle_event_when_the_debugger_reports_what_cannot_be_should_stay_in_a_report
     assert_eq!(pause_count, 2);
     assert_eq!(session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: Some(i64::MIN) }));
     assert!(events.contains(&DebugSessionEvent::Output { category: OutputCategory::StandardOutput, text: long_line }), "the long line is handed on at the end");
+}
+
+/// Where the key is in the folder of [`SolutionOnDisk`] that stands for this computer.
+const STATE_KEY: &str = "Computer/Rustide/solution-folder.key";
+
+/// A file that Rustide has remembered, for [`SolutionOnDisk`].
+const STATE_FILE: &str = "Shop/.rt/Shop.slnx/builds/a.json";
+
+/// Returns the name by which [`STATE_FILE`] is read and written.
+fn state_file() -> StateFileName {
+    SolutionOnDisk::state_name("builds/a.json")
+}
+
+/// Returns a solution for which Rustide has remembered `content` in [`STATE_FILE`].
+fn solution_with_state(content: &[u8]) -> SolutionOnDisk {
+    let files = SolutionOnDisk::new();
+    files.remember("builds/a.json", content);
+    files
+}
+
+/// Covers SOLSTATE-005, "damaged, cut off": no part of a file is believed, and neither is one in which a single bit differs, in the mark or after it.
+#[test]
+fn read_when_a_remembered_file_is_damaged_should_find_nothing() {
+    // Arrange
+    let content = b"{\"kind\":\"build\",\"format\":1}\n";
+    let files = solution_with_state(content);
+    let intact = fs::read(files.path(STATE_FILE)).expect("the file was written");
+    let mut cases: Vec<(String, Vec<u8>)> = (0..intact.len()).map(|length| (format!("cut after {length} bytes"), intact[..length].to_vec())).collect();
+    for index in 0..intact.len() {
+        let mut changed = intact.clone();
+        changed[index] ^= 1;
+        cases.push((format!("another byte at {index}"), changed));
+    }
+    let (mark, rest) = intact.split_at(intact.len() - content.len());
+    let text = String::from_utf8_lossy(&intact).into_owned();
+    cases.extend([
+        ("a line more".to_owned(), [&intact[..], b"\n"].concat()),
+        ("a NUL more".to_owned(), [&intact[..], b"\0"].concat()),
+        ("a byte order mark".to_owned(), ["\u{feff}".as_bytes(), &intact].concat()),
+        ("an empty line first".to_owned(), [b"\n", &intact[..]].concat()),
+        ("the line endings of another system".to_owned(), text.replace('\n', "\r\n").into_bytes()),
+        ("UTF-16".to_owned(), text.encode_utf16().flat_map(u16::to_le_bytes).collect()),
+        ("twice".to_owned(), intact.repeat(2)),
+        ("the mark twice".to_owned(), [mark, mark, rest].concat()),
+        ("zeros of the same length".to_owned(), vec![0; intact.len()]),
+        ("a first line without an end".to_owned(), vec![b'0'; 16 * 1_048_576]),
+        ("32 MB of line endings".to_owned(), vec![b'\n'; 32 * 1_048_576]),
+    ]);
+
+    for (case, bytes) in cases {
+        files.write(STATE_FILE, &bytes);
+
+        // Act
+        let read = files.state_folder().read(&state_file());
+
+        // Assert
+        assert!(read.is_none(), "case: {case}");
+    }
+    files.write(STATE_FILE, &intact);
+    assert_eq!(files.state_folder().read(&state_file()).as_deref(), Some(&content[..]), "the undamaged file is believed");
+}
+
+/// Covers SOLSTATE-005, "a solution from somebody else": whatever comes with it counts as not there, also when the sender's own key comes along, and Rustide
+/// remembers as usual from then on.
+#[test]
+fn read_when_the_solution_comes_from_another_computer_should_believe_nothing_and_begin_anew() {
+    for has_key_of_its_own in [false, true] {
+        // Arrange
+        let sender = solution_with_state(b"forged");
+        let files = SolutionOnDisk::new();
+        if has_key_of_its_own {
+            files.state_folder().write(&StateFileName::try_new("documents.json").expect("the name stays"), b"{}").expect("the folder is writable");
+        }
+        let (forged, foreign_key) = (fs::read(sender.path(STATE_FILE)).expect("it was written"), fs::read(sender.path(STATE_KEY)).expect("it was made"));
+        files.write(STATE_FILE, &forged);
+        for place in ["Shop/.rt", "Shop/.rt/Shop.slnx", "Shop/.rt/Shop.slnx/builds", "Shop"] {
+            files.write(&format!("{place}/solution-folder.key"), &foreign_key);
+        }
+
+        // Act
+        let read = files.state_folder().read(&state_file());
+
+        // Assert
+        assert_eq!(read, None, "this computer had a key: {has_key_of_its_own}");
+        assert_eq!(files.state_folder().write(&state_file(), b"own"), Ok(()));
+        assert_eq!(files.state_folder().read(&state_file()).as_deref(), Some(&b"own"[..]));
+        files.write(STATE_FILE, &forged);
+        assert_eq!(files.state_folder().read(&state_file()), None, "this computer had a key: {has_key_of_its_own}");
+    }
+}
+
+/// Covers SOLSTATE-005 for marks that anybody can make: the plain checksum, and those for a key that is empty or all zeros.
+#[test]
+fn read_when_a_mark_can_be_made_without_the_key_should_find_nothing() {
+    // Arrange
+    let marks = [
+        ("SHA-256 of nothing", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+        ("HMAC-SHA-256 of the line that says what it is for, without a key", "eb5ad2bb3d1d2031407042e3715c2a4d7a840a656badb1657c1630be4ab3690d"),
+        ("HMAC-SHA-256 of nothing without a key", "b613679a0814d9ec772f95d778c35fc5ff1697c493715653c6c712144292c5ad"),
+        ("SHA-256 of the line that says what it is for", "79ce453c560574896aad48c9a421e960ce7c25fa4661e8ff295c55ed6c2308da"),
+        ("zeros", "0000000000000000000000000000000000000000000000000000000000000000"),
+        ("nothing", ""),
+    ];
+
+    for (case, mark) in marks {
+        for (files, has_key) in [(solution_with_state(b"{}"), true), (SolutionOnDisk::new(), false)] {
+            files.write(STATE_FILE, format!("{mark}\n"));
+
+            // Act
+            let read = files.state_folder().read(&state_file());
+
+            // Assert
+            assert_eq!(read, None, "case: {case}, there is a key: {has_key}");
+        }
+    }
+}
+
+/// Covers SOLSTATE-005 for the keyed checksums that stand in the folder instead of values that somebody else may choose, such as that of a variable: nobody can
+/// turn one into the mark of a file whose content is that value.
+#[test]
+fn read_when_the_mark_is_the_keyed_checksum_of_the_content_should_find_nothing() {
+    // Arrange
+    let files = solution_with_state(b"{}");
+    let value = "{\"kind\":\"build\",\"format\":1}";
+    let checksum = files.state_folder().keyed_checksum(value.as_bytes()).expect("there is a key");
+    files.write(STATE_FILE, format!("{checksum}\n{value}"));
+
+    // Act
+    let read = files.state_folder().read(&state_file());
+
+    // Assert
+    assert_eq!(read, None);
+}
+
+/// Covers ADR 0007, point 5, "Without a usable key": one that a power cut or somebody else damaged is replaced, and nothing is believed that was marked with
+/// what is left of it. The marks are right for what is left: HMAC-SHA-256 fills short keys up with zeros, so it gives the same for keys that differ only in
+/// those.
+#[test]
+fn read_when_the_key_is_damaged_should_believe_nothing_and_make_a_new_one() {
+    // Arrange
+    let key_of = |length: usize| [vec![0x0B; 20], vec![0; length - 20]].concat();
+    let for_this = "0869394553cc173a970607af6239ebac01a6d7a33751eb162593881d7ba8bdb6\nHi There";
+    let for_zeros = "eb5ad2bb3d1d2031407042e3715c2a4d7a840a656badb1657c1630be4ab3690d\n";
+    let cases = [
+        ("empty", Vec::new(), for_zeros),
+        ("one zero", vec![0], for_zeros),
+        ("as many zeros as it should have bytes", vec![0; 32], for_zeros),
+        ("cut off", key_of(20), for_this),
+        ("a byte short", key_of(31), for_this),
+        ("a byte too long", key_of(33), for_this),
+        ("32 MB of zeros", vec![0; 32 * 1_048_576], for_zeros),
+    ];
+
+    for (case, key, marked) in cases {
+        let files = SolutionOnDisk::new();
+        files.write(STATE_KEY, &key);
+        files.write(STATE_FILE, marked);
+
+        // Act
+        let read = files.state_folder().read(&state_file());
+
+        // Assert
+        assert_eq!(read, None, "case: {case}");
+        assert_eq!(files.state_folder().write(&state_file(), b"new"), Ok(()), "case: {case}");
+        assert_eq!(files.state_folder().read(&state_file()).as_deref(), Some(&b"new"[..]), "case: {case}");
+        let new_key = fs::read(files.path(STATE_KEY)).expect("there is a key");
+        assert_eq!(new_key.len(), 32, "case: {case}");
+        assert!(new_key != key, "case: {case}");
+    }
+}
+
+/// Covers ADR 0007, points 5 and 8: without any way to a key nothing is remembered, and what is in the way is not removed.
+#[test]
+fn write_when_the_key_cannot_be_read_should_fail_and_remember_nothing() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    files.write(&format!("{STATE_KEY}/notes.txt"), "mine");
+    files.write(STATE_FILE, "eb5ad2bb3d1d2031407042e3715c2a4d7a840a656badb1657c1630be4ab3690d\n");
+
+    // Act
+    let written = files.state_folder().write(&StateFileName::try_new("documents.json").expect("the name stays"), b"{}");
+
+    // Assert
+    assert!(matches!(written, Err(SolutionStateError::Unwritable { .. })), "{written:?}");
+    assert_eq!(files.state_folder().read(&state_file()), None);
+    assert_eq!(files.state_folder().keyed_checksum(b"abc"), None);
+    assert!(!files.path("Shop/.rt/Shop.slnx/documents.json").exists(), "a file without a mark that fits is left");
+    assert_eq!(fs::read_to_string(files.path(&format!("{STATE_KEY}/notes.txt"))).ok().as_deref(), Some("mine"));
+}
+
+/// Does everything that a feature can do with [`STATE_FILE`] and returns what that gave.
+fn use_state_file(state: &SolutionStateFolder) -> (Option<Vec<u8>>, Vec<StateFileName>, Result<(), SolutionStateError>, String) {
+    let [folder, void] = ["builds", "builds/a.void.json"].map(SolutionOnDisk::state_name);
+    let (read, listed) = (state.read(&state_file()), state.files_in(&folder));
+    let written = state.write(&state_file(), b"written through the link");
+    let renamed = state.rename(&state_file(), &void);
+    let removed = [state.remove(&state_file()), state.remove(&void)];
+    (read, listed, written, format!("{renamed:?} {removed:?}"))
+}
+
+/// Covers SOLSTATE-009: a solution from somebody else brings a link to a folder of the user. Nothing there is read, listed, written, renamed or deleted, not
+/// even what this computer has marked. On Windows the links are junctions, which every user can make.
+#[test]
+fn write_when_a_folder_is_a_link_should_remember_nothing_and_leave_what_is_behind_it() {
+    for linked in [".rt", ".rt/Shop.slnx", ".rt/Shop.slnx/builds"] {
+        // Arrange
+        let files = solution_with_state(b"{}");
+        fs::rename(files.path("Shop/.rt"), files.path("Elsewhere")).expect("the folder can be moved");
+        let behind = linked.replacen(".rt", "Elsewhere", 1);
+        let link = format!("Shop/{linked}");
+        let parent = files.path(&link).parent().expect("the link is in a folder").to_path_buf();
+        fs::create_dir_all(parent).expect("the folder can be created");
+        files.link_folder(&link, &behind);
+        let before = files.everything_below("Elsewhere");
+        let is_there = files.path(STATE_FILE).is_file();
+
+        // Act
+        let (read, listed, written, others) = use_state_file(&files.state_folder());
+
+        // Assert
+        assert!(is_there, "the link leads to the file: {linked}");
+        assert_eq!((read, listed), (None, Vec::new()), "linked: {linked}");
+        assert!(matches!(written, Err(SolutionStateError::Unwritable { .. })), "linked: {linked}, {written:?}");
+        assert_eq!(files.everything_below("Elsewhere"), before, "linked: {linked}, {others}");
+        assert!(files.path(&link).is_dir(), "the link itself stays: {linked}");
+    }
+}
+
+/// Covers SOLSTATE-009 for links that lead nowhere yet: nothing is created where they point.
+#[test]
+fn write_when_a_folder_is_a_link_to_nothing_should_not_create_what_it_leads_to() {
+    for linked in [".rt", ".rt/Shop.slnx", ".rt/Shop.slnx/builds"] {
+        // Arrange
+        let files = SolutionOnDisk::new();
+        let link = files.path(&format!("Shop/{linked}"));
+        fs::create_dir_all(link.parent().expect("the link is in a folder")).expect("the folder can be created");
+        link_folder(&files.path("Elsewhere"), &link).expect("the link can be made");
+
+        // Act
+        let (read, listed, written, others) = use_state_file(&files.state_folder());
+
+        // Assert
+        assert_eq!((read, listed), (None, Vec::new()), "linked: {linked}");
+        assert!(matches!(written, Err(SolutionStateError::Unwritable { .. })), "linked: {linked}, {written:?}, {others}");
+        assert!(!files.path("Elsewhere").exists(), "linked: {linked}");
+    }
+}
+
+/// Covers SOLSTATE-009 for links to files. Windows lets only some accounts make them; where it does not, nobody could bring one in an archive either.
+#[test]
+fn write_when_a_file_is_a_link_should_leave_what_is_behind_it() {
+    for target in ["Elsewhere/marked.json", "Elsewhere/missing.json"] {
+        // Arrange
+        let files = solution_with_state(b"{}");
+        files.write("Elsewhere/marked.json", fs::read(files.path(STATE_FILE)).expect("it was written"));
+        fs::remove_file(files.path(STATE_FILE)).expect("the file can be deleted");
+        if !files.link_file(STATE_FILE, target) {
+            continue;
+        }
+        let before = files.everything_below("Elsewhere");
+
+        // Act
+        let (read, _, written, others) = use_state_file(&files.state_folder());
+
+        // Assert
+        assert_eq!(read, None, "target: {target}");
+        assert!(matches!(written, Err(SolutionStateError::Unwritable { .. })), "target: {target}, {written:?}");
+        assert_eq!(files.everything_below("Elsewhere"), before, "target: {target}, {others}");
+    }
+}
+
+/// Covers SOLSTATE-009 for the one file that Rustide writes besides those of the features: a `.gitignore` that is a link to a file that does not exist yet,
+/// such as one that a shell would run.
+#[test]
+fn write_when_the_gitignore_is_a_link_to_nothing_should_not_create_what_it_leads_to() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    fs::create_dir_all(files.path("Shop/.rt")).expect("the folder can be created");
+    fs::create_dir_all(files.path("Elsewhere")).expect("the folder can be created");
+    if !files.link_file("Shop/.rt/.gitignore", "Elsewhere/.profile") {
+        return;
+    }
+
+    // Act
+    let (_, _, written, others) = use_state_file(&files.state_folder());
+
+    // Assert
+    assert!(files.everything_below("Elsewhere").is_empty(), "{written:?}, {others}");
+}
+
+/// A second name of a file is no link that anybody could see, so it must not matter: the file is replaced and not written into (SOLSTATE-008).
+#[test]
+fn write_when_the_file_is_another_name_of_a_users_file_should_leave_that_file_as_it_is() {
+    // Arrange
+    let files = solution_with_state(b"{}");
+    let notes = files.write("Elsewhere/notes.txt", "mine");
+    fs::remove_file(files.path(STATE_FILE)).expect("the file can be deleted");
+    fs::hard_link(&notes, files.path(STATE_FILE)).expect("the file can have a second name");
+
+    // Act
+    let written = files.state_folder().write(&state_file(), b"new");
+
+    // Assert
+    assert_eq!(written, Ok(()));
+    assert_eq!(files.state_folder().read(&state_file()).as_deref(), Some(&b"new"[..]));
+    assert_eq!(files.state_folder().remove(&state_file()), Ok(()));
+    assert_eq!(fs::read_to_string(notes).ok().as_deref(), Some("mine"));
+}
+
+/// Returns whether the lock of `state` was given, and why not, or `None` when somebody waits for ever.
+fn take_lock(state: SolutionStateFolder) -> Option<Result<(), SolutionStateError>> {
+    let (sender, ended) = mpsc::channel();
+    thread::spawn(move || sender.send(state.lock().map(drop)));
+    ended.recv_timeout(Duration::from_secs(60)).ok()
+}
+
+/// Covers SOLSTATE-009 and ADR 0007, point 14: the lock makes a folder and a file too, so a link must not lead them elsewhere.
+#[test]
+fn lock_when_a_folder_is_a_link_should_fail_and_create_nothing_behind_it() {
+    for (linked, is_there) in [(".rt", true), (".rt", false), (".rt/Shop.slnx", true), (".rt/Shop.slnx", false)] {
+        // Arrange
+        let files = SolutionOnDisk::new();
+        let link = files.path(&format!("Shop/{linked}"));
+        fs::create_dir_all(link.parent().expect("the link is in a folder")).expect("the folder can be created");
+        if is_there {
+            files.write("Elsewhere/notes.txt", "mine");
+        }
+        link_folder(&files.path("Elsewhere"), &link).expect("the link can be made");
+        let before = files.everything_below("Elsewhere");
+
+        // Act
+        let taken = take_lock(files.state_folder());
+
+        // Assert
+        assert!(matches!(taken, Some(Err(SolutionStateError::Unwritable { .. }))), "linked: {linked}, {taken:?}");
+        assert_eq!((files.everything_below("Elsewhere"), files.path("Elsewhere").exists()), (before, is_there), "linked: {linked}");
+    }
+}
+
+/// Covers SOLSTATE-009 for the file of the lock. Windows lets only some accounts make such links.
+#[test]
+fn lock_when_its_file_is_a_link_should_fail_and_leave_what_is_behind_it() {
+    for target in ["Elsewhere/notes.txt", "Elsewhere/empty.txt", "Elsewhere/missing.txt"] {
+        // Arrange
+        let files = solution_with_state(b"{}");
+        files.write("Elsewhere/notes.txt", "mine");
+        files.write("Elsewhere/empty.txt", "");
+        if !files.link_file("Shop/.rt/Shop.slnx/folder.lock", target) {
+            continue;
+        }
+        let before = files.everything_below("Elsewhere");
+
+        // Act
+        let taken = take_lock(files.state_folder());
+
+        // Assert
+        assert!(matches!(taken, Some(Err(SolutionStateError::Unwritable { .. }))), "target: {target}, {taken:?}");
+        assert_eq!(files.everything_below("Elsewhere"), before, "target: {target}");
+    }
+}
+
+/// Covers ADR 0007, point 14, for what stands in the way of the folder or the file: there is no lock, and nothing is lost.
+#[test]
+fn lock_when_something_is_in_its_way_should_fail_and_leave_it() {
+    for in_the_way in ["Shop/.rt", "Shop/.rt/Shop.slnx", "Shop/.rt/Shop.slnx/folder.lock/notes.txt"] {
+        // Arrange
+        let files = SolutionOnDisk::new();
+        files.write(in_the_way, "mine");
+
+        // Act
+        let taken = take_lock(files.state_folder());
+
+        // Assert
+        assert!(matches!(taken, Some(Err(SolutionStateError::Unwritable { .. }))), "in the way: {in_the_way}, {taken:?}");
+        assert_eq!(fs::read_to_string(files.path(in_the_way)).ok().as_deref(), Some("mine"), "in the way: {in_the_way}");
+    }
+}
+
+/// A file that has the name of the lock's and was not made by it, from an archive for example, must not make a build wait for ever, nor be another name of a
+/// file of the user that is changed.
+#[test]
+fn lock_when_its_file_is_another_name_of_a_users_file_should_end_and_leave_that_file_as_it_is() {
+    // Arrange
+    let files = solution_with_state(b"{}");
+    let notes = files.write("Elsewhere/notes.txt", "mine");
+    fs::hard_link(&notes, files.path("Shop/.rt/Shop.slnx/folder.lock")).expect("the file can have a second name");
+
+    // Act
+    let taken = take_lock(files.state_folder());
+
+    // Assert
+    assert!(matches!(taken, Some(Ok(()) | Err(SolutionStateError::Unwritable { .. }))), "unexpected result: {taken:?}");
+    assert_eq!(fs::read_to_string(notes).ok().as_deref(), Some("mine"));
+}
+
+/// Covers ADR 0007, point 14, for a place where nothing can be made, and one that is gone.
+#[test]
+fn lock_when_the_folder_cannot_be_made_should_fail() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let is_refused = files.refuse_new_entries("Shop", true);
+    let gone = SolutionStateFolder::new(&files.path("Gone/Shop.slnx"), &files.key_folder());
+
+    // Act
+    let taken = [take_lock(files.state_folder()), take_lock(gone)];
+
+    // Assert
+    files.refuse_new_entries("Shop", false);
+    let [read_only, missing] = taken;
+    assert!(!is_refused || matches!(read_only, Some(Err(SolutionStateError::Unwritable { .. }))), "unexpected result: {read_only:?}");
+    assert!(matches!(missing, Some(Err(SolutionStateError::Unwritable { .. }))), "unexpected result: {missing:?}");
+    assert!(!files.path("Gone").exists(), "the solution's folder was created again");
+}
+
+/// Covers SOLSTATE-005 for something in an archive that is no file at all: reading a pipe that nobody writes to would never end, and neither would the build
+/// that waits for it.
+#[cfg(unix)]
+#[test]
+fn read_when_the_file_is_a_pipe_should_find_nothing_and_not_wait() {
+    use std::process::Command;
+
+    for pipe in [STATE_FILE, STATE_KEY] {
+        // Arrange
+        let files = solution_with_state(b"{}");
+        fs::remove_file(files.path(pipe)).expect("the file can be deleted");
+        let status = Command::new("mkfifo").arg(files.path(pipe)).status().expect("mkfifo can be started");
+
+        // Act
+        let read = files.state_folder().read(&state_file());
+
+        // Assert
+        assert!(status.success(), "mkfifo ended with {status}");
+        assert_eq!(read, None, "pipe: {pipe}");
+    }
+}
+
+/// Covers ADR 0007, "so that no name leads out of the folder", for names that are not refused outright but that a system reads in its own way: whatever becomes
+/// of them, nothing appears or changes outside the solution's own folder.
+#[test]
+fn write_when_a_name_is_odd_should_stay_in_the_folder() {
+    // Arrange
+    let deep = format!("{}a.json", "d/".repeat(200));
+    let long = format!("{}.json", "n".repeat(300));
+    let names = [
+        ".. ",
+        "...",
+        ".. /a.json",
+        ".../a.json",
+        " /a.json",
+        " ",
+        "a.",
+        "a ",
+        "a\0b",
+        "\0",
+        "a\nb",
+        "~",
+        "~/a.json",
+        "%TEMP%/a.json",
+        "$HOME/a.json",
+        "a*b",
+        "a?b",
+        "\u{202e}nosj.a",
+        "\u{ff0e}\u{ff0e}/a.json",
+        "\u{2215}a.json",
+        &deep,
+        &long,
+    ];
+
+    for name in names {
+        let files = SolutionOnDisk::new();
+        files.write("Shop/Shop.slnx", "<Solution />");
+        files.write("notes.txt", "mine");
+        let Ok(odd) = StateFileName::try_new(name) else { continue };
+        let state = files.state_folder();
+
+        // Act
+        let written = state.write(&odd, b"{}");
+
+        // Assert
+        let read = state.read(&odd);
+        assert!(written.is_err() || read.as_deref() == Some(&b"{}"[..]), "name: {name:?}, {written:?}, {read:?}");
+        let outside: Vec<String> = files.everything_below(".").into_keys().filter(|path| !path.starts_with("./Shop/.rt/Shop.slnx/")).collect();
+        let allowed = ["./Computer", "./Computer/Rustide", "./Computer/Rustide/solution-folder.key", "./Shop", "./Shop/.rt", "./Shop/.rt/.gitignore"];
+        let unexpected: Vec<&String> = outside
+            .iter()
+            .filter(|path| !allowed.contains(&path.as_str()) && !["./Shop/.rt/Shop.slnx", "./Shop/Shop.slnx", "./notes.txt"].contains(&path.as_str()))
+            .collect();
+        assert_eq!(unexpected, Vec::<&String>::new(), "name: {name:?}, {written:?}");
+        assert_eq!(fs::read_to_string(files.path("notes.txt")).ok().as_deref(), Some("mine"), "name: {name:?}");
+    }
 }

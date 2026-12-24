@@ -89,7 +89,7 @@ impl Program {
     /// Returns why it could not be started.
     fn start(folder: &Path, arguments: &[&str]) -> io::Result<Self> {
         let mut command = rustide_cli();
-        command.arg("mcp").args(arguments).env("XDG_CONFIG_HOME", folder).env("XDG_RUNTIME_DIR", folder);
+        command.arg("mcp").args(arguments).env("XDG_CONFIG_HOME", folder).env("XDG_STATE_HOME", folder).env("XDG_RUNTIME_DIR", folder);
         command.env("RUSTIDE_DOTNET", "this-program-does-not-exist-anywhere");
         let mut process = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
         let (Some(input), Some(output)) = (process.stdin.take(), process.stdout.take()) else { return Err(io::Error::other("the streams are piped")) };

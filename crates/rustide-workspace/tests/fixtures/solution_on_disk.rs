@@ -1,6 +1,7 @@
 //! The [`SolutionOnDisk`] type.
 
 use std::{
+    collections::BTreeMap,
     env, fs, io,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -9,10 +10,16 @@ use std::{
 use rustide_host_protocol::ProjectEvaluationOutcome;
 use tempfile::TempDir;
 
-use crate::{SolutionFile, SolutionLoad, SolutionLoadEvent, fixtures::fake_host_program::project_of};
+use crate::{SolutionFile, SolutionLoad, SolutionLoadEvent, SolutionStateFolder, StateFileName, fixtures::fake_host_program::project_of};
 
 /// The folder of the solution, inside the temporary folder.
 const SOLUTION_FOLDER: &str = "Shop";
+
+/// The name of the solution file in it.
+const SOLUTION_NAME: &str = "Shop.slnx";
+
+/// The folder for what belongs to this computer, inside the temporary folder, where the key of [`SolutionOnDisk::state_folder`] is.
+const KEY_FOLDER: &str = "Computer/Rustide";
 
 /// The solution `Shop`, whose files are really on disk, for the features that read them. Its projects are evaluated without a language host: they hold the
 /// files the test names, whether these exist or not.
@@ -56,6 +63,69 @@ impl SolutionOnDisk {
     /// Returns the folder of the solution file.
     pub fn solution_folder(&self) -> PathBuf {
         self.path(SOLUTION_FOLDER)
+    }
+
+    /// Returns the path of the solution file, which is there once [`Self::load`] was called.
+    pub fn solution_path(&self) -> PathBuf {
+        self.solution_folder().join(SOLUTION_NAME)
+    }
+
+    /// Returns the folder of the key that marks what Rustide remembers of the solution. It does not exist at first.
+    pub fn key_folder(&self) -> PathBuf {
+        self.path(KEY_FOLDER)
+    }
+
+    /// Returns the folder in which Rustide remembers things about the solution, as a Rustide sees it that has just started. Nothing is created.
+    pub fn state_folder(&self) -> SolutionStateFolder {
+        SolutionStateFolder::new(&self.solution_path(), &self.key_folder())
+    }
+
+    /// Returns `name` as the name of a file or folder in [`Self::state_folder`], such as `builds/a.json`.
+    pub fn state_name(name: &str) -> StateFileName {
+        done(StateFileName::try_new(name).map_err(|error| io::Error::other(format!("{error:?}"))))
+    }
+
+    /// Remembers `content` in the file `name` of [`Self::state_folder`].
+    pub fn remember(&self, name: &str, content: &[u8]) {
+        done(self.state_folder().write(&Self::state_name(name), content).map_err(|error| io::Error::other(format!("{error:?}"))));
+    }
+
+    /// Returns everything below the folder `relative` as it is on the disk now: the paths, relative to the temporary folder and with `/`, and the content of
+    /// each file, or `None` for a folder or a link. Links are not followed.
+    pub fn everything_below(&self, relative: &str) -> BTreeMap<String, Option<Vec<u8>>> {
+        let mut found = BTreeMap::new();
+        let mut folders = vec![relative.to_owned()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(self.path(&folder)).into_iter().flatten().filter_map(Result::ok) {
+                let kind = done(entry.file_type());
+                let name = format!("{folder}/{}", entry.file_name().to_string_lossy());
+                let is_file = !kind.is_dir() && !kind.is_symlink();
+                if kind.is_dir() {
+                    folders.push(name.clone());
+                }
+                found.insert(name, is_file.then(|| done(fs::read(entry.path()))));
+            }
+        }
+        found
+    }
+
+    /// Lets nobody create anything directly in the folder `relative`, or lifts that again, which the removal of the temporary folder needs. Returns whether
+    /// the system keeps this account from it, which some do not for an administrator.
+    pub fn refuse_new_entries(&self, relative: &str, is_refused: bool) -> bool {
+        let folder = self.path(relative);
+        if cfg!(windows) {
+            // Everybody, by the number that is the same in every language of Windows, and the rights to create files and folders.
+            let change: &[&str] = if is_refused { &["/deny", "*S-1-1-0:(WD,AD)"] } else { &["/remove:d", "*S-1-1-0"] };
+            run(Command::new("icacls").arg(&folder).args(change));
+        } else {
+            run(Command::new("chmod").arg(if is_refused { "555" } else { "755" }).arg(&folder));
+        }
+        let attempt = folder.join("attempt");
+        let is_created = fs::write(&attempt, "").is_ok();
+        if is_created {
+            done(fs::remove_file(&attempt));
+        }
+        !is_created
     }
 
     /// Writes `contents` to the file `relative`, whose folders are created, and returns its path.
@@ -103,6 +173,11 @@ impl SolutionOnDisk {
         }
     }
 
+    /// Makes the file `relative` a link to the file `target`, which need not exist, and returns whether that was possible. Windows lets only some accounts.
+    pub fn link_file(&self, relative: &str, target: &str) -> bool {
+        link_file(&self.path(target), &self.path(relative)).is_ok()
+    }
+
     /// Writes `contents` to a file in the folder `relative` whose name is not valid text, and returns its path, or `None` where the file system has no such
     /// names.
     pub fn write_with_invalid_name(&self, relative: &str, contents: &str) -> Option<PathBuf> {
@@ -125,7 +200,7 @@ impl SolutionOnDisk {
     /// Writes the solution file and returns a load that reports the solution and all its projects. Each call returns a load of its own.
     pub fn load(&self) -> SolutionLoad {
         let text = format!("<Solution>{}</Solution>", self.elements.concat());
-        let path = self.write(&format!("{SOLUTION_FOLDER}/Shop.slnx"), &text);
+        let path = self.write(&format!("{SOLUTION_FOLDER}/{SOLUTION_NAME}"), &text);
         let solution = done(SolutionFile::parse(&path, &text).map_err(io::Error::other));
         let (sender, events) = async_channel::unbounded();
         let evaluated = self.projects.iter().map(|(project_path, files)| {
@@ -144,6 +219,22 @@ impl Default for SolutionOnDisk {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Makes `link` lead to the file `file`.
+#[cfg(windows)]
+fn link_file(file: &Path, link: &Path) -> io::Result<()> {
+    use std::os::windows::fs::symlink_file;
+
+    symlink_file(file, link)
+}
+
+/// Makes `link` lead to the file `file`.
+#[cfg(unix)]
+fn link_file(file: &Path, link: &Path) -> io::Result<()> {
+    use std::os::unix::fs::symlink;
+
+    symlink(file, link)
 }
 
 /// Runs `program` to its end.

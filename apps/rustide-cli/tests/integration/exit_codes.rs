@@ -19,7 +19,12 @@ use crate::{mcp_switch::write_settings, rustide_cli_program::rustide_cli};
 fn run_session(arguments: &[&str], configuration_folder: &Path) -> io::Result<Output> {
     write_settings(configuration_folder, &json!({ "mcp.enabled": true }))?;
     let mut command = rustide_cli();
-    command.arg("mcp").args(arguments).env("XDG_CONFIG_HOME", configuration_folder).env("RUSTIDE_DOTNET", "this-program-does-not-exist-anywhere");
+    command
+        .arg("mcp")
+        .args(arguments)
+        .env("XDG_CONFIG_HOME", configuration_folder)
+        .env("XDG_STATE_HOME", configuration_folder)
+        .env("RUSTIDE_DOTNET", "this-program-does-not-exist-anywhere");
     command.stdin(Stdio::null()).output()
 }
 

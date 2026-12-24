@@ -223,6 +223,7 @@ fn rustide_cli_when_its_input_ends_should_have_answered_and_written_the_settings
     let mut process = rustide_cli()
         .arg("mcp")
         .env("XDG_CONFIG_HOME", folder.path())
+        .env("XDG_STATE_HOME", folder.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

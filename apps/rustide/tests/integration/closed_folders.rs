@@ -1,4 +1,5 @@
-//! Integration tests for the folders that are closed to AI agents: Git's own data folder (GITBASE-098) and the folder of Rustide's settings (MCPOPTIONS-054).
+//! Integration tests for the folders that are closed to AI agents: Git's own data folder (GITBASE-098), the folder of Rustide's settings (MCPOPTIONS-054), the
+//! one in which Rustide remembers things about the solution and the one of the key that marks them (SOLSTATE-006).
 //! The agents here reach Rustide directly, not through the program that serves MCP, because the check is in Rustide itself (MCPOPTIONS-055).
 
 use std::{error::Error, fmt::Debug, fs, path::PathBuf, sync::Arc, time::Duration};
@@ -36,8 +37,17 @@ const STORED_HOOK: &str = "store/hooks/commit-msg";
 /// A file in the folder of Rustide's settings. Rustide itself writes the settings file there, so the tests leave that one alone.
 const SETTINGS: &str = "settings/settings.backup.json";
 
-/// One file of each closed folder, with what an agent is told about it.
-const CLOSED_FILES: [(&str, &str); 3] = [(HOOK, GIT_REFUSAL), (STORED_HOOK, GIT_REFUSAL), (SETTINGS, SETTINGS_REFUSAL)];
+/// A file in the folder of the key, which [`EditShell`] has in the solution's folder.
+const KEY: &str = "computer/solution-folder.key";
+
+/// A file in the folder in which Rustide remembers things about the solution. The Solution Explorer does not show it (SOLSTATE-002).
+const REMEMBERED: &str = ".rt/Sample.slnx/documents.backup.json";
+
+/// One file of each closed folder that the Solution Explorer shows, with what an agent is told about it.
+const CLOSED_FILES: [(&str, &str); 4] = [(HOOK, GIT_REFUSAL), (STORED_HOOK, GIT_REFUSAL), (SETTINGS, SETTINGS_REFUSAL), (KEY, SETTINGS_REFUSAL)];
+
+/// One file of every closed folder, with what an agent is told about it.
+const ALL_CLOSED_FILES: [(&str, &str); 5] = [CLOSED_FILES[0], CLOSED_FILES[1], CLOSED_FILES[2], CLOSED_FILES[3], (REMEMBERED, SETTINGS_REFUSAL)];
 
 /// A file that anybody may use.
 const ORDINARY: &str = "Notes.txt";
@@ -75,12 +85,12 @@ impl ClosedFolderShell {
     ///
     /// Returns why something could not be set up.
     fn with_data_folder(data_folder: &str, prepare: impl FnOnce(&Self) -> Result<(), Box<dyn Error>>) -> Result<Self, Box<dyn Error>> {
-        let files = CLOSED_FILES.map(|(name, _)| format!("<File Path=\"{name}\" />")).concat();
+        let files = ALL_CLOSED_FILES.map(|(name, _)| format!("<File Path=\"{name}\" />")).concat();
         let solution = format!("<Solution><Folder Name=\"/Docs/\">{files}<File Path=\"{ORDINARY}\" /></Folder><Project Path=\"{PROJECT}\" /></Solution>");
         let reader = FakeRepositoryReader::default();
         let (watch, events, _) = FolderWatch::with_reporter();
         let shell = Self { shell: EditShell::with_solution(&solution, GitServiceOptions::new(Arc::new(reader.clone())).with_folder_watch(watch, events))? };
-        for name in CLOSED_FILES.map(|(name, _)| name).into_iter().chain([ORDINARY, PROJECT]) {
+        for name in ALL_CLOSED_FILES.map(|(name, _)| name).into_iter().chain([ORDINARY, PROJECT]) {
             shell.write(name)?;
         }
         prepare(&shell)?;
@@ -235,7 +245,13 @@ fn file_name(name: &str) -> &str {
 /// path nor in the dialog.
 #[test]
 fn run_when_an_agent_opens_a_solution_in_a_closed_folder_should_keep_the_open_one() {
-    for (name, refusal) in [(".git/Trap.slnx", GIT_REFUSAL), ("store/Trap.slnx", GIT_REFUSAL), ("settings/Trap.slnx", SETTINGS_REFUSAL)] {
+    for (name, refusal) in [
+        (".git/Trap.slnx", GIT_REFUSAL),
+        ("store/Trap.slnx", GIT_REFUSAL),
+        ("settings/Trap.slnx", SETTINGS_REFUSAL),
+        ("computer/Trap.slnx", SETTINGS_REFUSAL),
+        (".rt/Trap.slnx", SETTINGS_REFUSAL),
+    ] {
         // Arrange
         let shell = ClosedFolderShell::new().expect("the workbench opens");
         fs::write(shell.path(name), "<Solution />").expect("the folder is writable");
@@ -269,7 +285,7 @@ fn answer_request_when_an_agent_names_a_closed_file_should_refuse_to_open_it() {
     // Arrange
     let shell = ClosedFolderShell::new().expect("the workbench opens");
     let spelled = |text: &str| format!("{}/{text}", shell.shell.folder().display());
-    let mut paths: Vec<(String, &str)> = CLOSED_FILES.iter().map(|(name, refusal)| (shell.argument(name), *refusal)).collect();
+    let mut paths: Vec<(String, &str)> = ALL_CLOSED_FILES.iter().map(|(name, refusal)| (shell.argument(name), *refusal)).collect();
     paths.extend([
         (spelled(".git"), GIT_REFUSAL),
         (spelled(".git/not-there-yet"), GIT_REFUSAL),
@@ -277,6 +293,11 @@ fn answer_request_when_an_agent_names_a_closed_file_should_refuse_to_open_it() {
         (spelled("missing/../.git/hooks/pre-commit"), GIT_REFUSAL),
         (spelled("./store/hooks/../config"), GIT_REFUSAL),
         (spelled("missing/../settings/settings.json"), SETTINGS_REFUSAL),
+        (spelled(".rt"), SETTINGS_REFUSAL),
+        (spelled(".rt/.gitignore"), SETTINGS_REFUSAL),
+        (spelled(".rt/Other.sln/not-there-yet"), SETTINGS_REFUSAL),
+        (spelled("missing/../.rt/Sample.slnx/documents.json"), SETTINGS_REFUSAL),
+        (spelled("./computer/hooks/../solution-folder.key"), SETTINGS_REFUSAL),
     ]);
     if cfg!(windows) {
         paths.extend([
@@ -285,6 +306,9 @@ fn answer_request_when_an_agent_names_a_closed_file_should_refuse_to_open_it() {
             (spelled(r".git::$INDEX_ALLOCATION\config"), GIT_REFUSAL),
             (spelled(r"STORE\hooks\commit-msg"), GIT_REFUSAL),
             (spelled(r"Settings\settings.json"), SETTINGS_REFUSAL),
+            (spelled(r".RT\sample.slnx\documents.backup.json"), SETTINGS_REFUSAL),
+            (spelled(r".rt.\Sample.slnx\documents.backup.json"), SETTINGS_REFUSAL),
+            (spelled(r"COMPUTER\Solution-Folder.Key"), SETTINGS_REFUSAL),
         ]);
     }
 
@@ -480,21 +504,21 @@ fn open_for_every_command(shell: &ClosedFolderShell, name: &str) -> Result<(), B
     Ok(())
 }
 
-/// Runs every command for `origin`, also those that are added later, while a document in the folder `.git` is the active one, without naming it and, where that
-/// is possible, naming it. Returns each run that changed the document or its file, and each that did not and does not say why, with its outcome. A document
-/// that was changed is followed by a fresh one.
+/// Runs every command for `origin`, also those that are added later, while a document in the folder `folder` is the active one, without naming it and, where
+/// that is possible, naming it. Returns each run that changed the document or its file, and each that did not and does not say why, with its outcome. A
+/// document that was changed is followed by a fresh one.
 ///
 /// # Errors
 ///
 /// Returns why a file could not be written.
-fn run_every_command(shell: &ClosedFolderShell, origin: CommandOrigin) -> Result<Vec<(String, CommandOutcome)>, Box<dyn Error>> {
+fn run_every_command(shell: &ClosedFolderShell, folder: &str, origin: CommandOrigin) -> Result<Vec<(String, CommandOutcome)>, Box<dyn Error>> {
     let commands = shell.shell.context.read(|app| {
         let all = CommandDispatcher::commands(app).into_iter();
         all.filter(|command| CommandDispatcher::is_implemented(app, command.id)).collect::<Vec<_>>()
     });
     let mut changing = Vec::new();
     let mut file_count = 0;
-    let mut name = format!(".git/hooks/hook-{file_count}");
+    let mut name = format!("{folder}/file-{file_count}");
     open_for_every_command(shell, &name)?;
     for command in commands {
         for is_named in [false, true] {
@@ -522,7 +546,7 @@ fn run_every_command(shell: &ClosedFolderShell, origin: CommandOrigin) -> Result
                     shell.run_for(CommandOrigin::User, "window.answer-question", &discarding);
                 }
                 file_count += 1;
-                name = format!(".git/hooks/hook-{file_count}");
+                name = format!("{folder}/file-{file_count}");
                 open_for_every_command(shell, &name)?;
             }
         }
@@ -530,20 +554,22 @@ fn run_every_command(shell: &ClosedFolderShell, origin: CommandOrigin) -> Result
     Ok(changing)
 }
 
-/// Covers GITBASE-098 and MCPOPTIONS-054 for every command there is, with or without a path, so that one that is added later is covered too: what an agent runs
-/// does not edit, undo in or save a document that the user opened from a closed folder. [`run_when_a_person_runs_any_command_should_change_a_closed_document`]
-/// shows that the commands have something to do there.
+/// Covers GITBASE-098, MCPOPTIONS-054 and SOLSTATE-006 for every command there is, with or without a path, so that one that is added later is covered too: what
+/// an agent runs does not edit, undo in or save a document that the user opened from a closed folder.
+/// [`run_when_a_person_runs_any_command_should_change_a_closed_document`] shows that the commands have something to do there.
 #[test]
 fn run_when_an_agent_runs_any_command_should_leave_a_closed_document_alone() {
-    // Arrange
-    let shell = ClosedFolderShell::new().expect("the workbench opens");
+    for folder in [".git/hooks", ".rt/Sample.slnx", "computer"] {
+        // Arrange
+        let shell = ClosedFolderShell::new().expect("the workbench opens");
 
-    // Act
-    let changing = run_every_command(&shell, AGENT).expect("the files can be written");
+        // Act
+        let changing = run_every_command(&shell, folder, AGENT).expect("the files can be written");
 
-    // Assert
-    let commands: Vec<&str> = changing.iter().map(|(command, _)| command.as_str()).collect();
-    assert_eq!(commands, Vec::<&str>::new());
+        // Assert
+        let commands: Vec<&str> = changing.iter().map(|(command, _)| command.as_str()).collect();
+        assert_eq!(commands, Vec::<&str>::new(), "folder: {folder}");
+    }
 }
 
 /// Covers GITBASE-098, "People are not affected": the same commands change and save the document for a person.
@@ -553,7 +579,7 @@ fn run_when_a_person_runs_any_command_should_change_a_closed_document() {
     let shell = ClosedFolderShell::new().expect("the workbench opens");
 
     // Act
-    let changing = run_every_command(&shell, CommandOrigin::User).expect("the files can be written");
+    let changing = run_every_command(&shell, ".git/hooks", CommandOrigin::User).expect("the files can be written");
 
     // Assert
     let commands: Vec<&str> = changing.iter().map(|(command, _)| command.as_str()).collect();
@@ -579,7 +605,7 @@ fn run_when_a_person_runs_any_command_should_change_a_closed_document() {
 /// Covers GITBASE-098 and MCPOPTIONS-054: the document can be read, and whoever wants to change it is told why that is not possible.
 #[test]
 fn answer_request_when_an_agent_changes_a_closed_document_should_say_why_not() {
-    for (name, refusal) in CLOSED_FILES {
+    for (name, refusal) in ALL_CLOSED_FILES {
         // Arrange
         let shell = ClosedFolderShell::new().expect("the workbench opens");
         shell.open_and_change(name, "by the user ");
@@ -612,7 +638,7 @@ fn answer_request_when_an_agent_changes_a_closed_document_should_say_why_not() {
 /// Covers GITBASE-098, "People are not affected", also right after an agent was refused: the user types, undoes, redoes and saves with the keyboard.
 #[test]
 fn simulate_keystrokes_when_a_person_works_in_a_closed_document_should_change_and_save_it() {
-    for (name, _) in CLOSED_FILES {
+    for (name, _) in ALL_CLOSED_FILES {
         // Arrange
         let mut shell = ClosedFolderShell::new().expect("the workbench opens");
         shell.open(name);
@@ -640,7 +666,7 @@ fn simulate_keystrokes_when_a_person_works_in_a_closed_document_should_change_an
 /// left out. Neither the order of the tabs nor which document is active makes a difference.
 #[test]
 fn run_when_an_agent_saves_everything_should_leave_closed_documents_out_and_name_them() {
-    for (name, _) in CLOSED_FILES {
+    for (name, _) in ALL_CLOSED_FILES {
         for command in ["file.save-all", "build.build-solution"] {
             for is_closed_one_first in [true, false] {
                 // Arrange
@@ -728,7 +754,7 @@ fn answer_question_when_a_closed_document_is_changed_while_files_are_written_sho
 /// Covers GITBASE-098 for the answer Save before a document closes, over the agent's own connection, which needs no permission for that.
 #[test]
 fn answer_question_when_an_agent_takes_part_in_closing_should_leave_a_closed_document_open_and_unsaved() {
-    for (name, _) in CLOSED_FILES {
+    for (name, _) in ALL_CLOSED_FILES {
         for is_agent_asking in [true, false] {
             // Arrange
             let shell = ClosedFolderShell::new().expect("the workbench opens");
@@ -796,7 +822,13 @@ fn answer_request_when_the_repository_is_read_meanwhile_should_not_change_what_a
 /// looked at, but it neither gets to see the text nor changes the file, also when the user has opened it through the link.
 #[test]
 fn answer_request_when_a_link_leads_to_a_closed_folder_should_not_show_or_change_what_is_there() {
-    for (target, file) in [(".git/hooks", "pre-commit"), ("store/hooks", "commit-msg"), ("settings", "settings.backup.json")] {
+    for (target, file) in [
+        (".git/hooks", "pre-commit"),
+        ("store/hooks", "commit-msg"),
+        ("settings", "settings.backup.json"),
+        ("computer", "solution-folder.key"),
+        (".rt/Sample.slnx", "documents.backup.json"),
+    ] {
         // Arrange
         let shell = ClosedFolderShell::new().expect("the workbench opens");
         link_folder(&shell.path(target), &shell.path("link")).expect("the folder can be linked");
@@ -826,7 +858,19 @@ fn answer_request_when_an_agent_works_with_ordinary_files_should_let_it() {
     // Arrange
     let shell = ClosedFolderShell::new().expect("the workbench opens");
 
-    for name in [ORDINARY, ".gitignore", ".gitattributes", ".github/build.yml", "git/config", "my.git/config", "stores/a.txt", "settings.json"] {
+    for name in [
+        ORDINARY,
+        ".gitignore",
+        ".gitattributes",
+        ".github/build.yml",
+        "git/config",
+        "my.git/config",
+        "stores/a.txt",
+        "settings.json",
+        ".rtf/a.txt",
+        "rt/a.txt",
+        "computers/solution-folder.key",
+    ] {
         shell.write(name).expect("the file can be written");
 
         // Act
