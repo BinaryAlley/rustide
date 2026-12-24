@@ -5,7 +5,7 @@ use std::ops::Range;
 use rustide_syntax::{Classification, ClassifiedSpan, Preprocessed, SyntaxExtension};
 use rustide_text::{ByteOffset, TextSnapshot};
 
-use crate::{csharp_keywords::keyword_classification, documentation_markup::markup_ranges, links::link_ranges, preprocessor::preprocess};
+use crate::{csharp_keywords::keyword_classification, documentation_markup::markup_parts, links::link_ranges, preprocessor::preprocess};
 
 /// What C# coloring needs beyond the grammar and the highlight query: conditional compilation, the markup of
 /// documentation comments, and links in comments and strings.
@@ -23,8 +23,8 @@ impl SyntaxExtension for CSharpSyntaxExtension {
 
     fn refine(&self, span: &ClassifiedSpan, text: &str, refined: &mut Vec<ClassifiedSpan>) {
         let classification = span.classification;
-        let mut inner: Vec<(Range<usize>, Classification)> = match classification {
-            Classification::COMMENT_DOCUMENTATION => markup_ranges(text),
+        let mut inner: Vec<(Range<usize>, Option<Classification>)> = match classification {
+            Classification::COMMENT_DOCUMENTATION => markup_parts(text),
             Classification::COMMENT | Classification::STRING | Classification::STRING_VERBATIM => Vec::new(),
             _ => {
                 refined.push(span.clone());
@@ -37,7 +37,7 @@ impl SyntaxExtension for CSharpSyntaxExtension {
                 .flat_map(|(range, kind)| [(range.start..range.end.min(link.start), kind), (range.start.max(link.end)..range.end, kind)])
                 .collect();
             inner.retain(|(range, _)| range.start < range.end);
-            inner.push((link, Classification::LINK));
+            inner.push((link, Some(Classification::LINK)));
         }
         inner.sort_by_key(|(range, _)| range.start);
         let start = span.range.start.get();
@@ -54,7 +54,8 @@ impl SyntaxExtension for CSharpSyntaxExtension {
             if position < range.start {
                 refined.push(piece(position..range.start, classification));
             }
-            refined.push(piece(range.clone(), inner_classification));
+            // Text that is plain has no span.
+            refined.extend(inner_classification.map(|kind| piece(range.clone(), kind)));
             position = range.end;
         }
         if position < text.len() {

@@ -245,6 +245,29 @@ const DOCUMENTATION_COMMENT_SAMPLE: &str = r#"class Shelf
 }
 "#;
 
+/// Names of symbols in a documentation comment, SYNTAX-033.
+const DOCUMENTATION_NAMES_SAMPLE: &str = r#"class Shelf<T>
+{
+    /// <summary><see cref="Shelf{T}"/> <see cref = 'Missing'/> <see langword="null"/></summary>
+    /// <typeparam name="TItem">One item.</typeparam>
+    /// <param name="size">The <paramref name="count"/> of <typeparamref name="TOther"/>.</param>
+    /// <list name="plain"></list> <see cref=""/> <see cref="https://example.com/a"/>
+    void Fill<TItem>(int size) { }
+}
+"#;
+
+/// Uses of the native integers, SYNTAX-010.
+const NATIVE_INTEGERS_SAMPLE: &str = "class Sizes
+{
+    nint field;
+    nuint Measure(nint first)
+    {
+        nuint local = (nuint)first;
+        return local;
+    }
+}
+";
+
 /// Preprocessor directives of SYNTAX-040.
 const PREPROCESSOR_SAMPLE: &str = "#define TRACE
 #undef VERBOSE
@@ -1082,6 +1105,64 @@ fn classify_when_code_has_a_documentation_comment_should_classify_its_markup_att
     let bytes = classification_of_each_byte(DOCUMENTATION_COMMENT_SAMPLE.len(), &update);
     for (case, context, needle, expected) in cases {
         assert_eq!(classifications_of(DOCUMENTATION_COMMENT_SAMPLE, &bytes, context, needle), Ok(vec![Some(expected)]), "case: {case}");
+    }
+}
+
+/// Covers SYNTAX-033.
+#[test]
+fn classify_when_a_documentation_comment_names_symbols_should_leave_the_names_plain_between_colored_quotes() {
+    // Arrange
+    let classifier = CSharpClassifier::new().expect("the C# grammar and query load");
+    let mut document = classifier.start_document();
+    let snapshot = TextSnapshot::new(DOCUMENTATION_NAMES_SAMPLE, TextVersion::default());
+    let attribute = Some(Classification::COMMENT_DOCUMENTATION_ATTRIBUTE);
+    let documentation = Some(Classification::COMMENT_DOCUMENTATION);
+    let cases = [
+        ("a `cref` value", "\"Shelf{T}\"/>", "\"Shelf{T}\"", vec![attribute, None, attribute]),
+        ("the tag's end after it", "Shelf{T}\"/>", "/>", vec![documentation]),
+        ("a `cref` value in single quotes", "'Missing'", "'Missing'", vec![attribute, None, attribute]),
+        ("the `name` of a type parameter", "\"TItem\"", "\"TItem\"", vec![attribute, None, attribute]),
+        ("the `name` of a parameter", "\"size\"", "\"size\"", vec![attribute, None, attribute]),
+        ("the `name` of a parameter reference", "\"count\"", "\"count\"", vec![attribute, None, attribute]),
+        ("the `name` of a type parameter reference", "\"TOther\"", "\"TOther\"", vec![attribute, None, attribute]),
+        ("a value that names no symbol", "\"null\"", "\"null\"", vec![attribute]),
+        ("the `name` of another tag", "\"plain\"", "\"plain\"", vec![attribute]),
+        ("an empty `cref` value", "cref=\"\"", "\"\"", vec![attribute]),
+        ("a `cref` value that is a web address", "https://example.com/a", "https://example.com/a", vec![Some(Classification::LINK)]),
+    ];
+
+    // Act
+    let update = document.classify(&snapshot, None);
+
+    // Assert
+    let bytes = classification_of_each_byte(DOCUMENTATION_NAMES_SAMPLE.len(), &update);
+    for (case, context, needle, expected) in cases {
+        assert_eq!(classifications_of(DOCUMENTATION_NAMES_SAMPLE, &bytes, context, needle), Ok(expected), "case: {case}");
+    }
+}
+
+/// Covers SYNTAX-010.
+#[test]
+fn classify_when_code_uses_native_integers_should_classify_them_as_keywords() {
+    // Arrange
+    let classifier = CSharpClassifier::new().expect("the C# grammar and query load");
+    let mut document = classifier.start_document();
+    let snapshot = TextSnapshot::new(NATIVE_INTEGERS_SAMPLE, TextVersion::default());
+    let cases = [
+        ("a field's type", "nint field", "nint"),
+        ("a method's type", "nuint Measure", "nuint"),
+        ("a parameter's type", "nint first", "nint"),
+        ("a local's type", "nuint local", "nuint"),
+        ("a cast", "(nuint)", "nuint"),
+    ];
+
+    // Act
+    let update = document.classify(&snapshot, None);
+
+    // Assert
+    let bytes = classification_of_each_byte(NATIVE_INTEGERS_SAMPLE.len(), &update);
+    for (case, context, needle) in cases {
+        assert_eq!(classifications_of(NATIVE_INTEGERS_SAMPLE, &bytes, context, needle), Ok(vec![Some(Classification::KEYWORD)]), "case: {case}");
     }
 }
 
