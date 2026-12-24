@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use futures_channel::oneshot;
 use gpui::{App, AppContext as _};
-use rustide_workspace::{Breakpoint, BreakpointsFile};
+use rustide_workspace::{BreakpointsFile, KeptBreakpoints};
 
 /// Reads and writes the file of the breakpoints on a background thread, one after the other, so that what was written last is what is read next and what stays
 /// (BREAKPOINT-017).
@@ -17,19 +17,19 @@ pub(crate) struct BreakpointStore {
 /// Something to do with the file.
 #[derive(Debug)]
 enum StoreRequest {
-    /// Reads the breakpoints of a solution.
+    /// Reads the breakpoints and groups of a solution.
     Read {
         /// The solution file.
         solution_path: PathBuf,
         /// Gets them, or none when they cannot be read.
-        answer: oneshot::Sender<Vec<Breakpoint>>,
+        answer: oneshot::Sender<KeptBreakpoints>,
     },
-    /// Writes the breakpoints of a solution.
+    /// Writes the breakpoints and groups of a solution.
     Write {
         /// The solution file.
         solution_path: PathBuf,
-        /// All of its breakpoints.
-        breakpoints: Vec<Breakpoint>,
+        /// All of them.
+        kept: KeptBreakpoints,
     },
     /// Tells when everything before it is done.
     Finish {
@@ -52,16 +52,16 @@ impl BreakpointStore {
         Self { requests: sender }
     }
 
-    /// Reads the breakpoints of the solution at `solution_path`. What is returned gets them.
-    pub(crate) fn read(&self, solution_path: PathBuf) -> oneshot::Receiver<Vec<Breakpoint>> {
+    /// Reads the breakpoints and groups of the solution at `solution_path`. What is returned gets them.
+    pub(crate) fn read(&self, solution_path: PathBuf) -> oneshot::Receiver<KeptBreakpoints> {
         let (answer, breakpoints) = oneshot::channel();
         self.ask(StoreRequest::Read { solution_path, answer });
         breakpoints
     }
 
-    /// Writes `breakpoints` as all those of the solution at `solution_path`.
-    pub(crate) fn write(&self, solution_path: PathBuf, breakpoints: Vec<Breakpoint>) {
-        self.ask(StoreRequest::Write { solution_path, breakpoints });
+    /// Writes `kept` as all the breakpoints and groups of the solution at `solution_path`.
+    pub(crate) fn write(&self, solution_path: PathBuf, kept: KeptBreakpoints) {
+        self.ask(StoreRequest::Write { solution_path, kept });
     }
 
     /// Returns what is told when everything asked so far is done.
@@ -86,8 +86,8 @@ fn do_request(file: &BreakpointsFile, request: StoreRequest) {
             let read = file.read(&solution_path).inspect_err(|error| tracing::warn!(%error, "the breakpoints of the solution are not known"));
             drop(answer.send(read.unwrap_or_default()));
         }
-        StoreRequest::Write { solution_path, breakpoints } => {
-            if let Err(error) = file.write(&solution_path, &breakpoints) {
+        StoreRequest::Write { solution_path, kept } => {
+            if let Err(error) = file.write(&solution_path, &kept) {
                 tracing::warn!(%error, "the breakpoints of the solution could not be kept");
             }
         }

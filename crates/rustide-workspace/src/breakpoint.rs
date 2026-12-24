@@ -16,9 +16,18 @@ pub struct Breakpoint {
     pub statement: Range<SourcePosition>,
     /// Whether the program pauses there.
     pub is_enabled: bool,
+    /// The labels, each once whatever its capitals (BREAKPOINT-069).
+    pub labels: Vec<String>,
+    /// The name of the group that it is in, if it is in one (BREAKPOINT-066).
+    pub group: Option<String>,
 }
 
 impl Breakpoint {
+    /// Creates a breakpoint that is on at `statement` of the file at `path`, without labels and outside of any group.
+    pub const fn new(path: PathBuf, statement: Range<SourcePosition>) -> Self {
+        Self { path, statement, is_enabled: true, labels: Vec::new(), group: None }
+    }
+
     /// Returns the line on which the statement begins, counted from one.
     pub const fn line(&self) -> u32 {
         self.statement.start.line

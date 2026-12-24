@@ -1,5 +1,6 @@
 //! The [`WorkspaceError`], [`HostMessageError`], [`TextFileError`], [`ConfigurationFileError`], [`SettingsFileError`], [`WindowLayoutFileError`],
-//! [`RecentSolutionsFileError`], [`BreakpointsFileError`], [`NewItemNameError`], [`FileOperationError`] and [`DebugSessionError`] types.
+//! [`RecentSolutionsFileError`], [`BreakpointsFileError`], [`SharedBreakpointsFileError`], [`NewItemNameError`], [`FileOperationError`] and
+//! [`DebugSessionError`] types.
 
 use std::{
     io::{self, ErrorKind},
@@ -323,6 +324,38 @@ pub enum BreakpointsFileError {
         /// The number of its format.
         format: u64,
     },
+}
+
+/// Why breakpoints could not be exported or imported. No message repeats what is in the file.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SharedBreakpointsFileError {
+    /// There is a file already, which may not be replaced.
+    #[error("there is a file with that name already")]
+    Exists,
+    /// No breakpoint can be written.
+    #[error("none of the breakpoints is in the folder of the solution")]
+    Nothing,
+    /// The file could not be written.
+    #[error("the file cannot be written: {reason}")]
+    Unwritable {
+        /// What the operating system reported.
+        reason: String,
+    },
+    /// The file could not be read.
+    #[error("the file cannot be read: {reason}")]
+    Unreadable {
+        /// What the operating system reported.
+        reason: String,
+    },
+    /// The file is larger than any that Rustide writes.
+    #[error("the file is too large")]
+    TooLarge,
+    /// The file is something else.
+    #[error("the file does not hold breakpoints that Rustide exported")]
+    NotBreakpoints,
+    /// Another Rustide wrote the file, in a way that this one would misread.
+    #[error("the file has a format that this Rustide does not know")]
+    UnknownFormat,
 }
 
 impl From<ConfigurationFileError> for BreakpointsFileError {

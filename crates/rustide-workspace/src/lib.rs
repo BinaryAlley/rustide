@@ -3,6 +3,9 @@
 
 mod breakpoint;
 mod breakpoint_binding;
+mod breakpoint_entries;
+mod breakpoint_groups;
+mod breakpoint_words;
 mod breakpoints_file;
 mod configuration_file;
 mod created_item;
@@ -31,6 +34,7 @@ mod host_connection;
 mod host_launch_options;
 mod host_messages;
 mod host_session;
+mod kept_breakpoints;
 mod known_text;
 mod language_host_client;
 mod language_host_event;
@@ -73,6 +77,7 @@ mod session_breakpoint;
 mod settings_file;
 mod settings_lock;
 mod severity;
+mod shared_breakpoints_file;
 mod shared_error_list;
 mod sln_reader;
 mod slnx_reader;
@@ -97,6 +102,8 @@ pub mod fixtures;
 
 pub use breakpoint::Breakpoint;
 pub use breakpoint_binding::BreakpointBinding;
+pub use breakpoint_groups::BreakpointGroups;
+pub use breakpoint_words::{add_label, breakpoint_labels, group_name, has_label};
 pub use breakpoints_file::BreakpointsFile;
 pub use created_item::CreatedItem;
 pub use debug_session::{DebugSession, HELD_OUTPUT_PATIENCE, LISTED_FRAME_LIMIT};
@@ -114,7 +121,7 @@ pub use entry_project::EntryProject;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
     BreakpointsFileError, DebugSessionError, FileOperationError, HostMessageError, NewItemNameError, RecentSolutionsFileError,
-    RememberedConfigurationsFileError, SettingsFileError, TextFileError, WindowLayoutFileError, WorkspaceError,
+    RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError, TextFileError, WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;
 pub use error_list_entry::ErrorListEntry;
@@ -126,6 +133,7 @@ pub use file_place::FilePlace;
 pub use host_connection::HostConnection;
 pub use host_launch_options::HostLaunchOptions;
 pub use host_messages::{read_host_message, read_host_ready, write_host_message};
+pub use kept_breakpoints::KeptBreakpoints;
 pub use known_text::KnownText;
 pub use language_host_client::LanguageHostClient;
 pub use language_host_event::LanguageHostEvent;
@@ -161,6 +169,7 @@ pub use searched_tree::SearchedTree;
 pub use session_breakpoint::SessionBreakpoint;
 pub use settings_file::SettingsFile;
 pub use severity::Severity;
+pub use shared_breakpoints_file::{SharedBreakpoints, SharedBreakpointsFile, shared_breakpoints_file_name};
 pub use shared_error_list::SharedErrorList;
 pub use solution_configurations::{ProjectMapping, ProjectSelection, SolutionConfigurations};
 pub use solution_entry::SolutionEntry;

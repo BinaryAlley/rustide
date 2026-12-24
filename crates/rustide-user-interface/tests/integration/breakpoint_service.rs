@@ -7,7 +7,7 @@ use gpui::{Context, Entity, Subscription};
 use rustide_commands::CommandOrigin;
 use rustide_debug_adapter::{AdapterRequest, fixtures::FakeDebuggedProgram};
 use rustide_user_interface::{BreakpointId, BreakpointService, FileAccess, RenamedFiles};
-use rustide_workspace::{BreakpointBinding, BreakpointsFile, SourcePosition};
+use rustide_workspace::{Breakpoint, BreakpointBinding, BreakpointsFile, KeptBreakpoints, SourcePosition};
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -68,6 +68,14 @@ impl BreakpointShell {
     /// Returns how often the program has paused at the breakpoint `id`.
     fn hits(&self, id: BreakpointId) -> u64 {
         self.shell().context.read(|app| self.service.read(app).hit_count(id))
+    }
+
+    /// Returns the names of the groups, and the group of each breakpoint.
+    fn groups(&self) -> (Vec<String>, Vec<Option<String>>) {
+        self.shell().context.read(|app| {
+            let service = self.service.read(app);
+            (service.groups().names().map(str::to_owned).collect(), service.all().iter().map(|listed| listed.breakpoint.group.clone()).collect())
+        })
     }
 
     /// Returns how often the service has told its observers something from now on, and what keeps that being counted.
@@ -178,7 +186,7 @@ fn follow_solution_when_it_is_closed_and_opened_again_should_bring_its_breakpoin
     assert!(is_back, "the breakpoints are not back: {:?}", shell.list());
     assert_eq!(shell.list(), [("Cart.txt".to_owned(), 2, true), ("Cart.txt".to_owned(), 4, false)]);
     let kept = BreakpointsFile::new(shell.settings.path()).read(&folder.path().join("Sample.slnx")).expect("the file reads");
-    assert_eq!(kept.len(), 2);
+    assert_eq!(kept.breakpoints.len(), 2);
     assert!(!folder.path().join("breakpoints.json").exists(), "the solution's folder has a file of breakpoints");
 }
 
@@ -283,4 +291,106 @@ fn may_use_when_an_agent_asks_should_allow_only_the_files_that_it_may_use() {
 
     // Assert
     assert_eq!((at_once, usable()), ((2, 0), (2, 1)));
+}
+
+/// Covers BREAKPOINT-065 to BREAKPOINT-067: a group is made once whatever its capitals, holds breakpoints, and lets go of them when it is removed. Observers are
+/// told of each change once and of nothing else.
+#[test]
+fn groups_when_made_filled_and_removed_should_keep_their_breakpoints() {
+    // Arrange
+    let shell = BreakpointShell::new().expect("the shell can be set up");
+    let path = shell.settings.path().join("Cart.txt");
+    let (first, second) = (shell.set(&path, 4), shell.set(&path, 8));
+    let (count, _subscription) = shell.count_notifications();
+
+    // Act
+    let made = ["Totals", "TOTALS", "\n"].map(|name| shell.change(|service, context| service.add_group(name, context)));
+    let count_made = count.get();
+    shell.change(|service, context| service.set_group(&[first, second], Some("totals"), context));
+    shell.change(|service, context| service.set_group(&[second], None, context));
+    shell.change(|service, context| service.set_group(&[second], Some("Missing"), context));
+    let grouped = (shell.groups(), count.get());
+    shell.change(|service, context| service.remove_groups(&["totals".to_owned()], context));
+    shell.change(|service, context| service.remove_groups(&["totals".to_owned()], context));
+
+    // Assert
+    assert_eq!(made, [Some("Totals".to_owned()), Some("Totals".to_owned()), None]);
+    assert_eq!((count_made, grouped), (1, ((vec!["Totals".to_owned()], vec![Some("Totals".to_owned()), None]), 3)));
+    assert_eq!((shell.groups(), count.get()), ((Vec::new(), vec![None, None]), 4));
+}
+
+/// Covers BREAKPOINT-069: labels are added to and taken from each breakpoint, and its others stay.
+#[test]
+fn change_labels_when_called_should_leave_the_other_labels() {
+    // Arrange
+    let shell = BreakpointShell::new().expect("the shell can be set up");
+    let path = shell.settings.path().join("Cart.txt");
+    let (first, second) = (shell.set(&path, 4), shell.set(&path, 8));
+    let labels = |texts: &[&str]| texts.iter().map(|text| (*text).to_owned()).collect::<Vec<_>>();
+    shell.change(|service, context| service.change_labels(&[first], &labels(&["own", "shared"]), &[], context));
+    shell.change(|service, context| service.change_labels(&[second], &labels(&["shared"]), &[], context));
+
+    // Act
+    shell.change(|service, context| service.change_labels(&[first, second], &labels(&["new", "OWN"]), &labels(&["Shared"]), context));
+
+    // Assert
+    let read = |id| shell.shell().context.read(|app| shell.service.read(app).get(id).map(|listed| listed.breakpoint.labels.clone()));
+    assert_eq!((read(first), read(second)), (Some(labels(&["own", "new"])), Some(labels(&["new", "OWN"]))));
+}
+
+/// Covers BREAKPOINT-072 and BREAKPOINT-070: many are added at once and told once, and one that stands at a place already stays as it is.
+#[test]
+fn import_when_one_is_there_already_should_add_the_others_and_leave_it() {
+    // Arrange
+    let shell = BreakpointShell::new().expect("the shell can be set up");
+    let path = shell.settings.path().join("Cart.txt");
+    let there = shell.set(&path, 4);
+    let mut kept = KeptBreakpoints::default();
+    kept.groups.add("Totals").expect("the name can be used");
+    kept.breakpoints = (1..=5_000).map(|line| Breakpoint { is_enabled: false, group: Some("Totals".to_owned()), ..Breakpoint::new(path.clone(), statement(line)) }).collect();
+    let (count, _subscription) = shell.count_notifications();
+
+    // Act
+    let added = shell.change(|service, context| service.import(kept.clone(), context));
+    let added_again = shell.change(|service, context| service.import(kept, context));
+
+    // Assert
+    assert_eq!((added, added_again, count.get(), shell.list().len()), (4_999, 0, 1, 5_000));
+    let old = shell.shell().context.read(|app| shell.service.read(app).get(there).cloned()).expect("the breakpoint is still there");
+    assert!(old.breakpoint.is_enabled && old.breakpoint.group.is_none(), "{old:?}");
+    let lines: Vec<u32> = shell.list().into_iter().map(|(_, line, _)| line).collect();
+    assert!(lines.is_sorted(), "the list is not in order");
+}
+
+/// Covers BREAKPOINT-017 with BREAKPOINT-063: labels and groups come back with the solution, a group without a breakpoint too, and so does the order in which
+/// the breakpoints were set.
+#[test]
+fn follow_solution_when_it_is_opened_again_should_bring_labels_and_groups_back() {
+    // Arrange
+    let shell = BreakpointShell::new().expect("the shell can be set up");
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let path = folder.path().join("Cart.txt");
+    shell.shell().open_solution_in(folder.path()).expect("the solution opens");
+    let (later, earlier) = (shell.set(&path, 8), shell.set(&path, 4));
+    shell.change(|service, context| {
+        for name in ["Totals", "Empty"] {
+            service.add_group(name, context);
+        }
+        service.set_group(&[later], Some("Totals"), context);
+        service.change_labels(&[earlier], &["slow".to_owned()], &[], context);
+    });
+
+    // Act
+    shell.shell().close_solution();
+    let closed = shell.groups();
+    shell.shell().open_solution_in(folder.path()).expect("the solution opens");
+    let is_back = shell.debugged.wait_until(|_| shell.list().len() == 2);
+
+    // Assert
+    assert!(is_back, "the breakpoints are not back");
+    assert_eq!(closed, (Vec::new(), Vec::new()));
+    assert_eq!(shell.groups(), (vec!["Empty".to_owned(), "Totals".to_owned()], vec![None, Some("Totals".to_owned())]));
+    let listed = shell.shell().context.read(|app| shell.service.read(app).all().to_vec());
+    assert_eq!(listed.first().map(|one| one.breakpoint.labels.clone()), Some(vec!["slow".to_owned()]));
+    assert!(listed.first().map(|one| one.id) > listed.last().map(|one| one.id), "the order in which they were set is lost: {listed:?}");
 }
