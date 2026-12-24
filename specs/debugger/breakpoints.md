@@ -43,7 +43,8 @@ those of [running-and-stepping.md](running-and-stepping.md).
   statements itself, on a background thread, so a click never waits for the language host. In a file of a language that
   does not say where its statements are, no breakpoint can be set, and the status bar says so.
 - **BREAKPOINT-017** (stage 1) — **What is kept** (decision): for each of the last 100 solutions, the file, the place of the
-  statement and whether the breakpoint is on, in the file `breakpoints.json` beside the user's settings. A breakpoint set
+  statement, whether the breakpoint is on, its labels and its group, and the groups, in the file `breakpoints.json` beside
+  the user's settings. A breakpoint set
   while no solution is open goes along with the next one that is opened, and is not kept without one. When the solution
   closes, its breakpoints go with it, and opening it again brings them back. A breakpoint stands where its text was when it
   was last changed, saved or closed.
@@ -87,9 +88,9 @@ those of [running-and-stepping.md](running-and-stepping.md).
   | Disable Breakpoint; Enable Breakpoint if disabled | ring and dot | Ctrl+F9 | 1 |
   | — Conditions... | | Alt+F9, C | 2 |
   | Actions... | | | 2 |
-  | Edit labels... | | Alt+F9, L | 3 |
-  | — Add to Breakpoint Group ▸, with the row New breakpoint group... (operator's capture) | | | 3 |
-  | — Export... | arrow | | 3 |
+  | Edit labels... | | Alt+F9, L | 1 |
+  | — Add to Breakpoint Group ▸, with the row New breakpoint group... (operator's capture) and those of BREAKPOINT-068 | | | 1 |
+  | — Export... | arrow | | 1 |
 
   A right click on the margin beside a line without a breakpoint opens no menu until the menu of the empty margin is built
   (decision).
@@ -122,15 +123,110 @@ those of [running-and-stepping.md](running-and-stepping.md).
 
 ### The Breakpoints window
 
-- **BREAKPOINT-040** (stage 1) — **Breakpoints** (Ctrl+D, B) is a tool window with a row per breakpoint: a check box
-  that switches it on and off, its glyph and its place, such as "Program.cs, line 10 character 5"; then the columns
-  Labels, Condition ("when 'round == 3' is true") and Hit Count ("break always (currently 1)") (observed). Labels is
-  left out until stage 3 (decision).
-- **BREAKPOINT-041** (stage 1, or the stage in parentheses) — **Toolbar** (observed): New ▾ (2); Delete; Delete All,
-  Disable or Enable All; Undo and Redo (2); Go To Source Code; Go To Disassembly (3); Show Columns ▾ (2); Export and
-  Import (3); at the right a search box (2).
-- **BREAKPOINT-042** (stage 1) — A double click or Enter shows the statement in the editor; Del removes the selected
-  ones (inferred).
+- **BREAKPOINT-040** (stage 1) — **Breakpoints** (Ctrl+D, B; `view.breakpoints`) is a tool window that lists all
+  breakpoints of the open solution, one in a row: a check box that switches it on and off, its glyph as in the margin, and
+  its place, such as "Program.cs, line 10 character 5" (observed). Its tab stands below the documents, behind that of the
+  Task List (operator's capture). It is closed at first (decision). BREAKPOINT-060 says which columns follow.
+- **BREAKPOINT-041** (stage 1; what is marked "red" is in the not-implemented red) — **Toolbar**, from left to right
+  (operator's captures; "—" marks a separator before the control):
+
+  | Control | Command | Shortcut | Enabled |
+  |---|---|---|---|
+  | New ▾, a text without an icon: Breakpoint group..., Function Breakpoint... (red), Data Breakpoint... (red) | `breakpoints.new-group`, `debug.new-function-breakpoint`, `debug.new-data-breakpoint` | Ctrl+G; Ctrl+K, B; none | always |
+  | — Delete | `breakpoints.delete` | Alt+F9, D | with a selected row |
+  | — Delete All | `breakpoints.delete-shown` | | with a breakpoint shown |
+  | Disable All; Enable All when all that are shown are disabled | `breakpoints.disable-shown`, `breakpoints.enable-shown` | | with a breakpoint shown |
+  | — Undo, Redo (red) | `breakpoints.undo`, `breakpoints.redo` | | |
+  | — Go To Source Code | `breakpoints.go-to-source` | Alt+F9, S | with a selected breakpoint |
+  | Go To Disassembly (red) | `breakpoints.go-to-disassembly` | Alt+F9, A | |
+  | — Show Columns ▾, a text without an icon (BREAKPOINT-061) | | | always |
+  | — Export | `breakpoints.export-shown` | | with a breakpoint shown |
+  | Import | `breakpoints.import` | | with a solution open |
+  | at the right end the search box, "Search (Ctrl+E)" | `breakpoints.search` | Ctrl+E goes to it | always |
+
+  Each button has a tooltip with its name in our words and its shortcut.
+- **BREAKPOINT-042** (stage 1) — A double click or Enter shows the statement in the editor; on the row of a group it opens
+  or closes the group (decision). Del removes what is selected (inferred), Space turns the check boxes of the selected rows
+  around, Right and Left open and close a group, and Ctrl+A selects all rows (decision).
+- **BREAKPOINT-060** (stage 1) — **Columns**, from left to right (operator's captures; the texts observed): Name; Labels,
+  with a comma between two; Condition, such as "when 'round == 3' is true", which is empty until conditions exist; and Hit
+  Count, "break always", during a session with the number of pauses there, as in "break always (currently 1)". File, with
+  the whole path, is hidden at first. The user arranges the columns as [../shell/list-columns.md](../shell/list-columns.md)
+  says, except that Name is always shown and always first, because the tree is in it (decision).
+- **BREAKPOINT-061** (stage 1) — **Show Columns ▾** lists (operator's capture) Name with a check mark and dimmed,
+  Condition, Labels, Hit Count, Filter, When Hit, Language, Function, File, Address, Data and Process. A row shows or
+  hides its column. Filter, When Hit, Language, Function, Address, Data and Process say what Rustide does not know of a
+  breakpoint yet; their rows are red and do nothing.
+- **BREAKPOINT-062** (stage 1) — **Menu of a row** (operator's captures; "—" marks a separator before the row). It acts on
+  the selected rows; a right click on a row that is not selected selects it alone.
+
+  | Row | Command | Shortcut |
+  |---|---|---|
+  | Delete | `breakpoints.delete` | Alt+F9, D |
+  | — Go To Source Code | `breakpoints.go-to-source` | Alt+F9, S |
+  | Go To Disassembly (red) | `breakpoints.go-to-disassembly` | Alt+F9, A |
+  | — Settings... (red until BREAKPOINT-030) | `debug.breakpoint-settings` | F2 |
+  | Edit labels... | `breakpoints.edit-labels` | Alt+F9, L |
+  | — Export selected... | `breakpoints.export-selected` | |
+  | — Sort by ▸ (BREAKPOINT-063) | `breakpoints.sort` | |
+  | Add to Breakpoint Group ▸ (BREAKPOINT-068) | | |
+
+- **BREAKPOINT-063** (stage 1) — **Sorting.** Sort by ▸ holds Disable sorting; Name, Condition, Label and Hit Count; and
+  Sort Ascending and Sort Descending, with check marks at what holds (operator's capture). At first the list is sorted by
+  name, ascending (operator's capture). By name means by the name of the file, then by its path, then by the place in it,
+  so that line 9 comes before line 10; equal ones of another column follow in that order too (decision). Without a sorting
+  the breakpoints stand in the order in which they were set, and the two directions are dimmed (decision). A click on a
+  heading sorts by it as in the other lists. The sorting is not kept over a restart (decision).
+- **BREAKPOINT-064** (stage 1) — **Search.** The list shows the breakpoints that have the text in one of the columns shown,
+  whatever its capitals, and the groups that hold such a one or have the text in their name, with all that is shown of them
+  open (decision). It searches while the user types. Esc empties the box, and leaves it when it is empty (decision). When
+  nothing is found the list says so in place of rows. Delete All, Disable All, Enable All and Export act on what the search
+  leaves, as their observed names say ("matching the current search").
+- **BREAKPOINT-065** (stage 1) — **Delete All** in the window asks as BREAKPOINT-005 says, with a text that names what the
+  search leaves if there is a search, and leaves the groups (decision). Deleting selected rows does not ask (inferred).
+  Deleting a group deletes no breakpoint: those in it stand outside of any group then (decision, so that nothing the user
+  does not see is lost in a closed group).
+- **BREAKPOINT-066** (stage 1) — **Groups** (operator's captures). A group has a row with an arrow that opens and closes it,
+  a check box, a glyph of two dots and its name; its breakpoints stand below it, one level further in. The groups stand by
+  name, and among the rows that are sorted by name in their place, otherwise behind the others (decision). The check box is
+  checked when all of its breakpoints are on, unchecked when none is or it has none, and filled when some are; a click
+  switches all of them on, or off when all are on (decision). A breakpoint is in one group or in none (decision). A group
+  may be empty. Which groups are closed is not kept (decision).
+- **BREAKPOINT-067** (stage 1) — **The dialog New Breakpoint Group** (operator's capture), drawn in Rustide's theme: "Name:"
+  with a text box that has the focus, the check box "Only enable when the following breakpoint is hit:", which is red until
+  BREAKPOINT-030, and OK and Cancel. OK is dimmed while the name cannot be used. A name is one line of 1 to 100 characters
+  without the spaces around it. A name that a group has already, whatever its capitals, means that group, so nothing new is
+  made and nobody is told that there was one (decision; an agent must not learn of a group outside its folders).
+- **BREAKPOINT-068** (stage 1) — **Add to Breakpoint Group ▸** holds New breakpoint group... (operator's capture), which
+  opens the dialog and puts the selected breakpoints into the group; below a separator a row for each group, with a check
+  mark at the one that all selected breakpoints are in; and, when one of them is in a group, No group (decision).
+- **BREAKPOINT-069** (stage 1) — **Edit labels...** opens the dialog Edit Breakpoint Labels, with a text box that holds the
+  labels which all selected breakpoints have, a comma between two, and OK and Cancel (decision; no capture). OK gives every
+  one of them the labels in the box and takes from it those that were taken out of the box; its other labels stay. A label
+  is 1 to 100 characters without a comma or a line break; a breakpoint has at most 20, each once, whatever its capitals.
+- **BREAKPOINT-070** (stage 1) — **Many breakpoints** (decision). With 10,000 breakpoints the list scrolls as with ten:
+  only the rows in view are drawn, and every change of many at once costs one pass over them.
+
+### Export and import
+
+- **BREAKPOINT-071** (stage 1) — **Export** asks with the dialog of the operating system for the file to write, whose name
+  is at first that of the solution with the ending `.breakpoints.json` (decision). It writes the breakpoints that the search
+  leaves, the selected ones and those of selected groups, or, from the menu of the dot, those of the line. The format is our
+  own (decision): one JSON object with `kind`, which is `rustide-breakpoints`, `format`, which is 1, `groups`, the names of
+  the groups that these breakpoints are in, and `breakpoints`, each with `file`, the path from the folder of the solution
+  with `/` between its parts, `line`, `column`, `endLine`, `endColumn`, `isEnabled`, and `labels` and `group` where it has
+  any. A breakpoint in a file outside the folder of the solution is left out, and the status bar says how many were. Without
+  a solution, or with nothing to write, nothing is written. The file is written as a whole or not at all.
+- **BREAKPOINT-072** (stage 1) — **Import** asks with that dialog for the file to read and adds its breakpoints to the ones
+  there are. Where one stands already, that one stays as it is (decision). The status bar says how many were added and how
+  many were left out.
+- **BREAKPOINT-073** (stage 1) — **An imported file is hostile input** (AGENTS.md rule 48; decision). It is read on a
+  background thread. It is refused as a whole, and nothing changes, when it is larger than 8 MiB, is not UTF-8 text with one
+  JSON object, has another `kind`, or a `format` that this Rustide does not know. Of the rest only what makes sense is taken:
+  at most 10,000 breakpoints and 1,000 groups, names and labels within the limits of BREAKPOINT-067 and BREAKPOINT-069, and
+  places whose end lies behind their start. A `file` has to lead down from the folder of the solution: one that is absolute,
+  names a drive, a server, a device, a stream or a pipe, or has a part `..` is left out, and so is one that leads out of the
+  folder over a link. No file that is named there is opened. No message repeats a text of the file.
 
 ### Automation
 
@@ -163,6 +259,50 @@ those of [running-and-stepping.md](running-and-stepping.md).
 - **BREAKPOINT-057** (stage 1) — **Settings** (decision; OPTDEBUG-001). `debug.confirm-delete-all-breakpoints`, on at
   first, is the option of BREAKPOINT-005. The breakpoints follow `debug.highlight-statements` too, as the next statement does
   (OPTDEBUG-026): off, the statements have neither fill nor border, and the dots stay (observed 2026-12-23).
+- **BREAKPOINT-074** (stage 1) — **Commands of the window** (decision), besides those of BREAKPOINT-041 and BREAKPOINT-062.
+  All work without a window:
+
+  | Command | Arguments |
+  |---|---|
+  | `breakpoints.select-row` | `breakpoint`, the id that the state gives, or `group`, a name; `selection`: only, toggle or range |
+  | `breakpoints.select-all`, `breakpoints.focus-search` | |
+  | `breakpoints.toggle-group` | `group`: opens it or closes it |
+  | `breakpoints.set-enabled` | `breakpoint` or `group`, and `on`: true or false |
+  | `breakpoints.go-to-source` | `breakpoint`, or nothing for the selected one |
+  | `breakpoints.search` | `text` |
+  | `breakpoints.sort` | `column`: name, labels, condition, hit-count or file, and `direction`: up, down or none; one of the two can be left out while the list is sorted |
+  | `breakpoints.toggle-column`, `breakpoints.move-column`, `breakpoints.set-column-width` | as LISTCOL-011 |
+  | `breakpoints.open-new-menu`, `breakpoints.open-columns-menu` | |
+  | `breakpoints.add-to-new-group`, `breakpoints.add-to-group` | `group` for the second; an empty one means no group |
+  | `breakpoints.set-dialog-text`, `breakpoints.confirm-dialog`, `breakpoints.cancel-dialog` | `text` for the first; for the dialogs of BREAKPOINT-067 and BREAKPOINT-069 |
+  | `breakpoints.export-shown`, `breakpoints.export-selected`, `breakpoints.import` | `path`, or nothing for the dialog. An existing file is not replaced by a path given here |
+
+  The rows of the menu of the dot are `debug.edit-breakpoint-labels`, `debug.add-to-new-breakpoint-group`,
+  `debug.add-to-breakpoint-group` and `debug.export-breakpoint`, which take `file` and `line` as BREAKPOINT-053 says.
+- **BREAKPOINT-075** (stage 1) — **The state** `breakpoints.window` (decision): the toolbar, the text of the search box, the
+  columns in the order shown with their widths, the sorting, up to 200 rows, their number (`rowCount`) and the position of
+  the first one given (`firstRow`), the text in place of rows, the menu of a row, and the open dialog with its text and
+  whether OK can be pressed. A row of a breakpoint has its id, the texts of its columns, its level, and whether it is enabled
+  and selected; the row of a group has its name, whether all, some or none of its breakpoints are enabled, and whether it is
+  open and selected. In `debug.breakpoints` a breakpoint has `labels` and `group` where it has any.
+- **BREAKPOINT-076** (stage 1) — **Agents in the window** (decision; BREAKPOINT-055). An agent finds in both states only the
+  breakpoints in files that it may use, and of the groups those that hold such a one and those that are empty. Counts, check
+  boxes, messages, menus and what is enabled are worked out from these alone. A command of an agent acts on these alone; an
+  id or a group that it is not given is refused in the words for one that does not exist. A group from which an agent
+  deletes stays as long as a breakpoint is in it that the agent is not given.
+- **BREAKPOINT-077** (stage 1) — **What an agent needs** (decision; ADR 0006). `breakpoints.delete-shown`,
+  `breakpoints.disable-shown` and `breakpoints.enable-shown` are as the commands of BREAKPOINT-054: they need **Run
+  Programs**, the first always asks the user, and the others say that breakpoints elsewhere stay as they are. The other
+  commands of the window are harmless: an agent can set and remove each of these breakpoints anyway (BREAKPOINT-052). Of a
+  breakpoint or group that is deleted for an agent, nothing outside its folders is lost.
+- **BREAKPOINT-078** (stage 1) — **Export and import for agents** are not available: `breakpoints.export-shown`,
+  `breakpoints.export-selected`, `breakpoints.import` and `debug.export-breakpoint` are for the user only. They will be
+  available when a Test author has written the tests of these limits (AGENTS.md rule 48): an agent gives a `path`, never the
+  dialog; it is written or read only in the folders that the agent may use, on the disk and not by its name alone; an existing
+  file is never replaced; what is exported are only breakpoints that the agent is given; and both need **Run Programs** when
+  they touch breakpoints of files outside the folders of the agent.
+- **BREAKPOINT-079** (stage 1) — **Setting** (decision). `breakpoints-window.columns` keeps the order, the widths and the
+  hidden columns of the window (LISTCOL-010).
 
 ## Measurements
 
@@ -175,7 +315,10 @@ THEMEDARK-309 and THEMEDARK-310.
 | Fill behind the statement | 15 px tall, the width of the text and 1 px at both ends | capture |
 | Bar below the dot | 220 × 22 px, the line with the place below it 20 px | capture |
 | Breakpoint Settings | 240 px tall with one condition; its tab 133 × 20 px | capture |
-| Rows of the Breakpoints window | 17 px | row pitch, approximate |
+| Rows of the Breakpoints window | 19 px | row pitch, operator's captures; Rustide draws the rows of all its lists 20 px tall |
+| Its columns | Name 218, Labels 204, Condition 237, Hit Count 79 px | operator's captures |
+| Its search box | 296 px | operator's captures |
+| Dialog New Breakpoint Group | 790 × 176 px | operator's capture |
 
 ## Edge cases
 
@@ -192,3 +335,7 @@ THEMEDARK-309 and THEMEDARK-310.
 
 1. What happens to a click in the margin of a line without code?
 2. How do the lists for the kind of condition and the comparison look when they are open, and what is in them?
+3. What does the arrow in the search box of the Breakpoints window open? No capture shows it open, so the box has none.
+4. How does the dialog of Edit labels... look? No capture shows it. Default: as BREAKPOINT-069 says.
+5. What do Undo and Redo of the window take back? The captures show them only dimmed. Default: they stay in the
+   not-implemented red until BREAKPOINT-006 is built.
