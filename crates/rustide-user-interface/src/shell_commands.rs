@@ -14,6 +14,7 @@ use crate::{
     document_well_settings::register_document_well_settings,
     edit_menu::{edit_menu, register_edit_menu_commands},
     environment_settings::register_environment_settings,
+    menu_group::{has_submenu_rows, set_submenu_visibility},
     message_place::register_message_commands,
     navigation_commands::register_navigation_commands,
     new_project_commands::{NewProjectList, register_new_project_commands},
@@ -61,6 +62,12 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 12] = [
     ("window.search", "Search", None, Some("search")),
     ("window.tab-well-options", "Tab Well Options", None, Some("gear")),
 ];
+
+/// File > Add, which is there only while a solution is open (MENUBAR-021).
+const ADD_MENU: &str = "Add";
+
+/// View > Find Results, whose rows the feature that has windows with results gives. It is there only while there are such windows (MENUBAR-055).
+const FIND_RESULTS_MENU: &str = "Find Results";
 
 /// The commands of the File menu that do something with the active document, and are disabled while there is none (MENUBAR-021).
 const NEEDS_DOCUMENT: [&str; 4] = ["file.close", "file.save-as", "file.page-setup", "file.print"];
@@ -173,6 +180,9 @@ fn follow_what_is_open(app: &mut App, solution: &Entity<SolutionService>) {
         service.session().is_some() || service.is_loading()
     };
     CommandDispatcher::set_enablement(app, CLOSE_SOLUTION, Rc::new(can_close));
+    set_submenu_visibility(app, FIND_RESULTS_MENU, Rc::new(|listed_app| has_submenu_rows(FIND_RESULTS_MENU, listed_app)));
+    let with_solution = solution.clone();
+    set_submenu_visibility(app, ADD_MENU, Rc::new(move |listed_app| with_solution.read(listed_app).session().is_some()));
 }
 
 /// Opens the solution at `path`, unless it is closed to the agent that wants it (GITBASE-098, MCPOPTIONS-054). [`SolutionService::open`] also follows links,
@@ -230,7 +240,7 @@ pub fn main_menus() -> Vec<TopLevelMenu> {
         command("file.clone-repository"),
         command("file.start-window"),
         MenuItem::Separator,
-        submenu("Add", Vec::new()),
+        submenu(ADD_MENU, Vec::new()),
         MenuItem::Separator,
         command("file.close"),
         MenuItem::Command(CLOSE_SOLUTION),
@@ -335,7 +345,7 @@ fn view_menu() -> Vec<MenuItem> {
         command("view.toolbox"),
         command("view.notifications"),
         command("view.terminal"),
-        submenu("Find Results"),
+        submenu(FIND_RESULTS_MENU),
         submenu("Other Windows"),
         MenuItem::Separator,
         submenu("Toolbars"),

@@ -1,14 +1,14 @@
 //! Unit tests for [`MenuGroup`].
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gpui::TestAppContext;
 use rustide_commands::{CommandId, MenuItem};
 
 use crate::{
     CommandDispatcher, GroupPlace, MenuGroup,
-    menu_group::{menus_with_groups, visible_rows},
-    register_menu_group,
+    menu_group::{has_submenu_rows, menus_with_groups, set_submenu_visibility, visible_rows},
+    register_menu_group, register_submenu_rows,
 };
 
 /// The documented answer to a group that holds separators all the same: they are dropped among its own rows, and kept as they are inside its submenus.
@@ -65,4 +65,50 @@ fn visible_rows_when_commands_are_not_visible_should_leave_out_their_rows_and_th
         // Assert
         assert_eq!(rows, expected, "case: {case}");
     }
+}
+
+/// Covers MENUBAR-052: a submenu that is left out takes its row, its rows and the separator beside it along, also inside another submenu, and the last
+/// visibility that a label was given counts.
+#[test]
+fn visible_rows_when_a_submenu_comes_and_goes_should_list_it_only_while_its_visibility_says_so() {
+    // Arrange
+    let context = TestAppContext::single();
+    let row = MenuItem::Command(CommandId::new("test.shown"));
+    let reports = MenuItem::Submenu { label: "Reports", items: vec![row.clone()] };
+    let outer = |items: Vec<MenuItem>| MenuItem::Submenu { label: "Outer", items };
+    let items = vec![reports.clone(), MenuItem::Separator, outer(vec![row.clone(), MenuItem::Separator, reports])];
+    let is_there = Rc::new(Cell::new(false));
+    let asked = Rc::clone(&is_there);
+    context.update(|app| {
+        set_submenu_visibility(app, "Reports", Rc::new(|_| true));
+        set_submenu_visibility(app, "Reports", Rc::new(move |_| asked.get()));
+    });
+
+    // Act
+    let left_out = context.read(|app| visible_rows(items.clone(), app));
+    is_there.set(true);
+    let listed = context.read(|app| visible_rows(items.clone(), app));
+
+    // Assert
+    assert_eq!(left_out, [outer(vec![row])]);
+    assert_eq!(listed, items);
+}
+
+#[test]
+fn has_submenu_rows_when_a_feature_gives_rows_or_none_should_say_whether_there_are_any() {
+    // Arrange
+    let context = TestAppContext::single();
+    let count = Rc::new(Cell::new(0));
+    let given = Rc::clone(&count);
+    let without_feature = context.read(|app| has_submenu_rows("Reports", app));
+    let rows = Rc::new(move |_: &gpui::App| vec![MenuItem::Command(CommandId::new("test.report")); given.get()]);
+    context.update(|app| register_submenu_rows(app, "Reports", rows)).expect("the label is new");
+
+    // Act
+    let with_none = context.read(|app| has_submenu_rows("Reports", app));
+    count.set(1);
+    let with_one = context.read(|app| has_submenu_rows("Reports", app));
+
+    // Assert
+    assert_eq!([without_feature, with_none, with_one], [false, false, true]);
 }
