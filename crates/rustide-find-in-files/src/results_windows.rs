@@ -225,7 +225,9 @@ impl ResultsWindows {
         let open = self.windows.iter().map(|window| window.set.read(app)).filter(|set| set.is_open);
         open.map(|set| {
             let row = MenuCommandRow::new(SHOW_RESULTS).with_argument("window", &set.number.to_string());
-            MenuItem::CommandRow(row.with_own_label(title(set.search.as_ref())))
+            // The rows are asked for each time somebody reads them, so an agent gets the title only when it may (DEBUGRUN-082).
+            let shown_title = title(set.search.as_ref());
+            MenuItem::CommandRow(row.with_own_label(AgentPermissions::read(app, &shown_title).cloned().unwrap_or_else(|withheld| withheld)))
         })
         .collect()
     }
