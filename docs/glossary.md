@@ -76,6 +76,7 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Display row**: a row the editor shows, counted from 0 (`DisplayRow`). Rows differ from lines where collapsed
   regions hide lines; the **display map** turns one into the other.
 - **Zoom**: how large the editor draws its text and margins, in percent of the normal size (`ZoomLevel`).
+- **Line spacing**: how high a row is, as a multiple of the height that its text needs (`LineSpacing`).
 - **Step**: one thing Undo takes back and Redo makes again, with a name such as "Typing" (`UndoEntry`). Characters typed
   in one go are one step.
 - **Undo history**: the steps of one document or text field, those that can be undone and those that can be redone

@@ -20,6 +20,7 @@ mod hostile_input;
 mod inheritance_margin;
 mod l3_sweep;
 mod language_support;
+mod line_spacing;
 mod loading_from_disk_for_agents;
 mod margin_settings;
 mod navigation_bar;

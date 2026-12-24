@@ -14,13 +14,14 @@ use std::mem;
 
 use gpui::{App, Context, Subscription};
 use rustide_commands::{CommandError, CommandId};
-use rustide_editor::{EditorModel, TypingOverSelection};
+use rustide_editor::{EditorModel, LineSpacing, TypingOverSelection};
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{Setting, SettingsRegistry};
 
 use crate::{
     EditorView,
     editor_geometry::{EditorGeometry, InheritanceMarginPlace},
+    line_spacing::LINE_SPACING,
     sticky_settings::{STICKY_SCROLL, StickySettings, register_sticky_settings},
 };
 
@@ -177,13 +178,19 @@ pub(crate) struct FollowedSettings {
     switches_on: u64,
     /// How many lines stay at the top, and which.
     pub(crate) sticky_lines: StickySettings,
+    /// How much higher the rows are than the text needs (LINESPACE-001).
+    pub(crate) line_spacing: LineSpacing,
 }
 
 impl FollowedSettings {
     /// Returns the settings as the settings registry holds them.
     pub(crate) fn read(app: &App) -> Self {
         let on = EditorSwitch::ALL.iter().filter(|switch| SettingsRegistry::get(app, switch.setting()));
-        Self { switches_on: on.fold(0, |bits, switch| bits | switch.bit()), sticky_lines: StickySettings::read(app) }
+        Self {
+            switches_on: on.fold(0, |bits, switch| bits | switch.bit()),
+            sticky_lines: StickySettings::read(app),
+            line_spacing: SettingsRegistry::get(app, &LINE_SPACING),
+        }
     }
 
     /// Returns whether `switch` is on.
@@ -203,9 +210,11 @@ impl FollowedSettings {
 ///
 /// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_followed_settings(app: &mut App) -> Result<(), CommandError> {
+    let duplicate = |name: &'static str| CommandError::DuplicateId { id: CommandId::new(name) };
     for switch in EditorSwitch::ALL {
-        SettingsRegistry::register(app, switch.setting()).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
+        SettingsRegistry::register(app, switch.setting()).map_err(duplicate)?;
     }
+    SettingsRegistry::register(app, &LINE_SPACING).map_err(duplicate)?;
     register_sticky_settings(app)
 }
 
@@ -216,7 +225,7 @@ impl EditorView {
             let settings = FollowedSettings::read(settings_context);
             let before = mem::replace(&mut this.followed_settings, settings);
             if before != settings {
-                this.apply_followed_settings();
+                this.apply_followed_settings(settings_context);
                 if before.is_on(EditorSwitch::TrackChanges) != settings.is_on(EditorSwitch::TrackChanges) {
                     this.follow_change_tracking(settings_context);
                 }
@@ -239,9 +248,10 @@ impl EditorView {
         if self.followed_settings.is_on(EditorSwitch::SelectionMargin) { geometry } else { geometry.without_selection_margin() }
     }
 
-    /// Gives the model of the open text what it needs to know of the settings.
-    pub(crate) fn apply_followed_settings(&mut self) {
+    /// Gives the open text what it needs to know of the settings.
+    pub(crate) fn apply_followed_settings(&mut self, app: &App) {
         let settings = self.followed_settings;
+        self.take_over_line_spacing(app);
         let Ok(model) = self.model_mut() else { return };
         if settings.is_on(EditorSwitch::ShowStructureGuideLines) {
             model.show_structure_guides();

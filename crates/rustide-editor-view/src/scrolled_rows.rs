@@ -9,7 +9,7 @@ use rustide_theme::ThemeMetrics;
 
 use crate::{
     EditorView,
-    editor_geometry::{EditorGeometry, hint_height_in_rows},
+    editor_geometry::{EditorGeometry, RowSize, hint_height_in_rows},
 };
 
 /// The row at the top of the view.
@@ -156,10 +156,11 @@ impl EditorView {
         }
     }
 
-    /// Takes over how high a hint is at the zoom, which is a whole number of pixels, with `metrics` of the theme, and keeps the row at the top there.
+    /// Takes over how high a hint is at the zoom and the line spacing, which is a whole number of pixels, with `metrics` of the theme, and keeps the row at the
+    /// top there.
     pub(crate) fn follow_hint_height(&mut self, metrics: &ThemeMetrics) {
-        let zoom = self.model().map_or(ZoomLevel::NORMAL, EditorModel::zoom);
-        self.hint_height = hint_height_in_rows(metrics, zoom);
+        let size = self.model().map_or_else(|| RowSize::from(ZoomLevel::NORMAL), RowSize::of);
+        self.hint_height = hint_height_in_rows(metrics, size);
         self.follow_rows();
     }
 

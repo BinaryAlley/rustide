@@ -16,7 +16,7 @@ use rustide_text::{
 
 use crate::{
     BracketPair, ClassificationMap, ClassificationToUpdate, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider,
-    LineMeasuring, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining, PaneCarets, PreparedChange, ReferenceHints, RegionIndex, SavePoint,
+    LineMeasuring, LineSpacing, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining, PaneCarets, PreparedChange, ReferenceHints, RegionIndex, SavePoint,
     Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion, TextToChange, TypingOverSelection, UpdatedClassification, VirtualSpace,
     ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
@@ -161,6 +161,11 @@ impl EditorModel {
     /// Sets how large the text is drawn.
     pub const fn set_zoom(&mut self, zoom: ZoomLevel) {
         self.zoom = zoom;
+    }
+
+    /// Sets how much higher the rows are than the text needs (LINESPACE-001).
+    pub const fn set_line_spacing(&mut self, spacing: LineSpacing) {
+        self.settings.line_spacing = spacing;
     }
 
     /// Sets what decides the indentation a line needs (EDITOR-129); `None` indents a line like the nearest line above it

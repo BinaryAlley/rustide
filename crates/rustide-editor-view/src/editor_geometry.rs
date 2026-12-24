@@ -1,6 +1,6 @@
 //! The [`EditorGeometry`] type.
 
-use rustide_editor::{DisplayMap, DisplayRow, EditorSettings, RowPlace, ZoomLevel};
+use rustide_editor::{DisplayMap, DisplayRow, EditorModel, EditorSettings, LineSpacing, RowPlace, ZoomLevel};
 use rustide_theme::ThemeMetrics;
 use rustide_user_interface::ScrollThumb;
 pub(crate) use rustide_user_interface::{to_count, to_float};
@@ -93,7 +93,7 @@ impl EditorGeometry {
         let outlining_left = change_mark_left + change_mark_width;
         let outlining_width = if settings.should_show_outlining { scaled(metrics.editor_outlining_margin.get()) } else { 0.0 };
         let text_left = outlining_left + outlining_width + scaled(metrics.editor_text_inset.get());
-        let (line_height, hint_height) = heights(metrics, zoom);
+        let (line_height, hint_height) = heights(metrics, RowSize::new(zoom, settings.line_spacing));
         Self {
             line_height,
             hint_height,
@@ -222,21 +222,48 @@ impl EditorGeometry {
     }
 }
 
-/// Returns the heights of a row and of a hint at `zoom`, each rounded to whole pixels (REFHINT-003).
-fn heights(metrics: &ThemeMetrics, zoom: ZoomLevel) -> (f32, f32) {
-    let scaled = |length: f32| (length * zoom.factor()).round().max(1.0);
-    (scaled(metrics.editor_line_height.get()), scaled(metrics.editor_reference_hint_height.get()))
+/// What makes the rows of an editor higher or lower than the theme says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RowSize {
+    /// How large everything is drawn.
+    zoom: ZoomLevel,
+    /// How much higher a row is than its text needs.
+    spacing: LineSpacing,
 }
 
-/// Returns how high a hint is at `zoom`, in heights of a row.
-pub(crate) fn hint_height_in_rows(metrics: &ThemeMetrics, zoom: ZoomLevel) -> f32 {
-    let (line_height, hint_height) = heights(metrics, zoom);
+impl RowSize {
+    /// Returns the size of the rows at `zoom` with `spacing`.
+    pub(crate) const fn new(zoom: ZoomLevel, spacing: LineSpacing) -> Self {
+        Self { zoom, spacing }
+    }
+
+    /// Returns the size of the rows in which `model` is shown.
+    pub(crate) const fn of(model: &EditorModel) -> Self {
+        Self::new(model.zoom(), model.settings().line_spacing)
+    }
+}
+
+impl From<ZoomLevel> for RowSize {
+    fn from(zoom: ZoomLevel) -> Self {
+        Self::new(zoom, LineSpacing::Single)
+    }
+}
+
+/// Returns the heights of a row and of a hint at `size`, each rounded to whole pixels (REFHINT-003). The spacing makes only the row higher (LINESPACE-002).
+fn heights(metrics: &ThemeMetrics, size: RowSize) -> (f32, f32) {
+    let scaled = |length: f32, spacing: LineSpacing| (length * size.zoom.factor() * spacing.factor()).round().max(1.0);
+    (scaled(metrics.editor_line_height.get(), size.spacing), scaled(metrics.editor_reference_hint_height.get(), LineSpacing::Single))
+}
+
+/// Returns how high a hint is at `size`, in heights of a row.
+pub(crate) fn hint_height_in_rows(metrics: &ThemeMetrics, size: impl Into<RowSize>) -> f32 {
+    let (line_height, hint_height) = heights(metrics, size.into());
     hint_height / line_height
 }
 
-/// Returns how many whole rows at `zoom` it takes to hold `height` pixels, at least one (PEEK-004).
-pub(crate) fn rows_to_hold(height: f32, metrics: &ThemeMetrics, zoom: ZoomLevel) -> usize {
-    to_count((height / heights(metrics, zoom).0).ceil()).max(1)
+/// Returns how many whole rows at `size` it takes to hold `height` pixels, at least one (PEEK-004).
+pub(crate) fn rows_to_hold(height: f32, metrics: &ThemeMetrics, size: impl Into<RowSize>) -> usize {
+    to_count((height / heights(metrics, size.into()).0).ceil()).max(1)
 }
 
 /// The shortest the vertical scroll bar's thumb gets, so it can still be grabbed.

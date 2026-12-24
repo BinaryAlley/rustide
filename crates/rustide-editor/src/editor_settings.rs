@@ -1,5 +1,7 @@
 //! The [`EditorSettings`] type.
 
+use crate::LineSpacing;
+
 /// The editor preferences a user can change. Until a settings store exists, every editor uses the defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EditorSettings {
@@ -15,6 +17,8 @@ pub struct EditorSettings {
     pub should_show_outlining: bool,
     /// Whether the dashed guides between a block's opening and closing lines are shown.
     pub should_show_structure_guides: bool,
+    /// How much higher the rows are than the text needs (LINESPACE-001).
+    pub line_spacing: LineSpacing,
 }
 
 impl Default for EditorSettings {
@@ -26,6 +30,7 @@ impl Default for EditorSettings {
             should_show_line_numbers: true,
             should_show_outlining: true,
             should_show_structure_guides: true,
+            line_spacing: LineSpacing::Single,
         }
     }
 }

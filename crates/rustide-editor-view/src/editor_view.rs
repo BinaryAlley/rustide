@@ -611,7 +611,7 @@ impl EditorView {
             Ok((model, encoding)) => DocumentState::Ready { model: Box::new(model), encoding },
             Err(message) => DocumentState::Failed(message),
         };
-        self.apply_followed_settings();
+        self.apply_followed_settings(context);
         self.marks = EditorMarks::default();
         self.change_tracking_loaded(context);
         self.show_or_hide_hints(context);
@@ -1456,6 +1456,7 @@ impl EditorView {
                     "primarySelection": model.selections().primary_index(),
                     "caret": { "line": model.caret_line().get().saturating_add(1), "character": model.caret_character_column().saturating_add(1) },
                     "zoomPercent": model.zoom().get(),
+                    "lineSpacing": self.line_spacing_state(),
                     "encoding": encoding.name(),
                     "lineEnding": model.line_ending().name(),
                     "indentation": model.settings().indentation.short_name(),

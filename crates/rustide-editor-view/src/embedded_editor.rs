@@ -19,7 +19,7 @@ use rustide_workspace::SourcePosition;
 
 use crate::{
     EditorView,
-    editor_geometry::{EditorGeometry, rows_to_hold, to_float},
+    editor_geometry::{EditorGeometry, RowSize, rows_to_hold, to_float},
     editor_view::STRUCTURE_DELAY,
     kept_view::KeptView,
     shared_language_document::SharedLanguageDocument,
@@ -263,7 +263,7 @@ impl EditorView {
         let visibility = self.visibility();
         let model = self.model_mut()?;
         let line = embedded.line.min(model.snapshot().last_line());
-        model.set_row_gap(Some((line, rows_to_hold(embedded.height, &metrics, model.zoom()))));
+        model.set_row_gap(Some((line, rows_to_hold(embedded.height, &metrics, RowSize::of(model)))));
         if let Some(before) = self.embedding.slot.take().filter(|before| before.embedded.editor != embedded.editor) {
             before.embedded.editor.update(context, |view, view_context| view.set_visibility(DocumentVisibility::Hidden, view_context));
         }
@@ -596,13 +596,13 @@ impl EditorView {
         self.fit_embedded(metrics);
     }
 
-    /// Keeps the room of the embedded editor as many rows high as its height takes at the zoom of this editor (PEEK-004), which in a split editor is the
-    /// zoom of the pane that shows the embedded editor (SPLIT-022).
+    /// Keeps the room of the embedded editor as many rows high as its height takes at the line spacing and the zoom of this editor (PEEK-004), which in a split
+    /// editor is the zoom of the pane that shows the embedded editor (SPLIT-022).
     pub(crate) fn fit_embedded(&mut self, metrics: &ThemeMetrics) {
         let Some(height) = self.embedding.slot.as_ref().map(|slot| slot.embedded.height) else { return };
         let Some(zoom) = self.zoom_of_embedded_pane() else { return };
         let Ok(model) = self.model_mut() else { return };
-        let rows = rows_to_hold(height, metrics, zoom);
+        let rows = rows_to_hold(height, metrics, RowSize::new(zoom, model.settings().line_spacing));
         if let Some((line, _)) = model.row_gap().filter(|(_, known)| *known != rows) {
             model.set_row_gap(Some((line, rows)));
             self.follow_rows();

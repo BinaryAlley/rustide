@@ -13,6 +13,7 @@ use crate::{
         CUT_OR_COPY_LINE_WITHOUT_SELECTION, HIGHLIGHT_CURRENT_LINE, INDICATOR_MARGIN, SELECT_SUBWORD_ON_DOUBLE_CLICK, SELECTION_MARGIN, SHOW_CARET_POSITION,
         SHOW_EDITING_CONTEXT, SHOW_INDENTATION, SHOW_LINE_ENDINGS, SHOW_STRUCTURE_GUIDE_LINES, SURROUND_SELECTIONS, TRACK_CHANGES,
     },
+    line_spacing::{LINE_SPACING, LINE_SPACING_NAMES},
     peek_definition::OPEN_DEFINITION_IN_PEEK_VIEW,
     selected_text::SHOW_SELECTION_MATCHES,
     sticky_settings::{MAXIMUM_STICKY_LINES, PREFERENCE_CHOICES, STICKY_LINES_TO_PREFER, STICKY_SCROLL},
@@ -25,7 +26,23 @@ const GENERAL_PAGE: OptionsEntry = OptionsEntry {
     name: "General",
     parent: Some("text-editor"),
     place: Some(GroupPlace::new(100)),
-    search_words: &["highlight", "selection", "mouse", "click", "definition", "peek", "encoding", "code page", "byte order mark", "sticky", "scroll", "scopes"],
+    search_words: &[
+        "highlight",
+        "selection",
+        "mouse",
+        "click",
+        "definition",
+        "peek",
+        "encoding",
+        "code page",
+        "byte order mark",
+        "sticky",
+        "scroll",
+        "scopes",
+        "line",
+        "spacing",
+        "height",
+    ],
 };
 
 /// What the list of tracking modes calls each value of the setting (EDITOR-007).
@@ -123,7 +140,7 @@ fn display_rows() -> Vec<OptionsItem> {
         OptionsItem::Setting(OptionsSetting::planned("Show error squiggles")),
         OptionsItem::Setting(OptionsSetting::check_box(&SHOW_SELECTION_MATCHES, "Show selection matches").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::planned("Show file health indicator")),
-        OptionsItem::Setting(OptionsSetting::planned_choice("Line spacing")),
+        OptionsItem::Setting(OptionsSetting::choice(&LINE_SPACING, "Line spacing", LINE_SPACING_NAMES).harmless_for_agents()),
         OptionsItem::Group {
             heading: Some(OptionsHeading::CheckBox(
                 OptionsSetting::check_box(&SHOW_EDITING_CONTEXT, "Show editing context in the editor").harmless_for_agents(),
