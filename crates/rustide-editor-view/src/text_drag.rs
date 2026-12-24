@@ -312,8 +312,12 @@ impl EditorView {
     }
 
     /// Returns the offset where text goes that is dropped at `position` in the text area: where a click would put the caret, or the beginning of the row in
-    /// the margins (TEXTDRAG-012). `None` in the room of the peek view (TEXTDRAG-031).
+    /// the margins (TEXTDRAG-012). Over a sticky line that is in the line, whatever it covers (TEXTDRAG-016). `None` in the room of the peek view
+    /// (TEXTDRAG-031).
     fn offset_to_drop_at(&self, position: Point<Pixels>) -> Option<ByteOffset> {
+        if let Some(offset) = self.offset_in_sticky_line(position) {
+            return Some(offset);
+        }
         let (geometry, bounds) = (self.geometry?, self.text_bounds.get()?);
         if self.is_in_embedded_room(position) {
             return None;
@@ -400,14 +404,15 @@ impl EditorView {
         parts
     }
 
-    /// Returns the caret that shows where the text would go, when that is in view of the pane that is being drawn (TEXTDRAG-010).
+    /// Returns the caret that shows where the text would go, when that is in view of the pane that is being drawn (TEXTDRAG-010, TEXTDRAG-016).
     pub(crate) fn render_drop_caret(&self, geometry: &EditorGeometry, theme: &Theme) -> Option<AnyElement> {
         let place = self.text_drag.as_ref()?.moving?.place.filter(|place| place.pane == self.held_pane())?;
         let model = self.model()?;
         let display = model.outlining().display_map();
         let (line, column) = shown_cell(model, place.offset);
         let left = geometry.x_of_column(to_float(column), self.scroll_left);
-        let top = geometry.y_of_shown_row(display, display.row_of_line(line), self.scroll_top);
+        let row = display.row_of_line(line);
+        let (top, height) = self.seen_part_of_row(row, geometry.y_of_shown_row(display, row, self.scroll_top), geometry.line_height)?;
         (left >= geometry.text_left).then(|| {
             div()
                 .debug_selector(|| "editor-drop-caret".to_owned())
@@ -415,7 +420,7 @@ impl EditorView {
                 .left(px(left))
                 .top(px(top))
                 .w(px(theme.metrics.editor_caret_width.get()))
-                .h(px(geometry.line_height))
+                .h(px(height))
                 .bg(to_color(theme.colors.caret))
                 .into_any_element()
         })

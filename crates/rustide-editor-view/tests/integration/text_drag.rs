@@ -3,12 +3,13 @@
 
 use std::ops::Range;
 
-use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, point, px};
+use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, ScrollDelta, ScrollEvent, point, px};
 use rustide_theme::ThemeColors;
 use serde_json::{Value, json};
 
 use crate::{
     peek_definition::{peek, peeking_shell_on},
+    sticky_scroll::{code, number_at, scroll_down, shell_with_code},
     text_surface_shell::{LOWER, SurfaceShell, line_range, lower_fill, numbered_lines, place_of},
 };
 
@@ -292,6 +293,69 @@ fn drag_when_the_pointer_is_beside_the_text_should_drop_at_the_nearest_place() {
         // Assert
         assert_eq!(shell.fixture.text(), expected, "case: {case}");
     }
+}
+
+/// Covers TEXTDRAG-016: over a sticky line the text goes into that line, as a click there goes to it, and not into the row beneath; the drop caret is in it.
+#[test]
+fn drag_when_the_pointer_is_over_a_sticky_line_should_drop_into_that_line() {
+    for (case, is_in_margin, character) in [("the text", false, 10), ("the margin", true, 0)] {
+        // Arrange
+        let mut shell = shell_with_code(true).expect("the window can be set up");
+        scroll_down(&shell.fixture, 60);
+        let (class, step) = (line_range(&code(), 3), line_range(&code(), 80));
+        let name = step.start + 12..step.start + 16;
+        select(&mut shell, name.clone());
+        let from = place_of(&mut shell, name.start + 1..name.start + 2);
+        let lines = bounds(&mut shell, "editor-sticky-lines").expect("there are sticky lines");
+        // The sticky line of the class is the second of three.
+        let at_character = beginning_of(&mut shell, step.start + 10).x;
+        let to = point(if is_in_margin { lines.left() + px(3.0) } else { at_character }, lines.center().y);
+
+        // Act
+        press(&mut shell, from, Modifiers::none());
+        move_to(&mut shell, to, Modifiers::none());
+        let place = dragged(&shell)["place"].clone();
+        let caret = bounds(&mut shell, DROP_CARET);
+        release(&mut shell, to, Modifiers::none());
+
+        // Assert
+        let target = class.start + character;
+        assert_eq!(place, json!({ "pane": null, "offset": target }), "case: {case}");
+        let caret = caret.expect("the drop caret is drawn");
+        assert!(caret.top() < to.y && caret.bottom() > to.y, "case: {case}, {caret:?} is at {to:?}");
+        let mut expected = code();
+        expected.replace_range(name, "");
+        expected.insert_str(target, "Step");
+        assert_eq!(shell.fixture.text(), expected, "case: {case}");
+        assert_eq!(number_at(&shell.fixture, "/caret/line"), 3, "case: {case}");
+    }
+}
+
+/// Covers TEXTDRAG-016: in a row that sticky lines cover in part, the drop caret is drawn in the part that can be seen.
+#[test]
+fn drag_when_the_row_is_covered_in_part_should_draw_the_caret_below_the_sticky_lines() {
+    // Arrange
+    let mut shell = shell_with_code(true).expect("the window can be set up");
+    scroll_down(&shell.fixture, 60);
+    shell.draw();
+    let line_height = rustide_theme::Theme::dark().metrics.editor_line_height.get();
+    let center = bounds(&mut shell, "editor-text-area").expect("the text is drawn").center();
+    let delta = ScrollDelta::Pixels(point(px(0.0), px(-line_height / 2.0)));
+    shell.window.simulate_event(ScrollEvent { position: center, delta, ..ScrollEvent::default() });
+    shell.draw();
+    let step = line_range(&code(), 80);
+    select(&mut shell, step.start + 12..step.start + 16);
+    let from = place_of(&mut shell, step.start + 13..step.start + 14);
+    let lines = bounds(&mut shell, "editor-sticky-lines").expect("there are sticky lines");
+
+    // Act
+    press(&mut shell, from, Modifiers::none());
+    move_to(&mut shell, point(from.x, lines.bottom() + px(2.0)), Modifiers::none());
+
+    // Assert
+    let caret = bounds(&mut shell, DROP_CARET).expect("the drop caret is drawn");
+    assert!((caret.top() - lines.bottom()).abs() < px(0.1), "{caret:?} begins below {lines:?}");
+    assert!(caret.size.height > px(0.0) && caret.size.height < px(line_height), "a part of the row: {caret:?}");
 }
 
 /// Covers TEXTDRAG-013: near the lower and the upper edge each move scrolls the text by a row, and the release does not scroll.
