@@ -135,22 +135,32 @@ pub fn normalize_lexically(path: &Path) -> PathBuf {
 }
 
 /// Adds `part` to the end of `path`. A name stays below `path` also when it reads like a path of its own, which `PathBuf::push` would put in the place of
-/// `path`: after `\\?\` a name can hold slashes, such as `//server/share/Cart.cs`, and a colon can stand in a name everywhere.
+/// `path`: after `\\?\` a name can hold slashes, such as `//server/share/Cart.cs`, and a colon can stand in a name everywhere. It costs the length of the name
+/// only, where `PathBuf::push` goes through all of a path that begins with `\\?\`.
 pub(crate) fn push_part(path: &mut PathBuf, part: Component<'_>) {
-    let name = match part {
-        Component::Normal(name) if cfg!(windows) && name.as_encoded_bytes().iter().any(|byte| matches!(byte, b'/' | b':')) => name,
-        Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir | Component::Normal(_) => {
-            path.push(part);
-            return;
-        }
+    let Component::Normal(name) = part else {
+        path.push(part);
+        return;
     };
-    // Nothing parts a name from the root, nor from a drive whose current folder it is in.
-    let needs_separator = matches!(path.components().next_back(), Some(Component::CurDir | Component::ParentDir | Component::Normal(_)));
     let text = path.as_mut_os_string();
-    if needs_separator {
+    if needs_separator(text.as_encoded_bytes()) {
         text.push(MAIN_SEPARATOR_STR);
     }
     text.push(name);
+}
+
+/// Returns whether a separator has to come between the path `path` and a name that is added to it. None does after another one, nor after nothing, nor after a
+/// drive alone, whose current folder the name is in then.
+fn needs_separator(path: &[u8]) -> bool {
+    let ends_in_separator = match path.last() {
+        None => true,
+        Some(b'\\') => cfg!(windows),
+        // After `\\?\` a slash is a part of the name before it.
+        Some(b'/') => !(cfg!(windows) && path.starts_with(br"\\?\")),
+        Some(_) => false,
+    };
+    let is_drive_alone = cfg!(windows) && matches!(path, [letter, b':'] if letter.is_ascii_alphabetic());
+    !ends_in_separator && !is_drive_alone
 }
 
 /// Returns the path that leads from `start` on over `rest`.

@@ -275,8 +275,8 @@ fn of_when_a_name_below_a_link_reads_like_a_path_should_stay_where_the_link_lead
     }
 }
 
-/// Covers TESTEXP-027: a name stays below the path it is added to, whatever that ends with. This fails: a share or a drive without a separator at its end, as a
-/// link can name it, grows by the name, so `\\server.invalid\share` and `x:y` become another share. Only Windows has such paths.
+/// Covers TESTEXP-027: a name stays below the path it is added to, whatever that ends with. A share or a drive without a separator at its end, as a
+/// link can name it, must not grow by the name: `\\server.invalid\share` and `x:y` would become another share. Only Windows has such paths.
 #[test]
 #[cfg(windows)]
 fn push_part_when_the_path_is_a_bare_share_or_drive_should_keep_the_name_below_it() {
