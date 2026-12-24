@@ -417,7 +417,8 @@ The stages are shared by the three specs of this folder.
   session (DEBUGRUN-026) is in `debug.session` without the permission. A person is never affected. Text of
   that output that a person's selection puts into a search box is withheld from an agent there as well, also as the last
   search, until the person types something else (decision, 2026-12-24). A changed form of it is not something else: a
-  text of two or more characters whose first or last character is that of the withheld one stays withheld.
+  text of two or more characters stays withheld when its first or last character is that of the withheld one, or when it
+  has three characters in a row in common with it, compared without regard to capitals.
   - **Searches.** Such a text is never remembered among the earlier searches, in no state and in no settings file, so
     that nothing has to be withheld later. What a search found in a withheld output, that it found nothing and that it
     began again at the start, is withheld in the status bar and in every state, also after another output was chosen.
