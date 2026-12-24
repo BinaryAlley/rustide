@@ -209,3 +209,35 @@ fn press_when_a_peek_view_is_open_should_switch_the_keyboard_in_the_editor_and_c
     assert!(!is_explorer_open(&shell), "PEEK-001: Shift+Esc closes the tool window that has the focus, as before");
     assert_eq!(has_keyboard(&shell), json!(false), "and leaves the peek view as it was");
 }
+
+/// Covers PEEK-028 and AGENTS.md rules 61 to 63: an agent reads the rows of the menu of the file's tab, copies the path, and saves the document that has the
+/// file open, without a permission, as with Save.
+#[test]
+fn answer_request_when_an_agent_uses_the_menu_of_the_tab_should_save_and_copy_the_file_in_the_view() {
+    // Arrange
+    let shell = EditShell::new().expect("the workbench opens");
+    let service = Arc::new(FakeLanguageService::default());
+    use_language_service(&shell, &service);
+    let target = shell.open("Target.cs", TARGET).expect("the target opens");
+    run_as_agent(&shell, "editor.insert-text", &[("text", "// new\n")]);
+    let source = shell.open("Use.cs", USE).expect("the source opens");
+    service.set_symbol_locations(SymbolRelation::Definition, vec![location(Path::new(&target), 2)]);
+    run_as_agent(&shell, "editor.set-selection", &[("anchor", "12"), ("head", "12")]);
+    run_as_agent(&shell, "edit.peek-definition", &[]);
+    let on_disk = || fs::read_to_string(&target).unwrap_or_default().contains("// new");
+
+    // Act
+    let labels: Vec<Value> =
+        document_state(&shell, &source)["peekDefinition"]["tabMenu"].as_array().into_iter().flatten().map(|row| row["label"].clone()).collect();
+    let was_saved = on_disk();
+    let saved = run_as_agent(&shell, "editor.peek-save", &[]);
+    let copied = run_as_agent(&shell, "editor.peek-copy-full-path", &[]);
+    let opened = run_as_agent(&shell, "editor.peek-open-containing-folder", &[]);
+
+    // Assert
+    assert_eq!(labels, [json!("Save Target.cs"), json!("Copy Full Path"), json!("Open Containing Folder"), json!("Keep Tab Open")]);
+    assert!(is_completed(saved.as_ref()) && is_completed(copied.as_ref()), "{saved:?}, {copied:?}");
+    assert_eq!((was_saved, on_disk()), (false, true));
+    assert_eq!(shell.context.read_from_clipboard().and_then(|item| item.text()), Some(target));
+    assert!(!is_completed(opened.as_ref()), "a command that does nothing yet says so: {opened:?}");
+}

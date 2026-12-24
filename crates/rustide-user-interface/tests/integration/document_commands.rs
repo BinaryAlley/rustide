@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use rustide_commands::CommandOutcome;
-use rustide_user_interface::{SelectedItems, save_changed_documents};
+use rustide_user_interface::{SelectedItems, save_changed_documents, save_document};
 use serde_json::json;
 
 use crate::{
@@ -355,4 +355,30 @@ fn save_changed_documents_when_awaited_should_say_whether_every_file_was_written
     assert_eq!(written, (Some((false, 1)), Some((false, 0))), "only the changed file is written");
     assert_eq!(failed, Err(shell.status()), "the caller is told what the status bar says");
     assert!(shell.status().contains("awaited-changed.txt") && shell.status().contains("the disk is full"), "unexpected message: {}", shell.status());
+}
+
+/// Covers PEEK-028: a feature that names a document saves that one alone, writes nothing when it has no changes, and learns that none is open.
+#[test]
+fn save_document_when_a_document_is_named_should_save_that_one_alone() {
+    // Arrange
+    let shell = FileCommandShell::new().expect("the shell can be set up");
+    let named = shell.open("named.txt");
+    let active = shell.open("active.txt");
+    shell.change(&named);
+    shell.change(&active);
+    let save = |path: &Path| {
+        let outcome = shell.context.update(|app| save_document(path, app));
+        shell.context.run_until_parked();
+        outcome
+    };
+
+    // Act
+    let outcomes = [save(&named), save(&named)];
+    let missing = save(&named.with_file_name("missing.txt"));
+
+    // Assert
+    assert_eq!(outcomes, [Ok(()), Ok(())]);
+    assert_eq!(shell.changes_and_saves(&named), Some((false, 1)), "the second time there was nothing to write (FILECMD-024)");
+    assert_eq!(shell.changes_and_saves(&active), Some((true, 0)), "the active document is another one");
+    assert!(missing.is_err_and(|message| message.contains("missing.txt")));
 }

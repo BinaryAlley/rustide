@@ -28,6 +28,7 @@ mod peek_definition_height;
 mod peek_definition_in_split_editor;
 mod peek_definition_kept_view;
 mod peek_definition_shared_with_agents;
+mod peek_definition_tab_menu;
 mod prepared_changes;
 mod reference_hints;
 mod scroll_arrows;
