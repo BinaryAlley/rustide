@@ -348,6 +348,10 @@ The stages are shared by the three specs of this folder.
     unhandled exception and the program ends after Continue, a 0 is therefore not passed on: Output says that the program
     was ended by the unhandled exception, with its type, and `lastEnd` and the start in `debug.starts` have no `exitCode`.
     Any other code is told as always, beside the exception.
+  - **Details of it** (decision, 2026-12-24): an exception of which the debugger did not tell what it is counts as
+    unhandled, because it pauses at no other by itself; Output then says that an unhandled exception ended the program.
+    The status bar says that too and leaves out the type, which stands in Output: an agent reads the status bar without
+    Read Program Output (DEBUGRUN-082).
 - **DEBUGRUN-064** (stage 2) — **The window Exception Settings** (Ctrl+Alt+E) is a tree "Break When Thrown" with a
   column Conditions: groups of exceptions by platform, with check boxes of three states, and the types below them
   (observed). Its toolbar has a filter, add, remove, edit the conditions, and put the defaults back, and a search box at

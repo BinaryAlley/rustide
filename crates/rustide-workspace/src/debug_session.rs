@@ -14,7 +14,7 @@ use rustide_debug_adapter::{
 
 use crate::{
     BreakpointBinding, DebugSessionEnd, DebugSessionError, DebugSessionEvent, DebugSessionState, DebugSessionStep, DebugStepKind, PausedFrames,
-    PendingDebugAnswer, SessionBreakpoint,
+    PendingDebugAnswer, SessionBreakpoint, UnhandledException,
     debugger_words::in_one_line,
     pause_watch::PauseWatch,
     pending_debug_answer::{AnswerPurpose, DebugAnswer},
@@ -60,6 +60,8 @@ pub struct DebugSession {
     frames: PausedFrames,
     /// The exception that the program paused at, once the debugger has told of it.
     exception: Option<Box<ThrownException>>,
+    /// The last exception that the program paused at and nothing handles, as far as the debugger told, also once the program has run on.
+    unhandled_exception: Option<UnhandledException>,
     /// The breakpoints of each source file that has any, by the file's path.
     breakpoints: BTreeMap<String, FileBreakpoints>,
     /// How often breakpoints of a source file were set in this session.
@@ -93,6 +95,7 @@ impl DebugSession {
             pause_watch: PauseWatch::new(),
             frames: PausedFrames::Unknown,
             exception: None,
+            unhandled_exception: None,
             breakpoints: BTreeMap::new(),
             breakpoint_revision: 0,
             awaited_breakpoint_answers: 0,
@@ -162,6 +165,13 @@ impl DebugSession {
     /// debugger has told of it.
     pub fn exception(&self) -> Option<&ThrownException> {
         self.exception.as_deref()
+    }
+
+    /// Returns the exception that the program paused at and nothing handles (DEBUGRUN-063). It stays known when the program runs on, which then ends by it, and
+    /// once the session has ended. Until the debugger has told what the program paused at, the exception counts as one that nothing handles, because the
+    /// debugger pauses at no other unless it was told to.
+    pub const fn unhandled_exception(&self) -> Option<&UnhandledException> {
+        self.unhandled_exception.as_ref()
     }
 
     /// Returns the source files that have breakpoints in this session, each with what is known of them, in the order of the files' paths
@@ -249,6 +259,9 @@ impl DebugSession {
                     let request = AdapterRequest::StackTrace { thread_id: listed_thread, first_frame: 0, frame_limit: LISTED_FRAME_LIMIT };
                     self.ask_about_pause(request, AnswerPurpose::ListingFrames { pause_count: self.pause_count }, &mut step);
                 }
+                if reason == PauseReason::Exception {
+                    self.unhandled_exception = Some(UnhandledException::default());
+                }
                 if let (PauseReason::Exception, Some(throwing_thread)) = (reason, thread_id) {
                     let purpose = AnswerPurpose::DescribingException { pause_count: self.pause_count };
                     self.ask_about_pause(AdapterRequest::ExceptionInfo { thread_id: throwing_thread }, purpose, &mut step);
@@ -272,7 +285,7 @@ impl DebugSession {
             }
             DebugAdapterEvent::Output { category, text } => self.take_output(category, &text, &mut step),
             DebugAdapterEvent::Exited { exit_code } => self.exit_code = Some(exit_code),
-            DebugAdapterEvent::Terminated => self.end(DebugSessionEnd::Exited { exit_code: self.exit_code }, &mut step),
+            DebugAdapterEvent::Terminated => self.end(self.exited(), &mut step),
             DebugAdapterEvent::AdapterStopped { reason } => self.fail(&reason, &mut step),
         }
         step
@@ -533,6 +546,7 @@ impl DebugSession {
                 if self.is_of_this_pause(pause_count)
                     && let AdapterResponse::Exception(thrown) = response
                 {
+                    self.unhandled_exception = UnhandledException::of(&thrown);
                     self.exception = Some(thrown);
                     step.events.push(DebugSessionEvent::ExceptionChanged);
                 }
@@ -588,6 +602,7 @@ impl DebugSession {
         self.threads.clear();
         self.pause_count = 0;
         self.exit_code = None;
+        self.unhandled_exception = None;
         self.ask(AdapterRequest::Launch(launch), AnswerPurpose::Launching, step);
         step.events.push(DebugSessionEvent::StateChanged);
     }
@@ -686,10 +701,17 @@ impl DebugSession {
     fn end_as_failed(&mut self, reason: String, step: &mut DebugSessionStep) {
         let end = match self.exit_code {
             _ if !self.has_begun() => DebugSessionEnd::DebuggerNotStarted { reason },
-            Some(exit_code) => DebugSessionEnd::Exited { exit_code: Some(exit_code) },
+            Some(_) => self.exited(),
             None => DebugSessionEnd::DebuggerFailed { reason },
         };
         self.end(end, step);
+    }
+
+    /// Returns the end of a program that ended by itself. The pinned debugger tells the exit code 0 for a program that an unhandled exception ended, so a 0 is
+    /// not passed on after one: it would make a crash look like a success (DEBUGRUN-063).
+    fn exited(&self) -> DebugSessionEnd {
+        let is_made_up = |code: &i64| *code == 0 && self.unhandled_exception.is_some();
+        DebugSessionEnd::Exited { exit_code: self.exit_code.filter(|code| !is_made_up(code)) }
     }
 
     /// Ends the session as `end` says, unless it has ended: hands on what was left of the lines that were being written, and ends the debugger with

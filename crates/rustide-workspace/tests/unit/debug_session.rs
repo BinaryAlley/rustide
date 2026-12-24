@@ -1665,3 +1665,56 @@ fn debugger_words_when_they_have_line_breaks_should_be_one_line_wherever_the_ses
     let wrong: Vec<_> = told.iter().filter(|(_, text)| !text.contains(expected)).collect();
     assert!(wrong.is_empty(), "not in one line: {wrong:?}");
 }
+
+/// Pauses the running program of `played` at an exception, of which the debugger says `description`, or refuses to say anything without one, and lets the
+/// program run on.
+fn pass_exception(played: &mut PlayedSession, description: Option<&Value>) -> Option<()> {
+    played.report(paused(PauseReason::Exception, Some(MAIN_THREAD)));
+    played.list_frames(&json!([]))?;
+    match description {
+        Some(told) => {
+            let (sequence, request) = played.receive()?;
+            played.answer(sequence, &request, told)?;
+        }
+        None => {
+            played.refuse_next("the thread is not paused at an exception")?;
+        }
+    }
+    played.report(DebugAdapterEvent::Resumed { thread_id: Some(MAIN_THREAD) });
+    Some(())
+}
+
+/// Covers DEBUGRUN-063 and AGENTS.md rule 30: after a pause at an unhandled exception the exit code 0 is that of the pinned debugger and not of the program,
+/// so the session ends without one. That holds also when the debugger does not say what kind of exception it was, and when it is gone before it says that
+/// debugging is over. Every other code is told, and so is a 0 after an exception that something handles.
+#[test]
+fn handle_event_when_the_program_ends_after_an_exception_should_not_pass_on_a_zero_unless_it_was_handled() {
+    let unhandled = thrown("the cart is empty");
+    let mut handled = unhandled.clone();
+    handled["breakMode"] = json!("always");
+    let known = Some(Some("System.InvalidOperationException"));
+    let over = DebugAdapterEvent::Terminated;
+    let gone = DebugAdapterEvent::AdapterStopped { reason: "the debugger exited".to_owned() };
+    let cases = [
+        ("an unhandled exception", Some(&unhandled), 0, &over, None, known),
+        ("an unhandled exception, and the debugger goes", Some(&unhandled), 0, &gone, None, known),
+        ("an exception of which the debugger tells nothing", None, 0, &over, None, Some(None)),
+        ("an unhandled exception with another code", Some(&unhandled), -532_462_766, &over, Some(-532_462_766), known),
+        ("an exception that something handles", Some(&handled), 0, &over, Some(0), None),
+    ];
+
+    for (case, description, told_code, last_event, expected, expected_type) in cases {
+        // Arrange
+        let mut played = PlayedSession::start_running().expect("the program runs");
+        pass_exception(&mut played, description).expect("the session asks for the frames and the exception");
+
+        // Act
+        played.report(DebugAdapterEvent::Exited { exit_code: told_code });
+        played.report(last_event.clone());
+
+        // Assert
+        assert_eq!(played.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: expected }), "case: {case}");
+        let type_name = played.session.unhandled_exception().map(|exception| exception.type_name.as_deref());
+        assert_eq!(type_name, expected_type, "case: {case}");
+    }
+}

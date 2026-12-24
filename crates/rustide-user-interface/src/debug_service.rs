@@ -284,7 +284,7 @@ impl DebugService {
         StateRegistry::register(
             app,
             "debug.session",
-            "The debugging session: its state (stopped, starting, running or paused). While there is a session: the number of its start in debug.starts, the path and the name of the project, how often the program has paused, and the program's process once the debugger told it. While paused: the reason (step, breakpoint, exception, break or entry), the thread, and what the debugger says about the pause, which can be the message of an exception: while it is kept from AI agents, withheld says so instead and names the permission that the user can switch on. Without a session: how the last one ended (exited with the exit code, stopped, or debuggerFailed with the reason).",
+            "The debugging session: its state (stopped, starting, running or paused). While there is a session: the number of its start in debug.starts, the path and the name of the project, how often the program has paused, and the program's process once the debugger told it. While paused: the reason (step, breakpoint, exception, break or entry), the thread, and what the debugger says about the pause, which can be the message of an exception: while it is kept from AI agents, withheld says so instead and names the permission that the user can switch on. Without a session: how the last one ended (exited, with the exit code unless an unhandled exception ended the program and the debugger did not tell its code, stopped, or debuggerFailed with the reason).",
             Rc::new(move |reader_app| service.read(reader_app).state(reader_app)),
         )
     }
@@ -442,13 +442,13 @@ impl DebugService {
             DebugSessionState::Ended(end) => end.clone(),
         };
         let Some(ended) = self.run.take() else { return };
-        let (progress, kind, line) = ended.outcome(&end);
+        let ToldEnd { progress, kind, status, output } = ended.outcome(&end);
         if let Some(last_end) = ended.session.has_begun().then(|| last_end_state(ended.number, &end)).flatten() {
             self.last_end = Some(last_end);
         }
         self.last_outcome = Some((ended.number, progress));
-        StatusMessage::set(context, line.clone());
-        self.write(kind, line);
+        StatusMessage::set(context, status);
+        self.write(kind, output);
     }
 
     /// Writes `text` to the output "Debug" in lines of its own, which have the kind `kind` (OUTCOLOR-003).
@@ -523,8 +523,8 @@ impl DebugRun {
         }
     }
 
-    /// Returns how far the start has come now that the session has ended as `end` says, and the line that tells the user of the end, with its kind.
-    fn outcome(&self, end: &DebugSessionEnd) -> (DebugProgress, OutputLineKind, String) {
+    /// Returns what is told now that the session has ended as `end` says.
+    fn outcome(&self, end: &DebugSessionEnd) -> ToldEnd {
         let process_id = self.session.process_id();
         let program = match (self.session.process_name(), process_id) {
             (Some(process_name), Some(id)) => format!("The program '{process_name}' (process {id})"),
@@ -532,10 +532,14 @@ impl DebugRun {
             (None, _) => format!("The program of {}", self.name),
         };
         let has_ended = |exit_code| DebugProgress::Ended { process_id, exit_code };
-        match end {
+        let (progress, kind, line) = match end {
             DebugSessionEnd::Exited { exit_code } => {
-                let line = exit_code.map_or_else(|| format!("{program} has ended."), |code| format!("{program} has ended with exit code {code}."));
-                (has_ended(*exit_code), OutputLineKind::BuildMessage, line)
+                let progress = has_ended(*exit_code);
+                let exception = self.session.unhandled_exception();
+                let status = exited_line(&program, *exit_code, exception.map(|_| "an unhandled exception"));
+                let named = exception.and_then(|unhandled| unhandled.type_name.as_ref()).map(|type_name| format!("the unhandled exception {type_name}"));
+                let output = named.map_or_else(|| status.clone(), |words| exited_line(&program, *exit_code, Some(&words)));
+                return ToldEnd { progress, kind: OutputLineKind::BuildMessage, status, output };
             }
             DebugSessionEnd::Stopped if self.has_run => {
                 (has_ended(None), OutputLineKind::BuildMessage, format!("{program} was ended, because debugging was stopped."))
@@ -553,7 +557,31 @@ impl DebugRun {
                 let line = format!("{} is not debugged. {}", self.name, as_sentence(reason));
                 (DebugProgress::NotStarted { cause: as_clause(reason) }, OutputLineKind::Error, line)
             }
-        }
+        };
+        ToldEnd { progress, kind, status: line.clone(), output: line }
+    }
+}
+
+/// What is told of the end of a session.
+struct ToldEnd {
+    /// How far the start has come.
+    progress: DebugProgress,
+    /// The kind of the line in the output "Debug".
+    kind: OutputLineKind,
+    /// What the status bar says. Agents read it without a permission, so it names no exception (DEBUGRUN-082).
+    status: String,
+    /// The line in the output "Debug".
+    output: String,
+}
+
+/// Returns the line that says that `program` ended by itself with `exit_code`, if one is known, and by `exception`, which are the words for the unhandled
+/// exception that ended it, if one did (DEBUGRUN-063).
+fn exited_line(program: &str, exit_code: Option<i64>, exception: Option<&str>) -> String {
+    match (exit_code, exception) {
+        (None, None) => format!("{program} has ended."),
+        (Some(code), None) => format!("{program} has ended with exit code {code}."),
+        (None, Some(words)) => format!("{program} was ended by {words}."),
+        (Some(code), Some(words)) => format!("{program} has ended with exit code {code}, by {words}."),
     }
 }
 

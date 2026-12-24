@@ -900,3 +900,77 @@ fn output_when_the_program_writes_an_error_after_a_question_should_give_it_a_lin
     assert!(question_has_arrived && error_has_arrived, "{:?}", debugged.output());
     assert_eq!(lines_with(&debugged, &["name"]), ["name? ", "no name"]);
 }
+
+/// Returns what the fake debugger tells of an unhandled exception of the type `Shop.EmptyCartException`.
+fn unhandled_exception() -> Value {
+    json!({
+        "breakMode": "unhandled", "description": "An unhandled exception", "exceptionId": "CLR/Shop.EmptyCartException",
+        "details": {
+            "evaluateName": "$exception", "formattedDescription": "**Shop.EmptyCartException**", "fullTypeName": "Shop.EmptyCartException",
+            "message": "the cart is empty", "source": "Shop.App", "stackTrace": "   at Shop.App.Program.Main()", "typeName": "EmptyCartException"
+        },
+    })
+}
+
+/// Covers DEBUGRUN-063, DEBUGRUN-076 and AGENTS.md rule 30: when a program ends after Continue at an unhandled exception, the output says that this exception
+/// ended it, with its type. A 0 is told nowhere, because the debugger says it of every such program; any other code is told beside the exception. The status
+/// bar, which agents read without a permission, says nothing of what the exception was.
+#[test]
+fn session_when_an_unhandled_exception_ends_the_program_should_tell_the_exception_and_no_exit_code_of_zero() {
+    for (told_code, expected_code) in [(0, None), (3, Some(3))] {
+        // Arrange
+        let debugged = DebuggedShell::new().expect("the shell can be set up");
+        debugged.fake_adapter.set_exception(unhandled_exception());
+        let program = debugged.begin_running(4).expect("the program runs");
+        program.pause("exception");
+        let is_told = debugged.wait_for_line("Exception Shop.EmptyCartException").is_some();
+        let resuming = debugged.command(DebugService::resume);
+        let has_run_on = debugged.wait_for_state("running");
+        let line_count = debugged.output().1.len();
+
+        // Act
+        program.exit(told_code);
+        let has_ended = debugged.wait_for_state("stopped");
+
+        // Assert
+        assert_eq!((is_told, resuming, has_run_on, has_ended), (true, Ok(()), true, true), "code {told_code}: {}", debugged.session());
+        let mut last_end = json!({"startNumber": 4, "how": "exited"});
+        if let (Some(code), Some(fields)) = (expected_code, last_end.as_object_mut()) {
+            fields.insert("exitCode".to_owned(), json!(code));
+        }
+        assert_eq!(debugged.session(), json!({"state": "stopped", "lastEnd": last_end}));
+        assert_eq!(debugged.progress(4), Some(DebugProgress::Ended { process_id: Some(PROCESS_ID), exit_code: expected_code }));
+        let lines = debugged.output().1;
+        let ending = lines.get(line_count..).unwrap_or_default();
+        assert!(ending.iter().any(|(line, _)| line.contains("unhandled exception Shop.EmptyCartException")), "code {told_code}: {ending:?}");
+        let tells_code = |text: &str| text.contains(&format!("exit code {told_code}"));
+        assert_eq!(ending.iter().any(|(line, _)| tells_code(line)), expected_code.is_some(), "code {told_code}: {ending:?}");
+        let status = debugged.shell.status();
+        assert_eq!((status.contains("unhandled exception"), tells_code(&status)), (true, expected_code.is_some()), "status: {status}");
+        assert!(!status.contains("EmptyCart"), "status: {status}");
+    }
+}
+
+/// Covers DEBUGRUN-063: what an exception did to one program says nothing of the next one.
+#[test]
+fn session_when_the_one_before_ended_by_an_exception_should_tell_its_own_exit_code() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+    debugged.fake_adapter.set_exception(unhandled_exception());
+    let crashing = debugged.begin_running(1).expect("the program runs");
+    crashing.pause("exception");
+    let is_told = debugged.wait_for_line("Exception Shop.EmptyCartException").is_some();
+    debugged.command(DebugService::resume).expect("the program is paused");
+    let has_run_on = debugged.wait_for_state("running");
+    crashing.exit(0);
+    let has_crashed = debugged.wait_for_state("stopped");
+
+    // Act
+    let program = debugged.begin_running(2).expect("the program runs");
+    program.exit(0);
+    let has_ended = debugged.wait_for_state("stopped");
+
+    // Assert
+    assert!(is_told && has_run_on && has_crashed && has_ended, "session: {}", debugged.session());
+    assert_eq!(debugged.session(), json!({"state": "stopped", "lastEnd": {"startNumber": 2, "how": "exited", "exitCode": 0}}));
+}

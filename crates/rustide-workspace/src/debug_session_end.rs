@@ -5,7 +5,7 @@
 pub enum DebugSessionEnd {
     /// The program ended by itself (DEBUGRUN-023).
     Exited {
-        /// Its exit code, when the debugger told one.
+        /// Its exit code, when the debugger told one that is the program's: not the 0 after an unhandled exception (DEBUGRUN-063).
         exit_code: Option<i64>,
     },
     /// The user or an agent stopped the session (DEBUGRUN-022).

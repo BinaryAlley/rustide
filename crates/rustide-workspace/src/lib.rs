@@ -86,6 +86,7 @@ mod solution_tree;
 mod source_position;
 mod text_file;
 mod unfinished_output;
+mod unhandled_exception;
 mod window_layout_file;
 
 #[cfg(any(test, feature = "fixtures"))]
@@ -168,4 +169,5 @@ pub use solution_session::{ProjectState, SolutionSession};
 pub use solution_tree::SolutionTree;
 pub use source_position::SourcePosition;
 pub use text_file::{FileChange, TextFile};
+pub use unhandled_exception::UnhandledException;
 pub use window_layout_file::WindowLayoutFile;

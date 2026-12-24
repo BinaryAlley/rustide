@@ -304,3 +304,26 @@ fn resume_when_a_real_program_is_paused_at_an_unhandled_exception_should_end_the
     assert!(matches!(state, DebugSessionState::Ended(DebugSessionEnd::Exited { .. })), "state: {state:?}");
     assert!(driven.wait_until_debugger_is_gone(), "the test does not end before the debugger's process is gone (DEBUGRUN-029)");
 }
+
+/// Covers DEBUGRUN-063 with the debugger that Rustide ships: a program that an unhandled exception ended after Continue has no exit code, though this debugger
+/// tells a 0 for it, and the session goes on knowing the exception.
+#[test]
+fn resume_when_an_unhandled_exception_ends_a_real_program_should_tell_the_exception_and_no_exit_code() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a folder for the program can be made");
+    let (_, assembly) = build_program(folder.path()).expect("the program is built");
+    let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());
+    let mut driven = DrivenSession::start(FakeDebugAdapter::default(), client, launch_of(folder.path(), &assembly, &["empty"]));
+    let has_paused = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_)) || session.exception().is_some());
+
+    // Act
+    let resumed = driven.session.resume().map(|step| driven.take(step));
+    let has_ended = driven.drive_until(|session| matches!(session.state(), DebugSessionState::Ended(_)));
+
+    // Assert
+    assert_eq!((has_paused, resumed, has_ended), (true, Ok(()), true), "events: {:?}", driven.events);
+    assert_eq!(driven.session.state(), &DebugSessionState::Ended(DebugSessionEnd::Exited { exit_code: None }), "events: {:?}", driven.events);
+    let type_name = driven.session.unhandled_exception().and_then(|exception| exception.type_name.as_deref());
+    assert_eq!(type_name, Some("System.InvalidOperationException"));
+    assert!(driven.wait_until_debugger_is_gone(), "the test does not end before the debugger's process is gone (DEBUGRUN-029)");
+}
