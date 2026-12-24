@@ -781,6 +781,11 @@ THEMEDARK-549 are kept for docking and not used yet.
 - **THEMEDARK-560** — Line below the sticky lines (STICKY-010): #3D3D3D, 1 px thick, inside the lower edge of the last of
   them (decision, not observed).
 
+### Overwriting
+
+- **THEMEDARK-580** — Caret over the character that typing replaces (OVERWRITE-020): the color of the caret
+  (THEMEDARK-057) at 45% opacity, so that the character stays readable through it (decision, 2026-12-24).
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -819,6 +824,7 @@ THEMEDARK-549 are kept for docking and not used yet.
 | Windows slid into view, THEMEDARK-540 and THEMEDARK-541 | as listed | pixel runs, the observer's captures of 2026-12-23; the opacities calculated |
 | Sticky scroll, THEMEDARK-560 | as listed | not measured; decision |
 | Faded text, THEMEDARK-550 | as listed | calculated: the one opacity over the editor's background that comes nearest to the five measured pairs of SYNTAX-085; no opacity gives them exactly, and single channels differ by up to 13 |
+| Caret while overwriting, THEMEDARK-580 | as listed | not measured; decision |
 
 ## Edge cases
 

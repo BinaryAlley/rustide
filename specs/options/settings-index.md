@@ -62,11 +62,11 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Use modifier key for mouse-click navigation | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | GODEF-007 | Ctrl | Ctrl | setting exists | `editor.go-to-definition-click-modifier` |
 | Editor | Open definition in peek view | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | PEEK-014 | off | off | setting exists | `editor.open-definition-in-peek-view` |
 | Editor | Show file health indicator | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-045 | on | on | fixed in the spec | shown only once there are diagnostics |
-| Editor | Line spacing | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-026 | 1.0 | 1.0 | fixed in the spec | other values are out of scope in text-editor.md |
+| Editor | Line spacing | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | LINESPACE-001 | 1.0 | 1.0 | setting exists | `editor.line-spacing` |
 | Editor | Show editing context in the editor | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-041 | on | on | setting exists | `editor.show-editing-context` |
 | Editor | Line/Col | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-046 | on | on | setting exists | `editor.show-caret-position` |
-| Editor | Selections | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | out of scope in text-editor.md |
-| Editor | Insert/Overwrite | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | out of scope in text-editor.md |
+| Editor | Selections | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | SELCOUNT-006 | on | on | setting exists | `editor.show-selection-count` |
+| Editor | Insert/Overwrite | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | OVERWRITE-031 | on | on | setting exists | `editor.show-typing-mode` |
 | Editor | Tab/Space | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-047 | on | on | setting exists | `editor.show-indentation` |
 | Editor | Line endings | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-048 | on | on | setting exists | `editor.show-line-endings` |
 | Editor | Use box selection | [Text Editor > Advanced](pages/text-editor.md), OPTEDITOR-002 | EDITOR-103 | off | off | fixed in the spec | what it does when on was not observed |

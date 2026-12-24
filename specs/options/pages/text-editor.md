@@ -60,11 +60,11 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Display | Show error squiggles | check box | on | — | — | planned (ERRORLIST-050) |
   | Display | Show selection matches | check box | on | — | marks the other places with the selected text | `editor.show-selection-matches` (SYMHIGH-021) |
   | Display | Show file health indicator | check box | on | — | — | planned: there is no indicator yet (EDITOR-045) |
-  | Display | Line spacing | list | 1.0 | — | — | as seen; other values are not decided |
+  | Display | Line spacing | list | 1.0 | 1.0, 1.15, 1.5, 2.0, 2.5, 3.0 (documentation) | how high a row is, as a multiple | `editor.line-spacing` (LINESPACE-001) |
   | Display | Show editing context in the editor | check box as a heading | on | — | — | `editor.show-editing-context` (EDITOR-041) |
   | Display > editing context | Line/Col | check box | on | — | — | `editor.show-caret-position` (EDITOR-046) |
-  | Display > editing context | Selections | check box | on | — | — | not decided |
-  | Display > editing context | Insert/Overwrite | check box | on | — | — | not decided |
+  | Display > editing context | Selections | check box | on | — | — | `editor.show-selection-count` (SELCOUNT-006) |
+  | Display > editing context | Insert/Overwrite | check box | on | — | — | `editor.show-typing-mode` (OVERWRITE-031) |
   | Display > editing context | Tab/Space | check box | on | — | — | `editor.show-indentation` (EDITOR-047) |
   | Display > editing context | Line endings | check box | on | — | — | `editor.show-line-endings` (EDITOR-048) |
 

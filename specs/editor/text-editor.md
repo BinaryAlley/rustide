@@ -1194,11 +1194,12 @@ captured item. Single-pixel samples as above.
 - The option that lets a single caret stand past a line's end everywhere (EDITOR-116 allows it only for column
   carets).
 - The option that makes Shift+Alt+arrows a box selection instead of column carets (EDITOR-103); drag and drop of
-  text, word wrap, visible white space, line spacing options, the scroll bar's map mode, bookmarks and
+  text, word wrap, visible white space, the scroll bar's map mode, bookmarks and
   breakpoints; Hide Selection and Stop Hiding Current (user-defined regions); Format Document and Format Selection
   (they need language services); next and previous highlighted reference.
-- Converting a file to another encoding (how files are read and written is in [file-encodings.md](file-encodings.md));
-  the Insert/Overwrite and Selections items of the bottom bar.
+- Converting a file to another encoding (how files are read and written is in [file-encodings.md](file-encodings.md)).
+- Rows higher than the text needs are in [line-spacing.md](line-spacing.md), overwriting and its item of the bottom bar in
+  [overwrite-mode.md](overwrite-mode.md), and how much is selected in [selection-count.md](selection-count.md).
 
 ## Open questions
 
