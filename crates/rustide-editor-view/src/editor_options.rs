@@ -14,6 +14,7 @@ use crate::{
         SHOW_EDITING_CONTEXT, SHOW_INDENTATION, SHOW_LINE_ENDINGS, SHOW_STRUCTURE_GUIDE_LINES, SURROUND_SELECTIONS, TRACK_CHANGES,
     },
     line_spacing::{LINE_SPACING, LINE_SPACING_NAMES},
+    overwrite_mode::SHOW_TYPING_MODE,
     peek_definition::OPEN_DEFINITION_IN_PEEK_VIEW,
     selected_text::SHOW_SELECTION_MATCHES,
     sticky_settings::{MAXIMUM_STICKY_LINES, PREFERENCE_CHOICES, STICKY_LINES_TO_PREFER, STICKY_SCROLL},
@@ -42,6 +43,8 @@ const GENERAL_PAGE: OptionsEntry = OptionsEntry {
         "line",
         "spacing",
         "height",
+        "insert",
+        "overwrite",
     ],
 };
 
@@ -155,7 +158,7 @@ fn editing_context_rows() -> Vec<OptionsItem> {
     vec![
         OptionsItem::Setting(OptionsSetting::check_box(&SHOW_CARET_POSITION, "Line/Col").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::planned("Selections")),
-        OptionsItem::Setting(OptionsSetting::planned("Insert/Overwrite")),
+        OptionsItem::Setting(OptionsSetting::check_box(&SHOW_TYPING_MODE, "Insert/Overwrite").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::check_box(&SHOW_INDENTATION, "Tab/Space").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::check_box(&SHOW_LINE_ENDINGS, "Line endings").harmless_for_agents()),
     ]

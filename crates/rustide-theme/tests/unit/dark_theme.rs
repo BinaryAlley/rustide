@@ -100,6 +100,17 @@ fn dark_theme_when_called_should_set_editor_text_apart_from_its_surfaces() {
     assert!(colors.zoom_box_border.brightness() > colors.editor_bottom_bar.brightness());
 }
 
+/// Covers OVERWRITE-021 and THEMEDARK-580: the wide caret is the thin one's color, with the character that it covers showing through.
+#[test]
+fn dark_theme_when_called_should_let_the_character_under_the_wide_caret_show_through() {
+    // Act
+    let colors = dark_theme().colors;
+
+    // Assert
+    assert_eq!(colors.overwrite_caret, colors.caret.faded(0x73));
+    assert_ne!(colors.overwrite_caret, colors.caret);
+}
+
 #[test]
 fn dark_theme_when_called_should_size_the_editor_margins_and_font_to_fit_a_line() {
     // Act

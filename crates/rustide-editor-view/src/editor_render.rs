@@ -294,7 +294,7 @@ impl EditorView {
         ];
         let context: f32 =
             items.into_iter().filter(|(item, _)| self.followed_settings.shows_in_bottom_bar(*item)).map(|(_, item_width)| item_width + gap).sum();
-        width - metrics.zoom_box_width.get() - gap - context
+        width - metrics.zoom_box_width.get() - gap - context - self.typing_mode_room(theme, window)
     }
 
     /// Decides whether the horizontal scroll bar is in this frame, where, and how much room the caret position beside it takes (EDITOR-039, EDITOR-136).
@@ -303,6 +303,7 @@ impl EditorView {
         let room = self.room_in_bottom_bar(model, theme, window);
         let is_shown = self.needs_horizontal_scroll_bar(model, self.scroll_left);
         let (line_count, widest_columns) = (model.snapshot().line_count(), model.widest_columns());
+        self.bottom_bar_room = room;
         self.horizontal_scroll_bar.draw(is_shown, room, &theme.metrics);
         self.caret_position_room.fit(line_count, widest_columns, theme, window);
     }
@@ -367,12 +368,13 @@ impl EditorView {
             .text_color(to_color(colors.editor_bottom_bar_text))
             .children(zoom_box)
             .child(middle)
-            .children(self.render_editing_context(model, theme))
+            .children(self.render_editing_context(model, theme, window))
             .into_any_element()
     }
 
-    /// Returns the items at the right end of the bottom bar that the settings ask for: the caret position, the indentation and the line ending (EDITOR-041).
-    fn render_editing_context(&self, model: &EditorModel, theme: &Theme) -> Vec<Div> {
+    /// Returns the items at the right end of the bottom bar that the settings ask for: the caret position, what typing does, the indentation and the line
+    /// ending (EDITOR-041).
+    fn render_editing_context(&self, model: &EditorModel, theme: &Theme, window: &Window) -> Vec<AnyElement> {
         let shows = |item: EditorSwitch| self.followed_settings.shows_in_bottom_bar(item);
         let boxed = |selector: &'static str, text: &'static str| {
             div()
@@ -382,14 +384,22 @@ impl EditorView {
                 .border_color(to_color(theme.colors.zoom_box_border))
                 .text_color(to_color(theme.colors.editor_bottom_bar_text))
                 .child(text)
+                .into_any_element()
         };
         let position = shows(EditorSwitch::ShowCaretPosition).then(|| {
             let text = caret_position_text(model.caret_line().get().saturating_add(1), model.caret_character_column().saturating_add(1));
-            div().debug_selector(|| "editor-caret-position".to_owned()).min_w(self.caret_position_room.width()).flex().justify_end().child(text)
+            div()
+                .debug_selector(|| "editor-caret-position".to_owned())
+                .min_w(self.caret_position_room.width())
+                .flex()
+                .justify_end()
+                .child(text)
+                .into_any_element()
         });
+        let typing_mode = self.render_typing_mode(model, theme, window);
         let indentation = shows(EditorSwitch::ShowIndentation).then(|| boxed("editor-indentation", model.settings().indentation.short_name()));
         let line_ending = shows(EditorSwitch::ShowLineEndings).then(|| boxed("editor-line-ending", model.line_ending().name()));
-        position.into_iter().chain(indentation).chain(line_ending).collect()
+        position.into_iter().chain(typing_mode).chain(indentation).chain(line_ending).collect()
     }
 
     /// Opens the zoom list under the zoom box (EDITOR-042).

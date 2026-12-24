@@ -36,6 +36,7 @@ command and the item in the bottom bar.
   text behind it away. A closing character that was added before is stepped over as while inserting (EDITOR-125), and a selection is still put between the
   two (EDITOR-124).
 - **OVERWRITE-014** — **Undo**. A run of typed characters is one step, as while inserting, and undoing it brings back every character that it replaced.
+  Switching the mode ends the run.
 - **OVERWRITE-015** — **Input methods**. Text that is still being composed (EDITOR-064) is put in without replacing anything, so that it can grow, shrink and be
   given up without loss. When it is finished it takes the place of as many characters behind it as it has, up to the end of the line.
 
@@ -50,7 +51,8 @@ command and the item in the bottom bar.
 
 - **OVERWRITE-030** — **Item**. A boxed item like that of EDITOR-047, left of it, shows INS while the document inserts and OVR while it overwrites. A click on
   it switches as the command does and leaves the keyboard where it is. Its box has the same width for both. Resting the pointer on it says what it is. A
-  peek view has no such item.
+  peek view has no such item. In a bar that is too narrow for everything in it, this item is left out after that of SELCOUNT-001, so that the zoom box and
+  the items of EDITOR-046 to EDITOR-048 keep their size.
 - **OVERWRITE-031** — **Setting**. `editor.show-typing-mode`, "Insert/Overwrite" on the page Text Editor > General (OPTEDITOR-001), shows the item; on by
   default (documentation: such an item can be switched off). It shows or hides the item at once in every editor. The key Insert works all the same.
   Agents may change it.

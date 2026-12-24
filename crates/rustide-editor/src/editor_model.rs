@@ -16,9 +16,9 @@ use rustide_text::{
 
 use crate::{
     BracketPair, ClassificationMap, ClassificationToUpdate, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider,
-    LineMeasuring, LineSpacing, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining, PaneCarets, PreparedChange, ReferenceHints, RegionIndex, SavePoint,
-    Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion, TextToChange, TypingOverSelection, UpdatedClassification, VirtualSpace,
-    ZoomLevel,
+    LineMeasuring, LineSpacing, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining, PaneCarets, PreparedChange, ReferenceHints, RegionIndex,
+    SavePoint, Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion, TextToChange, TypingMode, TypingOverSelection,
+    UpdatedClassification, VirtualSpace, ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{
         first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_deletion_end, word_left, word_part_around,
@@ -79,6 +79,8 @@ pub struct EditorModel {
     opening_brace_style: OpeningBraceStyle,
     /// What an opening character typed over a selection does with it (EDITOR-124).
     typing_over_selection: TypingOverSelection,
+    /// What a typed character does to the one behind the caret (OVERWRITE-002).
+    typing_mode: TypingMode,
 }
 
 impl EditorModel {
@@ -114,6 +116,7 @@ impl EditorModel {
             inserted_pairs: Vec::new(),
             opening_brace_style: OpeningBraceStyle::default(),
             typing_over_selection: TypingOverSelection::default(),
+            typing_mode: TypingMode::default(),
         }
     }
 
@@ -183,6 +186,19 @@ impl EditorModel {
     /// Sets where Enter between braces puts the `{` (EDITOR-127); a new model keeps it at the end of its line.
     pub const fn set_opening_brace_style(&mut self, style: OpeningBraceStyle) {
         self.opening_brace_style = style;
+    }
+
+    /// Returns whether typing inserts or overwrites.
+    pub const fn typing_mode(&self) -> TypingMode {
+        self.typing_mode
+    }
+
+    /// Sets whether typing inserts or overwrites. Another mode ends the run of typing (OVERWRITE-014).
+    pub fn set_typing_mode(&mut self, mode: TypingMode) {
+        if self.typing_mode != mode {
+            self.typing_mode = mode;
+            self.history.break_merging();
+        }
     }
 
     /// Returns the collapsible regions and the rows shown.
@@ -496,7 +512,8 @@ impl EditorModel {
 
     /// Replaces each selection with `text`, as typing does; typed characters join one undo step until a caret moves.
     /// Typing a character of the language's pairs inserts its closer too, or steps over the closer typing inserted
-    /// (EDITOR-124, EDITOR-125).
+    /// (EDITOR-124, EDITOR-125). While overwriting, one typed character takes the place of the one behind the caret (OVERWRITE-010), and more than one are
+    /// inserted.
     ///
     /// # Errors
     ///
@@ -505,7 +522,7 @@ impl EditorModel {
         let mut characters = text.chars();
         let typed = characters.next().filter(|character| characters.next().is_none() && *character != '\n' && *character != '\r');
         if let Some(character) = typed
-            && !self.bracket_pairs.is_empty()
+            && (!self.bracket_pairs.is_empty() || self.typing_mode == TypingMode::Overwriting)
         {
             return self.type_with_pairs(character);
         }
@@ -2077,7 +2094,7 @@ impl EditorModel {
     /// gets its closer at an empty selection and is put with its closer around a non-empty one, and the closer of a pair
     /// typing inserted is stepped over (EDITOR-124, EDITOR-125). An opening character that gets its closer is an undo
     /// step of its own, followed by the closer's; a wrapped selection is one (EDITOR-128). The pairs inserted are
-    /// remembered.
+    /// remembered. While overwriting, no opening character gets a closer (OVERWRITE-013).
     fn type_with_pairs(&mut self, character: char) -> Result<(), EditorError> {
         let snapshot = self.buffer.snapshot();
         let length = character.len_utf8();
@@ -2106,11 +2123,19 @@ impl EditorModel {
                     wrapped.push(index);
                     edits.push(CaretEdit::opening(selection, typed.clone()));
                 }
-                Some(pair) if selection.is_empty() && inserts_closer(pair, &snapshot, selection.head, &self.followers.classifications) => {
+                Some(pair)
+                    if selection.is_empty()
+                        && self.typing_mode == TypingMode::Inserting
+                        && inserts_closer(pair, &snapshot, selection.head, &self.followers.classifications) =>
+                {
                     opened.push(index);
                     edits.push(self.typing_edit(&snapshot, caret, &typed, length));
                 }
-                Some(_) | None => edits.push(self.typing_edit(&snapshot, caret, &typed, length)),
+                Some(_) | None => {
+                    let mut edit = self.typing_edit(&snapshot, caret, &typed, length);
+                    edit.range.end = self.overwritten_by_typing(selection).map_or(edit.range.end, |overwritten| overwritten.end);
+                    edits.push(edit);
+                }
             }
         }
         let record = match (opened.is_empty(), wrapped.is_empty()) {

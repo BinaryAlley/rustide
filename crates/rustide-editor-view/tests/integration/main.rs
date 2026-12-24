@@ -26,6 +26,7 @@ mod margin_settings;
 mod navigation_bar;
 mod new_file_contents;
 mod opening_at_places;
+mod overwrite_mode;
 mod peek_definition;
 mod peek_definition_and_its_document;
 mod peek_definition_followed_changes;

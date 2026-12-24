@@ -9,7 +9,10 @@ use rustide_editor::{
 use rustide_syntax::{Classification, ClassifiedSpan};
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
 
-use crate::editor_geometry::{EditorGeometry, to_count, to_float};
+use crate::{
+    editor_geometry::{EditorGeometry, to_count, to_float},
+    overwrite_mode::columns_of_wide_caret,
+};
 
 /// What one frame of the editor shows, worked out from the model without drawing: the visible rows, the selection,
 /// the caret, the structure guides and the outlining marks, in pixels from the editor's top left corner. Only the
@@ -20,8 +23,10 @@ pub(crate) struct EditorFrame {
     pub(crate) rows: Vec<FrameRow>,
     /// The selection's fill, a rectangle per row (EDITOR-034).
     pub(crate) selection: Vec<FrameRectangle>,
-    /// The top left corner of every caret on a visible row (EDITOR-031, EDITOR-096).
+    /// The top left corner of every thin caret on a visible row (EDITOR-031, EDITOR-096).
     pub(crate) carets: Vec<(f32, f32)>,
+    /// The carets that cover the character that typing would replace (OVERWRITE-020).
+    pub(crate) wide_carets: Vec<FrameRectangle>,
     /// The top of the caret's row, when the caret line's box is drawn (EDITOR-032, EDITOR-033).
     pub(crate) caret_line_top: Option<f32>,
     /// The structure guides (EDITOR-020 to EDITOR-022).
@@ -229,8 +234,7 @@ impl EditorFrame {
                 height: geometry.line_height,
             }));
             if snapshot.line_of(selection.head) == line {
-                let column = visual_column(snapshot, selection.head, tab_size).saturating_add(space.head);
-                self.carets.push((geometry.x_of_column(to_float(column), viewport.scroll_left), top));
+                self.add_caret(input, selection, space, top);
             }
         }
         let is_caret_line = line == model.caret_line();
@@ -247,6 +251,22 @@ impl EditorFrame {
             first_column: visible_start,
             collapsed_box,
         });
+    }
+
+    /// Adds the caret of `selection` on the row at `top`, `space` past the end of its line: as wide as the character that typing would replace, if there is
+    /// one.
+    fn add_caret(&mut self, input: &FrameInput<'_>, selection: Selection, space: VirtualSpace, top: f32) {
+        let FrameInput { model, snapshot, geometry, viewport } = input;
+        let column = visual_column(snapshot, selection.head, model.settings().tab_size).saturating_add(space.head);
+        let left = geometry.x_of_column(to_float(column), viewport.scroll_left);
+        let Some(columns) = columns_of_wide_caret(model, selection) else {
+            self.carets.push((left, top));
+            return;
+        };
+        let width = to_float(columns) * geometry.character_width;
+        if left + width > geometry.text_left {
+            self.wide_carets.push(FrameRectangle { left, top, width, height: geometry.line_height });
+        }
     }
 
     /// Adds the structure guides and outlining marks of the regions that reach the lines `first_line` to `last_line`.

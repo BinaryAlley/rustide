@@ -128,6 +128,7 @@ const fn dark_colors() -> ThemeColors {
         caret_line_border: ThemeColor::rgb(0x46, 0x46, 0x46),
         selection_fill: ThemeColor::rgb(0x26, 0x4F, 0x78),
         caret: ThemeColor::rgb(0xDC, 0xDC, 0xDC),
+        overwrite_caret: ThemeColor::rgba(0xDC, 0xDC, 0xDC, 0x73), // THEMEDARK-580
         collapsed_row_fill: ThemeColor::rgb(0x23, 0x23, 0x23),
         collapsed_box_border: ThemeColor::rgb(0x74, 0x74, 0x74),
         collapsed_box_text: ThemeColor::rgb(0x80, 0x80, 0x80),

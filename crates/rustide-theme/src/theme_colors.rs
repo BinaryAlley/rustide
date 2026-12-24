@@ -208,6 +208,8 @@ pub struct ThemeColors {
     pub selection_fill: ThemeColor,
     /// The caret (THEMEDARK-057; the capture is likely darkened, so a lighter value).
     pub caret: ThemeColor,
+    /// The caret over the character that typing would replace, while overwriting (THEMEDARK-580).
+    pub overwrite_caret: ThemeColor,
     /// The fill of a collapsed region's row (THEMEDARK-058).
     pub collapsed_row_fill: ThemeColor,
     /// The border of a collapsed region's box (THEMEDARK-058).

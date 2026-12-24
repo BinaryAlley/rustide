@@ -9,7 +9,7 @@ use rustide_text::ByteOffset;
 
 use crate::{
     EditorView,
-    editor_commands::{CaretAction, EditAction, EditorAction},
+    editor_commands::{CaretAction, EditorAction},
     editor_geometry::to_float,
     editor_view::report,
 };
@@ -19,7 +19,10 @@ impl EditorView {
     /// range. When `should_mark` is set, the typed text stays marked as composing.
     fn type_text(&mut self, range: Option<Range<usize>>, text: &str, should_mark: bool, context: &mut Context<'_, Self>) {
         let Some(snapshot) = self.model().map(EditorModel::snapshot) else { return };
-        let replaced = range.map(|units| snapshot.offset_of_utf16(units.start)..snapshot.offset_of_utf16(units.end)).or_else(|| self.marked.clone());
+        let replaced = range.map(|units| snapshot.offset_of_utf16(units.start)..snapshot.offset_of_utf16(units.end)).or_else(|| {
+            let composed = self.marked.clone()?;
+            Some(if should_mark { composed } else { self.replaced_by_finished_text(composed, text) })
+        });
         if let Some(replaced) = replaced {
             let arguments = CommandArguments::default().with("anchor", replaced.start.get().to_string()).with("head", replaced.end.get().to_string());
             if let Err(message) = self.run_action(EditorAction::Caret(CaretAction::SetSelection), &arguments, context) {
@@ -28,8 +31,7 @@ impl EditorView {
             }
         }
         let start = self.model().map_or_else(ByteOffset::default, |current| current.selection().start());
-        let arguments = CommandArguments::default().with("text", text);
-        if let Err(message) = self.run_action(EditorAction::Edit(EditAction::InsertText), &arguments, context) {
+        if let Err(message) = self.type_from_platform(text, should_mark, context) {
             report(context, message);
             return;
         }

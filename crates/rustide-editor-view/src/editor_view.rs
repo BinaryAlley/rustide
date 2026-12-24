@@ -21,8 +21,8 @@ use parking_lot::Mutex;
 use rustide_commands::CommandArguments;
 use rustide_editor::{
     BracketPair, CommentAction, CopiedText, DisplayRow, EditorModel, EditorSettings, Indentation, IndentationProvider, LetterCase, Movement, OpeningBraceStyle,
-    PreparedChange, ReferenceHints, RegionIndex, Selection, SelectionMode, Selections, StepId, StructureProvider, TextToChange, VirtualSpace, ZoomLevel,
-    offset_at_visual_column, visual_column,
+    PreparedChange, ReferenceHints, RegionIndex, Selection, SelectionMode, Selections, StepId, StructureProvider, TextToChange, TypingMode, VirtualSpace,
+    ZoomLevel, offset_at_visual_column, visual_column,
 };
 use rustide_language::{LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_platform::PathDestination;
@@ -114,6 +114,8 @@ pub struct EditorView {
     pub(crate) drawn_caret: DrawnCaret,
     /// The room of the caret position beside the horizontal scroll bar.
     pub(crate) caret_position_room: CaretPositionRoom,
+    /// How much of the bottom bar is left beside everything that may be in it, in logical pixels; less than 0 when that is too much.
+    pub(crate) bottom_bar_room: f32,
     /// The settings that the editor follows by itself, as they are now.
     pub(crate) followed_settings: FollowedSettings,
     /// What the pointer is dragging.
@@ -394,6 +396,7 @@ impl EditorView {
                 horizontal_scroll_bar: HorizontalScrollBarPlace::new(context),
                 drawn_caret: DrawnCaret::default(),
                 caret_position_room: CaretPositionRoom::default(),
+                bottom_bar_room: 0.0,
                 followed_settings: FollowedSettings::read(context),
                 drag: None,
                 marked: None,
@@ -1460,6 +1463,7 @@ impl EditorView {
                     "encoding": encoding.name(),
                     "lineEnding": model.line_ending().name(),
                     "indentation": model.settings().indentation.short_name(),
+                    "isOverwriting": model.typing_mode() == TypingMode::Overwriting,
                     "isOutliningOn": model.settings().should_show_outlining,
                     "regions": regions,
                     "classifiedLines": self.classified_lines(model, &snapshot),
@@ -1686,7 +1690,8 @@ fn edit_lines(model: &mut EditorModel, action: EditAction, line_comment: Option<
         | EditAction::Cut
         | EditAction::Copy
         | EditAction::Paste
-        | EditAction::InsertText => return None,
+        | EditAction::InsertText
+        | EditAction::ToggleOverwriteMode => return None,
     };
     Some(match result {
         Ok(true) => Ok(()),
@@ -1737,6 +1742,10 @@ fn apply_edit(model: &mut EditorModel, action: EditAction, arguments: &CommandAr
             model.paste(&copied)
         }
         EditAction::InsertText => model.insert_text(arguments.get("text").ok_or_else(|| "The text to insert is missing.".to_owned())?),
+        EditAction::ToggleOverwriteMode => {
+            model.set_typing_mode(model.typing_mode().other());
+            Ok(())
+        }
         EditAction::MoveLinesUp
         | EditAction::MoveLinesDown
         | EditAction::Duplicate

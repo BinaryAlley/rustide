@@ -197,6 +197,7 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
             paint_outline(*outline, &at, paint, window);
         }
         if paint.is_caret_shown {
+            paint_fills(&paint.frame.wide_carets, to_color(colors.overwrite_caret), &at, geometry.text_left, window);
             for (left, top) in paint.frame.carets.iter().copied().filter(|(left, _)| *left >= geometry.text_left) {
                 window.paint_quad(fill(rectangle(left, top, paint.caret_width, geometry.line_height), to_color(colors.caret)));
             }
