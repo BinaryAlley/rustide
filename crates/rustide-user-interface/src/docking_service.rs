@@ -13,8 +13,7 @@ use serde_json::{Value, json};
 use crate::{
     ActiveTheme, DefaultPlace, DockLayout, DockTarget, DockingError, FloatingBounds, GroupId, ModalDialog, MonitorId, SavableCheck, ToolWindowEntry,
     ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolWindowText, WindowActivation, dock_node::SlidOutSize, share_number,
-    text_field_in_use::TextFieldInUse,
-    tool_window_in_use::ToolWindowInUse,
+    text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
 };
 
 /// A tool window a feature registered, with the place it has when first shown.
