@@ -59,11 +59,23 @@ does not include.
   selected (out of scope, see `tree.md`), a **Refresh** button (a blue circular arrow) appears between Sync with
   Active Document and Collapse All, and Show All Files is not shown. Public documentation says Refresh appears only
   when a node that can be refreshed, such as a dependency, is selected.
+  *Revised (observed 2026-12-23, question 8):* Refresh is there while a project of the older format or something in its
+  References node is selected, and Show All Files stays beside it. For a project of the .NET SDK style, its Dependencies and
+  packages there is no Refresh.
+
+- **SETOOL-022** — **When the window is too narrow** for all buttons, those that do not fit are left out from the right, and a
+  small mark of two light gray triangles pointing right stands at the right end. A click on it opens a bar below, at the
+  right edge, with the missing buttons in one row, looking and working as they do in the toolbar (observed 2026-12-23,
+  question 9). The bar closes after a button in it was used, with Escape and with a click elsewhere (decision). A separator
+  never stands at the end of what is left (decision).
 
 ### Buttons
 
 - **SETOOL-007** — **Collapse All** collapses the nodes of the tree (public documentation: it collapses the file view).
-  (Whether the root and the first level stay expanded is an open question.)
+  *Revised (observed 2026-12-23, question 5):* the solution stays expanded with its direct children, all of them collapsed,
+  and so are the nodes inside them when they are expanded again. When the selected row is hidden by this, the nearest row
+  above it in the tree that is still shown is selected (observed that the selection stays on a shown row; which one is a
+  decision).
 - **SETOOL-008** — **Show All Files** is a toggle. When on, the tree also shows files and folders on disk that the
   project does not include (public documentation). (How they look is an open question.)
 - **SETOOL-009** — **File Nesting** is a toggle with a dropdown. While file nesting is on, the button is drawn in its
