@@ -1,6 +1,6 @@
-//! Integration tests for the next statement of a paused program (DEBUGRUN-040, DEBUGRUN-043, DEBUGRUN-044, DEBUGRUN-045): the shell of the debugging tests
-//! with the text editor, so that the document, its caret and its mark are those that a user gets. What a mark looks like is tested with the text editor;
-//! here only that it is there, in the colors of the theme.
+//! Integration tests for the next statement of a paused program (DEBUGRUN-040, DEBUGRUN-041, DEBUGRUN-043, DEBUGRUN-044, DEBUGRUN-045): the shell of the
+//! debugging tests with the text editor, so that the document, its caret and its mark are those that a user gets. What a mark looks like is tested with the
+//! text editor; here only that it is there, in the colors of the theme.
 
 use std::{
     fs,
@@ -391,4 +391,31 @@ fn document_when_closed_and_opened_again_while_paused_should_get_the_mark_again(
 
     // Assert
     assert!(was_marked && is_unmarked && is_marked_again, "state: {}", shell.statement());
+}
+
+/// Covers DEBUGRUN-041 as far as it needs no Call Stack: while the newest frame is the current one, the call of the other frame on the stack has the gray fill
+/// of THEMEDARK-312 and no arrow, and both marks go when the program runs on (DEBUGRUN-043).
+#[test]
+fn pause_when_the_stack_has_another_frame_should_fill_its_call_in_gray_without_an_arrow() {
+    // Arrange
+    let mut shell = StatementShell::new().expect("the shell can be set up");
+    let mut window = shell.debugging.shell.open_window();
+    let call_fill: fn(&ThemeColors) -> ThemeColor = |_| ThemeColor::rgb(0x4E, 0x4E, 0x4E);
+    let mut caller = frame_at(Some(&shell.cart), EIGHTH);
+    caller["id"] = json!(11);
+    shell.debugging.fake_adapter.set_frames(vec![frame_at(Some(&shell.cart), SEVENTH), caller]);
+
+    // Act
+    shell.debugging.start_paused().expect("the program pauses");
+    let was_marked = shell.wait_for(&shell.told(SEVENTH, true));
+    let painted_paused = painted_in(&mut window, call_fill);
+    let arrows = ["editor-mark-icon-7", "editor-mark-icon-8"].map(|selector| window.debug_bounds(selector).is_some());
+    shell.debugging.shell.run(CONTINUE);
+    let has_run_on = shell.wait_for(&json!({}));
+    let painted_running = painted_in(&mut window, call_fill);
+
+    // Assert
+    assert!(was_marked && has_run_on, "state: {}", shell.statement());
+    assert_eq!(arrows, [true, false]);
+    assert_eq!(painted_paused, painted_running + 1, "the call of the other frame has no gray fill");
 }

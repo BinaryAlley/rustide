@@ -1,6 +1,7 @@
 //! Behavior tests for what the main toolbar shows of a debugging session, and for what waits until a session has ended: the session's controls, what Start is
-//! called, and the builds, the configuration boxes and the start controls (specs/debugger/running-and-stepping.md, DEBUGRUN-002, DEBUGRUN-010, DEBUGRUN-012
-//! and the edge cases; specs/build/start-toolbar.md, STARTBAR-006).
+//! called, and the builds, the configuration boxes and the start controls; and for the arrangement of the tool windows that a session has
+//! (specs/debugger/running-and-stepping.md, DEBUGRUN-002, DEBUGRUN-003, DEBUGRUN-010, DEBUGRUN-012 and the edge cases; specs/build/start-toolbar.md,
+//! STARTBAR-006).
 
 use std::path::Path;
 
@@ -12,6 +13,7 @@ use serde_json::{Value, json};
 use crate::{
     build_shell::{BUILD_SOLUTION, BuildShell},
     debugging_shell::{BREAK_ALL, CONTINUE, DebuggingShell, SESSION_COMMANDS, START, STEP_INTO, STEP_OUT, STEP_OVER, STOP_DEBUGGING, asked_of_debugger},
+    stand_in_windows::{OUTPUT, add_windows},
 };
 
 /// The last of the start controls, right of which the controls of a session stand.
@@ -279,4 +281,30 @@ fn session_commands_when_registered_should_name_icons_that_were_drawn() {
     }
     let [start, resume, ..] = icons;
     assert_eq!(start, resume, "Start and Continue are one button");
+}
+
+/// Covers DEBUGRUN-003: a session has an arrangement of tool windows of its own, so a window that the user closes during a session is there again when the
+/// session has ended, and is closed again in the next session.
+#[test]
+fn close_tool_window_when_there_is_a_session_should_close_it_in_the_arrangement_of_sessions_only() {
+    // Arrange
+    let debugging = DebuggingShell::new().expect("the shell can be set up");
+    add_windows(&debugging.shell).expect("the windows can be added");
+    let is_open = || debugging.shell.context.read(|app| debugging.shell.docking.read(app).layout().is_open(OUTPUT));
+    let _program = debugging.start_running().expect("the program runs");
+    let at_first = is_open();
+
+    // Act
+    debugging.shell.run_with("window.close-tool-window", &CommandArguments::default().with("toolWindow", OUTPUT.as_str()));
+    let when_closed = is_open();
+    debugging.shell.run(STOP_DEBUGGING);
+    let has_ended = debugging.wait_for_session("stopped");
+    let after_the_session = is_open();
+    let _next_program = debugging.start_running().expect("the program runs again");
+    let in_the_next_session = is_open();
+
+    // Assert
+    assert!(has_ended, "the session goes on: {}", debugging.session());
+    assert_eq!((at_first, when_closed), (true, false), "the window is there in a session and can be closed");
+    assert_eq!((after_the_session, in_the_next_session), (true, false), "after the session, and in the next one");
 }
