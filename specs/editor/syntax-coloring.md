@@ -26,9 +26,9 @@ and gave it its semantic color, but it had no framework references, so names fro
 `Console`, `List<T>` or `Attribute`) stayed plain text, as every name that does not resolve does (SYNTAX-006). The
 samples therefore declared their own class, record, struct, ref struct, record struct, interface, enum, delegate,
 attribute class, static class with an extension method, event, constant, generic type and so on, so each kind was
-seen. That the color of a library name depends only on what kind of symbol it is, as it does for names declared in the
-file, is inferred (question 1). Code analysis does not run on loose files, so fading of unnecessary code could not be
-seen (question 2).
+seen. In a project the name of a library's symbol has the color of its kind, as a name declared in the file does
+(observed 2026-12-24, question 1). Code analysis does not run on loose files, so fading of unnecessary code was seen in a
+project (SYNTAX-085).
 
 **Names used below.** Each kind has a short name of our own, used in the requirements and as the theme token's role.
 The product's own labels for these kinds in its options were not recorded.
@@ -109,7 +109,9 @@ The product's own labels for these kinds in its options were not recorded.
   `var`, `dynamic`, `get`, `set`, `init`, `add`, `remove`, `value` inside an accessor, `where` and `notnull` and
   `unmanaged` in constraints, `global` before `::`, the discard `_`, `return` as an attribute target (`[return: X]`),
   the `u8` suffix of a UTF-8 string, and the query keywords `from`, `in`, `let`, `where`, `join`, `on`, `equals`,
-  `orderby`, `ascending`, `descending`, `group`, `by`, `into` and `select`.
+  `orderby`, `ascending`, `descending`, `group`, `by`, `into` and `select`. In a project `nint` and `nuint` are keywords
+  too (observed 2026-12-24); the syntax pass colors them at once, since their text alone nearly always decides it
+  (decision).
 - **SYNTAX-011** — **Control keyword** (THEMEDARK-067), syntax pass: `if`, `else`, `switch` (statement and
   expression), `case`, `default` as a switch label, `for`, `foreach`, `in` inside a `foreach`, `while`, `do`, `break`,
   `continue`, `goto`, `return`, `try`, `catch`, `finally`, `throw`, `yield`, `await`, and `when` (in a `catch` filter
@@ -175,8 +177,10 @@ The product's own labels for these kinds in its options were not recorded.
   value that names no symbol (such as a `lang` value) (observed).
 - **SYNTAX-033** — The value of a `cref` attribute, and of the `name` attribute of `param` and `typeparam` tags, is
   colored by the semantic pass as the symbol it names: a class name in class color, a type parameter in type parameter
-  color, and plain code text when it names nothing that resolves. The quotes stay attribute color (observed). What
-  color these values have before the semantic pass was not measured (question 7).
+  color, and plain code text when it names nothing that resolves. The quotes stay attribute color (observed). Until the
+  semantic colors arrive the values are plain code text too, between quotes that have the attribute color from the start
+  (observed 2026-12-24), so a value that names nothing never changes its color. The `name` of `paramref` and
+  `typeparamref`, which names the same symbols, is colored in the same way (decision).
 - **SYNTAX-034** — **Documentation comment CDATA content** (THEMEDARK-078): the text between `<![CDATA[` and `]]>`
   (observed).
 
@@ -246,15 +250,32 @@ not captured.
   underline is 1 px thick at 100% zoom (2 px at 200%, the lower one fainter) and sits just below the text's baseline,
   about four fifths of the way down the line. The link color and underline cover only the URL; the text around it
   keeps its kind's color (observed). What a click or Ctrl+click on a link does is out of scope.
-- **SYNTAX-070** — A string literal on the line after a `// lang=regex` comment is colored as a regular expression:
+- **SYNTAX-070** — A string literal that is a regular expression is colored as one:
   **regex anchor and quantifier** (`^`, `$`, `+`, `*`; THEMEDARK-088), **regex character class and escape** (`[`,
   `]`, the `-` of a range, `\d`, `\s`; THEMEDARK-089), **regex group** (the parentheses, `?<` and `>` and the group's
-  name; THEMEDARK-090); the remaining characters (literal characters such as the `a` and `z` of `[a-z]`) and the
-  string's own quotes and `@` keep string color (observed). Which other strings are colored as regular expressions
-  (for example a pattern passed to a regular expression API) is question 5.
-- **SYNTAX-071** — A string literal on the line after a `// lang=json` comment is colored as JSON: **JSON property
+  name, and the `|` between alternatives; THEMEDARK-090); the remaining characters (literal characters such as the `a`
+  and `z` of `[a-z]`) and the string's own quotes and `@` keep string color (observed). A string literal is one
+  - on the line after a `// lang=regex` comment (observed); or
+  - when it is the pattern given to a regular expression API, such as `Regex.IsMatch`, `Regex.Replace` or `new Regex`,
+    without any comment (observed 2026-12-24). That is so for a parameter that its library marks as a regular expression
+    with .NET's public `StringSyntax` attribute, and for the `pattern` of the methods and constructors of .NET's `Regex`
+    class also where an older library has no such mark (decision).
+
+  Any other string keeps string color: a replacement text, and a pattern that is only assigned to a variable (observed
+  2026-12-24).
+- **SYNTAX-071** — A string literal that is JSON is colored as JSON: **JSON property
   name** with its quotes (THEMEDARK-091), `true` (and, inferred, `false` and `null`) as keywords, numbers as numbers,
-  and `{`, `}`, `[`, `]`, `:` and `,` as punctuation; the string's own delimiters keep string color (observed).
+  and `{`, `}`, `[`, `]`, `:` and `,` as punctuation; the string's own delimiters keep string color (observed). A string
+  literal is JSON
+  - on the line after a `// lang=json` comment (observed); or
+  - without a comment when its text looks like JSON, wherever the string stands (observed 2026-12-24 for a string with
+    one object, assigned to a variable). It looks like JSON when the whole text is valid JSON and is an object with at
+    least one property, or an array that holds such an object (decision). Formats such as `"{0:D3} {1}"` and
+    `"yyyy-MM-dd"` do not, and stay string color (observed 2026-12-24).
+
+  The quotes of a property name have its color also where the string has to escape them (`\"a\"`; observed 2026-12-24).
+  In general a part of a regular expression or of JSON has its own color rather than that of an escape it is written
+  with (inferred).
 - **SYNTAX-072** — Regular expression and JSON coloring belong to the semantic pass (inferred: they come from the
   language host, like the string escapes of SYNTAX-022; they were not seen before the semantic colors arrived).
 - **SYNTAX-073** — **Obsolete names are struck out** (capture: the options page has "Strike out obsolete symbols", on).
@@ -269,6 +290,29 @@ not captured.
     option is in the not-implemented red (AGENTS.md rule 30).
   - It is the setting `csharp.strike-out-obsolete-symbols`, on by default (operator, 2026-12-18), which agents may
     change. Off, the names look like any other.
+
+### Unnecessary code
+
+- **SYNTAX-085** — **Unnecessary code is faded**, semantic pass (observed 2026-12-24, in a project). Each piece of it keeps
+  the color of its kind, but darker, as if it were partly see-through. The step is the same for every kind of text;
+  the fading itself strikes and underlines nothing. Measured in the Dark theme:
+
+  | Text | Usual | Faded |
+  |---|---|---|
+  | keyword | #569CD6 | #3A6A9B |
+  | plain text and punctuation | #DCDCDC | #A1A1A1 |
+  | class name | #4EC9B0 | #35907A |
+  | method name | #DCDCAA | #A1A175 |
+  | parameter name | #9CDCFE | #6AA1C1 |
+
+  Faded are:
+  - an unused `using` directive, from `using` to its `;`;
+  - a redundant cast: both brackets and the type, not the value;
+  - an unneeded `this.`: only the word `this`, not the dot;
+  - a statement that can never run, such as one after a `return`: all of it.
+
+  Like an obsolete name (SYNTAX-073), it is an addition to a kind, not a kind of its own. Until the language host reports
+  it, nothing is faded.
 
 ### Typing
 
@@ -308,7 +352,7 @@ not captured.
 - **Names that do not resolve**: plain code text (SYNTAX-006). In a loose file the library names (`Console`,
   `Attribute`, `object`'s members) stayed plain for this reason (question 1).
 - **`nint` and `nuint`**: drawn as plain code text in the loose files, where the library they need was missing; in a
-  project they are expected to be keywords (inferred; question 3).
+  project they are keywords (SYNTAX-010).
 - **A documentation comment `name` that matches nothing** (a `param` tag on a class): plain code text (observed).
 
 ## Out of scope
@@ -316,7 +360,7 @@ not captured.
 - The highlight that marks other references to the name at the caret, the highlight of a matching brace and of a
   matching `#region`/`#endregion` pair, and squiggles for errors and warnings. They change backgrounds and add marks,
   but never the text's colors (SYNTAX-007).
-- Fading of unnecessary code (an unused `using`, a redundant cast): not observable in loose files (question 2).
+
 - Inline hints (parameter names, types) and reference hints above members.
 - Code colors in other themes, and the options page where a user changes them.
 - Coloring of languages other than C#. The kinds above are meant to be reused by other languages where they fit.
@@ -384,7 +428,7 @@ not captured.
    - Formats for dates and numbers were not colored: `"yyyy-MM-dd HH:mm"` given to `ToString`, `"{0:D3} {1}"` given to
      `string.Format` with its braces and numbers, and the part after the `:` in an interpolation hole were all string color.
    Capture 2026-12-24-00-33-59.png, lines 30 to 37.
-   *Differs from SYNTAX-070 and SYNTAX-071*, which color such strings only below a comment.
+   SYNTAX-070 and SYNTAX-071 follow this.
 6. While typing in a line that had semantic colors, do its names keep their old semantic colors until the new
    classification arrives, or fall back to plain until then? A capture taken right after typing one character into
    the middle of a method call would show it.
