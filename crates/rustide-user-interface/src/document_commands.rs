@@ -12,7 +12,7 @@ use rustide_platform::{plain_path, plain_path_on_disk};
 
 use crate::{
     CommandDispatcher, CommandHandler, DocumentEntry, DocumentError, DocumentFocus, DocumentWell, ExitWork, FileAccess, NavigationService, PathDialog,
-    SolutionService, StateRegistry, StatusMessage, TabLayout,
+    StateRegistry, StatusMessage, TabLayout,
     changed_files::{changed_files, save_changed_files, save_changed_files_only},
     document_editors::{editor_for, open_document, set_main_document_well},
     options_window::OptionsWindow,
@@ -97,13 +97,12 @@ const TAB_LAYOUT_PARAMETERS: &[CommandParameter] =
 /// How long Rustide waits for files that are being saved when it exits (EXITING-011).
 const SAVING_PATIENCE: Duration = Duration::from_secs(10);
 
-/// Registers the document commands, whose handlers act on `documents`, and the `shell.documents` state. Save All is also
-/// enabled while `solution` has a solution open.
+/// Registers the document commands, whose handlers act on `documents`, and the `shell.documents` state.
 ///
 /// # Errors
 ///
 /// Returns [`CommandError::DuplicateId`] when one of the commands or the state is already registered.
-pub(crate) fn register_document_commands(app: &mut App, documents: &Entity<DocumentWell>, solution: &Entity<SolutionService>) -> Result<(), CommandError> {
+pub(crate) fn register_document_commands(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
     set_main_document_well(app, documents);
     let open_documents = documents.clone();
     let open: CommandHandler = Rc::new(move |arguments, handler_app| {
@@ -117,7 +116,7 @@ pub(crate) fn register_document_commands(app: &mut App, documents: &Entity<Docum
         Command::new(OPEN_FILE, "File...").with_shortcut("Ctrl+O").with_icon("folder-open").with_parameters(OPEN_FILE_PARAMETERS),
         Some(open),
     )?;
-    register_save_commands(app, documents, solution)?;
+    register_save_commands(app, documents)?;
     let finish = Rc::new(|finish_app: &mut App| {
         let saves = DocumentEntry::saves(finish_app);
         finish_app.background_spawn(async move {
@@ -129,10 +128,10 @@ pub(crate) fn register_document_commands(app: &mut App, documents: &Entity<Docum
     register_window_commands(app, documents)
 }
 
-/// Registers Save Selected Items, named after what it applies to (FILECMD-025), and Save All. Each is enabled as the
-/// [`SaveService`] says (FILECMD-023, FILECMD-031).
-fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>, solution: &Entity<SolutionService>) -> Result<(), CommandError> {
-    let service = SaveService::create(app, documents, solution);
+/// Registers Save Selected Items, which is named after what it applies to (FILECMD-025) and enabled as the [`SaveService`] says (FILECMD-023), and Save All,
+/// which is always enabled (FILECMD-031).
+fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>) -> Result<(), CommandError> {
+    let service = SaveService::create(app, documents);
     let save_service = service.clone();
     let save: CommandHandler = Rc::new(move |_, handler_app| {
         let (entries, scope) = {
@@ -145,8 +144,7 @@ fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>, solut
     CommandDispatcher::register(app, Command::new(SAVE, SaveService::LABEL).with_shortcut("Ctrl+S").with_icon("save"), Some(save))?;
     let label_service = service.clone();
     CommandDispatcher::set_label(app, SAVE, Rc::new(move |label_app| label_service.read(label_app).label(label_app)));
-    let save_enabled = service.clone();
-    CommandDispatcher::set_enablement(app, SAVE, Rc::new(move |enabled_app| save_enabled.read(enabled_app).can_save(enabled_app)));
+    CommandDispatcher::set_enablement(app, SAVE, Rc::new(move |enabled_app| service.read(enabled_app).can_save(enabled_app)));
     let save_all_documents = documents.clone();
     let save_all: CommandHandler = Rc::new(move |_, handler_app| {
         let entries = changed_documents(&save_all_documents, handler_app);
@@ -154,9 +152,7 @@ fn register_save_commands(app: &mut App, documents: &Entity<DocumentWell>, solut
         let extra = save_changed_files(handler_app);
         start_saving_with(&entries, &files, extra, handler_app)
     });
-    CommandDispatcher::register(app, Command::new(SAVE_ALL, "Save All").with_shortcut("Ctrl+Shift+S").with_icon("save-all"), Some(save_all))?;
-    CommandDispatcher::set_enablement(app, SAVE_ALL, Rc::new(move |enabled_app| service.read(enabled_app).can_save_all(enabled_app)));
-    Ok(())
+    CommandDispatcher::register(app, Command::new(SAVE_ALL, "Save All").with_shortcut("Ctrl+Shift+S").with_icon("save-all"), Some(save_all))
 }
 
 /// Registers the commands that close, activate and pin documents, and the `shell.documents` state.

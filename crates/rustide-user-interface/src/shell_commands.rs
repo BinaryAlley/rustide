@@ -8,7 +8,7 @@ use rustide_commands::{AgentAccess, Command, CommandError, CommandId, CommandPar
 use crate::{
     CommandDispatcher, CommandHandler, DocumentWell, EXIT_RUSTIDE, FileAccess, NAVIGATE_BACKWARD, NAVIGATE_FORWARD, NAVIGATION_HISTORY_LIST, NEW_PROJECT,
     NEW_PROJECT_LIST, NavigationService, OPEN_FILE, OPEN_SOLUTIONS, PathDialog, RUN_PROGRAMS, SAVE, SAVE_ALL, SolutionService, StatusMessage, ToolbarButton,
-    ToolbarItem, TopLevelMenu,
+    ToolbarItem, TopLevelMenu, active_document,
     agent_permissions::register_agent_permissions,
     document_commands::register_document_commands,
     document_well_settings::register_document_well_settings,
@@ -62,6 +62,9 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 12] = [
     ("window.tab-well-options", "Tab Well Options", None, Some("gear")),
 ];
 
+/// The commands of the File menu that do something with the active document, and are disabled while there is none (MENUBAR-021).
+const NEEDS_DOCUMENT: [&str; 4] = ["file.close", "file.save-as", "file.page-setup", "file.print"];
+
 /// The View menu's commands that do nothing without the feature that brings them (MENUBAR-024): identifier, label, shortcut
 /// text and icon. Each is a placeholder, which the command that a feature registers, such as with its tool window, replaces.
 const VIEW_NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 25] = [
@@ -107,7 +110,7 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
     SolutionService::set_main(app, solution);
     register_question_commands(app)?;
     register_new_project_commands(app)?;
-    register_document_commands(app, documents, solution)?;
+    register_document_commands(app, documents)?;
     register_document_well_settings(app)?;
     register_environment_settings(app)?;
     documents.update(app, |well, context| well.color_tabs(solution, context));
@@ -153,8 +156,23 @@ pub fn register_shell_commands(app: &mut App, solution: &Entity<SolutionService>
         CommandDispatcher::register_placeholder(app, command)?;
     }
     keep_solution_from_shell_commands(app);
+    follow_what_is_open(app, solution);
     StatusMessage::set(app, StatusMessage::READY);
     Ok(())
+}
+
+/// Makes the rows of the File and View menus go by what is open and by what is selected in the tool window in use (MENUBAR-021, MENUBAR-024).
+fn follow_what_is_open(app: &mut App, solution: &Entity<SolutionService>) {
+    for id in NEEDS_DOCUMENT {
+        CommandDispatcher::set_enablement(app, CommandId::new(id), Rc::new(|enabled_app| active_document(enabled_app).is_some()));
+    }
+    let open_solution = solution.clone();
+    // Closing a solution that is still being opened stops that.
+    let can_close = move |enabled_app: &App| {
+        let service = open_solution.read(enabled_app);
+        service.session().is_some() || service.is_loading()
+    };
+    CommandDispatcher::set_enablement(app, CLOSE_SOLUTION, Rc::new(can_close));
 }
 
 /// Opens the solution at `path`, unless it is closed to the agent that wants it (GITBASE-098, MCPOPTIONS-054). [`SolutionService::open`] also follows links,
@@ -218,7 +236,7 @@ pub fn main_menus() -> Vec<TopLevelMenu> {
         MenuItem::Command(CLOSE_SOLUTION),
         MenuItem::Separator,
         MenuItem::Command(SAVE),
-        MenuItem::DisabledCommand(CommandId::new("file.save-as")),
+        command("file.save-as"),
         MenuItem::Command(SAVE_ALL),
         MenuItem::Separator,
         command("file.page-setup"),
