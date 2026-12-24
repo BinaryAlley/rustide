@@ -215,6 +215,18 @@ fn dark_when_called_should_place_the_groups_and_the_guide_of_a_list_as_measured(
     assert!(theme.colors.list_guide.brightness() < theme.colors.text_primary.brightness(), "the guide is dimmer than the text beside it");
 }
 
+/// Covers THEMEDARK-482: the names of groups inside groups begin before the columns, which make room for the first level.
+#[test]
+fn dark_when_called_should_place_the_names_of_nested_groups_before_the_columns_as_measured() {
+    // Act
+    let metrics = Theme::dark().metrics;
+
+    // Assert
+    assert_eq!(metrics.list_nested_expander_left, LogicalPixels::new(7.0));
+    assert_eq!(metrics.list_nested_columns_left, LogicalPixels::new(25.0));
+    assert!(metrics.list_nested_expander_left.get() + metrics.icon_size.get() < metrics.list_nested_columns_left.get(), "the name begins before the columns");
+}
+
 /// Covers THEMEDARK-339: the search box and the Project column of the results of Go To Implementation are as wide as measured, and its number columns as
 /// wide as those of the results of Find in Files.
 #[test]

@@ -70,6 +70,7 @@ mod monitor;
 mod moving_line;
 mod navigation_commands;
 mod navigation_service;
+mod nested_group_list;
 mod new_text;
 mod options_boxes;
 mod options_dialog;
