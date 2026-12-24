@@ -50,6 +50,13 @@ The stages are shared by the three specs of this folder.
   (observed: both arrangements; the keeping is inferred). Documents stay as they are (observed). By default the bottom
   holds Autos, Locals and Watch 1, and Call Stack, Breakpoints, Exception Settings and Output (inferred: the observed
   arrangement was the operator's).
+  - The first session begins with the arrangement that the user has at that moment, and with those of the windows named
+    above that exist open in it: one that was closed opens at its place, behind the tab in view there. Every later
+    session begins with what the last one left (decision, 2026-12-24).
+  - The arrangement comes when the session begins and goes when it has ended (DEBUGRUN-076), not at a pause. A start
+    that is given up or fails before there is a session changes nothing (DEBUGRUN-085) (decision, 2026-12-24).
+  - What an arrangement is, what happens to the focus, how it is reset and that both are kept from one run to the next
+    is in DOCK-064 of [../shell/docking.md](../shell/docking.md) (decision, 2026-12-24).
 - **DEBUGRUN-004** (stage 1) — When the program pauses, Rustide comes to the front, if the option says so
   (OPTDEBUG-001; observed as on).
 - **DEBUGRUN-005** (stage 1) — **A console program** runs in a console window of its own. After the session ends it

@@ -26,6 +26,9 @@ Rustide, and several Rustides can write it at once.
    they come back. `lastDockedHere` in a group names the windows that Dock puts back there. Nothing refers to anything
    by a number. `slidOutSizes` has the `width` and the `height` that a window slides into view with, by its identifier,
    for the windows that the user has resized (added 2026-12-24, without a new `format`: an older Rustide ignores it).
+   `toolWindows` is always the usual arrangement. The section `toolWindowArrangements` has the others, each a tree like
+   `toolWindows` under the name that a feature gave it, such as `debugging` (DOCK-064; added 2026-12-24 in the same way: an
+   older Rustide keeps the section as it is). A name that no feature uses any more stays in it.
 5. **Places and sizes are whole logical pixels**, with the identifier of the monitor, because the same numbers can mean
    two monitors where each has a scaling of its own. On a desktop that does not let a program choose places, as on
    Wayland, only sizes are written.

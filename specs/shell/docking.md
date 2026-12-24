@@ -365,6 +365,25 @@ questions.
   (MAINWIN-019). It also forgets the last docked places and the places of windows that no longer exist, and no window is
   hidden afterwards because it is new (decision, 2026-12-20). It is kept like any other change, does not ask first, and leaves the main window and dialogs as they are
   (decision).
+- **DOCK-064** — **Several arrangements** (decision, 2026-12-24). A feature can switch to an arrangement of tool windows of
+  its own, known by a name, and back again, as a debugging session does (DEBUGRUN-003). One arrangement is in force at a
+  time; without such a feature it is the usual one.
+  - An arrangement is where the tool windows are: which are open, docked, floating, tabs of one group or hidden at an
+    edge, their sizes, the selected tab of each group, and the shares of the splitters. Documents, their tabs and groups,
+    and the toolbars are no part of it and stay as they are.
+  - The first time, an arrangement begins as a copy of the one in force, with the windows open that the feature names.
+    What the user changes while it is in force changes no other one, and it is there again the next time.
+  - Reset Window Layout (DOCK-036) puts back only the arrangement in force. One of a feature then has the default layout
+    with the windows open that the feature names.
+  - The focus, and the text field in use, stay in a tool window that is open in both arrangements. It comes into view if
+    another tab was selected there or it is hidden at an edge, since nobody can work in what is not seen. If it is not
+    open in the other one, the focus goes to the active document (DOCK-044). A user who works in a document stays there.
+  - A floating window that both arrangements have at the same place stays as it is, without closing and opening again.
+  - A drag of a tool window or a splitter ends without a change, and an open window position menu closes, because what they
+    act on may be gone. Other lists and menus stay open.
+  - Every arrangement is kept with the window layout (DOCK-049 to DOCK-054, ADR 0008). Rustide always starts with the usual
+    one, also when it was closed while another one was in force.
+  - The state `shell.docking` names the arrangement in force as `arrangement`, which is empty for the usual one.
 - **DOCK-037** — **The Window menu** (observed 2026-12-23, answer 15) has these groups of rows, from top to bottom, with
   a separator between them. What it holds depends on where the user works when it opens:
   1. "New Window"; "Split", or "Remove Split" while the editor is split (SPLIT-004, SPLIT-018). The user works in a tool

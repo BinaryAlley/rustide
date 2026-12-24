@@ -128,6 +128,8 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Window layout**: where the tool windows and the main window are, kept from one run to the next (`WindowLayout`) in a file
   beside the settings (`WindowLayoutFile`). It has a **section** for each kind of thing it keeps. A tool window that stands in
   it and that nobody has registered is **absent**: it takes no room and comes back to its place when it exists again.
+- **Arrangement**: where all tool windows are, as one thing that can be switched. The **usual** one is in force until a
+  feature switches to one of its own, which has a name (`ToolWindowArrangement`), such as that of debugging sessions.
 - **Monitor**: a screen of the desktop with the part of it that windows can use (`Monitor`). Each counts in logical pixels of its
   own scaling, so a place is only known together with its monitor (`MonitorId`). A window is **reachable** when enough of its
   title bar can be seen to move it.
