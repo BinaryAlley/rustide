@@ -308,6 +308,41 @@ fn finish_following_when_the_user_changed_the_expansion_meanwhile_should_apply_t
     assert_eq!((lists_changes, tree.lists_changes()), (true, false), "nothing is listed once the rows are shown");
 }
 
+/// Covers SETREE-036 and SETREE-044: nodes that begin to expand while the rows of a new tree are built do not hide what was expanded and collapsed before.
+#[test]
+fn begin_expanding_when_a_later_snapshot_is_followed_should_leave_its_list_of_changes_as_it_is() {
+    let cases: [(&str, UserAction, bool); 2] = [
+        (
+            "one node collapsed",
+            |tree| {
+                let source = node(tree, "src");
+                tree.set_expanded(source, false);
+            },
+            true,
+        ),
+        ("everything collapsed", ExplorerTree::collapse_all, false),
+    ];
+
+    for (case, change, is_listed) in cases {
+        let mut tree = ExplorerTree::full(sample_tree("more.md"));
+        let source = node(&tree, "src");
+        tree.set_expanded(source, true);
+        let expansion = tree.begin_following();
+        let rows = VisibleRows::new(ShownTree::Full(sample_tree("another.md")), &expansion);
+        change(&mut tree);
+
+        // Act
+        tree.begin_expanding();
+
+        // Assert
+        assert_eq!(tree.lists_changes(), is_listed, "case: {case}");
+        if is_listed {
+            tree.finish_following(rows);
+            assert_eq!(texts(&tree).get(1..), Some(["src", "build.md"].map(str::to_owned).as_slice()), "case: {case}");
+        }
+    }
+}
+
 /// Covers SETREE-044: when very much is expanded or collapsed at once while the rows of a new tree are built, they are to be built again.
 #[test]
 fn lists_changes_when_very_much_changed_at_once_should_be_false() {
