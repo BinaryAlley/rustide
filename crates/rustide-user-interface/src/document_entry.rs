@@ -11,11 +11,11 @@ use std::{
 use gpui::{AnyView, App, Context, Entity, FocusHandle, Global, SharedString, Subscription, Task};
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
-use rustide_text::{LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
+use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
 use serde_json::Value;
 
 use crate::{
-    DocumentEdits, DocumentView, DocumentVisibility, FileAccess, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection, WorkInProgress,
+    DocumentEdits, DocumentView, DocumentVisibility, FileAccess, SystemEncoding, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection, WorkInProgress,
     disk_state::DiskState, document_changer::DocumentChanger,
 };
 
@@ -386,6 +386,11 @@ impl DocumentEntry {
     /// when it has no text that can be changed. Taking it is quick, and the document can be edited meanwhile.
     pub fn text_to_change(&self, app: &App) -> Option<TextToChange> {
         (self.changer.text_to_change)(app)
+    }
+
+    /// Returns how the encoding of the document's file is found when it is read again: as when the document was opened (ENCODING-006).
+    pub(crate) fn encoding_detection(&self, app: &App) -> EncodingDetection {
+        (self.changer.encoding_detection)(app).unwrap_or_else(|| SystemEncoding::detection(app))
     }
 
     /// Returns whether `change` still fits. When it does not, it has to be worked out again from [`Self::text_to_change`].

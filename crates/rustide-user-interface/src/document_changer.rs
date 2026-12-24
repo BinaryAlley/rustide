@@ -4,12 +4,15 @@ use std::rc::Rc;
 
 use gpui::{App, Entity, SharedString};
 use rustide_editor::{PreparedChange, StepId, TextToChange};
-use rustide_text::ReversibleEdits;
+use rustide_text::{EncodingDetection, ReversibleEdits};
 
 use crate::{DocumentView, TextFromDisk, TextStep};
 
 /// Makes a step of something and returns which one it is, or `None` when the text was that already.
 type StepMaker<Change> = Rc<dyn Fn(Change, &mut App) -> Result<Option<StepId>, String>>;
+
+/// Reads how the encoding of a document's file is found.
+type DetectionReader = Rc<dyn Fn(&App) -> Option<EncodingDetection>>;
 
 /// Returns whether a document takes a change that was worked out in the background.
 type ChangeCheck = Rc<dyn Fn(&PreparedChange, &App) -> bool>;
@@ -30,6 +33,8 @@ pub(crate) struct DocumentChanger {
     pub(crate) change_text: StepMaker<TextStep>,
     /// Reads the text for working out a change in the background.
     pub(crate) text_to_change: TextReader,
+    /// Reads how the encoding of the file is found, for reading the text that it has on the disk.
+    pub(crate) encoding_detection: DetectionReader,
     /// Tells whether such a change still fits.
     pub(crate) takes_change: ChangeCheck,
     /// Puts such a change in place, as a step with this name.
@@ -43,10 +48,11 @@ pub(crate) struct DocumentChanger {
 impl DocumentChanger {
     /// Creates what changes the text of the document shown by `view`.
     pub(crate) fn new<V: DocumentView>(view: &Entity<V>) -> Self {
-        let [changed, read, checked, placed, loaded, reversed] = [(); 6].map(|()| view.clone());
+        let [changed, read, detected, checked, placed, loaded, reversed] = [(); 7].map(|()| view.clone());
         Self {
             change_text: Rc::new(move |step, app| changed.update(app, |document, context| document.change_text(step, context))),
             text_to_change: Rc::new(move |app| read.read(app).text_to_change()),
+            encoding_detection: Rc::new(move |app| detected.read(app).encoding_detection()),
             takes_change: Rc::new(move |change, app| checked.read(app).takes_change(change)),
             put_change: Rc::new(move |(change, name), app| placed.update(app, |document, context| document.put_change(change, name, context))),
             take_from_disk: Rc::new(move |text, app| loaded.update(app, |document, context| document.take_from_disk(text, context))),

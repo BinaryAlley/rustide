@@ -15,10 +15,10 @@ use gpui::{
 };
 use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_editor::{EditorModel, EditorSettings, PreparedChange, TextToChange};
-use rustide_text::{ByteOffset, LineEnding, TextEdit};
+use rustide_text::{ByteOffset, LineEnding, TextEdit, TextEncoding};
 use rustide_user_interface::{
     AgentConnections, AgentFolders, CommandDispatcher, DocumentEntry, DocumentView, DocumentWell, FolderPlace, SolutionService, StateRegistry, StatusMessage,
-    TextFromDisk, follow_changed_files, register_shell_commands,
+    SystemEncoding, TextFromDisk, follow_changed_files, register_shell_commands,
 };
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
@@ -317,6 +317,23 @@ fn follow_changed_files_when_the_document_is_clean_should_load_the_disk_text_as_
     assert_eq!(undone_text, "one\ntwo\n", "Undo brings the discarded text back");
     assert!(is_modified_after_undo, "the restored text is unsaved");
     assert_eq!(shell.question().get("id"), Some(&Value::Null), "no question is asked");
+}
+
+/// Covers ENCODING-020: a document whose editor does not remember how it was opened gets the text as it is found now.
+#[test]
+fn follow_changed_files_when_the_file_is_in_the_code_page_should_load_its_text() {
+    // Arrange
+    let mut shell = Shell::new();
+    shell.context.update(|app| SystemEncoding::set(app, TextEncoding::of_code_page(1252)));
+    let path = shell.folder.path().join("note.txt");
+    fs::write(&path, b"caf\xE9\n").expect("the file is written");
+    let view = shell.open(&path, "one\n");
+
+    // Act
+    shell.follow(slice::from_ref(&path));
+
+    // Assert
+    assert_eq!(state_of(&shell, &view), ("caf\u{e9}\n".to_owned(), false, vec!["Load from Disk"]));
 }
 
 /// Covers OUTSIDE-030 and GITBASE-052: a document whose file is gone stays open with its text and counts as changed, and the status bar says so.

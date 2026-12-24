@@ -5,7 +5,7 @@ use std::{ops::Range, path::Path};
 use gpui::{App, Context, Entity, Focusable, Render, SharedString, Task};
 use rustide_editor::{PreparedChange, StepId, TextToChange};
 use rustide_platform::PathDestination;
-use rustide_text::{LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
+use rustide_text::{EncodingDetection, LineIndex, ReversibleEdits, TextPosition, TextSnapshot};
 use serde_json::Value;
 
 use crate::{DocumentVisibility, TextFromDisk, TextStep, TextSurfaceHandle, UndoDirection};
@@ -182,6 +182,12 @@ pub trait DocumentView: Render + Focusable {
     /// Returns the text with everything that follows it, for working out a change of many places in the background, or `None` when there is no text that can be
     /// changed.
     fn text_to_change(&self) -> Option<TextToChange> {
+        None
+    }
+
+    /// Returns how the encoding of the document's file was found when it was opened, which counts for as long as it is open (ENCODING-006), or `None` when the
+    /// editor does not remember it. Its file is then read as one that is opened now.
+    fn encoding_detection(&self) -> Option<EncodingDetection> {
         None
     }
 
