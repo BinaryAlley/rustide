@@ -44,6 +44,7 @@ Each requirement names its source: **documented** (public documentation), **oper
 - **STICKY-011** — They show no caret, no selection, no frame of the current line, no marks, icons, outlining glyphs or
   reference hints (decision): those are at the place of the line in the text. Nothing of what a sticky line covers can be
   seen, pointed at or clicked. The number of a sticky line has the color of other numbers, also when the caret is in it.
+  Characters that cannot be seen are shown as on the line's own row (INVISCHAR-034).
 - **STICKY-012** — Each pane of a split editor and the peek view have sticky lines of their own, for what is at their top
   (operator). In the peek view they have its background.
 

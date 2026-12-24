@@ -62,6 +62,8 @@ characters without a width can make two different names look the same. Three set
   settings, and the character number in the bottom bar (EDITOR-046) still counts each of them once.
 - **INVISCHAR-033** — The name of a collapsed region (EDITOR-089) shows the codes of these characters as well, without a
   box.
+- **INVISCHAR-034** — On a sticky line (STICKY-010) placeholders and the marks of white space are drawn as on the line's own
+  row (decision): they show what its text is, unlike the marks that STICKY-011 leaves out.
 
 ### All three
 
@@ -69,6 +71,8 @@ characters without a width can make two different names look the same. Three set
   the peek view, and is kept.
 - **INVISCHAR-041** — The state of a document for agents says which of the three are on, and lists the placeholders on
   the lines in view: where each character is, its line and its code.
+- **INVISCHAR-042** — The lines in view are those that can be seen: the sticky lines (STICKY-001) come first, and the lines
+  that they cover are left out, as in the rest of the state (STICKY-040; decision).
 
 ## Measurements
 
