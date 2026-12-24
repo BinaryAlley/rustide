@@ -274,16 +274,37 @@ fn begin_when_the_debugger_has_not_taken_up_the_conversation_should_show_no_sess
     let begun = debugged.begin(1, false);
     let mut process = debugged.fake_adapter.next_start().expect("the debugger was started");
     let (session, progress, phase) = (debugged.session(), debugged.progress(1), debugged.phase());
-    let (second, stopping) = (debugged.begin(2, false), debugged.command(DebugService::stop));
+    let second = debugged.begin(2, false);
     debugged.command(DebugService::end_everything);
 
     // Assert
     assert_eq!((begun, session, progress), (Ok(()), json!({"state": "stopped"}), Some(DebugProgress::Starting)));
     assert_eq!(phase, DebugPhase::Stopped, "a debugger that is being started is no session yet");
-    assert_eq!((second, stopping), (Err(DebugServiceError::DebuggerStarting), Err(DebugServiceError::NoSession)));
+    assert_eq!(second, Err(DebugServiceError::DebuggerStarting));
     assert!(process.wait_until_closed(), "the debugger runs on");
     assert!(matches!(debugged.progress(1), Some(DebugProgress::NotStarted { .. })), "progress: {:?}", debugged.progress(1));
     assert_eq!((debugged.session(), debugged.fake_adapter.start_count()), (json!({"state": "stopped"}), 1));
+}
+
+/// Covers DEBUGRUN-085: Stop Debugging gives up a start whose debugger has not answered yet. The debugger is ended, there was no session, and the next start
+/// can begin.
+#[test]
+fn stop_when_the_debugger_has_not_taken_up_the_conversation_should_give_the_start_up() {
+    // Arrange
+    let debugged = DebuggedShell::with_debugger(FakeDebugAdapter::default()).expect("the shell can be set up");
+    debugged.begin(1, false).expect("the start begins");
+    let mut process = debugged.fake_adapter.next_start().expect("the debugger was started");
+
+    // Act
+    let stopping = debugged.command(DebugService::stop);
+    let progress = debugged.progress(1);
+    let next = debugged.begin(2, false);
+
+    // Assert
+    assert_eq!((stopping, next), (Ok(()), Ok(())));
+    assert!(matches!(progress, Some(DebugProgress::NotStarted { .. })), "progress: {progress:?}");
+    assert!(process.wait_until_closed(), "the debugger runs on");
+    assert_eq!((debugged.session(), debugged.progress(2)), (json!({"state": "stopped"}), Some(DebugProgress::Starting)));
 }
 
 /// Covers DEBUGRUN-026 and EXITING-014: no debugger and no debugged program stays behind when Rustide ends.

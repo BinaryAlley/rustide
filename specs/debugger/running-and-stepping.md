@@ -104,7 +104,7 @@ The stages are shared by the three specs of this folder.
   | — Start; Continue while the session is paused (DEBUGRUN-075) | `debug.start` | F5 | |
   | Start Without Debugging | `debug.start-without-debugging` | Ctrl+F5 | not during a session |
   | Break All | `debug.break-all` | Ctrl+Alt+Break | during a session |
-  | Stop Debugging | `debug.stop-debugging` | Shift+F5 | during a session |
+  | Stop Debugging | `debug.stop-debugging` | Shift+F5 | during a session, and while its debugger is being started (DEBUGRUN-085) |
   | Detach All | `debug.detach-all` | | during a session |
   | Terminate All | `debug.terminate-all` | | during a session |
   | Restart | `debug.restart` | Ctrl+Shift+F5 | during a session |
@@ -151,6 +151,13 @@ The stages are shared by the three specs of this folder.
   (observed).
 - **DEBUGRUN-022** (stage 1) — **Stop Debugging** ends the program at once and without a question (observed). **Detach
   All** lets it go on without the debugger (inferred), stage 3.
+- **DEBUGRUN-085** (stage 1) — **Stop Debugging while the debugger is being started** and has not answered yet, when there is
+  no session (DEBUGRUN-076), gives the start up (decision, answers open question 9: starting may take over a minute, and
+  whoever started something can stop it). From the moment the debugger is being started, `debug.stop-debugging` is enabled,
+  in the menu, by its shortcut and for automation. It returns at once, the debugger's process is ended with everything it
+  started, also one that comes later, and the start is `notStarted` with the reason that it was stopped. That is no
+  failure: no question, no error and no window tells of it. The next start can begin right away. The state `debug.session`
+  stays as it was: `stopped`, and without a `lastEnd` of this start, which never had a session.
 - **DEBUGRUN-023** (stage 1) — **The program ends by itself**: the session ends, and the Output window says with which
   exit code (inferred).
 - **DEBUGRUN-024** (stage 1) — **Break All** pauses the running program (public documentation); the next statement may
@@ -347,7 +354,7 @@ The stages are shared by the three specs of this folder.
   |---|---|---|---|---|
   | `debug.start` | Start; Continue while a session is paused | F5 | without a session: when Start Without Debugging is (STARTBAR-006); paused: yes; starting or running: no | without a session: builds and starts the startup item under the debugger, as STARTBAR-022 says step by step for a start without it, and returns the number of the start; paused: lets the program run on |
   | `debug.continue` | Continue | none of its own | paused | lets the program run on |
-  | `debug.stop-debugging` | Stop Debugging | Shift+F5 | starting, running or paused | ends the program and the session at once (DEBUGRUN-022) |
+  | `debug.stop-debugging` | Stop Debugging | Shift+F5 | starting, running or paused, and while the debugger is being started (DEBUGRUN-085) | ends the program and the session at once (DEBUGRUN-022), or gives the start up (DEBUGRUN-085) |
   | `debug.break-all` | Break All | Ctrl+Alt+Break | running | pauses the program (DEBUGRUN-024) |
   | `debug.step-into` | Step Into | F11 | paused; without a session as `debug.start` | DEBUGRUN-030; without a session DEBUGRUN-021 |
   | `debug.step-over` | Step Over | F10 | paused | DEBUGRUN-030 |
@@ -585,11 +592,9 @@ arrangement of windows during the session was the operator's. The captures named
    reads "Start"? Default: both read Start, the label of `debug.start` (DEBUGRUN-013).
 8. Should the Debug menu list the rows of what is out of scope here (profiling, dumps, diagnostic tools, memory,
    disassembly, registers)? Default: yes, in the not-implemented red, as DEBUGRUN-013 and DEBUGRUN-014 list them.
-9. Can a start be given up while its debugger is being started and has not answered yet? There is no session
-   then (DEBUGRUN-076), so Stop Debugging is not enabled, and a debugger that starts but never answers holds the
-   start for the 20 seconds of DEBUGRUN-026, after the up to 60 seconds that its process may take to start. Default: it
-   cannot; the start is `starting` meanwhile and no other start begins. Closing the solution or Rustide ends it at any
-   moment (DEBUGRUN-028).
+9. Can a start be given up while its debugger is being started and has not answered yet? *Answered (decision,
+   2026-12-24):* yes, by Stop Debugging (DEBUGRUN-085). Until then the start is `starting` and no other start begins.
+   Closing the solution or Rustide ends it as well (DEBUGRUN-028).
 10. Is the Output source "Debug" emptied when a session begins (DEBUGRUN-025)? Default: no, the sessions follow
     each other in it.
     **Observed 2026-12-23:** It is emptied. In the second session its first line was the first module that this session
