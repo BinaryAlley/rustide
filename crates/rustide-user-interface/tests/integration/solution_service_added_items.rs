@@ -14,7 +14,7 @@ use rustide_host_protocol::{
     EvaluateProjectsResponse, EvaluationCompletion, MessageFromHost, MessageToHost, ProjectEvaluatedNotification, ProjectEvaluationOutcome, RequestId,
     SourceFilesAddedNotification,
 };
-use rustide_user_interface::{LanguageHost, SolutionService};
+use rustide_user_interface::{LanguageHost, SolutionService, fixtures::expect_other_threads};
 use rustide_workspace::{
     HostLaunchOptions, LoadedProject, NodeKey, ProjectState,
     fixtures::{FakeHostProcess, FakeLanguageHost, SampleSolutionFolder},
@@ -129,6 +129,7 @@ fn add_items_when_the_solution_has_a_thousand_projects_should_ask_the_host_for_t
     let mut context = TestAppContext::single();
     let files = SampleSolutionFolder::new(1_000).expect("the files can be written");
     let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
     context.update(|app| LanguageHost::set(app, fake_host.client()));
     let service = service_showing(&mut context, &files);
     let workspace = context.read(LanguageHost::client).expect("a host was set").open_workspace(&files.path("SampleSolution.slnx"));
@@ -164,6 +165,7 @@ fn add_items_when_the_project_was_read_again_should_show_what_it_really_holds() 
     let mut context = TestAppContext::single();
     let files = SampleSolutionFolder::new(0).expect("the files can be written");
     let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
     context.update(|app| LanguageHost::set(app, fake_host.client()));
     let service = service_showing(&mut context, &files);
     write_and_add(&mut context, &service, &files, "Sample.Library/Order.cs").expect("the file can be written");
@@ -190,6 +192,7 @@ fn add_items_when_an_answer_is_outdated_or_missing_should_never_take_the_new_fil
     let mut context = TestAppContext::single();
     let files = Rc::new(SampleSolutionFolder::new(0).expect("the files can be written"));
     let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
     context.update(|app| LanguageHost::set(app, fake_host.client()));
     let service = service_showing(&mut context, &files);
     write_and_add(&mut context, &service, &files, "Sample.Library/First.cs").expect("the file can be written");
@@ -234,6 +237,7 @@ fn open_load_when_the_save_of_a_project_file_is_finished_later_should_read_that_
     let mut context = TestAppContext::single();
     let files = SampleSolutionFolder::new(0).expect("the files can be written");
     let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
     context.update(|app| LanguageHost::set(app, fake_host.client()));
     let service = service_showing(&mut context, &files);
     fs::write(files.path("Sample.Library/Generated.cs"), "").expect("the file can be written");

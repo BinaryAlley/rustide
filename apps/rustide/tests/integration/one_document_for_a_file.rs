@@ -13,7 +13,7 @@ use gpui::TestAppContext;
 use rustide::Workbench;
 use rustide_automation::{AutomationClient as _, AutomationRequest, AutomationResponse, RunOutcome, start_automation};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, ErrorListService, LanguageHost, OutputService, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, ErrorListService, LanguageHost, OutputService, StatusMessage, fixtures::expect_other_threads};
 use rustide_workspace::{
     EntryPlace, ErrorListEntry, FilePlace, OutputEntry, OutputMessage, Severity,
     fixtures::{FakeHostProgram, FakeLanguageHost},
@@ -99,6 +99,7 @@ impl LinkedFiles {
         let host = FakeHostProgram::reporting(&[(&project, vec![&linked])])?;
         let language_host = FakeLanguageHost::default();
         let context = TestAppContext::single();
+        expect_other_threads(&context);
         let workbench = context.update(|app| Workbench::create_with_git(app, host.launch_options(), git_that_reads_nothing()))?;
         context.update(|app| LanguageHost::set(app, language_host.client()));
         let spelled = solution_path.split('/').fold(folder.path().to_path_buf(), |path, part| path.join(part));

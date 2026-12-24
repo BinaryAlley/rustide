@@ -14,7 +14,7 @@ use std::{
 
 use gpui::TestAppContext;
 use rustide_automation::AutomationEndpoint;
-use rustide_user_interface::SettingsRegistry;
+use rustide_user_interface::{SettingsRegistry, fixtures::expect_other_threads};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -58,6 +58,7 @@ pub(crate) fn context_with_mcp_on() -> io::Result<(TestAppContext, TempDir)> {
     let folder = tempfile::tempdir()?;
     write_settings(folder.path(), &json!({ "mcp.enabled": true }))?;
     let context = TestAppContext::single();
+    expect_other_threads(&context);
     context.update(|app| SettingsRegistry::start(app, Some(folder.path().join(RUSTIDE_FOLDER))));
     context.run_until_parked();
     Ok((context, folder))

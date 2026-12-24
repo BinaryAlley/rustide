@@ -14,7 +14,7 @@ use rustide_git::{
 };
 use rustide_platform::FolderWatch;
 use rustide_testkit::Override;
-use rustide_user_interface::{CommandDispatcher, SettingsRegistry, StateRegistry};
+use rustide_user_interface::{CommandDispatcher, SettingsRegistry, StateRegistry, fixtures::expect_other_threads};
 use rustide_workspace::{HostLaunchOptions, fixtures::SampleSolutionFolder};
 use serde_json::Value;
 
@@ -48,6 +48,7 @@ impl FeatureDialogShell {
     /// Returns why something could not be set up.
     fn new() -> Result<Self, Box<dyn Error>> {
         let mut context = TestAppContext::single();
+        expect_other_threads(&context);
         let files = SampleSolutionFolder::new(0)?;
         let reader = FakeRepositoryReader::default();
         let (watch, events, _) = FolderWatch::with_reporter();

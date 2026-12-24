@@ -9,7 +9,7 @@ use rustide_host_protocol::MessageToHost;
 use rustide_language::NewFilePlace;
 use rustide_text::{ByteOffset, LineIndex};
 use rustide_theme::Theme;
-use rustide_user_interface::{ActiveTheme, LanguageHost, SettingsRegistry, StatusMessage};
+use rustide_user_interface::{ActiveTheme, LanguageHost, SettingsRegistry, StatusMessage, fixtures::expect_other_threads};
 use rustide_workspace::fixtures::FakeLanguageHost;
 
 use crate::{
@@ -71,6 +71,7 @@ fn register_csharp_when_a_language_host_is_set_should_mirror_opened_csharp_files
     // Arrange
     let context = TestAppContext::single();
     let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
     context.update(|app| {
         app.set_global(ActiveTheme(Theme::dark()));
         app.set_global(StatusMessage::default());

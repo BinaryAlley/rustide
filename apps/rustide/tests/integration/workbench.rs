@@ -27,7 +27,7 @@ use rustide_platform::FolderWatch;
 use rustide_testkit::Override;
 use rustide_user_interface::{
     CommandDispatcher, ExitProgress, LanguageHost, SettingsRegistry, SolutionService, StateRegistry, StatusMessage, ToolWindowId, exit_progress, exit_rustide,
-    exit_works,
+    exit_works, fixtures::expect_other_threads,
 };
 use rustide_workspace::{
     HostLaunchOptions,
@@ -167,6 +167,7 @@ fn create_with_debugger_when_called_should_register_the_built_in_features_and_st
     // Arrange
     let context = TestAppContext::single();
     let fake_adapter = FakeDebugAdapter::answering();
+    expect_other_threads(&context);
 
     // Act
     let created =
@@ -714,6 +715,7 @@ fn open_saving_solution(context: &TestAppContext) -> Result<(Workbench, SavingSo
     fs::write(&solution, format!("<Solution>{folder_rows}{project_rows}</Solution>\n"))?;
     let host = FakeHostProgram::reporting(&[(&project, vec![&notes]), (&library, vec![&tool])])?;
     let language_host = FakeLanguageHost::default();
+    expect_other_threads(context);
     let workbench = context.update(|app| Workbench::create_with_git(app, host.launch_options(), git_that_reads_nothing()))?;
     context.update(|app| LanguageHost::set(app, language_host.client()));
     let opened = open_solution_as_a_person(context, &solution);
@@ -1302,6 +1304,7 @@ fn add_new_item_when_a_language_host_runs_should_tell_it_of_the_file_before_its_
     let mut context = TestAppContext::single();
     let files = SampleSolutionFolder::new(0).expect("the files can be written");
     let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
     let workbench =
         context.update(|app| Workbench::create_with_git(app, host_that_cannot_start(), git_that_reads_nothing())).expect("the workbench is created once");
     context

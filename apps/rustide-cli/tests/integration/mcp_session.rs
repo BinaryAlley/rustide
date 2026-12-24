@@ -265,13 +265,13 @@ fn serve_attached_mcp_when_a_rustide_listens_should_serve_it_and_otherwise_fail(
     let (sender, receiver) = async_channel::bounded(1);
 
     // Act
+    context.executor().allow_parking();
     let worker = thread::spawn(move || {
         let mut output = Vec::new();
         let attached = serve_attached_mcp(&CliArguments::default(), &endpoint_file, SESSION.as_bytes(), &mut output);
         let missing = serve_attached_mcp(&CliArguments::default(), Path::new(&missing_file), SESSION.as_bytes(), &mut Vec::new());
         let _sent = sender.send_blocking((attached, missing, String::from_utf8_lossy(&output).into_owned()));
     });
-    context.executor().allow_parking();
     let (attached, missing, output) = context.foreground_executor().block_test(receiver.recv()).expect("the worker answers");
     let _joined = worker.join();
 
@@ -336,12 +336,12 @@ fn serve_attached_mcp_when_an_allowed_folder_leads_nowhere_should_not_start_and_
         let (sender, receiver) = async_channel::bounded(1);
 
         // Act
+        context.executor().allow_parking();
         let worker = thread::spawn(move || {
             let mut output = Vec::new();
             let served = serve_attached_mcp(&arguments, &session_endpoint_file, SESSION.as_bytes(), &mut output);
             let _sent = sender.send_blocking((served, String::from_utf8_lossy(&output).into_owned()));
         });
-        context.executor().allow_parking();
         let (served, output) = context.foreground_executor().block_test(receiver.recv()).expect("the worker answers");
         let _joined = worker.join();
 
@@ -418,12 +418,12 @@ fn start_headless_mcp_when_a_solution_is_named_should_have_it_open_without_a_per
 fn attached_session(context: &TestAppContext, endpoint_file: PathBuf, messages: &[Value]) -> Result<String, String> {
     let input = session_lines(messages);
     let (sender, receiver) = async_channel::bounded(1);
+    context.executor().allow_parking();
     let worker = thread::spawn(move || {
         let mut output = Vec::new();
         let served = serve_attached_mcp(&CliArguments::default(), &endpoint_file, input.as_bytes(), &mut output);
         let _sent = sender.send_blocking(served.map(|()| String::from_utf8_lossy(&output).into_owned()));
     });
-    context.executor().allow_parking();
     let output = context.foreground_executor().block_test(receiver.recv()).map_err(|error| error.to_string())?;
     let _joined = worker.join();
     context.run_until_parked();

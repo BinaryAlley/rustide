@@ -14,7 +14,7 @@ use std::{
 use gpui::{AppContext as _, Entity, Subscription, TestAppContext, TestDispatcher};
 use rustide_commands::{AgentConnectionId, CommandOrigin};
 use rustide_host_protocol::{EvaluationCompletion, MessageFromHost, MessageToHost, OpenWorkspaceResponse, WorkspaceClosedNotification};
-use rustide_user_interface::{CommandDispatcher, LanguageHost, LanguageKnowledge, SolutionService, StatusMessage};
+use rustide_user_interface::{CommandDispatcher, LanguageHost, LanguageKnowledge, SolutionService, StatusMessage, fixtures::expect_other_threads};
 use rustide_workspace::{
     HostLaunchOptions, NodeKind, ProjectState, SolutionTree,
     fixtures::{FakeLanguageHost, FakeSolutionLoad},
@@ -207,6 +207,7 @@ fn open_when_a_language_host_is_set_should_open_the_solution_as_the_hosts_worksp
     // Arrange
     let mut context = TestAppContext::single();
     let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
     context.update(|app| LanguageHost::set(app, fake_host.client()));
     let service = service(&context);
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
@@ -230,6 +231,7 @@ fn set_configuration_pair_when_the_pair_changes_should_read_again_and_the_opened
     // Arrange
     let mut context = TestAppContext::single();
     let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
     context.update(|app| LanguageHost::set(app, fake_host.client()));
     let service = service(&context);
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
@@ -281,6 +283,7 @@ fn set_configuration_pair_without_a_host_or_solution_should_start_nothing() {
     service.update(&mut context, |service, service_context| service.set_configuration_pair("Release", "x64", service_context));
     let reads_without_host = context.read(|app| service.read(app).is_reading_projects());
     let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
     context.update(|app| LanguageHost::set(app, fake_host.client()));
     service.update(&mut context, |service, service_context| service.set_configuration_pair("Debug", "Any CPU", service_context));
 
@@ -294,6 +297,7 @@ fn close_when_a_language_host_is_set_should_close_the_hosts_workspace() {
     // Arrange
     let mut context = TestAppContext::single();
     let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
     context.update(|app| LanguageHost::set(app, fake_host.client()));
     let service = service(&context);
     let folder = tempfile::tempdir().expect("a temporary folder can be created");
@@ -879,6 +883,7 @@ fn open_when_a_language_host_is_set_should_say_that_it_is_loading_until_the_host
         // Arrange
         let mut context = TestAppContext::single();
         let fake_host = FakeLanguageHost::default();
+        expect_other_threads(&context);
         context.update(|app| LanguageHost::set(app, fake_host.client()));
         let service = service(&context);
         let folder = tempfile::tempdir().expect("a temporary folder can be created");
@@ -918,6 +923,7 @@ fn open_when_the_solution_cannot_be_read_should_not_stay_loading() {
     // Arrange
     let mut context = TestAppContext::single();
     let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
     context.update(|app| LanguageHost::set(app, fake_host.client()));
     let service = service(&context);
     let folder = tempfile::tempdir().expect("a temporary folder can be created");

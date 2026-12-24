@@ -85,11 +85,11 @@ fn run_leaving_through(context: &TestAppContext, client: ChannelAutomationClient
 /// Lets `client` run the command `id` on another thread while `context` answers, and returns the outcome.
 fn run_through(context: &TestAppContext, client: ChannelAutomationClient, id: CommandId) -> Option<RunOutcome> {
     let (sender, receiver) = async_channel::bounded(1);
+    context.executor().allow_parking();
     let worker = thread::spawn(move || {
         let request = AutomationRequest::RunCommand { command: id.as_str().to_owned(), arguments: BTreeMap::new() };
         let _sent = sender.send_blocking(client.send(request));
     });
-    context.executor().allow_parking();
     let response = context.foreground_executor().block_test(receiver.recv()).ok()?;
     worker.join().ok()?;
     match response {

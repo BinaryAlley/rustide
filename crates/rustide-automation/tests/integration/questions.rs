@@ -67,11 +67,11 @@ impl AskingRustide {
     /// Lets `client` run [`ASKING`] on another thread and returns the outcome. The client is dropped after that, as when an agent ends.
     fn ask_through(&self, client: impl AutomationClient + 'static) -> Option<RunOutcome> {
         let (sender, receiver) = async_channel::bounded(1);
+        self.context.executor().allow_parking();
         let worker = thread::spawn(move || {
             let request = AutomationRequest::RunCommand { command: ASKING.as_str().to_owned(), arguments: BTreeMap::new() };
             let _sent = sender.send_blocking(client.send(request));
         });
-        self.context.executor().allow_parking();
         let response = self.context.foreground_executor().block_test(receiver.recv()).ok()?;
         worker.join().ok()?;
         match response {

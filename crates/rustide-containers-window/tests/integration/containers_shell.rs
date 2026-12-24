@@ -24,8 +24,8 @@ use rustide_containers_window::{
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, DefaultPlace, DockingService, DocumentWell, GroupPlace, MainWindow, Setting, SettingsRegistry, SolutionService, StatePart,
-    StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, install_key_bindings, register_docking_commands, register_shell_commands,
-    register_shell_states, register_tool_window, tool_window,
+    StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, fixtures::expect_other_threads, install_key_bindings, register_docking_commands,
+    register_shell_commands, register_shell_states, register_tool_window, tool_window,
 };
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
@@ -74,6 +74,7 @@ impl ContainersShell {
     pub(crate) fn with_limits(limits: EngineLimits) -> Result<Self, String> {
         let engine = FakeEngineProgram::new().map_err(|error| error.to_string())?;
         let context = TestAppContext::single();
+        expect_other_threads(&context);
         let client = engine.client();
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let entities = context.update(|app| {

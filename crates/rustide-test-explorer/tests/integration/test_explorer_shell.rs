@@ -26,8 +26,9 @@ use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ActiveTheme, CommandDispatcher, CommandHandler, DockingService, DocumentEditorFactory, DocumentEntry, DocumentWell, MainWindow, OptionsEntry,
-    OutputService, SolutionBuildEvent, SolutionBuilds, SolutionService, StartingCommandHandler, StatePart, StateRegistry, StatusMessage, install_key_bindings,
-    open_main_at_place, register_docking_commands, register_document_editor, register_options_entry, register_shell_commands, register_shell_states,
+    OutputService, SolutionBuildEvent, SolutionBuilds, SolutionService, StartingCommandHandler, StatePart, StateRegistry, StatusMessage,
+    fixtures::expect_other_threads, install_key_bindings, open_main_at_place, register_docking_commands, register_document_editor, register_options_entry,
+    register_shell_commands, register_shell_states,
 };
 use rustide_workspace::{
     HostLaunchOptions, OutputText,
@@ -156,6 +157,7 @@ impl TestExplorerShell {
     /// Returns why the shell could not be set up.
     pub(crate) fn with_options(host: FakeLanguageHost, test_options: TestExplorerOptions, options: HostLaunchOptions) -> Result<Self, String> {
         let context = TestAppContext::single();
+        expect_other_threads(&context);
         let opened: Rc<RefCell<Vec<Entity<SampleDocument>>>> = Rc::default();
         let editor_opened = Rc::clone(&opened);
         let (solution, documents, docking) = context.update(|app| {

@@ -28,7 +28,7 @@ const CLOSING_COMMANDS: [(&str, &str); 2] = [(CLOSE_SOLUTION, "debug.stop-before
 fn shell_with_running_program() -> Result<DebuggedShell, String> {
     let mut debugged = DebuggedShell::new()?;
     debugged.shell.open_solution()?;
-    debugged.begin_running(1).ok_or_else(|| format!("the program does not run: {}", debugged.session()))?;
+    debugged.begin_running(1)?;
     Ok(debugged)
 }
 

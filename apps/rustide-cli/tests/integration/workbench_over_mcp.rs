@@ -51,12 +51,12 @@ pub(crate) fn mcp_session(context: &TestAppContext, client: &ChannelAutomationCl
     input.push('\n');
     let session_client = client.clone();
     let (sender, receiver) = async_channel::bounded(1);
+    context.executor().allow_parking();
     let worker = thread::spawn(move || {
         let mut output = Vec::new();
         let served = serve_mcp(input.as_bytes(), &mut output, &session_client, &allowed_folders);
         let _sent = sender.send_blocking(served.map(|()| output));
     });
-    context.executor().allow_parking();
     let output = context.foreground_executor().block_test(receiver.recv()).ok().and_then(Result::ok).unwrap_or_default();
     let _joined = worker.join();
     String::from_utf8_lossy(&output).lines().filter_map(|line| serde_json::from_str(line).ok()).collect()

@@ -18,11 +18,11 @@ use serde_json::json;
 /// Runs `work` on another thread while `context` answers automation requests, and returns what `work` returned.
 pub(crate) fn on_another_thread<T: Send + 'static>(context: &TestAppContext, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (sender, receiver) = async_channel::bounded(1);
+    context.executor().allow_parking();
     let worker = thread::spawn(move || {
         let result = work();
         let _sent = sender.send_blocking(result);
     });
-    context.executor().allow_parking();
     let result = context.foreground_executor().block_test(receiver.recv()).ok();
     worker.join().ok()?;
     result

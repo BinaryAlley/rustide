@@ -13,7 +13,7 @@ use std::{
 use gpui::{TestAppContext, VisualTestContext};
 use rustide::Workbench;
 use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, LanguageHost, StateRegistry};
+use rustide_user_interface::{CommandDispatcher, LanguageHost, StateRegistry, fixtures::expect_other_threads};
 use rustide_workspace::fixtures::{FakeLanguageHost, FakeTestHostProgram};
 use serde_json::{Value, json};
 
@@ -296,6 +296,7 @@ impl TestsShell {
         }
         let host = FakeTestHostProgram::answering(&[(project.as_path(), project_files)], &discovery(&files), &run(&files))?;
         let context = TestAppContext::single();
+        expect_other_threads(&context);
         let workbench = context.update(|app| Workbench::create_with_git(app, host.launch_options(), git_that_reads_nothing()))?;
         let language_host = FakeLanguageHost::default();
         context.update(|app| LanguageHost::set(app, language_host.client()));

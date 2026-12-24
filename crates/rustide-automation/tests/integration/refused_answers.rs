@@ -70,10 +70,10 @@ impl RefusingRustide {
     fn send(&self, client: &ChannelAutomationClient, request: AutomationRequest) -> Option<AutomationResponse> {
         let (sender, receiver) = async_channel::bounded(1);
         let agent = client.clone();
+        self.context.executor().allow_parking();
         let worker = thread::spawn(move || {
             let _sent = sender.send_blocking(agent.send(request));
         });
-        self.context.executor().allow_parking();
         let response = self.context.foreground_executor().block_test(receiver.recv()).ok()?;
         worker.join().ok()?;
         response.ok()

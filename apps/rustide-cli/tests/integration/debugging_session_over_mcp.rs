@@ -18,7 +18,7 @@ use rustide_debug_adapter::{
     fixtures::{FakeDebugAdapter, FakeDebuggedProgram},
 };
 use rustide_host_protocol::StartTarget;
-use rustide_user_interface::CommandDispatcher;
+use rustide_user_interface::{CommandDispatcher, fixtures::expect_other_threads};
 use rustide_workspace::fixtures::FakeHostProgram;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -80,6 +80,7 @@ impl DebuggingAgent {
             .map_err(|error| error.to_string())?;
         let fake_adapter = FakeDebugAdapter::answering();
         let context = TestAppContext::single();
+        expect_other_threads(&context);
         let workbench = context
             .update(|app| Workbench::create_with_debugger(app, host.launch_options(), git_that_reads_nothing(), fake_adapter.connector()))
             .map_err(|error| error.to_string())?;

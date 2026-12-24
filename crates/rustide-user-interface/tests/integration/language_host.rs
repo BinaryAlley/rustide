@@ -4,7 +4,7 @@ use std::env;
 
 use gpui::TestAppContext;
 use rustide_host_protocol::MessageToHost;
-use rustide_user_interface::{LanguageHost, StatusMessage};
+use rustide_user_interface::{LanguageHost, StatusMessage, fixtures::expect_other_threads};
 use rustide_workspace::fixtures::FakeLanguageHost;
 
 #[test]
@@ -24,6 +24,7 @@ fn client_when_a_host_was_set_should_return_a_client_that_talks_to_that_host() {
     // Arrange
     let context = TestAppContext::single();
     let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
     context.update(|app| LanguageHost::set(app, fake_host.client()));
     let solution_path = env::temp_dir().join("Sample.slnx");
 
@@ -46,6 +47,7 @@ fn set_when_the_host_stops_should_say_so_in_the_status_bar() {
     // Arrange
     let context = TestAppContext::single();
     let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
     context.update(|app| LanguageHost::set(app, fake_host.client()));
     let client = context.read(LanguageHost::client).expect("a host was set");
     let pending = client.open_workspace(&env::temp_dir().join("Sample.slnx"));

@@ -18,7 +18,9 @@ use rustide_automation::{
 };
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandOutcome, PermissionNeed};
 use rustide_git::COMMIT;
-use rustide_user_interface::{CommandDispatcher, CommandHandler, DELETE_FILES, DISCARD_UNSAVED_WORK, PUSH, SettingsRegistry, StateRegistry};
+use rustide_user_interface::{
+    CommandDispatcher, CommandHandler, DELETE_FILES, DISCARD_UNSAVED_WORK, PUSH, SettingsRegistry, StateRegistry, fixtures::expect_other_threads,
+};
 use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
@@ -304,6 +306,7 @@ impl McpShell {
     /// Returns why the app could not be started.
     pub(crate) fn unread(home: Home, name: &str) -> Result<Self, String> {
         let context = TestAppContext::single();
+        expect_other_threads(&context);
         let endpoint_file = home.root.path().join("endpoints").join(name);
         let folder = home.settings_file().parent().map(PathBuf::from);
         let workbench = context

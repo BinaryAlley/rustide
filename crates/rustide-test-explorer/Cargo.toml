@@ -33,6 +33,7 @@ rustide-editor = { workspace = true, features = ["fixtures"] }
 rustide-language.workspace = true
 rustide-test-explorer = { path = ".", features = ["fixtures"] }
 rustide-testkit.workspace = true
+rustide-user-interface = { workspace = true, features = ["fixtures"] }
 rustide-workspace = { workspace = true, features = ["fixtures"] }
 tempfile.workspace = true
 

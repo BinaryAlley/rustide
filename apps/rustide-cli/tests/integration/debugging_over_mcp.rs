@@ -11,6 +11,7 @@ use rustide::Workbench;
 use rustide_automation::start_automation;
 use rustide_debug_adapter::fixtures::FakeDebugAdapter;
 use rustide_host_protocol::StartTarget;
+use rustide_user_interface::fixtures::expect_other_threads;
 use rustide_workspace::fixtures::FakeHostProgram;
 use serde_json::{Value, json};
 
@@ -51,6 +52,7 @@ fn serve_mcp_when_run_programs_is_off_should_refuse_each_command_of_a_debugging_
     let host = FakeHostProgram::reporting_programs(&[(&project, Some(zeta))]).expect("the program can be written");
     let fake_adapter = FakeDebugAdapter::answering();
     let context = TestAppContext::single();
+    expect_other_threads(&context);
     let workbench = context
         .update(|app| Workbench::create_with_debugger(app, host.launch_options(), git_that_reads_nothing(), fake_adapter.connector()))
         .expect("the workbench is created once");

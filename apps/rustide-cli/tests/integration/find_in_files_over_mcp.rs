@@ -7,7 +7,7 @@ use gpui::{App, TestAppContext};
 use rustide::{Workbench, main_window_bounds, open_main_window};
 use rustide_automation::{ChannelAutomationClient, start_automation};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
-use rustide_user_interface::{CommandDispatcher, StateRegistry};
+use rustide_user_interface::{CommandDispatcher, StateRegistry, fixtures::expect_other_threads};
 use rustide_workspace::{HostLaunchOptions, fixtures::SolutionOnDisk};
 use serde_json::{Value, json};
 
@@ -39,6 +39,7 @@ impl SharedWorkbench {
     /// Returns why the workbench could not be made.
     pub(crate) fn new(files: &SolutionOnDisk, allowed_folders: Vec<PathBuf>) -> Result<Self, String> {
         let context = TestAppContext::single();
+        expect_other_threads(&context);
         let options = HostLaunchOptions::new(PathBuf::from("this-program-does-not-exist-anywhere"), PathBuf::from("Rustide.Host.dll"));
         let workbench = context.update(|app| Workbench::create_with_git(app, options, git_that_reads_nothing())).map_err(|error| error.to_string())?;
         let (client, answering) = context.update(start_automation);

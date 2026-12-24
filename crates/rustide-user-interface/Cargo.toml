@@ -9,8 +9,9 @@ publish.workspace = true
 autotests = false
 
 [features]
-# Lets tests run commands as an agent with permissions of their choice, which nothing in Rustide itself can do (MCPOPTIONS-055).
-fixtures = []
+# Lets tests run commands as an agent with permissions of their choice, which nothing in Rustide itself can do (MCPOPTIONS-055), and exposes the
+# `fixtures` module to other crates' tests, which needs gpui's test contexts.
+fixtures = ["gpui/test-support"]
 
 [dependencies]
 anyhow.workspace = true

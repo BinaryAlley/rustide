@@ -11,7 +11,7 @@ use std::{
 use gpui::{Subscription, TestAppContext};
 use rustide_host_protocol::{EvaluationCompletion, LanguageKnowledgeChangedNotification, MessageFromHost, MessageToHost, OpenWorkspaceResponse, RequestId};
 use rustide_text::{TextSnapshot, TextVersion};
-use rustide_user_interface::{LanguageHost, LanguageKnowledge, StatusMessage};
+use rustide_user_interface::{LanguageHost, LanguageKnowledge, StatusMessage, fixtures::expect_other_threads};
 use rustide_workspace::fixtures::{FakeHostProcess, FakeLanguageHost};
 
 /// How long to wait for something the application should do. It only guards against a test hanging, also on a machine that is busy with other work; no
@@ -80,6 +80,7 @@ fn set_when_the_host_says_that_it_knows_more_should_tell_whoever_observes_it_eac
     // Arrange
     let context = TestAppContext::single();
     let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
     context.update(|app| app.set_global(StatusMessage::default()));
     let (count, _subscription) = count_changes(&context);
 
@@ -108,6 +109,7 @@ fn set_when_a_new_host_says_that_it_knows_more_should_tell_whoever_observes_it()
     // Arrange
     let context = TestAppContext::single();
     let fake_host = FakeLanguageHost::default();
+    expect_other_threads(&context);
     context.update(|app| app.set_global(StatusMessage::default()));
     let (count, _subscription) = count_changes(&context);
 

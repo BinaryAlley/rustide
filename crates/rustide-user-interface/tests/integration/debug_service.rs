@@ -18,7 +18,8 @@ use rustide_debug_adapter::{
 };
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    CommandDispatcher, DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, OutputService, StatusMessage, to_color,
+    CommandDispatcher, DebugPhase, DebugProgress, DebugService, DebugServiceError, DebugStart, OutputService, StatusMessage, fixtures::expect_other_threads,
+    to_color,
 };
 use rustide_workspace::{DebugStepKind, HELD_OUTPUT_PATIENCE, PausedFrames};
 use serde_json::{Value, json};
@@ -82,6 +83,7 @@ impl DebuggedShell {
     /// Sets up the shell, whose sessions get `fake_adapter`.
     pub(crate) fn with_debugger(fake_adapter: FakeDebugAdapter) -> Result<Self, String> {
         let shell = FileCommandShell::new()?;
+        expect_other_threads(&shell.context);
         shell.set_status(UNTOUCHED);
         let service = shell.context.update(DebugService::global);
         Ok(Self { shell, fake_adapter, service })
@@ -103,12 +105,17 @@ impl DebuggedShell {
         self.command(|service, context| service.begin(start, context))
     }
 
-    /// Begins the session of the start `number` and waits until the debugger has told the program's process; returns the program, or `None` when that
-    /// did not happen.
-    pub(crate) fn begin_running(&self, number: u64) -> Option<FakeDebuggedProgram> {
-        self.begin(number, false).ok()?;
+    /// Begins the session of the start `number` and waits until the debugger has told the program's process; returns the program.
+    ///
+    /// # Errors
+    ///
+    /// Returns, when that did not happen, how far the session and the start have come and which requests the debugger received.
+    pub(crate) fn begin_running(&self, number: u64) -> Result<FakeDebuggedProgram, String> {
+        self.begin(number, false).map_err(|error| error.to_string())?;
         let is_running = self.wait_until(|waiting| waiting.session().get("state") == Some(&json!("running")) && waiting.session().get("processId").is_some());
-        is_running.then(|| self.fake_adapter.next_program()).flatten()
+        let state = format!("session: {}, progress: {:?}", self.session(), self.progress(number));
+        let program = self.fake_adapter.next_program().ok_or_else(|| format!("the debugger was not started; {state}"))?;
+        if is_running { Ok(program) } else { Err(format!("the program does not run; {state}, requests: {:?}", program.requests())) }
     }
 
     /// Begins the session of the start `number` and waits until its program is paused at its first statement; returns the program.
@@ -198,6 +205,21 @@ fn begin_when_the_debugger_starts_the_program_should_show_a_running_session_with
     assert!(program.requests().contains(&AdapterRequest::Launch(launch(false))), "requests: {:?}", program.requests());
 }
 
+/// The debugger of these tests answers on threads of its own. The scheduler must not take that for a mistake of the test: see [`expect_other_threads`].
+#[test]
+fn begin_when_the_debugger_answers_on_threads_of_its_own_should_not_be_taken_for_a_mistake_of_the_test() {
+    // Arrange
+    let debugged = DebuggedShell::new().expect("the shell can be set up");
+
+    // Act
+    let program = debugged.begin_running(1);
+
+    // Assert
+    assert!(program.is_ok(), "{program:?}");
+    // This panics with the stack trace when the scheduler has looked one up.
+    debugged.shell.context.dispatcher.scheduler().end_test();
+}
+
 /// Covers DEBUGRUN-001: there is one session at a time. A second one is refused before any debugger is started for it.
 #[test]
 fn begin_when_a_session_exists_should_refuse_and_start_no_other_debugger() {
@@ -238,7 +260,7 @@ fn begin_when_the_debugger_cannot_be_started_should_show_no_session_and_tell_why
     assert_eq!((debugged.session(), debugged.phase()), (before, DebugPhase::Stopped));
     assert!(debugged.shell.status().contains("the fake debugger was told to fail this start"), "status: {}", debugged.shell.status());
     assert_eq!(debugged.wait_for_line("the fake debugger was told to fail this start").as_deref(), Some("error"));
-    assert!(debugged.begin_running(3).is_some(), "no session can begin after the failure: {}", debugged.session());
+    assert!(debugged.begin_running(3).is_ok(), "no session can begin after the failure: {}", debugged.session());
 }
 
 /// Covers DEBUGRUN-076 with open question 6, and DEBUGRUN-026: while the debugger has not taken up the conversation there is no session yet, but none
@@ -622,6 +644,7 @@ fn main_window_when_the_phase_of_the_session_changes_should_draw_the_status_bar_
 fn global_when_the_name_of_the_output_is_taken_should_still_run_sessions() {
     // Arrange
     let context = TestAppContext::single();
+    expect_other_threads(&context);
     let fake_adapter = FakeDebugAdapter::answering();
     let taken = context.update(|app| {
         app.set_global(StatusMessage::default());
