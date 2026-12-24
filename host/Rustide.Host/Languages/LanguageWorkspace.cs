@@ -302,11 +302,9 @@ internal sealed class LanguageWorkspace : IDisposable
                 .Select(item => (item.TextSpan, item.Classification!));
             SyntaxNode? root = await roslynDocument.GetSyntaxRootAsync(cancellationToken).ConfigureAwait(false);
             SourceText text = await roslynDocument.GetTextAsync(cancellationToken).ConfigureAwait(false);
-            if (root is not null)
-            {
-                shared = shared.Concat(EmbeddedLanguages.Classify(root, text, span).ToList());
-            }
-            return new ClassifyOutcome.Classified(Flatten(shared, span));
+            SemanticModel? model = await roslynDocument.GetSemanticModelAsync(cancellationToken).ConfigureAwait(false);
+            IEnumerable<(TextSpan Span, string Classification)> embedded = root is null ? [] : EmbeddedLanguages.Classify(root, text, span, model, cancellationToken);
+            return new ClassifyOutcome.Classified(Flatten(shared, embedded, span));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -774,12 +772,16 @@ internal sealed class LanguageWorkspace : IDisposable
 
     /// <summary>
     /// Returns the classified spans as ranges, in order and not overlapping, inside <paramref name="span"/>: where spans
-    /// nest (an escape inside a string), the innermost wins.
+    /// nest (an escape inside a string), the innermost wins, and the parts of <paramref name="embedded"/> languages win
+    /// over the string they are written in, its escapes included (SYNTAX-071).
     /// </summary>
-    private static List<ClassifiedRange> Flatten(IEnumerable<(TextSpan Span, string Classification)> classified, TextSpan span)
+    private static List<ClassifiedRange> Flatten(
+        IEnumerable<(TextSpan Span, string Classification)> classified,
+        IEnumerable<(TextSpan Span, string Classification)> embedded,
+        TextSpan span)
     {
         string?[] names = new string?[span.Length];
-        foreach ((TextSpan itemSpan, string name) in classified.OrderByDescending(item => item.Span.Length))
+        foreach ((TextSpan itemSpan, string name) in classified.OrderByDescending(item => item.Span.Length).Concat(embedded))
         {
             int itemStart = Math.Max(itemSpan.Start, span.Start) - span.Start;
             int itemEnd = Math.Min(itemSpan.End, span.End) - span.Start;
