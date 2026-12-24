@@ -12,7 +12,7 @@ use rustide_editor::{Movement, character_length_after, character_length_before, 
 use rustide_text::LineEnding;
 
 use crate::{
-    AgentPermissions, CaretBlink, CommandDispatcher, UndoDirection,
+    AgentPermissions, CaretBlink, CommandDispatcher, UndoDirection, agent_refusal,
     text_field_area::FieldScrolling,
     text_field_caret::{CaretPlace, DrawnText},
     text_field_in_use::TextFieldInUse,
@@ -83,6 +83,8 @@ enum CommandReach {
     Everybody,
     /// Those of the user only, as in a window that agents must not reach into.
     UserOnly,
+    /// Those of everybody, but one that changes the text is refused to an agent, for this reason.
+    ChangedByUserOnly(&'static str),
 }
 
 /// A change the user made to the text, kept so that it can be taken back and made again: a step of the field's history
@@ -248,6 +250,15 @@ impl TextField {
         self
     }
 
+    /// Returns the field as one whose text only the user changes, for a field that stands for a choice of the user. A command that an agent runs and that would
+    /// change the text is refused, and the agent is told `reason`, a sentence that says nothing of the text. Reading, selecting and copying go by
+    /// [`Self::set_reading_needs`]. The user's keys and commands act on it as on any other field.
+    #[must_use]
+    pub const fn changed_by_user_only(mut self, reason: &'static str) -> Self {
+        self.command_reach = CommandReach::ChangedByUserOnly(reason);
+        self
+    }
+
     /// Returns whether the field is for the user only ([`Self::for_user_only`]).
     pub const fn is_for_user_only(&self) -> bool {
         matches!(self.command_reach, CommandReach::UserOnly)
@@ -279,6 +290,20 @@ impl TextField {
     /// Returns what an agent is told. It names a permission that is off.
     pub(crate) fn check_steps(&self, app: &App) -> Result<(), String> {
         AgentPermissions::check_needs(app, &self.needs_of_steps)
+    }
+
+    /// Checks whether whoever asks right now may change the text at all, whatever it is and whether or not the field is enabled.
+    ///
+    /// # Errors
+    ///
+    /// Returns what an agent is told: that it may not read the text ([`Self::check_reading`]), or else why only the user changes it
+    /// ([`Self::changed_by_user_only`]).
+    pub(crate) fn check_changing(&self, app: &App) -> Result<(), String> {
+        self.check_reading(app)?;
+        match (self.command_reach, CommandDispatcher::origin(app)) {
+            (CommandReach::ChangedByUserOnly(reason), CommandOrigin::Agent(_)) => Err(agent_refusal(reason)),
+            (CommandReach::Everybody | CommandReach::UserOnly | CommandReach::ChangedByUserOnly(_), _) => Ok(()),
+        }
     }
 
     /// Selects the text in `range`, given as byte offsets, with the caret at its end, so that typing replaces it. What lies outside the text is left out, and
@@ -370,8 +395,9 @@ impl TextField {
     ///
     /// # Errors
     ///
-    /// Returns the error of [`Self::copy_selection`]. The text stays as it is then.
+    /// Returns what an agent is told that may not read or not change the text. The text and the clipboard stay as they are then.
     pub fn cut_selection(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+        self.check_changing(context)?;
         self.copy_selection(context)?;
         self.change(self.selection(), "", "Cut", context);
         Ok(())
@@ -389,10 +415,9 @@ impl TextField {
     ///
     /// # Errors
     ///
-    /// Returns what an agent is told that may not read the text ([`Self::check_reading`]), whatever the text is, or that the field is disabled. Nothing has
-    /// changed then.
+    /// Returns what an agent is told that may not read or not change the text, whatever the text is, or that the field is disabled. Nothing has changed then.
     pub fn change_by_command(&mut self, change: impl FnOnce(&mut Self, &mut Context<'_, Self>), context: &mut Context<'_, Self>) -> Result<(), String> {
-        self.check_reading(context)?;
+        self.check_changing(context)?;
         if !self.is_enabled {
             return Err("The text field cannot be changed now.".to_owned());
         }
@@ -600,9 +625,10 @@ impl TextField {
     }
 
     /// Replaces the bytes `range` of the text with `text`, leaving the caret after it. When that changes the text it is a step called `name`, and the owner
-    /// is told. Every change but the owner's own and a step goes through here, so an agent that may not read the text changes nothing, whatever it ran.
+    /// is told. Every change but the owner's own and a step goes through here, so an agent that may not read or not change the text changes nothing, whatever
+    /// it ran.
     fn replace(&mut self, range: Range<usize>, text: &str, name: &'static str, context: &mut Context<'_, Self>) {
-        if let Err(reason) = self.check_reading(context) {
+        if let Err(reason) = self.check_changing(context) {
             tracing::warn!(reason, "a change of a text field was refused to an AI agent");
             return;
         }

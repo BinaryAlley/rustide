@@ -480,7 +480,9 @@ Requirements are marked **observed**, **public documentation**, **inferred** or 
   the background, so Find Next and Find Previous answer an agent with "started" and the number of the operation, as in
   Find in Files, and the state has `lastStep` for each document: `operation`, `status` (`running`, `found`, `not-found`)
   and `message`, which is `"text" was not found.` or null. If it is known already that there is nothing, the command may
-  fail at once with the same sentence. It never says "completed" when nothing was found (AGENTS.md rule 30).
+  fail at once with the same sentence. It never says "completed" when nothing was found (AGENTS.md rule 30). The search
+  text and the new text in the box are the user's: Cut, Paste, Delete, Undo and Redo there are refused to an agent, with
+  the reason, and change nothing (decision, 2026-12-24).
 
 ## Measurements
 

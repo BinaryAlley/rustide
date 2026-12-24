@@ -96,11 +96,13 @@ impl EditTarget {
     ///
     /// # Errors
     ///
-    /// Returns why the steps could not be taken. An agent gets none in a text field that could bring back what is kept from it (DEBUGRUN-082).
+    /// Returns why the steps could not be taken. An agent gets none in a text field that could bring back what is kept from it (DEBUGRUN-082), nor
+    /// in one whose text only the user changes ([`TextField::changed_by_user_only`]).
     pub(crate) fn take_steps(&self, direction: UndoDirection, count: usize, app: &mut App) -> Result<(), String> {
         self.check_steps(app)?;
         match self {
             Self::TextField(field) => {
+                field.read(app).check_changing(app)?;
                 field.update(app, |taken, context| taken.take_steps(direction, count, context));
                 Ok(())
             }

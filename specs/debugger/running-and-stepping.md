@@ -436,7 +436,8 @@ The stages are shared by the three specs of this folder.
     not told how many steps there are (decision, 2026-12-24).
   - **Changing.** An agent cannot change a box that holds such a text either: Delete, Paste, Cut and every other command
     that changes a text field are refused in the same words. What an agent with the permission makes of the text is
-    known like what a person makes of it. A person is refused nothing (decision, 2026-12-24).
+    known like what a person makes of it. In the box of Quick Find an agent
+    changes nothing even with the permission, whatever is in it: that box is the user's (QUICKFIND-044). A person is refused nothing (decision, 2026-12-24).
   - **Why a command failed** is told to a person in full, also when the reason repeats some of such a text or tells
     something of the output. An agent gets the words that name the permission instead, and the status bar gives it
     nothing of the reason. A log has only that the command failed (decision, 2026-12-24).

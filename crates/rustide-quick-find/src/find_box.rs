@@ -21,8 +21,8 @@ use crate::{
     document_search::DocumentSearch,
     file_operation::FocusPlace,
     find_commands::{
-        CLOSE, FIND_ALL, FIND_IN_FILES, FIND_NEXT, FIND_PREVIOUS, QUICK_REPLACE, REPLACE_ALL, REPLACE_IN_FILES, REPLACE_NEXT, SET_CHOICE, has_find_in_files,
-        has_replace_in_files,
+        CHOICES_ARE_THE_USERS, CLOSE, FIND_ALL, FIND_IN_FILES, FIND_NEXT, FIND_PREVIOUS, QUICK_REPLACE, REPLACE_ALL, REPLACE_IN_FILES, REPLACE_NEXT,
+        SET_CHOICE, has_find_in_files, has_replace_in_files,
     },
     ongoing_work::BoxUsed,
     quick_find_settings::box_width,
@@ -124,10 +124,10 @@ pub(crate) struct GripDrag {
 }
 
 impl BoxField {
-    /// Creates the field with `text` in it.
+    /// Creates the field with `text` in it. What is there is the user's, as is the command that takes it over (QUICKFIND-044).
     fn new(text: &str, context: &mut Context<'_, FindBox>) -> Self {
         let style = dialog_text_field_style(context);
-        let field = context.new(|field_context| TextField::new(text, style, field_context));
+        let field = context.new(|field_context| TextField::new(text, style, field_context).changed_by_user_only(CHOICES_ARE_THE_USERS));
         Self { field, known_text: text.to_owned(), bounds: ToolbarButtonBounds::default() }
     }
 

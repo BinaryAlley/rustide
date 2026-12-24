@@ -4,8 +4,8 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use rustide_automation::{AutomationRequest, answer_request};
-use rustide_commands::CommandId;
-use rustide_user_interface::CommandDispatcher;
+use rustide_commands::{CommandArguments, CommandId, CommandOrigin, CommandOutcome};
+use rustide_user_interface::{CommandDispatcher, READ_THE_CLIPBOARD};
 use serde_json::Value;
 
 use crate::edit_shell::EditShell;
@@ -46,4 +46,44 @@ fn answer_request_when_an_agent_undoes_what_the_user_typed_into_the_search_box_s
         !run_by_the_user.borrow().contains(&SET_CHOICE),
         "the command of the box ran as the user's behind an agent's Undo, which was answered with {response:?}; the box had {text_before} and has {text_after}"
     );
+}
+
+/// Covers QUICKFIND-044: what the user has in the two texts of the box is the user's, so no editing command of an agent changes it, and each says why. The same
+/// commands of the user go on working there.
+#[test]
+fn run_when_an_agent_edits_a_text_of_the_box_should_refuse_and_leave_it_as_it_was() {
+    for (keys, name) in [("ctrl-f", "text"), ("ctrl-h tab", "newText")] {
+        // Arrange
+        let mut shell = EditShell::new().expect("the workbench opens");
+        shell.open("Shop.txt", "cart one\nCart two\ncart three\n").expect("the file opens");
+        shell.copy_to_clipboard("pasted");
+        shell.press(keys);
+        shell.window.simulate_input("two");
+        shell.press("x ctrl-z ctrl-a");
+        shell.settle();
+        let text_of = |read: &EditShell| read.state("quick-find.boxes").pointer(&format!("/0/{name}")).cloned().unwrap_or_default();
+        let run_as_agent = |id| {
+            let outcome = shell.context.update(|app| {
+                CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), [READ_THE_CLIPBOARD.name].into(), |agent_app| {
+                    CommandDispatcher::run(CommandId::new(id), &CommandArguments::default(), agent_app)
+                })
+            });
+            shell.settle();
+            outcome
+        };
+
+        // Act
+        let refused = ["edit.delete", "edit.cut", "edit.paste", "edit.undo", "edit.redo"].map(|id| (id, run_as_agent(id)));
+        let after_agent = (text_of(&shell), shell.clipboard());
+        let of_person = ["edit.undo", "edit.redo", "edit.select-all", "edit.cut", "edit.paste"].map(|id| shell.run(id, &[]));
+        shell.settle();
+
+        // Assert
+        for (id, outcome) in refused {
+            assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains("the user has in the box")), "{name}, {id}: {outcome:?}");
+        }
+        assert_eq!(after_agent, ("two".into(), Some("pasted".to_owned())), "{name}");
+        assert_eq!(of_person, [const { CommandOutcome::Completed }; 5], "{name}");
+        assert_eq!(text_of(&shell), "two", "{name}");
+    }
 }

@@ -67,8 +67,9 @@ const CLOSE_CONTEXT: &str = "QuickFindBox && !CompletionList";
 /// Why an agent does nothing with the box while the user searches incrementally, which shows its small form (QUICKFIND-037).
 const USER_IS_SEARCHING: &str = "The user is searching in this text just now.";
 
-/// Why no agent runs [`SET_CHOICE`].
-const CHOICES_ARE_THE_USERS: &str = "It changes what the user has in the box of Quick Find. Find Next and Replace All take texts and options of their own.";
+/// Why no agent runs [`SET_CHOICE`] or changes one of the texts of the box, which that command takes over.
+pub(crate) const CHOICES_ARE_THE_USERS: &str =
+    "It changes what the user has in the box of Quick Find. Find Next and Replace All take texts and options of their own.";
 
 /// Why no agent runs [`FIND_IN_FILES`] and [`REPLACE_IN_FILES`].
 const SEARCH_IS_THE_USERS: &str =
