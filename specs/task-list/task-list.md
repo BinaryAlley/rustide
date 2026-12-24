@@ -134,7 +134,10 @@ a service that Rustide does not have yet; each such requirement says what is mis
 - **TASKLIST-025** (stage 1) — **A look can be stopped** (decision, 2026-12-23). When the solution closes while its
   files are looked through, or when every file is to be looked through anew, the look that runs stops before the
   next file, and nothing of what it found is shown. The new look does not wait for it. A look at single documents
-  stops for a look at every file too, which has them in it, but not the other way round.
+  stops for a look at every file too, which has them in it, but not the other way round. The files that the stopped
+  look had finished are not looked through again as long as they have not changed since, the tokens are the same, and
+  they are open to agents or not as they were then (decision, 2026-12-24). So the list comes to an end while a large
+  solution loads and its tree changes again and again.
 
 ### Order, columns, scope and search
 
