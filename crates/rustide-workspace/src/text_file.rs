@@ -60,10 +60,11 @@ impl TextFile {
         let bytes = bytes_of(path)?;
         let read = |way: EncodingDetection| Self::decode(path, &bytes, way);
         let found = [detection, detection.switched()].into_iter().filter_map(|way| read(way).ok()).find(|file| expected.is(&file.text));
-        match found {
-            Some(file) => Ok((file, bytes)),
-            None => read(detection).and(Err(TextFileError::Changed { path: path.to_path_buf() })),
+        if let Some(file) = found {
+            return Ok((file, bytes));
         }
+        read(detection)?;
+        Err(TextFileError::Changed { path: path.to_path_buf() })
     }
 
     /// Reads `bytes`, which are those of the file at `path`.

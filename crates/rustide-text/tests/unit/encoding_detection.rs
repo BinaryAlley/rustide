@@ -1,6 +1,10 @@
 //! Unit tests for [`EncodingDetection`].
 
-use proptest::prelude::{any, prop_assert, prop_assert_eq, proptest};
+use proptest::{
+    collection,
+    prelude::{any, prop_assert, prop_assert_eq, proptest},
+    sample,
+};
 
 use crate::{ByteOffset, EncodingDetection, TextEncoding, TextError};
 
@@ -124,8 +128,8 @@ proptest! {
     /// Covers ENCODING-004 and ENCODING-010: whatever a file holds, saving the text that was read gives the same bytes.
     #[test]
     fn decode_when_the_bytes_are_anything_should_give_a_text_that_is_written_as_the_same_bytes(
-        bytes in proptest::collection::vec(any::<u8>(), 0..40),
-        number in proptest::sample::select(vec![874_u32, 932, 936, 949, 950, 1250, 1252, 1255, 1258, 65001]),
+        bytes in collection::vec(any::<u8>(), 0..40),
+        number in sample::select(vec![874_u32, 932, 936, 949, 950, 1250, 1252, 1255, 1258, 65001]),
         detects_utf8 in any::<bool>(),
     ) {
         if let Ok(read) = EncodingDetection::new(TextEncoding::of_code_page(number), detects_utf8).decode(&bytes) {
@@ -137,7 +141,7 @@ proptest! {
     #[test]
     fn try_encode_when_the_text_is_anything_should_lose_nothing_or_refuse(
         text in any::<String>(),
-        number in proptest::sample::select(vec![874_u32, 932, 936, 949, 950, 1250, 1252, 1255, 1258]),
+        number in sample::select(vec![874_u32, 932, 936, 949, 950, 1250, 1252, 1255, 1258]),
     ) {
         let system = TextEncoding::of_code_page(number);
         if let Ok(bytes) = system.try_encode(&text) {
