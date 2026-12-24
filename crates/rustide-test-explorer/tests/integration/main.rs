@@ -12,6 +12,7 @@ mod folding_groups;
 mod foreign_source_places;
 mod hostile_input;
 mod hostile_source_places;
+mod hosts_that_lie_about_the_end;
 mod incomplete_runs;
 mod listing_tests;
 mod long_names_in_the_states;
