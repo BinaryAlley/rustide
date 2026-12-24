@@ -68,7 +68,8 @@ UTF-8.
 ## Edge cases and errors
 
 - **A file in a code page whose edited text happens to be valid UTF-8** in its bytes, which needs an odd combination such as "Ã©":
-  it is saved as it is, and opens as UTF-8 the next time while the option is on.
+  it is saved as it is, and opens as UTF-8 the next time while the option is on. The same holds for one whose text was
+  made to begin like a signature.
 - **A very large file**: examining, reading and checking happen in the background (AGENTS.md rule 24).
 
 ## Out of scope
