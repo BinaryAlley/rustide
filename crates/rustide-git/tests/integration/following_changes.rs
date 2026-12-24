@@ -1,13 +1,15 @@
 //! Integration tests for [`rustide_git::GitService`]: what makes it read again, and how often it may (GITBASE-011 to GITBASE-017).
 
-use std::{fs, sync::Arc, time::Duration};
+use std::{cell::Cell, fs, rc::Rc, sync::Arc, time::Duration};
 
+use gpui::AppContext as _;
 use rustide_git::{
     RepositoryPath, RepositoryReading, RepositorySnapshot,
     fixtures::{FakeRepositoryReader, RepositorySnapshotFixture, RepositorySnapshotOverrides, TestRepository},
 };
 use rustide_platform::{FolderDepth, FolderWatch};
 use rustide_testkit::Override;
+use rustide_user_interface::ConventionFileChanges;
 use serde_json::json;
 
 use crate::git_shell::{GitShell, PART_OF_PAUSE, PAUSE, field};
@@ -47,6 +49,29 @@ fn changed_when_something_changes_on_disk_should_read_once_after_a_pause() {
         shell.pass(PAUSE * 10);
         assert!(shell.next_read().is_none(), "one change makes one read: {path:?}");
     }
+}
+
+/// Covers CONVENTION-060: editors hear of a file with coding conventions, also of one that Git ignores.
+#[test]
+fn changed_when_a_convention_file_changes_should_tell_the_editors() {
+    // Arrange
+    let snapshot = sample_snapshot();
+    let mut shell = GitShell::with_snapshot(&snapshot).expect("the repository is read");
+    let told = Rc::new(Cell::new(0));
+    let counted = Rc::clone(&told);
+    let listener = shell.context.new(|context| {
+        ConventionFileChanges::observe(context, move |(): &mut (), _| counted.set(counted.get() + 1)).detach();
+    });
+
+    for (name, expected) in [("src/Cart.cs", 0), ("src/.editorconfig", 1), ("src/bin/.editorconfig", 2)] {
+        // Act
+        shell.changes.changed([snapshot.top_folder.join(name)]);
+        shell.pass(PART_OF_PAUSE);
+
+        // Assert
+        assert_eq!(told.get(), expected, "{name}");
+    }
+    drop(listener);
 }
 
 /// Covers GITBASE-013: a build changes files for minutes, and the state must not wait for its end.
