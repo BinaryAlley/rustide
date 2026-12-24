@@ -430,7 +430,11 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
 - **EDITOR-036** — The vertical scroll bar runs along the editor's right edge from below the navigation bar's split
   button down to the bottom bar, 20 px wide (19 to 20 px measured; not affected by the zoom, inferred). It has a dark
   track, an 11 px wide lighter thumb centered in it, and small gray triangles pointing up at its top and down at its
-  bottom (THEMEDARK-017) (capture).
+  bottom (THEMEDARK-017) (capture). A triangle is 9 px wide, 5 px tall and 6 px from the end of the bar (capture). The
+  thumb, the marks of EDITOR-037 and EDITOR-038 and the pages of a press have the track between the triangles, which
+  begins as far behind a triangle as that is from the end of the bar, so 17 px from the end (decision, after the
+  measured horizontal bar). A bar too short for both gives each triangle half of it, and no triangle, thumb or mark is
+  drawn that does not fit (decision). A peek view has the same bar (PEEK-005) (capture).
 - **EDITOR-037** — The vertical scroll bar marks the caret's line with a 2 px light gray horizontal line across the
   bar's full width, at the place in the bar that matches the caret's line in the document (capture; THEMEDARK-061). It
   is beside the thumb while the line is in view, and beside its middle when the line is in the middle of the view
@@ -444,7 +448,8 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   as tall as the lines it covers and at least 3 px tall (decision). Other marks (errors, breakpoints, find results) are
   out of scope.
 - **EDITOR-039** — **The horizontal scroll bar** is a left triangle, a thumb 9 px tall in the same gray as the vertical
-  thumb, and a right triangle (capture). Where it is, is the setting `editor.horizontal-scroll-bar-location` (options
+  thumb, and a right triangle (capture). The triangles are those of EDITOR-036, lying on their side: 5 px long and 9 px
+  tall, 6 px from the ends of the bar and 6 px from the track between them (capture). Where the bar is, is the setting `editor.horizontal-scroll-bar-location` (options
   page, "Editor horizontal scrollbar location"), which agents may change:
 
   | Choice | Value | Where |
@@ -468,6 +473,17 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   is dragged, neither the bar nor the thumb changes its width, and the bar does not go away, whatever EDITOR-136 says
   about the place the view has come to; it follows that again when the button is released. A press on the bar gives the
   editor the keyboard focus, as one on the vertical scroll bar does, and moves no caret.
+- **EDITOR-138** — **The arrows of the scroll bars** (the operator pointed out on 2026-12-24 that both bars have them;
+  decision for what they do, which no source shows). A press of the left button on an arrow scrolls the view by one line
+  up or down, or by the width of one character to the left or right. The place to press is the whole width of the bar
+  from its end to the track, 17 px long. While the button is held, the view scrolls on after 400 ms, a step every 50 ms.
+  That ends when the button is released, when the view cannot scroll further, when the other pane of a split editor gets
+  the focus, and when the document or the peek view is not on the screen any more. While the pointer is off the arrow
+  with the button held the view rests, and goes on when the pointer comes back. Downward the last line can go to the top
+  (EDITOR-029); to the right the view goes as far as the thumb does (EDITOR-137), and a view that is past that already
+  stays. While an arrow of the horizontal bar is held, the bar does not go away. A press gives the editor the keyboard
+  focus and moves no caret. The arrows have one color, #999999, also under the pointer, pressed and at the end of the
+  text, since no other is measured.
 - **EDITOR-040** — Mouse wheel scrolls the view vertically; Shift with the wheel scrolls it horizontally (inferred).
   Ctrl+Up and Ctrl+Down scroll the view one line without moving the caret (public documentation).
 
@@ -1059,6 +1075,7 @@ minus the x of the document well's left border.
 | Hollow change mark | 1 px outline #BA9F30 (corners #CDAE31), 5 × 15 px | fourth round: 1 px outline #D0B132, 5 px wide, around a run of rows | pixel rows |
 | Plain text | brightest #D9D9D9 | — | glyph samples |
 | Vertical scroll bar | about 20 px wide; thumb 11 px wide #4D4D4D; track #2E2E2E; arrows #999999, 5 px tall | same (inferred) | pixel rows and columns |
+| Arrows of both scroll bars (peek view captures of 2026-12-22) | 9 px across, 5 px long, 6 px from the end of the bar; horizontal thumb 6 px from the arrow | — | pixel rows and columns |
 | Caret mark in scroll bar | 2 px tall, full bar width, #DCDCDC | — | pixel column |
 | Bottom bar | 17 px tall, fill #2E2E2E, followed by the well's 1 px bottom border | 17 px tall, measured at 100% (fourth round): the bar does not scale | pixel column |
 | Zoom box | offsets 1–60 (60 px) × 17 px; fill #383838; border #424242; text from offset 3, #F6F6F6; arrow offsets 52–57, #D6D6D6 | — | pixel extents |
