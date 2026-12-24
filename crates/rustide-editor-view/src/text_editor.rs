@@ -20,6 +20,7 @@ use crate::{
     horizontal_scroll_bar::HORIZONTAL_SCROLL_BAR_LOCATION,
     inheritance_margin::register_inheritance_margin,
     language_support::{data_file_contents, has_slash_line_comments, is_brace_language, is_data_file},
+    last_zoom::LAST_ZOOM,
     navigation_bar::register_navigation_bar,
     peek_definition::register_peek_definition,
     reference_hints::register_reference_hints,
@@ -46,6 +47,7 @@ pub fn register_text_editor(app: &mut App) -> Result<(), CommandError> {
     register_completion_preferences(app)?;
     register_change_tracking(app)?;
     SettingsRegistry::register(app, &HORIZONTAL_SCROLL_BAR_LOCATION).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
+    SettingsRegistry::register(app, &LAST_ZOOM).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
     register_code_features(app)?;
     register_language(
         app,

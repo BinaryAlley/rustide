@@ -1,4 +1,4 @@
-//! The [`EditorError`] type.
+//! The errors of this crate: [`EditorError`] and [`ZoomLevelError`].
 
 use rustide_text::{ByteOffset, TextError};
 
@@ -26,4 +26,16 @@ impl From<TextError> for EditorError {
     fn from(source: TextError) -> Self {
         Self::EditRejected { source }
     }
+}
+
+/// Why a number is no zoom of the editor (EDITOR-141).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the editor cannot zoom to {percent} percent; write a whole number from {smallest} to {largest}")]
+pub struct ZoomLevelError {
+    /// The number.
+    pub percent: u16,
+    /// The smallest zoom, in percent.
+    pub smallest: u16,
+    /// The largest zoom, in percent.
+    pub largest: u16,
 }

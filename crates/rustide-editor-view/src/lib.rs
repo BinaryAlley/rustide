@@ -40,6 +40,7 @@ mod inheritance_margin;
 mod inheritance_menu;
 mod kept_view;
 mod language_support;
+mod last_zoom;
 mod navigation_bar;
 mod peek_definition;
 mod reference_counting;
