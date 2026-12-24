@@ -6,7 +6,8 @@ use std::{slice, sync::Arc, time::Duration};
 use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, point, px, size};
 use rustide_commands::{CommandAvailability, CommandOutcome};
 use rustide_language::{
-    Accessibility, CompletionItemKind, DescriptionPart, InformationSection, InformationSectionKind, LanguageServiceError, SymbolInformation,
+    Accessibility, CompletionItemKind, DescriptionPart, Diagnostic, DiagnosticSeverity, DocumentDiagnostics, InformationSection, InformationSectionKind,
+    LanguageServiceError, SymbolInformation,
     fixtures::{CompletionItemFixture, FakeLanguageService},
 };
 use rustide_theme::Theme;
@@ -57,6 +58,11 @@ fn open_box(range: (usize, usize), signature: &str) -> Value {
     json!({ "start": range.0, "end": range.1, "kind": "class", "sections": [{ "kind": "signature", "text": signature }] })
 }
 
+/// Returns what the state says while the box tells only that [`CART`] is wrong.
+fn error_box() -> Value {
+    json!({ "start": CART.0, "end": CART.1, "kind": null, "sections": [{ "kind": "diagnostic", "text": "CS0246: Nothing is called so." }] })
+}
+
 /// Returns the box of `fixture`'s document, as automation reads it, or text when the state says nothing about it.
 fn shown(fixture: &EditorFixture) -> Value {
     fixture.state().get("symbolInformation").cloned().unwrap_or_else(|| json!("missing"))
@@ -76,13 +82,23 @@ impl PointerShell {
     /// # Panics
     ///
     /// Panics when the document cannot be opened, which makes the test fail.
-    #[expect(clippy::expect_used, reason = "a document that does not open must fail the test that needs it")]
     fn new(text: &str, known: Vec<SymbolInformation>) -> Self {
-        let mut shell = SurfaceShell::new("Other.txt", "nothing\n").expect("the document opens");
-        let service = Arc::new(FakeLanguageService::default());
+        let service = FakeLanguageService::default();
         for each in known {
             service.describe_symbol(each);
         }
+        Self::with_service(text, service)
+    }
+
+    /// Opens `text` with the language of `service`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the document cannot be opened, which makes the test fail.
+    #[expect(clippy::expect_used, reason = "a document that does not open must fail the test that needs it")]
+    fn with_service(text: &str, service: FakeLanguageService) -> Self {
+        let mut shell = SurfaceShell::new("Other.txt", "nothing\n").expect("the document opens");
+        let service = Arc::new(service);
         shell.fixture.classify_csharp_semantically_with(&service);
         shell.fixture.open("Cart.cs", text).expect("the file opens");
         shell.surface = surface_of(&shell.fixture).expect("the document shows a text");
@@ -94,6 +110,25 @@ impl PointerShell {
     fn with_sample() -> Self {
         let signature = |text| vec![section(InformationSectionKind::Signature, text)];
         Self::new(SAMPLE, vec![information(CART, signature("class Cart")), information(VARIABLE, signature("Cart cart"))])
+    }
+
+    /// Opens [`SAMPLE`] with a language that describes no name but says that the one at [`CART`] is wrong.
+    fn with_an_error_only() -> Self {
+        let service = FakeLanguageService::default();
+        service.report_diagnostics(DocumentDiagnostics {
+            diagnostics: vec![Diagnostic {
+                range: offsets(CART.0..CART.1),
+                severity: DiagnosticSeverity::Error,
+                id: "CS0246".into(),
+                message: "Nothing is called so.".into(),
+                help_address: None,
+            }],
+            ..DocumentDiagnostics::default()
+        });
+        let mut shell = Self::with_service(SAMPLE, service);
+        // What is wrong is asked for once the text has its colors.
+        shell.wait(1_000);
+        shell
     }
 
     /// Returns where the text from `start` to `end` is in the window.
@@ -273,10 +308,10 @@ fn pointer_move_when_the_box_is_open_should_keep_it_on_the_name_and_in_the_box()
     }
 }
 
-/// Covers SYMINFO-002: what closes the box at once.
-#[test]
-fn box_when_something_else_happens_should_close() {
-    let cases: [(&str, Deed); 12] = [
+/// Returns what closes the box about [`CART`] at once, each with its name.
+#[expect(clippy::expect_used, reason = "a file that does not open must fail the test that needs it")]
+fn closing_deeds() -> [(&'static str, Deed); 12] {
+    [
         ("the pointer goes to a place without text", |shell| shell.hover(15)),
         ("the pointer goes to the line above", |shell| {
             let name = shell.place(CART);
@@ -308,8 +343,13 @@ fn box_when_something_else_happens_should_close() {
                 shell.shell.draw();
             }
         }),
-    ];
-    for (case, deed) in cases {
+    ]
+}
+
+/// Covers SYMINFO-002: what closes the box at once.
+#[test]
+fn box_when_something_else_happens_should_close() {
+    for (case, deed) in closing_deeds() {
         // Arrange
         let mut shell = PointerShell::with_sample();
         shell.rest_on(20);
@@ -322,6 +362,67 @@ fn box_when_something_else_happens_should_close() {
         assert_eq!(shell.shown(), Value::Null, "case: {case}");
         assert_eq!(shell.drawn(BOX), None, "case: {case}");
     }
+}
+
+/// Covers DIAG-032 and SYMINFO-002: a box that tells only what is wrong closes for the same reasons.
+#[test]
+fn box_of_a_diagnostic_when_something_else_happens_should_close() {
+    for (case, deed) in closing_deeds() {
+        // Arrange
+        let mut shell = PointerShell::with_an_error_only();
+        shell.rest_on(20);
+        assert_eq!(shell.shown(), error_box(), "case: {case}");
+        assert!(shell.drawn(BOX).is_some(), "case: {case}");
+
+        // Act
+        deed(&mut shell);
+
+        // Assert
+        assert_eq!(shell.shown(), Value::Null, "case: {case}");
+        assert_eq!(shell.drawn(BOX), None, "case: {case}");
+    }
+}
+
+/// Covers DIAG-032 and SYMINFO-002: the pointer may go into the box, and it opens again for one that comes back.
+#[test]
+fn box_of_a_diagnostic_when_the_pointer_goes_into_it_should_stay() {
+    // Arrange
+    let mut shell = PointerShell::with_an_error_only();
+    shell.rest_on(20);
+    let drawn = shell.drawn(BOX).expect("the box is drawn");
+
+    // Act
+    shell.move_to(drawn.center(), None);
+    let inside = shell.shown();
+    shell.hover(15);
+    let outside = shell.shown();
+    shell.rest_on(20);
+
+    // Assert
+    assert_eq!((inside, outside, shell.shown()), (error_box(), Value::Null, error_box()));
+}
+
+/// Covers DIAG-032 and SYMINFO-003: the completion list closes the box, and none opens beside it.
+#[test]
+fn box_of_a_diagnostic_when_the_completion_list_opens_should_close() {
+    // Arrange
+    let mut shell = PointerShell::with_an_error_only();
+    shell.service.offer_completions(CompletionItemFixture::default().create_many(3));
+    shell.put_caret(17);
+    shell.rest_on(20);
+    let before = shell.shown();
+
+    // Act
+    shell.shell.run("edit.list-members", &[]);
+    shell.shell.fixture.wait_for_completion();
+    let with_the_list = (shell.shell.fixture.completion_list().is_null(), shell.shown());
+    shell.hover(15);
+    shell.rest_on(20);
+
+    // Assert
+    assert_eq!(before, error_box());
+    assert_eq!(with_the_list, (false, Value::Null));
+    assert_eq!(shell.shown(), Value::Null);
 }
 
 /// Covers SYMINFO-002: the box of the next name follows that of the last.

@@ -5,6 +5,7 @@ mod coloring_settings;
 mod colors_after_loading;
 mod diagnostics;
 mod diagnostics_drawing;
+mod diagnostics_in_box;
 mod diagnostics_of_two_documents;
 mod diagnostics_shell;
 mod held_load;

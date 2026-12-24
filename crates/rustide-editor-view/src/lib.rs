@@ -17,6 +17,7 @@ mod csharp_options;
 mod description_text;
 mod diagnostic_lines;
 mod diagnostics;
+mod diagnostics_in_box;
 mod editor_changes;
 mod editor_commands;
 mod editor_context_menu;

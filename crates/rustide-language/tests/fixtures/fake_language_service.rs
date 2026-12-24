@@ -14,8 +14,8 @@ use rustide_text::{ByteOffset, TextChange, TextEdit, TextSnapshot};
 
 use crate::{
     CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionList, CompletionTrigger, DescriptionPart,
-    GlobalImports, InheritanceMarginItem, InheritanceRelationship, LanguageDocument, LanguageService, LanguageServiceError, ReferenceCount, SymbolHighlight,
-    SymbolHighlightKind, SymbolInformation, SymbolLocation, SymbolLocations, SymbolRelation, fixtures::FakeLanguageDocument,
+    DocumentDiagnostics, GlobalImports, InheritanceMarginItem, InheritanceRelationship, LanguageDocument, LanguageService, LanguageServiceError,
+    ReferenceCount, SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation, SymbolLocations, SymbolRelation, fixtures::FakeLanguageDocument,
 };
 
 /// A [`LanguageService`] that records every document it opened, every version and change each document was given,
@@ -79,6 +79,11 @@ impl FakeLanguageService {
     /// range and directly behind it. The one told first wins; other places have nothing to describe.
     pub fn describe_symbol(&self, information: SymbolInformation) {
         self.shared.lock().information.push(information);
+    }
+
+    /// Makes every later call that finds diagnostics answer `found` at once, as far as its places are in the text. None are found until then.
+    pub fn report_diagnostics(&self, found: DocumentDiagnostics) {
+        self.shared.lock().diagnostics = found;
     }
 
     /// Makes every later describe symbol call wait until the test answers it.
@@ -514,6 +519,8 @@ pub(crate) struct FakeLanguageServiceShared {
     pub(crate) highlight_calls: Vec<FakeCall<FakeHighlightRequest, Vec<SymbolHighlight>>>,
     /// What there is to tell about places.
     pub(crate) information: Vec<SymbolInformation>,
+    /// What is wrong in every text.
+    pub(crate) diagnostics: DocumentDiagnostics,
     /// Every describe symbol call, oldest first.
     pub(crate) information_calls: Vec<FakeCall<FakeInformationRequest, Option<SymbolInformation>>>,
     /// The short name of the symbol that symbol location calls answer with.

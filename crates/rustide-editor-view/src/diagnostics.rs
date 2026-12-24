@@ -57,10 +57,11 @@ impl WholeTextQuestion for DiagnosticsQuestion {
         document.find_diagnostics(snapshot)
     }
 
-    fn take(view: &mut EditorView, answer: Self::Answer, version: TextVersion, _context: &mut Context<'_, EditorView>) {
+    fn take(view: &mut EditorView, answer: Self::Answer, version: TextVersion, context: &mut Context<'_, EditorView>) {
         if let Ok(open) = view.model_mut() {
             open.set_diagnostics(answer, version);
         }
+        view.follow_diagnostics_in_box(context);
     }
 }
 

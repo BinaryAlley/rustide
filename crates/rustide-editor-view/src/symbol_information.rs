@@ -1,5 +1,5 @@
 //! The box about the symbol under the pointer or at the caret (specs/editor/symbol-information.md): when the language service is asked for it, and when it
-//! goes.
+//! goes. It also tells what is wrong there, which [`crate::diagnostics_in_box`] adds.
 
 use std::{
     cell::Cell,
@@ -67,8 +67,10 @@ pub(crate) struct InformationBox {
     /// What the box is about, or is to be about once there is an answer. It stays after an answer that tells nothing, so that the pointer does not ask again
     /// before it has left the name.
     asked: Option<AskedInformation>,
-    /// What the box shows.
+    /// What the box shows of the language service's answer.
     shown: Option<SymbolInformation>,
+    /// The diagnostics that the box shows behind that, or alone (DIAG-030, DIAG-031).
+    pub(crate) diagnostics: Option<SymbolInformation>,
     /// Waits for the pointer to rest and then for the answer. Dropping it cancels the request.
     task: Option<Task<()>>,
     /// Where the box was drawn last.
@@ -80,7 +82,7 @@ pub(crate) struct InformationBox {
 impl InformationBox {
     /// Returns whether something is shown.
     pub(crate) const fn is_open(&self) -> bool {
-        self.shown.is_some()
+        self.shown.is_some() || self.diagnostics.is_some()
     }
 }
 
@@ -230,7 +232,10 @@ impl EditorView {
         self.information.task = None;
         self.information.asked = None;
         self.information.bounds.set(None);
-        if self.information.shown.take().is_some() {
+        let was_open = self.information.is_open();
+        self.information.shown = None;
+        self.information.diagnostics = None;
+        if was_open {
             context.notify();
         }
     }
@@ -248,13 +253,14 @@ impl EditorView {
         })
     }
 
-    /// Returns what the box shows and its sections, without the remarks when they are switched off. Without a section there is no box.
+    /// Returns what the box shows and its sections, those of the diagnostics last and those of the remarks only while they are switched on. Without a section
+    /// there is no box. Of diagnostics alone, the first part says only where they are (DIAG-031).
     pub(crate) fn information_to_show(&self, app: &App) -> Option<(&SymbolInformation, Vec<&InformationSection>)> {
-        let information = self.information.shown.as_ref()?;
         let has_remarks = SettingsRegistry::get(app, &SHOW_REMARKS);
         let is_shown = |section: &&InformationSection| has_remarks || section.kind != InformationSectionKind::Remarks;
-        let sections: Vec<&InformationSection> = information.sections.iter().filter(is_shown).collect();
-        (!sections.is_empty()).then_some((information, sections))
+        let parts = || self.information.shown.iter().chain(&self.information.diagnostics);
+        let sections: Vec<&InformationSection> = parts().flat_map(|part| &part.sections).filter(is_shown).collect();
+        parts().next().filter(|_| !sections.is_empty()).map(|first| (first, sections))
     }
 
     /// Returns where the name that the box is about is in the window, on the line asked about, and where the left edge of the box belongs (SYMINFO-020).
@@ -291,13 +297,18 @@ impl EditorView {
         self.reveal_caret();
         let caret = self.model().and_then(|model| {
             let (snapshot, position) = (model.snapshot(), model.selection().head);
-            let name = name_around(&snapshot, position).or_else(|| text_at(&snapshot, position))?;
-            Some((position, name))
+            let name = name_around(&snapshot, position).or_else(|| text_at(&snapshot, position));
+            Some((position, name.or_else(|| self.text_with_diagnostics(position, true))?))
         });
         let (Some((position, name)), Some(view)) = (caret, self.shown_view()) else { return Err("There is no name at the caret.".to_owned()) };
         self.ask_for_information(AskedInformation { position, name, origin: Origin::Command, view }, context);
         context.notify();
         Ok(())
+    }
+
+    /// Returns the place that the box is about or is to be about, and whether the command asked for it.
+    pub(crate) fn place_asked_about(&self) -> Option<(ByteOffset, bool)> {
+        self.information.asked.as_ref().map(|asked| (asked.position, self.is_information_of_command()))
     }
 
     /// Returns whether the command asked for the box that is open or to be opened.
@@ -325,7 +336,8 @@ impl EditorView {
         let name = self.model().and_then(|model| {
             let snapshot = model.snapshot();
             let is_name = snapshot.chars_after(position).next().is_some_and(is_in_name);
-            is_name.then(|| name_around(&snapshot, position)).flatten().or_else(|| text_at(&snapshot, position))
+            let named = is_name.then(|| name_around(&snapshot, position)).flatten().or_else(|| text_at(&snapshot, position));
+            named.or_else(|| self.text_with_diagnostics(position, false))
         });
         let Some(name) = name else { return };
         self.ask_for_information(AskedInformation { position, name, origin: Origin::Pointer { place: event.position, since: now }, view }, context);
@@ -356,7 +368,8 @@ impl EditorView {
         drawn.contains(&place) || way.contains(&place)
     }
 
-    /// Returns the offset of the character at `position` in the window, or `None` where there is no text, such as in a reference hint or on a space.
+    /// Returns the offset of the character at `position` in the window, or `None` where there is no text, such as in a reference hint or on a space, unless
+    /// that has the line of a diagnostic (DIAG-033).
     fn text_under(&self, position: Point<Pixels>) -> Option<ByteOffset> {
         if self.is_on_hint(position) {
             return None;
@@ -372,7 +385,10 @@ impl EditorView {
         let local_x = f32::from(position.x - bounds.origin.x) - geometry.character_width / 2.0;
         let column = geometry.column_at(local_x, self.scroll_left);
         let offset = offset_at_visual_column(&snapshot, line, column, layout);
-        (visual_column(&snapshot, offset, layout) <= column && text_at(&snapshot, offset).is_some()).then_some(offset)
+        let first_column = visual_column(&snapshot, offset, layout);
+        // An empty line has room for the line of a diagnostic in its first column only.
+        let has_line = || (first_column == column || snapshot.line_end(line) != Some(offset)) && self.text_with_diagnostics(offset, false).is_some();
+        (first_column <= column && (text_at(&snapshot, offset).is_some() || has_line())).then_some(offset)
     }
 
     /// Returns whether a box may be open at all: the document is in view, and its completion list is not open.
@@ -404,7 +420,11 @@ impl EditorView {
                     Err(_) => return,
                 }
             }
-            let Ok(Some(request)) = view.update(task_context, |this, _| this.request_information()) else { return };
+            let asked_now = view.update(task_context, |this, asked_context| {
+                this.show_diagnostics_in_box(asked_context);
+                this.request_information()
+            });
+            let Ok(Some(request)) = asked_now else { return };
             let answer = request.await;
             let shown = view.update(task_context, |this, shown_context| this.show_information(answer, shown_context));
             if let Err(error) = shown {
@@ -443,6 +463,7 @@ impl EditorView {
                 None
             }
         };
+        self.show_diagnostics_in_box(context);
         if self.information_to_show(context).is_some() {
             context.notify();
             return;
