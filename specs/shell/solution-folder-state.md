@@ -87,6 +87,31 @@ project, 2026-12-19).
   solution, only documents in the folders it may use do (MCPOPTIONS-059), because it could read the others. A Rustide
   without a window neither opens documents again nor changes what is remembered about them; records of builds it uses
   like any other (decision).
+- **SOLSTATE-028** (stage 1) — **The order of use comes back too**: closing the active document leads to the one that was
+  used before it, as before the solution was closed. If the document that was active does not come back, the one used
+  before it is active (decision, 2026-12-24).
+- **SOLSTATE-029** (stage 1) — **Which documents belong to a solution.** Closing a solution leaves its documents open
+  (RECENTSLN-004), so documents of another solution can still be there when the next one opens. Remembered with a
+  solution are the documents that were opened or activated since it was opened, those that came back with it, and those
+  inside its folder. One that only stayed open from before is not (decision, 2026-12-24).
+- **SOLSTATE-030** (stage 1) — **Beside documents that are open already**, those that come back keep their order among
+  themselves. The others stand where new tabs go (DOCWELL-004): in front of them, or after them when new tabs go to the
+  right. That holds for the pinned ones and for the unpinned ones, each on their side. A document that is open already
+  and was remembered takes its remembered place in the order and stays as it is otherwise: its text, its carets and its
+  scroll position do not change. It is pinned if it is now or was then (decision, 2026-12-24).
+- **SOLSTATE-031** (stage 1) — **What did not come back is not forgotten by that.** If an agent opened the solution, or the
+  solution is closed before its documents were there again, what is remembered stays as it was (decision, 2026-12-24).
+- **SOLSTATE-032** (stage 1) — **Limits**: at most 2,000 documents, the ones in front, and 100 carets in each; of a
+  document with more carets the main one is remembered. A file with more than 16 MiB counts as not there. In what is
+  read, a document whose path or whose place makes no sense is left out, or comes back at its start
+  (decision, 2026-12-24).
+- **SOLSTATE-033** (stage 1) — **A place that does not answer holds nothing up.** Rustide waits at most one second to learn
+  whether the files outside the solution's folder are there. What is not known by then counts as a file that cannot be
+  read at the moment (SOLSTATE-023) (decision, 2026-12-24).
+- **SOLSTATE-034** (stage 1) — **What else comes back as it is for a new document**: the zoom, which is the last one used
+  (EDITOR-139), regions that were collapsed, and the split of an editor, of which the pane with the focus gives the
+  place. A document that came back is colored by meaning once it is shown for the first time, so that hundreds of them
+  do not keep the language service from the one on screen (decision, 2026-12-24).
 
 ### The tree
 
