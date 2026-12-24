@@ -447,6 +447,11 @@ this list (see `docs/technical/templates/RustConventions.md`).
 - **Thrown exception**: the exception that a thread of the debugged program is paused at, as the debugger describes it
   (`ThrownException`): a sentence about what happened, why the debugger paused for it (`ExceptionBreakMode`), and the
   exception object with its type, message, stack trace and the exception inside it (`ExceptionDetails`).
+- **Exception breaks**: at which exceptions the debugger pauses the program, beside the unhandled ones
+  (`ExceptionBreaks`): those where they are thrown, and those that leave the user's code and only other code handles. Each
+  is a selection of types (`ExceptionSelection`): none, all, only some, or all but some.
+- **Exception choices**: what the user set in Exception Settings, as far as it differs from the defaults
+  (`ExceptionChoices`), by **exception group**: the exceptions of one platform (`ExceptionGroup`).
 - **Pause reason**: why the debugged program paused (`PauseReason`): a step ended, a breakpoint, an exception, the user
   asked, or the program's first statement.
 - **Answer time limit**: how long a request to the debugger may wait for its answer before the debugger counts as not

@@ -4759,6 +4759,7 @@ dependencies = [
  "rustide-debug-adapter",
  "rustide-editor-view",
  "rustide-error-list-window",
+ "rustide-exception-settings-window",
  "rustide-find-in-files",
  "rustide-git",
  "rustide-host-protocol",
@@ -4989,6 +4990,24 @@ dependencies = [
  "rustide-workspace",
  "serde_json",
  "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "rustide-exception-settings-window"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "proptest",
+ "rustide-commands",
+ "rustide-debug-adapter",
+ "rustide-testkit",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
  "tracing",
 ]
 

@@ -253,8 +253,8 @@ impl DebugService {
             self.set_breakpoints(source, lines, context);
         }
         self.apply(number, step, context);
-        if let Some(step) = set {
-            self.apply(number, step, context);
+        if let Some(telling) = set {
+            self.apply(number, telling, context);
         }
         Self::tell(context);
         Ok(())

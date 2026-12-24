@@ -71,7 +71,8 @@ const ONLY_WITHOUT_A_SESSION: [CommandId; 2] = [START_WITHOUT_DEBUGGING, REATTAC
 /// The commands of the debugger that do nothing yet, each with its label, its shortcut and what an agent needs for it: those of the rows of the menu, in
 /// the order of the rows, one that only the toolbar shows, Set Next Statement, which the debugger
 /// cannot do (DEBUGRUN-034), and those of the Windows submenu (DEBUGRUN-010, DEBUGRUN-013, DEBUGRUN-014). The ones that name nothing an agent needs, and whose
-/// spec does not say yet what they will do, are decided at the latest when they are implemented (ADR 0006, point 8).
+/// spec does not say yet what they will do, are decided at the latest when they are implemented (ADR 0006, point 8). A feature that
+/// brings the window of a row registers its command itself, which takes the place of the one here (DEBUGRUN-064).
 const LATER_COMMANDS: [Command; 39] = [
     Command::new(DETACH_ALL, "Detach All").with_icon("detach-all").with_agent_access(RUNS_PROGRAMS),
     Command::new(TERMINATE_ALL, "Terminate All").with_agent_access(RUNS_PROGRAMS),

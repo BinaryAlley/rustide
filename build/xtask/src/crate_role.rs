@@ -23,6 +23,7 @@ const CRATE_ROLES: [(&str, CrateRole); 30] = [
     ("rustide-solution-explorer", CrateRole::Layered(Layer::Features)),
     ("rustide-task-list-window", CrateRole::Layered(Layer::Features)),
     ("rustide-csharp", CrateRole::Layered(Layer::Features)),
+    ("rustide-exception-settings-window", CrateRole::Layered(Layer::Features)),
     ("rustide-find-in-files", CrateRole::Layered(Layer::Features)),
     ("rustide-git", CrateRole::Layered(Layer::Features)),
     ("rustide-error-list-window", CrateRole::Layered(Layer::Features)),

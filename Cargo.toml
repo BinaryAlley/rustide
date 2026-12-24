@@ -15,6 +15,7 @@ members = [
     "crates/rustide-editor",
     "crates/rustide-editor-view",
     "crates/rustide-error-list-window",
+    "crates/rustide-exception-settings-window",
     "crates/rustide-find-in-files",
     "crates/rustide-git",
     "crates/rustide-host-protocol",
@@ -84,6 +85,7 @@ rustide-debug-adapter = { path = "crates/rustide-debug-adapter" }
 rustide-editor = { path = "crates/rustide-editor" }
 rustide-editor-view = { path = "crates/rustide-editor-view" }
 rustide-error-list-window = { path = "crates/rustide-error-list-window" }
+rustide-exception-settings-window = { path = "crates/rustide-exception-settings-window" }
 rustide-find-in-files = { path = "crates/rustide-find-in-files" }
 rustide-git = { path = "crates/rustide-git" }
 rustide-host-protocol = { path = "crates/rustide-host-protocol" }

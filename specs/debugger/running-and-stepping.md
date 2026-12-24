@@ -450,13 +450,15 @@ The stages are shared by the three specs of this folder.
     The column stays empty, and Edit Conditions is marked as not implemented.
 - **DEBUGRUN-066** (stage 2) — **Adding, deleting and the defaults.**
   - **Add** opens a line with a text box above the list; Enter adds the type and Esc closes the line (decision; no capture
-    shows how the name is asked for). The new type stands in alphabetical order and is checked (documentation). A type that
-    is in the list already is checked. Rustide cannot tell whether a type exists (documentation).
+    shows how the name is asked for). The new type stands in alphabetical order and is checked (documentation), its
+    group is expanded and it is selected (decision). A type that is in the list already is checked. Rustide cannot tell
+    whether a type exists (documentation).
   - **Names** are full names with their namespace. Spaces around one are dropped, and the plus sign before a nested type is
-    written as a dot, as the debugger does. A name can have letters, digits, `_`, `.`, `<`, `>`, `[` and `]`, begins with a
-    letter or `_`, and is at most 500 characters long; any other is refused with the reason. A generic type is named with
-    its arguments, such as `Shop.App.Wrapped<int>`. One with several arguments is refused, because a comma ends a name for
-    the debugger (tried with the pinned debugger). At most 1,000 types can be added (decision).
+    written as a dot, as the debugger does. A name can have letters, digits, `_`, `.`, `+` and the backtick, begins with a
+    letter or `_`, and is at most 512 characters long; any other is refused with the reason. At most 1,000 types can be
+    added (decision).
+  - **Generic types**: the pinned debugger does not pause at a name with a backtick, such as ``Shop.App.Wrapped`1`` (tried,
+    2026-12-24). Such a name can be added (decision), and the status bar says that the program will not pause at it.
   - **Delete** takes a type out of the list without a question. It then counts as not in the list.
   - **Restore Defaults** brings back the deleted types, takes out the added ones, and unchecks everything, without a
     question. The columns stay as they are (decision).
