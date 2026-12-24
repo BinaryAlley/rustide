@@ -22,7 +22,7 @@ use crate::{
     result_set::ResultSet,
     results_toolbar::title,
     search_choices::SearchChoices,
-    window_commands::{CHOOSE_FOLDERS, SET_CHOICE},
+    window_commands::{CHOICES_ARE_THE_USERS, CHOOSE_FOLDERS, SET_CHOICE},
 };
 
 /// The buttons of both pages, with their labels, in the order in which they stand.
@@ -548,10 +548,10 @@ impl FindWindow {
 }
 
 impl TextBox {
-    /// Creates an empty box.
+    /// Creates an empty box. What is in it is the user's, as is the command that takes it over (FINDFILES-064).
     fn new(context: &mut Context<'_, FindWindow>) -> Self {
         let style = dialog_text_field_style(context);
-        let field = context.new(|field_context| TextField::new("", style, field_context).keeping_focus());
+        let field = context.new(|field_context| TextField::new("", style, field_context).keeping_focus().changed_by_user_only(CHOICES_ARE_THE_USERS));
         Self { field, shown_text: String::new(), bounds: ToolbarButtonBounds::default(), expressions_button: ToolbarButtonBounds::default() }
     }
 

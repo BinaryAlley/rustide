@@ -64,8 +64,8 @@ pub(crate) const RESULTS_KEY_CONTEXT: &str = "FindResults";
 /// What [`SORT_RESULTS`] calls the direction that puts the order of the search back.
 pub(crate) const UNSORTED: &str = "none";
 
-/// Why no agent runs [`SET_CHOICE`].
-const CHOICES_ARE_THE_USERS: &str = "It changes what the user chose in the window Find and Replace. A search takes its own options.";
+/// Why no agent runs [`SET_CHOICE`] or changes one of the texts of the window, which that command takes over.
+pub(crate) const CHOICES_ARE_THE_USERS: &str = "It changes what the user chose in the window Find and Replace. A search takes its own options.";
 
 /// Why no agent runs [`CHOOSE_FOLDERS`].
 const FOLDERS_ARE_ASKED_FOR: &str = "It opens a dialog in which the user chooses a folder. A search takes the paths of its folders as lookIn.";
