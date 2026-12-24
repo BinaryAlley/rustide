@@ -13,6 +13,15 @@ const NUMBERED_DEVICES: [&str; 2] = ["COM", "LPT"];
 /// The numbers of [`NUMBERED_DEVICES`].
 const DEVICE_NUMBERS: [char; 12] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '¹', '²', '³'];
 
+/// More bytes than the longest path has on any system: the 32,767 characters of Windows, with the most bytes that each can take.
+const MOST_PATH_BYTES: usize = 3 * 32_767;
+
+/// Returns whether `path` is longer than any system takes. Whoever looks at the names in a path of another program asks this first, so that a text without end
+/// costs no time.
+pub(crate) fn is_too_long(path: &Path) -> bool {
+    path.as_os_str().len() > MOST_PATH_BYTES
+}
+
 /// Returns whether Windows keeps `name`, the name of a file without its folders, for a device in every folder, whatever its extension and letter case are.
 /// The answer is the same on every system.
 pub fn is_device_name(name: &str) -> bool {
@@ -25,20 +34,21 @@ pub fn is_device_name(name: &str) -> bool {
 /// otherwise. It goes by the name alone and asks neither the disk nor the network, so it is safe to call before anything else is done with the path. It does
 /// not know what is there: that may be a folder, something else that is no file, or nothing.
 ///
-/// It is not when the path is relative, or relative to the current drive or to a drive's current folder; when it names a device or a pipe, or could; and when
-/// it leads to another computer in any spelling ([`is_on_another_computer`], which does not know what a drive letter stands for).
+/// It is not when the path is relative, or relative to the current drive or to a drive's current folder; when it names a device or a pipe, or could; when it
+/// leads to another computer in any spelling ([`is_on_another_computer`], which does not know what a drive letter stands for); and when it is longer than any
+/// system takes.
 pub fn can_be_local_file(path: &Path) -> bool {
     let begins_like_a_server = path.as_os_str().as_encoded_bytes().starts_with(b"//");
-    if !path.is_absolute() || begins_like_a_server || is_on_another_computer(path, Path::new("")) {
+    if is_too_long(path) || !path.is_absolute() || begins_like_a_server || is_on_another_computer(path, Path::new("")) {
         return false;
     }
     !cfg!(windows) || path.components().all(|component| !matches!(component, Component::Normal(name) if is_kept_by_windows(&name.to_string_lossy())))
 }
 
-/// Returns whether Windows takes `name`, a part of a path, for something else than the name of a file or folder: a device, or a stream of a file, which is
-/// named behind a colon.
-fn is_kept_by_windows(name: &str) -> bool {
-    is_device_name(name) || name.contains(':')
+/// Returns whether Windows takes `name`, a part of a path, for something else than the name of a file or folder: a device, a stream of a file, which is named
+/// behind a colon, or more than one part. After `\\?\` only `\` parts the names, so one can hold slashes, and even the whole path of a server.
+pub(crate) fn is_kept_by_windows(name: &str) -> bool {
+    is_device_name(name) || name.contains([':', '/'])
 }
 
 #[cfg(test)]

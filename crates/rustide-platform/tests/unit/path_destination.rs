@@ -209,3 +209,41 @@ fn normalize_lexically_when_path_has_dot_and_parent_segments_should_remove_them(
         assert_eq!(normalized, expected, "case: {case}");
     }
 }
+
+/// Covers TESTEXP-027: a name that reads like a path of its own stays below what stands before it. Only Windows has such names.
+#[test]
+#[cfg(windows)]
+fn normalize_lexically_when_a_name_reads_like_a_path_should_keep_what_stands_before_it() {
+    let cases = [
+        (r"\\?\C:\Shop\.\//server.invalid/share/Cart.cs", r"\\?\C:\Shop\//server.invalid/share/Cart.cs"),
+        (r"\\?\C:\//./pipe/none", r"\\?\C:\//./pipe/none"),
+        (r"\\?\C:\Shop\/other/Cart.cs", r"\\?\C:\Shop\/other/Cart.cs"),
+        (r"\\?\C:\Shop\//server.invalid/share\..\Cart.cs", r"\\?\C:\Shop\Cart.cs"),
+        (r"C:\Shop\D:\Cart.cs", r"C:\Shop\D:\Cart.cs"),
+        (r"C:\D:\E:\Cart.cs", r"C:\D:\E:\Cart.cs"),
+        (r"\\?\C:\Shop/\D:\Cart.cs", r"\\?\C:\Shop/\D:\Cart.cs"),
+        (r"C:\Shop\Cart.cs:hidden", r"C:\Shop\Cart.cs:hidden"),
+    ];
+
+    for (path, expected) in cases {
+        // Act
+        let normalized = normalize_lexically(Path::new(path));
+
+        // Assert
+        assert_eq!(normalized.as_os_str(), expected, "case: {path}");
+    }
+}
+
+/// Covers TESTEXP-027: following a path does not leave it for what a name below a missing folder reads like. Only Windows has such names.
+#[test]
+#[cfg(windows)]
+fn of_when_a_name_below_a_missing_folder_reads_like_a_path_should_stay_below_that_folder() {
+    // Arrange
+    let folder = r"\\?\C:\rustide-no-such-folder";
+
+    // Act
+    let destination = PathDestination::of(Path::new(&format!(r"{folder}\/rustide-no-such-place/Cart.cs")));
+
+    // Assert
+    assert!(destination.lies_in(Path::new(folder)), "{destination:?}");
+}

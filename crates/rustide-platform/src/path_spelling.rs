@@ -6,7 +6,7 @@ use std::{
     path::{self, Component, Path, PathBuf},
 };
 
-use crate::path_destination::{DISKS_USUALLY_IGNORE_CASE, PathDestination, normalize_lexically, part_key};
+use crate::path_destination::{DISKS_USUALLY_IGNORE_CASE, PathDestination, normalize_lexically, part_key, push_part};
 
 /// Returns the absolute path `path` written plainly, by its text alone: without `.`, `..` and repeated separators. A path without those stays as it is written,
 /// whichever separators it has, and so does a relative one.
@@ -55,7 +55,7 @@ fn go_up_as_linux_does(path: &Path) -> Option<PathBuf> {
     let mut reached = PathBuf::new();
     for component in path.components() {
         match component {
-            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => reached.push(component),
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => push_part(&mut reached, component),
             Component::CurDir => {}
             Component::ParentDir => {
                 if fs::symlink_metadata(&reached).is_ok_and(|metadata| metadata.is_symlink()) {

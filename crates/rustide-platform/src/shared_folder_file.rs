@@ -2,7 +2,10 @@
 
 use std::path::{Component, Path, Prefix};
 
-use crate::{is_device_name, normalize_lexically, part_key};
+use crate::{
+    local_file_name::{is_kept_by_windows, is_too_long},
+    normalize_lexically, part_key,
+};
 
 /// What Windows takes for something else than a shared folder when it stands in the place of its name: pipes and mailslots of the other computer.
 const NO_SHARES: [&str; 2] = ["pipe", "mailslot"];
@@ -14,8 +17,8 @@ const NO_SHARES: [&str; 2] = ["pipe", "mailslot"];
 /// computer already. So it does not hold for a folder on this computer, for any other folder of the other one, for the folder itself, or for a path that
 /// names a device or a pipe, or could.
 pub fn can_be_file_in_shared_folder(path: &Path, folder: &Path) -> bool {
-    let is_kept = |component: Component<'_>| matches!(component, Component::Normal(name) if is_kept_by_windows(&name.to_string_lossy()));
-    if !is_in_a_share(folder) || !is_in_a_share(path) || path.components().any(is_kept) {
+    let is_kept = |component: Component<'_>| matches!(component, Component::Normal(name) if is_no_ordinary_name(&name.to_string_lossy()));
+    if is_too_long(path) || !is_in_a_share(folder) || !is_in_a_share(path) || path.components().any(is_kept) {
         return false;
     }
     let (file, around) = (normalize_lexically(path), normalize_lexically(folder));
@@ -35,10 +38,10 @@ fn is_in_a_share(path: &Path) -> bool {
     }
 }
 
-/// Returns whether Windows takes `name`, a part of a path, for something else than the name of a file or folder: a device, a stream of a file, which is named
-/// behind a colon, more than one part, or a step to another folder, as which it may take dots with blanks.
-fn is_kept_by_windows(name: &str) -> bool {
-    is_device_name(name) || name.contains([':', '/']) || name.chars().all(|character| matches!(character, '.' | ' '))
+/// Returns whether Windows takes `name`, a part of a path, for something else than the name of a file or folder ([`is_kept_by_windows`]), or may take it for a
+/// step to another folder, as it can with dots and blanks.
+fn is_no_ordinary_name(name: &str) -> bool {
+    is_kept_by_windows(name) || name.chars().all(|character| matches!(character, '.' | ' '))
 }
 
 #[cfg(test)]

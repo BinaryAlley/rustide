@@ -71,3 +71,16 @@ fn can_be_local_file_when_called_should_take_absolute_paths_only() {
         assert_eq!(can_be, expected, "{path}");
     }
 }
+
+/// Covers TESTEXP-027: a path that is longer than any system takes is not looked at any further.
+#[test]
+fn can_be_local_file_when_the_path_is_longer_than_any_system_takes_should_refuse_it() {
+    let root = if cfg!(windows) { r"C:\" } else { "/" };
+    for (length, expected) in [(1_000, true), (200_000, false)] {
+        // Act
+        let can_be = can_be_local_file(Path::new(&format!("{root}{}", "a".repeat(length))));
+
+        // Assert
+        assert_eq!(can_be, expected, "{length} characters");
+    }
+}

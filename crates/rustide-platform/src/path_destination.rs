@@ -4,7 +4,7 @@ use std::{
     borrow::Cow,
     ffi::OsStr,
     fs, io,
-    path::{self, Component, Path, PathBuf, Prefix},
+    path::{self, Component, Components, MAIN_SEPARATOR_STR, Path, PathBuf, Prefix},
 };
 
 use crate::path_spelling::small_letter;
@@ -124,7 +124,7 @@ pub fn normalize_lexically(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {
-            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => normalized.push(component),
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => push_part(&mut normalized, component),
             Component::CurDir => {}
             Component::ParentDir => {
                 normalized.pop();
@@ -132,6 +132,34 @@ pub fn normalize_lexically(path: &Path) -> PathBuf {
         }
     }
     normalized
+}
+
+/// Adds `part` to the end of `path`. A name stays below `path` also when it reads like a path of its own, which `PathBuf::push` would put in the place of
+/// `path`: after `\\?\` a name can hold slashes, such as `//server/share/Cart.cs`, and a colon can stand in a name everywhere.
+pub(crate) fn push_part(path: &mut PathBuf, part: Component<'_>) {
+    let name = match part {
+        Component::Normal(name) if cfg!(windows) && name.as_encoded_bytes().iter().any(|byte| matches!(byte, b'/' | b':')) => name,
+        Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir | Component::Normal(_) => {
+            path.push(part);
+            return;
+        }
+    };
+    // Nothing parts a name from the root, nor from a drive whose current folder it is in.
+    let needs_separator = matches!(path.components().next_back(), Some(Component::CurDir | Component::ParentDir | Component::Normal(_)));
+    let text = path.as_mut_os_string();
+    if needs_separator {
+        text.push(MAIN_SEPARATOR_STR);
+    }
+    text.push(name);
+}
+
+/// Returns the path that leads from `start` on over `rest`.
+fn joined(start: &Path, rest: &Components<'_>) -> PathBuf {
+    let mut path = start.to_path_buf();
+    for part in rest.clone() {
+        push_part(&mut path, part);
+    }
+    path
 }
 
 /// Returns `path` as the disk has it when that is how it is written already, name for name: then no entry on the way is a link, and nothing has to be followed.
@@ -183,19 +211,20 @@ fn follow(path: &Path) -> Step {
             }
             Component::Normal(name) => name,
         };
-        let entry = reached.join(name);
-        let unreadable = || Step::Unknown(entry.join(components.as_path()));
+        let mut entry = reached.clone();
+        push_part(&mut entry, component);
+        let unreadable = || Step::Unknown(joined(&entry, &components));
         match fs::symlink_metadata(&entry) {
             Ok(metadata) if metadata.is_symlink() => {
                 let Ok(target) = fs::read_link(&entry) else { return unreadable() };
-                return Step::Detour { next: reached.join(target).join(components.as_path()), is_git_folder: is_git_folder_name(name) };
+                return Step::Detour { next: joined(&reached.join(target), &components), is_git_folder: is_git_folder_name(name) };
             }
             Ok(_) => {
                 let Ok(stored) = fs::canonicalize(&entry) else { return unreadable() };
                 reached = stored;
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let rest = normalize_lexically(&entry.join(components.as_path()));
+                let rest = normalize_lexically(&joined(&entry, &components));
                 // Nothing below a missing entry can be a link, but `..` may lead out of it again.
                 return if rest.starts_with(&entry) { Step::End(rest) } else { Step::Detour { next: rest, is_git_folder: false } };
             }
