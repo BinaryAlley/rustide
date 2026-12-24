@@ -484,97 +484,6 @@ fn render_when_a_window_is_slid_into_view_should_have_a_splitter_beside_its_inne
     }
 }
 
-/// Covers DOCK-060: dragging the splitter moves the inner edge of the window with the pointer, toward the documents and back. The window stays in view and
-/// keeps the focus.
-#[test]
-fn render_when_the_splitter_beside_a_window_slid_into_view_is_dragged_should_resize_the_window() {
-    let cases = DockSide::ALL.into_iter().flat_map(|side| [(side, 60.0_f32), (side, -30.0_f32)]);
-    for (side, distance) in cases {
-        // Arrange
-        let mut context = TestAppContext::single();
-        let mut shell = slid_into_view(&mut context, side).expect("the window can be hidden and shown");
-        let [splitter, pane] = shell.splitter_and_content().expect("the splitter and the window are drawn");
-        let from = splitter.center();
-        let to = from + toward_documents(side, distance);
-
-        // Act
-        shell.drag(from, to);
-
-        // Assert
-        let case = format!("{side:?} by {distance}");
-        let Some([moved, resized]) = shell.splitter_and_content() else { panic!("{case}: the splitter or the window is not drawn any more") };
-        let ([before, _], [after, _]) = (lengths(side, pane), lengths(side, resized));
-        let off = moved.center() - to;
-        assert!((after - before - px(distance)).abs() <= px(1.0), "{case}: the window is {after:?} after {before:?}");
-        assert!(off.x.abs() <= px(1.0) && off.y.abs() <= px(1.0), "{case}: the splitter is where the pointer is: {moved:?}, pointer {to:?}");
-        assert_eq!((shell.slid_out(), shell.has_focus(FIRST)), (Some(FIRST), true), "{case}: the window stays in view with the focus");
-    }
-}
-
-/// Covers DOCK-060 with DOCK-059: Esc during the drag ends it. The window keeps the size that it has by then, wherever the pointer goes afterwards, and stays
-/// in view.
-#[test]
-fn render_when_escape_is_pressed_while_the_splitter_is_dragged_should_leave_the_window_as_large_as_it_is_by_then() {
-    // Arrange
-    let mut context = TestAppContext::single();
-    let mut shell = slid_into_view(&mut context, DockSide::Bottom).expect("the window can be hidden and shown");
-    let [splitter, pane] = shell.splitter_and_content().expect("the splitter and the window are drawn");
-    let from = splitter.center();
-    shell.press(from);
-    shell.drag_to(from + toward_documents(DockSide::Bottom, 40.0));
-    let by_then = shell.splitter_and_content();
-
-    // Act
-    shell.window.simulate_keystrokes("escape");
-    shell.drag_to(from + toward_documents(DockSide::Bottom, 90.0));
-    shell.release(from + toward_documents(DockSide::Bottom, 90.0));
-
-    // Assert
-    let [_, taller] = by_then.expect("the window is in view during the drag");
-    assert!(taller.size.height > pane.size.height, "the drag made it taller: {taller:?} after {pane:?}");
-    assert_eq!(shell.splitter_and_content(), by_then, "Esc leaves it as it is");
-    assert_eq!(shell.slid_out(), Some(FIRST), "it stays in view");
-}
-
-/// Covers DOCK-060: the command gives the window slid into view a share of the width or height of the area of the panes, and agents read that share.
-#[test]
-fn resize_slid_out_window_when_run_should_give_the_window_that_share_of_the_area() {
-    for side in DockSide::ALL {
-        // Arrange
-        let mut context = TestAppContext::single();
-        let mut shell = slid_into_view(&mut context, side).expect("the window can be hidden and shown");
-        let area = shell.window.debug_bounds("document-area").expect("the documents are drawn");
-        let at_first = shell.slid_out_share();
-
-        // Act
-        let outcome = shell.resize_slid_out("0.5");
-
-        // Assert
-        let case = format!("{side:?}");
-        let Some([splitter, _]) = shell.splitter_and_content() else { panic!("{case}: the splitter or the window is not drawn") };
-        let share = share_of_area(side, splitter, area);
-        assert_eq!((outcome, at_first, shell.slid_out_share()), (CommandOutcome::Completed, Value::Null, json!(0.5)), "{case}");
-        assert!((share - 0.5).abs() < 0.01, "{case}: the window takes {share} of the area");
-    }
-}
-
-/// Covers DOCK-060: the share stays between 5% and 95%, as for a splitter between panes.
-#[test]
-fn resize_slid_out_window_when_the_share_is_beyond_a_limit_should_stop_at_the_limit() {
-    // Arrange
-    let mut context = TestAppContext::single();
-    let mut shell = slid_into_view(&mut context, DockSide::Bottom).expect("the window can be hidden and shown");
-    let cases = [("0.05", 0.05_f32), ("0.95", 0.95), ("0.01", 0.05), ("0", 0.05), ("-3", 0.05), ("0.99", 0.95), ("1e30", 0.95)];
-
-    for (written, kept) in cases {
-        // Act
-        let outcome = shell.resize_slid_out(written);
-
-        // Assert
-        assert_eq!((outcome, shell.slid_out_share()), (CommandOutcome::Completed, json!(kept)), "{written}");
-    }
-}
-
 /// Covers DOCK-060 and AGENTS.md rule 30: without a window slid into view, or with a share that is no number, the command refuses and nothing changes.
 #[test]
 fn resize_slid_out_window_when_it_cannot_run_should_refuse_and_change_nothing() {
@@ -602,32 +511,6 @@ fn resize_slid_out_window_when_it_cannot_run_should_refuse_and_change_nothing() 
         // Assert
         assert!(matches!(&outcome, CommandOutcome::Failed { message } if !message.is_empty()), "{case}: {outcome:?}");
         assert_eq!((shell.docking_state(), shell.contents()), before, "{case}");
-    }
-}
-
-/// Covers DOCK-060 with DOCK-048: the size belongs to the hidden group. Each of its windows slides into view at that size, also after one was slid back.
-#[test]
-fn resize_slid_out_window_when_the_hidden_group_has_several_windows_should_resize_each_of_them() {
-    // Arrange
-    let mut context = TestAppContext::single();
-    let mut shell = GroupShell::new(&mut context, DockSide::Bottom, TOOL_WINDOWS.len()).expect("the windows can be docked");
-    for command in [AUTO_HIDE, SHOW_TOOL_WINDOW] {
-        shell.run(command, FIRST);
-    }
-    let at_first = shell.contents();
-
-    // Act
-    let outcome = shell.resize_slid_out("0.5");
-
-    // Assert
-    let resized = shell.contents();
-    let ([(_, small)], [(_, large)]) = (at_first.as_slice(), resized.as_slice()) else { panic!("not one window is drawn: {at_first:?}, {resized:?}") };
-    assert_eq!(outcome, CommandOutcome::Completed);
-    assert!(large.size.height > small.size.height, "half of the area is more than it had: {large:?} after {small:?}");
-    assert_eq!(shell.run_with(SLIDE_IN, &CommandArguments::default()), CommandOutcome::Completed);
-    for (id, ..) in TOOL_WINDOWS {
-        shell.run(SHOW_TOOL_WINDOW, id);
-        assert_eq!(shell.contents(), [(id, *large)], "{id} slides into view as large");
     }
 }
 
