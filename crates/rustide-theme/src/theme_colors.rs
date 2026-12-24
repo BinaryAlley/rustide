@@ -186,6 +186,8 @@ pub struct ThemeColors {
     pub document_tab_list_text: ThemeColor,
     /// Editor text without coloring (THEMEDARK-050).
     pub editor_text: ThemeColor,
+    /// How opaque the text of unnecessary code is, from 0 to 255, whatever its color (THEMEDARK-550).
+    pub faded_text_opacity: u8,
     /// Line numbers (THEMEDARK-051).
     pub line_number: ThemeColor,
     /// The caret line's number (THEMEDARK-051).

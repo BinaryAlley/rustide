@@ -1107,3 +1107,29 @@ fn dark_theme_when_called_should_size_the_parts_of_the_test_explorer() {
     assert!((metrics.test_explorer_narrow_width.get() - 700.0).abs() < f32::EPSILON, "TESTEXP-001");
     assert!(metrics.test_explorer_details_inset.get() > metrics.list_cell_inset.get(), "TESTEXP-050: the details stand further in than a list's text");
 }
+
+/// Covers SYNTAX-085, SYNTAX-090 and THEMEDARK-550: the text of unnecessary code is 67% opaque, which over the editor's background comes near to the measured
+/// colors, as the specification says how near.
+#[test]
+fn dark_theme_when_called_should_fade_unnecessary_code_nearly_to_the_measured_colors() {
+    // Arrange
+    let colors = dark_theme().colors;
+    let measured = [
+        ("keyword", [0x56, 0x9C, 0xD6], [0x3A, 0x6A, 0x9B]),
+        ("plain text", [0xDC, 0xDC, 0xDC], [0xA1, 0xA1, 0xA1]),
+        ("class name", [0x4E, 0xC9, 0xB0], [0x35, 0x90, 0x7A]),
+        ("method name", [0xDC, 0xDC, 0xAA], [0xA1, 0xA1, 0x75]),
+        ("parameter name", [0x9C, 0xDC, 0xFE], [0x6A, 0xA1, 0xC1]),
+    ];
+    let [red, green, blue, _] = colors.editor_surface.to_rgba().to_be_bytes();
+
+    // Assert
+    let opacity = f64::from(colors.faded_text_opacity) / 255.0;
+    assert!((opacity - 0.67).abs() < 0.002, "THEMEDARK-550: {opacity}");
+    for (kind, usual, faded) in measured {
+        for ((channel, behind), expected) in usual.into_iter().zip([red, green, blue]).zip(faded) {
+            let drawn = f64::from(channel) * opacity + f64::from(behind) * (1.0 - opacity);
+            assert!((drawn - f64::from(expected)).abs() < 13.5, "{kind}: {drawn} is far from {expected}");
+        }
+    }
+}

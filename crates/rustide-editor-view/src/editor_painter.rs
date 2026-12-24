@@ -27,6 +27,8 @@ pub(crate) struct EditorPaint {
     pub(crate) marks: Vec<ColoredMarks<FrameRectangle>>,
     /// The columns whose text has the color of a mark instead of its own, each with the number of its line, the later over the earlier (DEBUGRUN-040).
     pub(crate) text_colors: Vec<(usize, Range<usize>, ThemeColor)>,
+    /// The columns whose text is faded, each with the number of its line, none over another (SYNTAX-090).
+    pub(crate) faded: Vec<(usize, Range<usize>)>,
     /// The marks in the vertical scroll bar, from their top to their bottom, in the order in which they are painted.
     pub(crate) scroll_bar_marks: Vec<ColoredMarks<Range<f32>>>,
     /// The change marks beside added, changed and deleted lines (EDITOR-007, EDITOR-133).
@@ -286,7 +288,7 @@ fn paint_hints(paint: &EditorPaint, at: &impl Fn(f32, f32) -> gpui::Point<Pixels
 
 /// Paints the text of `row` at `origin`, each of its runs in the color its classification has in the theme, or in the plain text color
 /// (specs/editor/syntax-coloring.md). Only the color changes, and links are underlined (SYNTAX-001). The text over a mark whose kind has a text color is
-/// in that color instead (DEBUGRUN-040).
+/// in that color instead (DEBUGRUN-040). The text of unnecessary code is drawn see-through in whichever color it has (SYNTAX-090).
 fn paint_classified_text(row: &FrameRow, origin: gpui::Point<Pixels>, paint: &EditorPaint, window: &mut Window, app: &mut App) {
     if row.text.is_empty() {
         return;
@@ -299,6 +301,8 @@ fn paint_classified_text(row: &FrameRow, origin: gpui::Point<Pixels>, paint: &Ed
     let of_marks: Vec<(Range<usize>, ThemeColor)> =
         paint.text_colors.iter().filter(|(line, ..)| *line == row.number).map(|(_, columns, color)| (columns.clone(), *color)).collect();
     let colored = if of_marks.is_empty() { classified.collect() } else { with_text_colors(&row.text, row.first_column, classified.collect(), &of_marks) };
+    let of_unnecessary: Vec<&Range<usize>> = paint.faded.iter().filter(|(line, _)| *line == row.number).map(|(_, columns)| columns).collect();
+    let colored = with_fading(&row.text, row.first_column, colored, &of_unnecessary, paint.colors.faded_text_opacity);
     let text_runs: Vec<TextRun> = colored
         .into_iter()
         .map(|run| {
@@ -315,25 +319,39 @@ fn paint_classified_text(row: &FrameRow, origin: gpui::Point<Pixels>, paint: &Ed
 
 /// Returns `runs` of the visible `text` of a row, which begins at the column `first_column` of its line, with the text in each of the `colored` columns
 /// in the color given for them, the later over the earlier. What is underlined stays so.
-fn with_text_colors(text: &str, first_column: usize, mut runs: Vec<ColoredRun>, colored: &[(Range<usize>, ThemeColor)]) -> Vec<ColoredRun> {
-    // The visible text has one character for each column, as tabs are drawn as spaces.
-    let offset_of = |column: usize| text.char_indices().nth(column.saturating_sub(first_column)).map_or(text.len(), |(offset, _)| offset);
-    for (columns, mark_color) in colored {
-        let (start, end) = (offset_of(columns.start), offset_of(columns.end));
-        let mut recolored = Vec::with_capacity(runs.len().saturating_add(2));
-        let mut run_start = 0_usize;
-        for run in runs {
-            let run_end = run_start.saturating_add(run.length);
-            let (from, to) = (start.clamp(run_start, run_end), end.clamp(run_start, run_end));
-            let parts = [(from.saturating_sub(run_start), run.color), (to.saturating_sub(from), *mark_color), (run_end.saturating_sub(to), run.color)];
-            recolored.extend(parts.into_iter().filter(|(length, _)| *length > 0).map(|(length, color)| ColoredRun { length, color, ..run }));
-            run_start = run_end;
-        }
-        runs = recolored;
-    }
-    runs
+fn with_text_colors(text: &str, first_column: usize, runs: Vec<ColoredRun>, colored: &[(Range<usize>, ThemeColor)]) -> Vec<ColoredRun> {
+    colored.iter().fold(runs, |runs, (columns, mark_color)| with_other_color(text, first_column, runs, columns, |_| *mark_color))
 }
 
+/// Returns `runs` of the visible `text` of a row, which begins at the column `first_column` of its line, with the text in each of the `faded` columns, none of
+/// which are over another, as see-through as `opacity` says. Its colors stay otherwise, and what is underlined stays so.
+fn with_fading(text: &str, first_column: usize, runs: Vec<ColoredRun>, faded: &[&Range<usize>], opacity: u8) -> Vec<ColoredRun> {
+    faded.iter().fold(runs, |runs, columns| with_other_color(text, first_column, runs, columns, |color| color.faded(opacity)))
+}
+
+/// Returns `runs` of the visible `text` of a row, which begins at the column `first_column` of its line, with the text in `columns` in the color that
+/// `other_color` makes of the one it has.
+fn with_other_color(
+    text: &str,
+    first_column: usize,
+    runs: Vec<ColoredRun>,
+    columns: &Range<usize>,
+    other_color: impl Fn(ThemeColor) -> ThemeColor,
+) -> Vec<ColoredRun> {
+    // The visible text has one character for each column, as tabs are drawn as spaces.
+    let offset_of = |column: usize| text.char_indices().nth(column.saturating_sub(first_column)).map_or(text.len(), |(offset, _)| offset);
+    let (start, end) = (offset_of(columns.start), offset_of(columns.end));
+    let mut recolored = Vec::with_capacity(runs.len().saturating_add(2));
+    let mut run_start = 0_usize;
+    for run in runs {
+        let run_end = run_start.saturating_add(run.length);
+        let (from, to) = (start.clamp(run_start, run_end), end.clamp(run_start, run_end));
+        let parts = [(from.saturating_sub(run_start), run.color), (to.saturating_sub(from), other_color(run.color)), (run_end.saturating_sub(to), run.color)];
+        recolored.extend(parts.into_iter().filter(|(length, _)| *length > 0).map(|(length, color)| ColoredRun { length, color, ..run }));
+        run_start = run_end;
+    }
+    recolored
+}
 /// Returns the width of `text` in the editor font.
 fn shaped_width(text: &str, paint: &EditorPaint, window: &Window) -> f32 {
     let run = TextRun { len: text.len(), font: paint.font.clone(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None };

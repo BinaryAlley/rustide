@@ -117,6 +117,7 @@ const fn dark_colors() -> ThemeColors {
         document_tab_list_shadow: ThemeColor::rgb(0x16, 0x16, 0x16),
         document_tab_list_text: ThemeColor::rgb(0xD6, 0xD6, 0xD6),
         editor_text: ThemeColor::rgb(0xDC, 0xDC, 0xDC),
+        faded_text_opacity: 0xAB,
         line_number: ThemeColor::rgb(0x8A, 0x8A, 0x8A),
         line_number_current: ThemeColor::rgb(0xE0, 0xE0, 0xE0),
         indicator_margin: ThemeColor::rgb(0x33, 0x33, 0x33),

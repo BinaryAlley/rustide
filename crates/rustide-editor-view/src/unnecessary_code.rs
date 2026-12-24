@@ -1,17 +1,17 @@
 //! The fading of unnecessary code (SYNTAX-085 to SYNTAX-090 in specs/editor/syntax-coloring.md): the request that finds it, the settings that decide which of
-//! it is faded.
+//! it is faded, and where it is in a frame.
 
-use std::time::Duration;
+use std::{ops::Range, time::Duration};
 
 use gpui::{App, Context, Subscription, Task};
 use rustide_commands::{CommandError, CommandId};
-use rustide_editor::EditorModel;
+use rustide_editor::{EditorModel, shown_characters};
 use rustide_language::{LanguageServiceError, UnnecessaryCode, UnnecessaryCodeKind};
-use rustide_text::TextVersion;
+use rustide_text::{LineIndex, TextVersion};
 use rustide_user_interface::{DocumentVisibility, LanguageKnowledge, Setting, SettingsRegistry};
 use serde_json::{Value, json};
 
-use crate::{EditorView, failed_requests::FailedRequests, inheritance_margin::QUIET_TIME};
+use crate::{EditorView, editor_frame::EditorFrame, failed_requests::FailedRequests, inheritance_margin::QUIET_TIME};
 
 /// Whether `using` directives that nothing needs are faded (SYNTAX-089).
 pub(crate) const FADE_OUT_UNUSED_USINGS: Setting<bool> =
@@ -213,11 +213,61 @@ impl EditorView {
         model.unnecessary_code().iter().filter(move |piece| settings.fades(piece.kind))
     }
 
+    /// Returns the columns of `frame` whose text is faded, as [`columns_of`] does.
+    pub(crate) fn faded_columns(&self, model: &EditorModel, frame: &EditorFrame, column_count: usize) -> Vec<(usize, Range<usize>)> {
+        columns_of(self.faded_code(model), model, frame, column_count)
+    }
+
     /// Returns which text is faded and why, for automation, in bytes of the text (SYNTAX-090).
     pub(crate) fn faded_code_state(&self) -> Value {
         let Some(model) = self.model() else { return Value::Null };
         self.faded_code(model).map(|piece| json!({ "start": piece.range.start.get(), "end": piece.range.end.get(), "kind": kind_name(piece.kind) })).collect()
     }
+}
+
+/// Returns the columns of `frame` whose text is in one of `pieces`, each with the number of its line, in order and none over another, so that text in several
+/// pieces is faded once (SYNTAX-090). `pieces` are in the order of the text of `model`, which `frame` shows, of each line at most `column_count` columns.
+fn columns_of<'model>(
+    pieces: impl Iterator<Item = &'model UnnecessaryCode>,
+    model: &EditorModel,
+    frame: &EditorFrame,
+    column_count: usize,
+) -> Vec<(usize, Range<usize>)> {
+    let snapshot = model.snapshot();
+    let line_of = |number: usize| LineIndex::new(number.saturating_sub(1));
+    let (Some(first), Some(last)) = (frame.rows.first(), frame.rows.last()) else { return Vec::new() };
+    let (Some(start), Some(end)) = (snapshot.line_start(line_of(first.number)), snapshot.line_end(line_of(last.number))) else { return Vec::new() };
+    let in_view: Vec<_> = pieces.take_while(|piece| piece.range.start < end).filter(|piece| piece.range.end > start).map(|piece| &piece.range).collect();
+    if in_view.is_empty() {
+        return Vec::new();
+    }
+    let mut faded: Vec<(usize, Range<usize>)> = Vec::new();
+    // The name of a collapsed region stands in the place of its line, whose text is not drawn then.
+    for row in frame.rows.iter().filter(|row| !row.text.is_empty()) {
+        let line = line_of(row.number);
+        let (Some(line_start), Some(line_end)) = (snapshot.line_start(line), snapshot.line_end(line)) else { continue };
+        let mut of_line = in_view.iter().filter(|range| range.start < line_end && range.end > line_start).peekable();
+        if of_line.peek().is_none() {
+            continue;
+        }
+        let text = snapshot.line_text(line).unwrap_or_default();
+        let mut faded_until = line_start;
+        for character in shown_characters(&text, row.first_column..row.first_column.saturating_add(column_count), model.settings().tab_size) {
+            let offset = line_start.get().saturating_add(character.offset);
+            while let Some(piece) = of_line.next_if(|range| range.start.get() <= offset) {
+                faded_until = faded_until.max(piece.end);
+            }
+            if offset >= faded_until.get() {
+                continue;
+            }
+            let columns = character.column..character.column.saturating_add(character.count);
+            match faded.last_mut().filter(|(number, before)| *number == row.number && before.end == columns.start) {
+                Some((_, before)) => before.end = columns.end,
+                None => faded.push((row.number, columns)),
+            }
+        }
+    }
+    faded
 }
 
 /// Returns the name of `kind` in the state for automation.
@@ -229,3 +279,7 @@ const fn kind_name(kind: UnnecessaryCodeKind) -> &'static str {
         UnnecessaryCodeKind::UnreachableStatement => "unreachableStatement",
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/unnecessary_code.rs"]
+mod tests;
