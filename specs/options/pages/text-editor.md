@@ -30,7 +30,7 @@ that. Each page is built in a round of its own. How to read the tables is explai
 
   | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
   |---|---|---|---|---|---|---|
-  | Settings | Drag and drop text editing | check box | on | — | selected text can be dragged to another place | **differs**: not there yet |
+  | Settings | Drag and drop text editing | check box | on | — | selected text can be dragged to another place | `editor.drag-and-drop-text-editing` (TEXTDRAG-043) |
   | Settings | Select subword on double click | check box | off | — | takes a part of a name with capitals inside it, not all of it | `editor.select-subword-on-double-click` (EDITOR-060) |
   | Settings | Cut or Copy the current line without selection | check box | on | — | — | `editor.cut-or-copy-line-without-selection` (EDITOR-071) |
   | Settings | Automatic delimiter highlighting | check box | on | — | marks the brackets that belong together | `editor.automatic-delimiter-highlighting` (BRACKET-030) |

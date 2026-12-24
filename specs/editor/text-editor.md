@@ -608,6 +608,7 @@ All keys below are the documented defaults of the General profile (public docume
 - **EDITOR-058** — Esc clears the selection, leaving the caret where it is.
 - **EDITOR-059** — Clicking in the text places the caret at the nearest character boundary and clears the selection.
   Dragging selects from the press point to the pointer, scrolling the view when the pointer leaves it (inferred).
+  A press on selected text takes the text along instead (TEXTDRAG-001).
 - **EDITOR-060** — Double-clicking a word selects the whole word (public documentation: the "Select subword on double
   click" option, off unless chosen, makes it select part of a word instead). That option is the setting
   `editor.select-subword-on-double-click`, off by default (OPTEDITOR-001). With it the double click selects the part of
@@ -1193,11 +1194,12 @@ captured item. Single-pixel samples as above.
 - Reference hint rows above declarations, test status hints, quick action glyphs (a small screwdriver seen left of the
   text), completion lists, error squiggles, the file health indicator's contents and code cleanup.
 - The navigation bar (DOCWELL-020). Splitting the editor is in [split-editor.md](split-editor.md),
-  sticky scroll in [sticky-scroll.md](sticky-scroll.md).
+  sticky scroll in [sticky-scroll.md](sticky-scroll.md), dragging selected text to another place in
+  [text-drag.md](text-drag.md).
 - The option that lets a single caret stand past a line's end everywhere (EDITOR-116 allows it only for column
   carets).
-- The option that makes Shift+Alt+arrows a box selection instead of column carets (EDITOR-103); drag and drop of
-  text, word wrap, visible white space, the scroll bar's map mode, bookmarks and
+- The option that makes Shift+Alt+arrows a box selection instead of column carets (EDITOR-103); word wrap, visible
+  white space, the scroll bar's map mode, bookmarks and
   breakpoints; Hide Selection and Stop Hiding Current (user-defined regions); Format Document and Format Selection
   (they need language services); next and previous highlighted reference.
 - Converting a file to another encoding (how files are read and written is in [file-encodings.md](file-encodings.md)).

@@ -34,7 +34,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 |---|---|---|---|---|---|---|---|
 | Editor | Font | [Environment > Fonts and Colors](pages/environment.md), OPTENV-007 | EDITOR-026 | Cascadia Mono | Cascadia Mono | fixed in the spec | — |
 | Editor | Font size | [Environment > Fonts and Colors](pages/environment.md), OPTENV-007 | EDITOR-026 | 10 | 10 | fixed in the spec | — |
-| Editor | Drag and drop text editing | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | out of scope in text-editor.md |
+| Editor | Drag and drop text editing | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | TEXTDRAG-043 | on | on | setting exists | `editor.drag-and-drop-text-editing` |
 | Editor | Select subword on double click | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-060 | off | off | setting exists | `editor.select-subword-on-double-click` |
 | Editor | Cut or Copy the current line without selection | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-071 | on | on | setting exists | `editor.cut-or-copy-line-without-selection` |
 | Editor | Apply Cut or Copy to blank lines when there is no selection | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | EDITOR-071 | on | on | fixed in the spec | for each language |
