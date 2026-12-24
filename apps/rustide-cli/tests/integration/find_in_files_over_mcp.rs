@@ -3,7 +3,7 @@
 
 use std::{fs, path::PathBuf, time::Duration};
 
-use gpui::TestAppContext;
+use gpui::{App, TestAppContext};
 use rustide::{Workbench, main_window_bounds, open_main_window};
 use rustide_automation::{ChannelAutomationClient, start_automation};
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
@@ -57,6 +57,13 @@ impl SharedWorkbench {
             open_main_window(app, &self.workbench, bounds);
         });
         self.settle();
+    }
+
+    /// Does `work` in the application, and lets everything that follows from it happen.
+    pub(crate) fn update<T>(&self, work: impl FnOnce(&mut App) -> T) -> T {
+        let result = self.context.update(work);
+        self.settle();
+        result
     }
 
     /// Lets everything that waits happen.

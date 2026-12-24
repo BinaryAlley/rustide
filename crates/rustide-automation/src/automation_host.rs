@@ -28,8 +28,14 @@ pub(crate) fn answer_request_of(connection: AgentConnectionId, request: Automati
 /// Answers the `request` of `agent`.
 ///
 /// Whether agents reach Rustide attached, headless or directly, they all come through here (ADR 0006, point 5). [`CommandDispatcher::run`] checks what they may
-/// do, also for the commands that a command runs.
+/// do, also for the commands that a command runs. Everything here is done for the agent, reading a state too, so that a state which is kept from agents knows
+/// that one of them reads it (DEBUGRUN-082).
 fn answer(agent: CommandOrigin, request: AutomationRequest, app: &mut App) -> AutomationResponse {
+    CommandDispatcher::run_for(app, agent, |agent_app| answer_now(request, agent_app))
+}
+
+/// Answers `request`, once the agent is behind what happens.
+fn answer_now(request: AutomationRequest, app: &mut App) -> AutomationResponse {
     match request {
         AutomationRequest::ListCommands => {
             let names_on = AgentPermissions::names_on(app);
@@ -44,7 +50,7 @@ fn answer(agent: CommandOrigin, request: AutomationRequest, app: &mut App) -> Au
                 return AutomationResponse::CommandRun { outcome: RunOutcome::Failed { message } };
             }
             let arguments: CommandArguments = arguments.into_iter().collect();
-            let outcome = CommandDispatcher::run_for(app, agent, |agent_app| CommandDispatcher::run(registered.id, &arguments, agent_app));
+            let outcome = CommandDispatcher::run(registered.id, &arguments, app);
             AutomationResponse::CommandRun { outcome: run_outcome(outcome, app) }
         }
         AutomationRequest::ListStates => AutomationResponse::States {
@@ -127,7 +133,7 @@ fn describe_command(command: &Command, names_on: &BTreeSet<&'static str>) -> Com
 /// Returns the automation outcome of a command run that ended with `outcome`.
 fn run_outcome(outcome: CommandOutcome, app: &App) -> RunOutcome {
     match outcome {
-        CommandOutcome::Completed => RunOutcome::Completed { status_message: StatusMessage::text(app).to_string() },
+        CommandOutcome::Completed => RunOutcome::Completed { status_message: StatusMessage::text_for_reader(app).to_string() },
         CommandOutcome::Started { operation } => RunOutcome::Started { operation },
         CommandOutcome::Asked { question } => RunOutcome::Asked {
             question,

@@ -795,3 +795,25 @@ fn answer_request_when_the_command_asks_should_say_that_a_question_is_open() {
     assert!(message.contains(&question.to_string()) && message.contains("shell.question") && message.contains("window.answer-question"), "{message}");
     assert_eq!(*origins.borrow(), [CommandOrigin::Agent(None)]);
 }
+
+/// Covers DEBUGRUN-082, OUTPUT-063 and CONTAINERS-103 at the place that answers agents: a state is read for the agent that asks, so a state can keep back what
+/// that agent may not read. Afterwards nobody is behind what happens.
+#[test]
+fn answer_request_when_a_state_is_read_should_read_it_for_the_agent() {
+    // Arrange
+    let context = TestAppContext::single();
+    let read_for: Rc<RefCell<Vec<CommandOrigin>>> = Rc::default();
+    let noted = Rc::clone(&read_for);
+    let reader = Rc::new(move |app: &gpui::App| {
+        noted.borrow_mut().push(CommandDispatcher::origin(app));
+        Value::Null
+    });
+    context.update(|app| StateRegistry::register(app, "test.reader", "Who reads.", reader)).expect("the id is new");
+
+    // Act
+    context.update(|app| answer_request(read_part("test.reader", None, None), app));
+
+    // Assert
+    assert_eq!(*read_for.borrow(), [CommandOrigin::Agent(None)]);
+    assert_eq!(context.read(CommandDispatcher::origin), CommandOrigin::Rustide);
+}

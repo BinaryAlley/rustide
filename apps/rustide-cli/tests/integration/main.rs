@@ -40,4 +40,5 @@ mod task_list_over_mcp;
 mod test_places_over_mcp;
 mod tests_over_mcp;
 mod undo_redo_over_mcp;
+mod withheld_searches_over_mcp;
 mod workbench_over_mcp;
