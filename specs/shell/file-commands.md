@@ -147,7 +147,8 @@ in MAINWIN-003, recovered from the toolbar separators, and Customer.cs stands in
 - **FILECMD-031** — Save All is enabled whenever a solution or a document is open, also when nothing has unsaved changes
   (inferred from the capture: enabled with a solution open and no document open; whether the solution itself had
   unsaved changes cannot be seen). With neither open it is disabled (inferred). With nothing to save, running it writes
-  nothing and shows no message (inferred).
+  nothing and shows no message (inferred). *Revised (observed 2026-12-24)*: it is always enabled, also with neither a
+  solution nor a document open.
 
 ### Both save commands
 
@@ -316,7 +317,7 @@ Sizes are image pixels at 100% display scaling (inferred). Colors are in `dark.m
 ## Edge cases
 
 - **No solution and no document open**: New Project and Open File are enabled; both save buttons are disabled
-  (inferred).
+  (inferred). *Revised (observed 2026-12-24)*: Save All is enabled (FILECMD-031).
 - **Only background documents changed**: Save Selected Items follows FILECMD-023 and does not save them; Save All does.
 - **Solution Explorer focused with nothing selected**: the command applies to nothing and is disabled (inferred).
 - **A changed file is selected in Solution Explorer while another changed document is active**: with the focus in

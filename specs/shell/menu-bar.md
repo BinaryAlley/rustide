@@ -92,6 +92,21 @@ The File menu names the active document in some items; this spec writes it as Cu
 - **MENUBAR-019** — A submenu opens when the pointer rests on its parent row, or when the row is clicked (inferred:
   standard menu behavior; the delay was not observed).
 
+### Rows that come and go
+
+- **MENUBAR-052** — **Rows that are left out.** Some rows are there only in some situations (observed 2026-12-24);
+  MENUBAR-021, MENUBAR-024, MENUBAR-030 and MENUBAR-055 say which. All others stay and are disabled when they cannot be
+  used.
+  - The rows about a file or a project go by what is selected in the window that has the focus, not only by the active
+    document (observed). With the focus in Solution Explorer they go by its selection, also while a document is open
+    behind it (inferred).
+  - A submenu row that is left out takes its submenu with it.
+  - A separator stands only between two rows that are there: a menu never begins or ends with one, and never has two
+    next to each other (decision).
+  - The command of a row that is left out still exists (AGENTS.md rule 22). Run by its shortcut or by an agent where it
+    cannot do anything, it does nothing and fails with the reason; one that is not implemented says so (decision).
+  - The state `shell.menus` has the same rows as the drawn menu: a row that is left out is not in it (decision).
+
 ### File menu
 
 - **MENUBAR-020** — The File menu contains, in this order (icon described in brackets; "▸" marks a submenu arrow;
@@ -129,7 +144,12 @@ The File menu names the active document in some items; this spec writes it as Cu
   and are disabled (inferred). *Revised (2026-12-18):* item 8's label and when it is enabled are FILECMD-023 and
   FILECMD-025 in [file-commands.md](file-commands.md): it can also name an item selected in Solution Explorer, and reads
   "Save Selected Items" for several items or none. It is enabled for an unchanged active document too. Item 10, Save
-  All, is enabled as FILECMD-031 says.
+  All, is enabled as FILECMD-031 says. *Revised (observed 2026-12-24)*: the other rows go by what is open:
+  - row 5, Add ▸, is there only while a solution is open;
+  - row 6, Close, row 9, Save ... As, row 11, Page Setup, and row 12, Print, are always there, and disabled while no
+    document is active;
+  - row 7, Close Solution, is always there, and disabled while no solution is open;
+  - all other rows stay as they are, whatever is open.
 - **MENUBAR-022** — The Open submenu contains, in this order:
 
   | Row | Label | Shortcut | Icon |
@@ -151,7 +171,20 @@ The File menu names the active document in some items; this spec writes it as Cu
   highlighted (MENUBAR-014). Labels in brackets stand for a product name that Rustide must not use (AGENTS.md rule 19;
   see open question 3); the row's place and purpose are recorded instead. **Rows 6 and 10 of the capture are left out**:
   Team Explorer and the chat window of a coding assistant belong to Microsoft's services; Rustide has the Git windows
-  and works with agents through MCP (operator, 2026-12-18). The other rows keep their numbers.
+  and works with agents through MCP (operator, 2026-12-18). The other rows keep their numbers. *Revised (observed
+  2026-12-24)*:
+  - **Row 8 is left out too**: Rustide has no database tools (decision). It stays in the table as a record of the
+    capture.
+  - Rows 1 and 2, Open and Open With, are there only while a document is active or, with the focus in Solution Explorer,
+    while a file is selected there (observed for a document; inferred for a selected file). With the focus in Solution
+    Explorer and a project selected they are not there.
+  - Row 22, Find Results ▸, is there only once there are results (inferred): MENUBAR-055.
+  - Row 27, Navigate Backward, is disabled without a solution and without a document (observed): the navigation history
+    is empty then.
+  - Row 32, Property Pages, is enabled only while a project is selected in Solution Explorer and the focus is there
+    (observed; that the focus counts is inferred).
+  - Row 26, All Windows, is disabled in every situation that was observed.
+  - All other rows are the same in every situation.
 
   | Row | Label | Shortcut | Icon |
   |---|---|---|---|
@@ -201,6 +234,40 @@ The File menu names the active document in some items; this spec writes it as Cu
   shortcut, shows that tool window, also after the user has closed it (public documentation; see DOCK-025).
 - **MENUBAR-027** — Row 3, **Solution Explorer** (Ctrl+W, S), shows Solution Explorer. It is the way back to Solution
   Explorer after it has been closed with its close button, its window position menu or Shift+Esc (DOCK-025).
+- **MENUBAR-053** — **Other Windows** holds one row for each further tool window that Rustide has or plans, in the order
+  observed on 2026-12-24, in one group:
+
+  | Row | Label | Shortcut | Icon | Command |
+  |---|---|---|---|---|
+  | 1 | Containers | Ctrl+K, Ctrl+O | the window's (CONTAINERS-001) | `view.containers` |
+  | 2 | Code Coverage | | the window's (MENUBAR-050) | `view.code-coverage` |
+
+  Code Coverage is listed and red until its window exists (NOTDONE-001). The product's other rows are left out: they
+  belong to a vendor, a cloud service, an extension, or a language or tool that Rustide does not have (decision).
+- **MENUBAR-054** — **Toolbars** holds one row for each toolbar, in alphabetical order, then a separator and
+  "Customize...". The rows have no icons and no shortcuts. A toolbar that is shown has a check mark in the icon column
+  (observed 2026-12-24):
+
+  | Row | Label | Toolbar | Command |
+  |---|---|---|---|
+  | 1 | Debug | the controls of a debug session (DEBUGRUN-010) | `view.toolbar-debug` |
+  | 2 | Standard | all other controls of the toolbar row that Rustide has (MAINWIN-012) | `view.toolbar-standard` |
+  | 3 | Text Editor | the buttons for the editor (MAINWIN-013), not implemented yet and so red | `view.toolbar-text-editor` |
+  | — | | | |
+  | 4 | Customize... | the same row as in the Tools menu (MENUBAR-033), red | `tools.customize` |
+
+  - Standard is shown at first (observed). Choosing its row hides the toolbar and takes the check mark away, choosing it
+    again brings both back (inferred). While it is hidden, the state `shell.toolbar` does not list its controls
+    (decision).
+  - Debug is there only during a debug session (DEBUGRUN-010). Outside one its row has no check mark (observed) and is
+    disabled (decision). During one it has a check mark, and choosing it hides and shows the controls as for Standard
+    (inferred).
+  - Toolbars of the product for tools that Rustide does not have are left out (decision).
+  - A right click on the toolbar row opens the same menu at the pointer (observed).
+- **MENUBAR-055** — **Find Results** holds one row for each window with results that is open (FINDFILES-073), in the
+  order of their numbers, with the window's title as its label. Choosing a row shows that window: it runs
+  `find-in-files.show-results` with the window's number (decision; the submenu was not observed). Before the first
+  search, and after the last of these windows was closed, the submenu row is not in the View menu (inferred).
 
 ### Edit menu
 
@@ -270,7 +337,17 @@ The File menu names the active document in some items; this spec writes it as Cu
     Delete needs no selection, since it then takes the character after the caret; in a text field it is disabled while
     the field is empty (inferred).
   - The rows of MENUBAR-031 are enabled while the active document is one the text editor shows (inferred).
-  - With no document open and no text field focused, all rows with a command are disabled (inferred).
+  - With no document open and no text field focused, all rows with a command are disabled (inferred). *Revised (observed
+    2026-12-24)*: this holds for the rows that stay, except where the focused window offers a command as said above.
+    While no document is active these rows are left out (MENUBAR-052): row 3, Go To Base; row 11, Show Clipboard
+    History; row 12, Duplicate; row 15, Insert File As Text; and rows 18 to 24, from Outlining on. What is left is Go To
+    and Find and Replace; the four rows of Undo and Redo; Cut, Copy, Paste and Delete; Select All; Advanced and
+    Bookmarks.
+  - *Revised (observed 2026-12-24)*: while a document is active those rows stay, also with the focus in a tool window
+    (inferred).
+  - *Revised (observed 2026-12-24)*: with the focus in Solution Explorer and only projects selected, there is no row Copy,
+    and row 13 reads "Remove" and does what Remove does there (FILEOP-006, FILEOP-008). For any other selection the four
+    rows stay, and those that the selected items do not have are disabled (inferred).
 
   An agent that names a document by its path runs these commands on that document, wherever the focus is.
 - **MENUBAR-031** — **Submenus.** They hold these rows, in this order, with "—" for a separator (observed, with a C#
@@ -367,7 +444,8 @@ The File menu names the active document in some items; this spec writes it as Cu
   | Test | Toggle Coverage Marks, with a check mark while they are on | | as in that spec | `code-coverage.toggle-marks` |
   | Test | Clear Coverage Results | | as in that spec | `code-coverage.clear` |
 
-  The first stands in its alphabetical place among the rows of that submenu (decision). The other two are a group of
+  The first stands in its alphabetical place among the rows of that submenu (decision). *Revised (observed 2026-12-24)*:
+  that submenu is not alphabetical; the row stands after Containers (MENUBAR-053). The other two are a group of
   their own at the end of the Test menu (decision, operator asked; the extension has them in the Tools menu, capture).
   The other rows of both menus are not captured.
 
@@ -421,18 +499,21 @@ sizes are image pixels. Colors are single-pixel samples (System.Drawing GetPixel
 - View menu rows for tool windows Rustide does not have yet are shown disabled or marked unsupported, never as working
   items (AGENTS.md rule 30).
 - Which View menu rows are disabled depends on context: in the capture All Windows, Navigate Forward and Property
-  Pages were disabled; when each becomes enabled was not observed.
+  Pages were disabled. Property Pages is enabled for a selected project (MENUBAR-024); when All Windows is enabled was
+  not observed.
+- Going from one situation to another while a menu is open: not observed. The menu that is open stays as it was opened
+  (decision).
 
 ## Out of scope
 
-- The contents of every other top-level menu and of the New, Add, Recent Files,
-  Move into, Find Results, Other Windows and Toolbars submenus, and of the Edit menu's submenu with the repeated edit.
+- The contents of every other top-level menu and of the New, Add, Recent Files and Move into submenus, and of the Edit
+  menu's submenu with the repeated edit.
 - What each File menu command does, what each View menu command does beyond showing a tool window (MENUBAR-026), and
   what the Edit menu rows without a command do.
 - Menu customization.
 
 Not visible in the captures: the other menus' contents; mouse hover on a top-level item while no menu is open;
-access key underlines inside a drop-down; the View menu's submenus open.
+access key underlines inside a drop-down; the submenu of Find Results open.
 
 ## Open questions
 
@@ -449,7 +530,7 @@ access key underlines inside a drop-down; the View menu's submenus open.
 3. Row 8's label contains a database product name (rule 19); rows 4, 5 and the "Git" menu use the name of the Git
    version control tool, which the strip already uses (MENUBAR-001). Please confirm which of these labels Rustide may
    use and record our names in docs/feature-names.md. *Answered for row 6, Team Explorer (operator, 2026-12-18):* it is
-   left out (MENUBAR-024).
+   left out (MENUBAR-024). *Row 8 needs no name any more (2026-12-24):* it is left out (MENUBAR-024).
 4. Please capture the Find Results, Other Windows and Toolbars submenus open.
    **Observed 2026-12-24:** Two of the three, opened from the View menu with a C# document active.
    - **Other Windows:** Command Window (Ctrl+W, A), Data Sources (Shift+Alt+D); separator; Load Test Runs; separator; a
@@ -468,7 +549,7 @@ access key underlines inside a drop-down; the View menu's submenus open.
    - **Find Results** was not in the View menu at all. No search had been run in this session, so the row probably comes
      with the first results (inferred); a search was not run, because it would change what the operator's search window
      remembers. That submenu stays open.
-   *Differs from MENUBAR-024*, where row 22 is always there.
+   *Differs from MENUBAR-024*, where row 22 is always there. *Now in* MENUBAR-024 and MENUBAR-053 to MENUBAR-055.
 5. (Observed, 2026-12-18: with no solution open the product's menu strip has no Build and no Test menu.) The capture
    shows the View menu with a code document active. Which rows change with no solution or no document open (for example
    Open and Open With...)?
@@ -494,7 +575,10 @@ access key underlines inside a drop-down; the View menu's submenus open.
    solution the menu strip has no Build and no Test menu, as seen before. Captures 2026-12-24-00-42-19.png (document),
    2026-12-24-00-43-17.png, 2026-12-24-00-43-21.png and 2026-12-24-00-43-25.png (no document), 2026-12-24-00-43-55.png,
    2026-12-24-00-43-59.png and 2026-12-24-00-44-03.png (no solution).
-   *Differs from MENUBAR-021* only in the wording for a selected project, which FILECMD-023 already covers.
+   *Differs from MENUBAR-021* only in the wording for a selected project, which FILECMD-023 already covers. *Now in*
+   MENUBAR-021, MENUBAR-024, MENUBAR-030 and MENUBAR-052. Two things are not taken over yet: the menu strip without Build
+   and Test (MENUBAR-001), and that Save was enabled for a selected project, while FILECMD-023 asks for unsaved changes
+   (whether the project had any was not noted).
 6. The Edit menu capture shows Ctrl+E, V for Duplicate; Rustide has Ctrl+D, from the public list of default shortcuts
    (EDITOR-106). Which one should Rustide have, or both? Default: both, and the menu shows Ctrl+E, V
    (MENUBAR-029).
@@ -502,3 +586,5 @@ access key underlines inside a drop-down; the View menu's submenus open.
    Carets first, since Rustide has commands for them (MENUBAR-031). *Answered (observed, 2026-12-19):* MENUBAR-031.
 8. Which name should the submenu of row 22 have? Default: "Repeated Edit Suggestions" (MENUBAR-032).
 9. Which name should row 5 of the Tools menu have? Default: "Database Server" (MENUBAR-033).
+10. Does a toolbar that was hidden stay hidden after a restart? Not observed. Default: until this is answered, Standard is
+    shown again at each start (MENUBAR-054).
