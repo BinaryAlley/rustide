@@ -16,6 +16,9 @@ use crate::{
     docking_commands::CLOSE_BUTTON_AFFECTS_ACTIVE_TOOL_WINDOW_ONLY, dot_grip, icon, pin::Pin, to_color,
 };
 
+/// What gpui calls the kind of desktop that moves a window only when the program asks for it at a press.
+const X11: &str = "X11";
+
 /// The width of the title bar buttons of a tool window.
 const TITLE_BUTTON_WIDTH: f32 = 16.0;
 
@@ -192,6 +195,8 @@ fn render_title_bar(bar: TitleBar, on_press: Option<HandlePress>, theme: &Theme,
             }
             if let Some(on_press) = &on_press {
                 on_press(id, DragHandle::TitleBar, event, press_window, press_app);
+            } else if place == FramePlace::Floating && is_move_asked_for(press_app.compositor_name()) {
+                press_window.start_window_move();
             }
         })
         .on_mouse_down(MouseButton::Right, move |_, _, press_app| run_for(POSITION_MENU, id, press_app))
@@ -287,3 +292,13 @@ fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: Too
         .child(div().relative().flex_1().h_full().child(div().absolute().top_0().left_0().right_0().h(px(1.0)).bg(line)))
         .into_any_element()
 }
+
+/// Returns whether a press on the title bar of a floating window has to ask the kind of desktop that gpui calls `desktop` for the move. Windows takes the area
+/// of the title bar for its own and moves the window by itself.
+fn is_move_asked_for(desktop: &str) -> bool {
+    desktop == X11
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/tool_window_frame.rs"]
+mod tests;
