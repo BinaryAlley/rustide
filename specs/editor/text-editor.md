@@ -156,11 +156,10 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   commits, a new file, also once it is staged, an ignored file, and a file Git cannot read (decision). It fits the
   captures, where a yellow outline stood beside lines just typed although "Git changes" was chosen (inferred). When the
   file gets a committed version, or loses it, the marks change by themselves.
-- **EDITOR-135** — **Until Rustide reads committed files from Git** (GITLINK-030), every file is treated as in
-  EDITOR-134, and this is shown: in the options window the choice "Git changes" has its label in the not-implemented red
-  with the note "Compares with the saved file for now.", and the editor's state says both `changeTrackingMode`, the
-  setting, and `changesComparedWith`, `lastCommit` or `file`, what the marks really show (AGENTS.md rules 30 and 61;
-  decision). The default stays `git` all the time, so that nothing has to be changed later.
+- **EDITOR-135** — **What the marks really compare with is said.** The Git feature gives the marks of "Git changes"
+  (GITLINK-030). While it has not answered yet, and in a Rustide without it, every file is treated as in EDITOR-134. The
+  editor's state says both `changeTrackingMode`, the setting, and `changesComparedWith`, `lastCommit` or `file`, what
+  the marks really show (AGENTS.md rules 30 and 61; decision). The default is `git`.
 - **EDITOR-009** — Clicking in the selection margin (between the line numbers and the text) selects that whole line;
   dragging there selects consecutive lines (public documentation: options page, "Selection margin"). The setting
   `editor.selection-margin`, on by default, says whether the margin is there (OPTEDITOR-001). Without it the outlining
