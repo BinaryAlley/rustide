@@ -1,7 +1,8 @@
 # Builds and tests Rustide for Linux inside a container, and puts the Linux binaries in bin/linux-x64/<configuration>/:
 # rustide, rustide-cli, the language host (host/), the exported icons (assets/icons/) and the debugger (netcoredbg/).
 # The same files are packed in bin/linux-x64/rustide-linux-x64-<configuration>.tar.gz, which keeps the executables'
-# permissions: copy it to a Linux machine, unpack it with `tar -xzf`, and run rustide/rustide there. The language host
+# permissions: copy it to a Linux machine, unpack it with `tar -xzf`, and run rustide/rustide there. It adds itself, with its
+# icon from assets/icons/application/, to the application menu of the user (MAINWIN-050). The language host
 # needs a .NET runtime on that machine, found as `dotnet` on the PATH or named by RUSTIDE_DOTNET.
 #     .\build\build-linux.ps1                                  # debug, with tests
 #     .\build\build-linux.ps1 -Configuration Release
