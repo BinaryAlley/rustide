@@ -12,33 +12,45 @@ use crate::{SolutionExplorer, explorer_tree::ExplorerTree, shown_tree::ShownTree
 /// the solution. With more it takes tens of milliseconds, so that the background does it.
 const MOST_EXPANDED_AT_ONCE: usize = 500;
 
-/// The rows of a later snapshot of the solution, while they are built in the background. Dropping it gives them up.
+/// The rows of a later snapshot of the solution, while they are built in the background, and the snapshot that comes after it. Dropping it gives up both.
+///
+/// The rows are shown even when the solution has changed again by the time they are complete. Otherwise a solution that changes faster than rows are built, as
+/// while it loads, would show nothing until it stops.
 #[derive(Debug)]
 pub(crate) struct TreeFollowing {
     /// The snapshot that the rows are built for.
     tree: Arc<SolutionTree>,
-    /// Builds them and shows them.
+    /// The latest of the snapshots that came since, if any. It is followed next, and those between the two never.
+    next: Option<Arc<SolutionTree>>,
+    /// Builds the rows and shows them.
     _task: Task<()>,
 }
 
 impl SolutionExplorer {
     /// Shows `tree`, a later snapshot of the solution shown, in place of the one before: at once, or when many nodes are expanded as soon as its rows are built
-    /// (SETREE-044). The rows of a snapshot before it that are still being built are given up.
+    /// (SETREE-044). When the rows of a snapshot before it are still being built, that comes first.
     pub(crate) fn follow_tree(&mut self, tree: Arc<SolutionTree>, context: &mut Context<'_, Self>) {
-        let Some(full_tree) = &mut self.full_tree else { return };
-        let latest = self.following.as_ref().map_or_else(|| full_tree.solution_tree(), |following| &following.tree);
+        let Some(full_tree) = &self.full_tree else { return };
+        let latest = self.following.as_ref().map_or_else(|| full_tree.solution_tree(), |following| following.next.as_ref().unwrap_or(&following.tree));
         if Arc::ptr_eq(&tree, latest) {
             return;
         }
-        if full_tree.expansion().listed_count() > MOST_EXPANDED_AT_ONCE {
-            self.start_following(tree, context);
+        if full_tree.expansion().listed_count() <= MOST_EXPANDED_AT_ONCE {
+            self.following = None;
+            self.show_followed(tree, ExplorerTree::follow, context);
             return;
         }
-        self.following = None;
-        self.show_followed(tree, ExplorerTree::follow, context);
+        match &mut self.following {
+            Some(following) => {
+                if let Some(left_out) = following.next.replace(tree) {
+                    drop_in_background(left_out, context);
+                }
+            }
+            None => self.start_following(tree, context),
+        }
     }
 
-    /// Builds the rows of `tree` in the background, in place of those that were being built.
+    /// Builds the rows of `tree` in the background.
     fn start_following(&mut self, tree: Arc<SolutionTree>, context: &mut Context<'_, Self>) {
         let Some(full_tree) = &mut self.full_tree else { return };
         let expansion = full_tree.begin_following();
@@ -52,21 +64,26 @@ impl SolutionExplorer {
                 tracing::debug!("the Solution Explorer was gone before its tree followed the solution");
             }
         });
-        self.following = Some(TreeFollowing { tree, _task: task });
+        self.following = Some(TreeFollowing { tree, next: None, _task: task });
         context.notify();
     }
 
-    /// Shows `rows`, which were built in the background. When so much was expanded or collapsed meanwhile that it is not listed, they are built again.
+    /// Shows `rows`, which were built in the background, and follows the latest snapshot that came meanwhile. When so much was expanded or collapsed meanwhile
+    /// that it is not listed, the rows are of no use, and the latest snapshot is followed in their place.
     fn finish_following(&mut self, rows: VisibleRows, context: &mut Context<'_, Self>) {
-        let Some(TreeFollowing { tree, .. }) = self.following.take() else {
+        let Some(TreeFollowing { tree, next, .. }) = self.following.take() else {
             drop_in_background(rows, context);
             return;
         };
-        if self.full_tree.as_ref().is_some_and(ExplorerTree::lists_changes) {
+        let latest = if self.full_tree.as_ref().is_some_and(ExplorerTree::lists_changes) {
             self.show_followed(tree, |full_tree, _| full_tree.finish_following(rows), context);
+            next
         } else {
             drop_in_background(rows, context);
-            self.start_following(tree, context);
+            Some(next.unwrap_or(tree))
+        };
+        if let Some(latest) = latest {
+            self.follow_tree(latest, context);
         }
     }
 
@@ -96,3 +113,7 @@ impl SolutionExplorer {
         self.refresh_sources(context);
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/tree_following.rs"]
+mod tests;

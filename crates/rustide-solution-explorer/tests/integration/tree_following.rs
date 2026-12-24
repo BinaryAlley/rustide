@@ -135,33 +135,34 @@ fn follow_when_few_nodes_are_expanded_should_show_the_new_rows_at_once() {
     assert_eq!(seen.last(), Some(&(vec!["Added1"], vec!["Added1"], Some(false))));
 }
 
-/// Covers SETREE-044 and AGENTS.md rule 25: rows that the solution has left behind are given up.
+/// Covers SETREE-044 and AGENTS.md rule 25: rows that are being worked out are shown although the solution has changed again, those of the change follow, and
+/// the two are never mixed.
 #[test]
-fn follow_when_the_solution_changes_again_meanwhile_should_never_show_what_is_no_longer_there() {
-    let mut were_first_rows_shown = BTreeSet::new();
+fn follow_when_the_solution_changes_again_meanwhile_should_show_the_first_rows_and_then_the_latest() {
+    let mut did_solution_go_ahead = BTreeSet::new();
     for seed in 0..20 {
         // Arrange
         let shell = shell_with_everything_expanded(seed).expect("the shell can be set up");
         add_until_in_solution(&shell, "Added1");
-        let mut shown = added_in_rows(&shell.state());
-        let mut shown_at_any_time = shown.clone();
+        let mut shown = vec![added_in_rows(&shell.state())];
+        let mut was_ahead = false;
         change_library(&shell, &["Added2/New.cs"]);
 
         // Act
         shell.at_each_step(|state| {
             let now = added_in_rows(state);
-            if now != shown {
-                assert_eq!(now, added_in_solution(&shell), "seed {seed}: the new rows are those of the latest tree");
-                shown.clone_from(&now);
-                shown_at_any_time.extend(now);
+            was_ahead |= now.is_empty() && added_in_solution(&shell) == ["Added2"];
+            if shown.last() != Some(&now) {
+                shown.push(now);
             }
         });
 
         // Assert
-        assert_eq!((shown, is_following(&shell.state())), (vec!["Added2"], Some(false)), "seed: {seed}");
-        were_first_rows_shown.insert(shown_at_any_time.contains(&"Added1"));
+        shown.retain(|rows| !rows.is_empty());
+        assert_eq!((shown, is_following(&shell.state())), (vec![vec!["Added1"], vec!["Added2"]], Some(false)), "seed: {seed}");
+        did_solution_go_ahead.insert(was_ahead);
     }
-    assert!(were_first_rows_shown.contains(&false), "in some cases the first rows were not complete yet");
+    assert!(did_solution_go_ahead.contains(&true), "in some cases the solution changed before the first rows were complete");
 }
 
 /// Covers SETREE-044: what is expanded, collapsed and selected while the rows are worked out shows at once and stays.
