@@ -23,6 +23,9 @@ public sealed class TestProgramTests(TestedSolution solution) : IClassFixture<Te
     [Fact]
     public async Task Discover_WhenTheSolutionIsBuilt_ShouldNameTheTestsOfEveryTestProjectAndRunNone()
     {
+        // Arrange: another test of this class may have run the slow test before.
+        File.Delete(solution.SlowTestIdPath);
+
         // Act
         TestReport report = await TestProgram.DiscoverAsync(solution.SolutionPath);
 
