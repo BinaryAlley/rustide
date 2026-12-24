@@ -40,6 +40,7 @@ mod grouped_results;
 mod horizontal_scroll_bar;
 mod inheritance_margin;
 mod inheritance_menu;
+mod invisible_characters;
 mod kept_view;
 mod language_support;
 mod line_spacing;
@@ -73,6 +74,7 @@ mod text_drop;
 mod text_editor;
 mod text_room;
 mod unnecessary_code;
+mod white_space_marks;
 
 pub use editor_view::EditorView;
 pub use embedded_editor::{EmbeddedEditor, EmbeddedStrip, EmbeddedStripContent};

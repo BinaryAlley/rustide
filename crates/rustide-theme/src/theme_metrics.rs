@@ -255,6 +255,10 @@ pub struct ThemeMetrics {
     pub editor_guide_dash: LogicalPixels,
     /// The gap between structure guide dashes.
     pub editor_guide_gap: LogicalPixels,
+    /// The width and height of the dot that marks a space (INVISCHAR-001).
+    pub editor_space_dot: LogicalPixels,
+    /// How far the head of the arrow that marks a tab reaches to each side (INVISCHAR-001).
+    pub editor_tab_arrow_head: LogicalPixels,
     /// The width of the caret.
     pub editor_caret_width: LogicalPixels,
     /// The thickness of the border of the box around the caret's line.

@@ -29,6 +29,7 @@ mod error;
 #[path = "../tests/fixtures/fixtures.rs"]
 pub mod fixtures;
 mod indentation_provider;
+mod invisible_characters;
 mod line_blocks;
 mod line_measuring;
 mod line_spacing;
@@ -92,6 +93,7 @@ pub use editor_model::{CommentAction, DiscardedSteps, EditorModel, LetterCase};
 pub use editor_settings::{EditorSettings, Indentation};
 pub use error::EditorError;
 pub use indentation_provider::IndentationProvider;
+pub use invisible_characters::InvisibleCharacters;
 pub use line_measuring::LineMeasuring;
 pub use line_spacing::LineSpacing;
 pub use line_widths::LineWidths;

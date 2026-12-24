@@ -20,6 +20,7 @@ use crate::{
     go_to_line::register_go_to_line,
     horizontal_scroll_bar::HORIZONTAL_SCROLL_BAR_LOCATION,
     inheritance_margin::register_inheritance_margin,
+    invisible_characters::register_white_space_command,
     language_support::{data_file_contents, has_slash_line_comments, is_brace_language, is_data_file},
     navigation_bar::register_navigation_bar,
     peek_definition::register_peek_definition,
@@ -119,6 +120,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_symbol_information(app)?;
     register_inheritance_margin(app)?;
     register_unnecessary_code(app)?;
+    register_white_space_command(app)?;
     register_go_to_line(app)?;
     register_split_editor(app)?;
     register_editor_context_menu(app)?;

@@ -146,6 +146,7 @@ fn options_page_when_it_is_shown_should_mark_the_rows_without_a_setting_as_not_i
             "editor.sticky-scroll",
             "editor.maximum-sticky-lines",
             "editor.sticky-lines-to-prefer",
+            "editor.view-white-space",
             "editor.brace-pair-colorization",
             "editor.surround-selections",
             "editor.selection-margin",

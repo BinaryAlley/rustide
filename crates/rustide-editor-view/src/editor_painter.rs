@@ -15,6 +15,7 @@ use crate::{
     change_tracking::{FrameChangeMark, ScrollBarChangeMark},
     editor_frame::{CollapsedBox, EditorFrame, FrameOutline, FrameRectangle, FrameRow},
     editor_geometry::{EditorGeometry, mark_top, vertical_thumb},
+    white_space_marks::{WhiteSpaceMark, WhiteSpaceMetrics, paint_white_space},
 };
 
 /// Everything a frame needs to be painted.
@@ -33,6 +34,10 @@ pub(crate) struct EditorPaint {
     pub(crate) text_colors: Vec<(usize, Range<usize>, ThemeColor)>,
     /// The columns whose text is faded, each with the number of its line, none over another (SYNTAX-090).
     pub(crate) faded: Vec<(usize, Range<usize>)>,
+    /// The marks of the spaces and tabs (INVISCHAR-001).
+    pub(crate) white_space: Vec<WhiteSpaceMark>,
+    /// The sizes of these marks at the zoom.
+    pub(crate) white_space_metrics: WhiteSpaceMetrics,
     /// The marks in the vertical scroll bar, from their top to their bottom, in the order in which they are painted.
     pub(crate) scroll_bar_marks: Vec<ColoredMarks<Range<f32>>>,
     /// The change marks beside added, changed and deleted lines (EDITOR-007, EDITOR-133).
@@ -186,6 +191,7 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
         window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| paint_marks(paint, &at, window));
         window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| {
             paint_rows(paint, &at, window, app);
+            paint_white_space(&paint.white_space, paint.white_space_metrics, colors, &at, window);
             paint_hints(paint, &at, window, app);
             paint_guides(paint, &at, window);
         });

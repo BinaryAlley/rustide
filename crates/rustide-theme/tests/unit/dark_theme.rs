@@ -1179,6 +1179,21 @@ fn dark_theme_when_called_should_give_the_levels_of_brackets_colors_of_their_own
     }
 }
 
+/// Covers THEMEDARK-595 and INVISCHAR-001: the marks of white space can be seen on the editor's background, but stay behind all text, and the arrow of a tab
+/// is larger than the dot of a space.
+#[test]
+fn dark_theme_when_called_should_draw_white_space_darker_than_text() {
+    // Arrange
+    let theme = dark_theme();
+    let colors = &theme.colors;
+
+    // Assert
+    assert_eq!(colors.white_space_mark.to_rgba(), 0x5A5A_5AFF, "THEMEDARK-595");
+    assert!(colors.white_space_mark.brightness() > colors.editor_surface.brightness().saturating_add(40));
+    assert!(colors.white_space_mark.brightness() < colors.line_number.brightness());
+    assert!(theme.metrics.editor_tab_arrow_head > theme.metrics.editor_space_dot);
+}
+
 /// Covers SYNTAX-085, SYNTAX-090 and THEMEDARK-550: the text of unnecessary code is 67% opaque, which over the editor's background comes near to the measured
 /// colors, as the specification says how near.
 #[test]

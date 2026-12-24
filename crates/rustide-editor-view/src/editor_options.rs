@@ -14,6 +14,7 @@ use crate::{
         INDICATOR_MARGIN, SELECT_SUBWORD_ON_DOUBLE_CLICK, SELECTION_MARGIN, SHOW_CARET_POSITION, SHOW_EDITING_CONTEXT, SHOW_INDENTATION, SHOW_LINE_ENDINGS,
         SHOW_STRUCTURE_GUIDE_LINES, SURROUND_SELECTIONS, TRACK_CHANGES,
     },
+    invisible_characters::VIEW_WHITE_SPACE,
     line_spacing::{LINE_SPACING, LINE_SPACING_NAMES},
     overwrite_mode::SHOW_TYPING_MODE,
     peek_definition::OPEN_DEFINITION_IN_PEEK_VIEW,
@@ -52,6 +53,9 @@ const GENERAL_PAGE: OptionsEntry = OptionsEntry {
         "delimiter",
         "drag",
         "drop",
+        "whitespace",
+        "spaces",
+        "tabs",
     ],
 };
 
@@ -135,7 +139,7 @@ fn sticky_scroll_rows() -> Vec<OptionsItem> {
 /// Returns the rows of the group "Display", from top to bottom.
 fn display_rows() -> Vec<OptionsItem> {
     vec![
-        OptionsItem::Setting(OptionsSetting::planned("View whitespace")),
+        OptionsItem::Setting(OptionsSetting::check_box(&VIEW_WHITE_SPACE, "View whitespace").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::planned("Automatically indent when word wrap is enabled")),
         OptionsItem::Setting(OptionsSetting::planned("View bidirectional text control characters")),
         OptionsItem::Setting(OptionsSetting::planned("View zero-width characters")),

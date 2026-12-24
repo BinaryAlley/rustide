@@ -21,6 +21,7 @@ use rustide_user_interface::{Setting, SettingsRegistry};
 use crate::{
     EditorView,
     editor_geometry::{EditorGeometry, InheritanceMarginPlace},
+    invisible_characters::{VIEW_WHITE_SPACE, shown_by},
     line_spacing::LINE_SPACING,
     overwrite_mode::SHOW_TYPING_MODE,
     selection_count::SHOW_SELECTION_COUNT,
@@ -159,6 +160,8 @@ pub(crate) enum EditorSwitch {
     AutomaticDelimiterHighlighting,
     /// [`BRACE_PAIR_COLORIZATION`].
     BracePairColorization,
+    /// [`VIEW_WHITE_SPACE`].
+    ViewWhiteSpace,
 }
 
 impl EditorSwitch {
@@ -182,6 +185,7 @@ impl EditorSwitch {
         Self::ShowTypingMode,
         Self::AutomaticDelimiterHighlighting,
         Self::BracePairColorization,
+        Self::ViewWhiteSpace,
     ];
 
     /// Returns its setting.
@@ -205,6 +209,7 @@ impl EditorSwitch {
             Self::ShowTypingMode => &SHOW_TYPING_MODE,
             Self::AutomaticDelimiterHighlighting => &AUTOMATIC_DELIMITER_HIGHLIGHTING,
             Self::BracePairColorization => &BRACE_PAIR_COLORIZATION,
+            Self::ViewWhiteSpace => &VIEW_WHITE_SPACE,
         }
     }
 
@@ -303,5 +308,6 @@ impl EditorView {
         }
         let surrounds = settings.is_on(EditorSwitch::SurroundSelections);
         model.set_typing_over_selection(if surrounds { TypingOverSelection::Surrounds } else { TypingOverSelection::Replaces });
+        model.show_invisible_characters(shown_by(settings));
     }
 }

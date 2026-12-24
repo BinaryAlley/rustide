@@ -1489,7 +1489,7 @@ impl EditorView {
                 })
             }
         };
-        let state = with_selection_count(state, self.model());
+        let state = self.with_invisible_characters(with_selection_count(state, self.model()));
         let state = self.with_change_tracking(self.with_fading(self.with_inheritance(self.with_context_menu(state, app))));
         self.with_text_drag(self.with_peek_view(self.with_split(state), app), app)
     }

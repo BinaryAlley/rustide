@@ -188,6 +188,8 @@ pub struct ThemeColors {
     pub editor_text: ThemeColor,
     /// How opaque the text of unnecessary code is, from 0 to 255, whatever its color (THEMEDARK-550).
     pub faded_text_opacity: u8,
+    /// The dots and arrows of visible white space (THEMEDARK-595).
+    pub white_space_mark: ThemeColor,
     /// Line numbers (THEMEDARK-051).
     pub line_number: ThemeColor,
     /// The caret line's number (THEMEDARK-051).

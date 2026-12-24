@@ -19,6 +19,7 @@ mod followed_settings;
 mod go_to_line;
 mod hostile_input;
 mod inheritance_margin;
+mod invisible_characters;
 mod l3_sweep;
 mod language_support;
 mod line_spacing;

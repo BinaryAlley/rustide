@@ -16,9 +16,9 @@ use rustide_text::{
 
 use crate::{
     BracketPair, Brackets, ClassificationMap, ClassificationToUpdate, CopiedText, DisplayRow, EditorError, EditorSettings, Indentation, IndentationProvider,
-    LineMeasuring, LineSpacing, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining, PaneCarets, PreparedChange, ReferenceHints, RegionIndex,
-    SavePoint, Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion, TextToChange, TypingMode, TypingOverSelection,
-    UpdatedClassification, VirtualSpace, ZoomLevel,
+    InvisibleCharacters, LineMeasuring, LineSpacing, LineWidths, Movement, NavigationOutline, OpeningBraceStyle, Outlining, PaneCarets, PreparedChange,
+    ReferenceHints, RegionIndex, SavePoint, Selection, SelectionMode, Selections, StepId, StructureKind, StructureRegion, TextToChange, TypingMode,
+    TypingOverSelection, UpdatedClassification, VirtualSpace, ZoomLevel,
     bracket_pair::{InsertedPair, inserts_closer, wraps_selection},
     caret_navigation::{
         first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_deletion_end, word_left, word_part_around,
@@ -154,6 +154,11 @@ impl EditorModel {
     /// Returns the user's preferences.
     pub const fn settings(&self) -> &EditorSettings {
         &self.settings
+    }
+
+    /// Shows the characters that cannot be seen as `shown` says from now on.
+    pub const fn show_invisible_characters(&mut self, shown: InvisibleCharacters) {
+        self.settings.invisible_characters = shown;
     }
 
     /// Returns how large the text is drawn.
