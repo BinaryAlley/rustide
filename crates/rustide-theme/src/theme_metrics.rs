@@ -652,6 +652,20 @@ pub struct ThemeMetrics {
     pub exception_settings_search_box_width: LogicalPixels,
     /// The text box for the name of a type in Exception Settings (THEMEDARK-642).
     pub exception_settings_name_box_width: LogicalPixels,
+    /// The column Name of the Breakpoints window (THEMEDARK-660, as the four below).
+    pub breakpoints_name_width: LogicalPixels,
+    /// Its column Labels.
+    pub breakpoints_labels_width: LogicalPixels,
+    /// Its column Condition.
+    pub breakpoints_condition_width: LogicalPixels,
+    /// Its column Hit Count.
+    pub breakpoints_hit_count_width: LogicalPixels,
+    /// Its column File.
+    pub breakpoints_file_width: LogicalPixels,
+    /// The search box in the toolbar of the Breakpoints window (THEMEDARK-661).
+    pub breakpoints_search_box_width: LogicalPixels,
+    /// The dialogs of the Breakpoints window (THEMEDARK-662).
+    pub breakpoints_dialog_width: LogicalPixels,
     /// The width and height of a check box in a row of a list with columns (THEMEDARK-641).
     pub list_check_box_size: LogicalPixels,
     /// The space between that box and the text behind it (THEMEDARK-641).

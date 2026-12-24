@@ -1,7 +1,11 @@
 //! Integration tests for [`PathDialog`]: what the operating system's dialog is asked for, and what becomes of the answer (FINDFILES-081, FINDFILES-085,
 //! EDITOR-079, GITBASE-098). gpui's test platform answers, so no dialog opens.
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui::{PathPromptOptions, TestAppContext};
 use rustide_commands::{AgentConnectionId, CommandOrigin};
@@ -134,6 +138,57 @@ fn ask_when_several_want_a_dialog_should_take_each_path_for_its_own() {
         assert_eq!(taken.take(), [(PathBuf::from(format!("Chosen{number}")), origin)]);
     }
     assert_eq!(context.read(CommandDispatcher::origin), CommandOrigin::Rustide);
+}
+
+/// Covers BREAKPOINT-071: the dialog for a new file starts in the given folder, and gives the path that is chosen there once, or nothing when none is.
+#[test]
+fn ask_for_new_file_when_it_is_answered_should_give_the_path_to_its_owner() {
+    for chosen in [Some(PathBuf::from("Shop").join("Kept.json")), None] {
+        // Arrange
+        let context = application();
+        let taken = Taken::default();
+        let taking = Rc::clone(&taken);
+        let mut started_in = None;
+        context.update(|app| {
+            CommandDispatcher::run_for(app, CommandOrigin::User, |origin_app| {
+                PathDialog::ask_for_new_file(origin_app, Path::new("Shop"), "Shop.json", move |path, taking_app| {
+                    taking.borrow_mut().push((path, CommandDispatcher::origin(taking_app)));
+                    Ok(())
+                });
+            });
+        });
+        context.run_until_parked();
+        let is_open = context.did_prompt_for_new_path();
+
+        // Act
+        context.simulate_new_path_selection(|folder| {
+            started_in = Some(folder.to_path_buf());
+            chosen.clone()
+        });
+        context.run_until_parked();
+
+        // Assert
+        assert_eq!((is_open, started_in), (true, Some(PathBuf::from("Shop"))));
+        assert_eq!(taken.take(), chosen.map(|path| (path, CommandOrigin::User)).into_iter().collect::<Vec<_>>());
+        assert_eq!(status(&context), UNTOUCHED);
+    }
+}
+
+/// Covers BREAKPOINT-071 and FINDFILES-085: when the dialog for a new file cannot be opened, the status bar says so.
+#[test]
+fn ask_for_new_file_when_the_dialog_cannot_be_opened_should_say_why() {
+    // Arrange
+    let context = application();
+    context.update(|app| fail_path_dialogs(app, "no portal"));
+
+    // Act
+    context.update(|app| PathDialog::ask_for_new_file(app, Path::new("Shop"), "Shop.json", |_, _| Err("it was taken".to_owned())));
+    context.run_until_parked();
+
+    // Assert
+    let message = status(&context);
+    assert!(message.contains("file") && message.contains("no portal"), "{message:?}");
+    assert!(!context.did_prompt_for_new_path());
 }
 
 /// Covers FINDFILES-085: when the dialog cannot be opened, the status bar says which one and why, in one line, and nothing is taken.
