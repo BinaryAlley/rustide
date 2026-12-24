@@ -19,8 +19,8 @@ const CHANGE: &str = "change";
 
 /// Returns the snapshot with the number `number` of a solution with [`FOLDER_COUNT`] folders. Its only file outside of them is named after `number`.
 fn snapshot(number: usize) -> Arc<SolutionTree> {
-    let folders: String = (0..FOLDER_COUNT).map(|index| format!(r#"<Folder Name="/folder{index}/"><File Path="notes{index}.md" /></Folder>"#)).collect();
-    let text = format!(r#"<Solution>{folders}<File Path="{CHANGE}{number}.md" /></Solution>"#);
+    let folders: Vec<String> = (0..FOLDER_COUNT).map(|index| format!(r#"<Folder Name="/folder{index}/"><File Path="notes{index}.md" /></Folder>"#)).collect();
+    let text = format!(r#"<Solution>{}<File Path="{CHANGE}{number}.md" /></Solution>"#, folders.concat());
     let solution = SolutionFile::parse(Path::new("/solutions/Sample.slnx"), &text).expect("the sample is a valid slnx file");
     Arc::new(SolutionSession::new(solution).build_tree())
 }
