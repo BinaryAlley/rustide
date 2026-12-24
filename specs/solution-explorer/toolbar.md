@@ -51,7 +51,7 @@ does not include.
   | Sync with Active Document | "Sync with Active Document (Ctrl+[, S)" |
   | Collapse All | "Collapse All" |
   | Show All Files | "Show All Files" |
-  | File Nesting | Our own wording that says whether file nesting is on and names the active nesting settings, for example "File nesting: on. Settings: Default". |
+  | File Nesting | Our own wording that says whether file nesting is on and names the active nesting settings, for example "File nesting: on. Settings: Default". While it is off, the wording says only that, and names no settings (observed 2026-12-23). |
   | Properties | "Properties (Alt+Enter)" |
   | Preview Selected Items | "Preview Selected Items" |
 
@@ -61,7 +61,9 @@ does not include.
   when a node that can be refreshed, such as a dependency, is selected.
   *Revised (observed 2026-12-23, question 8):* Refresh is there while a project of the older format or something in its
   References node is selected, and Show All Files stays beside it. For a project of the .NET SDK style, its Dependencies and
-  packages there is no Refresh.
+  packages there is no Refresh. What it does was not observed: it is not implemented yet and marked so (AGENTS.md rule 30).
+- **SETOOL-023** — **Show All Files** is there when nothing is selected (SETOOL-002) and missing while the selected project is
+  still being loaded, as for one that is not loaded (decision).
 
 - **SETOOL-022** — **When the window is too narrow** for all buttons, those that do not fit are left out from the right, and a
   small mark of two light gray triangles pointing right stands at the right end. A click on it opens a bar below, at the
