@@ -117,7 +117,7 @@ The stages are shared by the three specs of this folder.
   |---|---|---|---|
   | Windows ▸ (DEBUGRUN-014) | | | |
   | — New Profile ▸ | | | |
-  | Start; Continue while the session is paused (DEBUGRUN-075) | `debug.start` | F5 | |
+  | Start Debugging; Continue while the session is paused | `debug.start` | F5 | |
   | Start Without Debugging | `debug.start-without-debugging` | Ctrl+F5 | not during a session |
   | Break All | `debug.break-all` | Ctrl+Alt+Break | during a session |
   | Stop Debugging | `debug.stop-debugging` | Shift+F5 | during a session, and while its debugger is being started (DEBUGRUN-085) |
@@ -144,8 +144,10 @@ The stages are shared by the three specs of this folder.
   | — Options... | `debug.options` | | |
   | the startup project's name and "Debug Properties" | `debug.debug-properties` | | |
 
-  The first row of the second group is called as its command is: Start, where the product's row reads "Start
-  Debugging" (decision: one command has one label, and the toolbar calls it Start, STARTBAR-001; open question 7).
+  The row of `debug.start` reads "Start Debugging" without a session and "Continue" while the session is paused (operator's
+  captures, 2026-12-24). While the program starts or runs, the row is dimmed and reads "Start Debugging" (decision; not
+  captured). Only this row has the longer name: the command is called Start everywhere else, as on the toolbar and in its
+  list (STARTBAR-001, STARTBAR-021).
   The last row reads "Debug Properties" alone while there is no startup project (decision). Ctrl+D begins the shortcuts of
   the debugger, here and in DEBUGRUN-014, wherever the focus is. By itself it does nothing: it waits for the second key and
   changes no text (decision of the operator, open question 13).
@@ -156,9 +158,10 @@ The stages are shared by the three specs of this folder.
   - **Icons** (observed; the drawings are ours): New Profile ▸ and Options... a gear; Detach All a red cross; the two rows of
     the profiler a chart with a green triangle; Attach to Process... and Reattach to Process two gears; Debug Dump File two
     sheets; Quick Watch... glasses; Delete All Breakpoints two dots with a red cross; Disable All Breakpoints two rings; the
-    others that have one on the toolbar that one. The other rows, and those that open the other submenus, have none. A row
-    that opens a submenu has no icon in Rustide yet, so New Profile ▸ shows none.
-  - Step Over is enabled there without a session, and the row of the debug properties is in neither (open question 15).
+    others that have one on the toolbar that one. The other rows, and those that open the other submenus, have none. The
+    icon of New Profile ▸ is that of a row that opens a submenu (MENUBAR-056).
+  - Step Over is enabled there without a session (DEBUGRUN-021), and the row of the debug properties is in neither; it
+    stays (open question 15).
 
 - **DEBUGRUN-014** (stage 1, as above) — **Windows ▸** during a session holds (observed): Breakpoints (Ctrl+D, B),
   Exception Settings (Ctrl+Alt+E), Output, Show Diagnostic Tools (Ctrl+Alt+F2); Tasks (Ctrl+Shift+D, K), Parallel Stacks
@@ -178,7 +181,9 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-020** (stage 1) — **Start Debugging** builds what is out of date, as STARTBAR-020 says, and starts the
   program under the debugger. If the build fails, the program is not started (inferred).
 - **DEBUGRUN-021** (stage 1) — **Step Into without a session** starts it and pauses at the program's first statement
-  (observed).
+  (observed). **Step Over without a session** does the same (decision, 2026-12-24; the operator's capture shows its row
+  enabled then): it builds, starts and pauses as Step Into does, under the same conditions, and an agent needs the same
+  permission for it (DEBUGRUN-078). Step Out has nothing to step out of and stays disabled.
 - **DEBUGRUN-022** (stage 1) — **Stop Debugging** ends the program at once and without a question (observed). **Detach
   All** lets it go on without the debugger (inferred), stage 3.
 - **DEBUGRUN-085** (stage 1) — **Stop Debugging while the debugger is being started** and has not answered yet, when there is
@@ -438,7 +443,7 @@ The stages are shared by the three specs of this folder.
   | `debug.stop-debugging` | Stop Debugging | Shift+F5 | starting, running or paused, and while the debugger is being started (DEBUGRUN-085) | ends the program and the session at once (DEBUGRUN-022), or gives the start up (DEBUGRUN-085) |
   | `debug.break-all` | Break All | Ctrl+Alt+Break | running | pauses the program (DEBUGRUN-024) |
   | `debug.step-into` | Step Into | F11 | paused; without a session as `debug.start` | DEBUGRUN-030; without a session DEBUGRUN-021 |
-  | `debug.step-over` | Step Over | F10 | paused | DEBUGRUN-030 |
+  | `debug.step-over` | Step Over | F10 | paused; without a session as `debug.start` | DEBUGRUN-030; without a session DEBUGRUN-021 |
   | `debug.step-out` | Step Out | Shift+F11 | paused | DEBUGRUN-030 |
 
 - **DEBUGRUN-076** (stage 1) — **State `debug.session`** (decision; part of DEBUGRUN-072, whose threads, frames and
@@ -670,7 +675,7 @@ arrangement of windows during the session was the operator's. The captures named
    it was, without a new `lastEnd`; the start is `notStarted` with the reason; and the user is told as DEBUGRUN-026
    says.
 7. Should the Debug menu's first command row read "Start Debugging", as in the product, while the toolbar's button
-   reads "Start"? Default: both read Start, the label of `debug.start` (DEBUGRUN-013).
+   reads "Start"? *Answered (operator's captures, 2026-12-24):* yes (DEBUGRUN-013).
 8. Should the Debug menu list the rows of what is out of scope here (profiling, dumps, diagnostic tools, memory,
    disassembly, registers)? Default: yes, in the not-implemented red, as DEBUGRUN-013 and DEBUGRUN-014 list them.
 9. Can a start be given up while its debugger is being started and has not answered yet? *Answered (decision,
@@ -719,5 +724,6 @@ arrangement of windows during the session was the operator's. The captures named
 14. What does New Profile ▸ in the Debug menu hold (DEBUGRUN-013)? Default: the row is there, red and without rows, until a
     capture shows the submenu.
 15. Two differences between DEBUGRUN-013 and the operator's captures of 2026-12-24: Step Over is enabled there without a
-    session, while DEBUGRUN-075 enables it only while the program is paused; and the row of the debug properties, which
-    was observed on 2026-12-19, is in neither capture. Default: both stay as they are until the operator decides.
+    session, while DEBUGRUN-075 enabled it only while the program is paused; and the row of the debug properties, which
+    was observed on 2026-12-19, is in neither capture. *Decided (2026-12-24):* Step Over follows the capture and starts
+    debugging as Step Into does (DEBUGRUN-021, DEBUGRUN-075); the row of the debug properties stays.

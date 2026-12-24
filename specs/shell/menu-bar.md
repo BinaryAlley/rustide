@@ -95,6 +95,11 @@ The File menu names the active document in some items; this spec writes it as Cu
   is highlighted as well, the pointer being on it.
 - **MENUBAR-019** — A submenu opens when the pointer rests on its parent row, or when the row is clicked (inferred:
   standard menu behavior; the delay was not observed).
+- **MENUBAR-056** — **A row that opens a submenu can have an icon** (operator's captures, 2026-12-24: New Profile ▸ in the
+  Debug menu, DEBUGRUN-013). It is drawn in the icon column as that of a command's row (MENUBAR-010), beside the submenu
+  arrow, and marked as not implemented together with its row (NOTDONE-002, NOTDONE-003). This holds for every menu: menu
+  bar, context menus and drop-down buttons (decision). The state `shell.menus` tells of no icons, for these rows as for
+  the others (decision).
 
 ### Rows that come and go
 
