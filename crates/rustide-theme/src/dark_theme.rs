@@ -589,6 +589,7 @@ const fn dark_metrics() -> ThemeMetrics {
         list_cell_inset: LogicalPixels::new(4.0),
         column_minimum_width: LogicalPixels::new(35.0),
         column_line_reach: LogicalPixels::new(2.0),
+        column_landing_mark_width: LogicalPixels::new(2.0),
         column_sort_mark_width: LogicalPixels::new(7.0),
         column_sort_mark_height: LogicalPixels::new(4.0),
         list_level_indent: LogicalPixels::new(10.0),

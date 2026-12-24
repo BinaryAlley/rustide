@@ -167,7 +167,7 @@ impl ErrorListWindow {
                 context.notify();
             }
             // Its headings cannot be clicked, and its columns have no filters and cannot be dragged.
-            ColumnListEvent::HeadingClicked(_) | ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged => {}
+            ColumnListEvent::HeadingClicked(_) | ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged | ColumnListEvent::ColumnMoved => {}
         }
     }
 

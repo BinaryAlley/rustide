@@ -174,7 +174,8 @@ impl SymbolResultsWindow {
             ColumnListEvent::ContextMenuRequested { .. }
             | ColumnListEvent::HeadingClicked(_)
             | ColumnListEvent::FilterRequested(_)
-            | ColumnListEvent::WidthsChanged => {}
+            | ColumnListEvent::WidthsChanged
+            | ColumnListEvent::ColumnMoved => {}
         }
     }
 

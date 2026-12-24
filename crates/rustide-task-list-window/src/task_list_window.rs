@@ -298,7 +298,7 @@ impl TaskListWindow {
                     tracing::debug!(column, ?outcome, "a heading of the Task List was clicked");
                 });
             }
-            ColumnListEvent::WidthsChanged => {
+            ColumnListEvent::WidthsChanged | ColumnListEvent::ColumnMoved => {
                 if let Some(arrangement) = self.list.read(context).arrangement().cloned() {
                     context.defer(move |app| SettingsRegistry::set(app, &COLUMNS_SETTING, arrangement));
                 }

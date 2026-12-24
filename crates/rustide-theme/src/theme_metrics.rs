@@ -457,6 +457,8 @@ pub struct ThemeMetrics {
     pub column_minimum_width: LogicalPixels,
     /// How far beside the line between two headings the pointer still takes that line (FINDFILES-074).
     pub column_line_reach: LogicalPixels,
+    /// How wide the mark is that shows where a dragged column lands (LISTCOL-003).
+    pub column_landing_mark_width: LogicalPixels,
     /// How wide the triangle is that shows how a column is sorted (FINDFILES-090).
     pub column_sort_mark_width: LogicalPixels,
     /// How tall that triangle is (FINDFILES-090).

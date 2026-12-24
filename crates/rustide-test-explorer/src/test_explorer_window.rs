@@ -388,7 +388,7 @@ impl TestExplorerWindow {
                 tracing::debug!(column, ?outcome, "a heading of the Test Explorer clicked");
             }),
             // Its columns have no filters yet and cannot be dragged (TESTEXP-046).
-            ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged => {}
+            ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged | ColumnListEvent::ColumnMoved => {}
         }
     }
 

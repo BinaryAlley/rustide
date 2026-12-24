@@ -249,7 +249,7 @@ impl ResultsWindow {
                 });
                 return;
             }
-            ColumnListEvent::WidthsChanged => {
+            ColumnListEvent::WidthsChanged | ColumnListEvent::ColumnMoved => {
                 if let Some(arrangement) = self.list.read(context).arrangement().cloned() {
                     context.defer(move |app| SettingsRegistry::set(app, &COLUMNS_SETTING, arrangement));
                 }
