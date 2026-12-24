@@ -19,7 +19,7 @@ use rustide_user_interface::{
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 
-use crate::fake_document_view::FakeDocumentView;
+use crate::{fake_document_view::FakeDocumentView, file_command_shell::FileCommandShell};
 
 /// Navigate Backward (NAVHIST-030).
 const NAVIGATE_BACKWARD: &str = "view.navigate-backward";
@@ -459,16 +459,18 @@ fn close_document_when_equal_places_end_up_next_to_each_other_should_merge_them(
 #[test]
 fn close_solution_when_places_are_recorded_should_empty_the_history() {
     // Arrange
-    let context = TestAppContext::single();
-    shell(&context).expect("the shell can be set up");
-    open(&context, "nav-solution-first.txt");
-    open(&context, "nav-solution-second.txt");
+    let mut shell = FileCommandShell::new().expect("the shell can be set up");
+    shell.open_solution().expect("an empty solution can be opened");
+    shell.open("nav-solution-first.txt");
+    shell.open("nav-solution-second.txt");
+    let rows_before = row_texts(&history(&shell.context)).len();
 
     // Act
-    run(&context, "file.close-solution", &[]);
+    let outcome = shell.run("file.close-solution", &[]);
 
     // Assert
-    let state = history(&context);
+    let state = history(&shell.context);
+    assert_eq!((rows_before, outcome), (2, CommandOutcome::Completed));
     assert_eq!(state.get("rows"), Some(&json!([])), "state: {state}");
     assert_eq!(directions(&state), (Some(false), Some(false)));
 }
