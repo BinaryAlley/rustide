@@ -76,7 +76,7 @@ about application domains and partial trust, which only the old .NET Framework h
   | General | Warn when using custom debugger visualizers against potentially unsafe processes (Managed only) | check box in a list (new) | on | — | a visualizer runs code in the program | not decided |
   | General | Enable Windows debug heap allocator (Native only) | check box in a list (new) | off | — | — | not decided |
   | General | Enable Diagnostic Tools while debugging | check box in a list (new) | on | — | opens a window with memory, processor use and events | not decided |
-  | General | Show elapsed time in the editor while debugging | check box in a list (new) | on | — | how long the last step took | not decided |
+  | General | Show elapsed time in the editor while debugging | check box in a list (new) | on | — | how long the last step took | `debug.show-elapsed-time` (DEBUGRUN-042) |
   | General | Enable Hot Reload | check box in a list (new) | on | the same setting as on the page Hot Reload (inferred) | — | not decided |
   | General | ↳ Automatically apply changes on continue (Native only) | check box in a list (new) | on | depends on the one above (inferred) | — | not decided |
   | General | ↳ Warn about stale code (Native only) | check box in a list (new) | on | as above | — | not decided |

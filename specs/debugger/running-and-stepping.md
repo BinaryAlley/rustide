@@ -86,17 +86,19 @@ The stages are shared by the three specs of this folder.
   | Stop Debugging | red square | Shift+F5 | starting, running, paused | 1 |
   | Restart | round arrow, blue | Ctrl+Shift+F5 | running, paused | 3 |
   | — | separator | | | |
-  | Show Next Statement | arrow to the right, white | Alt+Num * | paused | 1 |
-  | Step Into | blue arrow down to a dot | F11 | paused | 1 |
-  | Step Over | blue arrow over a dot | F10 | paused | 1 |
-  | Step Out | blue arrow up from a dot | Shift+F11 | paused | 1 |
+  | Show Next Statement | thin arrow to the right, white | Alt+Num * | paused | 1 |
+  | Step Into | blue arrow down to a blue dot | F11 | paused | 1 |
+  | Step Over | blue arrow over a blue dot | F10 | paused | 1 |
+  | Step Out | blue arrow up from a blue dot | Shift+F11 | paused | 1 |
   | — | separator | | | |
   | Show Threads in Source | two threads | | paused | 3 |
 
   The controls are on the toolbar from the moment a session begins until it has ended, also while it is starting,
   when only Stop Debugging is enabled (decision, DEBUGRUN-075). Break All, Stop Debugging and the three steps run the
   commands of DEBUGRUN-075; Restart is `debug.restart`, Show Next Statement `debug.show-next-statement` and Show
-  Threads in Source `debug.show-threads-in-source` (decision).
+  Threads in Source `debug.show-threads-in-source` (decision). The tooltip of each control is its label with the
+  shortcut in parentheses, such as "Step Into (F11)", and the label alone where there is no shortcut (operator's
+  capture, 2026-12-24). The dots of the steps and the thin arrow are from the same captures.
 
 - **DEBUGRUN-011** (stage 3) — **A second row** holds Process, Thread and Stack Frame, each a label and a list that
   shows and changes the current one, and buttons that flag threads (observed). An entry reads "[16116] Shop.App.exe" or
@@ -114,7 +116,8 @@ The stages are shared by the three specs of this folder.
   | Row | Command | Shortcut | When |
   |---|---|---|---|
   | Windows ▸ (DEBUGRUN-014) | | | |
-  | — Start; Continue while the session is paused (DEBUGRUN-075) | `debug.start` | F5 | |
+  | — New Profile ▸ | | | |
+  | Start; Continue while the session is paused (DEBUGRUN-075) | `debug.start` | F5 | |
   | Start Without Debugging | `debug.start-without-debugging` | Ctrl+F5 | not during a session |
   | Break All | `debug.break-all` | Ctrl+Alt+Break | during a session |
   | Stop Debugging | `debug.stop-debugging` | Shift+F5 | during a session, and while its debugger is being started (DEBUGRUN-085) |
@@ -127,13 +130,13 @@ The stages are shared by the three specs of this folder.
   | Attach to Process... | `debug.attach-to-process` | Ctrl+Alt+P | |
   | Reattach to Process | `debug.reattach-to-process` | Shift+Alt+P | not during a session |
   | Debug Dump File | `debug.debug-dump-file` | | |
-  | Other Debug Targets ▸ | | | |
+  | Other Debug Targets ▸, with the row Debug Installed App Package... | `debug.debug-installed-app-package` | | |
   | — Step Into | `debug.step-into` | F11 | |
   | Step Over | `debug.step-over` | F10 | |
   | Step Out | `debug.step-out` | Shift+F11 | during a session |
   | — Quick Watch... (VARIABLES-040) | `debug.quick-watch` | Ctrl+D, Q | during a session |
   | — Toggle Breakpoint | `debug.toggle-breakpoint` | F9 | |
-  | New Breakpoint ▸ | | | |
+  | New Breakpoint ▸, with the rows Breakpoint Group..., Function Breakpoint... and Data Breakpoint... | `debug.new-breakpoint-group`, `debug.new-function-breakpoint`, `debug.new-data-breakpoint` | Ctrl+K, B for the second | the last one is dimmed without a session |
   | Delete All Breakpoints | `debug.delete-all-breakpoints` | Ctrl+Shift+F9 | dimmed without any |
   | Disable All Breakpoints | `debug.disable-all-breakpoints` | | shown with any |
   | — Clear All Data Tips, Export Data Tips..., Import Data Tips... | `debug.clear-all-data-tips`, `debug.export-data-tips`, `debug.import-data-tips` | | |
@@ -146,15 +149,29 @@ The stages are shared by the three specs of this folder.
   The last row reads "Debug Properties" alone while there is no startup project (decision). Quick Watch... has no
   shortcut in Rustide yet and its row shows none, because its keys begin with Ctrl+D (open question 13).
 
+  **Compared with the operator's captures of 2026-12-24**, without a session and while paused:
+  - New Profile ▸ and the rows of the submenus Other Debug Targets ▸ and New Breakpoint ▸ come from them. What New Profile ▸
+    holds was not captured (open question 14). Rows for products of one vendor are left out (decision).
+  - **Icons** (observed; the drawings are ours): New Profile ▸ and Options... a gear; Detach All a red cross; the two rows of
+    the profiler a chart with a green triangle; Attach to Process... and Reattach to Process two gears; Debug Dump File two
+    sheets; Quick Watch... glasses; Delete All Breakpoints two dots with a red cross; Disable All Breakpoints two rings; the
+    others that have one on the toolbar that one. The other rows, and those that open the other submenus, have none. A row
+    that opens a submenu has no icon in Rustide yet, so New Profile ▸ shows none.
+  - Step Over is enabled there without a session, and the row of the debug properties is in neither (open question 15).
+
 - **DEBUGRUN-014** (stage 1, as above) — **Windows ▸** during a session holds (observed): Breakpoints (Ctrl+D, B),
   Exception Settings (Ctrl+Alt+E), Output, Show Diagnostic Tools (Ctrl+Alt+F2); Tasks (Ctrl+Shift+D, K), Parallel Stacks
   (Ctrl+D, S), Parallel Watch ▸; Watch ▸, Autos (Ctrl+D, A), Locals (Ctrl+D, L), Immediate (Ctrl+D, I); Call Stack
   (Ctrl+D, C), Threads (Ctrl+D, T), Modules (Ctrl+D, M), Processes (Ctrl+D, P); Memory ▸, Disassembly (Ctrl+Alt+D),
   Registers (Ctrl+D, R). Rows for single frameworks and for graphics processors are left out (decision). The rows run
   the commands that show these windows, which are named after them, such as `view.breakpoints`, `view.call-stack` and
-  `view.locals`; Output runs `view.output`, and Show Diagnostic Tools `view.diagnostic-tools` (decision). The submenu
-  holds the same rows without a session (decision: what it holds then was not captured). The ten rows whose keys begin
-  with Ctrl+D have no shortcut in Rustide yet and show none (open question 13).
+  `view.locals`; Output runs `view.output`, and Show Diagnostic Tools `view.diagnostic-tools` (decision). Diagnostic
+  Analysis (Ctrl+Shift+Alt+D), `view.diagnostic-analysis`, follows Processes (operator's capture, 2026-12-24). The ten
+  rows whose keys begin with Ctrl+D have no shortcut in Rustide yet and show none (open question 13).
+  - **Without a session** the submenu holds only Breakpoints, Exception Settings, Output and Show Diagnostic Tools, and after
+    a separator Immediate (operator's capture, 2026-12-24).
+  - **Icons** (operator's captures, 2026-12-24; the drawings are ours): every row has one but Parallel Watch ▸, Watch ▸ and
+    Memory ▸.
 
 ### Starting and stopping
 
@@ -262,6 +279,11 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-034** (stage 2) — **Run to Cursor** (Ctrl+F10) runs until the line of the caret (public documentation).
   **Set Next Statement** moves the next statement without running what is between (inferred). Both are in the editor's
   context menu.
+  - **Set Next Statement cannot be done yet** (tried 2026-12-24 with the pinned debugger). The Debug Adapter Protocol has
+    two requests for it, `gotoTargets` and `goto`. The debugger does not say that it knows them, and refuses both. So
+    the command `debug.set-next-statement`, with `file` and `line`, counted from one, is registered as not implemented,
+    the arrow in the margin cannot be dragged, and no text of Rustide says that it can (AGENTS.md rule 30; decision). For an
+    agent the command needs Run Programs, because it changes what the program does.
 - **DEBUGRUN-035** (stage 1) — While the program is paused the user may edit. Whether the change reaches the running
   program belongs to Hot Reload (STARTBAR-030). Marks move with the text (observed: a line inserted above the next
   statement moved it and the breakpoint).
@@ -271,7 +293,8 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-040** (stage 1) — **The next statement** has a yellow fill behind exactly its text, with black text, and a
   yellow arrow in the breakpoint margin, over the dot if there is a breakpoint (observed). The document comes to the
   front, with the caret at the statement, and scrolls only if it is not in view (observed). It gets the keyboard focus
-  (inferred). The arrow is the icon of Show Next Statement (decision: one drawing for one meaning, AGENTS.md rule 16).
+  (inferred). The arrow is a thick one with a light border, a drawing of its own: that of Show Next Statement on the
+  toolbar is thin and white (operator's captures, 2026-12-24; the color is in THEMEDARK-312).
 - **DEBUGRUN-041** (stage 1) — **Another current frame**: its call has a gray-green fill and a bent green arrow in the
   margin (observed); its document is shown as above. Calls of the other frames on the stack have a gray fill, without an
   arrow (observed).
@@ -280,8 +303,21 @@ The stages are shared by the three specs of this folder.
     together, so an endless recursion marks its call once. The marks lie under the next statement and under the matches
     of a search. Which frame is the current one changes only with the Call Stack (DEBUGRUN-052); until then it is the
     newest.
-- **DEBUGRUN-042** (stage 3) — **How long the last step took** stands after the next statement, small and gray, such as
-  "≤ 2ms elapsed" (observed; option of OPTDEBUG-001).
+- **DEBUGRUN-042** (stage 1) — **How long the last step took** stands after the next statement, small and gray, such as
+  "≤ 2ms elapsed" (observed; option of OPTDEBUG-001; colors and sizes in THEMEDARK-620).
+  - **What is measured** (decision, 2026-12-24): the time from the moment Rustide asks the debugger for a step, or to let the
+    program run on, until the debugger's message that the program has paused has come to the session, whatever paused
+    it. The debugger's own work is in it, so the program ran for that long at most, which the sign says. The time is
+    rounded up to whole milliseconds, is at least 1, and is always told in milliseconds ("≤ 309ms elapsed", operator's
+    capture, 2026-12-24).
+  - **When there is none** (decision, 2026-12-24): at the first pause of a session, and at any other that comes without a
+    step or Continue before it. A step that the debugger refuses leaves the time of the pause as it was.
+  - **Where it stands** (decision, 2026-12-24): after the end of the line in which the statement ends, so that it covers
+    neither a comment nor anything else behind the statement. It is no text of the document: it does not move, wrap or
+    widen the line, cannot be selected, and the horizontal scroll bar does not count it. It moves with the line, and a line
+    that is collapsed shows none. It comes and goes with the mark of the statement.
+  - **The option** is the setting `debug.show-elapsed-time`, on by default. A change counts at once, also while the
+    program is paused.
 - **DEBUGRUN-043** (stage 1) — All marks go when the program runs on or the session ends (observed for the end).
 - **DEBUGRUN-044** (stage 1) — **Where the next statement is** comes from the debugger (decision): it is the place of
   the newest frame of the thread that paused, with the file, and the line and the column at which the statement begins
@@ -301,7 +337,19 @@ The stages are shared by the three specs of this folder.
   `isMarked`, which says whether an open document shows the mark: it is false after the user has closed the document.
   While the program is paused and nothing can be marked, it has `reason`, the sentence of DEBUGRUN-044; a place that
   the debugger told and that cannot be marked has both, the place and the reason. In every other case, which includes
-  the time until the debugger has listed the frames, it has no fields.
+  the time until the debugger has listed the frames, it has no fields. While the program is paused it also has
+  `elapsedMilliseconds`, the time of DEBUGRUN-042 as a number, whenever there is one and any other field: also when the
+  setting hides it in the editor, and without a permission (decision, 2026-12-24).
+- **DEBUGRUN-046** (stage 1) — **Show Next Statement** (Alt+Num *), `debug.show-next-statement`, brings the document of
+  the next statement to the front, with the caret where the statement begins, and scrolls if the statement is not in view.
+  A document that was closed is opened again and gets its mark (operator's request, 2026-12-24).
+  - **When** (decision): it is enabled while the program is paused, and fails otherwise as the commands of DEBUGRUN-075 do.
+    When no place of the statement is known or its file cannot be opened, it fails with the reason of DEBUGRUN-044.
+  - **For whom** (decision): the file is opened for whoever runs the command, by the rules of DEBUGRUN-081. An agent
+    needs no permission for it, and gets no file that is closed to it: the command then fails, and changes nothing.
+- **DEBUGRUN-047** (stage 1) — **The tooltip of the arrow** in the margin says in our own words that this statement runs
+  next when the program goes on. The product's says also that the arrow can be dragged; Rustide's does not, as long as
+  that cannot be done (DEBUGRUN-034; decision, 2026-12-24).
 
 ### Call Stack
 
@@ -526,7 +574,7 @@ THEMEDARK-308 to THEMEDARK-312.
 | Second toolbar row | 26 px tall; lists 200, 200 and 240 px wide | capture |
 | Arrow in the margin | 14 × 13 px, in the 16 px margin left of the line numbers | capture |
 | Fill of the next statement | the statement's text, 15 px tall | capture |
-| Elapsed time | 18 px after the statement, 12 px text | capture, approximate |
+| Elapsed time | 18 px after the statement, 12 px text, #969696 | operator's capture, 2026-12-24 |
 | Exception window | 414 × 110 px, 180 px with its settings open; its tip is 12 px | capture |
 | Rows of Call Stack | 17 px, separated by lines of 1 px | row pitch |
 
@@ -666,3 +714,8 @@ arrangement of windows during the session was the operator's. The captures named
     profile Ctrl+D only begins a shortcut. Pressed in the editor during a paused session it changed nothing in the text;
     the text "Ready" of the status bar went away (2026-12-23-23-11-43.png). L pressed 1.5 s later opened Locals and gave
     it the focus (2026-12-23-23-11-49.png). This confirms the reading above that Ctrl+D is not Duplicate there.
+14. What does New Profile ▸ in the Debug menu hold (DEBUGRUN-013)? Default: the row is there, red and without rows, until a
+    capture shows the submenu.
+15. Two differences between DEBUGRUN-013 and the operator's captures of 2026-12-24: Step Over is enabled there without a
+    session, while DEBUGRUN-075 enables it only while the program is paused; and the row of the debug properties, which
+    was observed on 2026-12-19, is in neither capture. Default: both stay as they are until the operator decides.

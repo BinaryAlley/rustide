@@ -612,7 +612,11 @@ For the specs in [../debugger/](../debugger/running-and-stepping.md). Each is it
 - **THEMEDARK-310** — Breakpoint Settings (observed): background #001F33 with the focus, #252525 without.
 - **THEMEDARK-311** — Values that changed (observed): text #F7A1A1.
 - **THEMEDARK-312** — Statements (observed): next statement #C5C870 with black text, its arrow #B47F0D; call of another
-  current frame #71928E; calls of the other frames #4E4E4E.
+  current frame #71928E; calls of the other frames #4E4E4E. The arrow has a border #C7C2C0 (operator's capture,
+  2026-12-24).
+- **THEMEDARK-620** — The time after the next statement (DEBUGRUN-042): text #969696, 12 px high in the font of the user
+  interface, 18 px after the end of the line, all at 100% zoom (operator's capture, 2026-12-24). Color, size and distance
+  are tokens of their own.
 
 - **THEMEDARK-610** — The bar at a breakpoint (BREAKPOINT-015): the fill and border of a menu, its links in the color of
   links, 220 × 22 px, and the line with the place 20 px (sizes observed, colors by decision).
