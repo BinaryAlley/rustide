@@ -443,10 +443,13 @@ fn render_completion_list_when_a_name_is_longer_than_the_window_should_be_as_wid
 
     // Act
     shown.run("completion.scroll", &[("rows", "30")]);
+    let list = shown.list_bounds();
+    shown.window.simulate_resize(size(px(600.0), px(700.0)));
+    let in_a_narrower_window = shown.list_bounds();
 
     // Assert
-    let list = shown.list_bounds();
     assert_eq!((list.left(), list.right()), (px(0.0), px(900.0)));
+    assert_eq!((in_a_narrower_window.left(), in_a_narrower_window.right()), (px(0.0), px(600.0)));
 }
 
 /// Covers COMPLETION-141 and COMPLETION-142: a box that fits beside the list on the right.

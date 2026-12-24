@@ -386,6 +386,7 @@ fn options_window_when_opened_should_show_everything_in_red_that_does_not_work()
         "Text Editor > All Languages > General",
         "Text Editor > C#",
         "Text Editor > C# > Advanced",
+        "Text Editor > C# > Completion List",
         "Container Tools",
         "Container Tools > Containers Window",
     ];

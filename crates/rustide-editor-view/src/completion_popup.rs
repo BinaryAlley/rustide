@@ -70,7 +70,7 @@ impl EditorView {
             .occlude()
             .flex()
             .flex_col()
-            .min_w(px(widest.get() * scale))
+            .min_w(px(widest.get() * scale).min(room.width))
             .max_w(room.width)
             .bg(to_color(theme.colors.completion_list_fill))
             .border(to_pixels(theme.metrics.completion_border_width))
