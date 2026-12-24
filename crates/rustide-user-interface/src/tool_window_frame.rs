@@ -12,8 +12,8 @@ use rustide_theme::Theme;
 
 use crate::{
     AUTO_HIDE, CLOSE_TOOL_WINDOW, CommandDispatcher, DOCK, DockingService, DotGripOrientation, FLOAT, FloatingHost, GO_TO_ACTIVE_DOCUMENT, NavigationService,
-    POSITION_MENU, RETURN_TO_MAIN_WINDOW, SHOW_TOOL_WINDOW, SettingsRegistry, ToolWindowGroup, ToolWindowId, TooltipMemory, UNDOCK_TO_WINDOW, active_document,
-    docking_commands::CLOSE_BUTTON_AFFECTS_ACTIVE_TOOL_WINDOW_ONLY, dot_grip, icon, pin::Pin, to_color,
+    POSITION_MENU, RETURN_TO_MAIN_WINDOW, SHOW_TOOL_WINDOW, SettingsRegistry, ToolWindowGroup, ToolWindowId, ToolWindowInUse, TooltipMemory, UNDOCK_TO_WINDOW,
+    active_document, docking_commands::CLOSE_BUTTON_AFFECTS_ACTIVE_TOOL_WINDOW_ONLY, dot_grip, icon, pin::Pin, to_color,
 };
 
 /// What gpui calls the kind of desktop that moves a window only when the program asks for it at a press.
@@ -112,9 +112,11 @@ pub(crate) fn render_group_frame(
     let has_tabs = titles.len() > 1 && place != FramePlace::SlidOut;
     let theme = crate::ActiveTheme::of(app);
     let colors = &theme.colors;
-    let is_active = entry.focus_handle().contains_focused(window, app);
+    // Not whoever has the focus: a menu or a list takes that while it is open, and the user still works in the tool window (DOCK-071).
+    let is_active = ToolWindowInUse::current(app) == Some(shown);
     let active_docking = docking.clone();
     let content_focus = entry.focus_handle().clone();
+    let (right_docking, right_focus) = (docking.clone(), content_focus.clone());
     let border_width = px(theme.metrics.pane_border_width.get());
     let border_color = to_color(if place.is_floating() { colors.accent } else { colors.pane_border });
     // A floating window's accent border goes around its tab strip too; a docked pane's side borders end at the strip, which has no frame of its own.
@@ -128,7 +130,7 @@ pub(crate) fn render_group_frame(
             content.border(border_width).border_color(border_color).when(has_tabs && place == FramePlace::Docked, gpui::Styled::border_b_0)
         })
         .child(render_title_bar(TitleBar { id: shown, title: entry.title().clone(), is_active, place }, on_press.cloned(), &theme, window, app))
-        .child(div().flex_1().min_h_0().child(entry.view().clone()));
+        .child(div().debug_selector(|| format!("tool-window-content-{shown}")).flex_1().min_h_0().child(entry.view().clone()));
     let frame = div()
         .id(gpui::ElementId::Name(format!("tool-window-group-{}", group.id.0).into()))
         .flex()
@@ -137,18 +139,32 @@ pub(crate) fn render_group_frame(
         .when(border_around_strip, |frame| frame.border(border_width).border_color(border_color))
         .bg(to_color(colors.tool_window_background))
         .on_mouse_down(MouseButton::Left, move |_, mouse_window, mouse_app| {
-            NavigationService::record_tool_window_activation(mouse_app, shown);
-            active_docking.update(mouse_app, |docking_service, context| docking_service.set_active(shown, context));
+            activate(shown, &active_docking, mouse_app);
             // A press on the title bar or the tab strip, where nothing takes the focus itself, focuses the content.
             if !mouse_window.default_prevented() {
                 mouse_window.focus(&content_focus, mouse_app);
                 mouse_window.prevent_default();
             }
         })
+        // The right button opens a menu, which gives the focus back to what had it before: the window has to have it first.
+        .capture_any_mouse_down(move |event, mouse_window, mouse_app| {
+            if event.button == MouseButton::Right && ToolWindowInUse::current(mouse_app) != Some(shown) {
+                activate(shown, &right_docking, mouse_app);
+                mouse_window.focus(&right_focus, mouse_app);
+            }
+        })
+        // Otherwise the main window around the frame takes the focus from it at the same press.
+        .on_mouse_down(MouseButton::Right, |_, mouse_window, _| mouse_window.prevent_default())
         .on_key_down(|event, _, key_app| press_key(event, key_app))
         .child(content)
         .when(has_tabs, |frame| frame.child(render_tab_strip(&titles, shown, on_press, &theme)));
     Some(frame.into_any_element())
+}
+
+/// Makes the tool window `id` of `docking` the one that the user works in, because its frame or its content was pressed.
+fn activate(id: ToolWindowId, docking: &Entity<DockingService>, app: &mut App) {
+    NavigationService::record_tool_window_activation(app, id);
+    docking.update(app, |docking_service, context| docking_service.set_active(id, context));
 }
 
 /// Goes to the active document when Esc is pressed in a tool window (DOCK-059). The key comes here only after everything in the window, which had it first. One
@@ -168,7 +184,7 @@ struct TitleBar {
     id: ToolWindowId,
     /// Its title.
     title: gpui::SharedString,
-    /// Whether it holds the focus.
+    /// Whether it is the one that the user works in.
     is_active: bool,
     /// Where the group is drawn.
     place: FramePlace,
@@ -184,6 +200,7 @@ fn render_title_bar(bar: TitleBar, on_press: Option<HandlePress>, theme: &Theme,
     let grip = div().flex_1().h_full().mx(px(4.0)).when(is_active, |grip| grip.child(dot_grip(DotGripOrientation::Horizontal, to_color(colors.grip_dots))));
     let row = div()
         .id("tool-window-title")
+        .debug_selector(|| format!("tool-window-title-{id}"))
         .flex()
         .flex_row()
         .items_center()
@@ -216,9 +233,16 @@ fn render_title_bar(bar: TitleBar, on_press: Option<HandlePress>, theme: &Theme,
         .flex_col()
         .h(px(metrics.tool_window_title_height.get()))
         .flex_none()
-        .child(div().h(px(metrics.accent_line_height.get())).flex_none().w_full().when(is_active, |line| line.bg(to_color(colors.accent))))
+        .child(render_active_line(id, is_active, theme))
         .child(row)
         .into_any_element()
+}
+
+/// Returns the line along the top of the title bar of `id`, which has the accent color when the window `is_active` and takes its room otherwise too.
+fn render_active_line(id: ToolWindowId, is_active: bool, theme: &Theme) -> impl IntoElement + use<> {
+    let accent = to_color(theme.colors.accent);
+    let line = div().h(px(theme.metrics.accent_line_height.get())).flex_none().w_full();
+    line.when(is_active, |line| line.debug_selector(|| format!("tool-window-active-line-{id}")).bg(accent))
 }
 
 /// Returns the buttons of the title bar of `id` at `place`, from left to right: position menu, making a window of a panel or a panel of that (DOCK-071), pin or

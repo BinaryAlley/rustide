@@ -39,7 +39,7 @@ use crate::{
     text_field_in_use::TextFieldInUse,
     to_color,
     tool_window_frame::{DragHandle, FramePlace, HandlePress, position_menu_items, render_group_frame, run_for},
-    tool_window_in_use::ToolWindowFocusWatch,
+    tool_window_in_use::{ToolWindowFocusWatch, ToolWindowInUse},
     vertical_label::{LabelTurn, VerticalLabel},
     window_placing::{put_at, to_bounds, to_place},
 };
@@ -218,6 +218,8 @@ impl DockArea {
                 DockingEvent::PositionMenuRequested(id) => this.open_position_menu(id, window, context),
                 DockingEvent::Closed(_) | DockingEvent::WorkGoesOnInMainWindow | DockingEvent::FloatingWindowMoved(_) => {}
             }),
+            // The title bar of the tool window in use is marked (DOCK-071).
+            context.observe_global::<ToolWindowInUse>(|_, context| context.notify()),
         ];
         let mut focus_watch = ToolWindowFocusWatch::default();
         focus_watch.watch(&docking, window, context);

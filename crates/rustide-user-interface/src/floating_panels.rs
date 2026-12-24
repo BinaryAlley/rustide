@@ -11,6 +11,7 @@ use rustide_commands::CommandArguments;
 
 use crate::{
     ActiveTheme, CommandDispatcher, DockArea, DockingService, FloatingBounds, FloatingGroup, FloatingHost, FloatingMove, GroupId, PLACE_FLOATING_TOOL_WINDOW,
+    ToolWindowInUse,
     floating_panel_place::FloatingPanelPlace,
     pointer_capture::{DRAG_THRESHOLD, cancellable_pointer_capture},
     resize_edges::edge_strips,
@@ -47,8 +48,8 @@ pub(crate) struct FloatingPanels {
     drag: Option<PanelDrag>,
     /// The arrangement that is drawn, as the number of switches up to it.
     switch_count: usize,
-    /// Keeps the panels up to date with the layout.
-    _subscription: Subscription,
+    /// Keep the panels up to date with the layout and with the tool window in use.
+    _subscriptions: [Subscription; 2],
 }
 
 impl FloatingPanels {
@@ -62,8 +63,10 @@ impl FloatingPanels {
             this.drag = this.drag.filter(|drag| is_same_arrangement && service.open_panel(drag.group).is_some());
             context.notify();
         });
+        // The title bar of the tool window in use is marked (DOCK-071).
+        let in_use_subscription = context.observe_global::<ToolWindowInUse>(|_, context| context.notify());
         let switch_count = docking.read(context).switch_count();
-        Self { docking, dock_area, drag: None, switch_count, _subscription: subscription }
+        Self { docking, dock_area, drag: None, switch_count, _subscriptions: [subscription, in_use_subscription] }
     }
 
     /// Takes note of a press at `start` on the title bar of `group`, or on `edge` of its panel.

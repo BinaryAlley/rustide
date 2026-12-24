@@ -19,7 +19,7 @@ use crate::{
     text_field_in_use::TextFieldInUse,
     to_color,
     tool_window_frame::{FramePlace, position_menu_items, render_group_frame},
-    tool_window_in_use::ToolWindowFocusWatch,
+    tool_window_in_use::{ToolWindowFocusWatch, ToolWindowInUse},
     window_placing::{Placing, own_place, to_bounds, to_place},
 };
 
@@ -121,6 +121,8 @@ impl FloatingToolWindow {
                     this.docking.update(context, |_, docking_context| docking_context.emit(DockingEvent::WorkGoesOnInMainWindow));
                 }
             }),
+            // The title bar of the tool window in use is marked (DOCK-071).
+            context.observe_global::<ToolWindowInUse>(|_, context| context.notify()),
             context.observe_window_bounds(window, Self::bounds_changed),
             context.observe_window_display(window, Self::monitor_changed),
             // The desktop can begin to draw a frame, or stop, which decides whether the window has edges of its own (DOCK-071).

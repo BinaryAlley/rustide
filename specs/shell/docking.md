@@ -129,6 +129,17 @@ questions.
 - **DOCK-018** — A docked tool window that is not the active one has no accent line and no grip dots on its title
   bar: only its title, in a dimmer gray, and its three buttons. The pane's top border is the ordinary border color.
   This is the same observation as MAINWIN-021 (main window capture, with the keyboard focus in a document).
+- **DOCK-071** — **Which tool window is the active one** (reported by the operator 2026-12-24: at the bottom, nothing
+  showed which window was the active one; decision, except where a source is named). It is the tool window that the user
+  works in, wherever it is: docked, slid into view or floating. The look of the document tabs and the navigation history
+  go by the same.
+  - The user goes to it with a click on its tab, with either mouse button on its title bar or anywhere in its content,
+    also on a control that has the keyboard focus for itself, or with a command or a menu row that shows it. The right
+    button does so before its menu opens.
+  - It stays the active one while a menu, a list or a drop-down is open that gives the focus back (observed for the menus
+    of the menu bar, DOCK-061).
+  - At most one tool window is active, in all windows of Rustide together, and none while the user works in a document.
+  - Its tab in a tab group has no mark of its own: only the title bar changes (observed, answer 13).
 - **DOCK-019** — Between a tool window pane and its neighbor (the document well or another pane) is a 6 px gap of
   frame background, the splitter (MAINWIN-018). The user resizes the two by dragging it, as the splitter beside a window
   slid into view (DOCK-060). *Revised (2026-12-24, observed, answer 9; before, the panes followed the pointer, the

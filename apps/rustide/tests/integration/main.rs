@@ -1,5 +1,6 @@
 //! Integration tests for the public API of `rustide`: the workbench the desktop app and the command-line app share.
 
+mod active_tool_window;
 mod building;
 mod changing_large_texts;
 mod choosing_versions;
