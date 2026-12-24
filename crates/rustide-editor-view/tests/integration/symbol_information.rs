@@ -114,10 +114,15 @@ impl PointerShell {
 
     /// Opens [`SAMPLE`] with a language that describes no name but says that the one at [`CART`] is wrong.
     fn with_an_error_only() -> Self {
+        Self::with_an_error_at(CART)
+    }
+
+    /// Opens [`SAMPLE`] with a language that describes no name but says that something is wrong at `place`.
+    fn with_an_error_at(place: (usize, usize)) -> Self {
         let service = FakeLanguageService::default();
         service.report_diagnostics(DocumentDiagnostics {
             diagnostics: vec![Diagnostic {
-                range: offsets(CART.0..CART.1),
+                range: offsets(place.0..place.1),
                 severity: DiagnosticSeverity::Error,
                 id: "CS0246".into(),
                 message: "Nothing is called so.".into(),
@@ -400,6 +405,35 @@ fn box_of_a_diagnostic_when_the_pointer_goes_into_it_should_stay() {
 
     // Assert
     assert_eq!((inside, outside, shell.shown()), (error_box(), Value::Null, error_box()));
+}
+
+/// Covers DIAG-023 and DIAG-033: a space and an empty line have a box where the line of an empty place is, for the pointer and for the caret.
+#[test]
+fn box_of_a_diagnostic_when_its_line_is_under_no_text_should_open_there() {
+    let cases: [(&str, usize, Deed); 3] = [
+        ("the pointer on a space", 17, |shell| shell.rest_on(16)),
+        ("the caret behind the space", 17, |shell| {
+            shell.put_caret(17);
+            shell.shell.run("edit.quick-info", &[]);
+        }),
+        ("the caret on an empty line", 0, |shell| {
+            shell.put_caret(0);
+            shell.shell.run("edit.quick-info", &[]);
+        }),
+    ];
+    for (case, place, deed) in cases {
+        // Arrange
+        let mut shell = PointerShell::with_an_error_at((place, place));
+
+        // Act
+        deed(&mut shell);
+        shell.shell.draw();
+
+        // Assert
+        let shown = shell.shown();
+        assert_eq!((shown.get("start"), shown.get("end")), (Some(&json!(place)), Some(&json!(place))), "case: {case}");
+        assert!(shell.drawn(BOX).is_some(), "case: {case}");
+    }
 }
 
 /// Covers DIAG-032 and SYMINFO-003: the completion list closes the box, and none opens beside it.
