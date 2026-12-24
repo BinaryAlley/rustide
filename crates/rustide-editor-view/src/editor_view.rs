@@ -27,11 +27,11 @@ use rustide_editor::{
 use rustide_language::{LanguageDocument, LanguageService, LanguageServiceError};
 use rustide_platform::PathDestination;
 use rustide_syntax::{ClassificationUpdate, DocumentClassifier};
-use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
+use rustide_text::{Bias, ByteOffset, EncodingDetection, LineEnding, LineIndex, ReversibleEdits, TextEncoding, TextPosition, TextSnapshot, TextVersion};
 use rustide_user_interface::{
     ActiveTheme, CaretBlink, DocumentVisibility, FileAccess, FilesInChange, LanguageKnowledge, MenuPopup, OpenSolutionSaves, Span, StatusMessage,
-    SurfaceCorner, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver, UndoDirection,
-    UnfinishedSaves, drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
+    SurfaceCorner, SystemEncoding, TextField, TextFieldEvent, TextFieldStyle, TextFromDisk, TextStep, TextSurfaceFocus, TextSurfaceHandle, TypingReceiver,
+    UndoDirection, UnfinishedSaves, drop_in_background, first_beside_corner, first_to_show, menu_rows_state, to_color,
 };
 use rustide_workspace::{RecoveredSave, TextFile};
 use serde_json::{Value, json};
@@ -145,6 +145,8 @@ pub struct EditorView {
     _subscriptions: [Subscription; 8],
     /// Loads the file.
     load_task: Option<Task<()>>,
+    /// How the encoding of the file was found when it was opened, which goes on to count for this editor (ENCODING-006); `None` until then.
+    pub(crate) detection: Option<EncodingDetection>,
     /// Closes when the save that was started last has ended. The next one waits for that.
     last_save: Option<Receiver<()>>,
     /// Where the path was found to lead when the file was read, which decides whether agents may change the document; `None` until then.
@@ -404,6 +406,7 @@ impl EditorView {
                 visibility: DocumentVisibility::Hidden,
                 _subscriptions: Self::follow_surroundings(context),
                 load_task: None,
+                detection: None,
                 last_save: None,
                 destination: None,
                 is_refused: false,
@@ -533,12 +536,13 @@ impl EditorView {
         let path = self.path.clone();
         let access = self.embedding.access().cloned().unwrap_or_else(|| FileAccess::now(context));
         let files_in_change = FilesInChange::of(context);
+        let detection = *self.detection.get_or_insert_with(|| SystemEncoding::detection(context));
         let read = context.background_spawn(async move {
             let destination = access.follow(&path)?;
             files_in_change.settled(&destination).await;
             // A save that was cut off is finished first, so that its text is the one that is read (FILECMD-042).
             let saves = RecoveredSave::of_file(&path);
-            Ok((destination, TextFile::read(&path), saves))
+            Ok((destination, TextFile::read_as(&path, detection), saves))
         });
         self.load_task = Some(context.spawn(async move |view, task_context| {
             let result = read.await;
@@ -1908,6 +1912,10 @@ impl rustide_user_interface::DocumentView for EditorView {
 
     fn text_to_change(&self) -> Option<TextToChange> {
         self.model().map(EditorModel::text_to_change)
+    }
+
+    fn encoding_detection(&self) -> Option<EncodingDetection> {
+        self.detection
     }
 
     fn takes_change(&self, change: &PreparedChange) -> bool {

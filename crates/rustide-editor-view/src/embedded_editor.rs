@@ -12,7 +12,7 @@ use gpui::{
 };
 use rustide_editor::{DisplayRow, EditorModel, EditorSettings, RegionIndex, Selection};
 use rustide_platform::{PathDestination, is_same_path};
-use rustide_text::{Bias, ByteOffset, LineEnding, LineIndex, TextEncoding, TextSnapshot, TextVersion};
+use rustide_text::{Bias, ByteOffset, EncodingDetection, LineEnding, LineIndex, TextEncoding, TextSnapshot, TextVersion};
 use rustide_theme::{Theme, ThemeMetrics};
 use rustide_user_interface::{ActiveTheme, DocumentView as _, DocumentVisibility, FileAccess, TextSurfaceFocus, open_document, to_color};
 use rustide_workspace::SourcePosition;
@@ -146,6 +146,8 @@ pub(crate) struct FollowedText {
     snapshot: TextSnapshot,
     /// What the file is written like.
     written_as: (TextEncoding, LineEnding),
+    /// How the encoding of the file was found.
+    detection: Option<EncodingDetection>,
     /// The document's settings.
     settings: EditorSettings,
     /// Where the document's path was found to lead.
@@ -370,6 +372,7 @@ impl EditorView {
             is_document: !self.embedding.is_inside(),
             snapshot: model.snapshot(),
             written_as,
+            detection: self.detection,
             settings: *model.settings(),
             destination: self.path_destination().cloned(),
             language_document,
@@ -401,6 +404,7 @@ impl EditorView {
     /// must be allowed to see the file; otherwise the editor says why not.
     pub(crate) fn follow(&mut self, text: FollowedText, context: &mut Context<'_, Self>) {
         self.stop_loading();
+        self.detection = text.detection;
         let refusal = self.embedding.access().and_then(|access| access.check(self.file_path(), text.destination.as_ref()).err());
         let subscriptions = text.source.upgrade().map(|source| {
             [
