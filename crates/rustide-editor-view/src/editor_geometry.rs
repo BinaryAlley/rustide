@@ -112,6 +112,40 @@ impl EditorGeometry {
         }
     }
 
+    /// Returns this geometry without the indicator margin: everything right of it moves left by its width (EDITOR-003).
+    pub(crate) fn without_indicator_margin(self) -> Self {
+        let width = self.indicator_right;
+        let moved = Self {
+            indicator_right: 0.0,
+            inheritance_left: self.inheritance_left - width,
+            line_numbers_right: self.line_numbers_right - width,
+            change_mark_left: self.change_mark_left - width,
+            ..self
+        };
+        moved.with_outlining_moved_left(width)
+    }
+
+    /// Returns this geometry without the selection margin: the outlining margin and the text move left to the line numbers (EDITOR-009).
+    pub(crate) fn without_selection_margin(self) -> Self {
+        let width = self.outlining_left - self.line_numbers_right;
+        Self { change_mark_left: self.line_numbers_right, change_mark_width: 0.0, ..self }.with_outlining_moved_left(width)
+    }
+
+    /// Returns this geometry with the outlining margin and the text moved left by `width`.
+    fn with_outlining_moved_left(self, width: f32) -> Self {
+        Self { outlining_left: self.outlining_left - width, outlining_center: self.outlining_center - width, text_left: self.text_left - width, ..self }
+    }
+
+    /// Returns whether there is an indicator margin, in which marks have icons.
+    pub(crate) fn has_indicator_margin(&self) -> bool {
+        self.indicator_right > 0.0
+    }
+
+    /// Returns whether there is a selection margin, in which changed lines have marks.
+    pub(crate) fn has_selection_margin(&self) -> bool {
+        self.change_mark_width > 0.0
+    }
+
     /// Returns the area `x` falls in.
     pub(crate) fn area_at(&self, x: f32) -> EditorArea {
         if x >= self.text_left {

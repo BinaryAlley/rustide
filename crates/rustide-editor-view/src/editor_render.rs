@@ -42,7 +42,7 @@ impl EditorView {
         let font_size = px(theme.fonts.editor_size.get() * zoom.factor());
         let cell_width = character_width(&font, font_size, window);
         let snapshot = model.snapshot();
-        let geometry = EditorGeometry::new(&theme.metrics, model.settings(), zoom, cell_width, snapshot.line_count(), self.inheritance.place());
+        let geometry = self.geometry_of(model, &theme.metrics, cell_width);
         let scroll_bar_width = theme.metrics.editor_scroll_bar_width.get();
         let size_now = self.text_area_size(theme, window);
         let viewport =
@@ -99,6 +99,9 @@ impl EditorView {
     /// the line in which its mark begins (DEBUGRUN-040).
     fn render_mark_icons(&self, model: &EditorModel, paint: &EditorPaint, theme: &Theme, window: &Window) -> Vec<AnyElement> {
         let geometry = &paint.geometry;
+        if !geometry.has_indicator_margin() {
+            return Vec::new();
+        }
         let side = theme.metrics.icon_size.get() * geometry.scale;
         let left = (geometry.indicator_right - side) / 2.0;
         let in_margin = self.marks.margin_icons(model, &paint.frame);
@@ -126,7 +129,11 @@ impl EditorView {
         let metrics = &theme.metrics;
         let display = model.outlining().display_map();
         let triangle_height = metrics.editor_change_mark_triangle_height.get() * geometry.scale;
-        let marks = self.change_tracking.frame_marks(model, frame, geometry, self.scroll_top, triangle_height);
+        let marks = if geometry.has_selection_margin() {
+            self.change_tracking.frame_marks(model, frame, geometry, self.scroll_top, triangle_height)
+        } else {
+            Vec::new()
+        };
         let layout = ScrollBarLayout {
             rows: display.row_count().max(1),
             visible: geometry.rows_in(track_height),

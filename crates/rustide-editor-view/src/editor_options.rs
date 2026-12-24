@@ -9,8 +9,8 @@ use rustide_user_interface::{
 use crate::{
     change_tracking::CHANGE_TRACKING_MODE,
     followed_settings::{
-        CUT_OR_COPY_LINE_WITHOUT_SELECTION, HIGHLIGHT_CURRENT_LINE, SELECT_SUBWORD_ON_DOUBLE_CLICK, SHOW_STRUCTURE_GUIDE_LINES, SURROUND_SELECTIONS,
-        TRACK_CHANGES,
+        CUT_OR_COPY_LINE_WITHOUT_SELECTION, HIGHLIGHT_CURRENT_LINE, INDICATOR_MARGIN, SELECT_SUBWORD_ON_DOUBLE_CLICK, SELECTION_MARGIN,
+        SHOW_STRUCTURE_GUIDE_LINES, SURROUND_SELECTIONS, TRACK_CHANGES,
     },
     peek_definition::OPEN_DEFINITION_IN_PEEK_VIEW,
     selected_text::SHOW_SELECTION_MATCHES,
@@ -108,8 +108,8 @@ fn display_rows() -> Vec<OptionsItem> {
         OptionsItem::Setting(
             OptionsSetting::check_box(&SURROUND_SELECTIONS, "Automatically surround selections when typing quotes or brackets").harmless_for_agents(),
         ),
-        OptionsItem::Setting(OptionsSetting::planned("Selection margin")),
-        OptionsItem::Setting(OptionsSetting::planned("Indicator margin")),
+        OptionsItem::Setting(OptionsSetting::check_box(&SELECTION_MARGIN, "Selection margin").harmless_for_agents()),
+        OptionsItem::Setting(OptionsSetting::check_box(&INDICATOR_MARGIN, "Indicator margin").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::check_box(&HIGHLIGHT_CURRENT_LINE, "Highlight current line").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::check_box(&SHOW_STRUCTURE_GUIDE_LINES, "Show structure guide lines").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::planned("Show error squiggles")),

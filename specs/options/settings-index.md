@@ -48,8 +48,8 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | View bidirectional text control characters | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | protects against code that looks like something else |
 | Editor | View zero-width characters | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | off | behavior missing | — |
 | Editor | Automatically surround selections when typing quotes or brackets | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-124 | on | on | setting exists | `editor.surround-selections` |
-| Editor | Selection margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-009 | on | on | fixed in the spec | — |
-| Editor | Indicator margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-003 | on | on | fixed in the spec | — |
+| Editor | Selection margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-009 | on | on | setting exists | `editor.selection-margin` |
+| Editor | Indicator margin | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-003 | on | on | setting exists | `editor.indicator-margin` |
 | Editor | Highlight current line | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-032 | on | on | setting exists | `editor.highlight-current-line` |
 | Editor | Show structure guide lines | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-020 | on | on | setting exists | `editor.show-structure-guide-lines` |
 | Editor | Show guides for declaration level constructs | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-020 | on | on | fixed in the spec | — |

@@ -292,6 +292,38 @@ fn new_with_the_inheritance_margin_hidden_or_combined_should_take_no_width() {
     assert!((combined.inheritance_left - combined.indicator_right).abs() < f32::EPSILON, "the combined icons center on the indicator margin");
 }
 
+/// Covers EDITOR-003 and EDITOR-009: without a margin what is right of it moves left by its width, at every zoom, and nothing left of it moves.
+#[test]
+fn without_margins_when_called_should_close_the_gap_and_keep_the_areas_in_order() {
+    for percent in [50, 100, 200] {
+        // Arrange
+        let whole = geometry(percent, 48, &EditorSettings::default());
+        let is_same = |first: f32, second: f32| (first - second).abs() < 0.01;
+
+        // Act
+        let without_indicator = whole.without_indicator_margin();
+        let without_selection = whole.without_selection_margin();
+        let without_both = whole.without_indicator_margin().without_selection_margin();
+
+        // Assert
+        let indicator = whole.indicator_right;
+        assert!(is_same(without_indicator.indicator_right, 0.0) && is_same(without_indicator.inheritance_left, 0.0), "{percent}");
+        assert!(is_same(whole.text_left - without_indicator.text_left, indicator), "{percent}");
+        assert!(is_same(whole.line_numbers_right - without_indicator.line_numbers_right, indicator), "{percent}");
+        assert!(is_same(whole.outlining_center - without_indicator.outlining_center, indicator), "{percent}");
+        let selection = whole.outlining_left - whole.line_numbers_right;
+        assert!(selection > 0.0 && is_same(whole.text_left - without_selection.text_left, selection), "{percent}");
+        assert!(is_same(whole.outlining_center - without_selection.outlining_center, selection), "{percent}");
+        assert!(is_same(without_selection.line_numbers_right, whole.line_numbers_right) && !without_selection.has_selection_margin(), "{percent}");
+        assert!(is_same(whole.text_left - without_both.text_left, indicator + selection), "{percent}");
+        for layout in [without_selection, without_both] {
+            let areas = [layout.line_numbers_right - 1.0, layout.line_numbers_right + 1.0, layout.text_left + 1.0].map(|x| layout.area_at(x));
+            assert_eq!(areas, [EditorArea::Numbers, EditorArea::Outlining, EditorArea::Text], "{percent}");
+        }
+        assert_eq!(without_indicator.area_at(1.0), EditorArea::InheritanceMargin, "{percent}: the margin beside the one that is gone is at the edge");
+    }
+}
+
 /// Covers INHERIT-002, INHERIT-007 and INHERIT-008: an icon sits centered in its own margin, or centered in the indicator margin when combined.
 #[test]
 fn inheritance_icon_left_should_center_the_icon_in_its_margin() {

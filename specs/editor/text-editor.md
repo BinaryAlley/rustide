@@ -94,7 +94,9 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
 - **EDITOR-003** — The indicator margin is a strip along the editor's left edge, 15 px wide at 90% (about 17 px at
   100%), filled a lighter gray than the editor (THEMEDARK-052). It holds glyphs such as breakpoints and bookmarks
   (public documentation: options page, "Indicator margin"). In the captures it is empty; when the inheritance margin
-  is combined with it, the inheritance icons are drawn there (INHERIT-008).
+  is combined with it, the inheritance icons are drawn there (INHERIT-008). The setting `editor.indicator-margin`, on by
+  default, says whether the strip is there (OPTEDITOR-001). Without it everything right of it moves left by its width,
+  and the icons in it, such as those of breakpoints, are not drawn; what they stand for stays (decision).
 
 ### Line numbers
 
@@ -160,7 +162,11 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   setting, and `changesComparedWith`, `lastCommit` or `file`, what the marks really show (AGENTS.md rules 30 and 61;
   decision). The default stays `git` all the time, so that nothing has to be changed later.
 - **EDITOR-009** — Clicking in the selection margin (between the line numbers and the text) selects that whole line;
-  dragging there selects consecutive lines (public documentation: options page, "Selection margin").
+  dragging there selects consecutive lines (public documentation: options page, "Selection margin"). The setting
+  `editor.selection-margin`, on by default, says whether the margin is there (OPTEDITOR-001). Without it the outlining
+  margin and the text move left to the line numbers, and the change marks beside the lines are gone with their tooltips,
+  while those in the scroll bar stay (EDITOR-038). A click on a line number selects the line with and without the margin.
+  Whatever margins are there, the pointer always meets what is drawn under it (decision).
 
 ### Outlining margin
 

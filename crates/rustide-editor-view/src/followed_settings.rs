@@ -14,10 +14,14 @@ use std::mem;
 
 use gpui::{App, Context, Subscription};
 use rustide_commands::{CommandError, CommandId};
-use rustide_editor::TypingOverSelection;
+use rustide_editor::{EditorModel, TypingOverSelection};
+use rustide_theme::ThemeMetrics;
 use rustide_user_interface::{Setting, SettingsRegistry};
 
-use crate::EditorView;
+use crate::{
+    EditorView,
+    editor_geometry::{EditorGeometry, InheritanceMarginPlace},
+};
 
 /// Whether a double click selects a part of a name (EDITOR-060).
 pub(crate) const SELECT_SUBWORD_ON_DOUBLE_CLICK: Setting<bool> = Setting {
@@ -44,6 +48,20 @@ pub(crate) const SURROUND_SELECTIONS: Setting<bool> = Setting {
     description: "Whether a quote or bracket typed over a selection is put around it with its closer.",
 };
 
+/// Whether the margin with the change marks is there (EDITOR-009).
+pub(crate) const SELECTION_MARGIN: Setting<bool> = Setting {
+    name: "editor.selection-margin",
+    default: true,
+    description: "Whether the margin between the line numbers and the text is there, which marks changed lines and selects lines.",
+};
+
+/// Whether the margin with the icons of breakpoints is there (EDITOR-003).
+pub(crate) const INDICATOR_MARGIN: Setting<bool> = Setting {
+    name: "editor.indicator-margin",
+    default: true,
+    description: "Whether the margin at the left edge of the editor is there, which shows breakpoints and the like.",
+};
+
 /// Whether the line of the caret has a box around it (EDITOR-032).
 pub(crate) const HIGHLIGHT_CURRENT_LINE: Setting<bool> =
     Setting { name: "editor.highlight-current-line", default: true, description: "Whether the line of the caret has a box around it." };
@@ -63,6 +81,10 @@ pub(crate) enum EditorSwitch {
     TrackChanges,
     /// [`SURROUND_SELECTIONS`].
     SurroundSelections,
+    /// [`SELECTION_MARGIN`].
+    SelectionMargin,
+    /// [`INDICATOR_MARGIN`].
+    IndicatorMargin,
     /// [`HIGHLIGHT_CURRENT_LINE`].
     HighlightCurrentLine,
     /// [`SHOW_STRUCTURE_GUIDE_LINES`].
@@ -76,6 +98,8 @@ impl EditorSwitch {
         Self::CutOrCopyLineWithoutSelection,
         Self::TrackChanges,
         Self::SurroundSelections,
+        Self::SelectionMargin,
+        Self::IndicatorMargin,
         Self::HighlightCurrentLine,
         Self::ShowStructureGuideLines,
     ];
@@ -87,6 +111,8 @@ impl EditorSwitch {
             Self::CutOrCopyLineWithoutSelection => &CUT_OR_COPY_LINE_WITHOUT_SELECTION,
             Self::TrackChanges => &TRACK_CHANGES,
             Self::SurroundSelections => &SURROUND_SELECTIONS,
+            Self::SelectionMargin => &SELECTION_MARGIN,
+            Self::IndicatorMargin => &INDICATOR_MARGIN,
             Self::HighlightCurrentLine => &HIGHLIGHT_CURRENT_LINE,
             Self::ShowStructureGuideLines => &SHOW_STRUCTURE_GUIDE_LINES,
         }
@@ -144,6 +170,20 @@ impl EditorView {
                 settings_context.notify();
             }
         })
+    }
+
+    /// Returns where everything is in an editor of `model`, whose characters are `character_width` wide, with the margins that the settings ask for
+    /// (EDITOR-003, EDITOR-009).
+    pub(crate) fn geometry_of(&self, model: &EditorModel, metrics: &ThemeMetrics, character_width: f32) -> EditorGeometry {
+        let has_indicator_margin = self.followed_settings.is_on(EditorSwitch::IndicatorMargin);
+        // Icons that share the indicator margin get a strip of their own when that is gone (INHERIT-008).
+        let inheritance = match self.inheritance.place() {
+            InheritanceMarginPlace::Combined if !has_indicator_margin => InheritanceMarginPlace::Separate,
+            place @ (InheritanceMarginPlace::Hidden | InheritanceMarginPlace::Separate | InheritanceMarginPlace::Combined) => place,
+        };
+        let whole = EditorGeometry::new(metrics, model.settings(), model.zoom(), character_width, model.snapshot().line_count(), inheritance);
+        let geometry = if has_indicator_margin { whole } else { whole.without_indicator_margin() };
+        if self.followed_settings.is_on(EditorSwitch::SelectionMargin) { geometry } else { geometry.without_selection_margin() }
     }
 
     /// Gives the model of the open text what it needs to know of the settings.
