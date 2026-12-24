@@ -282,6 +282,11 @@ impl TaskRows {
         &self.list
     }
 
+    /// Returns which tasks are shown, in which order and in which groups.
+    pub(crate) const fn arrangement(&self) -> &Arc<Arrangement> {
+        &self.arrangement
+    }
+
     /// Returns the row at `position`, counted from 0 at the top.
     pub(crate) fn row(&self, position: usize) -> Option<TaskRow<'_>> {
         match *self.arrangement.rows.get(position)? {

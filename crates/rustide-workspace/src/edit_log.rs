@@ -1,20 +1,17 @@
 //! The [`EditLog`] type.
 
-use std::{
-    collections::HashMap,
-    ops::Range,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashMap, ops::Range, path::Path, sync::Arc};
 
 use crate::{DocumentEdit, SourcePosition};
 
 /// The edits made to documents, in order, for places that were reported before some of them and are asked for later.
 ///
 /// Taking note of an edit costs the same however many there are. Following them costs one step for each edit of the document that the place is in.
+/// A clone shares the edits of every document until one of the two changes them, and then only those of that document are copied.
 #[derive(Debug, Clone, Default)]
 pub struct EditLog {
     /// The edits of each document.
-    documents: HashMap<PathBuf, EditedDocument>,
+    documents: HashMap<Arc<Path>, Arc<EditedDocument>>,
     /// The number the next edit gets.
     next_number: u64,
 }
@@ -39,6 +36,16 @@ struct RecordedEdit {
     taken_back_at: Option<u64>,
 }
 
+impl EditedDocument {
+    /// Keeps only those edits of `document` for which `should_keep` holds, and returns whether there are any. Edits that all stay are not copied.
+    fn keep(document: &mut Arc<Self>, should_keep: impl Fn(&RecordedEdit) -> bool) -> bool {
+        if !document.edits.iter().all(&should_keep) {
+            Arc::make_mut(document).edits.retain(should_keep);
+        }
+        !document.edits.is_empty()
+    }
+}
+
 impl EditLog {
     /// Returns the number the next edit gets.
     pub const fn next_number(&self) -> u64 {
@@ -48,9 +55,9 @@ impl EditLog {
     /// Adds `edits` of the document at `path`.
     pub fn record(&mut self, path: &Path, edits: &[DocumentEdit]) {
         if !self.documents.contains_key(path) {
-            self.documents.insert(path.to_path_buf(), EditedDocument::default());
+            self.documents.insert(Arc::from(path), Arc::default());
         }
-        let Some(document) = self.documents.get_mut(path) else { return };
+        let Some(document) = self.documents.get_mut(path).map(Arc::make_mut) else { return };
         for edit in edits {
             document.edits.push(RecordedEdit { number: self.next_number, edit: edit.clone(), taken_back_at: None });
             self.next_number = self.next_number.saturating_add(1);
@@ -79,7 +86,7 @@ impl EditLog {
 
     /// Takes note that the document at `path` was saved with all its edits but the last `unsaved_count`, so that [`Self::take_back_unsaved`] leaves them.
     pub fn mark_saved(&mut self, path: &Path, unsaved_count: usize) {
-        if let Some(document) = self.documents.get_mut(path) {
+        if let Some(document) = self.documents.get_mut(path).map(Arc::make_mut) {
             let saved_count = document.edits.len().saturating_sub(unsaved_count);
             document.first_unsaved = document.edits.get(saved_count).map_or(self.next_number, |recorded| recorded.number);
         }
@@ -95,7 +102,7 @@ impl EditLog {
     pub fn take_back_unsaved(&mut self, path: &Path) {
         let number = self.next_number;
         self.next_number = number.saturating_add(1);
-        if let Some(document) = self.documents.get_mut(path) {
+        if let Some(document) = self.documents.get_mut(path).map(Arc::make_mut) {
             let first = document.edits.partition_point(|recorded| recorded.number < document.first_unsaved);
             for recorded in document.edits.iter_mut().skip(first) {
                 recorded.taken_back_at = Some(number);
@@ -119,8 +126,7 @@ impl EditLog {
     pub fn keep_from(&mut self, first_number: impl Fn(&Path) -> Option<u64>) {
         self.documents.retain(|path, document| {
             let first_kept = first_number(path);
-            document.edits.retain(|recorded| first_kept.is_some_and(|first| recorded.number >= first));
-            !document.edits.is_empty()
+            EditedDocument::keep(document, |recorded| first_kept.is_some_and(|first| recorded.number >= first))
         });
     }
 
@@ -133,8 +139,7 @@ impl EditLog {
     pub fn forget_saved_in(&mut self, path: &Path, end: u64) {
         if let Some(document) = self.documents.get_mut(path) {
             let first_kept = document.first_unsaved.min(end);
-            document.edits.retain(|recorded| recorded.number >= first_kept);
-            if document.edits.is_empty() {
+            if !EditedDocument::keep(document, |recorded| recorded.number >= first_kept) {
                 self.documents.remove(path);
             }
         }
@@ -143,8 +148,8 @@ impl EditLog {
     /// Keeps only those edits for which `should_keep` holds, which gets the number of the first unsaved edit of the document too.
     fn retain(&mut self, should_keep: impl Fn(u64, &RecordedEdit) -> bool) {
         self.documents.retain(|_, document| {
-            document.edits.retain(|recorded| should_keep(document.first_unsaved, recorded));
-            !document.edits.is_empty()
+            let first_unsaved = document.first_unsaved;
+            EditedDocument::keep(document, |recorded| should_keep(first_unsaved, recorded))
         });
     }
 }

@@ -210,6 +210,18 @@ impl FileRecords {
         TaskLists { everything, given }
     }
 
+    /// Returns whether the lists of these records are those of the records `before`, which differ from these only in the files at `paths`. It looks at
+    /// those files alone.
+    pub(crate) fn lists_as(&self, before: &Self, paths: &[PathBuf]) -> bool {
+        paths.iter().map(|path| FileKey::of(path)).all(|key| {
+            let listed = |records: &Self| {
+                let of_file = records.files.get(&key).map(|record| (record.is_open_to_agents, record.is_unread, Arc::clone(&record.tasks)));
+                (of_file, records.left_out.contains_key(&key))
+            };
+            listed(self) == listed(before)
+        })
+    }
+
     /// Returns the list of the tasks of the files that `is_listed` holds for, which says that `files_left_out` files are not open to agents.
     fn list_of(&self, is_listed: impl Fn(&FileRecord) -> bool, files_left_out: usize) -> TaskList {
         let listed = || self.files.values().filter(|record| is_listed(record));

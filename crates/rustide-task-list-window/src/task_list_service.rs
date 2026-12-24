@@ -29,7 +29,7 @@ use crate::{
     task_column::{COLUMNS_SETTING, TaskColumn},
     task_file::FileKey,
     task_grouping::{GROUPING_SETTING, TaskGrouping},
-    task_list::{Task, TaskLists, TaskPlace},
+    task_list::{Task, TaskList, TaskLists, TaskPlace},
     task_rows::{Arrangement, TaskRow, TaskRowKey, TaskRows},
     task_scan::{FileRecords, FinishedFiles, OpenDocument, ScannedFiles, TaskIds, TaskScan},
     task_token::TOKENS_SETTING,
@@ -94,9 +94,9 @@ struct RoundResult {
     /// The tasks.
     lists: TaskLists,
     /// The rows of a person's window.
-    arrangement: Arrangement,
+    arrangement: Arc<Arrangement>,
     /// The rows that automation gives, when its tasks are not all those of the window (TASKLIST-064).
-    given_arrangement: Option<Arrangement>,
+    given_arrangement: Option<Arc<Arrangement>>,
     /// The title of the window with these rows (TASKLIST-006).
     title: String,
     /// Whether every file was looked through.
@@ -201,20 +201,35 @@ impl Drop for RunningRound {
 }
 
 impl RoundResult {
-    /// Does the work of a round: looks through the files of `scan`, if there is one, and works out the rows for `view` of the tasks then, which are those
-    /// of `lists` when no file was looked through. `folder_changes` says how often the folders of the agents had changed when the round began. Returns
-    /// `None` when the look was stopped.
-    fn of(scan: Option<TaskScan>, view: ChosenView, lists: TaskLists, folder_changes: u64) -> Option<Self> {
+    /// Does the work of a round: looks through the files of `scan`, if there is one, and works out the rows for `view` of the tasks then. `shown` are the
+    /// rows of a person's window until now and those that automation gives. Their tasks stay when no file was looked through or when those of the files that
+    /// were are the same, and the rows stay with them if `is_view_same` says that `view` is the one they were worked out for (TASKLIST-024).
+    /// `folder_changes` says how often the folders of the agents had changed when the round began. Returns `None` when the look was stopped.
+    fn of(scan: Option<TaskScan>, view: ChosenView, shown: (TaskRows, TaskRows), (is_view_same, folder_changes): (bool, u64)) -> Option<Self> {
         let was_everything = scan.as_ref().is_some_and(|looked| matches!(looked.files, ScannedFiles::Everything(_)));
-        let records = match scan {
-            Some(look) => Some(look.run()?),
-            None => None,
+        let (rows, given_rows) = shown;
+        let (records, new_lists) = match scan {
+            Some(look) => {
+                let before = Arc::clone(&look.known);
+                let paths = if let ScannedFiles::Files(paths) = &look.files { Some(paths.clone()) } else { None };
+                let records = look.run()?;
+                let is_same = paths.is_some_and(|looked| records.lists_as(&before, &looked));
+                let lists = (!is_same).then(|| records.lists());
+                (Some(records), lists)
+            }
+            None => (None, None),
         };
-        let tasks = records.as_ref().map_or(lists, FileRecords::lists);
         let title = view.title();
-        let resolved = view.resolve();
-        let arrangement = Arrangement::new(&tasks.everything, &resolved);
-        let given_arrangement = (!Arc::ptr_eq(&tasks.everything, &tasks.given)).then(|| Arrangement::new(&tasks.given, &resolved));
+        let are_rows_same = is_view_same && new_lists.is_none();
+        let tasks = new_lists.unwrap_or_else(|| TaskLists { everything: Arc::clone(rows.list()), given: Arc::clone(given_rows.list()) });
+        let has_other_given = !Arc::ptr_eq(&tasks.everything, &tasks.given);
+        let (arrangement, given_arrangement) = if are_rows_same {
+            (Arc::clone(rows.arrangement()), has_other_given.then(|| Arc::clone(given_rows.arrangement())))
+        } else {
+            let resolved = view.resolve();
+            let arranged = |list: &TaskList| Arc::new(Arrangement::new(list, &resolved));
+            (arranged(&tasks.everything), has_other_given.then(|| arranged(&tasks.given)))
+        };
         Some(Self { records, lists: tasks, arrangement, given_arrangement, title, was_everything, folder_changes })
     }
 }
@@ -796,15 +811,17 @@ impl TaskListService {
             return;
         }
         let wanted = mem::take(&mut self.wanted);
+        // Whatever changes what the user chose to see asks for the rows to be worked out again.
+        let is_view_same = !wanted.arrangement;
         let is_stopped = Arc::<AtomicBool>::default();
         let scan = wanted.has_scan().then(|| self.scan(wanted, &is_stopped, context));
         let view = self.chosen_view(context);
         self.arranged_for = (view.shown_columns.clone(), view.grouping);
-        let lists = TaskLists { everything: Arc::clone(self.rows.list()), given: Arc::clone(self.given_rows.list()) };
+        let shown = (self.rows.clone(), self.given_rows.clone());
         let folder_changes = self.folder_changes;
         let is_scanning = scan.is_some();
         let task = context.spawn(async move |service, task_context| {
-            let working = task_context.background_spawn(async move { RoundResult::of(scan, view, lists, folder_changes) });
+            let working = task_context.background_spawn(async move { RoundResult::of(scan, view, shown, (is_view_same, folder_changes)) });
             // A round that was stopped has nobody who waits for it.
             let Some(done) = working.await else { return };
             let applied = service.update(task_context, |this, update_context| this.finish_round(done, update_context));
@@ -830,11 +847,11 @@ impl TaskListService {
             // The records have all of it now.
             drop_in_background(mem::take(&mut self.finished), context);
         }
-        let rows = TaskRows::new(done.lists.everything, Arc::new(done.arrangement), Arc::clone(&self.edits));
+        let rows = TaskRows::new(done.lists.everything, done.arrangement, Arc::clone(&self.edits));
         let given_rows = match done.given_arrangement {
             // Which files are open to agents is not known while their folders have changed since every file was checked.
             _ if !self.are_folders_checked() => TaskRows::default(),
-            Some(arrangement) => TaskRows::new(done.lists.given, Arc::new(arrangement), Arc::clone(&self.edits)),
+            Some(arrangement) => TaskRows::new(done.lists.given, arrangement, Arc::clone(&self.edits)),
             None => rows.clone(),
         };
         drop_in_background(mem::replace(&mut self.rows, rows), context);
