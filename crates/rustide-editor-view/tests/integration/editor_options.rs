@@ -155,6 +155,7 @@ fn options_page_when_it_is_shown_should_mark_the_rows_without_a_setting_as_not_i
             "editor.indicator-margin",
             "editor.highlight-current-line",
             "editor.show-structure-guide-lines",
+            "editor.show-error-squiggles",
             "editor.show-selection-matches",
             "editor.line-spacing",
             "editor.show-editing-context",

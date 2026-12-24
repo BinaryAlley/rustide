@@ -11,6 +11,7 @@ use crate::{
     EditorView,
     diagnostic_lines::{DiagnosticLine, lines_in_view},
     editor_frame::EditorFrame,
+    followed_settings::EditorSwitch,
     whole_text_request::{AskedAbout, PendingAnswer, WholeTextQuestion, WholeTextRequest},
 };
 
@@ -106,9 +107,9 @@ impl EditorView {
         })
     }
 
-    /// Returns the wavy lines of `frame`, which shows `model`, as [`lines_in_view`] does.
+    /// Returns the wavy lines of `frame`, which shows `model`, as [`lines_in_view`] does; none while the setting hides them (DIAG-035).
     pub(crate) fn diagnostic_lines(&self, model: &EditorModel, frame: &EditorFrame, column_count: usize) -> Vec<DiagnosticLine> {
-        let shown = model.diagnostics();
+        let shown = model.diagnostics().filter(|_| self.followed_settings.is_on(EditorSwitch::ShowErrorSquiggles));
         shown.map_or_default(|found| lines_in_view(&found.diagnostics, model, frame, column_count))
     }
 

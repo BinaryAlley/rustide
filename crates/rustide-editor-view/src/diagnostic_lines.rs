@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use gpui::{Pixels, UnderlineStyle, Window, px};
-use rustide_editor::{EditorModel, shown_characters};
+use rustide_editor::{ColumnLayout, EditorModel, shown_characters};
 use rustide_language::{Diagnostic, DiagnosticSeverity};
 use rustide_text::{ByteOffset, LineIndex, TextSnapshot};
 use rustide_theme::ThemeColors;
@@ -115,7 +115,7 @@ pub(crate) fn lines_in_view(diagnostics: &[Diagnostic], model: &EditorModel, fra
         }
         parts.sort_by_key(|(part, _)| part.start);
         let shown = row.first_column..row.first_column.saturating_add(column_count);
-        add_lines_of_row(&mut lines, &parts, row.number, &text, shown, model.settings().tab_size);
+        add_lines_of_row(&mut lines, &parts, row.number, &text, shown, model.settings().column_layout());
     }
     lines
 }
@@ -128,7 +128,7 @@ fn add_lines_of_row(
     number: usize,
     text: &str,
     shown: Range<usize>,
-    tab_size: usize,
+    layout: ColumnLayout,
 ) {
     if text.is_empty() {
         let worst = parts.iter().map(|(_, severity)| *severity).min().filter(|_| shown.contains(&0));
@@ -138,7 +138,7 @@ fn add_lines_of_row(
     let mut parts_left = parts.iter().peekable();
     // Up to where the diagnostics of each severity cover the text, the worst first.
     let mut covered = [(DiagnosticSeverity::Error, 0_usize), (DiagnosticSeverity::Warning, 0), (DiagnosticSeverity::Message, 0)];
-    for character in shown_characters(text, shown, tab_size) {
+    for character in shown_characters(text, shown, layout) {
         while let Some((part, severity)) = parts_left.next_if(|(part, _)| part.start <= character.offset) {
             for (_, until) in covered.iter_mut().filter(|(kind, _)| kind == severity) {
                 *until = part.end.max(*until);

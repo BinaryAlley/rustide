@@ -19,8 +19,11 @@ const AUTOMATIC_DELIMITER_HIGHLIGHTING: &str = "editor.automatic-delimiter-highl
 /// The colors of brackets by their level, whose own tests are with these.
 const BRACE_PAIR_COLORIZATION: &str = "editor.brace-pair-colorization";
 
+/// The wavy lines under errors, warnings and messages. What it draws is tested with a language that finds some, in `rustide-csharp`.
+const SHOW_ERROR_SQUIGGLES: &str = "editor.show-error-squiggles";
+
 /// The settings that are on or off, each with whether it is on by default.
-const SWITCHES: [(&str, bool); 15] = [
+const SWITCHES: [(&str, bool); 16] = [
     ("editor.select-subword-on-double-click", false),
     ("editor.cut-or-copy-line-without-selection", true),
     ("editor.track-changes", true),
@@ -36,6 +39,7 @@ const SWITCHES: [(&str, bool); 15] = [
     ("editor.show-line-endings", true),
     (AUTOMATIC_DELIMITER_HIGHLIGHTING, true),
     (BRACE_PAIR_COLORIZATION, false),
+    (SHOW_ERROR_SQUIGGLES, true),
 ];
 
 /// A text with blocks, whose first line has the name `Target` at byte 12.

@@ -121,6 +121,13 @@ pub(crate) const BRACE_PAIR_COLORIZATION: Setting<bool> = Setting {
     description: "Whether parentheses, brackets and braces have a color by how deep they are nested, the same for both of a pair.",
 };
 
+/// Whether errors, warnings and messages have a wavy line under their text (DIAG-035).
+pub(crate) const SHOW_ERROR_SQUIGGLES: Setting<bool> = Setting {
+    name: "editor.show-error-squiggles",
+    default: true,
+    description: "Whether errors, warnings and messages have a wavy line under their text. They are found and told all the same while it is off.",
+};
+
 /// A setting that is on or off and that every open editor follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EditorSwitch {
@@ -166,6 +173,8 @@ pub(crate) enum EditorSwitch {
     ViewBidirectionalControlCharacters,
     /// [`VIEW_ZERO_WIDTH_CHARACTERS`].
     ViewZeroWidthCharacters,
+    /// [`SHOW_ERROR_SQUIGGLES`].
+    ShowErrorSquiggles,
 }
 
 impl EditorSwitch {
@@ -192,6 +201,7 @@ impl EditorSwitch {
         Self::ViewWhiteSpace,
         Self::ViewBidirectionalControlCharacters,
         Self::ViewZeroWidthCharacters,
+        Self::ShowErrorSquiggles,
     ];
 
     /// Returns its setting.
@@ -218,6 +228,7 @@ impl EditorSwitch {
             Self::ViewWhiteSpace => &VIEW_WHITE_SPACE,
             Self::ViewBidirectionalControlCharacters => &VIEW_BIDIRECTIONAL_CONTROL_CHARACTERS,
             Self::ViewZeroWidthCharacters => &VIEW_ZERO_WIDTH_CHARACTERS,
+            Self::ShowErrorSquiggles => &SHOW_ERROR_SQUIGGLES,
         }
     }
 

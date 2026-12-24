@@ -189,7 +189,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | File operations | Enable namespace update when moving files | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | FILEOP-128 | on | on | fixed in the spec | — |
 | File operations | Prompt to update namespace when moving files | [Projects and Solutions > General](pages/projects-and-solutions.md), OPTPROJ-001 | FILEOP-128 | off | off | fixed in the spec | — |
 | File operations | Namespace declarations | [Text Editor > C# > Code Style > General](pages/text-editor-csharp.md), OPTCSHARP-005 | FILEOP-029 | file-scoped | Block scoped | fixed in the spec | **differs from the value seen**; file-scoped is the operator's decision |
-| Language services | Show error squiggles | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | DIAG-035 | on | on | fixed in the spec | `editor.show-error-squiggles` |
+| Language services | Show error squiggles | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | DIAG-035 | on | on | setting exists | `editor.show-error-squiggles` |
 | Language services | Run background code analysis for | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | ERRORLIST-050 | not given | Current document | behavior missing | — |
 | Language services | Show compiler errors and warnings for | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | ERRORLIST-050 | not given | Open documents | behavior missing | — |
 | Language services | Source generator execution | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | Balanced | behavior missing | decides when code of the solution's generators runs |

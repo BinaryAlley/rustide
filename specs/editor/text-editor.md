@@ -1238,11 +1238,12 @@ captured item. Single-pixel samples as above.
   a word (seen on one word in a capture). Marks and colors of brackets that belong together are in
   [brackets.md](brackets.md).
 - Reference hint rows above declarations, test status hints, quick action glyphs (a small screwdriver seen left of the
-  text), completion lists, error squiggles ([diagnostics.md](diagnostics.md)), the file health indicator's contents and code cleanup.
+  text), completion lists, the file health indicator's contents and code cleanup.
 - The navigation bar (DOCWELL-020). Splitting the editor is in [split-editor.md](split-editor.md),
   sticky scroll in [sticky-scroll.md](sticky-scroll.md), dragging selected text to another place in
-  [text-drag.md](text-drag.md), and showing white space and other characters that cannot be seen in
-  [invisible-characters.md](invisible-characters.md).
+  [text-drag.md](text-drag.md), showing white space and other characters that cannot be seen in
+  [invisible-characters.md](invisible-characters.md), and the wavy lines under errors,
+  warnings and messages in [diagnostics.md](diagnostics.md).
 - The option that lets a single caret stand past a line's end everywhere (EDITOR-116 allows it only for column
   carets).
 - The option that makes Shift+Alt+arrows a box selection instead of column carets (EDITOR-103); word wrap, the scroll bar's

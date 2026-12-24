@@ -11,7 +11,7 @@ use crate::{
     change_tracking::CHANGE_TRACKING_MODE,
     followed_settings::{
         AUTOMATIC_DELIMITER_HIGHLIGHTING, BRACE_PAIR_COLORIZATION, CUT_OR_COPY_LINE_WITHOUT_SELECTION, DRAG_AND_DROP_TEXT_EDITING, HIGHLIGHT_CURRENT_LINE,
-        INDICATOR_MARGIN, SELECT_SUBWORD_ON_DOUBLE_CLICK, SELECTION_MARGIN, SHOW_CARET_POSITION, SHOW_EDITING_CONTEXT, SHOW_INDENTATION, SHOW_LINE_ENDINGS,
+        INDICATOR_MARGIN, SELECT_SUBWORD_ON_DOUBLE_CLICK, SELECTION_MARGIN, SHOW_CARET_POSITION, SHOW_EDITING_CONTEXT, SHOW_ERROR_SQUIGGLES, SHOW_INDENTATION, SHOW_LINE_ENDINGS,
         SHOW_STRUCTURE_GUIDE_LINES, SURROUND_SELECTIONS, TRACK_CHANGES,
     },
     invisible_characters::{VIEW_BIDIRECTIONAL_CONTROL_CHARACTERS, VIEW_WHITE_SPACE, VIEW_ZERO_WIDTH_CHARACTERS},
@@ -58,6 +58,8 @@ const GENERAL_PAGE: OptionsEntry = OptionsEntry {
         "tabs",
         "invisible",
         "direction",
+        "error",
+        "warning",
     ],
 };
 
@@ -155,7 +157,7 @@ fn display_rows() -> Vec<OptionsItem> {
         OptionsItem::Setting(OptionsSetting::check_box(&INDICATOR_MARGIN, "Indicator margin").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::check_box(&HIGHLIGHT_CURRENT_LINE, "Highlight current line").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::check_box(&SHOW_STRUCTURE_GUIDE_LINES, "Show structure guide lines").harmless_for_agents()),
-        OptionsItem::Setting(OptionsSetting::planned("Show error squiggles")),
+        OptionsItem::Setting(OptionsSetting::check_box(&SHOW_ERROR_SQUIGGLES, "Show error squiggles").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::check_box(&SHOW_SELECTION_MATCHES, "Show selection matches").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::planned("Show file health indicator")),
         OptionsItem::Setting(OptionsSetting::choice(&LINE_SPACING, "Line spacing", LINE_SPACING_NAMES).harmless_for_agents()),
