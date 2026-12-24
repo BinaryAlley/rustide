@@ -171,11 +171,40 @@ fn undo_when_places_were_replaced_should_bring_back_what_was_seen_and_redo_make_
         // The region that the step reached into is expanded, so that the change can be seen, and the other one stays collapsed.
         let mut expected = expanded(before, |block| block == 2);
         if block_count < 1_000 {
-            // The colors of meaning were lost with the edits, and come back with the next answer.
-            expected.colors.clone_from(&seen_after_undo.colors);
+            // A name that was replaced as a whole can be plain until the next answer. All other colors are as they were.
+            for line in (1..block_count).map(|block| 3 * block + 1) {
+                expected.colors[line].clone_from(&seen_after_undo.colors[line]);
+            }
         }
         assert!(seen_after_undo == expected, "{block_count} blocks");
         assert!(seen(&editor) == expanded(after, |block| block == 2), "{block_count} blocks");
+    }
+}
+
+/// Covers SYNTAX-004: "cart" becomes "cot" and is still one name.
+#[test]
+fn put_change_when_a_part_of_names_is_replaced_should_keep_their_colors_then_and_after_undo_and_redo() {
+    for block_count in BLOCK_COUNTS {
+        // Arrange
+        let mut editor = document(block_count, &[]);
+        let before = seen(&editor);
+        let parts = (0..block_count).map(|block| block * BLOCK.len() + CART + 1);
+        let change = prepared(&editor, parts.map(|start| TextEdit::new(at(start)..at(start + 2), "o")).collect());
+
+        // Act
+        let step = editor.put_change(change, "Replace All");
+        let replaced = seen(&editor);
+        let undone = editor.undo();
+        let seen_after_undo = seen(&editor);
+        let redone = editor.redo();
+
+        // Assert
+        assert!(step.is_ok_and(|made| made.is_some()));
+        assert_eq!((undone, redone), (Ok(true), Ok(true)));
+        assert!(replaced.text == before.text.replace("cart", "cot"), "{block_count} blocks");
+        assert!(replaced.colors == before.colors, "replaced: {block_count} blocks");
+        assert!(seen_after_undo.colors == before.colors, "undone: {block_count} blocks");
+        assert!(seen(&editor).colors == before.colors, "redone: {block_count} blocks");
     }
 }
 

@@ -1797,9 +1797,334 @@ fn apply_semantic_update_when_a_span_runs_over_a_line_break_should_split_it_per_
     assert_eq!(colored_lines_of(&editor), [vec![(4, 7, "string.verbatim")], vec![(0, 2, "string.verbatim")]]);
 }
 
+/// Returns an update about the whole text of `editor` that gives every occurrence of each of `words` its classification.
+fn update_of_words(editor: &EditorModel, words: &[(&str, Classification)]) -> ClassificationUpdate {
+    let text = text_of(editor);
+    let mut spans = Vec::new();
+    for (word, classification) in words {
+        spans.extend(
+            text.match_indices(word)
+                .map(|(start, found)| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + found.len()), classification: *classification }),
+        );
+    }
+    spans.sort_by_key(|span| span.range.start);
+    ClassificationUpdate { range: ByteOffset::new(0)..editor.snapshot().length(), spans }
+}
+
+/// Returns a model of `text` in which the syntax pass gave the words `syntax` their classifications and the semantic pass the words `semantic`.
+fn colored_model(text: &str, syntax: &[(&str, Classification)], semantic: &[(&str, Classification)]) -> EditorModel {
+    let mut editor = model(text);
+    editor.apply_classification_update(update_of_words(&editor, syntax), editor.version());
+    editor.apply_semantic_update(update_of_words(&editor, semantic), editor.version());
+    editor
+}
+
+/// Returns what somebody sees of the colors of each line: its colored pieces between the spaces, each as `text:classification`. How the pieces are kept as
+/// spans makes no difference, nor does the color of a space, which cannot be seen.
+fn colored_words_of(model: &EditorModel) -> Vec<String> {
+    let colored_words = |(line, text): (usize, &str)| {
+        let spans = model.colored_spans_on_line(LineIndex::new(line));
+        let mut words: Vec<(String, &str)> = Vec::new();
+        let mut last_end = 0;
+        for (start, character) in text.char_indices().filter(|(_, character)| !character.is_whitespace()) {
+            let Some(span) = spans.iter().find(|span| span.range.contains(&ByteOffset::new(start))) else { continue };
+            let name = span.classification.name();
+            match words.last_mut() {
+                Some((word, last_name)) if last_end == start && *last_name == name => word.push(character),
+                Some(_) | None => words.push((character.to_string(), name)),
+            }
+            last_end = start + character.len_utf8();
+        }
+        words.iter().map(|(word, name)| format!("{word}:{name}")).collect::<Vec<_>>().join(" ")
+    };
+    text_of(model).split('\n').enumerate().map(colored_words).collect()
+}
+
 /// Covers SYNTAX-004.
 #[test]
-fn insert_text_when_semantic_spans_are_shown_should_remove_those_of_the_edited_line_only() {
+fn insert_text_when_a_letter_is_typed_into_a_name_should_keep_the_color_of_the_whole_name_and_of_the_others() {
+    // Arrange
+    let cases = [("in the middle", 7, "couqnt"), ("at the start", 4, "qcount"), ("at the end", 9, "countq")];
+
+    for (case, offset, name) in cases {
+        let mut editor = colored_model("int count = total;", &[("int", KEYWORD)], &[("count", LOCAL), ("total", Classification::FIELD)]);
+        editor.set_selection(caret(offset));
+
+        // Act
+        editor.insert_text("q").expect("the edit applies");
+
+        // Assert
+        editor.apply_classification_update(update_of_words(&editor, &[("int", KEYWORD)]), editor.version());
+        assert_eq!(colored_words_of(&editor), [format!("int:keyword {name}:variable.local total:field")], "case: {case}");
+    }
+}
+
+/// Covers SYNTAX-004.
+#[test]
+fn insert_text_when_a_character_splits_a_name_should_leave_both_parts_their_color() {
+    // Arrange
+    let cases = [
+        (" ", vec!["cou:variable.local nt:variable.local total:field"]),
+        (".", vec!["cou:variable.local .:operator nt:variable.local total:field"]),
+        ("\n", vec!["cou:variable.local", "nt:variable.local total:field"]),
+    ];
+
+    for (typed, expected) in cases {
+        let mut editor = colored_model("count = total;", &[], &[("count", LOCAL), ("total", Classification::FIELD)]);
+        editor.set_selection(caret(3));
+
+        // Act
+        editor.insert_text(typed).expect("the edit applies");
+
+        // Assert
+        editor.apply_classification_update(update_of_words(&editor, &[(".", Classification::OPERATOR)]), editor.version());
+        assert_eq!(colored_words_of(&editor), expected, "typed: {typed:?}");
+    }
+}
+
+/// Covers SYNTAX-004.
+#[test]
+fn delete_backward_when_a_name_is_deleted_in_part_or_as_a_whole_should_keep_the_color_of_what_is_left() {
+    // Arrange
+    let cases = [
+        ("the start", 0..1, "ount:variable.local total:field"),
+        ("the middle", 1..4, "ct:variable.local total:field"),
+        ("the end", 3..5, "cou:variable.local total:field"),
+        ("all of it", 0..5, "total:field"),
+    ];
+
+    for (case, deleted, expected) in cases {
+        let mut editor = colored_model("count = total;", &[], &[("count", LOCAL), ("total", Classification::FIELD)]);
+        editor.set_selection(Selection::new(ByteOffset::new(deleted.start), ByteOffset::new(deleted.end)));
+
+        // Act
+        editor.delete_backward().expect("the edit applies");
+
+        // Assert
+        assert_eq!(colored_words_of(&editor), [expected], "case: {case}");
+    }
+}
+
+/// Covers SYNTAX-004.
+#[test]
+fn insert_text_when_a_name_becomes_a_keyword_or_a_number_should_show_the_color_of_the_syntax_pass() {
+    // Arrange
+    let cases = [
+        ("fo = total;", 2..2, "r", ("for", Classification::KEYWORD_CONTROL), "for:keyword.control total:field"),
+        ("x1 = total;", 0..1, "2", ("21", Classification::NUMBER), "21:number total:field"),
+    ];
+
+    for (text, replaced, typed, syntax, expected) in cases {
+        let mut editor = colored_model(text, &[], &[("fo", LOCAL), ("x1", LOCAL), ("total", Classification::FIELD)]);
+        editor.set_selection(Selection::new(ByteOffset::new(replaced.start), ByteOffset::new(replaced.end)));
+
+        // Act
+        editor.insert_text(typed).expect("the edit applies");
+
+        // Assert
+        editor.apply_classification_update(update_of_words(&editor, &[syntax]), editor.version());
+        assert_eq!(colored_words_of(&editor), [expected], "text: {text}");
+    }
+}
+
+/// Covers SYNTAX-004: only a keyword that the edit has made takes the place of a name's color.
+#[test]
+fn insert_text_when_a_name_looked_like_a_keyword_before_should_keep_its_color() {
+    // Arrange
+    let mut editor = colored_model("_ = total;", &[("_", KEYWORD)], &[("_", LOCAL), ("total", Classification::FIELD)]);
+    editor.set_selection(caret(10));
+
+    // Act
+    editor.insert_text(" ").expect("the edit applies");
+
+    // Assert
+    editor.apply_classification_update(update_of_words(&editor, &[("_", KEYWORD)]), editor.version());
+    assert_eq!(colored_words_of(&editor), ["_:variable.local total:field"]);
+}
+
+/// Covers SYNTAX-004, SYNTAX-080 and SYNTAX-081.
+#[test]
+fn insert_text_when_a_comment_or_a_string_begins_before_names_should_show_its_color_as_far_as_it_reaches() {
+    // Arrange
+    let cases = [
+        ("//", ("//total;", Classification::COMMENT), ["count:variable.local //total;:comment", "more:variable.local total:field"]),
+        ("/*", ("/*total;\nmore = total;", Classification::COMMENT), ["count:variable.local /*total;:comment", "more:comment =:comment total;:comment"]),
+        ("\"", ("\"total;", STRING), ["count:variable.local \"total;:string", "more:variable.local total:field"]),
+    ];
+
+    for (typed, syntax, expected) in cases {
+        let names = [("count", LOCAL), ("more", LOCAL), ("total", Classification::FIELD)];
+        let mut editor = colored_model("count = total;\nmore = total;", &[], &names);
+        editor.set_selection(caret(8));
+
+        // Act
+        editor.insert_text(typed).expect("the edit applies");
+
+        // Assert
+        editor.apply_classification_update(update_of_words(&editor, &[syntax]), editor.version());
+        assert_eq!(colored_words_of(&editor), expected, "typed: {typed}");
+    }
+}
+
+/// Covers SYNTAX-004, SYNTAX-080 and SYNTAX-081.
+#[test]
+fn delete_backward_when_it_takes_back_the_start_of_a_comment_or_a_string_should_show_the_colors_of_the_names_again() {
+    // Arrange
+    let cases = [("//", ("//total;", Classification::COMMENT)), ("/*", ("/*total;\nmore = total;", Classification::COMMENT)), ("\"", ("\"total;", STRING))];
+
+    for (typed, syntax) in cases {
+        let names = [("count", LOCAL), ("more", LOCAL), ("total", Classification::FIELD)];
+        let mut editor = colored_model("count = total;\nmore = total;", &[], &names);
+        editor.set_selection(caret(8));
+        editor.insert_text(typed).expect("the edit applies");
+        editor.apply_classification_update(update_of_words(&editor, &[syntax]), editor.version());
+        editor.set_selection(Selection::new(ByteOffset::new(8), ByteOffset::new(8 + typed.len())));
+
+        // Act
+        editor.delete_backward().expect("the edit applies");
+
+        // Assert
+        editor.apply_classification_update(update_of_words(&editor, &[]), editor.version());
+        assert_eq!(colored_words_of(&editor), ["count:variable.local total:field", "more:variable.local total:field"], "typed: {typed}");
+    }
+}
+
+/// Covers SYNTAX-004.
+#[test]
+fn insert_text_when_the_new_text_is_beside_a_name_should_leave_it_to_the_syntax_pass() {
+    // Arrange
+    let cases = [
+        ("typed after a name", 5, vec![" ", "7", "x"], "count 7x = total;"),
+        ("put after a name", 5, vec!["+7"], "count+7 = total;"),
+        ("put before a name", 0, vec!["7 "], "7 count = total;"),
+        ("put away from names", 14, vec![" 7"], "count = total; 7"),
+    ];
+
+    for (case, offset, pieces, text) in cases {
+        let mut editor = colored_model("count = total;", &[], &[("count", LOCAL), ("total", Classification::FIELD)]);
+        editor.set_selection(caret(offset));
+
+        // Act
+        for piece in pieces {
+            editor.insert_text(piece).expect("the edit applies");
+        }
+
+        // Assert
+        assert_eq!(text_of(&editor), text, "case: {case}");
+        assert_eq!(colored_words_of(&editor), ["count:variable.local total:field"], "case: {case}");
+    }
+}
+
+/// Covers SYNTAX-004.
+#[test]
+fn insert_text_when_several_carets_are_in_names_should_keep_the_color_of_each_name() {
+    // Arrange
+    let mut editor = with_carets("count = count + total;", &[(3, 3), (13, 13), (18, 18)]);
+    editor.apply_semantic_update(update_of_words(&editor, &[("count", LOCAL), ("total", Classification::FIELD)]), editor.version());
+
+    // Act
+    editor.insert_text("q").expect("the edit applies");
+
+    // Assert
+    assert_eq!(text_of(&editor), "couqnt = countq + toqtal;");
+    assert_eq!(colored_words_of(&editor), ["couqnt:variable.local countq:variable.local toqtal:field"]);
+}
+
+/// Covers SYNTAX-004.
+#[test]
+fn undo_when_an_edit_changed_names_should_color_them_like_typing_as_redo_does() {
+    // Arrange
+    let comment = [("//count = total;", Classification::COMMENT)];
+    let cases = [
+        ("a letter at the end of a name", 5..5, "q", &[][..], "countq:variable.local total:field"),
+        ("a part of a name deleted", 3..5, "", &[][..], "cou:variable.local total:field"),
+        ("a comment", 0..0, "//", &comment[..], "//count:comment =:comment total;:comment"),
+    ];
+
+    for (case, replaced, typed, syntax, edited) in cases {
+        let mut editor = colored_model("count = total;", &[], &[("count", LOCAL), ("total", Classification::FIELD)]);
+        let edit = TextEdit::new(ByteOffset::new(replaced.start)..ByteOffset::new(replaced.end), typed);
+        editor.replace_text(vec![edit], None).expect("the edit applies");
+        editor.apply_classification_update(update_of_words(&editor, syntax), editor.version());
+
+        // Act
+        editor.undo().expect("the undo applies");
+        editor.apply_classification_update(update_of_words(&editor, &[]), editor.version());
+        let undone = colored_words_of(&editor);
+        editor.redo().expect("the redo applies");
+        editor.apply_classification_update(update_of_words(&editor, syntax), editor.version());
+        let redone = colored_words_of(&editor);
+
+        // Assert
+        assert_eq!(undone, ["count:variable.local total:field"], "undone: {case}");
+        assert_eq!(redone, [edited], "redone: {case}");
+    }
+}
+
+/// Covers SYNTAX-004.
+#[test]
+fn apply_semantic_update_when_a_name_was_edited_since_should_color_what_the_name_is_now() {
+    // Arrange
+    let comment = [("//count = total;", Classification::COMMENT)];
+    let cases = [
+        ("in the middle", 3, "q", &[][..], "couqnt:variable.local total:field"),
+        ("at the start", 0, "q", &[][..], "qcount:variable.local total:field"),
+        ("at the end", 5, "q", &[][..], "countq:variable.local total:field"),
+        ("in a comment now", 0, "//", &comment[..], "//count:comment =:comment total;:comment"),
+    ];
+
+    for (case, offset, typed, syntax, expected) in cases {
+        let mut editor = model("count = total;");
+        let (older, older_version) = (update_of_words(&editor, &[("count", LOCAL), ("total", Classification::FIELD)]), editor.version());
+        editor.set_selection(caret(offset));
+        editor.insert_text(typed).expect("the edit applies");
+        editor.apply_classification_update(update_of_words(&editor, syntax), editor.version());
+
+        // Act
+        editor.apply_semantic_update(older, older_version);
+
+        // Assert
+        assert_eq!(colored_words_of(&editor), [expected], "case: {case}");
+    }
+}
+
+/// Covers SYNTAX-004.
+#[test]
+fn apply_semantic_update_when_a_newer_text_was_classified_already_should_keep_what_that_said() {
+    // Arrange
+    let mut editor = model("count = total;");
+    let (older, older_version) = (update_of_words(&editor, &[("count", LOCAL), ("total", Classification::FIELD)]), editor.version());
+    editor.set_selection(caret(3));
+    editor.insert_text("q").expect("the edit applies");
+    editor.apply_semantic_update(update_of_words(&editor, &[("total", Classification::PROPERTY)]), editor.version());
+
+    // Act
+    editor.apply_semantic_update(older, older_version);
+
+    // Assert
+    assert_eq!(colored_words_of(&editor), ["total:property"], "`couqnt` resolves to nothing, and `total` is a property now");
+}
+
+/// Covers SYNTAX-004 and SYNTAX-005.
+#[test]
+fn insert_text_when_the_line_has_thousands_of_characters_should_keep_the_colors_of_all_its_names() {
+    // Arrange
+    let text = "count + ".repeat(500);
+    let mut editor = colored_model(&text, &[], &[("count", LOCAL)]);
+    editor.set_selection(caret(8 * 400 + 3));
+
+    // Act
+    editor.insert_text("q").expect("the edit applies");
+
+    // Assert
+    let mut expected = vec!["count:variable.local"; 500];
+    expected[400] = "couqnt:variable.local";
+    assert_eq!(colored_words_of(&editor), [expected.join(" ")]);
+}
+
+/// Covers SYNTAX-004.
+#[test]
+fn insert_text_when_semantic_spans_are_shown_should_keep_those_of_the_edited_line_and_of_the_others() {
     // Arrange
     let mut editor = model("int a;\nint b;");
     let syntax = ClassificationUpdate {
@@ -1821,13 +2146,13 @@ fn insert_text_when_semantic_spans_are_shown_should_remove_those_of_the_edited_l
     editor.insert_text("x").expect("the edit applies");
 
     // Assert
-    assert_eq!(semantic_lines_of(&editor), [vec![], vec![(4, 5, "variable.local")]]);
-    assert_eq!(colored_lines_of(&editor).first(), Some(&vec![(0, 3, "keyword"), (4, 5, "variable")]), "the edited line shows the syntax pass's colors");
+    assert_eq!(text_of(&editor), "int a;x\nint b;");
+    assert_eq!(colored_lines_of(&editor), [vec![(0, 3, "keyword"), (4, 5, "variable.local")], vec![(4, 5, "variable.local")]]);
 }
 
 /// Covers SYNTAX-004.
 #[test]
-fn insert_newline_when_semantic_spans_are_shown_should_move_the_untouched_lines_spans_with_their_lines() {
+fn insert_newline_when_semantic_spans_are_shown_should_keep_them_all_and_move_them_with_their_lines() {
     // Arrange
     let mut editor = model("int a;\nint b;");
     let semantic = ClassificationUpdate {
@@ -1842,12 +2167,12 @@ fn insert_newline_when_semantic_spans_are_shown_should_move_the_untouched_lines_
 
     // Assert
     assert_eq!(text_of(&editor), "int a;\n\nint b;");
-    assert_eq!(semantic_lines_of(&editor), [vec![], vec![], vec![(4, 5, "variable.local")]]);
+    assert_eq!(colored_lines_of(&editor), [vec![(4, 5, "variable.local")], vec![], vec![(4, 5, "variable.local")]]);
 }
 
 /// Covers SYNTAX-004.
 #[test]
-fn delete_backward_when_a_line_break_between_semantic_lines_is_deleted_should_remove_the_joined_lines_spans() {
+fn delete_backward_when_a_line_break_between_semantic_lines_is_deleted_should_keep_the_joined_lines_spans() {
     // Arrange
     let mut editor = model("int a;\nint b;\nint c;");
     let semantic = ClassificationUpdate {
@@ -1862,12 +2187,12 @@ fn delete_backward_when_a_line_break_between_semantic_lines_is_deleted_should_re
 
     // Assert
     assert_eq!(text_of(&editor), "int a;\nint b;int c;");
-    assert_eq!(semantic_lines_of(&editor), [vec![(4, 5, "variable.local")], vec![]]);
+    assert_eq!(colored_lines_of(&editor), [vec![(4, 5, "variable.local")], vec![(4, 5, "variable.local"), (10, 11, "variable.local")]]);
 }
 
 /// Covers SYNTAX-004.
 #[test]
-fn undo_when_semantic_spans_are_shown_should_remove_those_of_the_lines_it_changes() {
+fn undo_when_semantic_spans_are_shown_should_keep_those_of_the_lines_it_changes() {
     // Arrange
     let mut editor = model("int a;\nint b;");
     editor.set_selection(caret(13));
@@ -1883,7 +2208,7 @@ fn undo_when_semantic_spans_are_shown_should_remove_those_of_the_lines_it_change
 
     // Assert
     assert_eq!(text_of(&editor), "int a;\nint b;");
-    assert_eq!(semantic_lines_of(&editor), [vec![(4, 5, "variable.local")], vec![]]);
+    assert_eq!(colored_lines_of(&editor), [vec![(4, 5, "variable.local")], vec![(4, 5, "variable.local")]]);
 }
 
 #[test]

@@ -5,7 +5,7 @@ use std::{fs, ops::Range, sync::Arc};
 use gpui::{ClipboardItem, Focusable as _, hsla, px};
 use rustide_commands::{CommandId, CommandOutcome};
 use rustide_language::{LanguageServiceError, fixtures::FakeLanguageService};
-use rustide_syntax::{Classification, fixtures::FakeClassifier};
+use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan, fixtures::FakeClassifier};
 use rustide_text::{ByteOffset, LineIndex, TextChange, TextPosition};
 use rustide_user_interface::{CommandDispatcher, TextField, TextFieldStyle, open_at_place};
 use rustide_workspace::SourcePosition;
@@ -1101,7 +1101,7 @@ fn open_file_when_the_semantic_answer_has_not_come_should_show_the_syntax_pass_c
 
 /// Covers SYNTAX-004.
 #[test]
-fn insert_text_when_the_line_has_semantic_colors_should_show_its_syntax_colors_until_the_next_answer() {
+fn insert_text_when_the_line_has_semantic_colors_should_keep_them_until_the_next_answer() {
     // Arrange
     let fixture = EditorFixture::new().expect("the shell can be set up");
     fixture.classify_csharp_with(&sample_classifier());
@@ -1120,13 +1120,22 @@ fn insert_text_when_the_line_has_semantic_colors_should_show_its_syntax_colors_u
     fixture.run("editor.insert-text", &[("text", "x")]);
     fixture.wait_for_classifications();
     fixture.wait_for_semantic_classifications();
+    let before_the_answer = classified_line(&fixture, 3);
+    let shelf = ClassifiedSpan { range: ByteOffset::new(6)..ByteOffset::new(11), classification: Classification::TYPE_RECORD };
+    semantic.answer_with(1, Ok(ClassificationUpdate { range: ByteOffset::new(0)..ByteOffset::new(fixture.text().len()), spans: vec![shelf] }));
+    fixture.settle();
 
     // Assert
     let edited = json!([
         { "character": 9, "length": 4, "classification": "variable" },
+        { "character": 16, "length": 6, "classification": "field" },
+    ]);
+    assert_eq!(before_the_answer, Some(edited), "the name keeps its semantic color with the letter typed at its start");
+    let answered = json!([
+        { "character": 9, "length": 4, "classification": "variable" },
         { "character": 17, "length": 5, "classification": "variable" },
     ]);
-    assert_eq!(classified_line(&fixture, 3), Some(edited), "the edited line shows the syntax pass's colors");
+    assert_eq!(classified_line(&fixture, 3), Some(answered), "the answer knows no such name, which leaves it to the syntax pass");
     let untouched = json!([
         { "character": 1, "length": 5, "classification": "keyword" },
         { "character": 7, "length": 5, "classification": "type.record" },
