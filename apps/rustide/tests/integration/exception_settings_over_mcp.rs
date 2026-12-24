@@ -4,7 +4,10 @@
 use rustide_automation::{AutomationRequest, AutomationResponse, RunOutcome};
 use serde_json::{Value, json};
 
-use crate::mcp_shell::{Agent, McpShell, settings_with};
+use crate::{
+    debug_limits_shell::DebugLimitsShell,
+    mcp_shell::{Agent, McpShell, settings_with},
+};
 
 /// Returns the state `state` as `agent` reads it, or null when it gets none.
 fn state_as(shell: &McpShell, agent: &Agent, state: &str) -> Value {
@@ -70,4 +73,21 @@ fn debug_menu_when_the_window_is_there_should_have_a_row_that_works() {
     let windows = find(debug.get("items").or_else(|| debug.get("rows")).unwrap_or(&Value::Null), "label", "Windows");
     let row = find(windows.get("items").or_else(|| windows.get("rows")).unwrap_or(&Value::Null), "command", "view.exception-settings");
     assert_eq!((row.get("isImplemented"), row.get("shortcut")), (Some(&json!(true)), Some(&json!("Ctrl+Alt+E"))), "{windows}");
+}
+
+/// Covers DEBUGRUN-003: the first debugging session has the window open, which was closed before.
+#[test]
+fn exception_settings_when_the_first_session_begins_should_be_open() {
+    // Arrange
+    let is_open = |shell: &DebugLimitsShell| {
+        let windows = shell.state("shell.docking").get("toolWindows").and_then(Value::as_array).cloned().unwrap_or_default();
+        windows.iter().any(|window| window.get("id") == Some(&json!("exception-settings")) && window.get("isOpen") == Some(&json!(true)))
+    };
+    let without_a_session = DebugLimitsShell::new().expect("the workbench opens");
+
+    // Act
+    let (in_a_session, _program) = DebugLimitsShell::paused_at("work/Pier.cs", 6, "breakpoint").expect("the program pauses");
+
+    // Assert
+    assert_eq!((is_open(&without_a_session), is_open(&in_a_session)), (false, true));
 }

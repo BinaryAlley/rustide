@@ -1,12 +1,15 @@
 //! The arrangement of tool windows that debugging sessions have (DEBUGRUN-003).
 
 use gpui::{App, Entity};
-use rustide_user_interface::{DebugService, DockingService, ToolWindowArrangement};
+use rustide_user_interface::{DebugService, DockingService, ToolWindowArrangement, ToolWindowId};
 
 use crate::build_windows::OUTPUT_WINDOW;
 
+/// The window Exception Settings, which another feature brings.
+const EXCEPTION_SETTINGS_WINDOW: ToolWindowId = ToolWindowId::new("exception-settings");
+
 /// The arrangement of debugging sessions. It names each window that DEBUGRUN-003 has open at first and that exists.
-static SESSION_ARRANGEMENT: ToolWindowArrangement = ToolWindowArrangement { name: "debugging", opens: &[OUTPUT_WINDOW] };
+static SESSION_ARRANGEMENT: ToolWindowArrangement = ToolWindowArrangement { name: "debugging", opens: &[EXCEPTION_SETTINGS_WINDOW, OUTPUT_WINDOW] };
 
 /// Lets the tool windows of `docking` be in the arrangement of debugging sessions from the beginning of each session to its end. A pause changes nothing, and
 /// neither does a start that is given up before there is a session (DEBUGRUN-076, DEBUGRUN-085).
