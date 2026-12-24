@@ -19,8 +19,8 @@ use rustide_testkit::link_folder;
 use rustide_text::{ByteOffset, LineIndex, TextPosition};
 use rustide_workspace::{
     DebugSession, DebugSessionEnd, DebugSessionEvent, DebugSessionState, EntryPlace, ErrorList, ErrorListEntry, LanguageHostEvent, NavigationHistory,
-    NavigationPlace, OutputEntry, OutputLimits, OutputText, SearchQuery, SearchedTree, SettingsFile, SettingsFileError, Severity, SolutionFile,
-    SolutionStateError, SolutionStateFolder, SourcePosition, StateFileName, WorkspaceError,
+    NavigationPlace, OutputEntry, OutputLimits, OutputText, RememberedDocument, RememberedDocuments, SearchQuery, SearchedTree, SettingsFile,
+    SettingsFileError, Severity, SolutionFile, SolutionStateError, SolutionStateFolder, SourcePosition, StateFileName, WorkspaceError,
     fixtures::{FakeLanguageHost, SampleSolutionLoad, SolutionOnDisk},
 };
 use serde_json::{Map, Value, json};
@@ -1105,5 +1105,94 @@ fn write_when_a_name_is_odd_should_stay_in_the_folder() {
             .collect();
         assert_eq!(unexpected, Vec::<&String>::new(), "name: {name:?}, {written:?}");
         assert_eq!(fs::read_to_string(files.path("notes.txt")).ok().as_deref(), Some("mine"), "name: {name:?}");
+    }
+}
+
+/// Returns the content of a file of remembered documents that holds `documents`, as JSON.
+fn remembered_documents(documents: &Value) -> Vec<u8> {
+    json!({ "kind": "open-documents", "format": 1, "documents": documents }).to_string().into_bytes()
+}
+
+/// Covers SOLSTATE-005 and SOLSTATE-032: what is no list of documents of this format counts as not there, also with the right mark.
+#[test]
+fn read_when_remembered_documents_are_no_list_of_this_format_should_find_nothing() {
+    // Arrange
+    let cases = [
+        ("empty", Vec::new()),
+        ("no JSON", b"documents".to_vec()),
+        ("not UTF-8", vec![0xFF, 0xFE, 0x7B]),
+        ("a list", b"[]".to_vec()),
+        ("another kind", json!({ "kind": "build", "format": 1, "documents": [] }).to_string().into_bytes()),
+        ("a newer format", json!({ "kind": "open-documents", "format": 2, "documents": [] }).to_string().into_bytes()),
+        ("no format", json!({ "kind": "open-documents", "documents": [] }).to_string().into_bytes()),
+        ("documents that are no list", remembered_documents(&json!({ "path": "a.txt" }))),
+        ("very deep", "[".repeat(1_000_000).into_bytes()),
+        ("more than the limit", [remembered_documents(&json!([])), vec![b' '; 16 * 1_048_576]].concat()),
+    ];
+
+    for (case, content) in cases {
+        let files = SolutionOnDisk::new();
+        files.remember("documents.json", &content);
+
+        // Act
+        let read = RememberedDocuments::read(&files.state_folder());
+
+        // Assert
+        assert_eq!(read, None, "case: {case}");
+    }
+}
+
+/// Covers SOLSTATE-032: a path that leads out of the solution's folder while it says that it is inside, or that names no file, is left out, and so is one that
+/// was there already.
+#[test]
+fn read_when_a_remembered_path_makes_no_sense_should_leave_that_document_out() {
+    // Arrange
+    let files = SolutionOnDisk::new();
+    let mut paths = vec![json!("a.txt"), json!(""), json!("."), json!(".."), json!("../b.txt"), json!("App/../../b.txt"), json!("App//b.txt")];
+    paths.extend([json!("./b.txt"), json!("a\u{0}.txt"), json!(7), json!(null), json!(["b.txt"]), json!("a.txt"), json!("App/b.txt")]);
+    if cfg!(windows) {
+        paths.extend([json!(r"..\b.txt"), json!(r"App\b.txt"), json!("C:b.txt"), json!(r"\b.txt"), json!("A.TXT"), json!("/b.txt")]);
+    }
+    let mut documents: Vec<Value> = paths.iter().map(|path| json!({ "path": path, "isPinned": false, "recency": 0 })).collect();
+    documents.extend([json!({}), json!(null), json!("a.txt")]);
+    files.remember("documents.json", &remembered_documents(&json!(documents)));
+
+    // Act
+    let read = RememberedDocuments::read(&files.state_folder());
+
+    // Assert
+    let found = read.map(|remembered| remembered.documents.into_iter().map(|document| document.path).collect::<Vec<_>>());
+    assert_eq!(found, Some(vec![files.path("Shop/a.txt"), files.path("Shop/App/b.txt")]));
+}
+
+/// Covers SOLSTATE-032: a document whose place makes no sense comes back at its start, and one without the other fields as an ordinary one that was used last
+/// of all.
+#[test]
+fn read_when_a_remembered_place_makes_no_sense_should_keep_the_document_without_it() {
+    // Arrange
+    let line = json!([1, 2, 3, 4]);
+    let places = [
+        json!(null),
+        json!({}),
+        json!([]),
+        json!({ "selections": [], "main": 0, "firstLine": 0, "firstColumn": 0 }),
+        json!({ "selections": [line], "main": 1, "firstLine": 0, "firstColumn": 0 }),
+        json!({ "selections": [line], "main": 0, "firstLine": -1, "firstColumn": 0 }),
+        json!({ "selections": [line], "main": 0, "firstLine": 0, "firstColumn": 1.5 }),
+        json!({ "selections": [[1, 2, 3]], "main": 0, "firstLine": 0, "firstColumn": 0 }),
+        json!({ "selections": [[1, 2, 3, "4"]], "main": 0, "firstLine": 0, "firstColumn": 0 }),
+        json!({ "selections": vec![line; 101], "main": 0, "firstLine": 0, "firstColumn": 0 }),
+    ];
+
+    for place in places {
+        let files = SolutionOnDisk::new();
+        files.remember("documents.json", &remembered_documents(&json!([{ "path": "a.txt", "place": place }])));
+
+        // Act
+        let read = RememberedDocuments::read(&files.state_folder());
+
+        // Assert
+        let expected = RememberedDocument { path: files.path("Shop/a.txt"), is_pinned: false, recency: usize::MAX, place: None };
+        assert_eq!(read, Some(RememberedDocuments { documents: vec![expected] }), "place: {place}");
     }
 }

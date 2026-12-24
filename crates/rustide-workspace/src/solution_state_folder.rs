@@ -69,7 +69,12 @@ impl SolutionStateFolder {
 
     /// Returns the content of `file`, or `None` when it is not there or its mark does not fit (SOLSTATE-005). The log says why.
     pub fn read(&self, file: &StateFileName) -> Option<Vec<u8>> {
-        self.read_marked(file).unwrap_or_else(|error| {
+        self.read_at_most(file, u64::MAX)
+    }
+
+    /// Returns the content of `file` as [`Self::read`] does, or `None` when it has more than `limit` bytes, of which no more are read then.
+    pub fn read_at_most(&self, file: &StateFileName, limit: u64) -> Option<Vec<u8>> {
+        self.read_marked(file, limit).unwrap_or_else(|error| {
             tracing::warn!(%error, path = %self.path_of(file).display(), "what is remembered about a solution cannot be read and counts as not there");
             None
         })
@@ -150,13 +155,18 @@ impl SolutionStateFolder {
         path
     }
 
+    /// Returns the folder that the solution file is in.
+    pub(crate) fn solution_folder(&self) -> &Path {
+        &self.shared.solution_folder
+    }
+
     /// Returns the name of the solution file.
     fn solution_name(&self) -> io::Result<&OsStr> {
         self.shared.solution_name.as_deref().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the path of the solution names no file"))
     }
 
-    /// Returns the content of `file`, or `None` when it is not there or its mark does not fit.
-    fn read_marked(&self, file: &StateFileName) -> io::Result<Option<Vec<u8>>> {
+    /// Returns the content of `file`, or `None` when it is not there, has more than `limit` bytes or its mark does not fit.
+    fn read_marked(&self, file: &StateFileName, limit: u64) -> io::Result<Option<Vec<u8>>> {
         let Some(path) = self.find_file(file)? else { return Ok(None) };
         let Some(key) = StateKey::read(&self.shared.key_folder)? else { return Ok(None) };
         let mut opened = match File::open(&path) {
@@ -173,12 +183,13 @@ impl SolutionStateFolder {
         // What does not begin like one of our files is not read to its end, however long it is.
         if has_line {
             let mut content = Vec::new();
-            opened.read_to_end(&mut content)?;
-            if line.strip_suffix(b"\n") == Some(key.mark_of_file(&content).as_bytes()) {
+            opened.take(limit.saturating_add(1)).read_to_end(&mut content)?;
+            let is_whole = u64::try_from(content.len()).is_ok_and(|length| length <= limit);
+            if is_whole && line.strip_suffix(b"\n") == Some(key.mark_of_file(&content).as_bytes()) {
                 return Ok(Some(content));
             }
         }
-        tracing::info!(path = %path.display(), "this computer did not write this file, or it is damaged, so it counts as not there");
+        tracing::info!(path = %path.display(), "this computer did not write this file, or it is damaged or too long, so it counts as not there");
         Ok(None)
     }
 
