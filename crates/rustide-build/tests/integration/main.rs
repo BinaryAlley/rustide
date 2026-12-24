@@ -41,6 +41,7 @@ mod maximum_parallel_projects;
 mod next_statement;
 mod next_statement_places;
 mod next_statement_without_an_end;
+mod other_calls;
 mod output_lines;
 mod real_host;
 mod stand_in_windows;

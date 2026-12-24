@@ -34,6 +34,7 @@ mod front_on_pause;
 mod maximum_parallel_projects;
 mod next_statement;
 mod next_statement_service;
+mod other_calls;
 mod program_start;
 mod project_record;
 mod session_arrangement;

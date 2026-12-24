@@ -275,6 +275,11 @@ The stages are shared by the three specs of this folder.
 - **DEBUGRUN-041** (stage 1) — **Another current frame**: its call has a gray-green fill and a bent green arrow in the
   margin (observed); its document is shown as above. Calls of the other frames on the stack have a gray fill, without an
   arrow (observed).
+  - **The other calls** (decision, 2026-12-24) are marked in every open document that has any, as soon as it has loaded,
+    and no document is opened for them. Frames at the same place make one mark, and calls that overlap have one
+    together, so an endless recursion marks its call once. The marks lie under the next statement and under the matches
+    of a search. Which frame is the current one changes only with the Call Stack (DEBUGRUN-052); until then it is the
+    newest.
 - **DEBUGRUN-042** (stage 3) — **How long the last step took** stands after the next statement, small and gray, such as
   "≤ 2ms elapsed" (observed; option of OPTDEBUG-001).
 - **DEBUGRUN-043** (stage 1) — All marks go when the program runs on or the session ends (observed for the end).

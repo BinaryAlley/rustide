@@ -1,4 +1,4 @@
-//! The [`NextStatementService`] type: showing where a paused program is (DEBUGRUN-040, DEBUGRUN-043, DEBUGRUN-044, DEBUGRUN-045).
+//! The [`NextStatementService`] type: showing where a paused program is (DEBUGRUN-040, DEBUGRUN-041, DEBUGRUN-043, DEBUGRUN-044, DEBUGRUN-045).
 
 use std::{fs, path::Path, rc::Rc, sync::Arc};
 
@@ -12,7 +12,7 @@ use rustide_user_interface::{
 use rustide_workspace::PausedFrames;
 use serde_json::{Map, Value, json};
 
-use crate::next_statement::NextStatement;
+use crate::{next_statement::NextStatement, other_calls::OtherCalls};
 
 /// Why the file of a statement is not opened when the path that the debugger tells is not that of an ordinary file on this computer (DEBUGRUN-081).
 const NO_ORDINARY_FILE: &str = "the path that the debugger gives is not that of an ordinary file on this computer";
@@ -30,8 +30,8 @@ static NEXT_STATEMENT: TextMarkKind = TextMarkKind {
 };
 
 /// Shows the statement that a paused program runs next: it brings the statement's document to the front with the caret at the statement, marks the
-/// statement there, and takes the mark away when the program runs on or the session ends. It follows the debugging session and the open documents, and
-/// asks the debugger nothing.
+/// statement there and the calls that led to it in every open document, and takes the marks away when the program runs on or the session ends. It follows the
+/// debugging session and the open documents, and asks the debugger nothing.
 pub(crate) struct NextStatementService {
     /// The open documents.
     documents: Entity<DocumentWell>,
@@ -65,14 +65,14 @@ impl NextStatementService {
         if self.shown.as_ref().is_some_and(|shown| shown.number == number) {
             return;
         }
-        let told = statement_of(frames);
+        let told = statement_of(frames).map(|statement| (statement, OtherCalls::of(frames)));
         self.forget(context);
-        if let Some(statement) = told {
-            self.show(number, statement, context);
+        if let Some((statement, other_calls)) = told {
+            self.show(number, statement, other_calls, context);
         }
     }
 
-    /// Takes the mark away and forgets the pause that it belonged to. The status bar stops saying why nothing was marked (DEBUGRUN-043, DEBUGRUN-044).
+    /// Takes the marks away and forgets the pause that they belonged to. The status bar stops saying why nothing was marked (DEBUGRUN-043, DEBUGRUN-044).
     fn forget(&mut self, context: &mut Context<'_, Self>) {
         let Some(shown) = self.shown.take() else { return };
         if let Some(surface) = &shown.marked {
@@ -81,18 +81,19 @@ impl NextStatementService {
         if let Some(reason) = shown.reason() {
             StatusMessage::take_back(context, reason);
         }
+        shown.other_calls.unmark(context);
     }
 
     /// Shows `statement` of the pause `number`: brings its document to the front with the caret where the statement begins and marks it there, or says
-    /// in the status bar why nothing is marked (DEBUGRUN-040, DEBUGRUN-044).
-    fn show(&mut self, number: u64, statement: Result<NextStatement, String>, context: &mut Context<'_, Self>) {
+    /// in the status bar why nothing is marked (DEBUGRUN-040, DEBUGRUN-044). The `other_calls` of the pause are marked in the documents that are open.
+    fn show(&mut self, number: u64, statement: Result<NextStatement, String>, other_calls: OtherCalls, context: &mut Context<'_, Self>) {
         let looking = statement.as_ref().ok().map(|told| self.look_at_file(told, context));
         let (opening, obstacle) = match looking {
             Some(Ok(task)) => (Some(task), None),
             Some(Err(obstacle)) => (None, Some(obstacle)),
             None => (None, None),
         };
-        let shown = ShownPause { number, statement, looked_at: None, marked: None, obstacle, _opening: opening };
+        let shown = ShownPause { number, statement, looked_at: None, marked: None, obstacle, other_calls, _opening: opening };
         if let Some(reason) = shown.reason() {
             StatusMessage::set(context, reason.to_owned());
         }
@@ -151,14 +152,15 @@ impl NextStatementService {
         shown.obstacle = Some(obstacle);
     }
 
-    /// Gives the mark to the statement's document, if it is open and was not asked yet. A document that is still being read gets the mark once it has
-    /// loaded, and one that was closed gets it when it is opened again; so this runs whenever the open documents change. The mark is set on the text
-    /// that the document has then, and moves with it from there on (DEBUGRUN-044).
+    /// Marks the other calls of the pause in the open documents, and gives the mark to the statement's document, if it is open and was not asked yet. A
+    /// document that is still being read gets the mark once it has loaded, and one that was closed gets it when it is opened again; so this runs whenever the
+    /// open documents change. The mark is set on the text that the document has then, and moves with it from there on (DEBUGRUN-044).
     ///
     /// While a program is paused this runs with every change of an open document, typing included, so until there is something to mark it only looks
     /// the document up by its path.
     fn mark(&mut self, context: &mut Context<'_, Self>) {
         let Some(shown) = &mut self.shown else { return };
+        shown.other_calls.mark(&self.documents, context);
         let Ok(statement) = &shown.statement else { return };
         let Some(entry) = self.documents.read(context).find(statement.path()) else {
             shown.looked_at = None;
@@ -211,6 +213,8 @@ struct ShownPause {
     /// Why the statement has no mark, though the debugger told where it is; `None` while it has one, and when it has none only because the user has
     /// closed its document.
     obstacle: Option<String>,
+    /// The calls that led to the statement.
+    other_calls: OtherCalls,
     /// Looks at the statement's file and opens it, until that is done; it is given up with the pause.
     _opening: Option<Task<()>>,
 }
@@ -280,7 +284,8 @@ fn marks_in(surface: Option<TextSurfaceHandle>, statement: &NextStatement, app: 
     marks.map(|made| (surface, made)).map_err(|error| format!("The next statement in {name} cannot be marked: {error}."))
 }
 
-/// Adds what shows the next statement of a paused program in `documents`, with the state `debug.next-statement` (DEBUGRUN-040, DEBUGRUN-045).
+/// Adds what shows the next statement of a paused program and the calls that led to it in `documents`, with the state `debug.next-statement` (DEBUGRUN-040,
+/// DEBUGRUN-041, DEBUGRUN-045).
 ///
 /// # Errors
 ///

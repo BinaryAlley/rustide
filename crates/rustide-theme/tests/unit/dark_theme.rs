@@ -539,14 +539,15 @@ fn dark_theme_when_called_should_draw_the_peek_view_with_its_measured_values() {
     assert!(metrics.peek_dots_right > metrics.peek_tab_text_inset && metrics.embedded_editor_frame < metrics.peek_strip_height, "THEMEDARK-401, THEMEDARK-402");
 }
 
-/// Covers DEBUGRUN-002 and DEBUGRUN-040.
+/// Covers DEBUGRUN-002, DEBUGRUN-040 and DEBUGRUN-041.
 #[test]
 fn dark_theme_when_called_should_mark_a_debugging_session_with_its_measured_values() {
     // Arrange
-    let cases: [(&str, ColorToken, ThemeColor); 3] = [
+    let cases: [(&str, ColorToken, ThemeColor); 4] = [
         ("THEMEDARK-308 status bar during a debugging session", |colors| colors.status_bar_debugging_fill, ThemeColor::rgb(0x86, 0x1B, 0x2D)),
         ("THEMEDARK-312 next statement", |colors| colors.next_statement_fill, ThemeColor::rgb(0xC5, 0xC8, 0x70)),
         ("THEMEDARK-312 text of the next statement", |colors| colors.next_statement_text, ThemeColor::rgb(0x00, 0x00, 0x00)),
+        ("THEMEDARK-312 call of another frame", |colors| colors.other_call_fill, ThemeColor::rgb(0x4E, 0x4E, 0x4E)),
     ];
 
     // Act
