@@ -1,5 +1,8 @@
 //! Unit tests for [`TextPattern`].
 
+use regex::RegexBuilder;
+
+use super::kind_of;
 use crate::{TextPattern, TextQuery};
 
 /// Returns the query for the regular expression `text`.
@@ -127,4 +130,21 @@ fn compile_when_the_pattern_is_too_large_should_say_so() {
 
     // Assert
     assert!(compiled.is_err_and(|message| message.contains("too large")));
+}
+
+/// Covers DEBUGRUN-082: the engine repeats an expression that it refuses, and the log does not.
+#[test]
+fn kind_of_when_the_engine_refuses_an_expression_should_not_repeat_it() {
+    // Arrange
+    let refused = [("token7413(", 1_000_000), (r"token7413\w{100}", 10)];
+
+    for (text, limit) in refused {
+        let error = RegexBuilder::new(text).size_limit(limit).build().expect_err("the engine refuses it");
+
+        // Act
+        let kind = kind_of(&error);
+
+        // Assert
+        assert!(!kind.is_empty() && !kind.contains("token7413"), "{kind}");
+    }
 }

@@ -1,12 +1,15 @@
 //! The [`TextQuery`] type.
 
+use std::fmt;
+
 use crate::SearchOption;
 
 /// The most characters of the text that a message or a title repeats.
 const MAXIMUM_QUOTED_LENGTH: usize = 100;
 
-/// What a search looks for: a text and how it has to match (FINDFILES-003).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a search looks for: a text and how it has to match (FINDFILES-003). The text can be one that is kept from AI agents, so the form for debugging, which
+/// can get into a log, leaves it out (DEBUGRUN-082).
+#[derive(Clone, PartialEq, Eq)]
 pub struct TextQuery {
     /// The text, or the regular expression.
     pub text: String,
@@ -16,6 +19,14 @@ pub struct TextQuery {
     pub should_match_whole_word: bool,
     /// Whether the text is a regular expression.
     pub should_use_expressions: bool,
+}
+
+impl fmt::Debug for TextQuery {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut shown = formatter.debug_struct("TextQuery");
+        shown.field("should_match_case", &self.should_match_case).field("should_match_whole_word", &self.should_match_whole_word);
+        shown.field("should_use_expressions", &self.should_use_expressions).finish_non_exhaustive()
+    }
 }
 
 impl TextQuery {

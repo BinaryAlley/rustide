@@ -1,6 +1,6 @@
 //! Integration tests for [`TextQuery`].
 
-use rustide_text_search::{SearchOption, TextQuery};
+use rustide_text_search::{SearchOption, TextPattern, TextQuery};
 
 /// Covers FINDFILES-003.
 #[test]
@@ -36,5 +36,20 @@ fn quoted_when_the_text_has_several_lines_or_is_long_should_return_one_short_lin
         // Assert
         assert_eq!(quoted, expected);
         assert!(!cut.is_empty() && cut.len() < long.len() && long.starts_with(&cut), "{cut}");
+    }
+}
+
+/// Covers DEBUGRUN-082: a search text can be one that is kept from agents, so the form for debugging, which gets into logs, has only the options.
+#[test]
+fn fmt_when_there_is_a_text_should_not_show_it() {
+    // Arrange
+    let query = TextQuery { text: "token7413".to_owned(), should_match_case: true, should_match_whole_word: false, should_use_expressions: false };
+
+    // Act
+    let shown = [format!("{query:?}"), format!("{:?}", TextPattern::new(&query))];
+
+    // Assert
+    for text in shown {
+        assert!(text.contains("should_match_case: true") && !text.contains("token7413"), "{text}");
     }
 }

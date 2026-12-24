@@ -1,6 +1,8 @@
 //! The [`TextPattern`] type.
 
-use regex::{Regex, RegexBuilder};
+use std::fmt;
+
+use regex::{Error, Regex, RegexBuilder};
 use regex_syntax::ast::parse::ParserBuilder;
 
 use crate::{
@@ -17,13 +19,20 @@ const MAXIMUM_EXPRESSION_LENGTH: usize = 2_000;
 /// The most bytes that a pattern may take when it is ready for searching.
 const MAXIMUM_COMPILED_SIZE: usize = 64 * 1024 * 1024;
 
-/// What is looked for, checked and not yet ready for searching, which can take long.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What is looked for, checked and not yet ready for searching, which can take long. Its form for debugging leaves the expression out, as that of a
+/// [`TextQuery`] does.
+#[derive(Clone, PartialEq, Eq)]
 pub struct TextPattern {
     /// The regular expression that finds it.
     pub expression: String,
     /// Whether capitals and small letters differ.
     pub should_match_case: bool,
+}
+
+impl fmt::Debug for TextPattern {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("TextPattern").field("should_match_case", &self.should_match_case).finish_non_exhaustive()
+    }
 }
 
 impl TextPattern {
@@ -68,10 +77,16 @@ impl TextPattern {
             .nest_limit(MAXIMUM_NESTING.saturating_add(2))
             .build()
             .map_err(|error| {
-                tracing::warn!(%error, "a search pattern that was checked cannot be used");
+                tracing::warn!(kind = kind_of(&error), "a search pattern that was checked cannot be used");
                 "The search text is too large to search with.".to_owned()
             })
     }
+}
+
+/// Returns what is wrong with an expression that the engine refused, for the log. The words of `error` repeat the expression, which can be kept from AI agents
+/// (DEBUGRUN-082).
+const fn kind_of(error: &Error) -> &'static str {
+    if matches!(error, Error::CompiledTooBig(_)) { "it is too large" } else { "the engine does not know it" }
 }
 
 /// Returns the expression for `expression`, which is valid, between two places where no word goes on.
