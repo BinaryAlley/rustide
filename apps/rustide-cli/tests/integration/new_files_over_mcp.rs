@@ -135,7 +135,7 @@ impl FilesSession {
     }
 
     /// Returns the state that the tool `name` reads.
-    fn state(&self, name: &str) -> Value {
+    pub(crate) fn state(&self, name: &str) -> Value {
         serde_json::from_str(&self.call(name, &json!({})).0).unwrap_or_default()
     }
 

@@ -2,6 +2,7 @@
 
 mod adding_outside;
 mod comparing_files;
+mod context_menus;
 mod existing_projects;
 mod explorer_search;
 mod file_nesting;

@@ -21,6 +21,9 @@ const SOLUTION_PATH: &str = if cfg!(windows) { "C:/solutions/SampleSolution.slnx
 /// The solution file of [`SampleSolutionLoad::with_container_project`]; no such file is read.
 const CONTAINER_SOLUTION_PATH: &str = if cfg!(windows) { "C:/solutions/ContainerSolution.slnx" } else { "/solutions/ContainerSolution.slnx" };
 
+/// The solution file of [`SampleSolutionLoad::with_project_in_folders`]; no such file is read.
+const FOLDERS_SOLUTION_PATH: &str = if cfg!(windows) { "C:/solutions/FoldersSolution.slnx" } else { "/solutions/FoldersSolution.slnx" };
+
 /// A load of the sample solution of `specs/solution-explorer/search.md`, which the test plays: each event arrives when the test sends it. It has a node of
 /// every kind that a search covers, and names that the examples of the spec use. Nothing is read from disk and no language host is started.
 ///
@@ -105,6 +108,18 @@ impl SampleSolutionLoad {
         let name = Self::CONTAINER_PROJECT;
         let text = SOLUTION.replace("</Solution>", &format!("  <Project Path=\"{name}/{name}.dcproj\" />\n</Solution>"));
         Self::of(CONTAINER_SOLUTION_PATH, &text)
+    }
+
+    /// Creates a load of another solution, of which nothing has arrived yet. It holds what the sample holds, but the project `Sample.Library` is in the
+    /// solution folder `inner`, which is in the solution folder `outer`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the solution is not a valid solution file, which makes the test fail.
+    pub fn with_project_in_folders() -> Self {
+        let project = "  <Project Path=\"Sample.Library/Sample.Library.csproj\" />\n";
+        let in_folders = format!("  <Folder Name=\"/outer/\" />\n  <Folder Name=\"/outer/inner/\">\n  {project}  </Folder>\n");
+        Self::of(FOLDERS_SOLUTION_PATH, &SOLUTION.replace(project, &in_folders))
     }
 
     /// Creates a load of the solution at `path` whose file holds `text`.

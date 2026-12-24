@@ -25,6 +25,7 @@ fn kinds_with_menus() -> Vec<NodeKind> {
         NodeKind::DependencyGroup(DependencyGroupKind::Frameworks),
         NodeKind::DependencyGroup(DependencyGroupKind::Packages),
         NodeKind::DependencyGroup(DependencyGroupKind::Projects),
+        NodeKind::Dependency(DependencyGroupKind::Packages),
         NodeKind::Dependency(DependencyGroupKind::Projects),
         NodeKind::PropertiesFolder,
         NodeKind::WebRootFolder,
@@ -87,13 +88,24 @@ fn context_menu_when_a_row_belongs_to_a_service_of_one_vendor_should_leave_it_ou
     }
 }
 
+/// Covers SECTX-033, SECTX-034 and SECTX-036.
 #[test]
-fn context_menu_when_node_is_a_dependency_should_have_no_menu() {
-    // Act
-    let items = context_menu(NodeKind::Dependency(DependencyGroupKind::Packages), false);
+fn context_menu_when_node_is_a_dependency_should_have_a_menu_only_for_a_package_or_a_project() {
+    // Arrange
+    let cases = [
+        (DependencyGroupKind::Analyzers, false),
+        (DependencyGroupKind::Frameworks, false),
+        (DependencyGroupKind::Packages, true),
+        (DependencyGroupKind::Projects, true),
+    ];
 
-    // Assert
-    assert_eq!(items, []);
+    for (group, has_menu) in cases {
+        // Act
+        let items = context_menu(NodeKind::Dependency(group), false);
+
+        // Assert
+        assert_eq!(!items.is_empty(), has_menu, "case: {group:?}");
+    }
 }
 
 /// Covers REFS-020 and question 9 of context-menus.md: what the menu of a reference to a project has.
@@ -150,33 +162,32 @@ fn context_menu_when_node_is_the_solution_should_start_with_build_and_end_with_p
 }
 
 #[test]
-fn context_menu_when_project_is_a_web_or_test_project_should_add_their_rows() {
-    // Act
-    let library = row_names(&context_menu(NodeKind::Project(ProjectKind::CSharp), true));
-    let test = row_names(&context_menu(NodeKind::Project(ProjectKind::Test), true));
-    let web = row_names(&context_menu(NodeKind::Project(ProjectKind::Web), true));
+fn context_menu_when_project_is_a_web_or_test_project_should_add_view_after_clean() {
+    // Arrange
+    let mut expected = row_names(&context_menu(NodeKind::Project(ProjectKind::CSharp), true));
+    let after_clean = expected.iter().position(|name| name == "clean").map_or(0, |index| index + 1);
+    expected.insert(after_clean, "View".to_owned());
 
-    // Assert
-    assert_eq!(test.len(), library.len() + 1, "SECTX-013");
-    assert_eq!(test.iter().position(|name| name == "View"), test.iter().position(|name| name == "clean").map(|index| index + 1));
-    for added in ["View", "overview", "manage-client-side-libraries"] {
-        assert!(web.iter().any(|name| name == added) && !library.iter().any(|name| name == added), "SECTX-014: {added}");
+    for kind in [ProjectKind::Test, ProjectKind::Web] {
+        // Act
+        let names = row_names(&context_menu(NodeKind::Project(kind), true));
+
+        // Assert
+        assert_eq!(names, expected, "SECTX-013 and SECTX-014, case: {kind:?}");
     }
 }
 
+/// Covers SECTX-007, SECTX-020 and SECTX-038. Whether a C# file has the rows for tests depends on its project (SECTX-026), which the integration tests cover.
 #[test]
 fn context_menu_when_node_is_a_file_should_offer_delete_and_no_paste() {
-    // Arrange
-    let cases = [(FileKind::CSharp, true), (FileKind::Yaml, false), (FileKind::Json, false)];
-
-    for (kind, has_tests) in cases {
+    for kind in [FileKind::CSharp, FileKind::Yaml, FileKind::Json] {
         // Act
         let names = row_names(&context_menu(NodeKind::File(kind), false));
 
         // Assert
         assert!(names.iter().any(|name| name == "delete") && !names.iter().any(|name| name == "remove"), "SECTX-007, case: {kind:?}");
         assert!(!names.iter().any(|name| name == "paste"), "SECTX-020, case: {kind:?}");
-        assert_eq!(names.iter().any(|name| name == "run-tests"), has_tests, "SECTX-021, case: {kind:?}");
+        assert!(kind == FileKind::CSharp || !names.iter().any(|name| name == "run-tests"), "SECTX-038, case: {kind:?}");
     }
 }
 
