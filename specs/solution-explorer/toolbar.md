@@ -49,6 +49,7 @@ does not include.
   | Switch Views | Our own wording, saying that it switches between the solution view and the other available views. |
   | Pending Changes Filter | "Pending Changes Filter (Ctrl+[, P)" |
   | Sync with Active Document | "Sync with Active Document (Ctrl+[, S)" |
+  | Refresh | "Refresh" (decision) |
   | Collapse All | "Collapse All" |
   | Show All Files | "Show All Files" |
   | File Nesting | Our own wording that says whether file nesting is on and names the active nesting settings, for example "File nesting: on. Settings: Default". While it is off, the wording says only that, and names no settings (observed 2026-12-23). |
