@@ -244,6 +244,19 @@ impl DebuggingShell {
     }
 }
 
+/// Returns everything that whoever ran a command reads in `outcome`. The form for debugging alone leaves out why a command failed, so a text that must not be
+/// told would not be found in it.
+pub(crate) fn told_by(outcome: &CommandOutcome) -> String {
+    match outcome {
+        CommandOutcome::Failed { message } => format!("{outcome:?} {message}"),
+        CommandOutcome::Completed
+        | CommandOutcome::Started { .. }
+        | CommandOutcome::Asked { .. }
+        | CommandOutcome::NotImplemented { .. }
+        | CommandOutcome::Unknown => format!("{outcome:?}"),
+    }
+}
+
 /// Returns whether `outcome` is the refusal of a command that needs Run Programs: it names the permission and says who can turn it on (ADR 0006).
 pub(crate) fn is_refused(outcome: &CommandOutcome) -> bool {
     matches!(outcome, CommandOutcome::Failed { message }

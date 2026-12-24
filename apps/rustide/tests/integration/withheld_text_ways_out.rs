@@ -10,7 +10,7 @@ use rustide_user_interface::{CommandDispatcher, OutputService, READ_PROGRAM_OUTP
 use rustide_workspace::{FilePlace, OutputEntry, OutputMessage, OutputText, Severity};
 use serde_json::Value;
 
-use crate::edit_shell::{EditShell, Place};
+use crate::edit_shell::{EditShell, Place, told_by};
 
 /// The name of the output that is withheld.
 const PRIVATE: &str = "Private";
@@ -327,7 +327,7 @@ fn states_when_the_output_changes_under_an_open_box_should_not_tell_how_many_mat
         let as_agent = |work: &dyn Fn(&mut App) -> String| {
             context.update(|app| CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), BTreeSet::new(), |agent_app| work(agent_app)))
         };
-        let outcome = as_agent(&|app| format!("{:?}", CommandDispatcher::run(CommandId::new("output.select-source"), &arguments, app)));
+        let outcome = as_agent(&|app| told_by(&CommandDispatcher::run(CommandId::new("output.select-source"), &arguments, app)));
         let read = ["quick-find.boxes", "shell.status-bar"].map(|id| {
             let state = as_agent(&|app| StateRegistry::read(app, id).unwrap_or_default().to_string());
             private.without_folder(&state)
@@ -386,7 +386,7 @@ fn commands_for_withheld_results_when_an_agent_runs_them_should_not_tell_whether
 
     for (id, pairs) in COMMANDS {
         // Act
-        let [one, other] = [&having, &lacking].map(|private| private.without_folder(&format!("{:?}", private.run_as_agent(&[], id, pairs))));
+        let [one, other] = [&having, &lacking].map(|private| private.without_folder(&told_by(&private.run_as_agent(&[], id, pairs))));
 
         // Assert
         if one != other {
@@ -446,8 +446,8 @@ fn commands_for_a_selection_when_it_is_in_a_withheld_output_should_give_an_agent
         // Assert
         assert_ne!(outcome, CommandOutcome::Unknown, "{id}");
         let (copied, holding) = (private.shell.clipboard(), private.holding(SECRET));
-        if copied.as_deref() != Some(COPIED_BEFORE) || !holding.is_empty() || format!("{outcome:?}").contains(SECRET) {
-            told.push(format!("{id}: {outcome:?}, the clipboard holds {copied:?}, states {holding:?}"));
+        if copied.as_deref() != Some(COPIED_BEFORE) || !holding.is_empty() || told_by(&outcome).contains(SECRET) {
+            told.push(format!("{id}: {}, the clipboard holds {copied:?}, states {holding:?}", told_by(&outcome)));
         }
     }
     assert!(told.is_empty(), "ways that give the selected text:\n{}", told.join("\n"));

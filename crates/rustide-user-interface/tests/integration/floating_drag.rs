@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::{
     dock_guides::refusal_of,
-    docking::{BlankToolWindow, EXPLORER, OUTPUT, docked_tool_windows, run_for},
+    docking::{BlankToolWindow, EXPLORER, OUTPUT, docked_tool_windows, refusal, run_for},
     document_well::{bounds_of, file, run, shell},
 };
 
@@ -651,7 +651,7 @@ fn dock_tool_window_when_the_whole_group_cannot_be_docked_should_fail_and_change
         let outcome = dock(&mut floating_shell.main, EXPLORER, target, Some(whole_group));
 
         // Assert
-        assert!(matches!(&outcome, CommandOutcome::Failed { .. }) && format!("{outcome:?}").contains(reason), "{target}, {whole_group}: {outcome:?}");
+        assert!(refusal(&outcome).is_some_and(|told| told.contains(reason)), "{target}, {whole_group}: {:?}", refusal(&outcome));
         assert_eq!(floating_shell.layout(), before, "{target}, {whole_group}");
     }
 }

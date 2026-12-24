@@ -16,7 +16,10 @@ use rustide_user_interface::{CommandDispatcher, ErrorListService, OutputService,
 use rustide_workspace::{EntryPlace, ErrorListEntry, FilePlace, OutputEntry, OutputMessage, Severity, SourcePosition};
 use serde_json::{Value, json};
 
-use crate::{edit_shell::EditShell, editor_context_menu::use_language_service};
+use crate::{
+    edit_shell::{EditShell, told_by},
+    editor_context_menu::use_language_service,
+};
 
 /// What an agent is told about Git's folder.
 const GIT_REFUSAL: &str = "This did not run. AI agents cannot use Git's own data folder.";
@@ -655,7 +658,7 @@ fn run_when_an_agent_saves_everything_should_leave_closed_documents_out_and_name
                 let case = format!("{command}, {order:?}");
                 assert_eq!(shell.content(name), before, "case: {case}");
                 assert_eq!(shell.content(ORDINARY).on_disk, Some(format!("changed {TEXT}")), "case: {case}");
-                let said = format!("{outcome:?} {}", shell.shown());
+                let said = format!("{} {}", told_by(&outcome), shell.shown());
                 assert!(said.contains(file_name(name)), "case: {case}, said: {said}");
                 shell.shell.run("file.save-all", &[]);
                 assert_eq!(shell.content(name).on_disk, Some(format!("changed {TEXT}")), "a person can save it: {case}");
@@ -688,7 +691,7 @@ fn answer_question_when_an_agent_takes_part_in_exiting_should_do_nothing_while_a
             continue;
         }
         assert_eq!([ORDINARY, HOOK].map(|name| shell.content(name)), before, "{case}");
-        let said = format!("{asked:?} {answered:?} {}", shell.shown());
+        let said = format!("{} {:?} {}", told_by(&asked), answered.as_ref().map(told_by), shell.shown());
         assert!(said.contains(file_name(HOOK)), "{case}, said: {said}");
     }
 }

@@ -199,6 +199,20 @@ impl EditShell {
     }
 }
 
+/// Returns the message of `outcome`, or an empty text when it has none.
+pub(crate) fn message_of(outcome: &CommandOutcome) -> &str {
+    match outcome {
+        CommandOutcome::Failed { message } | CommandOutcome::NotImplemented { message } => message,
+        CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } | CommandOutcome::Unknown => "",
+    }
+}
+
+/// Returns everything that whoever ran a command reads in `outcome`. The form for debugging alone leaves out why a command failed, so neither a text that must
+/// not be told nor a difference between two reasons would be found in it.
+pub(crate) fn told_by(outcome: &CommandOutcome) -> String {
+    format!("{outcome:?} {}", message_of(outcome))
+}
+
 /// Waits until Rustide has given up starting the language host, which the tests do not have, for the solution in `folder`. Until then the status bar can say at
 /// any time that it stopped, as it is started on a thread of its own. Afterwards nothing starts it but a solution that is opened.
 ///

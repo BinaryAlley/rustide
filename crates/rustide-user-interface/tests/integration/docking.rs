@@ -67,6 +67,19 @@ fn docked_path(docking: &Entity<DockingService>, id: ToolWindowId, app: &App) ->
     docking.read(app).layout().root().find_path(&|node| matches!(node, DockNode::Group(group) if group.windows.contains(&id)))
 }
 
+/// Returns why the command of `outcome` did nothing, or `None` for an outcome that gives no reason. The form for debugging leaves the reason of a failure
+/// out, so a test that looks for words asks this.
+pub(crate) fn refusal(outcome: &CommandOutcome) -> Option<&str> {
+    match outcome {
+        CommandOutcome::Failed { message } => Some(message),
+        CommandOutcome::Completed
+        | CommandOutcome::Asked { .. }
+        | CommandOutcome::Started { .. }
+        | CommandOutcome::NotImplemented { .. }
+        | CommandOutcome::Unknown => None,
+    }
+}
+
 /// Runs `command` for the tool window `id`.
 pub(crate) fn run_for(context: &TestAppContext, command: CommandId, id: ToolWindowId) -> CommandOutcome {
     context.update(|app| CommandDispatcher::run(command, &CommandArguments::default().with("toolWindow", id.as_str()), app))

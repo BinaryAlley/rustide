@@ -83,7 +83,9 @@ const TRIED_NUMBERS: u32 = 300;
 /// active document, as one text in which the folder of `files` has no name.
 fn learned(shell: &TaskListShell, files: &SolutionOnDisk, outcome: &CommandOutcome) -> String {
     let seen = json!({
+        // The form for debugging leaves out why a command failed.
         "outcome": format!("{outcome:?}"),
+        "refusal": refusal(outcome),
         "status": shell.status(),
         "entries": without_ids(shell.entries_part(0, StatePart::MAXIMUM_COUNT)),
         "window": without_ids(shell.state(WINDOW_STATE)),

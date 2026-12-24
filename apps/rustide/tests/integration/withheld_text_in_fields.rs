@@ -8,7 +8,7 @@ use rustide_user_interface::{CommandDispatcher, OutputService, READ_PROGRAM_OUTP
 use rustide_workspace::OutputEntry;
 use serde_json::Value;
 
-use crate::edit_shell::{EditShell, Place};
+use crate::edit_shell::{EditShell, Place, message_of};
 
 /// The name of the output that is withheld.
 const PRIVATE: &str = "Private";
@@ -108,14 +108,6 @@ impl BoxShell {
     /// Returns the ids of the states that hold `text` for an agent without a permission.
     fn holding(&self, text: &str) -> Vec<&'static str> {
         self.read_as_agent().into_iter().filter(|(_, state)| state.contains(text)).map(|(id, _)| id).collect()
-    }
-}
-
-/// Returns the message of `outcome`, or an empty text when it is no failure.
-fn message_of(outcome: &CommandOutcome) -> &str {
-    match outcome {
-        CommandOutcome::Failed { message } | CommandOutcome::NotImplemented { message } => message,
-        CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } | CommandOutcome::Unknown => "",
     }
 }
 

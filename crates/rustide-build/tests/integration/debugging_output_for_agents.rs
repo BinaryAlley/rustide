@@ -11,7 +11,7 @@ use rustide_debug_adapter::fixtures::{FakeDebugAdapter, FakeDebuggedProgram};
 use rustide_user_interface::{CommandDispatcher, RUN_PROGRAMS, StatePart, StateRegistry, register_mcp};
 use serde_json::{Value, json};
 
-use crate::debugging_shell::{DebuggingShell, START};
+use crate::debugging_shell::{DebuggingShell, START, told_by};
 
 /// The permission that lets an agent read the output "Debug" (DEBUGRUN-082).
 const READ_PROGRAM_OUTPUT: &str = "Read Program Output";
@@ -209,7 +209,7 @@ fn commands_of_the_output_when_the_permission_is_off_should_give_no_text_of_the_
     for outcome in [&copied_of_the_person, &copied_of_the_agent] {
         assert!(matches!(outcome, CommandOutcome::Failed { message } if message.contains(READ_PROGRAM_OUTPUT)), "copying does not say why: {outcome:?}");
     }
-    let told = format!("{choosing:?} {selecting:?} {going:?} {copied_of_the_person:?} {copied_of_the_agent:?}");
+    let told = [&choosing, &selecting, &going, &copied_of_the_person, &copied_of_the_agent].map(told_by).join(" ");
     assert!(!holds_a_secret(&told), "a command returned the text: {told}");
     debugging.shell.run(SELECT_ALL);
     assert_eq!(debugging.shell.run(COPY), CommandOutcome::Completed);

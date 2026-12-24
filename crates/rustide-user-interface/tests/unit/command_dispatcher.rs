@@ -1064,7 +1064,16 @@ fn reason_for_when_a_command_fails_should_tell_only_the_person() {
             let outcome = CommandDispatcher::run(id, &CommandArguments::default(), app);
             (outcome, StatusMessage::text(app), as_agent(app, &|agent_app| StatusMessage::text_for_reader(agent_app).to_string()))
         });
-        let of_agent = context.update(|app| as_agent(app, &|agent_app| format!("{:?}", CommandDispatcher::run(id, &CommandArguments::default(), agent_app))));
+        let run_as_agent = |agent_app: &mut App| match CommandDispatcher::run(id, &CommandArguments::default(), agent_app) {
+            CommandOutcome::Failed { message } => message,
+            // Only the form for debugging of a failure leaves out what it says.
+            other @ (CommandOutcome::Completed
+            | CommandOutcome::Started { .. }
+            | CommandOutcome::Asked { .. }
+            | CommandOutcome::NotImplemented { .. }
+            | CommandOutcome::Unknown) => format!("{other:?}"),
+        };
+        let of_agent = context.update(|app| as_agent(app, &run_as_agent));
 
         // Assert
         assert_eq!(of_person, CommandOutcome::Failed { message: REASON.to_owned() }, "{id}");

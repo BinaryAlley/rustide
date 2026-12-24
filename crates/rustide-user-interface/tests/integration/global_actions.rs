@@ -8,7 +8,7 @@ use rustide_platform::PathDestination;
 use rustide_user_interface::{FilesInChange, Setting, SettingsRegistry};
 use serde_json::{Value, json};
 
-use crate::global_shell::GlobalShell;
+use crate::{docking::refusal, global_shell::GlobalShell};
 
 /// Takes the last global action back.
 const UNDO_GLOBAL: &str = "edit.undo-last-global-action";
@@ -43,15 +43,6 @@ fn replaced(open: &[&str]) -> Result<GlobalShell, String> {
     }
     shell.replace(&NAMES, ("old", "new"), "Replace")?;
     Ok(shell)
-}
-
-/// Returns why the command of `outcome` did nothing, or an empty text when it did not say so.
-fn refusal(outcome: &CommandOutcome) -> String {
-    if matches!(outcome, CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. }) {
-        String::new()
-    } else {
-        format!("{outcome:?}")
-    }
 }
 
 /// Covers UNDOREDO-045 and UNDOREDO-048: what is open changes in its editor and what is not changes on disk, again and again.
@@ -341,11 +332,11 @@ fn undo_last_global_action_when_files_are_being_written_should_be_refused() {
     let twice = shell.run(UNDO_GLOBAL, &[]);
 
     // Assert
-    assert!(!refusal(&while_held).is_empty(), "{while_held:?}");
+    assert!(refusal(&while_held).is_some_and(|reason| !reason.is_empty()), "{while_held:?}");
     assert_eq!(texts, [AFTER; 3]);
     assert!(matches!(started, CommandOutcome::Started { .. }), "{started:?}");
     assert_eq!(enabled, (false, false));
-    assert!(!refusal(&twice).is_empty(), "{twice:?}");
+    assert!(refusal(&twice).is_some_and(|reason| !reason.is_empty()), "{twice:?}");
     assert_eq!(shell.texts(NAMES), [BEFORE; 3]);
 }
 
@@ -377,7 +368,7 @@ fn undo_last_global_action_when_an_agent_runs_it_should_need_a_permission_for_cl
         let outcome = shell.run_for(CommandOrigin::Agent(None), UNDO_GLOBAL, &[]);
 
         // Assert
-        assert_eq!(refusal(&outcome).contains("Change Closed Files"), !is_allowed, "open: {open:?}: {outcome:?}");
+        assert_eq!(refusal(&outcome).is_some_and(|reason| reason.contains("Change Closed Files")), !is_allowed, "open: {open:?}: {:?}", refusal(&outcome));
         if !is_allowed {
             assert_eq!(shell.texts(NAMES), [AFTER; 3], "open: {open:?}");
         }

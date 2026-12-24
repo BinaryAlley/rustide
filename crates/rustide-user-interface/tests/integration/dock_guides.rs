@@ -12,7 +12,7 @@ use rustide_user_interface::{
 use serde_json::{Value, json};
 
 use crate::{
-    docking::{EXPLORER, OUTPUT, docked_tool_windows, run_for},
+    docking::{EXPLORER, OUTPUT, docked_tool_windows, refusal, run_for},
     document_well::{bounds_of, file, many_names, run, shell},
 };
 
@@ -659,7 +659,7 @@ fn dock_tool_window_when_the_target_is_over_the_documents_should_do_what_a_drop_
         if let DockTarget::Documents(GroupPosition::Outside(side)) = target {
             assert_eq!((outcome, guide_shell.side_of_output()), (CommandOutcome::Completed, Some(side)), "{target}");
         } else {
-            assert!(matches!(&outcome, CommandOutcome::Failed { .. }) && format!("{outcome:?}").contains(refusal_of(target)), "{target}: {outcome:?}");
+            assert!(refusal(&outcome).is_some_and(|reason| reason.contains(refusal_of(target))), "{target}: {:?}", refusal(&outcome));
             assert_eq!(at(&guide_shell.state(), "/layout"), at(&before, "/layout"), "{target}");
         }
     }
@@ -680,7 +680,8 @@ fn dock_tool_window_when_the_target_is_not_implemented_should_leave_closed_and_f
         let outcome = guide_shell.dock_output("documents:center");
 
         // Assert
-        assert!(format!("{outcome:?}").contains(refusal_of(DockTarget::Documents(GroupPosition::Center))), "{command}: {outcome:?}");
+        let expected = refusal_of(DockTarget::Documents(GroupPosition::Center));
+        assert!(refusal(&outcome).is_some_and(|reason| reason.contains(expected)), "{command}: {:?}", refusal(&outcome));
         assert_eq!(guide_shell.state(), before, "{command}");
     }
 }

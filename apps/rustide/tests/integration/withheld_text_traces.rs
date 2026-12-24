@@ -20,7 +20,7 @@ use tracing::{
     subscriber::set_default,
 };
 
-use crate::edit_shell::{EditShell, Place};
+use crate::edit_shell::{EditShell, Place, told_by};
 
 /// The name of the output that is withheld.
 const PRIVATE: &str = "Private";
@@ -234,7 +234,7 @@ fn commands_when_a_search_box_holds_the_withheld_text_should_answer_an_agent_ali
 
         for (id, pairs) in COMMANDS {
             // Act
-            let [one, other] = [&short, &long].map(|selection| selection.without_folder(&format!("{:?}", selection.run_as_agent(id, pairs))));
+            let [one, other] = [&short, &long].map(|selection| selection.without_folder(&told_by(&selection.run_as_agent(id, pairs))));
 
             // Assert
             if one != other {
