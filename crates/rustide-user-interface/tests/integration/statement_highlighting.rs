@@ -15,7 +15,8 @@ fn register_statement_highlighting_when_two_features_do_it_should_register_one_s
     // Assert
     assert!(registered.iter().all(Result::is_ok), "{registered:?}");
     context.read(|app| {
-        assert!(SettingsRegistry::is_registered(app, HIGHLIGHT_STATEMENTS.name));
+        let names: Vec<&str> = SettingsRegistry::settings(app).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, [HIGHLIGHT_STATEMENTS.name]);
         assert!(SettingsRegistry::get(app, &HIGHLIGHT_STATEMENTS));
     });
 }

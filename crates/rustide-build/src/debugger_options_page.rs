@@ -6,15 +6,12 @@ use std::rc::Rc;
 use gpui::App;
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandId, CommandOutcome};
 use rustide_user_interface::{
-    CommandDispatcher, CommandHandler, GroupPlace, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, RegistrationError, SHOW_OPTIONS,
-    Setting, SettingsRegistry, register_options_page,
+    CommandDispatcher, CommandHandler, GroupPlace, HIGHLIGHT_STATEMENTS, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting,
+    RegistrationError, SHOW_OPTIONS, Setting, SettingsRegistry, register_options_page,
 };
 
 use crate::{
-    debugger_options::{
-        HIGHLIGHT_STATEMENTS, MY_CODE_ONLY, PREVENT_PRECOMPILED_CODE, REQUIRE_MATCHING_SOURCE, STEP_OVER_PROPERTIES, SUPPRESS_OPTIMIZATION,
-        WARN_WITHOUT_MY_CODE,
-    },
+    debugger_options::{MY_CODE_ONLY, PREVENT_PRECOMPILED_CODE, REQUIRE_MATCHING_SOURCE, STEP_OVER_PROPERTIES, SUPPRESS_OPTIMIZATION, WARN_WITHOUT_MY_CODE},
     front_on_pause::BRING_TO_FRONT_ON_PAUSE,
 };
 
