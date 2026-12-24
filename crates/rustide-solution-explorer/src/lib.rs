@@ -11,6 +11,7 @@ mod file_operations;
 mod filtered_tree;
 mod item_adding;
 mod item_creation;
+mod menu_facts;
 mod new_item_dialog;
 mod new_item_form;
 mod new_item_place;

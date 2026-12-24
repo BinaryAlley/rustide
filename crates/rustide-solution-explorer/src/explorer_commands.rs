@@ -1,4 +1,4 @@
-//! The Solution Explorer's commands (SETOOL-002 to SETOOL-020, SECTX-006 and the menus of SECTX-010 to SECTX-022).
+//! The Solution Explorer's commands (SETOOL-002 to SETOOL-020, SECTX-006 and the menus of SECTX-010 to SECTX-044).
 
 use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, ParameterKind, PermissionNeed};
 use rustide_user_interface::{DELETE_FILES, OPEN_SOLUTIONS, PUSH, READ_THE_CLIPBOARD, RESTORE_PACKAGES, RUN_PROGRAMS};
@@ -268,7 +268,7 @@ const FOCUSED_SHORTCUTS: [&str; 10] = [
 ];
 
 /// Every command of the Solution Explorer that does nothing yet: identifier, label, shortcut text and icon.
-const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 63] = [
+const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 65] = [
     ("solution-explorer.navigate-to-project", "Navigate to Project", Some("F12"), None),
     ("solution-explorer.view-in-object-browser", "View in Object Browser", None, None),
     ("solution-explorer.switch-views", "Switch Views", None, Some("switch-views")),
@@ -311,8 +311,13 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 63] = [
     ("solution-explorer.remove-unused-references", "Remove Unused References...", None, None),
     ("solution-explorer.load-direct-dependencies", "Load Direct Dependencies", None, None),
     ("solution-explorer.load-entire-dependency-tree", "Load Entire Dependency Tree", None, None),
-    ("solution-explorer.overview", "Overview", None, None),
-    ("solution-explorer.manage-client-side-libraries", "Manage Client-Side Libraries...", None, None),
+    ("solution-explorer.load-all-projects", "Load All Projects", None, None),
+    ("solution-explorer.unload-projects-in-solution-folder", "Unload Projects in Solution Folder", None, None),
+    ("solution-explorer.reload-project-with-dependencies", "Reload Project with Dependencies", None, None),
+    ("solution-explorer.start-new-instance", "Start New Instance", None, Some("start")),
+    ("solution-explorer.start-without-debugging", "Start Without Debugging", None, Some("start-without-debugging")),
+    ("solution-explorer.step-into-new-instance", "Step Into New Instance", None, Some("step-into")),
+    ("solution-explorer.add-project-file-nesting", "Add Project Settings", None, Some("plus")),
     ("solution-explorer.add-shared-project-reference", "Shared Project Reference...", None, None),
     ("solution-explorer.add-com-reference", "COM Reference...", None, None),
     ("solution-explorer.add-existing-item", "Existing Item...", Some("Shift+Alt+A"), Some("existing-item")),
@@ -329,9 +334,6 @@ const NOT_IMPLEMENTED: [(&str, &str, Option<&str>, Option<&str>); 63] = [
     ("solution-explorer.browse-with", "Browse With...", None, None),
     ("solution-explorer.open-with", "Open With...", None, None),
     ("solution-explorer.open-containing-folder", "Open Containing Folder", None, None),
-    ("solution-explorer.task-runner-explorer", "Task Runner Explorer", None, None),
-    ("solution-explorer.configure-external-tools", "Configure External Tools...", None, None),
-    ("solution-explorer.build-docker-image", "Build Docker Image", None, None),
 ];
 
 /// The commands whose rows have a shorter label in the Add submenu, where "Add" stands before them already: identifier and the label everywhere else
@@ -396,8 +398,11 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(CLOSE_TOOLBAR_OVERFLOW, "Close More Solution Explorer Buttons"),
         Command::new(PENDING_CHANGES_FILTER, "Pending Changes Filter").with_shortcut("Ctrl+[, P").with_icon("pending-changes-filter"),
         Command::new(PREVIEW_SELECTED_ITEMS, "Preview Selected Items").with_icon("preview-selected-items"),
-        Command::new(COLLAPSE_ALL_DESCENDANTS, "Collapse All Descendants").with_shortcut("Ctrl+Left Arrow").with_icon("collapse"),
-        Command::new(COPY_FULL_PATH, "Copy Full Path").with_icon("copy"),
+        Command::new(COLLAPSE_ALL_DESCENDANTS, "Collapse All Descendants")
+            .with_shortcut("Ctrl+Left Arrow")
+            .with_icon("collapse")
+            .with_parameters(OPTIONAL_NODE_PARAMETERS),
+        Command::new(COPY_FULL_PATH, "Copy Full Path").with_icon("copy").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(OPEN, "Open").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(EDIT_PROJECT_FILE, "Edit Project File").with_icon("go-to").with_parameters(OPTIONAL_NODE_PARAMETERS),
         Command::new(SET_AS_STARTUP_PROJECT, "Set as Startup Project").with_parameters(OPTIONAL_NODE_PARAMETERS),
@@ -518,18 +523,23 @@ fn agent_access(id: &str) -> AgentAccess {
         | "solution-explorer.rebuild-solution"
         | "solution-explorer.clean-solution"
         | "solution-explorer.batch-build"
-        | "solution-explorer.build-docker-image"
         | "solution-explorer.pack"
         | "solution-explorer.run-tests"
         | "solution-explorer.debug-tests"
         | "solution-explorer.update-packages"
         | "solution-explorer.open-in-terminal"
-        | "solution-explorer.view-in-browser" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]),
+        | "solution-explorer.view-in-browser"
+        | "solution-explorer.start-new-instance"
+        | "solution-explorer.start-without-debugging"
+        | "solution-explorer.step-into-new-instance" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS)]),
         "solution-explorer.publish" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&RUN_PROGRAMS), PermissionNeed::Always(&PUSH)]),
         "solution-explorer.delete" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&DELETE_FILES)]),
         "solution-explorer.paste" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_THE_CLIPBOARD)]),
         "solution-explorer.reload-project"
+        | "solution-explorer.reload-project-with-dependencies"
         | "solution-explorer.unload-project"
+        | "solution-explorer.unload-projects-in-solution-folder"
+        | "solution-explorer.load-all-projects"
         | "solution-explorer.load-direct-dependencies"
         | "solution-explorer.load-entire-dependency-tree" => AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&OPEN_SOLUTIONS)]),
         "solution-explorer.add-com-reference"

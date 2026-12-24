@@ -10,10 +10,10 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    Pixels, Point, Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
+    App, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
-use rustide_commands::{AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuItem};
+use rustide_commands::{AgentPermission, Command, CommandArguments, CommandError, CommandId, CommandOutcome, MenuCommandRow, MenuItem};
 use rustide_platform::is_same_path;
 use rustide_user_interface::{
     CommandDispatcher, CommandHandler, DockSide, DockingService, ExitWork, FileAccess, GroupPlace, ListSelection, MANAGE_PACKAGES, MenuGroup, MenuPopup,
@@ -46,6 +46,7 @@ use crate::{
     file_operations::FileOperations,
     filtered_tree::FilteredTree,
     item_adding::NewSelection,
+    menu_facts::MenuFacts,
     new_item_form::NewItemForm,
     project_references::{SAVE_PROJECT_FILE, SelectedReference},
     reference_column::{COLUMNS_SETTING, arranged_columns},
@@ -109,9 +110,9 @@ pub struct SolutionExplorer {
     pub(crate) typed_word: Option<TypedWord>,
     /// The open context menu and the subscription to its events.
     context_menu: Option<(Entity<MenuPopup>, Subscription)>,
-    /// A context menu asked for by a right-click, opened at the next render, where a window is at hand: the row and
-    /// the pointer's position.
-    pending_context_menu: Option<(usize, Point<Pixels>)>,
+    /// A context menu asked for by a right-click, opened at the next render, where a window is at hand: the node, which may have another row by then, and the
+    /// pointer's position.
+    pending_context_menu: Option<(NodeKey, Point<Pixels>)>,
     /// What does not fit into the toolbar, and the bar with it (SETOOL-022).
     toolbar_overflow: Entity<ToolbarOverflow>,
     /// The drop-down of the File Nesting button.
@@ -672,9 +673,11 @@ impl SolutionExplorer {
         }
     }
 
-    /// Returns the context menu of `node`, with the "Git" submenu filled by what the providers give it (GITLINK-025).
-    fn context_menu_for(&self, node: &SolutionNode, is_expanded: bool, app: &App) -> Vec<MenuItem> {
-        let items = context_menu(node.kind(), is_expanded);
+    /// Returns the context menu of the node `node_id` of `tree`, with the "Git" submenu filled by what the providers give it (GITLINK-025).
+    fn context_menu_for(&self, tree: &ExplorerTree, node_id: NodeId, app: &App) -> Vec<MenuItem> {
+        let (Some(node), Some(session)) = (tree.node(node_id), self.solution.read(app).session()) else { return Vec::new() };
+        let Some(facts) = MenuFacts::of_node(tree, session, node_id, || copied_files(app)) else { return Vec::new() };
+        let items = context_menu(facts);
         if !items.iter().any(|item| matches!(item, MenuItem::Submenu { label: "Git", .. })) {
             return items;
         }
@@ -743,7 +746,7 @@ impl SolutionExplorer {
             TreeViewEvent::Activated(_) => iter::once(SELECT_NODE).chain(activation_of(tree, node_id, context)).collect(),
             TreeViewEvent::Toggled(_) => vec![SELECT_NODE, toggle],
             TreeViewEvent::ContextMenuRequested { position, .. } => {
-                self.pending_context_menu = Some((index, position));
+                self.pending_context_menu = tree.node(node_id).map(|node| (node.key().clone(), position));
                 context.notify();
                 vec![SELECT_NODE]
             }
@@ -823,7 +826,7 @@ impl SolutionExplorer {
     /// it depends on the number of those rows only (LONGSTATE-030).
     fn state(&self, part: StatePart, app: &App) -> Value {
         let tree = self.shown_tree();
-        let selected = tree.and_then(|shown| shown.selected().and_then(|node_id| shown.node(node_id).map(|node| (node, shown.is_expanded(node_id)))));
+        let selected = tree.and_then(|shown| shown.selected().map(|node_id| (shown, node_id)));
         let rows = tree.map_or_default(|shown| shown.rows_state(part, |node| self.row_details(shown, node, app)));
         json!({
             "toolbar": toolbar_state(&self.toolbar_items(app), app),
@@ -832,19 +835,20 @@ impl SolutionExplorer {
             "rows": rows,
             "firstRow": part.start(),
             "rowCount": tree.map_or(0, |shown| shown.rows().row_count()),
-            "selectedNode": selected.map(|(node, _)| node.key().as_str()),
+            "selectedNode": selected.and_then(|(shown, node_id)| shown.node(node_id)).map(|node| node.key().as_str()),
             "selectedRow": tree.and_then(ExplorerTree::selected_row),
-            "contextMenu": selected.map(|(node, is_expanded)| menu_rows_state(&self.context_menu_for(node, is_expanded, app), app)),
+            "contextMenu": selected.map(|(shown, node_id)| menu_rows_state(&self.context_menu_for(shown, node_id, app), app)),
             "isContextMenuOpen": self.context_menu.is_some(),
             "isExpandingDescendants": self.expanding.is_some(),
         })
     }
 
-    /// Opens the context menu of the row at `index` at `position` in the window (SECTX-001).
-    fn open_context_menu(&mut self, index: usize, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
-        let shown = self.shown_tree().and_then(|tree| tree.node_at(index).and_then(|node_id| tree.node(node_id).map(|node| (node, tree.is_expanded(node_id)))));
-        let Some((node, is_expanded)) = shown else { return };
-        let items = self.context_menu_for(node, is_expanded, context);
+    /// Opens the context menu of the node whose key is `key` at `position` in the window (SECTX-001). Its rows act on that node, whatever is selected by the
+    /// time one is chosen (SECTX-028).
+    fn open_context_menu(&mut self, key: &NodeKey, position: Point<Pixels>, window: &mut Window, context: &mut Context<'_, Self>) {
+        let Some((tree, node_id)) = self.shown_tree().and_then(|tree| tree.find(key).map(|node_id| (tree, node_id))) else { return };
+        let Some(index) = tree.rows().row_of(node_id) else { return };
+        let items = acting_on_node(self.context_menu_for(tree, node_id, context), key, context);
         if items.is_empty() {
             return;
         }
@@ -873,10 +877,20 @@ impl SolutionExplorer {
         self.refresh_rows(context);
     }
 
-    /// Collapses the selected node and every node below it (SECTX-003).
-    fn collapse_selected_descendants(&mut self, context: &mut Context<'_, Self>) -> Result<(), String> {
+    /// Returns the node whose key is `key`, or the selected one when `key` is `None`, or why there is none.
+    fn node_or_selected(&self, key: Option<&str>) -> Result<NodeId, String> {
+        let tree = self.shown_tree().ok_or_else(no_solution)?;
+        key.map_or_else(|| tree.selected().ok_or_else(no_selection), |key| self.find_node(key))
+    }
+
+    /// Collapses the node whose key is `key`, or the selected one, and every node below it (SECTX-003). A node that has none fails, as its menu may have no
+    /// row for this (SECTX-025).
+    fn collapse_descendants(&mut self, key: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let node_id = self.node_or_selected(key)?;
         let tree = self.shown_tree_mut()?;
-        let node_id = tree.selected().ok_or_else(no_selection)?;
+        if !tree.has_children(node_id) {
+            return Err(format!("{} has nothing below it", tree.node(node_id).map_or_default(SolutionNode::text)));
+        }
         tree.collapse_descendants(node_id);
         self.expanding = None;
         self.refresh_rows(context);
@@ -886,12 +900,8 @@ impl SolutionExplorer {
     /// Returns the path of the node whose key is `key`, or of the selected node when `key` is `None`, or why there is none: no such node, or one that stands
     /// for something else than `wanted`.
     fn path_to_open(&self, key: Option<&str>, wanted: OpenedNode) -> Result<PathBuf, String> {
-        let tree = self.shown_tree().ok_or_else(no_solution)?;
-        let node_id = match key {
-            Some(key) => self.find_node(key)?,
-            None => tree.selected().ok_or_else(no_selection)?,
-        };
-        let node = tree.node(node_id).ok_or_else(no_selection)?;
+        let node_id = self.node_or_selected(key)?;
+        let node = self.shown_tree().and_then(|tree| tree.node(node_id)).ok_or_else(no_selection)?;
         match (node.kind(), node.path(), wanted) {
             (NodeKind::File(_), Some(path), OpenedNode::File) | (NodeKind::Project(_) | NodeKind::FailedProject, Some(path), OpenedNode::Project) => {
                 Ok(path.clone())
@@ -927,9 +937,10 @@ impl SolutionExplorer {
         Ok(Some(names.join("/")))
     }
 
-    /// Copies the selected node's full path to the clipboard.
-    fn copy_selected_path(&self, context: &mut Context<'_, Self>) -> Result<(), String> {
-        let path = self.shown_tree().and_then(|tree| tree.node(tree.selected()?)).and_then(SolutionNode::path).cloned();
+    /// Copies the full path of the node whose key is `key`, or of the selected one, to the clipboard.
+    fn copy_path(&self, key: Option<&str>, context: &mut Context<'_, Self>) -> Result<(), String> {
+        let node_id = self.node_or_selected(key)?;
+        let path = self.shown_tree().and_then(|tree| tree.node(node_id)).and_then(SolutionNode::path).cloned();
         match path {
             Some(path) => {
                 let text = path.display().to_string();
@@ -937,7 +948,7 @@ impl SolutionExplorer {
                 StatusMessage::set(context, format!("Copied {text}"));
                 Ok(())
             }
-            None => Err("The selected node has no path on disk.".to_owned()),
+            None => Err("The node has no path on disk.".to_owned()),
         }
     }
 
@@ -1067,6 +1078,29 @@ fn empty_filtered_tree(tree: Arc<SolutionTree>) -> ExplorerTree {
 /// Returns the rows of a filtered tree over `tree` that shows none.
 fn empty_filtered_rows(tree: Arc<SolutionTree>) -> VisibleRows {
     VisibleRows::new(ShownTree::Filtered(Arc::new(FilteredTree::new(tree, Arc::default()))), &Expansion::all())
+}
+
+/// Returns the files on the clipboard, as Copy in a file manager puts them there (FILEOP-120).
+fn copied_files(app: &App) -> Vec<PathBuf> {
+    let entries = app.read_from_clipboard().map(ClipboardItem::into_entries).into_iter().flatten();
+    let files = entries.filter_map(|entry| match entry {
+        ClipboardEntry::ExternalPaths(paths) => Some(paths.paths().to_vec()),
+        ClipboardEntry::String(_) | ClipboardEntry::Image(_) => None,
+    });
+    files.flatten().collect()
+}
+
+/// Returns the menu rows `items` with those whose commands take a node, at any depth, running on the node whose key is `key`.
+fn acting_on_node(items: Vec<MenuItem>, key: &NodeKey, app: &App) -> Vec<MenuItem> {
+    let takes_node = |id| CommandDispatcher::command(app, id).is_some_and(|command| command.parameters.iter().any(|parameter| parameter.name == "node"));
+    items
+        .into_iter()
+        .map(|item| match item {
+            MenuItem::Command(id) if takes_node(id) => MenuItem::CommandRow(MenuCommandRow::new(id).with_argument("node", key.as_str())),
+            MenuItem::Submenu { label, items: submenu_items } => MenuItem::Submenu { label, items: acting_on_node(submenu_items, key, app) },
+            other @ (MenuItem::Command(_) | MenuItem::DisabledCommand(_) | MenuItem::CommandRow(_) | MenuItem::Separator) => other,
+        })
+        .collect()
 }
 
 /// What a command opens the file of.
@@ -1232,8 +1266,10 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
             explorer.update(app, SolutionExplorer::collapse_all);
             Ok(())
         }),
-        COLLAPSE_ALL_DESCENDANTS => Rc::new(move |_, app| explorer.update(app, SolutionExplorer::collapse_selected_descendants)),
-        COPY_FULL_PATH => Rc::new(move |_, app| explorer.update(app, |this, context| this.copy_selected_path(context))),
+        COLLAPSE_ALL_DESCENDANTS => {
+            Rc::new(move |arguments, app| explorer.update(app, |this, context| this.collapse_descendants(arguments.get("node"), context)))
+        }
+        COPY_FULL_PATH => Rc::new(move |arguments, app| explorer.update(app, |this, context| this.copy_path(arguments.get("node"), context))),
         OPEN => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::File, app)),
         EDIT_PROJECT_FILE => Rc::new(move |arguments, app| open_node(&explorer, arguments, OpenedNode::Project, app)),
         MANAGE_PROJECT_PACKAGES => Rc::new(move |arguments, app| manage_packages(&explorer, arguments, app)),
@@ -1482,8 +1518,8 @@ impl Focusable for SolutionExplorer {
 
 impl Render for SolutionExplorer {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
-        if let Some((index, position)) = self.pending_context_menu.take() {
-            self.open_context_menu(index, position, window, context);
+        if let Some((key, position)) = self.pending_context_menu.take() {
+            self.open_context_menu(&key, position, window, context);
         }
         self.show_file_nesting_list(window, context);
         self.follow_search_focus(window, context);

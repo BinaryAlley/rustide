@@ -627,3 +627,83 @@ fn copy_full_path_when_chosen_from_the_menu_of_another_node_should_act_on_that_n
         assert_eq!(shell.state()["isContextMenuOpen"], json!(false), "{kind} {text}: the menu is closed");
     }
 }
+
+/// Covers SECTX-028: whatever is selected while the menu is open, such as by an agent, a row of it acts on the node that it was opened on.
+#[test]
+fn copy_full_path_when_another_node_is_selected_while_the_menu_is_open_should_act_on_the_node_of_the_menu() {
+    // Arrange
+    let mut shell = SearchShell::with_solution().expect("the shell can be set up");
+    let mut window = shell.open_window();
+    let project_file = shell.load.project_path("Sample.Library");
+    let index = shell.rows().iter().position(|row| row.trim() == "Sample.Library").expect("the project has a row");
+    let position = bounds_of(&mut window, row_selector(index)).center();
+    window.simulate_mouse_down(position, MouseButton::Right, Modifiers::none());
+    window.run_until_parked();
+    let rows = shell.state()["contextMenu"].as_array().cloned().unwrap_or_default();
+    let row = rows.iter().position(|row| row["command"] == json!("solution-explorer.copy-full-path")).expect("the menu has the row");
+    shell.run_on("solution-explorer.select-node", "Sample.App");
+    window.run_until_parked();
+
+    // Act
+    click(&mut window, Box::leak(format!("menu-0-row-{row}").into_boxed_str()));
+    window.run_until_parked();
+
+    // Assert
+    let copied = shell.context.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.map(PathBuf::from), Some(project_file));
+}
+
+/// Covers SECTX-025 and SECTX-003: the command of a row that a menu leaves out fails with the reason where it cannot do anything.
+#[test]
+fn collapse_all_descendants_when_the_node_can_have_no_children_should_fail_and_say_so() {
+    // Arrange
+    let shell = SearchShell::with_solution().expect("the shell can be set up");
+    shell.run_on("solution-explorer.expand-node", "docs");
+    shell.run_on("solution-explorer.select-node", "readme.md");
+    let before = shell.rows();
+
+    // Act
+    let outcome = shell.run("solution-explorer.collapse-all-descendants", &[]);
+
+    // Assert
+    assert!(matches!(&outcome, CommandOutcome::Failed { message } if message.contains("readme.md")), "{outcome:?}");
+    assert_eq!(shell.rows(), before);
+}
+
+/// Covers SECTX-003: in the results of a search every node is expanded, but one without anything below it has nothing to collapse.
+#[test]
+fn state_when_a_file_is_selected_in_the_results_of_a_search_should_have_nothing_to_collapse() {
+    // Arrange
+    let shell = SearchShell::with_solution().expect("the shell can be set up");
+    shell.search_for("customer");
+
+    // Act
+    let menus = [("Project(", "Sample.App"), ("File(", "Customer.cs")].map(|(kind, text)| menu_of(&shell, kind, text));
+
+    // Assert
+    let can_collapse = menus.each_ref().map(|menu| menu.lines().any(|line| line == "Collapse All Descendants (Ctrl+Left Arrow) [works]"));
+    assert_eq!(can_collapse, [true, false], "{menus:#?}");
+}
+
+/// Covers SECTX-004 and FILEOP-129: a file of a solution folder cannot go to a project, also not to one of its folders.
+#[test]
+fn state_when_a_file_of_a_solution_folder_is_on_the_clipboard_should_not_offer_to_paste_it_into_a_project() {
+    // Arrange
+    let shell = expanded_shell(SampleSolutionLoad::new(), |load| {
+        load.evaluate_changed_project("Sample.Library", &["Services/OrderService.cs"], |project| project.is_sdk_style = false);
+    })
+    .expect("the shell can be set up");
+    let solution_folder = shell.load.project_path("Sample.App").ancestors().nth(2).map_or_default(PathBuf::from);
+    let copied = ExternalPaths([solution_folder.join("readme.md")].into_iter().collect());
+
+    // Act
+    shell.context.write_to_clipboard(ClipboardItem { entries: vec![ClipboardEntry::ExternalPaths(copied)] });
+
+    // Assert
+    let cases = [("Project(", "Sample.App", false), ("Folder", "Models", false), ("Project(", "Sample.Library", true), ("Folder", "Services", true)];
+    for (kind, text, has_dimmed_row) in cases {
+        let menu = menu_of(&shell, kind, text);
+        let paste: Vec<&str> = menu.lines().filter(|line| line.starts_with("Paste")).collect();
+        assert_eq!(paste, if has_dimmed_row { vec!["Paste (Ctrl+V) [dimmed]"] } else { Vec::new() }, "{kind} {text}");
+    }
+}

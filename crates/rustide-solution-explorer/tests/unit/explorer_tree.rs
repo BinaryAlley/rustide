@@ -343,3 +343,24 @@ fn arrow_step_when_a_node_is_selected_should_expand_collapse_or_go_to_a_relative
     }
     assert_eq!(without_selection, [None, None], "nothing is selected");
 }
+
+/// Covers SECTX-003 and SETREE-011: the solution always shows what is below it, and a node without children never does, also in the results of a search, where
+/// every node counts as expanded.
+#[test]
+fn shows_children_when_asked_should_hold_for_expanded_nodes_that_have_children() {
+    // Arrange
+    let mut tree = ExplorerTree::full(sample_tree("more.md"));
+    let source = node(&tree, "src");
+    let names = ["Solution 'Sample' (0 of 0 projects)", "src", "build.md"];
+    let answers = |asked: &ExplorerTree| names.map(|name| asked.shows_children(node(asked, name)));
+
+    // Act
+    let collapsed = answers(&tree);
+    tree.set_expanded(source, true);
+    let expanded = answers(&tree);
+    let results = ExplorerTree::results(result_rows(&sample_tree("more.md"), "md", &Expansion::all()));
+    let found = answers(&results);
+
+    // Assert
+    assert_eq!([collapsed, expanded, found], [[true, false, false], [true, true, false], [true, true, false]]);
+}

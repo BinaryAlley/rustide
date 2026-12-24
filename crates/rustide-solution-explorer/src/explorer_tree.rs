@@ -293,6 +293,12 @@ impl ExplorerTree {
         !self.rows.tree().children(node_id).is_empty()
     }
 
+    /// Returns whether the tree has the children of the node `node_id` in rows below it once the node itself has one: it has children and is expanded. The
+    /// solution always is, though it is not among the nodes that the user expanded (SETREE-011).
+    pub(crate) fn shows_children(&self, node_id: NodeId) -> bool {
+        self.has_children(node_id) && self.rows.is_expanded(node_id)
+    }
+
     /// Returns whether the user expanded the node `node_id`.
     pub(crate) fn is_expanded(&self, node_id: NodeId) -> bool {
         self.node(node_id).is_some_and(|node| self.expansion.is_expanded(node.key()))
