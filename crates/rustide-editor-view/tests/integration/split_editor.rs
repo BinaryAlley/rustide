@@ -120,13 +120,13 @@ fn shell_with_navigation_bar() -> Result<SurfaceShell, String> {
 }
 
 /// Returns where the element `selector` of the window of `shell` is, or an empty place at the origin when it is not drawn, which fails the test that needs it.
-fn bounds(shell: &mut SurfaceShell, selector: &'static str) -> Bounds<Pixels> {
+pub(crate) fn bounds(shell: &mut SurfaceShell, selector: &'static str) -> Bounds<Pixels> {
     shell.window.debug_bounds(selector).unwrap_or_default()
 }
 
 /// Presses the left button at `from`, moves the pointer to each of `places` with the button held, drawing after each step, and releases it at the last one
 /// when `releases` says so.
-fn drag(shell: &mut SurfaceShell, from: Point<Pixels>, places: &[Point<Pixels>], releases: bool) {
+pub(crate) fn drag(shell: &mut SurfaceShell, from: Point<Pixels>, places: &[Point<Pixels>], releases: bool) {
     shell.window.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     shell.draw();
     for place in places {

@@ -4,8 +4,8 @@ use rustide_editor::{DisplayRow, EditorSettings, ZoomLevel};
 use rustide_theme::Theme;
 
 use crate::editor_geometry::{
-    EditorArea, EditorGeometry, InheritanceMarginPlace, horizontal_thumb, mark_top, row_thumb, rows_to_hold, scroll_for_thumb, to_count, to_float,
-    vertical_thumb,
+    EditorArea, EditorGeometry, InheritanceMarginPlace, columns_for_thumb, horizontal_thumb, mark_top, row_thumb, rows_to_hold, scroll_for_thumb, to_count,
+    to_float, vertical_thumb,
 };
 
 /// The character width the tests use at 100%.
@@ -212,6 +212,25 @@ fn horizontal_thumb_when_there_is_room_should_show_which_columns_are_in_view() {
     assert!((scrolled - 150.0).abs() < 0.01, "{scrolled}");
     assert!((at_end + width - 600.0).abs() < 0.01, "{at_end}");
     assert!(smallest >= 8.0, "the thumb keeps a size that can be seen: {smallest}");
+}
+
+/// Covers EDITOR-137: the place that the thumb is dragged to says how far the text is scrolled, and no further than to an end of the bar.
+#[test]
+fn columns_for_thumb_when_given_a_thumb_position_should_invert_horizontal_thumb_and_stop_at_the_ends() {
+    // Arrange
+    let (left, _) = horizontal_thumb(100.0, 400.0, 100.0, 600.0);
+
+    // Act
+    let columns = columns_for_thumb(left, 400.0, 100.0, 600.0);
+    let before_the_bar = columns_for_thumb(-50.0, 400.0, 100.0, 600.0);
+    let past_the_bar = columns_for_thumb(5_000.0, 400.0, 100.0, 600.0);
+    let all_in_view = columns_for_thumb(50.0, 80.0, 100.0, 600.0);
+
+    // Assert
+    assert!((columns - 100.0).abs() < 0.5, "{columns}");
+    assert!(before_the_bar.abs() < f32::EPSILON, "{before_the_bar}");
+    assert!((past_the_bar - 300.0).abs() < 0.01, "the last column is the last one in view: {past_the_bar}");
+    assert!(all_in_view.abs() < f32::EPSILON, "a text that fits does not scroll: {all_in_view}");
 }
 
 #[test]

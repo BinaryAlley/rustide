@@ -243,6 +243,13 @@ pub(crate) fn horizontal_thumb(scroll_left: f32, columns: f32, visible: f32, tra
     (thumb.start, thumb.length)
 }
 
+/// Returns the columns to scroll right so the thumb's left edge is at `thumb_left`, the inverse of [`horizontal_thumb`]: from none to where the last of
+/// `columns` is the last one in view.
+pub(crate) fn columns_for_thumb(thumb_left: f32, columns: f32, visible: f32, track: f32) -> f32 {
+    let (start, length) = horizontal_thumb(0.0, columns, visible, track);
+    ScrollThumb { start, length }.position_at(thumb_left, track) * (columns - visible).max(0.0)
+}
+
 /// Returns the top and height of the thumb in a track `track` tall beside a list whose first visible row is `first` and that shows `visible` of `rows` rows.
 /// The thumb is at least `minimum` tall, but never taller than the track or outside it.
 pub(crate) fn row_thumb(first: usize, rows: usize, visible: usize, track: f32, minimum: f32) -> (f32, f32) {

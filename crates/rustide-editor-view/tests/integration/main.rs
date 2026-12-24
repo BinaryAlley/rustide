@@ -10,6 +10,7 @@ mod editor_context_menu;
 mod editor_fixture;
 mod failed_classification;
 mod go_to_line;
+mod horizontal_scroll_bar;
 mod hostile_input;
 mod inheritance_margin;
 mod l3_sweep;

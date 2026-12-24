@@ -22,7 +22,7 @@ use crate::{
     completion_commands::OPEN_LIST_KEY_CONTEXT,
     editor_commands::{KEY_CONTEXT, ZOOM_PRESET_COMMANDS},
     editor_frame::{EditorFrame, Viewport},
-    editor_geometry::{EditorGeometry, horizontal_thumb, marked_part, to_float},
+    editor_geometry::{EditorGeometry, horizontal_thumb, marked_part},
     editor_painter::{ChangeMarkMetrics, EditorPaint, paint_editor, text_area},
     embedded_editor::EMBEDDED_KEY_CONTEXT,
     symbol_information::{OPEN_INFORMATION_KEY_CONTEXT, watch_pointer},
@@ -215,17 +215,19 @@ impl EditorView {
         self.marks = marks;
     }
 
-    /// Returns the horizontal scroll bar, which fills the width and height it is given (EDITOR-039).
-    fn render_horizontal_scroll_bar(&self, model: &EditorModel, theme: &Theme) -> AnyElement {
-        let shown_columns = to_float(self.shown_columns().unwrap_or(1));
+    /// Returns the horizontal scroll bar, which fills the width and height it is given (EDITOR-039) and takes the mouse (EDITOR-137).
+    fn render_horizontal_scroll_bar(&self, model: &EditorModel, theme: &Theme, context: &Context<'_, Self>) -> AnyElement {
         let scroll_left = self.scroll_left;
-        // One column more than the widest line has, for the caret at its end, so that going there changes nothing.
-        let total_columns = to_float(model.widest_columns().saturating_add(1)).max(scroll_left + shown_columns);
+        let (total_columns, shown_columns) = self.scrolled_columns(model);
         let thumb_color = to_color(theme.colors.scroll_bar_thumb);
         let thumb_height = to_pixels(theme.metrics.editor_horizontal_thumb_height);
+        // Each pane of a split editor has a bar, so the place of this one goes with a press on it.
+        let drawn_place = Rc::new(Cell::new(Bounds::default()));
+        let pressed_place = Rc::clone(&drawn_place);
         // How long the thumb is follows from the width the bar is given, so it is made once that is known.
         let thumb = canvas(
             move |bounds, prepaint_window, app| {
+                drawn_place.set(bounds);
                 let (left, width) = horizontal_thumb(scroll_left, total_columns, shown_columns, f32::from(bounds.size.width));
                 let origin = point(bounds.origin.x + px(left), bounds.origin.y + (bounds.size.height - thumb_height) / 2.0);
                 let shape = div().debug_selector(|| "editor-horizontal-scroll-thumb".to_owned()).w(px(width)).h(thumb_height).bg(thumb_color);
@@ -242,6 +244,12 @@ impl EditorView {
             .h_full()
             .overflow_hidden()
             .child(thumb.size_full())
+            .on_mouse_down(
+                MouseButton::Left,
+                context.listener(move |view, event: &MouseDownEvent, window, press_context| {
+                    view.horizontal_scroll_bar_down(event.position, pressed_place.get(), window, press_context);
+                }),
+            )
             .into_any_element()
     }
 
@@ -277,7 +285,7 @@ impl EditorView {
         if !self.horizontal_scroll_bar.is_shown() {
             return vec![self.render_bottom_bar(empty(), model, theme, window, context)];
         }
-        let scroll_bar = self.render_horizontal_scroll_bar(model, theme);
+        let scroll_bar = self.render_horizontal_scroll_bar(model, theme, context);
         let Some(height) = self.horizontal_scroll_bar.row_height() else {
             return vec![self.render_bottom_bar(scroll_bar, model, theme, window, context)];
         };

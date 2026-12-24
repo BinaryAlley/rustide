@@ -49,7 +49,7 @@ use crate::{
     embedded_editor::{Embedding, FollowedText},
     failed_requests::FailedRequests,
     go_to_line::GoToLineForm,
-    horizontal_scroll_bar::HorizontalScrollBarPlace,
+    horizontal_scroll_bar::{HeldThumb, HorizontalScrollBarPlace},
     inheritance_margin::InheritanceMargin,
     inheritance_menu::InheritanceMenu,
     language_support::{
@@ -347,6 +347,8 @@ pub(crate) enum PointerDrag {
     Column(LineIndex, usize),
     /// The vertical scroll bar's thumb, held this far below its top.
     Thumb(f32),
+    /// The horizontal scroll bar's thumb (EDITOR-137).
+    HorizontalThumb(HeldThumb),
 }
 
 impl fmt::Debug for EditorView {
@@ -1255,10 +1257,10 @@ impl EditorView {
     }
 
     /// Returns whether the horizontal scroll bar is needed while the view is scrolled `scroll_left` columns right: the widest line is wider than the text
-    /// area, or the view is scrolled to the right at all (EDITOR-136).
+    /// area, or the view is scrolled to the right at all (EDITOR-136). It stays while its thumb is dragged (EDITOR-137).
     pub(crate) fn needs_horizontal_scroll_bar(&self, model: &EditorModel, scroll_left: f32) -> bool {
         let is_too_wide = || self.shown_columns().is_some_and(|columns| model.widest_columns() > columns);
-        scroll_left > 0.0 || is_too_wide()
+        scroll_left > 0.0 || is_too_wide() || self.held_horizontal_thumb().is_some()
     }
 
     /// Returns how many whole columns of text are in view, or `None` before the text was drawn.

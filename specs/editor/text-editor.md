@@ -459,6 +459,15 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
   not jump while the user types or scrolls: the caret position counts with a fixed width, enough for a line and a column
   of seven digits each (decision, 2026-12-19). The row above takes its height from the text area, and the first visible
   line stays the first.
+- **EDITOR-137** — **The mouse on the horizontal scroll bar** (reported by the operator, 2026-12-24: the bar did nothing when
+  it was pressed; decision for the details, after the vertical scroll bar). It works in both places of the bar
+  (EDITOR-039), in each pane of a split editor (SPLIT-007) and in a peek view (PEEK-005). Dragging the thumb scrolls the
+  view to the side: the thumb stays under the pointer as far as the bar goes, also while the pointer is above or below
+  the bar, until the button is released. The end of the bar is where the widest line ends. A press beside the thumb
+  scrolls by a page, as many columns as are in view, toward the press and no further than the text goes. While the thumb
+  is dragged, neither the bar nor the thumb changes its width, and the bar does not go away, whatever EDITOR-136 says
+  about the place the view has come to; it follows that again when the button is released. A press on the bar gives the
+  editor the keyboard focus, as one on the vertical scroll bar does, and moves no caret.
 - **EDITOR-040** — Mouse wheel scrolls the view vertically; Shift with the wheel scrolls it horizontally (inferred).
   Ctrl+Up and Ctrl+Down scroll the view one line without moving the caret (public documentation).
 
