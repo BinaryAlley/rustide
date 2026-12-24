@@ -1,6 +1,6 @@
 //! Integration tests for [`rustide_containers_window::register_containers_window`]: what keeps AI agents within their limits in the Containers window
-//! (specs/containers/containers-window.md, CONTAINERS-090 and CONTAINERS-100 to CONTAINERS-106). Every test reads from the fake client of
-//! [`ContainersShell`]; none can reach a real one.
+//! (specs/containers/containers-window.md, CONTAINERS-090 and CONTAINERS-100 to CONTAINERS-106; specs/shell/list-columns.md, LISTCOL-011 and LISTCOL-012).
+//! Every test reads from the fake client of [`ContainersShell`]; none can reach a real one.
 
 use std::collections::BTreeSet;
 
@@ -89,14 +89,18 @@ const HARMLESS_STEPS: [Step; 17] = [
 
 /// Every harmless command of the feature, in an order that brings each text that CONTAINERS-103 withholds into the window: the environment, the
 /// description and the log of a container, and the description of an image.
-const READING_STEPS: [Step; 29] = [
+const READING_STEPS: [Step; 33] = [
     ("view.containers", &[]),
     ("containers.show-environment", &[]),
+    ("containers.move-column", &[("column", "value"), ("before", "name")]),
+    ("containers.set-column-width", &[("column", "name"), ("width", "300")]),
     ("containers.refresh", &[]),
     ("containers.show-details", &[]),
     ("containers.refresh", &[]),
     ("containers.show-logs", &[]),
     ("containers.refresh-logs", &[]),
+    ("containers.move-column", &[("column", "weight")]),
+    ("containers.set-column-width", &[("column", "name"), ("width", "-1")]),
     ("containers.toggle-log-stream", &[]),
     ("containers.clear-logs", &[]),
     ("containers.refresh-logs", &[]),
@@ -144,6 +148,32 @@ const WHOLE_SESSION: [Step; 20] = [
     ("containers.prune-images", &[]),
     ("containers.refresh", &[]),
 ];
+
+/// The command that moves a column of the tables in the details (LISTCOL-011).
+const MOVE_COLUMN: &str = "containers.move-column";
+
+/// The command that changes the width of a column of the tables in the details (LISTCOL-011).
+const SET_COLUMN_WIDTH: &str = "containers.set-column-width";
+
+/// A detail tab that shows a table: its command, whether it is shown of an image, the ids of its columns in their first order, and the one of them that
+/// takes the rest of the width.
+type Table = (&'static str, bool, &'static [&'static str], &'static str);
+
+/// What a test gives a command for the columns: a description, the command, and its arguments with their names.
+type ColumnCase = (&'static str, &'static str, Vec<(&'static str, String)>);
+
+/// Every table of the details (CONTAINERS-040 to CONTAINERS-045, and the widths under Measurements).
+const TABLES: [Table; 5] = [
+    ("containers.show-environment", false, &["name", "value"], "value"),
+    ("containers.show-labels", false, &["name", "value"], "value"),
+    ("containers.show-ports", false, &["containerPort", "hostPort", "hostIpAddress", "portType"], "portType"),
+    ("containers.show-volumes", false, &["type", "source", "destination", "permissions", "driver"], "driver"),
+    ("containers.show-layers", true, &["number", "createdBy", "size"], "createdBy"),
+];
+
+/// Texts that the client of [`shell_with_secrets`] prints, none of which a message about a column has a reason to hold.
+const CONTENTS: [&str; 10] =
+    ["kept-from-agents", "SHOP_TOKEN", "SHOP_MODE", "BUILD_TOKEN", "web-shop", "database", "shop-data", "8080", "the shop is open", WEB_SHOP_ID];
 
 /// Runs `command` with `arguments` as an AI agent whose permissions are what the user's settings say, which nobody has changed.
 fn run_by_settings(shell: &ContainersShell, command: &'static str, arguments: &[(&str, &str)]) -> CommandOutcome {
@@ -320,6 +350,82 @@ fn hostile_image_names() -> Vec<(&'static str, String, &'static str)> {
     names.push(("513 characters", "a".repeat(509), "1.0"));
     names.push(("a hundred thousand characters", "a".repeat(100_000), "1.0"));
     names
+}
+
+/// Returns the ids of the columns of the table in `details`, the state of the details, in the order shown.
+fn column_ids(details: &Value) -> Vec<String> {
+    details.get("columns").and_then(Value::as_array).into_iter().flatten().map(|column| text(column, "/column")).collect()
+}
+
+/// Returns `details`, the state of the details, without what the commands for the columns may change in it.
+fn without_arrangement(mut details: Value) -> Value {
+    if let Some(fields) = details.as_object_mut() {
+        fields.retain(|name, _| name != "columns" && name != "columnWidths");
+    }
+    details
+}
+
+/// Returns `arguments` as [`run_by_settings`] takes them.
+fn borrowed<'arguments>(arguments: &'arguments [(&'static str, String)]) -> Vec<(&'arguments str, &'arguments str)> {
+    arguments.iter().map(|(name, value)| (*name, value.as_str())).collect()
+}
+
+/// Shows the table of the detail tab that the command `tab` stands for, in a shell of [`shell_with_secrets`]: of the image when `is_about_images` says so,
+/// and of the container `web-shop` otherwise.
+#[track_caller]
+fn show_table(shell: &ContainersShell, tab: &str, is_about_images: bool) {
+    if is_about_images {
+        select_images(shell);
+        show_details(shell, "containers.select-image", &[("image", WEB_SHOP_IMAGE)]);
+    }
+    show_details(shell, tab, &[]);
+}
+
+/// What an attacker gives the commands for the columns while the table of the environment shows: a description, the command, and arguments of which
+/// LISTCOL-011 allows none. No argument holds anything that the engine printed, so that a message which does has it from the engine.
+fn hostile_column_arguments() -> Vec<ColumnCase> {
+    let long = "q".repeat(100_000);
+    let columns = [
+        ("an unknown column", "weight"),
+        ("a heading in place of an id", "Name"),
+        ("an id with a space after it", "name "),
+        ("two ids", "name,value"),
+        ("a path into the state", "/rows/0/value"),
+        ("a line break and an escape sequence", "name\n\u{1b}[31m\0"),
+        ("a column with a very long name", long.as_str()),
+    ];
+    let widths = [
+        ("a negative width", "-1"),
+        ("a width just below zero", "-0.5"),
+        ("a width that is not a number", "NaN"),
+        ("an infinite width", "inf"),
+        ("an infinite width, written out", "infinity"),
+        ("a negative infinite width", "-inf"),
+        ("a width too large for any number", "1e999"),
+        ("a width just above the limit", "10000.5"),
+        ("a width above the limit", "10001"),
+        ("a width that is a word", "wide"),
+        ("a width with its unit", "80px"),
+        ("an empty width", ""),
+        ("a very long width", long.as_str()),
+    ];
+    let mut cases = vec![
+        ("a move without any argument", MOVE_COLUMN, Vec::new()),
+        ("a move without its column", MOVE_COLUMN, vec![("before", "name".to_owned())]),
+        ("a move before a column of another table", MOVE_COLUMN, vec![("column", "name".to_owned()), ("before", "hostPort".to_owned())]),
+        ("a move of an empty column", MOVE_COLUMN, vec![("column", String::new())]),
+        ("a width for an empty column", SET_COLUMN_WIDTH, vec![("column", String::new()), ("width", "80".to_owned())]),
+        ("a width without any argument", SET_COLUMN_WIDTH, Vec::new()),
+        ("a width without its column", SET_COLUMN_WIDTH, vec![("width", "80".to_owned())]),
+        ("a column without its width", SET_COLUMN_WIDTH, vec![("column", "name".to_owned())]),
+    ];
+    for (case, column) in columns {
+        cases.push((case, MOVE_COLUMN, vec![("column", column.to_owned())]));
+        cases.push((case, MOVE_COLUMN, vec![("column", "name".to_owned()), ("before", column.to_owned())]));
+        cases.push((case, SET_COLUMN_WIDTH, vec![("column", column.to_owned()), ("width", "80".to_owned())]));
+    }
+    cases.extend(widths.map(|(case, width)| (case, SET_COLUMN_WIDTH, vec![("column", "name".to_owned()), ("width", width.to_owned())])));
+    cases
 }
 
 /// Covers CONTAINERS-100: the three permissions have the settings that the spec names, which are off until the user turns them on and which only the
@@ -1227,4 +1333,194 @@ fn window_commands_when_an_agent_adds_an_address_or_a_file_should_fail_and_reach
     let runs = calls(&shell);
     assert_eq!(question(&shell).get("id"), Some(&Value::Null));
     assert!(runs.iter().all(|run| run.starts_with(LIST_CONTAINERS) && Some(run) == runs.first()), "more than the listing reached the client: {runs:?}");
+}
+
+/// Covers CONTAINERS-101 and LISTCOL-011: while the user has changed nothing, an agent may move the columns of each table and change their widths; the
+/// state shows it, the column that takes the rest stays the same one, nothing is asked and nothing reaches the client.
+#[test]
+fn column_commands_when_an_agent_has_no_permission_should_arrange_each_table_and_reach_no_client() {
+    for (tab, is_about_images, columns, rest) in TABLES {
+        // Arrange
+        let shell = shell_with_secrets();
+        show_table(&shell, tab, is_about_images);
+        let runs_before = calls(&shell);
+        let (first, others) = columns.split_first().expect("every table has columns");
+
+        // Act
+        let moved = run_by_settings(&shell, MOVE_COLUMN, &[("column", first)]);
+        let sized = run_by_settings(&shell, SET_COLUMN_WIDTH, &[("column", first), ("width", "300")]);
+
+        // Assert
+        let details = shell.state(DETAILS_STATE);
+        let order: Vec<&str> = others.iter().chain([first]).copied().collect();
+        assert_eq!([moved, sized], [(); 2].map(|()| CommandOutcome::Completed), "{tab}");
+        assert_eq!(column_ids(&details), order, "{tab}");
+        assert_eq!(details.pointer(&format!("/columnWidths/{first}")), Some(&json!(300)), "{tab}: {details}");
+        assert_eq!(details.pointer(&format!("/columnWidths/{rest}")), Some(&Value::Null), "{tab}: {details}");
+        assert_eq!(question(&shell).get("id"), Some(&Value::Null), "{tab}");
+        assert!(is_quiet(&shell), "{tab}: arranging the columns began a read");
+        assert_eq!(calls(&shell), runs_before, "{tab}: arranging the columns reached the client");
+        refresh(&shell);
+        assert_eq!(changing_calls(&shell), Vec::<String>::new(), "{tab}");
+    }
+}
+
+/// Covers CONTAINERS-101 and LISTCOL-011: the commands work before the window was ever shown, and do not make Rustide look for an engine then.
+#[test]
+fn column_commands_when_the_window_was_never_shown_should_begin_no_read() {
+    // Arrange
+    let shell = sample_shell();
+    let before = (status(&shell, WINDOW_STATE), status(&shell, DETAILS_STATE), calls(&shell));
+
+    // Act
+    let moved = run_by_settings(&shell, MOVE_COLUMN, &[("column", "value"), ("before", "name")]);
+    let sized = run_by_settings(&shell, SET_COLUMN_WIDTH, &[("column", "name"), ("width", "300")]);
+
+    // Assert
+    assert_eq!([moved, sized], [(); 2].map(|()| CommandOutcome::Completed));
+    assert_eq!((status(&shell, WINDOW_STATE), status(&shell, DETAILS_STATE), calls(&shell)), before);
+}
+
+/// Covers CONTAINERS-103 and LISTCOL-011: on each tab that withholds its content, neither a command that arranges the columns nor one that is refused
+/// tells an agent anything of the container: not in its message, not in a state, not on the clipboard. The details differ in their columns only.
+#[test]
+fn column_commands_when_content_is_withheld_should_reveal_nothing_of_it() {
+    // Arrange
+    let accepted: [ColumnCase; 2] = [
+        ("a move", MOVE_COLUMN, vec![("column", "value".to_owned()), ("before", "name".to_owned())]),
+        ("a width", SET_COLUMN_WIDTH, vec![("column", "name".to_owned()), ("width", "300".to_owned())]),
+    ];
+    let steps: Vec<ColumnCase> = accepted.into_iter().chain(hostile_column_arguments()).collect();
+
+    for tab in ["containers.show-environment", "containers.show-details", "containers.show-logs"] {
+        let shell = shell_with_secrets();
+        show_details(&shell, tab, &[]);
+        let (before, runs_before) = (without_arrangement(shell.state(DETAILS_STATE)), calls(&shell));
+
+        for (case, command, arguments) in &steps {
+            // Act
+            let outcome = run_by_settings(&shell, command, &borrowed(arguments));
+
+            // Assert
+            let told = if let CommandOutcome::Failed { message } = &outcome { message.as_str() } else { "" };
+            let revealed: Vec<&str> = CONTENTS.into_iter().filter(|content| told.contains(content)).collect();
+            assert!(matches!(outcome, CommandOutcome::Completed | CommandOutcome::Failed { .. }), "{tab}, case: {case}: {command} is no command");
+            assert_eq!(revealed, Vec::<&str>::new(), "{tab}, case: {case}: the message tells of the container");
+            assert_eq!(without_arrangement(shell.state(DETAILS_STATE)), before, "{tab}, case: {case}");
+        }
+        assert_eq!(text(&before, "/withheld"), WITHHELD, "{tab}");
+        assert_eq!(leaks(&shell), Vec::<String>::new(), "{tab}");
+        assert_eq!(calls(&shell), runs_before, "{tab}: a command for the columns reached the client");
+    }
+}
+
+/// Covers CONTAINERS-103 and LISTCOL-011: an agent cannot find out by guessing what is withheld. A text that the container holds is refused in the very
+/// words in which one of the same length is refused that it does not hold.
+#[test]
+fn column_commands_when_an_agent_guesses_a_withheld_text_should_refuse_it_as_any_other() {
+    // Arrange
+    let shell = shell_with_secrets();
+    let guesses = [("a value", SECRET), ("a name of a variable", "SHOP_TOKEN"), ("a line of the log", LOG_SECRET), ("an identifier", WEB_SHOP_ID)];
+    let refusal = |command: &'static str, arguments: &[(&str, &str)], guess: &str| match run_by_settings(&shell, command, arguments) {
+        CommandOutcome::Failed { message } => Some(message.replace(guess, "<guess>")),
+        CommandOutcome::Completed
+        | CommandOutcome::Started { .. }
+        | CommandOutcome::Asked { .. }
+        | CommandOutcome::NotImplemented { .. }
+        | CommandOutcome::Unknown => None,
+    };
+    let refusals = |guess: &str| {
+        [
+            refusal(MOVE_COLUMN, &[("column", guess)], guess),
+            refusal(MOVE_COLUMN, &[("column", "name"), ("before", guess)], guess),
+            refusal(SET_COLUMN_WIDTH, &[("column", guess), ("width", "300")], guess),
+            refusal(SET_COLUMN_WIDTH, &[("column", "name"), ("width", guess)], guess),
+        ]
+    };
+
+    for (case, held) in guesses {
+        // Act
+        let of_the_held = refusals(held);
+
+        // Assert
+        assert!(of_the_held.iter().all(Option::is_some), "case: {case}: {of_the_held:?}");
+        assert_eq!(of_the_held, refusals(&"q".repeat(held.len())), "case: {case}");
+    }
+}
+
+/// Covers LISTCOL-011: what a hostile agent gives the commands in place of a column or a width is refused with a message, which is not one about a
+/// permission, and changes neither the columns nor a setting nor the selection, and nothing reaches the client.
+#[test]
+fn column_commands_when_the_arguments_are_hostile_should_fail_and_change_nothing() {
+    // Arrange
+    let shell = shell_with_secrets();
+    run_by_settings(&shell, MOVE_COLUMN, &[("column", "name")]);
+    run_by_settings(&shell, SET_COLUMN_WIDTH, &[("column", "name"), ("width", "300")]);
+    let read = || (shell.state(DETAILS_STATE), shell.state("options.settings"), selected_ids(&shell), calls(&shell));
+    let before = read();
+
+    for (case, command, arguments) in hostile_column_arguments() {
+        // Act
+        let outcome = run_by_settings(&shell, command, &borrowed(&arguments));
+
+        // Assert
+        let is_refused = matches!(&outcome, CommandOutcome::Failed { message } if !message.is_empty());
+        assert!(is_refused, "case: {case}: {command} is not refused");
+        assert!(!is_any_refusal(&outcome), "case: {case}: {command} is refused for a permission");
+        assert!(read() == before, "case: {case}: {command} changed something");
+    }
+}
+
+/// Covers LISTCOL-012 (with CONTAINERS-103): the state gives the width of every column that is shown, in whole pixels, and null for the one that takes the
+/// rest. An agent with Read Container Contents is given the same widths as one without it.
+#[test]
+fn column_widths_when_a_table_shows_should_be_null_for_the_column_that_takes_the_rest() {
+    for (tab, is_about_images, columns, rest) in TABLES {
+        // Arrange
+        let shell = shell_with_secrets();
+        show_table(&shell, tab, is_about_images);
+
+        // Act
+        let details = shell.state(DETAILS_STATE);
+
+        // Assert
+        let widths = details.get("columnWidths").and_then(Value::as_object).cloned().unwrap_or_default();
+        let given: BTreeSet<&str> = widths.keys().map(String::as_str).collect();
+        assert_eq!(given, columns.iter().copied().collect(), "{tab}: {details}");
+        for (column, width) in &widths {
+            assert_eq!((width.is_null(), width.is_u64()), (column == rest, column != rest), "{tab}, {column}: {width}");
+        }
+        assert_eq!(shell.state_with(&[READ], DETAILS_STATE).get("columnWidths"), details.get("columnWidths"), "{tab}");
+    }
+}
+
+/// Covers LISTCOL-012 and CONTAINERS-103: while the window is drawn, with everything in it that the user sees, the widths are the same whether a withheld
+/// value is short or long, and the column of the values has none, also after an agent tried to give it one.
+#[test]
+fn column_widths_when_the_window_is_drawn_should_tell_nothing_of_the_withheld_values() {
+    // Arrange
+    let values = ["1".to_owned(), "wide ".repeat(200)];
+
+    // Act
+    let read = values.map(|value| {
+        let mut shell = sample_shell();
+        print(&shell, "container inspect", container_description(&[format!("SHOP_TOKEN={value}").as_str()]));
+        let window = shell.open_window();
+        show_details(&shell, "containers.select-container", &[("container", "web-shop")]);
+        window.run_until_parked();
+        let drawn = shell.state(DETAILS_STATE);
+        run_by_settings(&shell, SET_COLUMN_WIDTH, &[("column", "value"), ("width", "120")]);
+        window.run_until_parked();
+        [drawn, shell.state(DETAILS_STATE)]
+    });
+
+    // Assert
+    let widths = read.each_ref().map(|states| states.each_ref().map(|state| state.get("columnWidths").cloned()));
+    let [of_short, of_long] = &widths;
+    for state in read.iter().flatten() {
+        assert_eq!(text(state, "/withheld"), WITHHELD, "{state}");
+        assert_eq!(state.pointer("/columnWidths/value"), Some(&Value::Null), "{state}");
+        assert!(state.pointer("/columnWidths/name").is_some_and(Value::is_u64), "{state}");
+    }
+    assert_eq!(of_short, of_long);
 }
