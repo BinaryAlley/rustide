@@ -185,8 +185,16 @@ fn read_when_it_is_no_file_with_breakpoints_should_refuse_it() {
     let folder = SharedFolder::new();
     let too_large = vec![b' '; 8 * 1024 * 1024 + 1];
     let nested = "[".repeat(100_000);
-    let not_breakpoints: [&[u8]; 8] =
-        [b"", b"not json", b"[]", b"{}", b"\xff\xfe{\0}\0", nested.as_bytes(), br#"{"kind":"other","format":1}"#, br#"{"kind":["rustide-breakpoints"],"format":1}"#];
+    let not_breakpoints: [&[u8]; 8] = [
+        b"",
+        b"not json",
+        b"[]",
+        b"{}",
+        b"\xff\xfe{\0}\0",
+        nested.as_bytes(),
+        br#"{"kind":"other","format":1}"#,
+        br#"{"kind":["rustide-breakpoints"],"format":1}"#,
+    ];
 
     // Act
     let refused = not_breakpoints.map(|content| folder.read(content));

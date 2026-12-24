@@ -293,8 +293,8 @@ fn may_use_when_an_agent_asks_should_allow_only_the_files_that_it_may_use() {
     assert_eq!((at_once, usable()), ((2, 0), (2, 1)));
 }
 
-/// Covers BREAKPOINT-065 to BREAKPOINT-067: a group is made once whatever its capitals, holds breakpoints, and lets go of them when it is removed. Observers are
-/// told of each change once and of nothing else.
+/// Covers BREAKPOINT-065 to BREAKPOINT-067: a group is made once whatever its capitals, holds breakpoints, and lets go of them when it is removed. Observers
+/// are told of each change once and of nothing else.
 #[test]
 fn groups_when_made_filled_and_removed_should_keep_their_breakpoints() {
     // Arrange
@@ -347,7 +347,8 @@ fn import_when_one_is_there_already_should_add_the_others_and_leave_it() {
     let there = shell.set(&path, 4);
     let mut kept = KeptBreakpoints::default();
     kept.groups.add("Totals").expect("the name can be used");
-    kept.breakpoints = (1..=5_000).map(|line| Breakpoint { is_enabled: false, group: Some("Totals".to_owned()), ..Breakpoint::new(path.clone(), statement(line)) }).collect();
+    kept.breakpoints =
+        (1..=5_000).map(|line| Breakpoint { is_enabled: false, group: Some("Totals".to_owned()), ..Breakpoint::new(path.clone(), statement(line)) }).collect();
     let (count, _subscription) = shell.count_notifications();
 
     // Act
