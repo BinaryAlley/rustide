@@ -587,7 +587,7 @@ given at 100% by dividing by 0.9, marked "about"; the fourth round's captures at
 - **EDITOR-045** — The file health indicator shows a green round check glyph and "No issues found" when the file has
   no errors or warnings (capture; public documentation: options page, "Show file health indicator"). It needs
   diagnostics from language services; until then Rustide shows it only when it can tell the truth (AGENTS.md rule 30),
-  so the basic editor leaves it out (inferred). The code cleanup button next to it is out of scope.
+  so the basic editor leaves it out (inferred). It is stage 4 of [diagnostics.md](diagnostics.md). The code cleanup button next to it is out of scope.
 - **EDITOR-046** — The caret position reads "Ln: " and the 1-based line number, then "Ch: " and the 1-based character
   position within the line (capture: with the caret after the 17th character of line 26 it reads "Ln: 26" and
   "Ch: 18"). It updates as the caret moves (inferred).
@@ -1238,7 +1238,7 @@ captured item. Single-pixel samples as above.
   a word (seen on one word in a capture). Marks and colors of brackets that belong together are in
   [brackets.md](brackets.md).
 - Reference hint rows above declarations, test status hints, quick action glyphs (a small screwdriver seen left of the
-  text), completion lists, error squiggles, the file health indicator's contents and code cleanup.
+  text), completion lists, error squiggles ([diagnostics.md](diagnostics.md)), the file health indicator's contents and code cleanup.
 - The navigation bar (DOCWELL-020). Splitting the editor is in [split-editor.md](split-editor.md),
   sticky scroll in [sticky-scroll.md](sticky-scroll.md), dragging selected text to another place in
   [text-drag.md](text-drag.md), and showing white space and other characters that cannot be seen in

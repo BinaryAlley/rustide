@@ -819,6 +819,15 @@ THEMEDARK-549 are kept for docking and not used yet.
 - **THEMEDARK-596** — Code and box of a placeholder for a character that cannot be seen (INVISCHAR-011): #D7A65A, a color
   no kind of code has, so that it stands out (decision, 2026-12-24).
 
+### Errors, warnings and messages in the text
+
+The wavy lines of DIAG-024, in the colors of the severity glyphs (THEMEDARK-216), so that a line and its entry in the Error
+List look alike (decision, 2026-12-24).
+
+- **THEMEDARK-590** — Line under an error: #F14B5C.
+- **THEMEDARK-591** — Line under a warning: #FFDE91.
+- **THEMEDARK-592** — Line under a message: #51B4FF.
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -861,6 +870,7 @@ THEMEDARK-549 are kept for docking and not used yet.
 | Brackets that belong together, THEMEDARK-562 and THEMEDARK-563 | as listed | not measured; decisions, checked by the contrast formula for web pages (WCAG 2) |
 | Caret while overwriting, THEMEDARK-580 | as listed | not measured; decision |
 | Invisible characters, THEMEDARK-595 and THEMEDARK-596 | as listed | not measured; decisions |
+| Lines under errors, warnings and messages, THEMEDARK-590 to THEMEDARK-592 | as listed | not measured: decided |
 
 ## Edge cases
 
