@@ -106,9 +106,10 @@ about application domains and partial trust, which only the old .NET Framework h
   the next start of the debugger on, because the debugger takes it only with the program.
 - **OPTDEBUG-022** (stage 1) — **Warn if no user code on start debugging**, `debug.warn-without-my-code`, on by default,
   disabled while My Code Only is off. When the module of the started program itself is loaded without symbols, the
-  status bar and a warning line in the output "Debug" name the module and say that breakpoints in it are not reached and
-  that steps pass over it, once in each session (decision: no dialog, so that nothing waits for an answer). The session
-  goes on. Without My Code Only there is no warning. Both values count when the module is loaded.
+  status bar and a warning line in the output "Debug" name the project and say that breakpoints in it are not reached
+  and that steps pass over it, once in each session (decision: no dialog, so that nothing waits for an answer). Agents
+  read the status bar without a permission, so the module is not named (DEBUGRUN-082). The session goes on. Without My
+  Code Only there is no warning. Both values count when the module is loaded.
 - **OPTDEBUG-023** (stage 1) — **How the code of the program is compiled**, from the next start of the debugger on. The
   two options set documented variables of the .NET runtime in the environment of the program that is started, which the
   programs that it starts inherit. While an option is off, Rustide sets nothing, and a variable that the user has set

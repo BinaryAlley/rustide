@@ -1,12 +1,13 @@
 //! The [`NextStatementService`] type: showing where a paused program is (DEBUGRUN-040 to DEBUGRUN-047).
 
-use std::{fs, path::Path, rc::Rc, sync::Arc, time::Duration};
+use std::{fs, path::Path, ptr, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{App, AppContext as _, Context, Entity, EntityId, Subscription, Task};
 use rustide_commands::{Command, CommandOrigin};
 use rustide_editor::TextMarks;
 use rustide_platform::{can_be_file_in_shared_folder, can_be_local_file};
 use rustide_text::{Bias, ByteOffset, TextVersion};
+use rustide_theme::ThemeColor;
 use rustide_user_interface::{
     CommandDispatcher, DebugService, DocumentWell, FileAccess, MarkWords, RegistrationError, Setting, SettingsRegistry, SolutionService, StateRegistry,
     StatusMessage, TextMarkKind, TextSurfaceHandle, open_at_place,
@@ -14,7 +15,14 @@ use rustide_user_interface::{
 use rustide_workspace::PausedFrames;
 use serde_json::{Map, Value, json};
 
-use crate::{debug_commands::SHOW_NEXT_STATEMENT, next_statement::NextStatement, other_calls::OtherCalls};
+use crate::{
+    debug_commands::SHOW_NEXT_STATEMENT,
+    debugger_options::HIGHLIGHT_STATEMENTS,
+    loaded_modules::{LoadedModules, SourceState},
+    next_statement::NextStatement,
+    other_calls::OtherCalls,
+    source_comparison::SourceComparison,
+};
 
 /// Why the file of a statement is not opened when the path that the debugger tells is not that of an ordinary file on this computer (DEBUGRUN-081).
 const NO_ORDINARY_FILE: &str = "the path that the debugger gives is not that of an ordinary file on this computer";
@@ -41,6 +49,18 @@ static NEXT_STATEMENT: TextMarkKind = TextMarkKind {
     margin_icon: Some("next-statement"),
 };
 
+/// The mark of the same statement while statements are not highlighted: the arrow alone (OPTDEBUG-026). It has the identifier of [`NEXT_STATEMENT`], so that
+/// a text has one of the two.
+static NEXT_STATEMENT_WITHOUT_FILL: TextMarkKind = TextMarkKind {
+    id: NEXT_STATEMENT.id,
+    order: NEXT_STATEMENT.order,
+    fill: |_| ThemeColor::TRANSPARENT,
+    border: None,
+    scroll_bar: None,
+    text: None,
+    margin_icon: NEXT_STATEMENT.margin_icon,
+};
+
 /// Shows the statement that a paused program runs next: it brings the statement's document to the front with the caret at the statement, marks the
 /// statement there and the calls that led to it in every open document, and takes the marks away when the program runs on or the session ends. It follows the
 /// debugging session and the open documents, and asks the debugger nothing.
@@ -49,22 +69,42 @@ pub(crate) struct NextStatementService {
     documents: Entity<DocumentWell>,
     /// The debugging session.
     debug: Entity<DebugService>,
+    /// What the program has loaded, which tells whether a source file is the one that it was built from.
+    modules: Entity<LoadedModules>,
+    /// The kind of mark that the statement gets, by the option as it is now.
+    kind: &'static TextMarkKind,
     /// What is shown of the pause that the program is in, once the debugger has told where it is or why it does not.
     shown: Option<ShownPause>,
-    /// The subscriptions to the session and to the open documents.
+    /// The subscriptions to the session, to the open documents and to the settings.
     _subscriptions: Vec<Subscription>,
 }
 
 impl NextStatementService {
-    /// Creates the service that shows the next statement in `documents`.
+    /// Creates the service that shows the next statement in `documents`, with the one that follows what the program loads.
     fn new(documents: &Entity<DocumentWell>, context: &mut Context<'_, Self>) -> Self {
         let debug = DebugService::global(context);
+        let modules = LoadedModules::follow_session(context);
         let subscriptions = vec![
             context.observe(&debug, |this, _, observer_context| this.follow_session(observer_context)),
             context.observe(documents, |this, _, observer_context| this.mark(observer_context)),
-            context.observe_global::<SettingsRegistry>(|this, observer_context| this.tell_words(observer_context)),
+            context.observe_global::<SettingsRegistry>(|this, observer_context| {
+                this.follow_highlighting(observer_context);
+                this.tell_words(observer_context);
+            }),
         ];
-        Self { documents: documents.clone(), debug, shown: None, _subscriptions: subscriptions }
+        Self { documents: documents.clone(), debug, modules, kind: kind_of_mark(context), shown: None, _subscriptions: subscriptions }
+    }
+
+    /// Gives the marked statement the mark that the option asks for now, also while the program is paused (OPTDEBUG-026).
+    fn follow_highlighting(&mut self, context: &mut Context<'_, Self>) {
+        let kind = kind_of_mark(context);
+        if ptr::eq(kind, self.kind) {
+            return;
+        }
+        self.kind = kind;
+        if let Some(marked) = self.shown.as_ref().and_then(|shown| shown.marked.as_ref()) {
+            marked.surface.set_marks(kind, Some(marked.marks.clone()), context);
+        }
     }
 
     /// Takes what the session tells: shows the next statement of a new pause once the debugger has listed the frames or refused to, and takes the mark
@@ -89,7 +129,7 @@ impl NextStatementService {
     fn forget(&mut self, context: &mut Context<'_, Self>) {
         let Some(shown) = self.shown.take() else { return };
         if let Some(marked) = &shown.marked {
-            marked.surface.set_marks(&NEXT_STATEMENT, None, context);
+            marked.surface.set_marks(self.kind, None, context);
         }
         if let Some(reason) = shown.reason() {
             StatusMessage::take_back(context, reason);
@@ -108,7 +148,9 @@ impl NextStatementService {
             None => (None, None),
         };
         let elapsed_milliseconds = self.debug.read(context).elapsed_time().map(in_milliseconds);
-        let shown = ShownPause { number, statement, elapsed_milliseconds, looked_at: None, marked: None, obstacle, other_calls, opening };
+        // Nothing is marked before the file was compared, because a mark at a wrong statement must not even flash up.
+        let source = if opening.is_some() { SourceCheck::Comparing } else { SourceCheck::Matching };
+        let shown = ShownPause { number, statement, elapsed_milliseconds, source, looked_at: None, marked: None, obstacle, other_calls, opening };
         if let Some(reason) = shown.reason() {
             StatusMessage::set(context, reason.to_owned());
         }
@@ -146,7 +188,8 @@ impl NextStatementService {
     /// Finds out whether the file of `statement` may be opened, and returns the task that opens it then. The path is a word of another program: its name
     /// decides first, and for a name that no ordinary file on this computer can have neither the disk nor the network is asked. What is there is looked up on
     /// a background thread (AGENTS.md rule 24). A file in the folder of an open solution that lies on another computer counts as one on this computer, also by
-    /// its name alone. The file is opened for `origin`; an agent gets none that is closed to it (DEBUGRUN-081, MCPOPTIONS-055).
+    /// its name alone. The file is opened for `origin`; an agent gets none that is closed to it (DEBUGRUN-081, MCPOPTIONS-055). The file that is opened is
+    /// then compared with the one that the program was built from (OPTDEBUG-025).
     ///
     /// # Errors
     ///
@@ -177,13 +220,45 @@ impl NextStatementService {
                 });
                 if let Err(refusal) = opened {
                     this.tell_obstacle(not_opened(&told, &refusal), update_context);
+                    this.take_source_check(SourceCheck::Matching, update_context);
+                    return None;
                 }
-                this.mark(update_context);
+                this.check_source(told.path(), update_context)
             });
-            if opening.is_err() {
+            let Ok(comparison) = opening else {
                 tracing::debug!("the file of the next statement was found after Rustide had let go of the debugging session");
+                return;
+            };
+            let Some(comparison) = comparison else { return };
+            let is_changed = task_context.background_executor().spawn(async move { comparison.is_changed() }).await;
+            let compared = service.update(task_context, |this, update_context| {
+                this.modules.update(update_context, |modules, _| modules.keep(told.path().to_path_buf(), is_changed));
+                this.take_source_check(if is_changed { SourceCheck::Changed } else { SourceCheck::Matching }, update_context);
+            });
+            if compared.is_err() {
+                tracing::debug!("the file of the next statement was compared after Rustide had let go of the debugging session");
             }
         }))
+    }
+
+    /// Takes what is known already of whether the source file at `path` is the one that the program was built from, or returns the comparison that tells it,
+    /// which belongs on a background thread (OPTDEBUG-025).
+    fn check_source(&mut self, path: &Path, context: &mut Context<'_, Self>) -> Option<SourceComparison> {
+        let check = match self.modules.read(context).state_of(path, context) {
+            SourceState::Matching => SourceCheck::Matching,
+            SourceState::Changed => SourceCheck::Changed,
+            SourceState::Unknown(comparison) => return Some(comparison),
+        };
+        self.take_source_check(check, context);
+        None
+    }
+
+    /// Keeps `check` for the pause that is shown, and marks the statement if it can be marked now.
+    fn take_source_check(&mut self, check: SourceCheck, context: &mut Context<'_, Self>) {
+        if let Some(shown) = &mut self.shown {
+            shown.source = check;
+        }
+        self.mark(context);
     }
 
     /// Keeps `obstacle` as why the statement of the pause has no mark, and says so in the status bar.
@@ -195,7 +270,8 @@ impl NextStatementService {
 
     /// Marks the other calls of the pause in the open documents, and gives the mark to the statement's document, if it is open and was not asked yet. A
     /// document that is still being read gets the mark once it has loaded, and one that was closed gets it when it is opened again; so this runs whenever the
-    /// open documents change. The mark is set on the text that the document has then, and moves with it from there on (DEBUGRUN-044).
+    /// open documents change. The mark is set on the text that the document has then, and moves with it from there on (DEBUGRUN-044). A file that was changed
+    /// after the program was built gets none, and none has one before that is known (OPTDEBUG-025).
     ///
     /// While a program is paused this runs with every change of an open document, typing included, so until there is something to mark it only looks
     /// the document up by its path.
@@ -209,15 +285,20 @@ impl NextStatementService {
             return;
         };
         let view = entry.view().entity_id();
-        if shown.looked_at == Some(view) || entry.is_loading(context) {
+        if shown.looked_at == Some(view) || shown.source == SourceCheck::Comparing || entry.is_loading(context) {
             return;
         }
         // A document that is closed to whoever acts right now is asked again with the next change.
         let Ok(surface) = entry.text_surface(context) else { return };
         shown.looked_at = Some(view);
+        if shown.source == SourceCheck::Changed {
+            let name = statement.file_name();
+            self.tell_obstacle(format!("The next statement is in {name}, which was changed after the program was built, so it is not marked."), context);
+            return;
+        }
         match marks_in(surface, statement, context) {
-            Ok((marked, marks)) => {
-                marked.surface.set_marks(&NEXT_STATEMENT, Some(marks), context);
+            Ok(marked) => {
+                marked.surface.set_marks(self.kind, Some(marked.marks.clone()), context);
                 shown.marked = Some(marked);
                 if let Some(earlier) = shown.obstacle.take() {
                     StatusMessage::take_back(context, &earlier);
@@ -262,6 +343,19 @@ struct MarkedStatement {
     start: ByteOffset,
     /// The version of the text for which that holds.
     version: TextVersion,
+    /// The mark, for that version of the text.
+    marks: TextMarks,
+}
+
+/// Whether the statement's file is the one that the program was built from (OPTDEBUG-025).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SourceCheck {
+    /// It is not known yet.
+    Comparing,
+    /// It is, or nothing says that it is not.
+    Matching,
+    /// It was changed since then.
+    Changed,
 }
 
 /// What is shown of one pause of the program.
@@ -272,6 +366,8 @@ struct ShownPause {
     statement: Result<NextStatement, String>,
     /// How many milliseconds the step or the Continue before the pause took at most; `None` when none came before it (DEBUGRUN-042).
     elapsed_milliseconds: Option<u64>,
+    /// Whether the statement's file is the one that the program was built from.
+    source: SourceCheck,
     /// The view of the statement's document that was asked for its text, so that each opening of the document is asked once.
     looked_at: Option<EntityId>,
     /// The mark, while the document that shows it is open.
@@ -281,7 +377,7 @@ struct ShownPause {
     obstacle: Option<String>,
     /// The calls that led to the statement.
     other_calls: OtherCalls,
-    /// Looks at the statement's file and opens it, until that is done; it is given up with the pause.
+    /// Looks at the statement's file, opens and compares it, until that is done; it is given up with the pause.
     opening: Option<Task<()>>,
 }
 
@@ -293,6 +389,11 @@ impl ShownPause {
             Err(reason) => Some(reason),
         }
     }
+}
+
+/// Returns the kind of mark that the next statement gets by the option as it is now (OPTDEBUG-026).
+fn kind_of_mark(app: &App) -> &'static TextMarkKind {
+    if SettingsRegistry::get(app, &HIGHLIGHT_STATEMENTS) { &NEXT_STATEMENT } else { &NEXT_STATEMENT_WITHOUT_FILL }
 }
 
 /// Returns the next statement that `frames` of a paused thread tell, or why they tell none; `None` while the debugger has not answered.
@@ -342,7 +443,7 @@ fn check_is_file(path: &Path) -> Result<(), String> {
 /// # Errors
 ///
 /// Returns why the document cannot have the mark, as a sentence for the user: it shows no text, or its text has no such line.
-fn marks_in(surface: Option<TextSurfaceHandle>, statement: &NextStatement, app: &App) -> Result<(MarkedStatement, TextMarks), String> {
+fn marks_in(surface: Option<TextSurfaceHandle>, statement: &NextStatement, app: &App) -> Result<MarkedStatement, String> {
     let name = statement.file_name();
     let text = surface.as_ref().and_then(|shown| shown.text_snapshot(app));
     let (Some(surface), Some(text)) = (surface, text) else {
@@ -351,13 +452,15 @@ fn marks_in(surface: Option<TextSurfaceHandle>, statement: &NextStatement, app: 
     let Some(range) = statement.range_in(&text) else {
         return Err(format!("The next statement is in line {} of {name}, which has no such line.", statement.start().line));
     };
-    let marked = MarkedStatement { surface, start: range.start, version: text.version() };
-    let marks = TextMarks::new(Arc::from([range]), text.version());
-    marks.map(|made| (marked, made)).map_err(|error| format!("The next statement in {name} cannot be marked: {error}."))
+    let (start, version) = (range.start, text.version());
+    let marks = TextMarks::new(Arc::from([range]), version);
+    marks.map(|made| MarkedStatement { surface, start, version, marks: made }).map_err(|error| format!("The next statement in {name} cannot be marked: {error}."))
 }
 
 /// Adds what shows the next statement of a paused program and the calls that led to it in `documents`, with the state `debug.next-statement`, the setting for
-/// the time of the last step and the command Show Next Statement (DEBUGRUN-040, DEBUGRUN-041, DEBUGRUN-042, DEBUGRUN-045, DEBUGRUN-046).
+/// the time of the last step and the command Show Next Statement (DEBUGRUN-040, DEBUGRUN-041, DEBUGRUN-042, DEBUGRUN-045, DEBUGRUN-046). The statement is
+/// marked only in a file that is the one that the program was built from, if the option says so, and the user is warned of a program without symbols
+/// (OPTDEBUG-022, OPTDEBUG-025).
 ///
 /// # Errors
 ///

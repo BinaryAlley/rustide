@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui::{App, SharedString};
-use rustide_commands::{AgentAccess, Command, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
+use rustide_commands::{Command, CommandId, CommandParameter, MenuCommandRow, MenuItem, ParameterKind};
 use rustide_user_interface::{
     CommandDispatcher, DebugPhase, DebugService, GroupPlace, MenuGroup, RegistrationError, register_menu_group, register_menu_group_rows, set_submenu_icon,
     set_submenu_visibility,
@@ -21,9 +21,6 @@ use crate::{
 
 /// Where the rows go.
 const DEBUG_MENU: &[&str] = &["Debug"];
-
-/// What says that no agent may run a command of the Options window, whatever is turned on (ADR 0006, point 7).
-const OPTIONS_WINDOW_ONLY: AgentAccess = AgentAccess::UserOnly { reason: "Only the user can use the Options window." };
 
 /// Lets the program run on without the debugger; it does nothing yet (DEBUGRUN-013).
 const DETACH_ALL: CommandId = CommandId::new("debug.detach-all");
@@ -75,7 +72,7 @@ const ONLY_WITHOUT_A_SESSION: [CommandId; 2] = [START_WITHOUT_DEBUGGING, REATTAC
 /// the order of the rows, one that only the toolbar shows, Set Next Statement, which the debugger
 /// cannot do (DEBUGRUN-034), and those of the Windows submenu (DEBUGRUN-010, DEBUGRUN-013, DEBUGRUN-014). The ones that name nothing an agent needs, and whose
 /// spec does not say yet what they will do, are decided at the latest when they are implemented (ADR 0006, point 8).
-const LATER_COMMANDS: [Command; 40] = [
+const LATER_COMMANDS: [Command; 39] = [
     Command::new(DETACH_ALL, "Detach All").with_icon("detach-all").with_agent_access(RUNS_PROGRAMS),
     Command::new(TERMINATE_ALL, "Terminate All").with_agent_access(RUNS_PROGRAMS),
     Command::new(RESTART, "Restart").with_icon("restart-debugging").with_shortcut("Ctrl+Shift+F5").with_agent_access(RUNS_PROGRAMS),
@@ -109,7 +106,6 @@ const LATER_COMMANDS: [Command; 40] = [
     Command::new(CommandId::new("debug.export-data-tips"), "Export Data Tips..."),
     Command::new(CommandId::new("debug.import-data-tips"), "Import Data Tips..."),
     Command::new(SAVE_DUMP_AS, "Save Dump As..."),
-    Command::new(CommandId::new("debug.options"), "Options...").with_icon("gear").with_agent_access(OPTIONS_WINDOW_ONLY),
     Command::new(DEBUG_PROPERTIES, "Debug Properties"),
     Command::new(CommandId::new("debug.set-next-statement"), "Set Next Statement").with_parameters(STATEMENT_PARAMETERS).with_agent_access(RUNS_PROGRAMS),
     Command::new(SHOW_THREADS_IN_SOURCE, "Show Threads in Source"),
@@ -234,7 +230,7 @@ const GROUPS: [(&str, &[Row]); 7] = [
     ),
     ("debug.menu-data-tips", &[Row::later("debug.clear-all-data-tips"), Row::later("debug.export-data-tips"), Row::later("debug.import-data-tips")]),
     ("debug.menu-dump", &[Row::Command(SAVE_DUMP_AS)]),
-    ("debug.menu-options", &[Row::later("debug.options"), Row::Command(DEBUG_PROPERTIES)]),
+    ("debug.menu-options", &[Row::Command(CommandId::new("debug.options")), Row::Command(DEBUG_PROPERTIES)]),
 ];
 
 /// Returns [`START_ROWS`] as they are now: while the program is paused, the row of Start is called as its command is then, Continue (DEBUGRUN-013).

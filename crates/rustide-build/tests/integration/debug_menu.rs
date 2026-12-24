@@ -73,7 +73,7 @@ const ROWS_WITHOUT_A_SESSION: &[Row] = &[
     Row::Red("debug.export-data-tips", "Export Data Tips..."),
     Row::Red("debug.import-data-tips", "Import Data Tips..."),
     Row::Line,
-    Row::Red("debug.options", "Options..."),
+    Row::Runs("debug.options", "Options..."),
     Row::Red(DEBUG_PROPERTIES, "Zeta Debug Properties"),
 ];
 
@@ -110,7 +110,7 @@ const ROWS_WHILE_PAUSED: &[Row] = &[
     Row::Line,
     Row::Red("debug.save-dump-as", "Save Dump As..."),
     Row::Line,
-    Row::Red("debug.options", "Options..."),
+    Row::Runs("debug.options", "Options..."),
     Row::Red(DEBUG_PROPERTIES, "Zeta Debug Properties"),
 ];
 

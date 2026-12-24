@@ -4824,6 +4824,7 @@ dependencies = [
  "async-channel",
  "gpui",
  "parking_lot",
+ "proptest",
  "rustide-commands",
  "rustide-debug-adapter",
  "rustide-editor",
@@ -4836,6 +4837,7 @@ dependencies = [
  "rustide-workspace",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tracing",
 ]

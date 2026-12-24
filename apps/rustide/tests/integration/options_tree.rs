@@ -15,6 +15,18 @@ const EXTERNAL_ITEMS: &str = "solution-explorer.search-within-external-items";
 /// The setting that switches off the question before an undo over several files (UNDOREDO-050).
 const ASK_BEFORE_GLOBAL_UNDO: &str = "edit.ask-before-global-undo-in-edited-files";
 
+/// The settings of the debugger that work, in the order of their names (OPTDEBUG-001).
+const DEBUGGER_SETTINGS: [&str; 8] = [
+    "debug.bring-to-front-on-pause",
+    "debug.highlight-statements",
+    "debug.my-code-only",
+    "debug.prevent-precompiled-code",
+    "debug.require-matching-source",
+    "debug.step-over-properties",
+    "debug.suppress-optimization",
+    "debug.warn-without-my-code",
+];
+
 /// The settings of Quick Find that work, in the order of their names (QUICKFIND-042).
 const QUICK_FIND_SETTINGS: [&str; 4] = ["find.fill-from-editor", "find.limit-to-selection", "find.show-informational-messages", "find.show-warning-messages"];
 
@@ -387,6 +399,8 @@ fn options_window_when_opened_should_show_everything_in_red_that_does_not_work()
         "Text Editor > C#",
         "Text Editor > C# > Advanced",
         "Text Editor > C# > Completion List",
+        "Debugging",
+        "Debugging > General",
         "Container Tools",
         "Container Tools > Containers Window",
     ];
@@ -653,6 +667,10 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
         "containers.confirm-before-removing-a-container",
         "containers.confirm-before-removing-an-image",
         "containers.group-by-compose-project",
+    ]
+    .into_iter()
+    .chain(DEBUGGER_SETTINGS)
+    .chain([
         "docking.close-button-affects-active-tool-window-only",
         ASK_BEFORE_GLOBAL_UNDO,
         "editor.combine-inheritance-margin-with-indicator-margin",
@@ -664,8 +682,7 @@ fn options_settings_when_read_should_name_the_page_only_of_the_settings_that_are
         "editor.show-inheritance-margin",
         "editor.show-reference-hints",
         "editor.show-remarks-in-symbol-information",
-    ]
-    .into_iter()
+    ])
     .chain(["editor.show-selection-matches", "editor.show-symbol-information-on-hover"])
     .chain([
         "environment.recent-item-count",
