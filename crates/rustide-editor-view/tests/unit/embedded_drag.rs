@@ -6,16 +6,21 @@ use gpui::{CursorStyle, Entity, Styled as _, TestAppContext};
 use rustide_theme::Theme;
 use rustide_user_interface::{ActiveTheme, StatusMessage};
 
-use crate::{EditorView, embedded_drag::edge_strip};
+use crate::{
+    EditorView,
+    embedded_drag::{EmbeddedEdge, edge_strip},
+};
 
-/// Covers PEEK-027: over the bottom edge the pointer says that the height can be changed, as over the divider of a split editor.
+/// Covers PEEK-027: over both edges the pointer says that the height can be changed, as over the divider of a split editor.
 #[test]
 fn edge_strip_when_called_should_have_the_pointer_that_changes_a_height() {
-    // Act
-    let mut strip = edge_strip(&Theme::dark().metrics);
+    for edge in [EmbeddedEdge::Top, EmbeddedEdge::Bottom] {
+        // Act
+        let mut strip = edge_strip(edge, &Theme::dark().metrics);
 
-    // Assert
-    assert_eq!(strip.style().mouse_cursor, Some(CursorStyle::ResizeRow));
+        // Assert
+        assert_eq!(strip.style().mouse_cursor, Some(CursorStyle::ResizeRow), "{edge:?}");
+    }
 }
 
 /// Covers PEEK-027: an editor without a text, or without an editor embedded in it, has no height to change and says why.

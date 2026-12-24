@@ -38,7 +38,7 @@ const PEEK_NEXT: CommandId = CommandId::new("editor.peek-next");
 const PEEK_SHOW: CommandId = CommandId::new("editor.peek-show");
 /// Opens the file of the current definition as a document (PEEK-011).
 const PEEK_PROMOTE: CommandId = CommandId::new("editor.peek-promote");
-/// Makes the peek view higher or lower, as dragging its bottom edge does (PEEK-027).
+/// Makes the peek view higher or lower, as dragging its bottom or its top edge does (PEEK-027).
 const PEEK_SET_HEIGHT: CommandId = CommandId::new("editor.peek-set-height");
 /// Closes the peek view (PEEK-012).
 const PEEK_CLOSE: CommandId = CommandId::new("editor.peek-close");
@@ -209,7 +209,7 @@ fn register_promote(app: &mut App) -> Result<(), CommandError> {
     )
 }
 
-/// Registers the command that sets the height of the peek view, which a drag of its bottom edge runs too (PEEK-027).
+/// Registers the command that sets the height of the peek view, which a drag of an edge runs too (PEEK-027).
 ///
 /// # Errors
 ///
@@ -563,7 +563,7 @@ fn file_name(location: &SymbolLocation) -> String {
     location.path.file_name().map_or_else(|| location.path.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
-/// Runs the command `command` of a control in the strip, or of the bottom edge.
+/// Runs the command `command` of a control in the strip, or of an edge.
 fn run_in_strip(command: CommandId, arguments: &CommandArguments, app: &mut App) {
     let outcome = CommandDispatcher::run(command, arguments, app);
     tracing::debug!(%command, ?outcome, "a control of the peek view was used");
