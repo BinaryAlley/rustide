@@ -213,14 +213,20 @@ fn open_when_the_folders_are_reached_through_links_should_refuse_agents_where_th
     assert_ne!(around[1], refused(), "the folder around the key is not closed for that reason");
 }
 
-/// Covers SOLSTATE-006 over time: the folder is closed before the solution has loaded, so an agent cannot be quicker, and it stays closed when another solution
-/// is open or none, since a Rustide that opens it again believes what is there.
+/// Covers SOLSTATE-006 over time: every folder with the name `.rt` is closed to agents at every moment, whatever solution it belongs to: before a solution is
+/// opened, while it opens, with another one and without any. A Rustide that opens the solution later believes what is there. The folder of the key is closed
+/// from the start of the application on in the same way.
 #[test]
-fn open_when_a_solution_is_opened_should_close_its_folder_at_once_and_for_good() {
+fn open_when_solutions_are_opened_and_closed_should_refuse_agents_in_both_folders_at_every_moment() {
     // Arrange
     let (first, second) = (SolutionOnDisk::new(), SolutionOnDisk::new());
     let (mut context, service) = application(Some(first.key_folder()));
-    let paths = [&first, &second].map(|files| files.path("Shop/.rt/Shop.slnx/documents.json"));
+    let paths = [
+        first.path("Shop/.rt/Shop.slnx/documents.json"),
+        second.path("Shop/.rt/Shop.slnx/documents.json"),
+        first.key_folder(),
+        first.key_folder().join("solution-folder.key"),
+    ];
     drop(first.load());
     let refusals = |current: &TestAppContext| paths.each_ref().map(|path| answers(current, CommandOrigin::Agent(None), path) == [refused(), refused()]);
     let before = refusals(&context);
@@ -234,5 +240,5 @@ fn open_when_a_solution_is_opened_should_close_its_folder_at_once_and_for_good()
     let without_any = refusals(&context);
 
     // Assert
-    assert_eq!([before, while_it_opens, with_another, without_any], [[false, false], [true, false], [true, true], [true, true]]);
+    assert_eq!([before, while_it_opens, with_another, without_any], [[true; 4]; 4], "a row for each moment, in it an answer for each of {paths:?}");
 }
