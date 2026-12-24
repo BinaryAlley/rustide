@@ -1989,6 +1989,22 @@ fn delete_backward_when_it_takes_back_the_start_of_a_comment_or_a_string_should_
     }
 }
 
+/// Covers SYNTAX-004 and SYNTAX-081.
+#[test]
+fn delete_backward_when_the_semantic_pass_knows_the_comment_that_is_taken_back_should_leave_its_text_to_the_syntax_pass() {
+    // Arrange
+    let comment = [("/*total;\nmore = 1;", Classification::COMMENT)];
+    let mut editor = colored_model("count = /*total;\nmore = 1;", &comment, &[("count", LOCAL), comment[0]]);
+    editor.set_selection(Selection::new(ByteOffset::new(8), ByteOffset::new(10)));
+
+    // Act
+    editor.delete_backward().expect("the edit applies");
+
+    // Assert
+    editor.apply_classification_update(update_of_words(&editor, &[("1", Classification::NUMBER)]), editor.version());
+    assert_eq!(colored_words_of(&editor), ["count:variable.local", "1:number"]);
+}
+
 /// Covers SYNTAX-004.
 #[test]
 fn insert_text_when_the_new_text_is_beside_a_name_should_leave_it_to_the_syntax_pass() {

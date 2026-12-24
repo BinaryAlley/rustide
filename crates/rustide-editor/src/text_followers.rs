@@ -41,7 +41,7 @@ impl TextFollowers {
         let (before, after) = (edited.before(), edited.after());
         self.classifications.apply_edits(edits, before, after);
         self.is_classified = false;
-        self.semantic_classifications.apply_edits_clearing_lines(edits, before, after);
+        self.semantic_classifications.apply_edits_by_meaning(edits, before, after);
         let ranges: Vec<_> = edited.new_ranges().collect();
         match reach {
             RegionReach::Expands => self.outlining.map_forward(buffer, before.version(), &ranges),

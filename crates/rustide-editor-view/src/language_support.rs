@@ -93,8 +93,8 @@ impl Global for Languages {}
 /// range starts and ends at the start or the end of a line. An edit starts this over for the new text. While the text
 /// is still being classified, scrolling to text neither classified nor asked about drops the request under way, which
 /// cancels it, and asks for the lines then in view after the same short while; once the whole text is classified,
-/// scrolling asks nothing. An answer's spans color over the syntax pass's, after being moved to the current text; the
-/// lines an edit touches lose their semantic colors until the next answer. When
+/// scrolling asks nothing. An answer's spans color over the syntax pass's, after being moved to the current text; /// names keep their semantic colors while
+/// they are edited, until the next answer, unless the syntax pass finds that an edit made something else of them, such as a comment (SYNTAX-004). When
 /// the language services know something else than before ([`rustide_user_interface::LanguageKnowledge`]), the editor asks
 /// for the whole text again while the old colors stay, at once when the document is on screen and otherwise when it is
 /// shown. A failed request leaves the colors as they are. Its range is asked for again after a pause while the document is

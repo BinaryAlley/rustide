@@ -527,7 +527,7 @@ fn compare_alphabetically(first: &CompletionItem, second: &CompletionItem) -> Or
 }
 
 /// Returns whether `character` can be part of a name, so typing it filters the list instead of committing.
-fn is_name_character(character: char) -> bool {
+pub(crate) fn is_name_character(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }
 

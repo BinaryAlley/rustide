@@ -1,6 +1,6 @@
 //! Unit tests for [`ClassificationMap`].
 
-use std::{borrow::Cow, slice};
+use std::{borrow::Cow, ops::Range, slice};
 
 use proptest::{collection, prelude::*};
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
@@ -407,6 +407,53 @@ fn apply_edits_when_an_edit_ends_where_a_line_break_is_inserted_inside_a_span_sh
         // Assert
         let expected: Vec<_> = expected.into_iter().map(|(line, colored)| (line, colored.to_owned(), "variable")).collect();
         assert_eq!(texts_of(&map, &after), expected, "case: {case}");
+    }
+}
+
+#[test]
+fn apply_moved_update_when_a_newer_update_was_about_some_lines_should_change_only_the_others() {
+    // Arrange
+    let snapshot = TextSnapshot::new("int a;\nint b;\nint c;", TextVersion::new(2));
+    let update_of = |range: Range<usize>, classification| {
+        let starts = [0, 7, 14].into_iter().filter(|start| range.contains(start));
+        let spans = starts.map(|start| ClassifiedSpan { range: ByteOffset::new(start)..ByteOffset::new(start + 3), classification });
+        ClassificationUpdate { range: ByteOffset::new(range.start)..ByteOffset::new(range.end), spans: spans.collect() }
+    };
+    let mut map = ClassificationMap::default();
+    map.apply_moved_update(&update_of(0..7, COMMENT), TextVersion::new(2), &snapshot);
+
+    // Act
+    map.apply_moved_update(&update_of(0..20, KEYWORD), TextVersion::new(1), &snapshot);
+
+    // Assert
+    assert_eq!(lines_of(&map, &snapshot), [vec![(0, 3, "comment")], vec![(0, 3, "keyword")], vec![(0, 3, "keyword")]]);
+}
+
+#[test]
+fn apply_moved_update_when_text_is_classified_the_same_again_should_keep_the_version_it_has_been_so_since() {
+    // Arrange
+    let snapshot = TextSnapshot::new("abcdef", TextVersion::new(2));
+    let update_of = |range: Range<usize>, classification| ClassificationUpdate {
+        range: ByteOffset::new(0)..ByteOffset::new(6),
+        spans: vec![ClassifiedSpan { range: ByteOffset::new(range.start)..ByteOffset::new(range.end), classification }],
+    };
+    let cases = [
+        ("the same", update_of(1..4, KEYWORD), TextVersion::new(1)),
+        ("a part", update_of(2..3, KEYWORD), TextVersion::new(1)),
+        ("more text", update_of(1..5, KEYWORD), TextVersion::new(2)),
+        ("something else", update_of(1..4, COMMENT), TextVersion::new(2)),
+    ];
+
+    for (case, update, expected) in cases {
+        let mut map = ClassificationMap::default();
+        map.apply_moved_update(&update_of(1..4, KEYWORD), TextVersion::new(1), &snapshot);
+
+        // Act
+        map.apply_moved_update(&update, TextVersion::new(2), &snapshot);
+
+        // Assert
+        let versions: Vec<_> = map.spans_on_line(LineIndex::new(0)).iter().map(|span| span.version).collect();
+        assert_eq!(versions, [expected], "case: {case}");
     }
 }
 

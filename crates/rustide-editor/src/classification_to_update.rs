@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use rustide_syntax::{ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{Bias, ByteOffset, TextBuffer, TextVersion};
 
-use crate::ClassificationMap;
+use crate::{ClassificationMap, VersionedSpan, names_in_edits::follow_by_meaning};
 
 /// The classifications of a document, as they are taken to a background thread for working an update of very much text into them there
 /// ([`crate::EditorModel::classification_to_update`]). Taking them is quick, and the document can be edited meanwhile.
@@ -26,7 +26,7 @@ impl ClassificationToUpdate {
     /// Works `update` into the classifications, which was worked out for the text at `version`. This takes time in proportion to the text it is about.
     pub fn update(mut self, update: &ClassificationUpdate, version: TextVersion) -> UpdatedClassification {
         if let Some(moved) = moved_to_current(Cow::Borrowed(update), version, &self.buffer) {
-            self.map.apply_update(&moved, &self.buffer.snapshot());
+            self.map.apply_moved_update(&moved, version, &self.buffer.snapshot());
         }
         UpdatedClassification { map: self.map, version: self.buffer.version(), classified_version: version }
     }
@@ -67,6 +67,22 @@ pub(crate) fn moved_to_current<'update>(
         })
         .collect();
     Some(Cow::Owned(ClassificationUpdate { range: start..end, spans }))
+}
+
+/// Returns `update` of the semantic pass, worked out for the text at `version`, moved to the text of `buffer` as it is now with the names that were edited
+/// since, as the classifications that are there already moved with the edits (SYNTAX-004); `None` when the version is unknown.
+pub(crate) fn moved_by_meaning(update: ClassificationUpdate, version: TextVersion, buffer: &TextBuffer) -> Option<ClassificationUpdate> {
+    if version == buffer.version() {
+        return Some(update);
+    }
+    let map = |offset: ByteOffset, bias: Bias| buffer.map_offset(offset, version, bias);
+    let (Ok(start), Ok(end), Ok(edits)) = (map(update.range.start, Bias::Left), map(update.range.end, Bias::Right), buffer.edits_since(version)) else {
+        tracing::debug!(%version, "a semantic classification update for an unknown version was dropped");
+        return None;
+    };
+    let spans = update.spans.into_iter().map(|span| VersionedSpan { range: span.range, classification: span.classification, version }).collect();
+    let moved = follow_by_meaning(spans, &edits, &mut 0, &buffer.snapshot());
+    Some(ClassificationUpdate { range: start..end, spans: moved.into_iter().map(|span| span.classified_at(span.range.clone())).collect() })
 }
 
 #[cfg(test)]

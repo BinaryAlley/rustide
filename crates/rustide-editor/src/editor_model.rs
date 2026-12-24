@@ -23,8 +23,7 @@ use crate::{
         first_non_space, next_boundary, offset_at_visual_column, previous_boundary, visual_column, word_around, word_deletion_end, word_left, word_right,
     },
     caret_steps::home_offset,
-    classification_map::overlay,
-    classification_to_update::moved_to_current,
+    classification_to_update::{moved_by_meaning, moved_to_current},
     indentation_provider::{block_indentation, line_indentation},
     selections::{Caret, Padding},
     text_followers::TextFollowers,
@@ -1180,7 +1179,7 @@ impl EditorModel {
     pub fn apply_classification_update(&mut self, update: ClassificationUpdate, version: TextVersion) {
         let snapshot = self.buffer.snapshot();
         if let Some(update) = moved_to_current(Cow::Owned(update), version, &self.buffer) {
-            self.followers.classifications.apply_update(&update, &snapshot);
+            self.followers.classifications.apply_moved_update(&update, version, &snapshot);
         }
         self.note_classified(version);
     }
@@ -1217,24 +1216,27 @@ impl EditorModel {
     }
 
     /// Takes the semantic pass's classification update `update`, worked out for the text at `version`, moving it to the
-    /// current version first when the text changed since (AGENTS.md rule 25). Its spans color over the syntax pass's.
+    /// current version first when the text changed since (AGENTS.md rule 25). Its spans color over the syntax pass's. Lines
+    /// that an update for a newer version was about stay as they are.
     pub fn apply_semantic_update(&mut self, update: ClassificationUpdate, version: TextVersion) {
         let snapshot = self.buffer.snapshot();
-        if let Some(update) = moved_to_current(Cow::Owned(update), version, &self.buffer) {
-            self.followers.semantic_classifications.apply_update(&update, &snapshot);
+        if let Some(moved) = moved_by_meaning(update, version, &self.buffer) {
+            self.followers.semantic_classifications.apply_moved_update(&moved, version, &snapshot);
         }
     }
 
-    /// Returns the semantic pass's classifications of the current text. An edit removes those of the lines it touches,
-    /// so the syntax pass's colors show there until the next semantic update.
+    /// Returns the semantic pass's classifications of the current text. They move along with edits, and a name that is
+    /// edited keeps its own as a whole, until the next semantic update. Those that an edit made a comment, a string or
+    /// something else of are still among them; [`Self::colored_spans_on_line`] leaves them out (SYNTAX-004).
     pub const fn semantic_classifications(&self) -> &ClassificationMap {
         &self.followers.semantic_classifications
     }
 
     /// Returns the spans `line` is colored by, in order and not overlapping, with offsets counted from the line's
-    /// start: the semantic pass's spans, and the syntax pass's spans, or their parts, that no semantic span covers.
+    /// start: the semantic pass's spans, except where an edit has made something else than a name since, and the syntax
+    /// pass's spans, or their parts, that these leave free.
     pub fn colored_spans_on_line(&self, line: LineIndex) -> Vec<ClassifiedSpan> {
-        overlay(self.followers.classifications.spans_on_line(line), self.followers.semantic_classifications.spans_on_line(line))
+        self.followers.classifications.colored_with(&self.followers.semantic_classifications, line)
     }
 
     /// Returns where `offset`, a position in the text at `version`, is now: a position inside text replaced since

@@ -28,7 +28,7 @@ about open documents.
 3. **The editor keeps classifications per line**, offsets counted from the line's start (`ClassificationMap` in
    `rustide-editor`), so an edit moves only the spans of the lines it touches. Results for an older text are moved
    through the edits made since. The semantic pass fills a second map that wins over the syntax pass where it has
-   spans.
+   spans, except where an edit has since made something else than a name of the text.
 4. **The language host lives as long as the solution is open.** `rustide-workspace` owns one host process per open
    solution, speaks to it with concurrent requests matched by `RequestId`, cancels a request when its result is no
    longer wanted, and starts the host again when it exits, sending the open documents again.
