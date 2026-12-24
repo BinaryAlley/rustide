@@ -71,9 +71,7 @@ const ONLY_WITHOUT_A_SESSION: [CommandId; 2] = [START_WITHOUT_DEBUGGING, REATTAC
 /// The commands of the debugger that do nothing yet, each with its label, its shortcut and what an agent needs for it: those of the rows of the menu, in
 /// the order of the rows, one that only the toolbar shows, Set Next Statement, which the debugger
 /// cannot do (DEBUGRUN-034), and those of the Windows submenu (DEBUGRUN-010, DEBUGRUN-013, DEBUGRUN-014). The ones that name nothing an agent needs, and whose
-/// spec does not say yet what they will do, are decided at the latest when they are implemented (ADR 0006, point 8). Quick Watch and ten windows have no
-/// shortcut here: theirs begin with Ctrl+D, which duplicates a line by itself (EDITOR-106), and a key that begins a longer shortcut does nothing until the next
-/// key or a pause (open question 13 of the spec).
+/// spec does not say yet what they will do, are decided at the latest when they are implemented (ADR 0006, point 8).
 const LATER_COMMANDS: [Command; 40] = [
     Command::new(DETACH_ALL, "Detach All").with_icon("detach-all").with_agent_access(RUNS_PROGRAMS),
     Command::new(TERMINATE_ALL, "Terminate All").with_agent_access(RUNS_PROGRAMS),
@@ -93,7 +91,7 @@ const LATER_COMMANDS: [Command; 40] = [
     Command::new(REATTACH_TO_PROCESS, "Reattach to Process").with_icon("processes").with_shortcut("Shift+Alt+P").with_agent_access(RUNS_PROGRAMS),
     Command::new(CommandId::new("debug.debug-dump-file"), "Debug Dump File").with_icon("dump-file"),
     Command::new(CommandId::new("debug.debug-installed-app-package"), "Debug Installed App Package...").with_agent_access(RUNS_PROGRAMS),
-    Command::new(QUICK_WATCH, "Quick Watch...").with_icon("quick-watch").with_agent_access(RUNS_PROGRAMS),
+    Command::new(QUICK_WATCH, "Quick Watch...").with_icon("quick-watch").with_shortcut("Ctrl+D, Q").with_agent_access(RUNS_PROGRAMS),
     Command::new(CommandId::new("debug.toggle-breakpoint"), "Toggle Breakpoint").with_shortcut("F9"),
     Command::new(CommandId::new("debug.new-breakpoint-group"), "Breakpoint Group..."),
     Command::new(CommandId::new("debug.new-function-breakpoint"), "Function Breakpoint...").with_shortcut("Ctrl+K, B"),
@@ -112,21 +110,21 @@ const LATER_COMMANDS: [Command; 40] = [
     Command::new(DEBUG_PROPERTIES, "Debug Properties"),
     Command::new(CommandId::new("debug.set-next-statement"), "Set Next Statement").with_parameters(STATEMENT_PARAMETERS).with_agent_access(RUNS_PROGRAMS),
     Command::new(SHOW_THREADS_IN_SOURCE, "Show Threads in Source"),
-    Command::new(CommandId::new("view.breakpoints"), "Breakpoints").with_icon("breakpoints-window"),
+    Command::new(CommandId::new("view.breakpoints"), "Breakpoints").with_icon("breakpoints-window").with_shortcut("Ctrl+D, B"),
     Command::new(CommandId::new("view.exception-settings"), "Exception Settings").with_icon("exception-settings").with_shortcut("Ctrl+Alt+E"),
     Command::new(CommandId::new("view.diagnostic-tools"), "Show Diagnostic Tools").with_icon("diagnostic-tools").with_shortcut("Ctrl+Alt+F2"),
     Command::new(CommandId::new("view.tasks"), "Tasks").with_icon("debug-tasks").with_shortcut("Ctrl+Shift+D, K"),
-    Command::new(CommandId::new("view.parallel-stacks"), "Parallel Stacks").with_icon("parallel-stacks"),
-    Command::new(CommandId::new("view.autos"), "Autos").with_icon("autos"),
-    Command::new(CommandId::new("view.locals"), "Locals").with_icon("locals"),
-    Command::new(CommandId::new("view.immediate"), "Immediate").with_icon("immediate-window"),
-    Command::new(CommandId::new("view.call-stack"), "Call Stack").with_icon("call-stack"),
-    Command::new(CommandId::new("view.threads"), "Threads").with_icon("threads-window"),
-    Command::new(CommandId::new("view.modules"), "Modules").with_icon("modules-window"),
-    Command::new(CommandId::new("view.processes"), "Processes").with_icon("processes"),
+    Command::new(CommandId::new("view.parallel-stacks"), "Parallel Stacks").with_icon("parallel-stacks").with_shortcut("Ctrl+D, S"),
+    Command::new(CommandId::new("view.autos"), "Autos").with_icon("autos").with_shortcut("Ctrl+D, A"),
+    Command::new(CommandId::new("view.locals"), "Locals").with_icon("locals").with_shortcut("Ctrl+D, L"),
+    Command::new(CommandId::new("view.immediate"), "Immediate").with_icon("immediate-window").with_shortcut("Ctrl+D, I"),
+    Command::new(CommandId::new("view.call-stack"), "Call Stack").with_icon("call-stack").with_shortcut("Ctrl+D, C"),
+    Command::new(CommandId::new("view.threads"), "Threads").with_icon("threads-window").with_shortcut("Ctrl+D, T"),
+    Command::new(CommandId::new("view.modules"), "Modules").with_icon("modules-window").with_shortcut("Ctrl+D, M"),
+    Command::new(CommandId::new("view.processes"), "Processes").with_icon("processes").with_shortcut("Ctrl+D, P"),
     Command::new(CommandId::new("view.diagnostic-analysis"), "Diagnostic Analysis").with_icon("diagnostic-analysis").with_shortcut("Ctrl+Shift+Alt+D"),
     Command::new(CommandId::new("view.disassembly"), "Disassembly").with_icon("disassembly").with_shortcut("Ctrl+Alt+D"),
-    Command::new(CommandId::new("view.registers"), "Registers").with_icon("registers"),
+    Command::new(CommandId::new("view.registers"), "Registers").with_icon("registers").with_shortcut("Ctrl+D, R"),
 ];
 
 /// A row of the menu.

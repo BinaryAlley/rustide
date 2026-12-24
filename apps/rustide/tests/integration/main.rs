@@ -8,6 +8,7 @@ mod choosing_versions;
 mod closed_folders;
 mod dangerous_commands;
 mod debug_limits_shell;
+mod debugger_shortcuts;
 mod dialogs_that_fail;
 mod edit_menu;
 mod edit_shell;

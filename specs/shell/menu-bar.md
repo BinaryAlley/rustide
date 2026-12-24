@@ -318,9 +318,9 @@ The File menu names the active document in some items; this spec writes it as Cu
   - Every row marked "none yet" is listed, registered as not implemented and drawn in red (NOTDONE-001; a submenu with
     nothing implemented, NOTDONE-002). What they do is not specified here. Rows 6 and 7 are in
     [undo-redo.md](undo-redo.md) (UNDOREDO-045 to UNDOREDO-057, UNDOREDO-071).
-  - A row with a command shows the shortcut the command has in Rustide. Only Duplicate's differs from the capture:
-    Rustide has Ctrl+D (EDITOR-106, public documentation), the capture shows Ctrl+E, V. Rustide has both, and the row shows Ctrl+E, V, as the operator chose the captured
-    shortcuts for the View menu (open question 6).
+  - A row with a command shows the shortcut the command has in Rustide. That of Duplicate is Ctrl+E, V, as in the capture.
+    Ctrl+D, which public documentation names for it, begins the shortcuts of the debugger instead (DEBUGRUN-013; decided,
+    open question 6).
 - **MENUBAR-030** — **When the rows are enabled.** Opening the menu does not count as moving the focus: the rows go by
   where it was before (inferred).
   - Undo and Redo: UNDOREDO-010 and UNDOREDO-013.
@@ -586,8 +586,8 @@ access key underlines inside a drop-down; the submenu of Find Results open.
    and Test (MENUBAR-001), and that Save was enabled for a selected project, while FILECMD-023 asks for unsaved changes
    (whether the project had any was not noted).
 6. The Edit menu capture shows Ctrl+E, V for Duplicate; Rustide has Ctrl+D, from the public list of default shortcuts
-   (EDITOR-106). Which one should Rustide have, or both? Default: both, and the menu shows Ctrl+E, V
-   (MENUBAR-029).
+   (EDITOR-106). Which one should Rustide have, or both? *Decided (operator, 2026-12-24):* Ctrl+E, V alone, since Ctrl+D
+   begins the shortcuts of the debugger (MENUBAR-029, DEBUGRUN-013).
 7. Please capture the Edit menu's submenus open, one by one: Advanced, Outlining, the completion submenu and Multiple
    Carets first, since Rustide has commands for them (MENUBAR-031). *Answered (observed, 2026-12-19):* MENUBAR-031.
 8. Which name should the submenu of row 22 have? Default: "Repeated Edit Suggestions" (MENUBAR-032).

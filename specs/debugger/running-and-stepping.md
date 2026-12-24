@@ -146,8 +146,9 @@ The stages are shared by the three specs of this folder.
 
   The first row of the second group is called as its command is: Start, where the product's row reads "Start
   Debugging" (decision: one command has one label, and the toolbar calls it Start, STARTBAR-001; open question 7).
-  The last row reads "Debug Properties" alone while there is no startup project (decision). Quick Watch... has no
-  shortcut in Rustide yet and its row shows none, because its keys begin with Ctrl+D (open question 13).
+  The last row reads "Debug Properties" alone while there is no startup project (decision). Ctrl+D begins the shortcuts of
+  the debugger, here and in DEBUGRUN-014, wherever the focus is. By itself it does nothing: it waits for the second key and
+  changes no text (decision of the operator, open question 13).
 
   **Compared with the operator's captures of 2026-12-24**, without a session and while paused:
   - New Profile ▸ and the rows of the submenus Other Debug Targets ▸ and New Breakpoint ▸ come from them. What New Profile ▸
@@ -166,8 +167,7 @@ The stages are shared by the three specs of this folder.
   Registers (Ctrl+D, R). Rows for single frameworks and for graphics processors are left out (decision). The rows run
   the commands that show these windows, which are named after them, such as `view.breakpoints`, `view.call-stack` and
   `view.locals`; Output runs `view.output`, and Show Diagnostic Tools `view.diagnostic-tools` (decision). Diagnostic
-  Analysis (Ctrl+Shift+Alt+D), `view.diagnostic-analysis`, follows Processes (operator's capture, 2026-12-24). The ten
-  rows whose keys begin with Ctrl+D have no shortcut in Rustide yet and show none (open question 13).
+  Analysis (Ctrl+Shift+Alt+D), `view.diagnostic-analysis`, follows Processes (operator's capture, 2026-12-24).
   - **Without a session** the submenu holds only Breakpoints, Exception Settings, Output and Show Diagnostic Tools, and after
     a separator Immediate (operator's capture, 2026-12-24).
   - **Icons** (operator's captures, 2026-12-24; the drawings are ours): every row has one but Parallel Watch ▸, Watch ▸ and
@@ -710,9 +710,8 @@ arrangement of windows during the session was the operator's. The captures named
     shows, MENUBAR-029). A key that is a whole shortcut and also begins a longer one cannot do both at once: either it
     waits for the next key, and Duplicate comes late, or it acts, and the longer shortcut is never reached. The
     captures show Ctrl+E, V for Duplicate, so in the product that was captured Ctrl+D seems to begin shortcuts only,
-    as Ctrl+B does (BUILD-002). Default, which Rustide follows: Duplicate keeps Ctrl+D, and these eleven commands have
-    no shortcut and their rows show none. The other way is that Duplicate keeps Ctrl+E, V only and the eleven get
-    their captured keys.
+    as Ctrl+B does (BUILD-002). *Decided (operator, 2026-12-24):* Ctrl+D begins shortcuts only. The eleven commands get
+    their captured keys, and Duplicate keeps Ctrl+E, V only (EDITOR-106, MENUBAR-029).
     **Observed 2026-12-23**, what the product does (which keys Rustide gives is a decision): in the operator's keyboard
     profile Ctrl+D only begins a shortcut. Pressed in the editor during a paused session it changed nothing in the text;
     the text "Ready" of the status bar went away (2026-12-23-23-11-43.png). L pressed 1.5 s later opened Locals and gave

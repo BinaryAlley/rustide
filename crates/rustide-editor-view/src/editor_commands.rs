@@ -386,9 +386,6 @@ pub(crate) const ZOOM_PRESET_COMMANDS: [CommandId; 7] = [
 /// Collapse to Definitions needs to know which regions are definitions, which only a language service can tell.
 const COLLAPSE_TO_DEFINITIONS: CommandId = CommandId::new("edit.collapse-to-definitions");
 
-/// What also runs Duplicate, whose menu row shows the other shortcut (MENUBAR-029).
-const DUPLICATE_MORE_SHORTCUTS: &[&str] = &["Ctrl+D"];
-
 /// Says whether a command applies to the text of the active document, or to `None` when there is none.
 type TextCondition = fn(Option<&EditorModel>) -> bool;
 
@@ -426,9 +423,6 @@ pub(crate) fn editor_commands() -> Vec<(Command, Option<EditorAction>)> {
             }
             if *action == EditorAction::Edit(EditAction::Paste) {
                 command = command.with_agent_access(AgentAccess::NeedsPermissions(&[PermissionNeed::Always(&READ_THE_CLIPBOARD)]));
-            }
-            if *action == EditorAction::Edit(EditAction::Duplicate) {
-                command = command.with_more_shortcuts(DUPLICATE_MORE_SHORTCUTS);
             }
             (command, Some(*action))
         })

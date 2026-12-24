@@ -919,7 +919,7 @@ submenu; its exact items are inferred from the command names).
   move with the text (public documentation for the keys and labels; behavior inferred). At the first or last line
   nothing moves. A collapsed region next to the moved lines is passed as one line (inferred). With several carets,
   each caret's lines move (inferred).
-- **EDITOR-106** — **Duplicate** (Ctrl+D) inserts a copy of the caret's line below it when nothing is selected, or a
+- **EDITOR-106** — **Duplicate** (Ctrl+E, V) inserts a copy of the caret's line below it when nothing is selected, or a
   copy of the selected text right after the selection, and leaves the clipboard unchanged (public documentation:
   product blog). The caret moves into the copy (inferred).
 - **EDITOR-107** — **Line Open Above** (Ctrl+Enter) and **Line Open Below** (Ctrl+Shift+Enter) insert an empty line

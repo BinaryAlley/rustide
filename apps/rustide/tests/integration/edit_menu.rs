@@ -383,20 +383,18 @@ fn create_when_called_should_give_the_red_rows_of_the_edit_menu_keys_of_their_ow
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
-/// Covers MENUBAR-029: Duplicate works with the shortcut its row shows and with Ctrl+D.
+/// Covers MENUBAR-029: Duplicate works with the shortcut its row shows. Ctrl+D only begins the shortcuts of the debugger.
 #[test]
-fn simulate_keystrokes_when_either_shortcut_of_duplicate_is_pressed_should_duplicate() {
-    for keys in ["ctrl-e v", "ctrl-d"] {
-        // Arrange
-        let mut shell = EditShell::new().expect("the workbench opens");
-        shell.open("notes.txt", "one\ntwo\n").expect("the file opens");
+fn simulate_keystrokes_when_the_shortcut_of_duplicate_is_pressed_should_duplicate() {
+    // Arrange
+    let mut shell = EditShell::new().expect("the workbench opens");
+    shell.open("notes.txt", "one\ntwo\n").expect("the file opens");
 
-        // Act
-        shell.press(keys);
+    // Act
+    shell.press("ctrl-e v");
 
-        // Assert
-        assert_eq!(shell.text(), "one\none\ntwo\n", "case: {keys}");
-    }
+    // Assert
+    assert_eq!(shell.text(), "one\none\ntwo\n");
 }
 
 /// Covers MENUBAR-030 and MENUBAR-052: the rows that act on what has the focus, and those that act on the active document. A row that is left out without a
