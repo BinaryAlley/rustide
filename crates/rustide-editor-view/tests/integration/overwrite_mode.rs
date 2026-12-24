@@ -168,6 +168,7 @@ fn toggle_overwrite_mode_when_the_peek_view_has_the_keyboard_should_say_that_its
     // Arrange
     let (mut shell, _service, _target) = peeking_shell_on("class Use { Target target; }\n").expect("the window can be set up");
     put_caret(&mut shell, 12);
+    shell.run(TOGGLE, &[]);
     let place_before = shell.window.debug_bounds(ITEM).map(|bounds| bounds.top());
     shell.run("edit.peek-definition", &[]);
     shell.draw();
@@ -179,7 +180,7 @@ fn toggle_overwrite_mode_when_the_peek_view_has_the_keyboard_should_say_that_its
     // Assert
     assert_ne!(peek(&shell.fixture), Value::Null, "the view is open");
     assert!(matches!(outcome, CommandOutcome::Failed { .. }), "{outcome:?}");
-    assert_eq!(is_overwriting(&shell.fixture), Some(false));
+    assert_eq!((is_overwriting(&shell.fixture), place_before.is_some()), (Some(true), true));
     assert_eq!(shell.window.debug_bounds(ITEM).map(|bounds| bounds.top()), place_before, "only the document's own bar has the item");
 }
 
@@ -212,12 +213,37 @@ fn caret_when_overwriting_should_be_as_wide_as_the_character_that_typing_would_r
     assert_eq!(thin_on_letter + 1, thin_while_inserting.0, "the thin caret gives way to the wide one");
 }
 
-/// Covers OVERWRITE-030: the item says the mode in a box of one width, and a click on it switches and leaves the keyboard in the text.
+/// Covers OVERWRITE-030: the item is there only while the document overwrites, and nothing is kept free for it before.
 #[test]
-fn typing_mode_item_when_clicked_should_switch_and_leave_the_keyboard_in_the_text() {
+fn typing_mode_item_when_the_mode_changes_should_come_and_go_with_overwriting() {
     // Arrange
     let mut shell = SurfaceShell::new("notes.txt", "abcdef").expect("the window can be opened");
-    let before = shell.window.debug_bounds(ITEM).expect("the item is shown by default");
+    let seen = |surface: &mut SurfaceShell| [ITEM, "editor-caret-position"].map(|item| surface.window.debug_bounds(item));
+    let inserting = seen(&mut shell);
+    shell.fixture.choose_setting(SHOW_TYPING_MODE, json!(false));
+    shell.draw();
+    let switched_off = seen(&mut shell);
+    shell.fixture.choose_setting(SHOW_TYPING_MODE, json!(true));
+
+    // Act
+    shell.run(TOGGLE, &[]);
+    let overwriting = seen(&mut shell);
+    shell.run(TOGGLE, &[]);
+
+    // Assert
+    assert_eq!((inserting[0], overwriting[0].is_some()), (None, true));
+    assert_eq!((seen(&mut shell), switched_off), (inserting, inserting));
+    assert!(overwriting[1].map(|bounds| bounds.left()) < inserting[1].map(|bounds| bounds.left()), "it takes room only then");
+}
+
+/// Covers OVERWRITE-030: a click on the item switches back to inserting, with which it goes, and leaves the keyboard in the text.
+#[test]
+fn typing_mode_item_when_clicked_should_switch_back_and_leave_the_keyboard_in_the_text() {
+    // Arrange
+    let mut shell = SurfaceShell::new("notes.txt", "abcdef").expect("the window can be opened");
+    shell.window.simulate_keystrokes("insert");
+    shell.draw();
+    let before = shell.window.debug_bounds(ITEM).expect("the item is shown while overwriting");
     let position = shell.window.debug_bounds("editor-caret-position").expect("the caret position is shown");
 
     // Act
@@ -226,8 +252,8 @@ fn typing_mode_item_when_clicked_should_switch_and_leave_the_keyboard_in_the_tex
     shell.window.simulate_input("x");
 
     // Assert
-    assert_eq!((is_overwriting(&shell.fixture), after), (Some(true), Some(before)));
-    assert_eq!(shell.fixture.text(), "xbcdef");
+    assert_eq!((is_overwriting(&shell.fixture), after), (Some(false), None));
+    assert_eq!(shell.fixture.text(), "xabcdef");
     assert!(before.left() >= position.right(), "right of the caret position");
 }
 
@@ -236,6 +262,7 @@ fn typing_mode_item_when_clicked_should_switch_and_leave_the_keyboard_in_the_tex
 fn typing_mode_item_when_the_window_is_narrow_should_give_way_to_the_rest_of_the_bar() {
     // Arrange
     let mut shell = SurfaceShell::new("notes.txt", "abcdef").expect("the window can be opened");
+    shell.run(TOGGLE, &[]);
 
     // Act
     let seen = [1_600.0, 200.0, 1_600.0].map(|width| {
@@ -253,6 +280,7 @@ fn typing_mode_item_when_the_window_is_narrow_should_give_way_to_the_rest_of_the
 fn show_typing_mode_when_changed_should_show_or_hide_the_item_at_once() {
     // Arrange
     let mut shell = SurfaceShell::new("notes.txt", "abcdef").expect("the window can be opened");
+    shell.run(TOGGLE, &[]);
 
     // Act
     let seen: Vec<bool> = [false, true, false]
@@ -266,7 +294,7 @@ fn show_typing_mode_when_changed_should_show_or_hide_the_item_at_once() {
     shell.window.simulate_keystrokes("insert");
 
     // Assert
-    assert_eq!((seen, is_overwriting(&shell.fixture)), (vec![false, true, false], Some(true)));
+    assert_eq!((seen, is_overwriting(&shell.fixture)), (vec![false, true, false], Some(false)));
     let listed = shell.fixture.context.read(|app| StateRegistry::read(app, "options.settings")).unwrap_or_default();
     let all = listed.as_array().cloned().unwrap_or_default();
     let setting = all.iter().find(|each| each["name"] == json!(SHOW_TYPING_MODE)).cloned().unwrap_or_default();

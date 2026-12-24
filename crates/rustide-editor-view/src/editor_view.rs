@@ -117,7 +117,7 @@ pub struct EditorView {
     pub(crate) caret_position_room: TextRoom,
     /// How much is selected, as it was counted last.
     pub(crate) counted_selections: CountedSelections,
-    /// How much of the bottom bar is left beside everything that may be in it, in logical pixels; less than 0 when that is too much.
+    /// How much of the bottom bar is left beside the items that are always in it, in logical pixels; less than 0 when they are too much.
     pub(crate) bottom_bar_room: f32,
     /// The settings that the editor follows by itself, as they are now.
     pub(crate) followed_settings: FollowedSettings,

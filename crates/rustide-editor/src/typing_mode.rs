@@ -25,14 +25,6 @@ impl TypingMode {
             Self::Overwriting => Self::Inserting,
         }
     }
-
-    /// Returns the short name the bottom bar shows (OVERWRITE-030).
-    pub const fn short_name(self) -> &'static str {
-        match self {
-            Self::Inserting => "INS",
-            Self::Overwriting => "OVR",
-        }
-    }
 }
 
 impl EditorModel {

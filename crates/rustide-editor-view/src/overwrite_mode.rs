@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_editor::{EditorModel, Selection, TypingMode, visual_column};
@@ -21,12 +21,15 @@ use crate::{
 /// Switches between inserting and overwriting (OVERWRITE-001).
 const TOGGLE_OVERWRITE_MODE: CommandId = CommandId::new("edit.toggle-overwrite-mode");
 
-/// Whether the bottom bar says if typing inserts or overwrites (OVERWRITE-031).
+/// Whether the bottom bar says that typing overwrites (OVERWRITE-031).
 pub(crate) const SHOW_TYPING_MODE: Setting<bool> = Setting {
     name: "editor.show-typing-mode",
     default: true,
-    description: "Whether the bottom bar of the text editor shows if typing inserts (INS) or overwrites (OVR).",
+    description: "Whether the bottom bar of the text editor shows that typing overwrites (OVR), while it does.",
 };
+
+/// What the item says (OVERWRITE-030).
+const OVERWRITING: &str = "OVR";
 
 impl EditorView {
     /// Types `text` over what is selected, for an input method. While it `is_composing`, nothing behind the text is replaced (OVERWRITE-015).
@@ -58,29 +61,27 @@ impl EditorView {
         }
     }
 
-    /// Returns how wide the item is, without its border and padding: the same for both modes (OVERWRITE-030). `None` when there is no item.
-    fn typing_mode_text_width(&self, theme: &Theme, window: &Window) -> Option<f32> {
-        let width = |mode: TypingMode| f32::from(text_width(window, theme, mode.short_name()));
-        let is_shown = self.followed_settings.shows_in_bottom_bar(EditorSwitch::ShowTypingMode) && !self.embedding.is_inside();
-        is_shown.then(|| width(TypingMode::Inserting).max(width(TypingMode::Overwriting)).ceil())
+    /// Returns whether the bottom bar has something to say about the typing mode: only while the document overwrites (OVERWRITE-030).
+    fn tells_typing_mode(&self) -> bool {
+        let is_overwriting = self.model().is_some_and(|model| model.typing_mode() == TypingMode::Overwriting);
+        is_overwriting && !self.embedding.is_inside() && self.followed_settings.shows_in_bottom_bar(EditorSwitch::ShowTypingMode)
     }
 
-    /// Returns how much room the item takes in the bottom bar, with the gap beside it.
+    /// Returns how much room the item takes in the bottom bar, with the gap beside it: none while there is no item.
     pub(crate) fn typing_mode_room(&self, theme: &Theme, window: &Window) -> f32 {
+        if !self.tells_typing_mode() {
+            return 0.0;
+        }
         let metrics = &theme.metrics;
-        let around = 2.0 * (metrics.editor_bottom_bar_item_padding.get() + 1.0) + metrics.editor_bottom_bar_gap.get();
-        self.typing_mode_text_width(theme, window).map_or(0.0, |width| width + around)
+        f32::from(text_width(window, theme, OVERWRITING)) + 2.0 * (metrics.editor_bottom_bar_item_padding.get() + 1.0) + metrics.editor_bottom_bar_gap.get()
     }
 
-    /// Returns the item, a box that says what typing does to the text of `model` and switches when it is clicked, or `None` when it is not shown or the bar
-    /// is too narrow for it (OVERWRITE-030).
-    pub(crate) fn render_typing_mode(&self, model: &EditorModel, theme: &Theme, window: &Window) -> Option<AnyElement> {
-        let width = self.typing_mode_text_width(theme, window).filter(|_| self.bottom_bar_room + self.selection_count_room(theme, window) >= 0.0)?;
-        let mode = model.typing_mode();
-        let tooltip = match mode {
-            TypingMode::Inserting => "Typing inserts. Click to overwrite instead.",
-            TypingMode::Overwriting => "Typing overwrites. Click to insert instead.",
-        };
+    /// Returns the item, a box that says that typing overwrites and switches back when it is clicked, or `None` when there is nothing to say or the bar is too
+    /// narrow for it (OVERWRITE-030).
+    pub(crate) fn render_typing_mode(&self, theme: &Theme, window: &Window) -> Option<AnyElement> {
+        if !self.tells_typing_mode() || self.bottom_bar_room < self.typing_mode_room(theme, window) {
+            return None;
+        }
         let arguments = CommandArguments::default().with("path", self.file_path().to_string_lossy());
         let item = div()
             .id("editor-typing-mode")
@@ -90,11 +91,11 @@ impl EditorView {
             .border_1()
             .border_color(to_color(theme.colors.zoom_box_border))
             .text_color(to_color(theme.colors.editor_bottom_bar_text))
-            .tooltip(TooltipView::builder(tooltip))
+            .tooltip(TooltipView::builder("Typing overwrites. Click to insert instead."))
             // The keyboard stays in the text.
             .on_any_mouse_down(|_, press_window, _| press_window.prevent_default())
             .on_click(move |_, _, app| toggle(&arguments, app))
-            .child(div().w(px(width)).flex().justify_center().child(mode.short_name()));
+            .child(OVERWRITING);
         Some(item.into_any_element())
     }
 }

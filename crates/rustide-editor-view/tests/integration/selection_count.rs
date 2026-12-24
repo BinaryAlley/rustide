@@ -1,6 +1,6 @@
 //! Integration tests for how much is selected, as the bottom bar and automation say it (specs/editor/selection-count.md).
 
-use gpui::{px, size};
+use gpui::{Bounds, Pixels, px, size};
 use rustide_user_interface::StateRegistry;
 use serde_json::{Value, json};
 
@@ -24,6 +24,11 @@ fn counts(fixture: &EditorFixture) -> (Option<u64>, Option<u64>) {
     let state = fixture.state();
     let number = |name: &str| state.get(name).and_then(Value::as_u64);
     (number("selectedCharacterCount"), number("caretCount"))
+}
+
+/// Returns where the item, the caret position, the horizontal scroll bar and the text area are in `shell`.
+fn places(shell: &mut SurfaceShell) -> [Option<Bounds<Pixels>>; 4] {
+    [ITEM, "editor-caret-position", "editor-horizontal-scroll-bar", "editor-text-area"].map(|item| shell.window.debug_bounds(item))
 }
 
 /// Selects from `anchor` to `head` and draws.
@@ -73,28 +78,77 @@ fn state_when_a_rectangle_reaches_past_a_line_end_should_count_only_the_text() {
     assert_eq!(counts(&fixture), (Some(6), Some(3)));
 }
 
-/// Covers SELCOUNT-001 and SELCOUNT-003: the item is left of the caret position and as wide for everything as for nothing; with several carets it gets wider.
+/// Covers SELCOUNT-001 and SELCOUNT-003: with one caret and nothing selected there is no item, and the bar is as it is when the item is switched off.
+#[test]
+fn selection_count_when_nothing_is_selected_should_not_be_there_nor_keep_room_free() {
+    // Arrange
+    let mut shell = SurfaceShell::new("wide.txt", &"x".repeat(1_000)).expect("the window can be opened");
+    let at_first = places(&mut shell);
+    select(&mut shell, 0, 5);
+    let selected = places(&mut shell);
+
+    // Act
+    select(&mut shell, 5, 5);
+    let nothing = places(&mut shell);
+    shell.fixture.choose_setting(SHOW_SELECTION_COUNT, json!(false));
+    shell.draw();
+
+    // Assert
+    assert_eq!((at_first[0], selected[0].is_some()), (None, true));
+    assert_eq!((nothing, places(&mut shell)), (at_first, at_first));
+    let [with, without] = [selected, at_first].map(|[_, _, scroll_bar, _]| scroll_bar.expect("the text does not fit").size.width);
+    assert!(with < without, "the scroll bar is {with:?} wide beside the item, and {without:?} without it");
+}
+
+/// Covers SELCOUNT-003 with EDITOR-039: at no width does selecting move the horizontal scroll bar to another row or change the height of the text area.
+#[test]
+fn horizontal_scroll_bar_when_something_is_selected_should_stay_in_its_row() {
+    // Arrange
+    let mut shell = SurfaceShell::new("wide.txt", &"x".repeat(1_000)).expect("the window can be opened");
+    shell.run("edit.toggle-overwrite-mode", &[]);
+    let mut rows_seen = Vec::new();
+    for width in (15_u8..=80).rev().map(|tens| f32::from(tens) * 10.0) {
+        shell.window.simulate_resize(size(px(width), px(600.0)));
+        select(&mut shell, 5, 5);
+        let [_, _, scroll_bar_before, text_before] = places(&mut shell);
+
+        // Act
+        select(&mut shell, 0, 5);
+
+        // Assert
+        let [_, _, scroll_bar, text] = places(&mut shell);
+        let rows = [scroll_bar_before, scroll_bar].map(|bar| bar.map(|bounds| bounds.top()));
+        assert_eq!((rows[0], text_before), (rows[1], text), "at a width of {width}");
+        rows_seen.push(rows[0]);
+    }
+    rows_seen.dedup();
+    assert_eq!(rows_seen.len(), 2, "in the bottom bar and above it: {rows_seen:?}");
+}
+
+/// Covers SELCOUNT-001 and SELCOUNT-003: the item is left of the caret position and as wide for everything as for a little; with several carets it gets wider,
+/// and is as wide without a selection as with one.
 #[test]
 fn selection_count_when_the_selection_grows_should_keep_its_place_and_width() {
     // Arrange
     let text = numbered_lines(2_000);
     let mut shell = SurfaceShell::new("notes.txt", &text).expect("the window can be opened");
-    let nothing = shell.window.debug_bounds(ITEM).expect("the item is shown by default");
-    let position = shell.window.debug_bounds("editor-caret-position").expect("the caret position is shown");
 
     // Act
     select(&mut shell, 0, 5);
-    let little = shell.window.debug_bounds(ITEM);
+    let little = shell.window.debug_bounds(ITEM).expect("the item is shown while something is selected");
+    let position = shell.window.debug_bounds("editor-caret-position").expect("the caret position is shown");
     shell.run("edit.select-all", &[]);
     let everything = shell.window.debug_bounds(ITEM);
     select(&mut shell, 0, 0);
     shell.run("edit.insert-caret", &[("anchor", "3"), ("head", "3")]);
-    let several = shell.window.debug_bounds(ITEM).expect("the item is shown");
+    let several = shell.window.debug_bounds(ITEM).expect("the item is shown with several carets");
+    shell.run("edit.insert-caret", &[("anchor", "5"), ("head", "7")]);
+    let several_selecting = shell.window.debug_bounds(ITEM);
 
     // Assert
-    assert_eq!((little, everything), (Some(nothing), Some(nothing)));
-    assert!(nothing.right() <= position.left(), "left of the caret position");
-    assert!(several.size.width > nothing.size.width, "{several:?} with two carets, {nothing:?} with one");
+    assert_eq!((everything, several_selecting), (Some(little), Some(several)));
+    assert!(little.right() <= position.left(), "left of the caret position");
+    assert!(several.size.width > little.size.width, "{several:?} with several carets, {little:?} with one");
 }
 
 /// Covers SELCOUNT-003 and OVERWRITE-030: while a window gets narrower, the count is left out first, then the typing mode, and the rest of the bar stays.
@@ -102,6 +156,8 @@ fn selection_count_when_the_selection_grows_should_keep_its_place_and_width() {
 fn selection_count_when_the_window_gets_narrower_should_be_left_out_before_the_typing_mode() {
     // Arrange
     let mut shell = SurfaceShell::new("notes.txt", "abcdef").expect("the window can be opened");
+    shell.run("edit.toggle-overwrite-mode", &[]);
+    shell.run("edit.select-all", &[]);
 
     // Act
     let mut seen: Vec<(bool, bool, bool)> = (10_u8..=80)

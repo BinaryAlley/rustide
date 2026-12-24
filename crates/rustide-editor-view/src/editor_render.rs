@@ -278,7 +278,8 @@ impl EditorView {
     }
 
     /// Returns the room the bottom bar has for the horizontal scroll bar. It depends on the width of the editor only, never on the text, so that the scroll bar
-    /// does not jump while the user types: the caret position counts as wide as [`WIDEST_CARET_POSITION`] (EDITOR-039).
+    /// does not jump while the user types or selects: the caret position counts as wide as [`WIDEST_CARET_POSITION`] (EDITOR-039), and what is there only for a
+    /// while, how much is selected and that typing overwrites, does not count (SELCOUNT-003).
     fn room_in_bottom_bar(&self, model: &EditorModel, theme: &Theme, window: &Window) -> f32 {
         let metrics = &theme.metrics;
         let width = self
@@ -295,7 +296,7 @@ impl EditorView {
         ];
         let context: f32 =
             items.into_iter().filter(|(item, _)| self.followed_settings.shows_in_bottom_bar(*item)).map(|(_, item_width)| item_width + gap).sum();
-        width - metrics.zoom_box_width.get() - gap - context - self.typing_mode_room(theme, window) - self.selection_count_room(theme, window)
+        width - metrics.zoom_box_width.get() - gap - context
     }
 
     /// Decides whether the horizontal scroll bar is in this frame, where, and how much room the caret position beside it takes (EDITOR-039, EDITOR-136).
@@ -397,8 +398,8 @@ impl EditorView {
                 .child(text)
                 .into_any_element()
         });
-        let selection_count = self.render_selection_count(model);
-        let typing_mode = self.render_typing_mode(model, theme, window);
+        let selection_count = self.render_selection_count(model, theme, window);
+        let typing_mode = self.render_typing_mode(theme, window);
         let indentation = shows(EditorSwitch::ShowIndentation).then(|| boxed("editor-indentation", model.settings().indentation.short_name()));
         let line_ending = shows(EditorSwitch::ShowLineEndings).then(|| boxed("editor-line-ending", model.line_ending().name()));
         selection_count.into_iter().chain(position).chain(typing_mode).chain(indentation).chain(line_ending).collect()
