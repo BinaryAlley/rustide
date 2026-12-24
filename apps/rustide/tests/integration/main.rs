@@ -63,5 +63,6 @@ mod unfinished_saves;
 mod visible_build;
 mod window_menu;
 mod windows_of_test_runs;
+mod withheld_states_and_settings;
 mod withheld_text_ways_out;
 mod workbench;
