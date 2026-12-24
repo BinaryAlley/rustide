@@ -85,8 +85,11 @@ struct DebugRun {
     has_run: bool,
     /// For whom the session was begun.
     begun_for: CommandOrigin,
-    /// For whom the program was let run last: by the start, or by a step or Continue since.
+    /// For whom the program was let run last: by the start, or by a step or Continue since that the debugger did not refuse.
     let_run_for: CommandOrigin,
+    /// For whom the program was let run before the step or Continue that the debugger has neither done nor refused yet, with the number of the pause that the
+    /// program was in then.
+    let_run_before: Option<(CommandOrigin, u64)>,
 }
 
 impl DebugService {
@@ -207,6 +210,7 @@ impl DebugService {
             has_run: false,
             begun_for,
             let_run_for: begun_for,
+            let_run_before: None,
         });
         self.last_outcome = None;
         self.apply(number, step, context);
@@ -291,7 +295,7 @@ impl DebugService {
         context.notify();
     }
 
-    /// Runs `command`, which lets the paused program run, on the session, and keeps for whom, when the session took it.
+    /// Runs `command`, which lets the paused program run, on the session, and keeps for whom, until the debugger refuses it (DEBUGRUN-081).
     fn let_run(
         &mut self,
         command: impl FnOnce(&mut DebugSession) -> Result<DebugSessionStep, DebugSessionError>,
@@ -299,6 +303,7 @@ impl DebugService {
     ) -> Result<(), DebugServiceError> {
         self.command(command, context)?;
         if let Some(run) = &mut self.run {
+            run.let_run_before = Some((run.let_run_for, run.session.pause_count()));
             run.let_run_for = CommandDispatcher::origin(context);
         }
         Ok(())
@@ -342,6 +347,9 @@ impl DebugService {
                     }
                 })
                 .detach();
+        }
+        if let Some(run) = &mut self.run {
+            run.settle_who_let_it_run();
         }
         if let Some(category) = step.held_output {
             self.wait_for_rest_of_line(number, category, context);
@@ -489,6 +497,19 @@ impl fmt::Debug for DebugService {
 }
 
 impl DebugRun {
+    /// Lets it stand for whom the program was let run, when the debugger has done what it was asked for. When it has refused, the program is still in the
+    /// pause that it was in, and it is again for whom it was before (DEBUGRUN-081).
+    fn settle_who_let_it_run(&mut self) {
+        if self.session.is_resuming() {
+            return;
+        }
+        let Some((before, pause_count)) = self.let_run_before.take() else { return };
+        let is_in_the_same_pause = matches!(self.session.state(), DebugSessionState::Paused { .. }) && self.session.pause_count() == pause_count;
+        if is_in_the_same_pause {
+            self.let_run_for = before;
+        }
+    }
+
     /// Returns how far the start has come now that the session has ended as `end` says, and the line that tells the user of the end, with its kind.
     fn outcome(&self, end: &DebugSessionEnd) -> (DebugProgress, OutputLineKind, String) {
         let process_id = self.session.process_id();

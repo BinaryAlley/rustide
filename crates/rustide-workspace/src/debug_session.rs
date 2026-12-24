@@ -141,6 +141,12 @@ impl DebugSession {
         self.process_id
     }
 
+    /// Returns whether the debugger was asked to let the paused program run on or take a step, and has neither done nor refused it. When this ends with the
+    /// program still in the same pause, the debugger has refused.
+    pub const fn is_resuming(&self) -> bool {
+        self.is_resuming
+    }
+
     /// Returns how often the program has paused so far (DEBUGRUN-076).
     pub const fn pause_count(&self) -> u64 {
         self.pause_count
