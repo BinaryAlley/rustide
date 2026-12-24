@@ -33,7 +33,7 @@ impl Computer {
     /// Returns why the files could not be written.
     fn new() -> io::Result<Self> {
         let computer = Self { folder: tempfile::tempdir()? };
-        fs::create_dir(computer.home())?;
+        fs::create_dir_all(computer.home())?;
         computer.unpack("first", "drawn first")?;
         Ok(computer)
     }
@@ -81,6 +81,7 @@ impl Computer {
     }
 
     /// Returns the entry for the Rustide in the folder `name`.
+    #[expect(clippy::expect_used, reason = "a home that is not found must fail the test that needs it")]
     fn entry(&self, name: &str) -> DesktopEntry {
         self.entry_with(name, &self.variables(), AccountKind::User).expect("the user has a home")
     }

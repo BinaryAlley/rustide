@@ -1,16 +1,17 @@
 //! The [`DesktopEntry`] type.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     env,
     ffi::OsString,
-    fmt::Write as _,
     fs::{self, File},
     io,
     path::{Path, PathBuf},
     time::SystemTime,
 };
 
+#[cfg(unix)]
+use rustix::process::geteuid;
 use xxhash_rust::xxh3::xxh3_64;
 
 use crate::{DesktopEntryError, private_folder::create_private_folder, user_data_folder::user_data_folder, write_whole_file};
@@ -132,7 +133,7 @@ impl DesktopEntry {
         if exported.is_empty() {
             return Err(DesktopEntryError::NoIcons { path: self.exported_icons.clone() });
         }
-        let before = written.as_ref().map(|entry| entry.icons.clone()).unwrap_or_default();
+        let before = written.as_ref().map_or_else(BTreeMap::new, |entry| entry.icons.clone());
         let (icons, has_new_icons) = self.write_icons(&exported, &before)?;
         let wanted = WrittenEntry { program: format!("{PROGRAM_KEY}{program}"), icons };
         let is_right = written.is_some_and(|entry| entry.program == wanted.program && entry.icons == wanted.icons);
@@ -158,7 +159,7 @@ impl DesktopEntry {
         });
         let current: BTreeMap<u16, u64> = exported.iter().map(|(size, content)| (*size, xxh3_64(content))).collect();
         let mut has_deleted = false;
-        for size in recorded.keys().chain(current.keys()).collect::<BTreeSet<_>>() {
+        for size in recorded.keys().chain(current.keys()) {
             has_deleted |= self.delete_icon(*size, &[recorded.get(size), current.get(size)])?;
         }
         if has_deleted {
@@ -290,7 +291,9 @@ impl DesktopEntry {
     /// Returns why that was not possible. Then the file is as it was.
     fn write(&self, path: &Path, content: &[u8]) -> Result<(), DesktopEntryError> {
         let folder = path.parent().unwrap_or(&self.data);
-        create_private_folder(folder).and_then(|()| write_whole_file(path, content)).map_err(|source| DesktopEntryError::Failed { path: path.to_path_buf(), source })
+        create_private_folder(folder)
+            .and_then(|()| write_whole_file(path, content))
+            .map_err(|source| DesktopEntryError::Failed { path: path.to_path_buf(), source })
     }
 
     /// Renews the date of the folder of the icon theme. The icon theme specification asks for that: whoever keeps icons in a cache looks only at this date to
@@ -318,11 +321,8 @@ impl WrittenEntry {
 
     /// Returns the whole text of the entry.
     fn text(&self) -> String {
-        let mut icons = String::new();
-        for (size, checksum) in &self.icons {
-            // Writing to a string cannot fail.
-            let _: Result<(), std::fmt::Error> = write!(icons, "{size}:{checksum:016x};");
-        }
+        let icons: Vec<String> = self.icons.iter().map(|(size, checksum)| format!("{size}:{checksum:016x}")).collect();
+        let icons = icons.join(";");
         format!(
             "# Rustide has written this file and keeps it up to date, because the desktop finds its icon here.\n\
              # Tools > Show in Application Menu takes it away. To change it yourself, delete the line that begins with\n\
@@ -394,7 +394,7 @@ fn delete(path: &Path) -> Result<(), DesktopEntryError> {
 /// Returns the kind of the account that runs Rustide.
 #[cfg(unix)]
 fn current_account() -> AccountKind {
-    if rustix::process::geteuid().is_root() { AccountKind::Superuser } else { AccountKind::User }
+    if geteuid().is_root() { AccountKind::Superuser } else { AccountKind::User }
 }
 
 /// Returns the kind of the account that runs Rustide. Without such entries it does not matter.
