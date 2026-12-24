@@ -12,6 +12,9 @@ use crate::{
     peek_definition::{peek, peeking_fixture_on, run_peek},
 };
 
+/// A case of saving: what it is about, whether the option is on, what the file holds before, the name of its encoding, and what it holds after "ü" was typed.
+type SavedFile = (&'static str, bool, &'static [u8], &'static str, &'static [u8]);
+
 /// Returns a fixture whose system has the code page `number`, with the option set to `detects_utf8`.
 ///
 /// # Errors
@@ -37,7 +40,7 @@ fn encoding(fixture: &EditorFixture) -> String {
 /// Covers ENCODING-001 to ENCODING-003, ENCODING-010 and ENCODING-030: the file is found in its encoding, and what is typed is written in it.
 #[test]
 fn save_when_the_file_has_an_encoding_should_keep_it() {
-    let cases: [(&str, bool, &[u8], &str, &[u8]); 6] = [
+    let cases: [SavedFile; 6] = [
         ("the code page", true, b"caf\xE9", "windows-1252", b"\xFCcaf\xE9"),
         ("UTF-8", true, b"caf\xC3\xA9", "UTF-8", b"\xC3\xBCcaf\xC3\xA9"),
         ("plain", true, b"cafe", "UTF-8", b"\xC3\xBCcafe"),

@@ -16,14 +16,16 @@ use rustide_error_list_window::register_error_list_window;
 use rustide_find_in_files::{FindInFiles, register_find_windows};
 use rustide_git::{GitService, GitServiceOptions, register_git_changes_window, register_git_repository_window};
 use rustide_output_window::OutputWindow;
+use rustide_platform::system_code_page;
 use rustide_quick_find::{register_quick_find, register_quick_find_options};
 use rustide_solution_explorer::{SOLUTION_EXPLORER_WINDOW, SolutionExplorer};
 use rustide_task_list_window::register_task_list_window;
 use rustide_test_explorer::{TestExplorerOptions, register_test_explorer};
+use rustide_text::TextEncoding;
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, DockingService, DocumentWell, ExitProgress, LanguageHost, MainWindow, SolutionService, StatusMessage, WindowLayout, exit_progress,
-    exit_rustide, install_key_bindings, register_docking_commands, register_documents_page, register_environment_general_page, register_mcp,
+    ActiveTheme, DockingService, DocumentWell, ExitProgress, LanguageHost, MainWindow, SolutionService, StatusMessage, SystemEncoding, WindowLayout,
+    exit_progress, exit_rustide, install_key_bindings, register_docking_commands, register_documents_page, register_environment_general_page, register_mcp,
     register_shell_commands, register_shell_states, register_unfinished_saves,
 };
 use rustide_workspace::{HostLaunchOptions, LanguageHostClient};
@@ -90,6 +92,7 @@ impl Workbench {
     ) -> anyhow::Result<Self> {
         app.set_global(ActiveTheme(Theme::dark()));
         app.set_global(StatusMessage::default());
+        SystemEncoding::set(app, system_code_page().map_or(TextEncoding::Utf8, TextEncoding::of_code_page));
         LanguageHost::set(app, LanguageHostClient::start(host_options.clone()));
         let solution = app.new(|_| SolutionService::new(host_options.clone()));
         let documents = app.new(|_| DocumentWell::new());

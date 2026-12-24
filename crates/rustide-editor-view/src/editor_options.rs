@@ -3,7 +3,8 @@
 use gpui::App;
 use rustide_commands::{CommandError, CommandId};
 use rustide_user_interface::{
-    GroupPlace, OptionsChoice, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, OptionsText, register_options_page,
+    DETECT_UTF8, GroupPlace, OptionsChoice, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, OptionsText, SettingsRegistry,
+    register_options_page,
 };
 
 use crate::{
@@ -23,7 +24,7 @@ const GENERAL_PAGE: OptionsEntry = OptionsEntry {
     name: "General",
     parent: Some("text-editor"),
     place: Some(GroupPlace::new(100)),
-    search_words: &["highlight", "selection", "mouse", "click", "definition", "peek"],
+    search_words: &["highlight", "selection", "mouse", "click", "definition", "peek", "encoding", "code page", "byte order mark"],
 };
 
 /// What the list of tracking modes calls each value of the setting (EDITOR-007).
@@ -34,12 +35,14 @@ const CHANGE_TRACKING_MODE_NAMES: &[OptionsChoice] =
 const CLICK_MODIFIER_NAMES: &[OptionsChoice] =
     &[OptionsChoice { value: "alt", name: "Alt" }, OptionsChoice { value: "ctrl", name: "Ctrl" }, OptionsChoice { value: "ctrl-alt", name: "Ctrl + Alt" }];
 
-/// Registers the page. A row whose behavior Rustide does not have yet is on it as not implemented (OPTIONS-033).
+/// Registers the page, and the setting on it that belongs to no other part of the editor. A row whose behavior Rustide does not have yet is on it as not
+/// implemented (OPTIONS-033).
 ///
 /// # Errors
 ///
-/// Returns [`CommandError::DuplicateId`] when it is already registered.
+/// Returns [`CommandError::DuplicateId`] when one of them is already registered.
 pub(crate) fn register_editor_options(app: &mut App) -> Result<(), CommandError> {
+    SettingsRegistry::register(app, &DETECT_UTF8).map_err(|name| CommandError::DuplicateId { id: CommandId::new(name) })?;
     let contents = vec![
         OptionsItem::Group { heading: Some(OptionsHeading::Text("Settings")), items: settings_rows() },
         OptionsItem::Group { heading: Some(OptionsHeading::Text("Display")), items: display_rows() },
@@ -60,7 +63,7 @@ fn settings_rows() -> Vec<OptionsItem> {
             heading: Some(OptionsHeading::CheckBox(OptionsSetting::check_box(&TRACK_CHANGES, "Track changes").harmless_for_agents())),
             items: change_tracking_rows(),
         },
-        OptionsItem::Setting(OptionsSetting::planned("Auto-detect UTF-8 encoding without signature")),
+        OptionsItem::Setting(OptionsSetting::check_box(&DETECT_UTF8, "Auto-detect UTF-8 encoding without signature").harmless_for_agents()),
         OptionsItem::Setting(OptionsSetting::planned("Follow project coding conventions")),
         OptionsItem::Setting(OptionsSetting::planned("Enable audio cues")),
         OptionsItem::Group {
