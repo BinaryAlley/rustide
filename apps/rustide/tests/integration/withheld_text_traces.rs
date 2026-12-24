@@ -53,6 +53,7 @@ impl SelectionShell {
     fn new(selected: &str) -> Result<Self, Box<dyn Error>> {
         let shell = EditShell::new()?;
         shell.open("Shop.txt", "a shop\n")?;
+        shell.dock_find_in_files();
         let output = shell.context.update(|app| OutputService::register_sensitive(app, PRIVATE, &READ_PROGRAM_OUTPUT))?;
         output.append([selected, "a rope"].map(|text| OutputEntry { text: text.to_owned(), project_number: None, message: None }));
         shell.settle();
@@ -228,6 +229,7 @@ fn commands_when_a_search_box_holds_the_withheld_text_should_answer_an_agent_ali
             selection.run("quick-find.set-choice", &[("choice", "useRegularExpressions"), ("value", "true")]);
             if opens_window {
                 selection.run("quick-find.find-in-files", &[]);
+                assert!(selection.shell.is_in_find_in_files(), "the box of the window does not have the focus");
             }
             selection
         });
@@ -263,11 +265,13 @@ fn log_when_a_command_fails_on_the_withheld_text_should_not_have_it() {
     let of_person = selection.shell.state("shell.status-bar").to_string();
     selection.press("enter");
     selection.run("quick-find.find-in-files", &[]);
+    let is_in_window = selection.shell.is_in_find_in_files();
     selection.press("enter f3 end x ctrl-z");
     drop(guard);
     let logged: Vec<String> = lines.try_iter().collect();
 
     // Assert
+    assert!(is_in_window, "the keys do not reach the box of the window");
     assert!(of_person.contains(SECRET), "the reason does not repeat the text: {of_person}");
     assert!(logged.iter().any(|line| line.contains("outcome=")), "no outcome was logged: {} lines", logged.len());
     let telling: BTreeSet<&String> = logged.iter().filter(|line| line.contains(SECRET)).collect();
@@ -286,6 +290,7 @@ fn states_when_an_agent_has_changed_the_box_should_withhold_what_undo_brings_bac
         let mut selection = SelectionShell::new(SECRET).expect("the workbench opens");
         if opens_window {
             selection.run("quick-find.find-in-files", &[]);
+            assert!(selection.shell.is_in_find_in_files(), "the box of the window does not have the focus");
         }
         selection.press("home");
 
@@ -356,6 +361,7 @@ fn find_in_files_when_the_word_was_typed_into_the_box_should_not_compare_it_with
     // Act
     let outcome = selection.run("quick-find.find-in-files", &[]);
     let in_window = selection.holding("tomato");
+    assert!(selection.shell.is_in_find_in_files(), "the box of the window does not have the focus");
     selection.press("enter");
     let searched = selection.shell.state("find-in-files.search");
 

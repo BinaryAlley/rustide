@@ -144,6 +144,25 @@ impl EditShell {
         self.window.run_until_parked();
     }
 
+    /// Lets the window Find in Files open in the main window from now on, and leaves it closed. At first it floats in a window of its own, which neither the
+    /// keys of the tests nor a command for the field in use of the main window reach.
+    pub(crate) fn dock_find_in_files(&self) {
+        self.run("edit.find-in-files", &[]);
+        self.run("window.dock", &[("toolWindow", "find-in-files")]);
+        self.settle();
+        // The box gives up the focus while the window is still drawn.
+        let active = self.state("shell.documents")["active"].as_str().unwrap_or_default().to_owned();
+        self.run("window.activate-document", &[("path", &active)]);
+        self.settle();
+        self.run("window.close-tool-window", &[("toolWindow", "find-in-files")]);
+        self.settle();
+    }
+
+    /// Returns whether the box for the text in the window Find in Files has the keyboard focus, so that keys and the commands for the field in use reach it.
+    pub(crate) fn is_in_find_in_files(&self) -> bool {
+        self.state("find-in-files.window")["focusedControl"] == "text"
+    }
+
     /// Presses `keys` and lets what they started settle.
     pub(crate) fn press(&mut self, keys: &str) {
         self.window.simulate_keystrokes(keys);

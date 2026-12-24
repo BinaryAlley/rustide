@@ -46,6 +46,7 @@ impl PrivateShell {
     fn new(document: &str, lines: &[&str]) -> Result<Self, Box<dyn Error>> {
         let shell = EditShell::new()?;
         shell.open("Shop.txt", document)?;
+        shell.dock_find_in_files();
         let public = shell.context.update(|app| OutputService::register(app, PUBLIC))?;
         public.append([line("nothing private")]);
         let output = shell.context.update(|app| OutputService::register_sensitive(app, PRIVATE, &READ_PROGRAM_OUTPUT))?;
@@ -217,6 +218,7 @@ fn copy_when_a_search_box_holds_the_withheld_text_should_give_an_agent_nothing()
             let private = PrivateShell::with_selection_in_box("a shop\n").expect("the workbench opens");
             if opens_window {
                 private.run("quick-find.find-in-files", &[]);
+                assert!(private.shell.is_in_find_in_files(), "{id}: the box of the window does not have the focus");
             }
             private.shell.copy_to_clipboard(COPIED_BEFORE);
 
@@ -508,6 +510,7 @@ fn copy_and_cut_when_a_search_box_holds_the_withheld_text_should_only_refuse_an_
         let private = PrivateShell::with_selection_in_box("a shop\n").expect("the workbench opens");
         if opens_window {
             private.run("quick-find.find-in-files", &[]);
+            assert!(private.shell.is_in_find_in_files(), "the box of the window does not have the focus");
         }
         private.shell.copy_to_clipboard(COPIED_BEFORE);
 

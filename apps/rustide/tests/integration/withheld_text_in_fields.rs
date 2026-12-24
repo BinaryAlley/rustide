@@ -8,7 +8,7 @@ use rustide_user_interface::{CommandDispatcher, OutputService, READ_PROGRAM_OUTP
 use rustide_workspace::OutputEntry;
 use serde_json::Value;
 
-use crate::edit_shell::{EditShell, Place, message_of};
+use crate::edit_shell::{EditShell, Place, message_of, told_by};
 
 /// The name of the output that is withheld.
 const PRIVATE: &str = "Private";
@@ -56,21 +56,46 @@ impl BoxShell {
         let output = shell.context.update(|app| OutputService::register_sensitive(app, PRIVATE, &READ_PROGRAM_OUTPUT))?;
         output.append([OutputEntry { text: selected.to_owned(), project_number: None, message: None }]);
         shell.settle();
+        shell.dock_find_in_files();
         let mut opened = Self { shell };
-        if search_box == SearchBox::FindInFiles {
-            // It floats in a window of its own at first, which the keys of the tests do not reach.
-            opened.shell.run("edit.find-in-files", &[]);
-            opened.shell.run("window.dock", &[("toolWindow", "find-in-files")]);
-            opened.shell.settle();
+        opened.open(search_box);
+        if search_box == SearchBox::FindInFiles && !opened.shell.is_in_find_in_files() {
+            return Err("the box of the window Find in Files does not have the focus".into());
         }
-        opened.shell.run("output.select-source", &[("name", PRIVATE)]);
-        opened.shell.run("view.output", &[]);
-        opened.press("ctrl-home shift-end ctrl-f");
-        if search_box == SearchBox::FindInFiles {
-            opened.shell.run("quick-find.find-in-files", &[]);
-        }
+        Ok(opened)
+    }
+
+    /// Opens `search_box` with the withheld text and lets the person type another word over it, which everybody may read.
+    ///
+    /// # Errors
+    ///
+    /// Returns what could not be set up.
+    fn with_other_word(search_box: SearchBox) -> Result<Self, Box<dyn Error>> {
+        let mut opened = Self::new(SECRET, search_box)?;
+        opened.press("ctrl-a");
+        opened.shell.window.simulate_input("shop");
         opened.shell.settle();
         Ok(opened)
+    }
+
+    /// Lets the person select the text of the withheld output and open `search_box` with it.
+    fn open(&mut self, search_box: SearchBox) {
+        self.shell.run("output.select-source", &[("name", PRIVATE)]);
+        self.shell.run("view.output", &[]);
+        self.press("ctrl-home shift-end ctrl-f");
+        if search_box == SearchBox::FindInFiles {
+            self.shell.run("quick-find.find-in-files", &[]);
+        }
+        self.shell.settle();
+    }
+
+    /// Returns whether `search_box` shows `text`, and nothing else, as a person sees it.
+    fn shows(&self, search_box: SearchBox, text: &str) -> bool {
+        let state = self.shell.state(search_box.state());
+        match search_box {
+            SearchBox::QuickFind => state.as_array().is_some_and(|boxes| boxes.iter().any(|one| one["isOpen"] == true && one["text"] == text)),
+            SearchBox::FindInFiles => state["text"] == text,
+        }
     }
 
     /// Presses `keys`, each to its end.
@@ -83,26 +108,43 @@ impl BoxShell {
 
     /// Runs the command `id` with the arguments `pairs` for an agent with the permissions `names_on`.
     fn run_as_agent(&self, names_on: &[&'static str], id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
+        let outcome = self.start_as_agent(names_on, id, pairs);
+        self.shell.settle();
+        outcome
+    }
+
+    /// Runs a command as [`Self::run_as_agent`] does, and lets happen what follows at once, but not what waits for a moment.
+    fn start_as_agent(&self, names_on: &[&'static str], id: &'static str, pairs: &[(&str, &str)]) -> CommandOutcome {
         let arguments = pairs.iter().fold(CommandArguments::default(), |arguments, (name, value)| arguments.with(*name, *value));
         let outcome = self.shell.context.update(|app| {
             CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names_on.iter().copied().collect(), |agent_app| {
                 CommandDispatcher::run(CommandId::new(id), &arguments, agent_app)
             })
         });
-        self.shell.settle();
+        self.shell.context.run_until_parked();
         outcome
     }
 
     /// Returns every state as an agent without a permission reads it, by its id, with a fixed name in the place of the folder of the files.
     fn read_as_agent(&self) -> Vec<(&'static str, String)> {
+        self.read_some_as_agent(|_| true)
+    }
+
+    /// Returns the states whose id `is_read` accepts, as [`Self::read_as_agent`] does.
+    fn read_some_as_agent(&self, is_read: impl Fn(&str) -> bool) -> Vec<(&'static str, String)> {
         let states: Vec<(&'static str, Value)> = self.shell.context.update(|app| {
             CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), [].into(), |agent_app| {
-                StateRegistry::states(agent_app).into_iter().map(|(id, _)| (id, StateRegistry::read(agent_app, id).unwrap_or_default())).collect()
+                let ids = StateRegistry::states(agent_app).into_iter().map(|(id, _)| id).filter(|id| is_read(id));
+                ids.map(|id| (id, StateRegistry::read(agent_app, id).unwrap_or_default())).collect()
             })
         });
+        states.into_iter().map(|(id, state)| (id, self.without_folder(&state.to_string()))).collect()
+    }
+
+    /// Returns `text` with a fixed name in the place of the folder of the files, as it is and as JSON writes it.
+    fn without_folder(&self, text: &str) -> String {
         let folder = self.shell.folder().to_string_lossy().into_owned();
-        let without_folder = |text: &str| text.replace(&folder.replace('\\', "\\\\"), "the-folder").replace(&folder, "the-folder");
-        states.into_iter().map(|(id, state)| (id, without_folder(&state.to_string()))).collect()
+        text.replace(&folder.replace('\\', "\\\\"), "the-folder").replace(&folder, "the-folder")
     }
 
     /// Returns the ids of the states that hold `text` for an agent without a permission.
@@ -144,6 +186,170 @@ fn commands_when_an_agent_runs_them_in_a_field_with_the_text_should_be_refused_a
             // Assert
             assert!(message_of(&one).contains(READ_PROGRAM_OUTPUT.name), "{search_box:?}, {id}: {}", message_of(&one));
             assert!(one == other, "{search_box:?}, {id}: {} / {}", message_of(&one), message_of(&other));
+        }
+        // The state of Quick Find tells what the search looks for, so the person takes the text out of the field itself.
+        untouched.press("ctrl-a ctrl-c");
+        assert_eq!(untouched.shell.clipboard().as_deref(), Some(SECRET), "{search_box:?}: a refused command changed the field");
+    }
+}
+
+/// Runs every command as an agent without a permission would, in two workbenches whose `search_box` holds a withheld text. The texts differ in their length
+/// and in whether they are an expression. Returns what tells the agent something of them, and what changed the box of the person.
+fn told_by_every_command(search_box: SearchBox) -> Vec<String> {
+    const TEXTS: [&str; 2] = [SECRET, "token7413 and more("];
+    // It ends the program, and with it the test.
+    const LEFT_OUT: &str = "file.exit";
+    // Reading every state takes long, so after most commands only those are read that tell of the boxes and of what was searched.
+    const ALL_STATES_AFTER: usize = 40;
+    let tells_of_search = |id: &str| id.starts_with("quick-find.") || id.starts_with("find-in-files.") || id == "shell.status-bar";
+    let mut shells = TEXTS.map(|text| BoxShell::new(text, search_box).expect("the workbench opens"));
+    let commands = shells[0].shell.context.update(|app| CommandDispatcher::commands(app));
+    assert!(commands.len() > 100, "{} commands", commands.len());
+    let mut told = Vec::new();
+    for (index, id) in commands.iter().map(|command| command.id.as_str()).filter(|id| *id != LEFT_OUT).enumerate() {
+        let [answer, other_answer] = shells.each_ref().map(|shell| shell.without_folder(&told_by(&shell.start_as_agent(&[], id, &[]))));
+        if answer != other_answer {
+            told.push(format!("{id} answers {answer} or {other_answer}"));
+        }
+        let reads_all = index % ALL_STATES_AFTER == 0;
+        if reads_all {
+            shells.iter().for_each(|shell| shell.shell.settle());
+        }
+        let [one, other] = shells.each_ref().map(|shell| shell.read_some_as_agent(|state| reads_all || tells_of_search(state)));
+        let differing = one.iter().zip(&other).filter(|(left, right)| left != right);
+        told.extend(differing.map(|((state, left), (_, right))| format!("after {id}, {state}:\n  {left}\n  {right}")));
+        let holding = one.iter().chain(&other).filter(|(_, state)| state.contains(SECRET));
+        told.extend(holding.map(|(state, _)| format!("after {id}, {state} holds the text")));
+        for (shell, text) in shells.iter_mut().zip(TEXTS) {
+            let is_shown = shell.shows(search_box, text);
+            let is_there = search_box == SearchBox::FindInFiles || shell.shell.state(search_box.state()).to_string().contains("\"isOpen\":true");
+            if is_there && !is_shown {
+                told.push(format!("{id} changed the box with \"{text}\""));
+            }
+            // The next command finds the person in the box again.
+            if !is_shown || (search_box == SearchBox::FindInFiles && !shell.shell.is_in_find_in_files()) {
+                shell.open(search_box);
+                assert!(shell.shows(search_box, text), "{search_box:?}: the box does not open again after {id}");
+            }
+        }
+    }
+    told
+}
+
+/// Covers DEBUGRUN-082 for every command that there is: whichever one an agent without a permission runs while the withheld text is in the box of Quick Find,
+/// it learns nothing of it and does not change the box.
+#[test]
+fn commands_when_an_agent_runs_every_one_beside_quick_find_should_neither_tell_nor_change_the_text() {
+    // Act
+    let told = told_by_every_command(SearchBox::QuickFind);
+
+    // Assert
+    assert!(told.is_empty(), "{}", told.join("\n"));
+}
+
+/// Covers DEBUGRUN-082 for every command that there is, as for Quick Find, while the withheld text is in the window Find in Files.
+#[test]
+fn commands_when_an_agent_runs_every_one_beside_find_in_files_should_neither_tell_nor_change_the_text() {
+    // Act
+    let told = told_by_every_command(SearchBox::FindInFiles);
+
+    // Assert
+    assert!(told.is_empty(), "{}", told.join("\n"));
+}
+/// Covers DEBUGRUN-082 (Changing, Searches): a person has typed another word over the withheld text, so an agent may paste into the box. It tries the
+/// withheld text and two others. The answers and the states are the same but for the guess itself, so the agent does not learn that it has guessed right.
+#[test]
+fn paste_when_an_agent_guesses_the_withheld_text_should_not_tell_that_it_is_right() {
+    for search_box in SearchBox::ALL {
+        // Act
+        let [right, near, wrong] = [SECRET, "token7499", "zqxzqx413"].map(|guess| {
+            let mut opened = BoxShell::with_other_word(search_box).expect("the workbench opens");
+            opened.shell.copy_to_clipboard(guess);
+            let answers = ["edit.select-all", "edit.paste"].map(|id| told_by(&opened.run_as_agent(&[READ_THE_CLIPBOARD.name], id, &[])));
+            opened.press("end");
+            let states = opened.read_as_agent().into_iter().map(|(id, state)| (id, state.replace(guess, "the-guess"))).collect::<Vec<_>>();
+            (answers, states)
+        });
+
+        // Assert
+        assert!(right == near, "{search_box:?}:\n{right:?}\n{near:?}");
+        assert!(right == wrong, "{search_box:?}:\n{right:?}\n{wrong:?}");
+    }
+}
+
+/// Covers DEBUGRUN-082 (Changing) and AGENTS.md rule 30: a person has typed another word over the withheld text in the box. When an agent's Paste answers
+/// that it is done, the box looks for what was pasted.
+///
+/// What is wrong: over a withheld output, the box of Quick Find hands the changed text on with `quick-find.set-choice`, which is refused, because the agent
+/// may not search the output. That refusal only goes to the log. Paste answers "Completed", the field shows the pasted text, and the search, its state and
+/// its number of matches keep the word of the person. Delete, Undo and Redo go the same way.
+#[test]
+fn paste_when_an_agent_is_told_that_it_is_done_should_have_changed_what_the_box_looks_for() {
+    for search_box in [SearchBox::FindInFiles, SearchBox::QuickFind] {
+        // Arrange
+        let mut opened = BoxShell::with_other_word(search_box).expect("the workbench opens");
+        opened.shell.copy_to_clipboard("pasted");
+        opened.press("ctrl-a");
+
+        // Act
+        let pasted = opened.run_as_agent(&[READ_THE_CLIPBOARD.name], "edit.paste", &[]);
+
+        // Assert
+        let expected = if pasted == CommandOutcome::Completed { "pasted" } else { "shop" };
+        assert!(opened.shows(search_box, expected), "{search_box:?} does not look for \"{expected}\" after {}", told_by(&pasted));
+    }
+}
+/// Covers MENUBAR-030: the window Find in Files is docked and closed while its box has the focus. When it is shown again, with the focus in the box, Delete
+/// of the menu Edit acts on the box, as it did the first time.
+///
+/// What is wrong: a field reports that it is in use only when it gets the focus between two drawings. A closed window is not drawn, so its field still counts
+/// as focused when the window is shown again, reports nothing, and the commands of the menu Edit find the tool window in use instead: "Delete is disabled
+/// right now." Showing the window once more while its box has the focus does the same.
+#[test]
+fn delete_when_find_in_files_is_shown_again_should_act_on_its_box() {
+    // Arrange
+    let mut opened = BoxShell::new(SECRET, SearchBox::FindInFiles).expect("the workbench opens");
+    opened.press("home");
+    let first = opened.shell.run("edit.delete", &[]);
+
+    // Act
+    opened.shell.run("window.close-tool-window", &[("toolWindow", "find-in-files")]);
+    opened.shell.settle();
+    opened.shell.run("edit.find-in-files", &[]);
+    opened.shell.settle();
+    let has_focus = opened.shell.is_in_find_in_files();
+    opened.press("home");
+    let again = opened.shell.run("edit.delete", &[]);
+
+    // Assert
+    assert_eq!((first, has_focus), (CommandOutcome::Completed, true));
+    assert_eq!(again, CommandOutcome::Completed, "{}", message_of(&again));
+}
+
+/// Covers DEBUGRUN-082 (a person is never affected) for the field itself: a person types into the withheld text, deletes from it with both keys, cuts, pastes,
+/// takes everything back and makes it again, as in any other field.
+#[test]
+fn keys_when_a_person_works_in_a_field_with_the_text_should_do_what_they_do_elsewhere() {
+    for search_box in SearchBox::ALL {
+        // Arrange
+        let mut opened = BoxShell::new(SECRET, search_box).expect("the workbench opens");
+        let steps = [
+            ("end x", "token7413x"),
+            ("backspace", "token7413"),
+            ("home delete", "oken7413"),
+            ("end delete", "oken7413"),
+            ("ctrl-a ctrl-x", ""),
+            ("ctrl-v", "oken7413"),
+            ("ctrl-z", ""),
+            ("ctrl-y", "oken7413"),
+        ];
+
+        for (keys, expected) in steps {
+            // Act
+            opened.press(keys);
+
+            // Assert
+            assert!(opened.shows(search_box, expected), "{search_box:?}, {keys}, {expected}: {}", opened.shell.state(search_box.state()));
         }
     }
 }
