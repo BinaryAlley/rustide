@@ -40,6 +40,7 @@ use crate::{
     change_tracking::ChangeTracking,
     classified_ranges::ClassifiedRanges,
     completion_list_view::{EditorCompletion, completion_mode_name},
+    diagnostics::DiagnosticsRequests,
     editor_commands::{CaretAction, CaretTarget, EditAction, EditorAction, OutliningAction, ViewAction},
     editor_context_menu::editor_context_menu,
     editor_geometry::{EditorGeometry, hint_height_in_rows, to_float},
@@ -153,9 +154,9 @@ pub struct EditorView {
     semantics: Option<DocumentSemantics>,
     /// Whether the document is on screen, as the active one, so that its answers are kept up to date without anyone asking (SYNTAX-083).
     visibility: DocumentVisibility,
-    /// Follows what the language services know, and the settings of the hints, of the marks, of the box about a symbol, of the inheritance margin and of the
-    /// navigation bar, and those that the editor follows by itself.
-    _subscriptions: [Subscription; 8],
+    /// Follows what the language services know, the edits of other documents, and the settings of the hints, of the marks, of the box about a symbol, of the
+    /// inheritance margin and of the navigation bar, and those that the editor follows by itself.
+    _subscriptions: [Subscription; 9],
     /// Loads the file.
     load_task: Option<Task<()>>,
     /// How the encoding of the file was found when it was opened, which goes on to count for this editor (ENCODING-006); `None` until then.
@@ -202,6 +203,8 @@ pub struct EditorView {
     pub(crate) inheritance_menu: Option<(Entity<InheritanceMenu>, Subscription)>,
     /// The request for the unnecessary code, which is faded, and the settings of that.
     pub(crate) unnecessary_code: UnnecessaryCodeRequests,
+    /// The request for the errors, warnings and messages.
+    pub(crate) diagnostics: DiagnosticsRequests,
     /// The dialog that asks for a line number, while it is open.
     pub(crate) go_to_line: Option<GoToLineForm>,
     /// How often the user has clicked into the text.
@@ -450,6 +453,7 @@ impl EditorView {
                 inheritance: InheritanceMargin::new(context),
                 inheritance_menu: None,
                 unnecessary_code: UnnecessaryCodeRequests::new(context),
+                diagnostics: DiagnosticsRequests::default(),
                 go_to_line: None,
                 click_count: 0,
                 navigation: NavigationBarState::new(context),
@@ -633,6 +637,7 @@ impl EditorView {
         // First, so that the language service hears of the closed document before the one that is opened for the same file.
         self.semantics = None;
         self.unnecessary_code.reset();
+        self.diagnostics.reset();
         self.state = match opened {
             Ok((model, encoding)) => DocumentState::Ready { model: Box::new(model), encoding },
             Err(message) => DocumentState::Failed(message),
@@ -677,6 +682,7 @@ impl EditorView {
     pub(crate) fn close_language_document(&mut self) {
         self.semantics = None;
         self.unnecessary_code.reset();
+        self.diagnostics.reset();
     }
 
     /// Returns a follower of the language service's view of the document, given the current text first.
@@ -707,7 +713,7 @@ impl EditorView {
     }
 
     /// Follows what changes outside the document, while the returned subscriptions are kept.
-    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 8] {
+    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 9] {
         [
             Self::follow_knowledge(context),
             Self::follow_hint_setting(context),
@@ -715,6 +721,7 @@ impl EditorView {
             Self::follow_information_settings(context),
             Self::follow_inheritance_settings(context),
             Self::follow_fading_settings(context),
+            Self::follow_other_documents(context),
             Self::follow_navigation_setting(context),
             Self::follow_editor_settings(context),
         ]
@@ -733,7 +740,7 @@ impl EditorView {
     /// text (SYNTAX-008): when the text changed, or the view shows text that is neither classified nor asked about,
     /// drops the request under way and asks for the lines in view after [`SEMANTIC_DELAY`]. When the language services
     /// know something else than for the last answers, it asks at once (SYNTAX-083). The counting of references, the marks of the symbol and the selected
-    /// text, the box about a symbol, and the fading of unnecessary code follow too.
+    /// text, the box about a symbol, the fading of unnecessary code, and the errors, warnings and messages follow too.
     pub(crate) fn refresh_semantics(&mut self, context: &mut Context<'_, Self>) {
         self.request_semantics(SEMANTIC_DELAY, context);
         self.follow_counting(context);
@@ -741,6 +748,7 @@ impl EditorView {
         self.follow_information(context);
         self.refresh_inheritance(context);
         self.follow_unnecessary_code(context);
+        self.follow_diagnostics(context);
     }
 
     /// Returns whether the document is on screen.
@@ -848,6 +856,7 @@ impl EditorView {
                     self.request_semantics(Duration::ZERO, context);
                 }
                 self.follow_unnecessary_code(context);
+                self.follow_diagnostics(context);
                 return;
             }
         };
@@ -861,6 +870,7 @@ impl EditorView {
             self.request_semantics(Duration::ZERO, context);
         }
         self.follow_unnecessary_code(context);
+        self.follow_diagnostics(context);
         context.notify();
     }
 
@@ -1509,7 +1519,7 @@ impl EditorView {
             }
         };
         let state = self.with_invisible_characters(with_selection_count(state, self.model()));
-        let state = self.with_change_tracking(self.with_fading(self.with_inheritance(self.with_context_menu(state, app))));
+        let state = self.with_change_tracking(self.with_fading(self.with_diagnostics(self.with_inheritance(self.with_context_menu(state, app)), app)));
         self.with_text_drag(self.with_peek_view(self.with_split(state), app), app)
     }
 

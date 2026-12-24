@@ -1,17 +1,21 @@
 //! The fading of unnecessary code (SYNTAX-085 to SYNTAX-090 in specs/editor/syntax-coloring.md): the request that finds it, the settings that decide which of
 //! it is faded, and where it is in a frame.
 
-use std::{ops::Range, time::Duration};
+use std::ops::Range;
 
-use gpui::{App, Context, Subscription, Task};
+use gpui::{App, Context, Subscription};
 use rustide_commands::{CommandError, CommandId};
 use rustide_editor::{EditorModel, shown_characters};
-use rustide_language::{LanguageServiceError, UnnecessaryCode, UnnecessaryCodeKind};
-use rustide_text::{LineIndex, TextVersion};
-use rustide_user_interface::{DocumentVisibility, LanguageKnowledge, Setting, SettingsRegistry};
+use rustide_language::{LanguageDocument, UnnecessaryCode, UnnecessaryCodeKind};
+use rustide_text::{LineIndex, TextSnapshot, TextVersion};
+use rustide_user_interface::{LanguageKnowledge, Setting, SettingsRegistry};
 use serde_json::{Value, json};
 
-use crate::{EditorView, editor_frame::EditorFrame, failed_requests::FailedRequests, inheritance_margin::QUIET_TIME};
+use crate::{
+    EditorView,
+    editor_frame::EditorFrame,
+    whole_text_request::{AskedAbout, PendingAnswer, WholeTextQuestion, WholeTextRequest},
+};
 
 /// Whether `using` directives that nothing needs are faded (SYNTAX-089).
 pub(crate) const FADE_OUT_UNUSED_USINGS: Setting<bool> =
@@ -49,49 +53,48 @@ impl FadingSettings {
     }
 }
 
-/// How far the question about the current text and knowledge got.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FadingProgress {
-    /// The text was edited and has to stay still for [`QUIET_TIME`] first.
-    Settling,
-    /// It can be asked as soon as the document is on screen and has its colors.
-    Due,
-    /// It was asked, or is repeated after a pause.
-    Asked,
-    /// It was answered.
-    Answered,
-}
-
-/// The request for the unnecessary code of a document, one at a time (SYNTAX-087). The pieces found are in the [`EditorModel`], which moves them.
+/// The request for the unnecessary code of a document (SYNTAX-087), and what of it is faded. The pieces found are in the [`EditorModel`], which moves them.
 #[derive(Debug)]
 pub(crate) struct UnnecessaryCodeRequests {
     /// Which pieces are faded.
     settings: FadingSettings,
-    /// The version of the text and the knowledge of the language services that the rest is about; `None` until the text is open.
-    known: Option<(TextVersion, u64)>,
-    /// How far the question about them got.
-    progress: FadingProgress,
-    /// The requests about them that failed in a row.
-    failed: FailedRequests,
-    /// Waits for the text to stay still, or for the answer; dropping it cancels the request.
-    task: Option<Task<()>>,
+    /// The request.
+    request: WholeTextRequest,
 }
 
 impl UnnecessaryCodeRequests {
     /// Creates those of an editor whose text is not open yet.
     pub(crate) fn new(app: &App) -> Self {
-        Self { settings: FadingSettings::read(app), known: None, progress: FadingProgress::Due, failed: FailedRequests::default(), task: None }
+        Self { settings: FadingSettings::read(app), request: WholeTextRequest::default() }
     }
 
     /// Forgets the text, for one that is opened in its place or one that the language service does not have any more, which cancels the request under way.
     pub(crate) fn reset(&mut self) {
-        self.known = None;
-        self.progress = FadingProgress::Due;
-        self.failed = FailedRequests::default();
-        self.task = None;
+        self.request = WholeTextRequest::default();
     }
 }
 
+/// The question which code of a text is unnecessary.
+#[derive(Debug)]
+enum UnnecessaryCodeQuestion {}
+
+impl WholeTextQuestion for UnnecessaryCodeQuestion {
+    type Answer = Vec<UnnecessaryCode>;
+
+    fn request_of(view: &mut EditorView) -> &mut WholeTextRequest {
+        &mut view.unnecessary_code.request
+    }
+
+    fn ask(document: &mut dyn LanguageDocument, snapshot: &TextSnapshot) -> PendingAnswer<Self::Answer> {
+        document.find_unnecessary_code(snapshot)
+    }
+
+    fn take(view: &mut EditorView, answer: Self::Answer, version: TextVersion, _context: &mut Context<'_, EditorView>) {
+        if let Ok(open) = view.model_mut() {
+            open.set_unnecessary_code(answer, version);
+        }
+    }
+}
 /// Registers the settings of the fading.
 ///
 /// # Errors
@@ -115,96 +118,12 @@ impl EditorView {
         })
     }
 
-    /// Asks the language service for the unnecessary code of the current text once for each text and each knowledge of the language services: when the document
-    /// is on screen, has its colors, and an edited text has stayed still for [`QUIET_TIME`] (SYNTAX-087). Something newer cancels the request under way. The
-    /// fading that is there stays until the answer.
+    /// Asks the language service for the unnecessary code of the current text, as [`Self::follow_whole_text`] does. The fading that is there stays until the
+    /// answer.
     pub(crate) fn follow_unnecessary_code(&mut self, context: &mut Context<'_, Self>) {
-        let Some(version) = self.model().map(EditorModel::version).filter(|_| self.has_language_document()) else { return };
-        self.note_text_and_knowledge(version, LanguageKnowledge::change_count(context), context);
-        if self.unnecessary_code.progress != FadingProgress::Due || self.visibility() != DocumentVisibility::Shown || !self.has_colors_in_view() {
-            return;
-        }
-        let service_run = self.service_run();
-        let executor = context.background_executor().clone();
-        let Some(pause) = self.unnecessary_code.failed.pause(executor.now(), service_run) else { return };
-        self.unnecessary_code.progress = FadingProgress::Asked;
-        self.unnecessary_code.task = Some(context.spawn(async move |view, task_context| {
-            if !pause.is_zero() {
-                executor.timer(pause).await;
-            }
-            let asked = view.update(task_context, |this, _| {
-                // What waited to be repeated can wait until the document is shown.
-                if this.visibility() != DocumentVisibility::Shown {
-                    this.unnecessary_code.progress = FadingProgress::Due;
-                    return None;
-                }
-                let snapshot = this.model()?.snapshot();
-                Some(this.language_document()?.find_unnecessary_code(&snapshot))
-            });
-            let Ok(Some(request)) = asked else { return };
-            let answer = request.await;
-            if let Err(error) = view.update(task_context, |this, update_context| this.finish_unnecessary_code(answer, version, update_context)) {
-                tracing::debug!(%error, "an editor closed before its unnecessary code was found");
-            }
-        }));
-    }
-
-    /// Begins anew when the text at `version` or `knowledge`, what the language services know, is not what was asked about last.
-    fn note_text_and_knowledge(&mut self, version: TextVersion, knowledge: u64, context: &mut Context<'_, Self>) {
-        let requests = &mut self.unnecessary_code;
-        if requests.known == Some((version, knowledge)) {
-            return;
-        }
-        let is_edited = requests.known.is_some_and(|(known_version, _)| known_version != version);
-        let is_settling = is_edited || requests.progress == FadingProgress::Settling;
-        requests.known = Some((version, knowledge));
-        requests.failed = FailedRequests::default();
-        if !is_settling {
-            requests.progress = FadingProgress::Due;
-            requests.task = None;
-        } else if is_edited {
-            requests.progress = FadingProgress::Settling;
-            requests.task = Some(Self::settle_after(QUIET_TIME, context));
-        }
-    }
-
-    /// Goes on with the question when the text has stayed still for `quiet_time`.
-    fn settle_after(quiet_time: Duration, context: &Context<'_, Self>) -> Task<()> {
-        let executor = context.background_executor().clone();
-        context.spawn(async move |view, task_context| {
-            executor.timer(quiet_time).await;
-            let settled = view.update(task_context, |this, update_context| {
-                this.unnecessary_code.progress = FadingProgress::Due;
-                this.follow_unnecessary_code(update_context);
-            });
-            if let Err(error) = settled {
-                tracing::debug!(%error, "an editor closed before its unnecessary code was asked for");
-            }
-        })
-    }
-
-    /// Takes `answer`, the unnecessary code of the text at `version`, in the place of all that is faded. A failure is repeated as [`FailedRequests`] says, and
-    /// changes nothing that is shown.
-    fn finish_unnecessary_code(&mut self, answer: Result<Vec<UnnecessaryCode>, LanguageServiceError>, version: TextVersion, context: &mut Context<'_, Self>) {
-        match answer {
-            Ok(pieces) => {
-                self.unnecessary_code.progress = FadingProgress::Answered;
-                self.unnecessary_code.failed = FailedRequests::default();
-                if let Ok(open) = self.model_mut() {
-                    open.set_unnecessary_code(pieces, version);
-                }
-                context.notify();
-            }
-            Err(error) => {
-                tracing::debug!(%error, "the unnecessary code of a document was not found");
-                self.unnecessary_code.progress = FadingProgress::Due;
-                if matches!(error, LanguageServiceError::Failed { .. } | LanguageServiceError::Unavailable { .. }) {
-                    let service_run = self.service_run();
-                    self.unnecessary_code.failed.add(context.background_executor().now(), service_run);
-                    self.follow_unnecessary_code(context);
-                }
-            }
-        }
+        let Some(version) = self.model().map(EditorModel::version) else { return };
+        let about = AskedAbout { version, knowledge: LanguageKnowledge::change_count(context), edits_elsewhere: 0 };
+        self.follow_whole_text::<UnnecessaryCodeQuestion>(about, context);
     }
 
     /// Returns the pieces of `model` that are faded, in the order of the text.

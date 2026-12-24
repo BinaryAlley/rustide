@@ -15,6 +15,7 @@ mod completion_popup;
 mod completion_settings;
 mod csharp_options;
 mod description_text;
+mod diagnostics;
 mod editor_changes;
 mod editor_commands;
 mod editor_context_menu;
@@ -81,6 +82,7 @@ mod text_pieces;
 mod text_room;
 mod unnecessary_code;
 mod white_space_marks;
+mod whole_text_request;
 
 pub use editor_view::EditorView;
 pub use embedded_drag::EmbeddedResize;

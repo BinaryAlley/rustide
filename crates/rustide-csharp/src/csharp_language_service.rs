@@ -11,25 +11,26 @@ use std::{
 use rustide_host_protocol::{
     ClassifyOutcome, ClassifyRequest, CompletionCommitOutcome, CompletionCommitRequest, CompletionDescriptionOutcome, CompletionDescriptionRequest,
     CompletionEntry, CompletionEntryKind, CompletionOutcome, CompletionRequest, CountReferencesOutcome, CountReferencesRequest, DescribeSymbolOutcome,
-    DescribeSymbolRequest, DescriptionSection, DescriptionSectionKind, DocumentChange, EntryAccessibility, HighlightKind, HighlightSymbolOutcome,
-    HighlightSymbolRequest, HighlightedRange, InheritanceMarginItem as ProtocolInheritanceMarginItem, InheritanceMarginOutcome, InheritanceMarginRequest,
-    InheritanceRelationship as ProtocolInheritanceRelationship, InheritanceTarget as ProtocolInheritanceTarget, MessageFromHost, MessageToHost,
-    SymbolDescription, SymbolLocation, SymbolLocationOutcome, SymbolLocationRequest, SymbolRelation as ProtocolSymbolRelation,
-    UnnecessaryCodeKind as ProtocolUnnecessaryCodeKind, UnnecessaryCodeOutcome, UnnecessaryCodeRequest, UnnecessaryRange, Utf16Offset,
+    DescribeSymbolRequest, DescriptionSection, DescriptionSectionKind, DiagnosticsOutcome, DiagnosticsRequest, DocumentChange, EntryAccessibility,
+    HighlightKind, HighlightSymbolOutcome, HighlightSymbolRequest, HighlightedRange, InheritanceMarginItem as ProtocolInheritanceMarginItem,
+    InheritanceMarginOutcome, InheritanceMarginRequest, InheritanceRelationship as ProtocolInheritanceRelationship,
+    InheritanceTarget as ProtocolInheritanceTarget, MessageFromHost, MessageToHost, SymbolDescription, SymbolLocation, SymbolLocationOutcome,
+    SymbolLocationRequest, SymbolRelation as ProtocolSymbolRelation, UnnecessaryCodeKind as ProtocolUnnecessaryCodeKind, UnnecessaryCodeOutcome,
+    UnnecessaryCodeRequest, UnnecessaryRange, Utf16Offset,
 };
 use rustide_language::{
     Accessibility, CompletionCommit, CompletionDescription, CompletionInsertion, CompletionItem, CompletionItemId, CompletionItemKind, CompletionList,
     CompletionTrigger, DescriptionPart, GlobalImports, InformationSection, InformationSectionKind, InheritanceMarginItem, InheritancePlace,
     InheritanceRelationship, InheritanceTarget, LanguageDocument, LanguageService, LanguageServiceError, PendingCommit, PendingCompletion, PendingDescription,
-    PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, PendingUnnecessaryCode, ReferenceCount,
-    SemanticClassification, SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolLocations, SymbolRelation,
-    UnnecessaryCode, UnnecessaryCodeKind, Utf16Column,
+    PendingDiagnostics, PendingHighlights, PendingInformation, PendingInheritanceMargin, PendingReferenceCount, PendingSymbolLocations, PendingUnnecessaryCode,
+    ReferenceCount, SemanticClassification, SymbolHighlight, SymbolHighlightKind, SymbolInformation, SymbolLocation as LanguageSymbolLocation, SymbolLocations,
+    SymbolRelation, UnnecessaryCode, UnnecessaryCodeKind, Utf16Column,
 };
 use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot};
 use rustide_workspace::{LanguageHostClient, PendingResponse};
 
-use crate::embedded_coloring::EmbeddedColoring;
+use crate::{diagnostics_answer::document_diagnostics, embedded_coloring::EmbeddedColoring};
 
 /// The C# language services: the semantic pass of coloring (specs/editor/syntax-coloring.md) and the completion list
 /// (specs/editor/completion-list.md), both from the language host, which runs Roslyn.
@@ -237,6 +238,23 @@ impl LanguageDocument for CSharpLanguageDocument {
         })
     }
 
+    fn find_diagnostics(&mut self, snapshot: &TextSnapshot) -> PendingDiagnostics {
+        let path = self.path.to_string_lossy().into_owned();
+        let version = snapshot.version().get();
+        let pending = self.host.request(|request_id| MessageToHost::DiagnosticsRequest(DiagnosticsRequest { request_id, path, version }));
+        let snapshot = snapshot.clone();
+        answer(pending, move |answered| {
+            let MessageFromHost::DiagnosticsResponse(response) = answered else { return None };
+            Some(match response.outcome {
+                DiagnosticsOutcome::Completed { diagnostics, omitted_count, is_syntax_only } => {
+                    Ok(document_diagnostics(&snapshot, diagnostics, omitted_count, is_syntax_only))
+                }
+                DiagnosticsOutcome::Cancelled => Err(LanguageServiceError::Outdated),
+                DiagnosticsOutcome::Failed { message } => Err(LanguageServiceError::Failed { message }),
+            })
+        })
+    }
+
     fn describe_completion(&mut self, item: CompletionItemId) -> PendingDescription {
         let path = self.path.to_string_lossy().into_owned();
         let entry_id = item.get();
@@ -326,7 +344,7 @@ fn highlight_of(snapshot: &TextSnapshot, found: &HighlightedRange) -> Option<Sym
 
 /// Returns the range from `start` to `end` of `snapshot` in byte offsets, or `None` when it does not fit the text: past the end, inverted, or inside a
 /// character.
-fn exact_range(snapshot: &TextSnapshot, start: Utf16Offset, end: Utf16Offset) -> Option<Range<ByteOffset>> {
+pub(crate) fn exact_range(snapshot: &TextSnapshot, start: Utf16Offset, end: Utf16Offset) -> Option<Range<ByteOffset>> {
     byte_range(snapshot, start, end).filter(|range| utf16_offset(snapshot, range.start) == start && utf16_offset(snapshot, range.end) == end)
 }
 

@@ -2725,3 +2725,43 @@ fn find_unnecessary_code_when_the_host_exits_should_fail_as_unavailable() {
     let answer = fake_host.wait_for(pending);
     assert!(matches!(answer, Some(Err(LanguageServiceError::Unavailable { .. }))), "unexpected answer: {answer:?}");
 }
+
+/// Covers DIAG-040 and DIAG-041: the request names the document and the version, and each outcome of the answer becomes a result.
+#[test]
+fn find_diagnostics_when_the_host_answers_should_say_what_came_of_it() {
+    // Arrange
+    use rustide_host_protocol::{DiagnosticsOutcome, DiagnosticsRequest, DiagnosticsResponse};
+    use rustide_language::DocumentDiagnostics;
+
+    let fake_host = FakeLanguageHost::default();
+    let service = CSharpLanguageService::new(fake_host.client());
+    let path = env::temp_dir().join("Shelf.cs");
+    let snapshot = TextSnapshot::new("class Shelf { }", TextVersion::new(4));
+    let mut document = service.open_document(&path, &snapshot);
+    let mut host = fake_host.next_start().expect("opening a document sends the host its first message");
+    host.send_ready().expect("the client reads the host's messages");
+    let cases = [
+        (
+            "nothing found",
+            DiagnosticsOutcome::Completed { diagnostics: Vec::new(), omitted_count: 0, is_syntax_only: true },
+            Ok(DocumentDiagnostics { is_syntax_only: true, ..DocumentDiagnostics::default() }),
+        ),
+        ("cancelled", DiagnosticsOutcome::Cancelled, Err(LanguageServiceError::Outdated)),
+        ("failed", DiagnosticsOutcome::Failed { message: "no analysis".to_owned() }, Err(LanguageServiceError::Failed { message: "no analysis".to_owned() })),
+    ];
+
+    for (case, outcome, expected) in cases {
+        // Act
+        let mut pending = document.find_diagnostics(&snapshot);
+
+        // Assert
+        assert!(pending.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(), "the host has not answered yet");
+        let Some(MessageToHost::DiagnosticsRequest(request)) = host.receive_until(|message| matches!(message, MessageToHost::DiagnosticsRequest(_))) else {
+            panic!("the service asks the host for the diagnostics");
+        };
+        assert_eq!(request, DiagnosticsRequest { request_id: request.request_id, path: path.to_string_lossy().into_owned(), version: 4 });
+        host.send(&MessageFromHost::DiagnosticsResponse(DiagnosticsResponse { request_id: request.request_id, outcome }))
+            .expect("the client reads the host's messages");
+        assert_eq!(fake_host.wait_for(pending), Some(expected), "case: {case}");
+    }
+}
