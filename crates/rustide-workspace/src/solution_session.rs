@@ -132,6 +132,16 @@ impl SolutionSession {
         self.project_states.get(project_path)
     }
 
+    /// Returns whether a project that is loaded is a test project. It takes a look at every project at most.
+    pub fn has_test_project(&self) -> bool {
+        self.project_states.values().any(|state| !state.has_failed() && state.last_evaluated().is_some_and(|project| project.is_test_project))
+    }
+
+    /// Returns whether a project could not be loaded; one that is still loading does not count. It takes a look at every project at most.
+    pub fn has_failed_project(&self) -> bool {
+        self.project_states.values().any(ProjectState::has_failed)
+    }
+
     /// Records what evaluating the project at `project_path` produced. Returns whether the solution has that project;
     /// an unknown project changes nothing. The path may hold `.` and `..` segments, as a language host may write it:
     /// the project is known by where it is.

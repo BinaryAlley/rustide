@@ -113,6 +113,11 @@ impl SolutionTree {
         }
     }
 
+    /// Returns whether the solution file itself names the file at `path`, as it does the files in solution folders and the projects' files. This is a lookup.
+    pub fn is_solution_item(&self, path: &Path) -> bool {
+        self.solution_files.contains(&normalize_lexically(path))
+    }
+
     /// Returns the place of the project that the file at `path` belongs to among all projects of the solution in the order of their names, ignoring case,
     /// counted from 0, or `None` when it belongs to none. A project file belongs to its own project, whether that is loaded or not; any other file that
     /// belongs to several projects counts for the first of them. The answer takes a look at every project's shared set of files at most, so it does not walk

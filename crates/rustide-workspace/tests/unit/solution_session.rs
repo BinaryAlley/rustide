@@ -137,6 +137,51 @@ fn apply_project_outcome_when_project_is_known_should_update_the_tree_and_versio
     assert!(matches!(session.project_state(&library_path()), Some(ProjectState::Loaded(_))));
 }
 
+/// Covers SECTX-010 and SECTX-026: a project counts from when it is known what became of it, and as what it is now.
+#[test]
+fn has_test_project_and_has_failed_project_when_projects_are_reported_should_follow_what_is_known_of_them() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    let library = |is_test_project| ProjectEvaluationOutcome::Evaluated { project: Box::new(EvaluatedProject { is_test_project, ..project_of(&[]) }) };
+    let outcomes = [
+        ("not a test project", library(false), (false, false)),
+        ("a test project", library(true), (true, false)),
+        ("a project that failed", ProjectEvaluationOutcome::Failed { message: "broken".to_owned() }, (false, true)),
+    ];
+    let at_first = (session.has_test_project(), session.has_failed_project());
+
+    for (case, outcome, expected) in outcomes {
+        session.apply_project_outcome(&library_path(), outcome);
+
+        // Act
+        let known = (session.has_test_project(), session.has_failed_project());
+
+        // Assert
+        assert_eq!(known, expected, "case: {case}");
+    }
+    assert_eq!(at_first, (false, false), "both projects are still loading");
+}
+
+/// Covers FILEOP-129: the files of solution folders are the solution's own, wherever their path is written with `..`, and those of projects are not.
+#[test]
+fn is_solution_item_when_the_solution_file_names_a_file_should_say_so() {
+    // Arrange
+    let mut session = SolutionSession::new(sample_solution());
+    let source = library_path().with_file_name("Lamp.cs");
+    session.apply_project_outcome(&library_path(), ProjectEvaluationOutcome::Evaluated { project: Box::new(project_of(&[&source])) });
+    let tree = session.build_tree();
+    let readme = resolve_path(Path::new("/solutions"), "readme.md");
+    let cases = [(readme, true), (resolve_path(Path::new("/solutions"), "src").join("..").join("readme.md"), true), (source, false)];
+
+    for (path, expected) in cases {
+        // Act
+        let is_solution_item = tree.is_solution_item(&path);
+
+        // Assert
+        assert_eq!(is_solution_item, expected, "{}", path.display());
+    }
+}
+
 #[test]
 fn apply_project_outcome_when_evaluation_failed_should_mark_the_project_and_lower_the_count() {
     // Arrange

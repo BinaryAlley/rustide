@@ -5,7 +5,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use rustide_host_protocol::{EvaluatedProject, ProjectItem};
+use rustide_host_protocol::{EvaluatedProject, PackageReference, ProjectItem};
 use rustide_platform::{is_in_rustide_folder, is_temporary_file, normalize_lexically};
 
 use crate::{
@@ -56,29 +56,27 @@ pub(crate) fn project_files(project_path: &Path, project: &EvaluatedProject) -> 
 fn add_dependencies(tree: &mut SolutionTree, project_node: NodeId, project_key: &NodeKey, project: &EvaluatedProject) {
     let dependencies_key = project_key.child("|dependencies");
     let dependencies_node = tree.add_child(project_node, dependencies_key.clone(), NodeKind::Dependencies, "Dependencies".to_owned(), None);
+    let without_path = |name: String| (name, None::<PathBuf>);
+    let package_text =
+        |package: &PackageReference| package.version.as_ref().map_or_else(|| package.name.clone(), |version| format!("{} ({version})", package.name));
+    // Only a project reference stands for a file of the user's, whose path can be copied (SECTX-033).
+    let project_reference = |path: &String| (file_stem_text(Path::new(path)), Some(normalize_lexically(Path::new(path))));
     let groups = [
-        (DependencyGroupKind::Analyzers, project.analyzers.iter().map(|path| file_stem_text(Path::new(path))).collect::<Vec<_>>()),
-        (DependencyGroupKind::Frameworks, project.framework_references.clone()),
-        (
-            DependencyGroupKind::Packages,
-            project
-                .package_references
-                .iter()
-                .map(|package| package.version.as_ref().map_or_else(|| package.name.clone(), |version| format!("{} ({version})", package.name)))
-                .collect(),
-        ),
-        (DependencyGroupKind::Projects, project.project_references.iter().map(|path| file_stem_text(Path::new(path))).collect()),
+        (DependencyGroupKind::Analyzers, project.analyzers.iter().map(|path| without_path(file_stem_text(Path::new(path)))).collect::<Vec<_>>()),
+        (DependencyGroupKind::Frameworks, project.framework_references.iter().cloned().map(without_path).collect()),
+        (DependencyGroupKind::Packages, project.package_references.iter().map(package_text).map(without_path).collect()),
+        (DependencyGroupKind::Projects, project.project_references.iter().map(project_reference).collect()),
     ];
-    for (group_kind, mut names) in groups {
-        if names.is_empty() {
+    for (group_kind, mut dependencies) in groups {
+        if dependencies.is_empty() {
             continue;
         }
-        names.sort_by_cached_key(|name| NameOrder::of(name));
-        names.dedup();
+        dependencies.sort_by_cached_key(|(name, _)| NameOrder::of(name));
+        dependencies.dedup_by(|(name, _), (earlier_name, _)| name == earlier_name);
         let group_key = dependencies_key.child(group_kind.label());
         let group_node = tree.add_child(dependencies_node, group_key.clone(), NodeKind::DependencyGroup(group_kind), group_kind.label().to_owned(), None);
-        for name in names {
-            tree.add_child(group_node, group_key.child(&name), NodeKind::Dependency(group_kind), name, None);
+        for (name, path) in dependencies {
+            tree.add_child(group_node, group_key.child(&name), NodeKind::Dependency(group_kind), name, path);
         }
     }
 }
