@@ -401,7 +401,7 @@ fn open_changed_file_when_an_agent_names_a_file_outside_its_folders_that_a_perso
     let outcome = run_as_agent(&changes.git.shell, None, &[], "git.open-changed-file", &[("path", &outside.to_string_lossy())]);
 
     // Assert
-    assert_eq!(before, (vec![outside.clone(), inside.clone()], Some(inside)));
+    assert_eq!(before, (vec![inside.clone(), outside.clone()], Some(inside)));
     assert_eq!(outcome, CommandOutcome::Completed);
     assert_eq!((changes.git.shell.open_paths(), active(&changes.git.shell)), (before.0, Some(outside)));
 }

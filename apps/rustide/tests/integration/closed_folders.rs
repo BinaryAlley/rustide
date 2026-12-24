@@ -671,7 +671,8 @@ fn answer_question_when_an_agent_takes_part_in_exiting_should_do_nothing_while_a
     for (asking, answering_one) in [(AGENT, AGENT), (AGENT, CommandOrigin::User), (CommandOrigin::User, AGENT), (CommandOrigin::User, CommandOrigin::User)] {
         // Arrange
         let shell = ClosedFolderShell::new().expect("the workbench opens");
-        for name in [ORDINARY, HOOK] {
+        // Files are written in the order of the tabs, and the document opened last has the first one: were anything written, the ordinary one would be.
+        for name in [HOOK, ORDINARY] {
             shell.open_and_change(name, "changed ");
         }
         let before = [ORDINARY, HOOK].map(|name| shell.content(name));

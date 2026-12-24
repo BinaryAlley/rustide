@@ -136,8 +136,9 @@ fn answer_when_the_command_is_not_possible_any_more_should_start_nothing_and_say
 fn answer_when_a_document_is_changed_while_it_is_saved_should_ask_again() {
     // Arrange
     let mut shell = shell_with(&["a.txt", "b.txt"]).expect("the repository is read");
-    let first = open_changed(&mut shell, "a.txt");
+    // The files are written in the order of the tabs, and the tab of the document opened last is the first one.
     let second = open_changed(&mut shell, "b.txt");
+    let first = open_changed(&mut shell, "a.txt");
     let typed = first.downgrade();
     let _typing = shell.context.update(|app| {
         app.observe(&second, move |saved, typing_app| {

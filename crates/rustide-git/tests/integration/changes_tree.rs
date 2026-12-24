@@ -445,7 +445,7 @@ fn open_changed_file_when_run_should_open_the_file_unless_it_is_deleted() {
 
     // Assert
     assert_eq!(outcomes, [CommandOutcome::Completed, CommandOutcome::Completed]);
-    assert_eq!(opened, [work_path("app.txt"), work_path("src/Cart.cs")]);
+    assert_eq!(opened, [work_path("src/Cart.cs"), work_path("app.txt")]);
     let CommandOutcome::Failed { message } = deleted else { panic!("a deleted file cannot be opened: {deleted:?}") };
     assert!(message.contains("Basket.cs") && message.contains("deleted"), "message: {message}");
     assert!(changes.bar_text().contains("Basket.cs") && changes.bar_text().contains("deleted"), "message bar: {}", changes.bar_text());
