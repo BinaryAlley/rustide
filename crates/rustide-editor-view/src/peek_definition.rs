@@ -603,7 +603,7 @@ fn render_file_tab(shown: &PeekStrip, theme: &Theme, window: &Window) -> AnyElem
             .child(icon(icon_name, window))
             .on_click(move |_, _, click_app| run_in_strip(command, &CommandArguments::default(), click_app))
     };
-    let buttons = [button("peek-promote", "pin-lying", "Promote to Document", PEEK_PROMOTE), button("peek-close", "close", "Close", PEEK_CLOSE)];
+    let buttons = [button("peek-promote", "promote-to-document", "Promote to Document", PEEK_PROMOTE), button("peek-close", "close", "Close", PEEK_CLOSE)];
     div()
         .id("peek-file-tab")
         .debug_selector(|| "peek-file-tab".to_owned())

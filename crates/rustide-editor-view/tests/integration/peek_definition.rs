@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::{
     editor_fixture::EditorFixture,
+    split_editor::bounds,
     text_surface_shell::{SurfaceShell, place_of, surface_of},
 };
 
@@ -766,4 +767,24 @@ fn peek_definition_when_the_symbol_has_several_definitions_should_show_the_first
     assert_eq!(outcome, CommandOutcome::Completed);
     assert_eq!(view["entries"].as_array().map(Vec::len), Some(1), "one entry for the symbol");
     assert_eq!((view["entries"][0]["path"].as_str(), view["editor"]["path"].as_str()), (target.to_str(), target.to_str()));
+}
+
+/// Covers PEEK-009: the button Promote to Document has an icon of its own, not the pin of a tab, beside the cross of the button Close.
+#[test]
+fn promote_button_when_drawn_should_have_an_icon_of_its_own() {
+    // Arrange
+    let (mut shell, _service, _target) = peeking_shell_on("class Use { Target target; }\n").expect("the window can be set up");
+    shell.run("editor.set-selection", &[("anchor", "12"), ("head", "12")]);
+    shell.run("edit.peek-definition", &[]);
+
+    // Act
+    let (promote, close) = (bounds(&mut shell, "peek-promote"), bounds(&mut shell, "peek-close"));
+    let (promote_icon, close_icon) = (bounds(&mut shell, "icon-promote-to-document"), bounds(&mut shell, "icon-close"));
+
+    // Assert
+    assert!(promote.contains(&promote_icon.center()), "{promote_icon:?} in {promote:?}");
+    assert!(close.contains(&close_icon.center()), "{close_icon:?} in {close:?}");
+    assert!(promote.right() <= close.left());
+    let pins = [shell.window.debug_bounds("icon-pin-lying"), shell.window.debug_bounds("icon-pin")];
+    assert!(pins.iter().flatten().all(|pin| !promote.contains(&pin.center())), "a pin is for the tab of the document alone: {pins:?} in {promote:?}");
 }
