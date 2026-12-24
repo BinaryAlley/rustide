@@ -11,8 +11,8 @@ use std::{
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, Focusable as _, Hsla, InteractiveElement as _, IntoElement,
     Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, TextRun, WeakEntity, Window, WindowOptions, canvas, deferred, div, font, point, px,
-    svg,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, TextRun, WeakEntity, Window, WindowOptions, canvas, deferred, div, font, point,
+    prelude::FluentBuilder as _, px, svg,
 };
 use rustide_commands::CommandArguments;
 use rustide_platform::NativeWindow;
@@ -38,7 +38,7 @@ use crate::{
     splitter_drag::{SizeLimits, SplitterDrag},
     text_field_in_use::TextFieldInUse,
     to_color,
-    tool_window_frame::{DragHandle, FramePlace, HandlePress, position_menu_items, render_group_frame, run_for},
+    tool_window_frame::{DragHandle, FramePlace, HandlePress, position_menu_items, render_group_frame, run_for, shown_mark},
     tool_window_in_use::{ToolWindowFocusWatch, ToolWindowInUse},
     vertical_label::{LabelTurn, VerticalLabel},
     window_placing::{put_at, to_bounds, to_place},
@@ -804,7 +804,7 @@ impl DockArea {
 
     /// Returns the auto-hide strip of `side` with a tab for each of `windows` (DOCK-012, DOCK-039, DOCK-040): each
     /// tab is its label, as long as the label, with a bar on the strip's outer side; tabs start at the strip's start,
-    /// with a gap between them.
+    /// with a gap between them. The bar of the window that is slid into view has the accent color (DOCK-073).
     fn render_strip(&self, side: DockSide, windows: &[ToolWindowId], theme: &Theme, window: &Window, app: &App) -> AnyElement {
         let colors = &theme.colors;
         let metrics = &theme.metrics;
@@ -825,7 +825,9 @@ impl DockArea {
                 strikethrough: None,
             };
             let length = f32::from(window.text_system().shape_line(title.clone(), px(font_size), &[run], None).width).ceil();
-            let bar_element = div().flex_none().bg(to_color(colors.auto_hide_bar));
+            let is_shown = service.slid_out() == Some(id);
+            let bar_element = div().flex_none().bg(to_color(if is_shown { colors.accent } else { colors.auto_hide_bar }));
+            let bar_element = bar_element.when(is_shown, |mark| mark.debug_selector(|| shown_mark(id)));
             let name = SharedString::from(format!("auto-hide-tab-{id}"));
             let selector = name.to_string();
             let tab = div().id(name).debug_selector(move || selector).relative().flex().flex_none().text_color(to_color(colors.text_dim));

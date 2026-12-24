@@ -197,7 +197,9 @@ fn render_title_bar(bar: TitleBar, on_press: Option<HandlePress>, theme: &Theme,
     let metrics = &theme.metrics;
     let title_color = if is_active { colors.text_primary } else { colors.text_dim };
     let buttons = render_title_buttons(id, place, window, app);
-    let grip = div().flex_1().h_full().mx(px(4.0)).when(is_active, |grip| grip.child(dot_grip(DotGripOrientation::Horizontal, to_color(colors.grip_dots))));
+    let grip = div().flex_1().h_full().mx(px(4.0)).when(is_active, |grip| {
+        grip.debug_selector(|| format!("tool-window-active-grip-{id}")).child(dot_grip(DotGripOrientation::Horizontal, to_color(colors.grip_dots)))
+    });
     let row = div()
         .id("tool-window-title")
         .debug_selector(|| format!("tool-window-title-{id}"))
@@ -228,21 +230,7 @@ fn render_title_bar(bar: TitleBar, on_press: Option<HandlePress>, theme: &Theme,
         .child(div().debug_selector(|| "tool-window-title-text".to_owned()).min_w_0().truncate().child(title))
         .child(grip)
         .children(buttons);
-    div()
-        .flex()
-        .flex_col()
-        .h(px(metrics.tool_window_title_height.get()))
-        .flex_none()
-        .child(render_active_line(id, is_active, theme))
-        .child(row)
-        .into_any_element()
-}
-
-/// Returns the line along the top of the title bar of `id`, which has the accent color when the window `is_active` and takes its room otherwise too.
-fn render_active_line(id: ToolWindowId, is_active: bool, theme: &Theme) -> impl IntoElement + use<> {
-    let accent = to_color(theme.colors.accent);
-    let line = div().h(px(theme.metrics.accent_line_height.get())).flex_none().w_full();
-    line.when(is_active, |line| line.debug_selector(|| format!("tool-window-active-line-{id}")).bg(accent))
+    div().flex().flex_col().h(px(metrics.tool_window_title_height.get())).flex_none().pt(px(metrics.accent_line_height.get())).child(row).into_any_element()
 }
 
 /// Returns the buttons of the title bar of `id` at `place`, from left to right: position menu, making a window of a panel or a panel of that (DOCK-071), pin or
@@ -313,7 +301,13 @@ fn render_title_button(title_button: TitleButton, window: &mut Window, app: &mut
     TooltipMemory::attach(button, &format!("{name}-{id}"), move |_| tooltip.into(), false, window, app)
 }
 
-/// Returns the tab strip of a group showing `titles`, with `selected` selected (DOCK-005 to DOCK-007). A press on a tab also does what `on_press` says.
+/// Returns the debug selector of the line under the tab of `id` while that window is the one in view (DOCK-073).
+pub(crate) fn shown_mark(id: ToolWindowId) -> String {
+    format!("tool-window-shown-mark-{id}")
+}
+
+/// Returns the tab strip of a group showing `titles`, with `selected` selected (DOCK-005 to DOCK-007) and marked (DOCK-073). A press on a tab also does what
+/// `on_press` says.
 fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: ToolWindowId, on_press: Option<&HandlePress>, theme: &Theme) -> AnyElement {
     let colors = &theme.colors;
     let metrics = &theme.metrics;
@@ -332,11 +326,16 @@ fn render_tab_strip(titles: &[(ToolWindowId, gpui::SharedString)], selected: Too
             .items_center()
             .px(px(metrics.tab_padding.get()))
             .when(is_selected, |tab| {
-                tab.bg(to_color(colors.tool_window_background))
-                    .border_l_1()
-                    .border_r_1()
-                    .border_color(line)
-                    .child(div().absolute().bottom_0().left_0().right_0().h(px(1.0)).bg(line))
+                tab.bg(to_color(colors.tool_window_background)).border_l_1().border_r_1().border_color(line).child(
+                    div()
+                        .debug_selector(move || shown_mark(id))
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(metrics.accent_line_height.get()))
+                        .bg(to_color(colors.accent)),
+                )
             })
             .when(!is_selected, |tab| tab.child(div().absolute().top_0().left_0().right_0().h(px(1.0)).bg(line)))
             .text_color(to_color(if is_selected { colors.text_primary } else { colors.text_dim }))

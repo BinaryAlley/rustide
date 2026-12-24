@@ -17,7 +17,7 @@ pub struct ThemeColors {
     pub splitter_line: ThemeColor,
     /// The same line beside a window slid into view at the left edge (THEMEDARK-541).
     pub slid_out_left_splitter_line: ThemeColor,
-    /// The accent: the active tool window's top line and the border of checked toolbar buttons.
+    /// The accent: the line of the tool window tab that is shown (DOCK-073) and the border of checked toolbar buttons.
     pub accent: ThemeColor,
     /// The grip dots in an active tool window's title bar and in the toolbar row.
     pub grip_dots: ThemeColor,

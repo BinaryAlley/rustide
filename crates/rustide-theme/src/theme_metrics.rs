@@ -67,9 +67,9 @@ pub struct ThemeMetrics {
     pub status_bar_progress_height: LogicalPixels,
     /// The diameter of the warning dot on the icon of a status bar item (THEMEDARK-301).
     pub status_bar_warning_dot_size: LogicalPixels,
-    /// A tool window's title bar, including the accent line.
+    /// A tool window's title bar, including the empty room above its title (DOCK-003).
     pub tool_window_title_height: LogicalPixels,
-    /// The accent line at the top of the active tool window's title bar.
+    /// The accent line under the selected tab of a tool window pane (DOCK-073), and the empty room above the title of a tool window (DOCK-003).
     pub accent_line_height: LogicalPixels,
     /// A tool window's toolbar band.
     pub tool_window_toolbar_height: LogicalPixels,

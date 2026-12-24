@@ -196,6 +196,8 @@ fn render_when_another_tab_is_selected_should_mark_only_that_one() {
         assert_eq!(marks.map(|mark| mark.is_some()), [index == 0, index == 1]);
         let mark = marks.into_iter().flatten().next().expect("one tab is marked");
         let tab = tabs.into_iter().nth(index).flatten().expect("the selected tab is drawn");
-        assert_eq!((mark.left(), mark.right(), mark.bottom()), (tab.left(), tab.right(), tab.bottom()));
+        assert_eq!((mark.center().x, mark.bottom()), (tab.center().x, tab.bottom()));
+        // The borders at the sides of the tab go down to its lower edge.
+        assert!(mark.size.width < tab.size.width && mark.size.width > tab.size.width * 0.8, "{mark:?} under {tab:?}");
     }
 }
