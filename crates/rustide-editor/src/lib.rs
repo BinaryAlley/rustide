@@ -56,6 +56,7 @@ mod text_marks;
 mod text_search;
 mod text_to_change;
 mod undo_history;
+mod unnecessary_code_map;
 mod versioned_span;
 mod visual_columns;
 mod widest_line;

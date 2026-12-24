@@ -5,6 +5,7 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
     pin::Pin,
+    sync::Arc,
 };
 
 use rustide_host_protocol::{
@@ -28,6 +29,8 @@ use rustide_syntax::{Classification, ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{ByteOffset, LineIndex, TextBuffer, TextChange, TextEdit, TextSnapshot};
 use rustide_workspace::{LanguageHostClient, PendingResponse};
 
+use crate::embedded_coloring::EmbeddedColoring;
+
 /// The C# language services: the semantic pass of coloring (specs/editor/syntax-coloring.md) and the completion list
 /// (specs/editor/completion-list.md), both from the language host, which runs Roslyn.
 ///
@@ -37,19 +40,26 @@ use rustide_workspace::{LanguageHostClient, PendingResponse};
 pub struct CSharpLanguageService {
     /// The language host.
     host: LanguageHostClient,
+    /// Which languages inside of strings are colored.
+    coloring: Arc<EmbeddedColoring>,
 }
 
 impl CSharpLanguageService {
-    /// Creates the semantic pass, sending its requests to `host`.
-    pub const fn new(host: LanguageHostClient) -> Self {
-        Self { host }
+    /// Creates the semantic pass, sending its requests to `host`. Regular expressions and JSON in strings are colored.
+    pub fn new(host: LanguageHostClient) -> Self {
+        Self::with_coloring(host, Arc::default())
+    }
+
+    /// Creates the semantic pass, sending its requests to `host`, which color the languages inside of strings that `coloring` says at the time.
+    pub(crate) const fn with_coloring(host: LanguageHostClient, coloring: Arc<EmbeddedColoring>) -> Self {
+        Self { host, coloring }
     }
 }
 
 impl LanguageService for CSharpLanguageService {
     fn open_document(&self, path: &Path, snapshot: &TextSnapshot) -> Box<dyn LanguageDocument> {
         self.host.open_document(path, snapshot);
-        Box::new(CSharpLanguageDocument { host: self.host.clone(), path: path.to_owned(), previous: snapshot.clone() })
+        Box::new(CSharpLanguageDocument { host: self.host.clone(), coloring: Arc::clone(&self.coloring), path: path.to_owned(), previous: snapshot.clone() })
     }
 }
 
@@ -58,6 +68,8 @@ impl LanguageService for CSharpLanguageService {
 struct CSharpLanguageDocument {
     /// The language host.
     host: LanguageHostClient,
+    /// Which languages inside of strings are colored.
+    coloring: Arc<EmbeddedColoring>,
     /// The document's file.
     path: PathBuf,
     /// The version of the text the host was last given.
@@ -78,8 +90,9 @@ impl LanguageDocument for CSharpLanguageDocument {
         let version = snapshot.version().get();
         let start = utf16_offset(snapshot, range.start);
         let end = utf16_offset(snapshot, range.end);
+        let (colorize_regular_expressions, colorize_json) = (self.coloring.colors_regular_expressions(), self.coloring.colors_json());
         let pending = self.host.request(|request_id| {
-            MessageToHost::ClassifyRequest(ClassifyRequest { request_id, path, version, start, end, colorize_regular_expressions: true, colorize_json: true })
+            MessageToHost::ClassifyRequest(ClassifyRequest { request_id, path, version, start, end, colorize_regular_expressions, colorize_json })
         });
         let snapshot = snapshot.clone();
         answer(pending, move |answered| {

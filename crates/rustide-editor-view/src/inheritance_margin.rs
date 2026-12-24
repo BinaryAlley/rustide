@@ -64,8 +64,9 @@ pub(crate) const OPEN_INHERITANCE_MENU: CommandId = CommandId::new("editor.open-
 /// Goes to the place of an inheritance target (INHERIT-042).
 pub(crate) const CHOOSE_INHERITANCE_TARGET: CommandId = CommandId::new("editor.choose-inheritance-target");
 
-/// How long the text must stay still after an edit before the margin asks the language host again (INHERIT-030).
-const QUIET_TIME: Duration = Duration::from_millis(200);
+/// How long the text must stay still after an edit before the language host is asked again for what the margin shows (INHERIT-030) and for the unnecessary
+/// code (SYNTAX-087).
+pub(crate) const QUIET_TIME: Duration = Duration::from_millis(200);
 
 /// The input of [`OPEN_INHERITANCE_MENU`].
 const OPEN_MENU_PARAMETERS: &[CommandParameter] = &[

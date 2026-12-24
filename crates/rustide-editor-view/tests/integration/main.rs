@@ -6,6 +6,7 @@ mod changes_put_in_place;
 mod closed_documents;
 mod completion_list_view;
 mod corner_box;
+mod csharp_options;
 mod editor_context_menu;
 mod editor_fixture;
 mod failed_classification;

@@ -28,6 +28,7 @@ use crate::{
     symbol_highlights::register_highlights,
     symbol_information::register_symbol_information,
     symbol_navigation::register_symbol_navigation,
+    unnecessary_code::register_unnecessary_code,
 };
 
 /// The text editor's identifier among the document editors.
@@ -114,6 +115,7 @@ fn register_code_features(app: &mut App) -> Result<(), CommandError> {
     register_highlights(app)?;
     register_symbol_information(app)?;
     register_inheritance_margin(app)?;
+    register_unnecessary_code(app)?;
     register_go_to_line(app)?;
     register_split_editor(app)?;
     register_editor_context_menu(app)?;

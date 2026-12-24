@@ -59,6 +59,7 @@ mod symbol_results_columns;
 mod symbol_results_rows;
 mod symbol_results_window;
 mod text_editor;
+mod unnecessary_code;
 
 pub use editor_view::EditorView;
 pub use embedded_editor::{EmbeddedEditor, EmbeddedStrip, EmbeddedStripContent};

@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use rustide_language::ReferenceCount;
+use rustide_language::{ReferenceCount, UnnecessaryCode};
 use rustide_syntax::{ClassificationUpdate, ClassifiedSpan};
 use rustide_text::{
     Bias, ByteOffset, EditedText, LineEnding, LineIndex, ReversibleEdits, TextBuffer, TextChange, TextEdit, TextSnapshot, TextVersion, compose_edits,
@@ -1237,6 +1237,18 @@ impl EditorModel {
     /// pass's spans, or their parts, that these leave free.
     pub fn colored_spans_on_line(&self, line: LineIndex) -> Vec<ClassifiedSpan> {
         self.followers.classifications.colored_with(&self.followers.semantic_classifications, line)
+    }
+
+    /// Takes `pieces`, the unnecessary code found in the text at `version`, in the place of all that was known, moving them to the current version first when
+    /// the text changed since (SYNTAX-088). Pieces from before the last ones change nothing.
+    pub fn set_unnecessary_code(&mut self, pieces: Vec<UnnecessaryCode>, version: TextVersion) {
+        self.followers.unnecessary_code.replace(pieces, version, &self.buffer);
+    }
+
+    /// Returns the unnecessary code of the current text, in the order of the text; of two pieces that begin at the same place the longer one is first. The
+    /// pieces move along with edits, and one that an edit touches is gone until it is found again.
+    pub fn unnecessary_code(&self) -> &[UnnecessaryCode] {
+        self.followers.unnecessary_code.pieces()
     }
 
     /// Returns where `offset`, a position in the text at `version`, is now: a position inside text replaced since

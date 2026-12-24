@@ -2,7 +2,7 @@
 
 use rustide_text::{Bias, ByteOffset, EditedText, TextBuffer, TextEdit, TextSnapshot, TextVersion};
 
-use crate::{ClassificationMap, Outlining, undo_history::RegionReach, widest_line::WidestLine};
+use crate::{ClassificationMap, Outlining, undo_history::RegionReach, unnecessary_code_map::UnnecessaryCodeMap, widest_line::WidestLine};
 
 /// What is worked out from a text and moves along with its edits: the regions and rows, the width of the lines, and the classifications.
 ///
@@ -19,6 +19,8 @@ pub(crate) struct TextFollowers {
     pub(crate) is_classified: bool,
     /// The classifications of the semantic pass, which color over the syntax pass's.
     pub(crate) semantic_classifications: ClassificationMap,
+    /// The pieces that do nothing, which are faded.
+    pub(crate) unnecessary_code: UnnecessaryCodeMap,
 }
 
 impl TextFollowers {
@@ -33,6 +35,7 @@ impl TextFollowers {
             classifications: ClassificationMap::default(),
             is_classified: false,
             semantic_classifications: ClassificationMap::default(),
+            unnecessary_code: UnnecessaryCodeMap::default(),
         }
     }
 
@@ -42,6 +45,7 @@ impl TextFollowers {
         self.classifications.apply_edits(edits, before, after);
         self.is_classified = false;
         self.semantic_classifications.apply_edits_by_meaning(edits, before, after);
+        self.unnecessary_code.apply_edits(edits);
         let ranges: Vec<_> = edited.new_ranges().collect();
         match reach {
             RegionReach::Expands => self.outlining.map_forward(buffer, before.version(), &ranges),

@@ -62,6 +62,7 @@ use crate::{
     split_drag::SplitDrag,
     split_editor::EditorSplit,
     symbol_information::InformationBox,
+    unnecessary_code::UnnecessaryCodeRequests,
 };
 
 /// How long the text must stay unchanged before its structure is worked out again, so typing does not start a new
@@ -138,7 +139,7 @@ pub struct EditorView {
     visibility: DocumentVisibility,
     /// Follows what the language services know, and the settings of the hints, of the marks, of the box about a symbol, of the inheritance margin and of the
     /// navigation bar.
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 7],
     /// Loads the file.
     load_task: Option<Task<()>>,
     /// Closes when the save that was started last has ended. The next one waits for that.
@@ -181,6 +182,8 @@ pub struct EditorView {
     pub(crate) inheritance: InheritanceMargin,
     /// The popup that shows the list open from an inheritance icon, while it has one.
     pub(crate) inheritance_menu: Option<(Entity<InheritanceMenu>, Subscription)>,
+    /// The request for the unnecessary code, which is faded, and the settings of that.
+    pub(crate) unnecessary_code: UnnecessaryCodeRequests,
     /// The dialog that asks for a line number, while it is open.
     pub(crate) go_to_line: Option<GoToLineForm>,
     /// How often the user has clicked into the text.
@@ -416,6 +419,7 @@ impl EditorView {
                 information: InformationBox::default(),
                 inheritance: InheritanceMargin::new(context),
                 inheritance_menu: None,
+                unnecessary_code: UnnecessaryCodeRequests::new(context),
                 go_to_line: None,
                 click_count: 0,
                 navigation: NavigationBarState::new(context),
@@ -590,6 +594,7 @@ impl EditorView {
     ) {
         // First, so that the language service hears of the closed document before the one that is opened for the same file.
         self.semantics = None;
+        self.unnecessary_code.reset();
         self.state = match opened {
             Ok((model, encoding)) => DocumentState::Ready { model: Box::new(model), encoding },
             Err(message) => DocumentState::Failed(message),
@@ -632,6 +637,7 @@ impl EditorView {
     /// Closes the language service's view of the document, so that another editor can open the file there.
     pub(crate) fn close_language_document(&mut self) {
         self.semantics = None;
+        self.unnecessary_code.reset();
     }
 
     /// Returns a follower of the language service's view of the document, given the current text first.
@@ -662,13 +668,14 @@ impl EditorView {
     }
 
     /// Follows what changes outside the document, while the returned subscriptions are kept.
-    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 6] {
+    fn follow_surroundings(context: &mut Context<'_, Self>) -> [Subscription; 7] {
         [
             Self::follow_knowledge(context),
             Self::follow_hint_setting(context),
             Self::follow_highlight_settings(context),
             Self::follow_information_settings(context),
             Self::follow_inheritance_settings(context),
+            Self::follow_fading_settings(context),
             Self::follow_navigation_setting(context),
         ]
     }
@@ -686,13 +693,14 @@ impl EditorView {
     /// text (SYNTAX-008): when the text changed, or the view shows text that is neither classified nor asked about,
     /// drops the request under way and asks for the lines in view after [`SEMANTIC_DELAY`]. When the language services
     /// know something else than for the last answers, it asks at once (SYNTAX-083). The counting of references, the marks of the symbol and the selected
-    /// text, and the box about a symbol follow too.
+    /// text, the box about a symbol, and the fading of unnecessary code follow too.
     pub(crate) fn refresh_semantics(&mut self, context: &mut Context<'_, Self>) {
         self.request_semantics(SEMANTIC_DELAY, context);
         self.follow_counting(context);
         self.follow_highlights(context);
         self.follow_information(context);
         self.refresh_inheritance(context);
+        self.follow_unnecessary_code(context);
     }
 
     /// Returns whether the document is on screen.
@@ -799,6 +807,7 @@ impl EditorView {
                 if is_failure && self.visibility == DocumentVisibility::Shown {
                     self.request_semantics(Duration::ZERO, context);
                 }
+                self.follow_unnecessary_code(context);
                 return;
             }
         };
@@ -811,6 +820,7 @@ impl EditorView {
             semantics.failed = FailedRequests::default();
             self.request_semantics(Duration::ZERO, context);
         }
+        self.follow_unnecessary_code(context);
         context.notify();
     }
 
@@ -1426,7 +1436,7 @@ impl EditorView {
                 })
             }
         };
-        self.with_peek_view(self.with_split(self.with_change_tracking(self.with_inheritance(self.with_context_menu(state, app)))), app)
+        self.with_peek_view(self.with_split(self.with_change_tracking(self.with_fading(self.with_inheritance(self.with_context_menu(state, app))))), app)
     }
 
     /// Returns `state` with the inheritance margin's fields added (INHERIT-041).
@@ -1434,6 +1444,14 @@ impl EditorView {
         if let Some(fields) = state.as_object_mut() {
             fields.insert("inheritanceMargin".to_owned(), json!(self.inheritance_state()));
             fields.insert("inheritanceMarginMenu".to_owned(), self.inheritance_menu_state());
+        }
+        state
+    }
+
+    /// Returns `state` with the faded code added (SYNTAX-090).
+    fn with_fading(&self, mut state: Value) -> Value {
+        if let Some(fields) = state.as_object_mut() {
+            fields.insert("fadedCode".to_owned(), self.faded_code_state());
         }
         state
     }

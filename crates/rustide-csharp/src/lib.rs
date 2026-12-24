@@ -12,6 +12,7 @@ mod csharp_new_file;
 mod csharp_structure;
 mod csharp_syntax_extension;
 mod documentation_markup;
+mod embedded_coloring;
 mod links;
 mod namespace_declarations;
 mod preprocessor;
