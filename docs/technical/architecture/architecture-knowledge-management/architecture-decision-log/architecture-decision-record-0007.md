@@ -154,7 +154,7 @@ pub struct SolutionState { /* private */ }
 impl SolutionState {
     /// Begins to remember, with the key in `key_folder`, which the application gets from
     /// `rustide_platform::local_state_folder()`. Without a folder, and when this is never called, nothing is
-    /// remembered. From then on the folder of the key and the `.rt` of every opened solution are closed to agents.
+    /// remembered. From then on the folder of the key and every folder named `.rt` are closed to agents.
     pub fn start(app: &mut App, key_folder: Option<PathBuf>);
     /// Returns the folder of the open solution, or `None` when there is no solution or nothing is remembered.
     pub fn folder(app: &App) -> Option<SolutionStateFolder>;
