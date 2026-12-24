@@ -277,7 +277,7 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
     StateRegistry::register(
         app,
         "shell.docking",
-        "The tool windows, each with the title of its title bar and that of its tab, and where each one is: the docked layout with its groups and splits, the floating, auto-hidden and closed windows, the active one, and the one that is slid into view with the width or height in pixels that it was resized to.",
+        "The tool windows, each with the title of its title bar and that of its tab, and where each one is: the docked layout with its groups and splits, the floating, auto-hidden and closed windows, the active one, and the one that is slid into view with the width or height in pixels that it was resized to. Also the arrangement in force: the name of the one that a feature has switched to, such as debugging during a debugging session, and null for the usual one.",
         Rc::new(move |reader_app| state_docking.read(reader_app).to_json()),
     )
     .map_err(|_| CommandError::DuplicateId { id: CommandId::new("shell.docking") })

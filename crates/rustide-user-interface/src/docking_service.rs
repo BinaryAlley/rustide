@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt,
+    fmt, mem,
     rc::Rc,
 };
 
@@ -11,8 +11,8 @@ use rustide_commands::{CommandId, Guarded};
 use serde_json::{Value, json};
 
 use crate::{
-    ActiveTheme, DefaultPlace, DockLayout, DockTarget, DockingError, FloatingBounds, GroupId, ModalDialog, MonitorId, SavableCheck, ToolWindowEntry,
-    ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolWindowText, WindowActivation, dock_node::SlidOutSize, share_number,
+    ActiveTheme, DefaultPlace, DockLayout, DockTarget, DockingError, FloatingBounds, GroupId, ModalDialog, MonitorId, SavableCheck, ToolWindowArrangement,
+    ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolWindowText, WindowActivation, dock_node::SlidOutSize, share_number,
     text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
 };
 
@@ -133,6 +133,15 @@ pub enum DockingEvent {
     FloatingWindowMoved(GroupId),
 }
 
+/// The arrangement of a feature while it is in force.
+#[derive(Debug)]
+struct ArrangementInForce {
+    /// The arrangement.
+    arrangement: ToolWindowArrangement,
+    /// Where the tool windows are in the usual one, which is there again afterwards.
+    usual: DockLayout,
+}
+
 /// The registered tool windows and their [`DockLayout`]. Every change comes from a command, so agents can make
 /// the same changes (AGENTS.md rule 22).
 ///
@@ -144,10 +153,21 @@ pub enum DockingEvent {
 ///   [`DockingError::UnknownToolWindow`] for an answer, because that feature may not be there.
 /// - The user waits for something that ends with what is in the window: [`DockingService::show_to_waiting_user`] shows it with the focus while they are there
 ///   to see it. When an agent started that work, [`DockingService::bring_forward_beside_user`] shows it only where it is in nobody's way.
+///
+/// A feature that has times in which the user needs other tool windows, such as debugging sessions, has an arrangement of its own for them:
+/// [`ToolWindowArrangement`] has the contract.
 #[derive(Debug)]
 pub struct DockingService {
-    /// Where every tool window is.
+    /// Where every tool window is, in the arrangement in force.
     layout: DockLayout,
+    /// The arrangement of a feature that is in force; `None` while it is the usual one.
+    in_force: Option<ArrangementInForce>,
+    /// Where the tool windows are in the arrangements of features that are not in force, by name. Some are only known from an earlier run.
+    arrangements: BTreeMap<String, DockLayout>,
+    /// How often another arrangement came into force.
+    switch_count: usize,
+    /// The floating groups that came with an arrangement while the user worked elsewhere, so that their windows open without the focus.
+    opening_behind: BTreeSet<GroupId>,
     /// The share of the main window a window docked along an edge takes.
     edge_share: f32,
     /// The registered tool windows, by identifier, in registration order of their identifiers.
@@ -156,7 +176,7 @@ pub struct DockingService {
     active: Option<ToolWindowId>,
     /// The auto-hidden tool window slid out over the main window, if any.
     slid_out: Option<ToolWindowId>,
-    /// How often the windows were put back at their default places.
+    /// How often the windows of the usual arrangement were put back at their default places.
     reset_count: usize,
 }
 
@@ -165,12 +185,44 @@ impl EventEmitter<DockingEvent> for DockingService {}
 impl DockingService {
     /// Creates a service with no tool windows. A window docked along an edge takes `edge_share` of the main window.
     pub fn new(edge_share: f32) -> Self {
-        Self { layout: DockLayout::new(edge_share), edge_share, tool_windows: BTreeMap::new(), active: None, slid_out: None, reset_count: 0 }
+        Self {
+            layout: DockLayout::new(edge_share),
+            in_force: None,
+            arrangements: BTreeMap::new(),
+            switch_count: 0,
+            opening_behind: BTreeSet::new(),
+            edge_share,
+            tool_windows: BTreeMap::new(),
+            active: None,
+            slid_out: None,
+            reset_count: 0,
+        }
     }
 
-    /// Returns the layout.
+    /// Returns the layout of the arrangement in force.
     pub const fn layout(&self) -> &DockLayout {
         &self.layout
+    }
+
+    /// Returns the layout of the usual arrangement, which is in force or will be again.
+    pub(crate) fn usual_layout(&self) -> &DockLayout {
+        self.in_force.as_ref().map_or(&self.layout, |in_force| &in_force.usual)
+    }
+
+    /// Returns the name and the layout of every arrangement but the usual one, also of those that no feature has used yet in this run.
+    pub(crate) fn arrangements(&self) -> impl Iterator<Item = (&str, &DockLayout)> {
+        let in_force = self.in_force.iter().map(|in_force| (in_force.arrangement.name, &self.layout));
+        self.arrangements.iter().map(|(name, layout)| (name.as_str(), layout)).chain(in_force)
+    }
+
+    /// Returns the arrangement of a feature that is in force, or `None` while it is the usual one.
+    pub fn arrangement(&self) -> Option<ToolWindowArrangement> {
+        self.in_force.as_ref().map(|in_force| in_force.arrangement)
+    }
+
+    /// Returns how often another arrangement came into force. What acts on a pane or a tab, such as a drag, is over when this changes.
+    pub(crate) const fn switch_count(&self) -> usize {
+        self.switch_count
     }
 
     /// Returns the registered tool window `id`.
@@ -204,7 +256,7 @@ impl DockingService {
         self.layout.slid_out_size(self.slid_out?)
     }
 
-    /// Returns how often the windows were put back at their default places.
+    /// Returns how often the windows of the usual arrangement were put back at their default places.
     pub(crate) const fn reset_count(&self) -> usize {
         self.reset_count
     }
@@ -274,7 +326,7 @@ impl DockingService {
         self.layout.show(id, place);
         self.slid_out = self.layout.is_auto_hidden(id).then_some(id);
         self.active = Some(id);
-        Self::request_focus(id, context);
+        self.request_focus(id, context);
         context.notify();
         Ok(())
     }
@@ -294,7 +346,7 @@ impl DockingService {
     pub fn bring_forward(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
         if self.put_in_front(id, context)? {
             self.active = Some(id);
-            Self::request_focus(id, context);
+            self.request_focus(id, context);
         }
         context.notify();
         Ok(())
@@ -353,9 +405,10 @@ impl DockingService {
     }
 
     /// Returns whether the window of the floating group `group` takes the focus when it opens: only when it shows the active tool window, and not when that
-    /// was brought forward while the user works elsewhere.
+    /// was brought forward, or came with an arrangement, while the user works elsewhere.
     pub(crate) fn takes_focus_when_opened(&self, group: GroupId) -> bool {
-        self.active.is_some() && self.layout.group(group).and_then(|found| self.layout.shown_window(found)) == self.active
+        let comes_forward = self.active.is_some() && !self.opening_behind.contains(&group);
+        comes_forward && self.layout.group(group).and_then(|found| self.layout.shown_window(found)) == self.active
     }
 
     /// Records that `id` received the focus; slides in any other auto-hidden window.
@@ -433,7 +486,7 @@ impl DockingService {
         self.layout.dock(id, target)?;
         self.slid_out = None;
         self.active = Some(id);
-        Self::request_focus(id, context);
+        self.request_focus(id, context);
         context.notify();
         Ok(())
     }
@@ -450,7 +503,7 @@ impl DockingService {
         self.slid_out = None;
         if let Some(in_view) = shown {
             self.active = Some(in_view);
-            Self::request_focus(in_view, context);
+            self.request_focus(in_view, context);
         }
         context.notify();
         Ok(())
@@ -490,7 +543,7 @@ impl DockingService {
     pub fn dock_back(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
         let place = self.registered(id)?.default_place;
         self.layout.dock_back(id, place)?;
-        Self::request_focus(id, context);
+        self.request_focus(id, context);
         context.notify();
         Ok(())
     }
@@ -553,22 +606,109 @@ impl DockingService {
     }
 
     /// Puts every registered tool window back at its default place, as at the first start: open, but for those that float there or are closed at first
-    /// (DOCK-036).
+    /// (DOCK-036). Only the arrangement in force changes. In that of a feature, the windows that it names are open, too (DOCK-064).
     pub fn reset(&mut self, context: &mut Context<'_, Self>) {
-        self.layout = DockLayout::new(self.edge_share);
+        let mut default = DockLayout::new(self.edge_share);
         for (id, tool_window) in &self.tool_windows {
-            add_to_layout(&mut self.layout, *id, tool_window);
+            add_to_layout(&mut default, *id, tool_window);
         }
-        self.reset_count = self.reset_count.saturating_add(1);
+        if let Some(arrangement) = self.arrangement() {
+            self.open_windows_of(arrangement, &mut default);
+            // One of those windows can float, and must not be taken for another window that floats now.
+            default.renumber_after(&self.layout);
+        } else {
+            self.reset_count = self.reset_count.saturating_add(1);
+        }
+        self.layout = default;
         self.go_on_with_other_layout(context);
     }
 
+    /// Switches to `arrangement`, whose contract [`ToolWindowArrangement`] has. Does nothing when it is in force already.
+    pub fn use_arrangement(&mut self, arrangement: ToolWindowArrangement, context: &mut Context<'_, Self>) {
+        if self.arrangement().is_some_and(|in_force| in_force.name == arrangement.name) {
+            return;
+        }
+        let next = self.arrangements.remove(arrangement.name).unwrap_or_else(|| {
+            let mut copy = self.layout.clone();
+            self.open_windows_of(arrangement, &mut copy);
+            copy
+        });
+        let left = self.switch_to(next, context);
+        let usual = match self.in_force.take() {
+            Some(before) => {
+                self.arrangements.insert(before.arrangement.name.to_owned(), left);
+                before.usual
+            }
+            None => left,
+        };
+        self.in_force = Some(ArrangementInForce { arrangement, usual });
+    }
+
+    /// Switches from `arrangement` to the usual one (DOCK-064). Does nothing when `arrangement` is not in force.
+    pub fn leave_arrangement(&mut self, arrangement: ToolWindowArrangement, context: &mut Context<'_, Self>) {
+        let Some(ArrangementInForce { usual, .. }) = self.in_force.take_if(|in_force| in_force.arrangement.name == arrangement.name) else { return };
+        let left = self.switch_to(usual, context);
+        self.arrangements.insert(arrangement.name.to_owned(), left);
+    }
+
+    /// Takes over the arrangements of an earlier run, by name. One that has been used in this run already stays as it is.
+    pub(crate) fn adopt_arrangements(&mut self, stored: BTreeMap<String, DockLayout>) {
+        let in_force = self.arrangement().map(|arrangement| arrangement.name);
+        for (name, layout) in stored {
+            if in_force != Some(name.as_str()) {
+                self.arrangements.entry(name).or_insert(layout);
+            }
+        }
+    }
+
+    /// Opens the windows in `layout` that `arrangement` names, as far as they are registered.
+    fn open_windows_of(&self, arrangement: ToolWindowArrangement, layout: &mut DockLayout) {
+        for id in arrangement.opens {
+            if let Some(tool_window) = self.tool_windows.get(id) {
+                layout.show_behind(*id, tool_window.default_place);
+            }
+        }
+    }
+
+    /// Puts the tool windows where they are in `next`, the layout of another arrangement, and returns the layout that they had. The user goes on working in
+    /// their tool window if that is open in both, where it comes into view (DOCK-064).
+    fn switch_to(&mut self, mut next: DockLayout, context: &mut Context<'_, Self>) -> DockLayout {
+        next.renumber_after(&self.layout);
+        self.place_registered(&mut next);
+        let left = mem::replace(&mut self.layout, next);
+        self.switch_count = self.switch_count.saturating_add(1);
+        let in_use = ToolWindowInUse::current(context).filter(|id| self.layout.is_open(*id));
+        if let Some(id) = in_use {
+            self.layout.select(id);
+            self.active = Some(id);
+            // Where it stays in the same window of the operating system, the focus and the text field in use stay by themselves.
+            if floating_group_of(&left, id) != floating_group_of(&self.layout, id) {
+                self.request_focus(id, context);
+            }
+        }
+        self.go_on_with_other_layout(context);
+        self.slid_out = in_use.filter(|id| self.layout.is_auto_hidden(*id));
+        self.opening_behind = self.layout.floating().iter().filter(|_| in_use.is_none()).map(|floating| floating.group.id).collect();
+        left
+    }
+
     /// Puts every registered tool window where it is in `stored`, a layout of an earlier run. One that `stored` does not know takes no room away from the
-    /// others (DOCK-050), and one that nobody has registered keeps its place in it until somebody does.
-    pub(crate) fn restore(&mut self, stored: DockLayout, context: &mut Context<'_, Self>) {
+    /// others (DOCK-050), and one that nobody has registered keeps its place in it until somebody does. It is the layout of the usual arrangement, also while
+    /// another one is in force.
+    pub(crate) fn restore(&mut self, mut stored: DockLayout, context: &mut Context<'_, Self>) {
+        self.place_registered(&mut stored);
+        if let Some(in_force) = &mut self.in_force {
+            in_force.usual = stored;
+            return;
+        }
         self.layout = stored;
-        self.layout.set_edge_share(self.edge_share);
-        let is_placed = |id: ToolWindowId, tool_window: &RegisteredToolWindow| !tool_window.is_closed_at_first || self.layout.is_absent(id);
+        self.go_on_with_other_layout(context);
+    }
+
+    /// Puts every registered tool window at its place in `layout`, which was made in an earlier run or before some of them were registered.
+    fn place_registered(&self, layout: &mut DockLayout) {
+        layout.set_edge_share(self.edge_share);
+        let is_placed = |id: ToolWindowId, tool_window: &RegisteredToolWindow| !tool_window.is_closed_at_first || layout.is_absent(id);
         let placed = self.tool_windows.iter().filter(|(id, tool_window)| is_placed(**id, tool_window));
         let mut waiting: Vec<(ToolWindowId, DefaultPlace)> = placed.map(|(id, tool_window)| (*id, tool_window.default_place)).collect();
         while !waiting.is_empty() {
@@ -577,11 +717,10 @@ impl DockingService {
             let (behind, ready): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|(_, place)| matches!(place, DefaultPlace::TabAfter(id) if ids.contains(id)));
             let (ready, behind) = if ready.is_empty() { (behind, ready) } else { (ready, behind) };
             for (id, place) in ready {
-                self.layout.add_to_restored(id, place);
+                layout.add_to_restored(id, place);
             }
             waiting = behind;
         }
-        self.go_on_with_other_layout(context);
     }
 
     /// Takes note that the layout is another one now: no window is slid out, and nobody works in a window that is closed.
@@ -594,10 +733,12 @@ impl DockingService {
         context.notify();
     }
 
-    /// Returns the docking state automation shows: the layout, the registered windows, the active and slid-out ones, and the size that the slid-out one was
-    /// resized to. A title that not everybody may read is replaced by the short one, whoever reads.
+    /// Returns the docking state automation shows: the name of the arrangement in force, if it is that of a feature, the layout, the registered windows, the
+    /// active and slid-out ones, and the size that the slid-out one was resized to. A title that not everybody may read is replaced by the short one, whoever
+    /// reads.
     pub fn to_json(&self) -> Value {
         json!({
+            "arrangement": self.arrangement().map(|arrangement| arrangement.name),
             "layout": self.layout.to_json(),
             "toolWindows": self.tool_windows.iter().map(|(id, tool_window)| json!({
                 "id": id.as_str(),
@@ -612,7 +753,10 @@ impl DockingService {
     }
 
     /// Asks for the focus to move to the tool window `id`; the user works in it from now on, with or without a window.
-    fn request_focus(id: ToolWindowId, context: &mut Context<'_, Self>) {
+    fn request_focus(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) {
+        if let Some(group) = self.layout.group_of(id) {
+            self.opening_behind.remove(&group.id);
+        }
         ToolWindowInUse::enter(context, id);
         TextFieldInUse::leave(context);
         context.emit(DockingEvent::FocusRequested(id));
@@ -622,6 +766,11 @@ impl DockingService {
     fn registered(&self, id: ToolWindowId) -> Result<&RegisteredToolWindow, DockingError> {
         self.tool_windows.get(&id).ok_or_else(|| DockingError::UnknownToolWindow { id: id.to_string() })
     }
+}
+
+/// Returns the floating group of `layout` that holds `id`, or `None` while it is in the main window.
+fn floating_group_of(layout: &DockLayout, id: ToolWindowId) -> Option<GroupId> {
+    layout.group_of(id).filter(|_| layout.is_floating(id)).map(|group| group.id)
 }
 
 /// Puts the tool window `id` at its default place in `layout`, unless it is closed at first: such a window gets its place when it is shown.

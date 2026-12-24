@@ -140,4 +140,13 @@ impl DockNode {
             Self::Split(split) => split.children.iter().flat_map(|child| child.node.groups()).collect(),
         }
     }
+
+    /// Returns every group in this subtree, depth first, for changing it.
+    pub(crate) fn groups_mut(&mut self) -> Vec<&mut ToolWindowGroup> {
+        match self {
+            Self::DocumentWell => Vec::new(),
+            Self::Group(group) => vec![group],
+            Self::Split(split) => split.children.iter_mut().flat_map(|child| child.node.groups_mut()).collect(),
+        }
+    }
 }

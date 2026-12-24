@@ -278,6 +278,40 @@ impl DockLayout {
         self.select(id);
     }
 
+    /// Opens `id` as [`Self::show`] does, but behind the tab that its group shows, so that whatever can be seen still can (DOCK-064).
+    pub(crate) fn show_behind(&mut self, id: ToolWindowId, default_place: DefaultPlace) {
+        let in_view: BTreeSet<ToolWindowId> = self.all_groups().into_iter().filter_map(|group| self.shown_window(group)).collect();
+        self.show(id, default_place);
+        let covered = self.group_of(id).and_then(|group| group.windows.iter().copied().find(|window| *window != id && in_view.contains(window)));
+        if let Some(window) = covered {
+            self.select(window);
+        }
+    }
+
+    /// Gives the groups numbers that no group of `before` has, whose place this layout takes. A floating group that is at the same place in both keeps the
+    /// number that it has in `before`, so that its window stays (DOCK-064).
+    pub(crate) fn renumber_after(&mut self, before: &Self) {
+        let mut next = self.next_group.max(before.next_group);
+        let mut numbers: BTreeMap<GroupId, GroupId> = BTreeMap::new();
+        for floating in &mut self.floating {
+            let is_same =
+                |other: &&FloatingGroup| other.group.windows == floating.group.windows && other.bounds == floating.bounds && other.monitor == floating.monitor;
+            if let Some(same) = before.floating.iter().find(is_same) {
+                numbers.insert(floating.group.id, same.group.id);
+            }
+        }
+        for group in self.root.groups_mut().into_iter().chain(self.floating.iter_mut().map(|floating| &mut floating.group)) {
+            group.id = *numbers.entry(group.id).or_insert_with(|| {
+                let number = GroupId(next);
+                next = next.saturating_add(1);
+                number
+            });
+        }
+        self.next_group = next;
+        self.previous_group = mem::take(&mut self.previous_group).into_iter().filter_map(|(id, left)| Some((id, *numbers.get(&left)?))).collect();
+        self.new_below_documents = self.new_below_documents.and_then(|group| numbers.get(&group).copied());
+    }
+
     /// Closes `id`. It keeps its place, so [`Self::show`] puts it back there.
     ///
     /// # Errors

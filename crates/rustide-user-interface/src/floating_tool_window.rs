@@ -28,6 +28,8 @@ pub struct FloatingToolWindow {
     group: GroupId,
     /// The open window position menu and its subscription.
     position_menu: Option<(Entity<MenuPopup>, Subscription)>,
+    /// The arrangement that is drawn, as the number of switches up to it.
+    switch_count: usize,
     /// Records which tool window gets the focus in this window.
     focus_watch: ToolWindowFocusWatch,
     /// What held the focus of this window last.
@@ -55,6 +57,7 @@ impl FloatingToolWindow {
         let subscriptions = vec![
             context.observe_in(&docking, window, |this, docking, window, context| {
                 this.focus_watch.watch(&docking, window, context);
+                this.follow_arrangement(window, context);
                 context.notify();
             }),
             context.subscribe_in(&docking, window, |this, _, event: &DockingEvent, window, context| match *event {
@@ -83,10 +86,12 @@ impl FloatingToolWindow {
         let mut focus_watch = ToolWindowFocusWatch::default();
         focus_watch.watch(&docking, window, context);
         let opens_in_front = docking.read(context).takes_focus_when_opened(group);
+        let switch_count = docking.read(context).switch_count();
         let floating = Self {
             docking,
             group,
             position_menu: None,
+            switch_count,
             focus_watch,
             focus_holder: FocusHolder::default(),
             last_bounds: Some(window.bounds()),
@@ -98,6 +103,18 @@ impl FloatingToolWindow {
             floating.focus_shown(window, context);
         }
         floating
+    }
+
+    /// Closes the window position menu when another arrangement is in force, in which its tool window may be elsewhere (DOCK-064).
+    fn follow_arrangement(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let switch_count = self.docking.read(context).switch_count();
+        if self.switch_count == switch_count {
+            return;
+        }
+        self.switch_count = switch_count;
+        if let Some((popup, _)) = &self.position_menu {
+            popup.clone().update(context, |menu, menu_context| menu.dismiss(window, menu_context));
+        }
     }
 
     /// Takes note that Rustide itself moves the window, which is no change of its place in the layout (DOCK-051).

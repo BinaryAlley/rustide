@@ -180,6 +180,10 @@ pub struct DockArea {
     floating_windows: BTreeMap<GroupId, OpenFloatingWindow>,
     /// The floating groups whose windows are being opened.
     opening: BTreeSet<GroupId>,
+    /// The arrangement that is drawn, as the number of switches up to it.
+    switch_count: usize,
+    /// The floating group whose drag was ended here while the system goes on with it, until the system says that it is over.
+    abandoned_drag: Option<GroupId>,
     /// Records which tool window gets the focus in the main window.
     focus_watch: ToolWindowFocusWatch,
     /// The subscriptions that keep the area up to date.
@@ -199,6 +203,7 @@ impl DockArea {
         let subscriptions = vec![
             context.observe_in(&docking, window, |this, docking, window, context| {
                 this.focus_watch.watch(&docking, window, context);
+                this.follow_arrangement(window, context);
                 this.sync_floating_windows(context);
                 this.end_outdated_splitter_drag(context);
                 context.notify();
@@ -211,6 +216,7 @@ impl DockArea {
         ];
         let mut focus_watch = ToolWindowFocusWatch::default();
         focus_watch.watch(&docking, window, context);
+        let switch_count = docking.read(context).switch_count();
         let mut area = Self {
             main_window: window.window_handle(),
             docking,
@@ -220,6 +226,8 @@ impl DockArea {
             position_menu: None,
             floating_windows: BTreeMap::new(),
             opening: BTreeSet::new(),
+            switch_count,
+            abandoned_drag: None,
             focus_watch,
             _subscriptions: subscriptions,
         };
@@ -261,6 +269,23 @@ impl DockArea {
         });
         self.position_menu = Some((popup, subscription));
         context.notify();
+    }
+
+    /// Ends every drag without a change and closes the window position menu when another arrangement is in force: what they act on may be gone (DOCK-064).
+    fn follow_arrangement(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
+        let switch_count = self.docking.read(context).switch_count();
+        if self.switch_count == switch_count {
+            return;
+        }
+        self.switch_count = switch_count;
+        if let Some(Drag::Floating { group, .. }) = self.drag {
+            self.abandoned_drag = Some(group);
+            self.end_floating_drag(context);
+        }
+        self.drag_cancelled(context);
+        if let Some((popup, _)) = &self.position_menu {
+            popup.clone().update(context, |menu, menu_context| menu.dismiss(window, menu_context));
+        }
     }
 
     /// Opens a window for every floating group that has none and an open window, and closes the windows of groups
@@ -450,6 +475,12 @@ impl DockArea {
     /// Follows a move of the window of the floating group `group` (DOCK-055): shows the guides over the main window, and docks the whole group when it is let
     /// go on one.
     pub fn floating_window_moved(&mut self, group: GroupId, step: FloatingMove, context: &mut Context<'_, Self>) {
+        if self.abandoned_drag == Some(group) {
+            if matches!(step, FloatingMove::Ended { .. } | FloatingMove::Cancelled) {
+                self.abandoned_drag = None;
+            }
+            return;
+        }
         if !self.floats(group, context) {
             return;
         }

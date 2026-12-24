@@ -56,7 +56,7 @@ fn dock_at_left(shell: &LayoutShell, tool: Tool) {
 }
 
 /// Lets `tool` float at `x` with a size of its own.
-fn float(shell: &LayoutShell, tool: Tool, x: i32) {
+pub(crate) fn float(shell: &LayoutShell, tool: Tool, x: i32) {
     shell.run(FLOAT, tool, &[("x", &x.to_string()), ("y", "210"), ("width", "700"), ("height", "610")]);
 }
 
@@ -121,7 +121,7 @@ fn left_of(shell: &LayoutShell, tool: Tool) -> Option<String> {
 }
 
 /// Draws the tool windows of `shell` in a main window. Returns the windows of the floating ones.
-fn draw(shell: &mut LayoutShell) -> Vec<AnyWindowHandle> {
+pub(crate) fn draw(shell: &mut LayoutShell) -> Vec<AnyWindowHandle> {
     let docking = shell.docking.clone();
     let (_area, window) =
         shell.context.add_window_view(move |window, area_context| DockArea::new(docking, area_context.new(|_| DocumentWell::new()), window, area_context));

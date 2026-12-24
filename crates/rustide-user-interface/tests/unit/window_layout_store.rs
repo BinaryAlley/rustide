@@ -1,6 +1,6 @@
 //! Unit tests for [`WindowLayoutStore`], for what depends on how long reading the file takes.
 
-use std::{fs, path::Path, time::Duration};
+use std::{collections::BTreeMap, fs, path::Path, time::Duration};
 
 use gpui::{App, AppContext as _, Context, DisplayId, Entity, FocusHandle, Focusable, IntoElement, Render, Task, TestAppContext, Window, div, px, size};
 use rustide_workspace::WindowLayoutFile;
@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 
 use super::{MAIN_WINDOW, READING_PATIENCE, StoredLayout, WRITE_DELAY, WindowLayoutStore};
 use crate::{
-    DockSide, DockingService, ToolWindowEntry, ToolWindowId, stored_main_window::StoredMainWindow, stored_tool_windows::StoredToolWindows, tool_window,
-    window_placing::Placing,
+    DockSide, DockingService, ToolWindowArrangement, ToolWindowEntry, ToolWindowId, stored_main_window::StoredMainWindow,
+    stored_tool_windows::StoredToolWindows, tool_window, window_placing::Placing,
 };
 
 /// The tool window of the tests.
@@ -120,6 +120,46 @@ fn take_over_when_a_change_was_written_and_taken_back_should_use_and_write_the_s
     assert_eq!((toggled.0, toggled.3), (Ok(()), Ok(())));
     assert_eq!(side(&docking, &context), Some(DockSide::Left));
     assert_eq!(file.pointer("/toolWindows/docked/children/0/node/windows"), Some(&json!(["explorer"])));
+}
+
+/// Covers DOCK-064 with DOCK-054: while the file is still being read, nobody knows which arrangements are in it, so none is written that would replace them.
+/// Once it was read, the ones that it has are kept, and the one that is in use already replaces its own.
+#[test]
+fn take_over_when_an_arrangement_was_used_before_should_write_it_beside_the_stored_ones() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let context = TestAppContext::single();
+    let (docking, store) = endlessly_reading(folder.path(), &context);
+    let debugging = ToolWindowArrangement { name: "debugging", opens: &[] };
+    let closed = context.update(|app| {
+        docking.update(app, |service, docking_context| {
+            service.use_arrangement(debugging, docking_context);
+            service.close(EXPLORER, docking_context)
+        })
+    });
+    let file =
+        || -> Value { fs::read(folder.path().join("window-layout.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default() };
+    let pass = || {
+        context.run_until_parked();
+        context.executor().advance_clock(WRITE_DELAY);
+        context.run_until_parked();
+    };
+    pass();
+    let before = file();
+
+    // Act
+    let [comparing, stale] = [at_the_left(), at_the_left()].map(|stored| stored.ok().and_then(|layout| layout.tool_windows).expect("the layout can be"));
+    let arrangements = BTreeMap::from([("comparing".to_owned(), comparing), ("debugging".to_owned(), stale)]);
+    let stored = StoredLayout { arrangements, ..StoredLayout::default() };
+    context.update(|app| store.update(app, |layout, store_context| layout.take_over(stored, store_context)));
+    pass();
+
+    // Assert
+    let after = file();
+    assert_eq!((closed, before.get("toolWindowArrangements")), (Ok(()), None), "{before}");
+    assert_eq!(after.pointer("/toolWindowArrangements/debugging/closed"), Some(&json!(["explorer"])), "{after}");
+    assert_eq!(after.pointer("/toolWindowArrangements/comparing/docked/children/0/node/windows"), Some(&json!(["explorer"])), "{after}");
+    assert_eq!(after.get("toolWindows"), None, "the usual one has not changed");
 }
 
 /// Covers MAINWIN-051 with DOCK-054: the main window opens where it was if that was read in time, and as at the first start otherwise.
