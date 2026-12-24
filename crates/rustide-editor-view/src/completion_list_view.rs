@@ -6,7 +6,7 @@
 //! dropping the task, when its answer is no longer needed, cancels the request (AGENTS.md rule 26). Every answer is
 //! moved to the current text before it is used, or dropped when it cannot be (AGENTS.md rule 25).
 
-use std::{borrow::Cow, ops::Range, time::Duration};
+use std::{borrow::Cow, cell::Cell, ops::Range, rc::Rc, time::Duration};
 
 use gpui::{App, Context, Global, Task};
 use rustide_commands::{CommandArguments, CommandError};
@@ -77,6 +77,20 @@ struct OpenList {
     session: CompletionSession,
     /// Where the word being completed starts.
     word: WordStart,
+    /// How wide the list has been drawn since it opened, as it is at 100% zoom (COMPLETION-104).
+    width: Rc<Cell<f32>>,
+}
+
+/// What the completion list is drawn from.
+pub(crate) struct CompletionDrawing<'view> {
+    /// The open list's model.
+    pub(crate) session: &'view CompletionSession,
+    /// The range of the word being completed.
+    pub(crate) word: Range<ByteOffset>,
+    /// The selected item's description, once it is known.
+    pub(crate) description: Option<&'view CompletionDescription>,
+    /// How wide the list has been drawn since it opened, as it is at 100% zoom. Drawing it writes this.
+    pub(crate) width: &'view Rc<Cell<f32>>,
 }
 
 /// A list asked for and not yet given.
@@ -316,7 +330,7 @@ impl EditorView {
             }
             return;
         }
-        self.completion.open = Some(OpenList { session, word });
+        self.completion.open = Some(OpenList { session, word, width: Rc::default() });
         self.close_information(context);
         self.refresh_description(context);
         context.notify();
@@ -570,11 +584,11 @@ impl EditorView {
         })
     }
 
-    /// Returns the open list's model, its word's range and the selected item's description, for drawing it.
-    pub(crate) fn completion_for_drawing(&self) -> Option<(&CompletionSession, Range<ByteOffset>, Option<&CompletionDescription>)> {
+    /// Returns what the open list is drawn from.
+    pub(crate) fn completion_for_drawing(&self) -> Option<CompletionDrawing<'_>> {
         let open = self.completion.open.as_ref()?;
-        let range = self.word_range(open.word)?;
-        Some((&open.session, range, self.completion.description.as_ref()))
+        let word = self.word_range(open.word)?;
+        Some(CompletionDrawing { session: &open.session, word, description: self.completion.description.as_ref(), width: &open.width })
     }
 }
 

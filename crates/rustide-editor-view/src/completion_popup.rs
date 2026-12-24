@@ -1,18 +1,18 @@
 //! Drawing the completion list under the word being completed (COMPLETION-100 to COMPLETION-164): its rows, its
 //! filter bar and the selected item's description. Pointer input runs the list's commands, as the keys do (rule 22).
 
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
 use gpui::{
-    Anchor, AnyElement, App, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Point,
-    ScrollDelta, ScrollEvent, SharedString, Styled as _, StyledText, Window, anchored, deferred, div, point, px,
+    AnyElement, App, AvailableSpace, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, ParentElement as _,
+    Pixels, Point, ScrollDelta, ScrollEvent, SharedString, Size, Styled as _, StyledText, Window, canvas, deferred, div, point, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_editor::{COMPLETION_PAGE_ROWS, CompletionSelection, CompletionSession, ShownItem, visual_column};
 use rustide_language::{Accessibility, CompletionDescription, CompletionItem, CompletionItemKind};
 use rustide_text::ByteOffset;
 use rustide_theme::Theme;
-use rustide_user_interface::{CommandDispatcher, icon, to_color, to_pixels};
+use rustide_user_interface::{CommandDispatcher, icon_of_size, to_color, to_pixels};
 
 use crate::{
     EditorView,
@@ -30,57 +30,97 @@ pub(crate) const POPUP_PRIORITY: usize = 4;
 /// How visible the glyph of a filter button is while no item of its kind matches (COMPLETION-161).
 const DIMMED_OPACITY: f32 = 0.4;
 
+/// Where the word being completed is in the window, which the list is placed by (COMPLETION-101, COMPLETION-102).
+#[derive(Debug, Clone, Copy)]
+struct WordPlace {
+    /// The left edge of the word's first character.
+    left: Pixels,
+    /// The top edge of the word's line.
+    line_top: Pixels,
+    /// The bottom edge of the word's line.
+    line_bottom: Pixels,
+    /// The bottom edge of the editor's text area.
+    editor_bottom: Pixels,
+}
+
+impl WordPlace {
+    /// Returns where the top left corner of a list as large as `list` goes in a window as large as `window`: at the word's left edge, `gap` below its line, or
+    /// directly above the line when there is no room below it in the editor. Only as far as the window needs, the list is moved to the left and up.
+    fn list_origin(&self, list: Size<Pixels>, gap: Pixels, window: Size<Pixels>) -> Point<Pixels> {
+        let (below, above) = (self.line_bottom + gap, self.line_top - list.height);
+        let top = if below + list.height > self.editor_bottom && above >= px(0.0) { above } else { below.min(window.height - list.height).max(px(0.0)) };
+        point(self.left.min(window.width - list.width).max(px(0.0)), top)
+    }
+}
+
 impl EditorView {
-    /// Returns the completion list, placed under the start of the word being completed, or `None` while no list is
-    /// open or before the editor has been drawn.
+    /// Returns the completion list with the description of its selected item, placed at the word being completed and as large as the text is zoomed
+    /// (COMPLETION-109), or `None` while no list is open or before the editor has been drawn.
     pub(crate) fn render_completion_list(&self, theme: &Theme, window: &Window) -> Option<AnyElement> {
-        let (session, range, description) = self.completion_for_drawing()?;
-        let (origin, corner) = self.list_origin(range.start, list_height(session, theme), theme, window)?;
-        let metrics = &theme.metrics;
-        let list = div()
+        let drawing = self.completion_for_drawing()?;
+        let word = self.place_of_word(drawing.word.start)?;
+        let scale = self.geometry?.scale;
+        let theme = theme.clone().over_text_at(scale);
+        let session = drawing.session;
+        let room = window.viewport_size();
+        // The rows shown so far have decided the least width. It is kept as it is at 100%, so that it is right after another zoom too (COMPLETION-104).
+        let widest = Rc::clone(drawing.width);
+        let mut list = div()
+            .debug_selector(|| "completion-list".to_owned())
+            // The list takes the pointer from the editor beneath it, so a click on it does not move the caret.
+            .occlude()
             .flex()
             .flex_col()
+            .min_w(px(widest.get() * scale))
+            .max_w(room.width)
             .bg(to_color(theme.colors.completion_list_fill))
-            .border(to_pixels(metrics.completion_border_width))
+            .border(to_pixels(theme.metrics.completion_border_width))
             .border_color(to_color(theme.colors.completion_list_border))
             .font_family(theme.fonts.user_interface_family)
             .text_size(to_pixels(theme.fonts.user_interface_size))
-            .children(session.typed_text_row().map(|typed| typed_text_row(typed, session.selection(), theme)))
-            .child(rows(session, theme, window))
-            .child(filter_bar(session, theme, window));
-        // The list takes the pointer from the editor beneath it, so a click on it does not move the caret.
-        let panel = div().occlude().flex().items_start().child(list).children(description.map(|shown| description_box(shown, theme)));
-        Some(deferred(anchored().anchor(corner).position(origin).snap_to_window().child(panel)).with_priority(POPUP_PRIORITY).into_any_element())
+            .children(session.typed_text_row().map(|typed| typed_text_row(typed, session.selection(), &theme)))
+            .child(rows(session, &theme, window))
+            .child(filter_bar(session, &theme, window))
+            .into_any_element();
+        let mut description = drawing.description.map(|shown| description_box(shown, &theme));
+        let gap = to_pixels(theme.metrics.completion_gap_below_line);
+        let placed = canvas(
+            move |_, prepaint_window, app| {
+                let largest = Size::new(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+                let taken = list.layout_as_root(largest, prepaint_window, app);
+                widest.set(widest.get().max(f32::from(taken.width) / scale));
+                let origin = word.list_origin(taken, gap, room);
+                list.prepaint_at(origin, prepaint_window, app);
+                if let Some(element) = &mut description {
+                    element.layout_as_root(largest, prepaint_window, app);
+                    element.prepaint_at(point(origin.x + taken.width, origin.y), prepaint_window, app);
+                }
+                (list, description)
+            },
+            |_, (mut drawn_list, drawn_description), paint_window, app| {
+                drawn_list.paint(paint_window, app);
+                if let Some(mut element) = drawn_description {
+                    element.paint(paint_window, app);
+                }
+            },
+        );
+        Some(deferred(placed.absolute().size_0()).with_priority(POPUP_PRIORITY).into_any_element())
     }
 
-    /// Returns where the list goes and which of its corners is there: its top left corner under the word's line, with
-    /// the item names lined up with the word's start, or its bottom left corner above the line when a list `height`
-    /// tall does not fit below it in the window (COMPLETION-101, COMPLETION-102).
-    fn list_origin(&self, word_start: ByteOffset, height: f32, theme: &Theme, window: &Window) -> Option<(Point<Pixels>, Anchor)> {
+    /// Returns where the word that starts at `word_start` is in the window, or `None` before the editor has been drawn.
+    fn place_of_word(&self, word_start: ByteOffset) -> Option<WordPlace> {
         let (model, geometry, bounds) = (self.model()?, self.geometry?, self.text_bounds.get()?);
         let snapshot = model.snapshot();
         let row = model.outlining().display_map().row_of_line(snapshot.line_of(word_start));
         let column = to_float(visual_column(&snapshot, word_start, model.settings().tab_size));
-        let metrics = &theme.metrics;
-        let name_inset = metrics.completion_border_width.get() + metrics.completion_icon_column_width.get() + metrics.completion_text_inset.get();
-        let left = geometry.x_of_column(column, self.scroll_left) - name_inset;
         let line_top = bounds.origin.y + px(self.y_of_row(&geometry, row));
-        let gap = px(metrics.completion_gap_below_line.get());
-        let below = line_top + px(geometry.line_height) + gap;
-        let left = bounds.origin.x + px(left.max(0.0));
-        if below + px(height) > window.viewport_size().height && line_top - gap - px(height) >= px(0.0) {
-            return Some((point(left, line_top - gap), Anchor::BottomLeft));
-        }
-        Some((point(left, below), Anchor::TopLeft))
+        Some(WordPlace {
+            left: bounds.origin.x + px(geometry.x_of_column(column, self.scroll_left)),
+            line_top,
+            line_bottom: line_top + px(geometry.line_height),
+            editor_bottom: bounds.bottom(),
+        })
     }
-}
-
-/// Returns how tall the list is: its rows in view, its typed text row in suggestion mode, its filter bar and borders.
-fn list_height(session: &CompletionSession, theme: &Theme) -> f32 {
-    let metrics = &theme.metrics;
-    let rows = (to_float(session.shown_items().len()) * metrics.completion_row_height.get()).min(metrics.completion_rows_max_height.get());
-    let typed_text_row = if session.typed_text_row().is_some() { metrics.completion_row_height.get() } else { 0.0 };
-    rows + typed_text_row + metrics.completion_filter_bar_height.get() + metrics.completion_border_width.get() * 3.0
 }
 
 /// Returns the rows in view, with the scroll bar when the list scrolls (COMPLETION-103, COMPLETION-106).
@@ -93,13 +133,14 @@ fn rows(session: &CompletionSession, theme: &Theme, window: &Window) -> AnyEleme
     let height = (to_float(shown.len()) * row_height).min(metrics.completion_rows_max_height.get());
     let selected = session.selection();
     let column = div()
-        .flex_1()
+        .flex_grow_1()
+        .min_w_0()
         .flex()
         .flex_col()
         .children(visible.filter_map(|(index, shown_item)| session.item(shown_item).map(|item| row(index, item, shown_item, selected, theme, window))));
     let scroll_bar = (shown.len() > COMPLETION_PAGE_ROWS).then(|| {
         let (thumb_top, thumb_height) = row_thumb(first, shown.len(), COMPLETION_PAGE_ROWS, height, row_height / 2.0);
-        div().w(to_pixels(metrics.completion_scroll_bar_width)).h_full().relative().child(
+        div().flex_none().w(to_pixels(metrics.completion_scroll_bar_width)).h_full().relative().child(
             div()
                 .absolute()
                 .top(px(thumb_top))
@@ -138,20 +179,22 @@ fn row(index: usize, item: &CompletionItem, shown: &ShownItem, selected: Option<
     let is_soft = selected == Some(CompletionSelection::Soft(index));
     let text_color = if is_full { colors.completion_selected_item_text } else { colors.completion_item_text };
     let bold = HighlightStyle { font_weight: Some(FontWeight::BOLD), ..HighlightStyle::default() };
+    let text_inset = to_pixels(metrics.completion_text_inset);
     let name = format!("{}{}", item.display_text, item.display_suffix);
     let highlights: Vec<(Range<usize>, HighlightStyle)> =
         shown.matched_ranges.iter().filter(|range| range.end <= item.display_text.len()).map(|range| (range.clone(), bold)).collect();
     let mut element = div()
         .id(("completion-row", index))
         .debug_selector(move || format!("completion-row-{index}"))
+        .flex_none()
         .h(to_pixels(metrics.completion_row_height))
         .flex()
         .items_center()
         .text_color(to_color(text_color))
         .child(symbol_icon(item.kind, item.accessibility, theme, window))
-        .child(div().pl(to_pixels(metrics.completion_text_inset)).flex_1().whitespace_nowrap().child(StyledText::new(name).with_highlights(highlights)))
+        .child(div().px(text_inset).flex_none().flex_grow_1().whitespace_nowrap().child(StyledText::new(name).with_highlights(highlights)))
         .children((!item.secondary_text.is_empty()).then(|| {
-            div().px(to_pixels(metrics.completion_text_inset)).text_color(to_color(colors.completion_secondary_text)).child(item.secondary_text.clone())
+            div().px(text_inset).flex_none().whitespace_nowrap().text_color(to_color(colors.completion_secondary_text)).child(item.secondary_text.clone())
         }))
         .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, app| {
             let id = if event.click_count >= 2 { "completion.commit-item" } else { "completion.select-item" };
@@ -178,15 +221,17 @@ pub(crate) const fn overlay_icon(accessibility: Accessibility) -> Option<&'stati
 /// Returns the icon of `kind`, with `accessibility` drawn over it (COMPLETION-120, COMPLETION-121, SYMINFO-010).
 pub(crate) fn symbol_icon(kind: CompletionItemKind, accessibility: Accessibility, theme: &Theme, window: &Window) -> AnyElement {
     let overlay = overlay_icon(accessibility);
+    let drawn = |name| icon_of_size(name, theme.metrics.completion_icon_size, window);
     div()
+        .flex_none()
         .w(to_pixels(theme.metrics.completion_icon_column_width))
         .h_full()
         .flex()
         .items_center()
         .justify_center()
         .relative()
-        .children(icon_name(kind).map(|name| icon(name, window)))
-        .children(overlay.map(|name| div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(icon(name, window))))
+        .children(icon_name(kind).map(drawn))
+        .children(overlay.map(|name| div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(drawn(name))))
         .into_any_element()
 }
 
@@ -226,7 +271,7 @@ fn filter_bar(session: &CompletionSession, theme: &Theme, window: &Window) -> An
             .flex()
             .items_center()
             .justify_center()
-            .child(icon("completion-expander", window))
+            .child(icon_of_size("completion-expander", metrics.completion_icon_size, window))
             .on_mouse_down(MouseButton::Left, |_, _, app| run_list_command(app, CommandId::new("completion.toggle-expander"), &CommandArguments::default()));
         if session.is_expander_filled() {
             button = button.bg(to_color(colors.completion_expander_on_fill));
@@ -249,7 +294,7 @@ fn filter_bar(session: &CompletionSession, theme: &Theme, window: &Window) -> An
             .items_center()
             .justify_center()
             .hover(|style| style.bg(to_color(colors.completion_filter_button_hover_fill)))
-            .child(icon(name, window))
+            .child(icon_of_size(name, metrics.completion_icon_size, window))
             .on_mouse_down(MouseButton::Left, move |_, _, app| run_list_command(app, command, &CommandArguments::default()));
         if button.is_on {
             element = element.bg(to_color(colors.completion_filter_button_on_fill));
@@ -261,7 +306,9 @@ fn filter_bar(session: &CompletionSession, theme: &Theme, window: &Window) -> An
     });
     div()
         .debug_selector(|| "completion-filter-bar".to_owned())
-        .h(to_pixels(metrics.completion_filter_bar_height))
+        // The bar's height is that below its line (COMPLETION-160).
+        .h(px(metrics.completion_filter_bar_height.get() + metrics.completion_border_width.get()))
+        .flex_none()
         .flex()
         .items_center()
         .gap(gap)

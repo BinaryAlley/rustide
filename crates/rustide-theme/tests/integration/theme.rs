@@ -1,6 +1,6 @@
 //! Integration tests for [`Theme`].
 
-use rustide_theme::{LogicalPixels, Theme, ThemeColor};
+use rustide_theme::{LogicalPixels, Theme, ThemeColor, ThemeMetrics};
 
 #[test]
 fn dark_when_called_should_return_the_same_theme_every_time() {
@@ -108,6 +108,44 @@ fn over_text_at_when_given_a_factor_should_scale_only_what_the_box_is_drawn_with
         assert_eq!(zoomed.colors, plain.colors, "{factor}");
     }
     assert_eq!(Theme::dark().over_text_at(1.0), plain);
+}
+
+/// Covers COMPLETION-109: all sizes of the completion list and its description box follow the zoom, in whole pixels, with 8½ rows at each.
+#[test]
+fn over_text_at_when_given_a_factor_should_scale_the_completion_list_in_whole_pixels() {
+    // Arrange
+    let plain = Theme::dark().metrics;
+
+    for factor in [0.2, 0.9, 1.0, 1.35, 2.0, 4.0] {
+        // Act
+        let zoomed = Theme::dark().over_text_at(factor).metrics;
+
+        // Assert
+        let sizes = |metrics: &ThemeMetrics| {
+            [
+                metrics.completion_row_height,
+                metrics.completion_border_width,
+                metrics.completion_icon_column_width,
+                metrics.completion_icon_size,
+                metrics.completion_text_inset,
+                metrics.completion_gap_below_line,
+                metrics.completion_scroll_bar_width,
+                metrics.completion_scroll_thumb_width,
+                metrics.completion_filter_bar_height,
+                metrics.completion_filter_button_size,
+                metrics.completion_filter_button_pitch,
+                metrics.completion_expander_separator_width,
+                metrics.completion_typed_text_line_width,
+                metrics.completion_description_padding_left,
+                metrics.completion_description_padding_top,
+                metrics.completion_description_padding_right,
+                metrics.completion_description_line_height,
+            ]
+        };
+        assert_eq!(sizes(&zoomed), sizes(&plain).map(|size| LogicalPixels::new((size.get() * factor).round().max(1.0))), "{factor}");
+        let rows = |metrics: &ThemeMetrics| metrics.completion_rows_max_height.get() / metrics.completion_row_height.get();
+        assert!((rows(&zoomed) - rows(&plain)).abs() < 0.01, "{factor}: {} rows", rows(&zoomed));
+    }
 }
 
 /// Covers THEMEDARK-062 and THEMEDARK-335: the navigation bar's boxes and its drop-down lists.

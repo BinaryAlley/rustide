@@ -24,7 +24,7 @@ impl Theme {
     }
 
     /// Returns the theme for a box that lies over a text whose zoom makes it `factor` times as large, and for the lists of that box: they grow and shrink with
-    /// the text (QUICKFIND-039). Borders keep their width.
+    /// the text (QUICKFIND-039). Borders keep their width, but for those of the completion list (COMPLETION-109).
     #[must_use]
     pub fn over_text_at(mut self, factor: f32) -> Self {
         self.metrics = self.metrics.over_text_at(factor);

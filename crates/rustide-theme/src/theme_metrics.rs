@@ -1184,7 +1184,7 @@ pub struct ThemeMetrics {
 
 impl ThemeMetrics {
     /// Returns the metrics with everything `factor` times as large that the box over the editor, its lists, its menu and its tooltips are drawn with
-    /// (QUICKFIND-039). How wide the box is stays the width at 100%.
+    /// (QUICKFIND-039), and the completion list (COMPLETION-109). How wide the box is stays the width at 100%.
     pub(crate) fn over_text_at(mut self, factor: f32) -> Self {
         for size in [
             &mut self.find_box_gap,
@@ -1224,7 +1224,37 @@ impl ThemeMetrics {
         ] {
             *size = LogicalPixels::new(size.get() * factor);
         }
+        self.scale_completion_list(factor);
         self.zoom_factor *= factor;
         self
+    }
+
+    /// Makes everything `factor` times as large that the completion list and its description box are drawn with, their borders too (COMPLETION-109). Like
+    /// the rows of the editor beneath, each length stays a whole number of pixels, so the most rows in view are measured in the rows as they are then.
+    fn scale_completion_list(&mut self, factor: f32) {
+        let rows_in_view = |metrics: &Self, row_height: f32| metrics.completion_rows_max_height.get() * row_height / metrics.completion_row_height.get();
+        let whole = |size: LogicalPixels| LogicalPixels::new((size.get() * factor).round().max(1.0));
+        self.completion_rows_max_height = LogicalPixels::new(rows_in_view(self, whole(self.completion_row_height).get()));
+        for size in [
+            &mut self.completion_row_height,
+            &mut self.completion_border_width,
+            &mut self.completion_icon_column_width,
+            &mut self.completion_icon_size,
+            &mut self.completion_text_inset,
+            &mut self.completion_gap_below_line,
+            &mut self.completion_scroll_bar_width,
+            &mut self.completion_scroll_thumb_width,
+            &mut self.completion_filter_bar_height,
+            &mut self.completion_filter_button_size,
+            &mut self.completion_filter_button_pitch,
+            &mut self.completion_expander_separator_width,
+            &mut self.completion_typed_text_line_width,
+            &mut self.completion_description_padding_left,
+            &mut self.completion_description_padding_top,
+            &mut self.completion_description_padding_right,
+            &mut self.completion_description_line_height,
+        ] {
+            *size = whole(*size);
+        }
     }
 }

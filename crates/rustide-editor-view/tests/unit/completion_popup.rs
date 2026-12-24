@@ -5,7 +5,7 @@ use std::{fs, sync::Arc, time::Duration};
 
 use gpui::{
     AppContext as _, Bounds, Context, Entity, IntoElement, Modifiers, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render, ScrollDelta,
-    ScrollEvent, Styled as _, TestAppContext, TouchPhase, VisualTestContext, Window, div, point,
+    ScrollEvent, Styled as _, TestAppContext, TouchPhase, VisualTestContext, Window, div, point, px, size,
 };
 use rustide_commands::{CommandArguments, CommandId, CommandOutcome};
 use rustide_language::{
@@ -84,8 +84,26 @@ impl Shown {
             let (Some(model), Some(geometry), Some(bounds)) = (view.model(), view.geometry, view.text_bounds.get()) else { return Pixels::default() };
             let snapshot = model.snapshot();
             let row = model.outlining().display_map().row_of_line(snapshot.line_of(model.selection().head));
-            bounds.origin.y + gpui::px(geometry.y_of_row(row, view.scroll_top))
+            bounds.origin.y + px(geometry.y_of_row(row, view.scroll_top))
         })
+    }
+
+    /// Returns the left edge of the column `column` of the text in the window.
+    fn column_left(&mut self, column: u16) -> Pixels {
+        self.editor.read_with(&self.window, |view, _| {
+            let (Some(geometry), Some(bounds)) = (view.geometry, view.text_bounds.get()) else { return Pixels::default() };
+            bounds.origin.x + px(geometry.x_of_column(f32::from(column), view.scroll_left))
+        })
+    }
+
+    /// Returns the height of a line of the text.
+    fn line_height(&mut self) -> Pixels {
+        self.editor.read_with(&self.window, |view, _| view.geometry.map_or_else(Pixels::default, |geometry| px(geometry.line_height)))
+    }
+
+    /// Returns where the completion list was drawn last, which it was.
+    fn list_bounds(&mut self) -> Bounds<Pixels> {
+        self.bounds("completion-list").expect("the completion list is drawn")
     }
 
     /// Presses the left button in the middle of `bounds` with `click_count` clicks.
@@ -123,6 +141,13 @@ fn garden_items() -> Vec<CompletionItem> {
     items.push(named(&mut item_fixture, "Plenty", CompletionItemKind::Property, Accessibility::Internal, false));
     items.push(named(&mut item_fixture, "Planter", CompletionItemKind::Structure, Accessibility::Public, true));
     items
+}
+
+/// Returns twenty short methods, `A01` to `A20`, and one named `last_name`, which comes after them in the alphabet.
+fn numbered_items_and(last_name: &str) -> Vec<CompletionItem> {
+    let mut item_fixture = CompletionItemFixture::default();
+    let names = (1..=20).map(|number| format!("A{number:02}")).chain([last_name.to_owned()]);
+    names.map(|name| named(&mut item_fixture, &name, CompletionItemKind::Method, Accessibility::Public, false)).collect()
 }
 
 /// Opens `text` as a C# file served by a language service that offers `items` and describes the first, shows it in a
@@ -220,7 +245,7 @@ fn render_completion_list_when_the_selection_stays_still_should_draw_the_descrip
     // Assert
     let description = shown.bounds("completion-description").expect("the description is drawn");
     let first_row = shown.bounds("completion-row-0").expect("the first row is drawn");
-    assert!(description.left() >= first_row.right() - gpui::px(2.0), "the description is beside the list: {description:?} {first_row:?}");
+    assert!(description.left() >= first_row.right() - px(2.0), "the description is beside the list: {description:?} {first_row:?}");
 }
 
 #[test]
@@ -236,7 +261,7 @@ fn render_completion_list_when_the_mode_is_suggestion_should_draw_the_typed_text
     // Assert
     let typed = shown.bounds("completion-typed-text").expect("the typed text row is drawn");
     let first_row = shown.bounds("completion-row-0").expect("the first row is drawn");
-    assert!(typed.bottom() <= first_row.top() + gpui::px(1.0), "the typed text is above the rows");
+    assert!(typed.bottom() <= first_row.top() + px(1.0), "the typed text is above the rows");
 }
 
 #[test]
@@ -255,6 +280,157 @@ fn render_completion_list_when_the_line_is_at_the_bottom_of_the_window_should_op
     let last_row = shown.bounds("completion-row-8").expect("the last row in view is drawn");
     let line_top = shown.caret_line_top();
     assert!(last_row.bottom() <= line_top, "the list is above the line: {last_row:?} {line_top:?}");
+}
+
+/// Covers COMPLETION-101 and COMPLETION-102.
+#[test]
+fn render_completion_list_when_a_list_is_open_should_place_its_edges_at_the_word_and_its_line() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut shown = show(&mut context, GARDEN, body(), garden_items()).expect("the file opens");
+
+    // Act
+    shown.type_text("p");
+
+    // Assert
+    let list = shown.list_bounds();
+    let line_bottom = shown.caret_line_top() + shown.line_height();
+    let word_left = shown.column_left(8);
+    assert!((list.left() - word_left).abs() < px(1.0), "the list's edge is at the word's start: {:?} and {word_left:?}", list.left());
+    assert_eq!(list.top(), line_bottom + px(4.0), "4 px are between the line and the list");
+}
+
+/// Covers COMPLETION-102.
+#[test]
+fn render_completion_list_when_it_opens_above_the_line_should_touch_the_line() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut text = "        int field;\n".repeat(400);
+    let caret = text.len();
+    text.push_str("        \n");
+    let mut shown = show(&mut context, &text, caret + 8, garden_items()).expect("the file opens");
+
+    // Act
+    shown.type_text("p");
+
+    // Assert
+    assert_eq!(shown.list_bounds().bottom(), shown.caret_line_top());
+}
+
+/// Covers COMPLETION-102, COMPLETION-103, COMPLETION-105, COMPLETION-106, COMPLETION-107, COMPLETION-109 and COMPLETION-160: the sizes observed at 90%, 100%
+/// and 200%.
+#[test]
+fn render_completion_list_when_the_editor_is_zoomed_should_draw_all_of_it_as_large_as_the_zoom_says() {
+    // Arrange
+    let cases = [("90", 18.0, 182.0, 14.0, 22.0), ("100", 20.0, 202.0, 16.0, 24.0), ("200", 40.0, 404.0, 32.0, 48.0)];
+
+    for (percent, row_height, list_height, icon_side, button_side) in cases {
+        let mut context = TestAppContext::single();
+        let mut shown = show(&mut context, GARDEN, body(), garden_items()).expect("the file opens");
+        shown.window.simulate_resize(size(px(1_600.0), px(1_200.0)));
+        shown.run("editor.set-zoom", &[("percent", percent)]);
+
+        // Act
+        shown.type_text("p");
+
+        // Assert
+        let list = shown.list_bounds();
+        let row = shown.bounds("completion-row-0").expect("the first row is drawn");
+        let button = shown.bounds("completion.filter-methods").expect("the methods button is drawn");
+        let icon = shown.bounds("icon-completion-local").expect("the icon of a local is drawn");
+        assert_eq!(row.size.height, px(row_height), "{percent}%: a row");
+        assert!((list.size.height - px(list_height)).abs() <= px(1.0), "{percent}%: the list is {:?} tall", list.size.height);
+        assert_eq!(icon.size.height, px(icon_side), "{percent}%: an icon");
+        assert_eq!(button.size, size(px(button_side), px(button_side)), "{percent}%: a filter button");
+        assert!(shown.bounds("completion-row-8").is_some() && shown.bounds("completion-row-9").is_none(), "{percent}%: 8½ rows");
+    }
+}
+
+/// Covers COMPLETION-109: the texts grow with the zoom too, and an open list follows it.
+#[test]
+fn render_completion_list_when_the_zoom_changes_while_it_is_open_should_grow_with_it() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut shown = show(&mut context, GARDEN, body(), numbered_items_and(&"Z".repeat(40))).expect("the file opens");
+    shown.window.simulate_resize(size(px(1_600.0), px(1_200.0)));
+    shown.run("edit.complete-word", &[]);
+    shown.run("completion.select-previous", &[]);
+    shown.run("completion.select-next-page", &[]);
+    shown.run("completion.select-next-page", &[]);
+    shown.run("completion.select-next-page", &[]);
+    let before = shown.list_bounds();
+
+    // Act
+    shown.run("editor.set-zoom", &[("percent", "200")]);
+
+    // Assert
+    let after = shown.list_bounds();
+    assert!((after.size.width - before.size.width * 2.0).abs() <= px(4.0), "{before:?} became {after:?}");
+}
+
+/// Covers COMPLETION-104.
+#[test]
+fn render_completion_list_when_a_longer_name_comes_into_view_should_grow_and_stay_as_wide() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut shown = show(&mut context, GARDEN, body(), numbered_items_and(&"Z".repeat(60))).expect("the file opens");
+    shown.run("edit.complete-word", &[]);
+    let opened = shown.list_bounds().size.width;
+
+    // Act
+    shown.run("completion.scroll", &[("rows", "30")]);
+    let at_the_long_name = shown.list_bounds().size.width;
+    shown.run("completion.scroll", &[("rows", "-30")]);
+    let back_at_the_top = shown.list_bounds().size.width;
+    shown.type_text("A1");
+    let filtered = shown.list_bounds().size.width;
+    shown.run("completion.close", &[]);
+    shown.run("editor.insert-text", &[("text", " ")]);
+    shown.run("edit.complete-word", &[]);
+    let next_list = shown.list_bounds().size.width;
+
+    // Assert
+    assert!(at_the_long_name > opened * 2.0, "a name that is not in view yet does not count: {opened:?}, then {at_the_long_name:?}");
+    assert_eq!((back_at_the_top, filtered), (at_the_long_name, at_the_long_name), "the list only grows");
+    assert_eq!(next_list, opened, "the next list starts anew");
+}
+
+/// Covers COMPLETION-104: the filter bar is the least width.
+#[test]
+fn render_completion_list_when_the_names_are_short_should_be_as_wide_as_the_filter_bar() {
+    // Arrange
+    let kinds =
+        [CompletionItemKind::Class, CompletionItemKind::Structure, CompletionItemKind::Interface, CompletionItemKind::Method, CompletionItemKind::Keyword];
+    let mut item_fixture = CompletionItemFixture::default();
+    let items = kinds.map(|kind| named(&mut item_fixture, "a", kind, Accessibility::Public, false)).into();
+    let mut context = TestAppContext::single();
+    let mut shown = show(&mut context, GARDEN, body(), items).expect("the file opens");
+
+    // Act
+    shown.run("edit.complete-word", &[]);
+
+    // Assert
+    let list = shown.list_bounds();
+    let last_button = shown.bounds("completion.filter-keywords").expect("the last button is drawn");
+    assert!(last_button.right() < list.right(), "the buttons are inside the list: {last_button:?} in {list:?}");
+    assert!(list.right() - last_button.right() < last_button.size.width, "the list is no wider than its buttons need");
+}
+
+/// Covers COMPLETION-104.
+#[test]
+fn render_completion_list_when_a_name_is_longer_than_the_window_should_be_as_wide_as_the_window() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut shown = show(&mut context, GARDEN, body(), numbered_items_and(&"Z".repeat(2_000))).expect("the file opens");
+    shown.window.simulate_resize(size(px(900.0), px(700.0)));
+    shown.run("edit.complete-word", &[]);
+
+    // Act
+    shown.run("completion.scroll", &[("rows", "30")]);
+
+    // Assert
+    let list = shown.list_bounds();
+    assert_eq!((list.left(), list.right()), (px(0.0), px(900.0)));
 }
 
 #[test]
@@ -297,7 +473,7 @@ fn pointer_when_the_wheel_turns_over_the_rows_should_scroll_them_by_three() {
     let scrolled_down = shown.list().get("firstVisibleRow").cloned();
     shown.window.simulate_event(ScrollEvent {
         position: rows.center(),
-        delta: ScrollDelta::Pixels(point(gpui::px(0.0), gpui::px(60.0))),
+        delta: ScrollDelta::Pixels(point(px(0.0), px(60.0))),
         modifiers: Modifiers::none(),
         touch_phase: TouchPhase::Moved,
         ..ScrollEvent::default()

@@ -251,16 +251,21 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
 - **COMPLETION-102** — Vertical position: the list opens below the caret's line, its top outer edge 4 px below the
   bottom edge of the caret line box (observed). When it does not fit between the line and the bottom of the editor,
   it opens above the line instead, its bottom outer edge directly against the top edge of the caret line box (observed
-  near the bottom of the editor).
+  near the bottom of the editor, and at 200% zoom over the text). When there is no room above it either, it is below the
+  line, moved up only as far as Rustide's window needs (decision).
 - **COMPLETION-103** — Rows are 20 px tall. The list shows at most 8½ rows (171 px of rows) and scrolls beyond that;
   with fewer items it shows exactly as many rows as items (observed: list heights 202 px with 9 or more items, 191 px
   with 8, 151 px with 6, 111 px with 4).
-- **COMPLETION-104** — Width: the list is at least as wide as its filter bar and wide enough for its names and their
-  secondary text; it widens when items with secondary text appear while filtering (observed widths: 312 px with the
-  full general list and ten filter buttons, unchanged when filtering to fewer items; 360 px once items with namespaces
-  appeared; 144 px for a member list with four filter buttons; 150 px for `int.`; 71 px for an enum's four members
-  with one filter button). Very long secondary text may still be cut off at the right (observed once). The exact rule
-  is question 5.
+- **COMPLETION-104** — Width: the rows that have been on the screen since the list opened decide it, the partly visible
+  one too. The list is wide enough for the widest of them, its name and its secondary text, and at least as wide as its
+  filter bar. It only grows: scrolling back, filtering to fewer items or taking a letter away leaves it as wide as it was,
+  and the next list starts anew. *Revised (2026-12-24, observed, answer 5; before, the exact rule was open).* Observed
+  widths: 312 px with the full general list and ten filter buttons, unchanged when filtering to fewer items; 360 px once
+  items with namespaces appeared; 144 px for a member list with four filter buttons; 150 px for `int.`; 71 px for an
+  enum's four members with one filter button; 88 px and then 529 px when a very long name came into view.
+  - No list is wider than Rustide's window, in which it is drawn. A list that would reach over the window's right edge
+    moves to the left as far as it needs, and what does not fit in a list as wide as the window is cut off at the right
+    (decision: at the edge of the screen the product was not tried).
 - **COMPLETION-105** — Inside a row, from the left (observed, measured from the list's left outer edge): the 1 px
   border, the icon column 19 px wide holding a 16 × 16 icon centered vertically, then the text area, which holds the
   selection fill or outline; the name's first letter starts 2 px into the text area. Secondary text (namespace,
@@ -274,6 +279,12 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
   Solution Explorer: capital letters 9 px tall (observed), which matches a 9-point font at 100% (inferred). Names are
   drawn in THEMEDARK-095, secondary text in THEMEDARK-095's secondary role (same value), the selected name in
   THEMEDARK-096. The font's name cannot be measured (question 1).
+- **COMPLETION-109** — **Zoom.** The whole list follows the zoom of its editor: rows, icons, text, borders and lines,
+  scroll bar, filter bar, the 4 px below the line, and the description box. All sizes in this spec are those at 100%.
+  Lengths are rounded to whole pixels, and none gets smaller than 1 px (decision, as the editor's rows). At every zoom the
+  list shows at most 8½ rows. When the zoom changes while a list is open, the list changes with it (decision).
+  *Added 2026-12-24 (observed, answers 2 and 6):* rows are 18 px tall and the list 182 px at 90%, 20 px and 202 px at
+  100%, 40 px and 404 px with a border of 2 px at 200%.
 
 ### Icons
 
@@ -407,7 +418,7 @@ glyphs, checked against the exact code colors where they occur in the descriptio
 - **Caret near the right edge of the editor**: the list extends over the neighbouring tool window (COMPLETION-100).
 - **Nothing matches**: COMPLETION-043.
 - **Single-character filter**: all items stay (COMPLETION-032).
-- **Very long secondary text**: may be cut off at the list's right edge (COMPLETION-104).
+- **Very long name or secondary text**: cut off only in a list as wide as Rustide's window (COMPLETION-104).
 - **Item scrolled out of view by the wheel**: the description stays (COMPLETION-064).
 - **Enter on a soft selection**: inserts a line break, commits nothing (COMPLETION-067).
 - **Undo after committing a type that needed a `using`**: one Undo removes both (COMPLETION-023).
@@ -438,7 +449,7 @@ glyphs, checked against the exact code colors where they occur in the descriptio
    20 px and 202 px at 100%, 40 px and 404 px at 200%, where the border is 2 px wide; always 8½ rows. At 200% there was no
    room below the line, so the list stood above it, over the text. Captures 2026-12-24-00-19-22.png (90%),
    2026-12-24-00-20-12.png (100%) and 2026-12-24-00-20-05.png (200%).
-   *Adds to COMPLETION-102 to COMPLETION-108*, whose sizes hold at 100% editor zoom only.
+   *Adds to COMPLETION-102 to COMPLETION-108*, whose sizes hold at 100% editor zoom only: COMPLETION-109.
 3. Should Rustide have anything like model-ranked, starred suggestions (COMPLETION-180)? If yes, a capture of starred
    items (for example after `Console.` in an installation where they appear) would show their look.
 4. The product's default Enter behavior was "never add a line break" (COMPLETION-067). Should Rustide offer the other
@@ -452,7 +463,7 @@ glyphs, checked against the exact code colors where they occur in the descriptio
    away. No maximum was met: a name of 210 letters made the list 1,433 px wide, over the tool window beside the editor and
    with the name shown whole. The lower limit is the filter bar. Whether the width stops at the edge of the screen was
    not tried. Captures 2026-12-24-00-20-30.png (opened), 2026-12-24-00-20-37.png (after Down),
-   2026-12-24-00-20-43.png (back at the top) and 2026-12-24-00-21-07.png (the longest name).
+   2026-12-24-00-20-43.png (back at the top) and 2026-12-24-00-21-07.png (the longest name). Now in COMPLETION-104.
 6. Is 8½ rows the intended maximum height, or did it depend on the screen or the window size? A capture with the
    caret near the top of a tall editor would confirm.
    **Observed 2026-12-24:** 8½ rows is the maximum of its own. With the caret's line at y 344 of a window 1,040 px tall,
