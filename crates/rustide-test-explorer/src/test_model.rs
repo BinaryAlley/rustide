@@ -184,6 +184,8 @@ pub(crate) struct TestModel {
     folded: HashSet<u64>,
     /// The identifiers of the tests that were named for each project and framework since tests began to be found (TESTEXP-123).
     found: HashMap<(PathBuf, String), HashSet<String>>,
+    /// The serial of the work that these tests were named for.
+    finding_serial: u64,
     /// The tests that the run which goes on covers, by the identifier with which the run reports on them.
     run_tests: HashMap<String, TestName>,
     /// How far the run is that the model was last told of.
@@ -227,6 +229,12 @@ impl TestModel {
             self.places = self.entries.iter().enumerate().map(|(place, entry)| (test_name(&entry.item), place)).collect();
             self.is_tree_outdated = true;
         }
+    }
+
+    /// Forgets which tests were named, because the host of the work `serial` begins to find tests.
+    pub(crate) fn begin_finding_for(&mut self, serial: u64) {
+        self.begin_finding();
+        self.finding_serial = serial;
     }
 
     /// Forgets which tests were named, because a host begins to find tests.
@@ -599,7 +607,8 @@ impl TestModel {
             rows.push(row);
             position = if is_folded { node.end.max(position.saturating_add(1)) } else { position.saturating_add(1) };
         }
-        TestRows::new(self.sequence, rows, all.counts, self.tally).with_left_out(self.left_out)
+        let found_count = self.found.values().map(HashSet::len).sum();
+        TestRows::new(self.sequence, rows, all.counts, self.tally).with_left_out(self.left_out).with_found(self.finding_serial, found_count)
     }
 
     /// Returns the row of the list for the row `node` of the tree, which knows `totals` of its tests.

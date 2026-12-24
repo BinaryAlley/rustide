@@ -54,6 +54,26 @@ fn open_solution_when_a_person_opened_it_should_ask_a_host_for_all_tests_and_lis
     assert_eq!(shell.build_hold(), None);
 }
 
+/// Covers TESTEXP-004: a test that the host names twice, in one message or in two, counts once among the tests found.
+#[test]
+fn status_line_when_the_host_names_a_test_twice_should_count_it_once() {
+    // Arrange
+    let mut shell = TestExplorerShell::new().expect("the shell can be set up");
+    let tests = sample_tests();
+    let (first, more) = (tests.get(..2).unwrap_or_default(), tests.get(..3).unwrap_or_default());
+    shell.open_solution();
+    let (mut process, _request) = shell.next_host();
+
+    // Act
+    process.send(&discovered(first, false)).expect("the host is listened to");
+    process.send(&discovered(&[more, first].concat(), false)).expect("the host is listened to");
+    let has_all = shell.wait_until(|waiting| waiting.run_state("foundCount").as_u64().is_some_and(|count| count > 2));
+
+    // Assert
+    assert!(has_all, "{}", shell.state(RUN_STATE));
+    assert_eq!((shell.run_state("foundCount"), shell.window_state("statusLine")), (json!(3), json!("Looking for tests: 3 found")));
+}
+
 /// Covers TESTEXP-114 as far as it is decided: after an agent opened a solution its tests are not looked for by itself. After a build they are, whoever
 /// opened the solution (TESTEXP-010).
 #[test]

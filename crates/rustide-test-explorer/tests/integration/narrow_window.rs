@@ -8,8 +8,7 @@ use crate::test_explorer_shell::{TestExplorerShell, bounds_of, test_of};
 /// The link to the source of the selected test, which is the first line of the details that leads somewhere.
 const SOURCE_LINK: &str = "test-explorer-details-source";
 
-/// Covers TESTEXP-001: the details stand at the right of the list, and in a window narrower than about 700 px they are below the list. This fails: the
-/// details stay beside the list however narrow the window is.
+/// Covers TESTEXP-001: the details stand at the right of the list, and in a window narrower than about 700 px they are below the list.
 #[test]
 fn window_when_it_is_narrower_than_700_px_should_show_the_details_below_the_list() {
     // Arrange

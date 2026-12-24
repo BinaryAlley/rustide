@@ -85,7 +85,7 @@ Each stage is useful alone, after the ones before it.
   |---|---|
   | nothing has run yet | "Ready" |
   | the build before a run | "Waiting for the build to finish" |
-  | finding tests | "Looking for tests: 8 found" |
+  | finding tests | "Looking for tests: 8 found"; a test that the host names twice counts once (decision) |
   | running | "Running tests: 6 of 8 finished" |
   | finished | "Finished: 8 tests in 4.3 s (5 passed, 2 failed, 1 skipped)" |
   | cancelled | "Cancelled: 2 of 8 tests finished" |

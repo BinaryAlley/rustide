@@ -85,6 +85,8 @@ pub(crate) struct TestRows {
     shared: Arc<SharedRows>,
     /// What the run left out that these rows show, once its host called it complete.
     left_out: LeftOutTests,
+    /// The serial of the work whose host named tests last, and how many different ones it has named.
+    found: (u64, usize),
 }
 
 /// What the clones of a [`TestRows`] share.
@@ -107,12 +109,22 @@ impl TestRows {
     /// `tally` says.
     pub(crate) fn new(sequence: u64, rows: Vec<TestRow>, counts: [usize; 4], tally: RunTally) -> Self {
         let positions = rows.iter().enumerate().map(|(position, row)| (row.key, position)).collect();
-        Self { shared: Arc::new(SharedRows { sequence, rows, positions, counts, tally }), left_out: LeftOutTests::default() }
+        Self { shared: Arc::new(SharedRows { sequence, rows, positions, counts, tally }), left_out: LeftOutTests::default(), found: (0, 0) }
     }
 
     /// Returns the rows as those of a run that left out `left_out`.
     pub(crate) fn with_left_out(self, left_out: LeftOutTests) -> Self {
         Self { left_out, ..self }
+    }
+
+    /// Returns the rows as those that the model has while the host of the work `serial` has named `count` different tests.
+    pub(crate) fn with_found(self, serial: u64, count: usize) -> Self {
+        Self { found: (serial, count), ..self }
+    }
+
+    /// Returns how many different tests the host of the work `serial` has named, as far as these rows know: none before they show anything of that work.
+    pub(crate) const fn found_count(&self, serial: u64) -> usize {
+        if self.found.0 == serial { self.found.1 } else { 0 }
     }
 
     /// Returns what the run left out that these rows show, once its host called it complete.

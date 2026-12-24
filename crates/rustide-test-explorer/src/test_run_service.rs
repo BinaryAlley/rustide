@@ -135,8 +135,6 @@ struct ActiveWork {
     limit: Option<Task<()>>,
     /// Whether it was cancelled.
     is_cancelling: bool,
-    /// How many tests the host named so far.
-    found_count: usize,
     /// How many tests the host said it runs.
     test_count: Option<u32>,
     /// When the host was started.
@@ -160,7 +158,6 @@ impl ActiveWork {
             following: None,
             limit: None,
             is_cancelling: false,
-            found_count: 0,
             test_count: None,
             hosting_started: None,
             ending: None,
@@ -525,10 +522,10 @@ impl TestRunService {
     /// Starts a host for `request` as the process of what goes on, and returns what receives everything it says. The output is emptied first and begins
     /// with `heading`, if there is one.
     fn start_host(&mut self, request: TestHostRequest, heading: Option<String>, context: &mut Context<'_, Self>) -> Option<Receiver<TestHostEvent>> {
-        self.active.as_ref()?;
+        let serial = self.active.as_ref()?.serial;
         self.warning_count = 0;
         self.error_count = 0;
-        self.tests.read(context).change(TestModel::begin_finding);
+        self.tests.read(context).change(move |model| model.begin_finding_for(serial));
         let output = TestHostOutput { text: self.written_output(context), heading, predecessors: mem::take(&mut self.retired) };
         let (run, events) = self.started_hosts.start(request, Arc::clone(&self.options.connect), output)?;
         let work = self.active.as_mut()?;
@@ -581,7 +578,6 @@ impl TestRunService {
             match event {
                 TestHostEvent::Discovered(found) => {
                     let TestsDiscoveredNotification { project_path, target_framework, tests, is_last, .. } = found;
-                    work.found_count = work.found_count.saturating_add(tests.len());
                     changes.push(Box::new(move |model| model.add_found(&project_path, &target_framework, tests, is_last)));
                 }
                 TestHostEvent::RunStarted(test_count) => {
@@ -897,7 +893,7 @@ impl TestRunService {
         };
         match work.phase {
             RunPhase::Building => "Waiting for the build to finish".to_owned(),
-            RunPhase::Finding => format!("Looking for tests: {} found", work.found_count),
+            RunPhase::Finding => format!("Looking for tests: {} found", self.tests.read(app).rows().found_count(work.serial)),
             RunPhase::Running => {
                 let tally = self.shown_tally(app);
                 let test_count = work.test_count.map_or(tally.test_count, |count| usize::try_from(count).unwrap_or(usize::MAX));
@@ -935,7 +931,7 @@ impl TestRunService {
             "number": run.and_then(|active| active.run_number),
             "phase": work.map(|active| active.phase.name()),
             "isCancelling": work.is_some_and(|active| active.is_cancelling),
-            "foundCount": work.map(|active| active.found_count),
+            "foundCount": work.map(|active| self.tests.read(app).rows().found_count(active.serial)),
             "testCount": run.and_then(|active| active.test_count),
             "finishedCount": run.map(|_| tally.finished_count()),
             "last": self.last.as_ref().map(EndedRun::state),
