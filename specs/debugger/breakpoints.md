@@ -146,8 +146,8 @@ those of [running-and-stepping.md](running-and-stepping.md).
 
   Each button has a tooltip with its name in our words and its shortcut.
 - **BREAKPOINT-042** (stage 1) — A double click or Enter shows the statement in the editor; on the row of a group it opens
-  or closes the group (decision). Del removes what is selected (inferred), Space turns the check boxes of the selected rows
-  around, Right and Left open and close a group, and Ctrl+A selects all rows (decision).
+  or closes the group (decision). Del removes what is selected (inferred), Space switches the selected rows (BREAKPOINT-074),
+  Right and Left open and close a group, and Ctrl+A selects all rows (decision).
 - **BREAKPOINT-060** (stage 1) — **Columns**, from left to right (operator's captures; the texts observed): Name; Labels,
   with a comma between two; Condition, such as "when 'round == 3' is true", which is empty until conditions exist; and Hit
   Count, "break always", during a session with the number of pauses there, as in "break always (currently 1)". File, with
@@ -260,15 +260,18 @@ those of [running-and-stepping.md](running-and-stepping.md).
   first, is the option of BREAKPOINT-005. The breakpoints follow `debug.highlight-statements` too, as the next statement does
   (OPTDEBUG-026): off, the statements have neither fill nor border, and the dots stay (observed 2026-12-23).
 - **BREAKPOINT-074** (stage 1) — **Commands of the window** (decision), besides those of BREAKPOINT-041 and BREAKPOINT-062.
-  All work without a window:
+  All work without a window. A breakpoint is named by `file`, `line` and `character`, as the state gives them; the
+  character can be left out when only one breakpoint begins on the line. It has no number of its own in arguments or state,
+  because a gap in the numbers would tell an agent that there are others:
 
   | Command | Arguments |
   |---|---|
-  | `breakpoints.select-row` | `breakpoint`, the id that the state gives, or `group`, a name; `selection`: only, toggle or range |
+  | `breakpoints.select-row` | a breakpoint, or `group`, a name; `selection`: only, toggle or range |
   | `breakpoints.select-all`, `breakpoints.focus-search` | |
   | `breakpoints.toggle-group` | `group`: opens it or closes it |
-  | `breakpoints.set-enabled` | `breakpoint` or `group`, and `on`: true or false |
-  | `breakpoints.go-to-source` | `breakpoint`, or nothing for the selected one |
+  | `breakpoints.set-enabled` | a breakpoint or `group`, and `on`: true or false |
+  | `breakpoints.switch-selected` (Space) | switches the selected breakpoints and those in selected groups on, or off when all are on |
+  | `breakpoints.go-to-source` | a breakpoint, or nothing for the selected one |
   | `breakpoints.search` | `text` |
   | `breakpoints.sort` | `column`: name, labels, condition, hit-count or file, and `direction`: up, down or none; one of the two can be left out while the list is sorted |
   | `breakpoints.toggle-column`, `breakpoints.move-column`, `breakpoints.set-column-width` | as LISTCOL-011 |
@@ -280,15 +283,15 @@ those of [running-and-stepping.md](running-and-stepping.md).
   The rows of the menu of the dot are `debug.edit-breakpoint-labels`, `debug.add-to-new-breakpoint-group`,
   `debug.add-to-breakpoint-group` and `debug.export-breakpoint`, which take `file` and `line` as BREAKPOINT-053 says.
 - **BREAKPOINT-075** (stage 1) — **The state** `breakpoints.window` (decision): the toolbar, the text of the search box, the
-  columns in the order shown with their widths, the sorting, up to 200 rows, their number (`rowCount`) and the position of
-  the first one given (`firstRow`), the text in place of rows, the menu of a row, and the open dialog with its text and
-  whether OK can be pressed. A row of a breakpoint has its id, the texts of its columns, its level, and whether it is enabled
-  and selected; the row of a group has its name, whether all, some or none of its breakpoints are enabled, and whether it is
-  open and selected. In `debug.breakpoints` a breakpoint has `labels` and `group` where it has any.
+  columns in the order shown with their widths, the sorting, the first 200 rows and the number of all of them (`rowCount`;
+  a search brings the others into reach), the text in place of rows, the menu of a row, and the open dialog with its text
+  and whether OK can be pressed. A row of a breakpoint has its file, line and character, the texts of its columns, its
+  level, and whether it is enabled and selected; the row of a group has its name, whether all, some or none of its
+  breakpoints are enabled, and whether it is open and selected. In `debug.breakpoints` a breakpoint has `labels` and `group` where it has any.
 - **BREAKPOINT-076** (stage 1) — **Agents in the window** (decision; BREAKPOINT-055). An agent finds in both states only the
   breakpoints in files that it may use, and of the groups those that hold such a one and those that are empty. Counts, check
-  boxes, messages, menus and what is enabled are worked out from these alone. A command of an agent acts on these alone; an
-  id or a group that it is not given is refused in the words for one that does not exist. A group from which an agent
+  boxes, messages, menus and what is enabled are worked out from these alone. A command of an agent acts on these alone; a
+  place or a group that it is not given is refused in the words for one that does not exist. A group from which an agent
   deletes stays as long as a breakpoint is in it that the agent is not given.
 - **BREAKPOINT-077** (stage 1) — **What an agent needs** (decision; ADR 0006). `breakpoints.delete-shown`,
   `breakpoints.disable-shown` and `breakpoints.enable-shown` are as the commands of BREAKPOINT-054: they need **Run
