@@ -15,3 +15,7 @@ impl AgentConnectionId {
         self.0
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/agent_connection_id.rs"]
+mod tests;
