@@ -45,7 +45,7 @@ about application domains and partial trust, which only the old .NET Framework h
 
   | Group | Label | Kind | Value seen | Choices, limits, dependence | What it does (documentation) | Rustide today |
   |---|---|---|---|---|---|---|
-  | General | Ask before deleting all breakpoints | check box in a list (new) | on | — | — | not decided |
+  | General | Ask before deleting all breakpoints | check box in a list (new) | on | — | — | `debug.ask-before-deleting-all-breakpoints` (BREAKPOINT-057) |
   | General | Break all processes when one process breaks | check box in a list (new) | on | — | — | not decided |
   | General | Break when exceptions cross AppDomain or managed/native boundaries (Managed only) | check box in a list (new) | off | — | — | not decided |
   | General | Enable address-level debugging | check box in a list (new) | on | — | disassembly, registers and breakpoints at addresses | not decided |
@@ -88,7 +88,7 @@ about application domains and partial trust, which only the old .NET Framework h
   | General | Enable the External Sources node in Solution Explorer | check box in a list (new) | off | — | shows decompiled code there | not decided |
   | General | Keep expanded data tips open until clicked away | check box in a list (new) | off | — | — | not decided |
   | General | Automatically decompile to source when needed (Managed only) | check box in a list (new) | on | — | when stepping into code without sources | not decided |
-  | General | Highlight current statement and statements with breakpoints | check box in a list (new) | on | — | — | not decided |
+  | General | Highlight current statement and statements with breakpoints | check box in a list (new) | on | — | — | `debug.highlight-breakpoints` for the breakpoints (BREAKPOINT-057) |
   | General | Show variable values inline in editor while debugging | check box in a list (new) | on | — | — | not decided |
 
   For the user only (OPTIONS-081, proposal): the option that runs commands of source servers without asking, the two

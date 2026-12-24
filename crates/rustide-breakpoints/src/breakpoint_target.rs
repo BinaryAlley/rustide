@@ -1,0 +1,99 @@
+//! The [`BreakpointTarget`] type.
+
+use std::path::{Path, PathBuf};
+
+use gpui::{App, Entity};
+use rustide_commands::{CommandArguments, CommandParameter, ParameterKind};
+use rustide_platform::plain_path;
+use rustide_user_interface::{BreakpointId, BreakpointService, DocumentWell, FileAccess, ListedBreakpoint};
+use rustide_workspace::SourcePosition;
+
+/// The name of the argument with the file.
+pub(crate) const FILE: &str = "file";
+
+/// The name of the argument with the line.
+pub(crate) const LINE: &str = "line";
+
+/// The parameters of a command for the breakpoints of a line (BREAKPOINT-053).
+pub(crate) const PLACE_PARAMETERS: &[CommandParameter] = &[
+    CommandParameter {
+        name: FILE,
+        description: "The path of the source file. Without it and the line, the command acts at the caret of the active document.",
+        kind: ParameterKind::Path,
+        is_required: false,
+    },
+    CommandParameter { name: LINE, description: "The line, counted from one. It goes with the file.", kind: ParameterKind::Text, is_required: false },
+];
+
+/// The line that a command for breakpoints acts on.
+#[derive(Debug, Clone)]
+pub(crate) struct BreakpointTarget {
+    /// The file.
+    pub(crate) path: PathBuf,
+    /// The line, counted from one.
+    pub(crate) line: u32,
+    /// Where the caret is, when the command acts at the caret.
+    pub(crate) caret: Option<SourcePosition>,
+    /// What whoever runs the command may use.
+    pub(crate) access: FileAccess,
+}
+
+impl BreakpointTarget {
+    /// Returns what a command with `arguments` acts on, if whoever is behind it may use the file (BREAKPOINT-053, BREAKPOINT-055).
+    ///
+    /// # Errors
+    ///
+    /// Returns why there is nothing to act on. The refusal of a file does not say whether it exists, and no message names the file, since every reader of the
+    /// status bar gets it.
+    pub(crate) fn of(arguments: &CommandArguments, documents: &Entity<DocumentWell>, app: &App) -> Result<Self, String> {
+        let (path, line_text) = match (arguments.get(FILE), arguments.get(LINE)) {
+            (Some(file), Some(line)) => (PathBuf::from(file), line),
+            (None, None) => {
+                let target = Self::at_caret(documents, app).ok_or("No document with a caret is active.")?;
+                target.access.check(&target.path, None)?;
+                return Ok(target);
+            }
+            (Some(_), None) | (None, Some(_)) => return Err("The file and the line go together: give both or neither.".to_owned()),
+        };
+        let access = FileAccess::now(app);
+        access.check(&path, None)?;
+        if !path.is_absolute() || path.as_os_str().as_encoded_bytes().contains(&0) {
+            return Err("The file has to be given with its absolute path.".to_owned());
+        }
+        let number = line_text.parse::<u32>().ok().filter(|number| *number > 0);
+        let line = number.ok_or("The line has to be a number from 1 on.")?;
+        // A path that only the disk can write plainly stays as it is here, and is looked up in the background when a breakpoint is set.
+        Ok(Self { path: plain_path(&path).unwrap_or(path), line, caret: None, access })
+    }
+
+    /// Returns the line of the caret in the active document, if it shows a text.
+    pub(crate) fn at_caret(documents: &Entity<DocumentWell>, app: &App) -> Option<Self> {
+        let entry = documents.read(app).active()?;
+        let surface = entry.text_surface(app).ok()??;
+        let caret = SourcePosition::of(surface.caret(app)?, &surface.text_snapshot(app)?);
+        Some(Self { path: entry.path().to_path_buf(), line: caret.line, caret: Some(caret), access: FileAccess::now(app) })
+    }
+
+    /// Returns the breakpoints of `service` that begin on the line, as far as whoever runs the command may use them.
+    pub(crate) fn breakpoints<'service>(&self, service: &'service BreakpointService) -> Vec<&'service ListedBreakpoint> {
+        let there = breakpoints_on(service, &self.path, self.line).into_iter();
+        there.filter(|listed| service.may_use(listed, &self.access)).collect()
+    }
+
+    /// Returns the breakpoint that begins on the line and whose statement holds the caret.
+    pub(crate) fn breakpoint_at_caret(&self, service: &BreakpointService) -> Option<BreakpointId> {
+        let caret = self.caret?;
+        let there = self.breakpoints(service);
+        there.into_iter().find(|listed| listed.breakpoint.statement.contains(&caret)).map(|listed| listed.id)
+    }
+}
+
+/// Returns the breakpoints of `service` that begin on `line` of the file at `path`, by place.
+pub(crate) fn breakpoints_on<'service>(service: &'service BreakpointService, path: &Path, line: u32) -> Vec<&'service ListedBreakpoint> {
+    service.in_file(path).filter(|listed| listed.breakpoint.line() == line).collect()
+}
+
+/// Returns the name of the file at `path`, or the path when it has none, for messages.
+pub(crate) fn file_name(path: &Path) -> String {
+    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+}

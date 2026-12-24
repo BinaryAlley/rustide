@@ -4751,6 +4751,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "rustide-automation",
+ "rustide-breakpoints",
  "rustide-build",
  "rustide-commands",
  "rustide-containers-window",
@@ -4794,6 +4795,25 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "rustide-breakpoints"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "rustide-commands",
+ "rustide-debug-adapter",
+ "rustide-editor",
+ "rustide-editor-view",
+ "rustide-platform",
+ "rustide-text",
+ "rustide-theme",
+ "rustide-user-interface",
+ "rustide-workspace",
+ "serde_json",
+ "tempfile",
  "tracing",
 ]
 

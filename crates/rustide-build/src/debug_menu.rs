@@ -33,6 +33,11 @@ const QUICK_WATCH: CommandId = CommandId::new("debug.quick-watch");
 /// Writes the memory of the debugged program to a file; it does nothing yet (DEBUGRUN-013).
 const SAVE_DUMP_AS: CommandId = CommandId::new("debug.save-dump-as");
 
+/// Switches all breakpoints off. The feature with the breakpoints brings it (BREAKPOINT-005).
+const DISABLE_ALL_BREAKPOINTS: CommandId = CommandId::new("debug.disable-all-breakpoints");
+/// Switches all breakpoints on. The feature with the breakpoints brings it (BREAKPOINT-005).
+const ENABLE_ALL_BREAKPOINTS: CommandId = CommandId::new("debug.enable-all-breakpoints");
+
 /// The commands whose rows are in the menu only during a session (DEBUGRUN-013). That of Stop Debugging is there earlier (DEBUGRUN-085).
 const ONLY_DURING_A_SESSION: [CommandId; 7] = [BREAK_ALL, DETACH_ALL, TERMINATE_ALL, RESTART, STEP_OUT, QUICK_WATCH, SAVE_DUMP_AS];
 
@@ -40,12 +45,12 @@ const ONLY_DURING_A_SESSION: [CommandId; 7] = [BREAK_ALL, DETACH_ALL, TERMINATE_
 const ONLY_WITHOUT_A_SESSION: [CommandId; 2] = [START_WITHOUT_DEBUGGING, REATTACH_TO_PROCESS];
 
 /// The commands of the debugger that do nothing yet, each with its label, its shortcut and what an agent needs for it: those of the rows of the menu, in
-/// the order of the rows, Disable All Breakpoints, whose row is not there yet, the two that only the toolbar shows, and those of the Windows submenu
+/// the order of the rows, the two that only the toolbar shows, and those of the Windows submenu
 /// (DEBUGRUN-010, DEBUGRUN-013, DEBUGRUN-014). The ones that name nothing an agent needs, and whose spec does not say yet what they will do, are decided
 /// at the latest when they are implemented (ADR 0006, point 8). Quick Watch and ten windows have no shortcut here: theirs begin with Ctrl+D, which
 /// duplicates a line by itself (EDITOR-106), and a key that begins a longer shortcut does nothing until the next key or a pause (open question 13 of the
 /// spec).
-const LATER_COMMANDS: [Command; 34] = [
+const LATER_COMMANDS: [Command; 35] = [
     Command::new(DETACH_ALL, "Detach All").with_agent_access(RUNS_PROGRAMS),
     Command::new(TERMINATE_ALL, "Terminate All").with_agent_access(RUNS_PROGRAMS),
     Command::new(RESTART, "Restart").with_shortcut("Ctrl+Shift+F5").with_agent_access(RUNS_PROGRAMS),
@@ -58,8 +63,9 @@ const LATER_COMMANDS: [Command; 34] = [
     Command::new(CommandId::new("debug.debug-dump-file"), "Debug Dump File"),
     Command::new(QUICK_WATCH, "Quick Watch...").with_agent_access(RUNS_PROGRAMS),
     Command::new(CommandId::new("debug.toggle-breakpoint"), "Toggle Breakpoint").with_shortcut("F9"),
-    Command::new(CommandId::new("debug.delete-all-breakpoints"), "Delete All Breakpoints").with_shortcut("Ctrl+Shift+F9"),
-    Command::new(CommandId::new("debug.disable-all-breakpoints"), "Disable All Breakpoints"),
+    Command::new(CommandId::new("debug.delete-all-breakpoints"), "Delete All Breakpoints").with_shortcut("Ctrl+Shift+F9").with_agent_access(RUNS_PROGRAMS),
+    Command::new(DISABLE_ALL_BREAKPOINTS, "Disable All Breakpoints").with_agent_access(RUNS_PROGRAMS),
+    Command::new(ENABLE_ALL_BREAKPOINTS, "Enable All Breakpoints").with_agent_access(RUNS_PROGRAMS),
     Command::new(CommandId::new("debug.clear-all-data-tips"), "Clear All Data Tips"),
     Command::new(CommandId::new("debug.export-data-tips"), "Export Data Tips..."),
     Command::new(CommandId::new("debug.import-data-tips"), "Import Data Tips..."),
@@ -140,8 +146,8 @@ const WINDOWS: [Row; 22] = [
     Row::later("view.registers"),
 ];
 
-/// The groups of rows between two separators below the Windows submenu, top to bottom, each with its identifier (DEBUGRUN-013). Disable All Breakpoints is
-/// left out until there can be breakpoints, since its row is there only with some.
+/// The groups of rows between two separators below the Windows submenu, top to bottom, each with its identifier (DEBUGRUN-013). The rows of Disable All and
+/// Enable All Breakpoints are there only with some breakpoints, one in the place of the other.
 const GROUPS: [(&str, &[Row]); 7] = [
     (
         "debug.menu-start",
@@ -164,7 +170,16 @@ const GROUPS: [(&str, &[Row]); 7] = [
     ),
     ("debug.menu-steps", &[Row::Command(STEP_INTO), Row::Command(STEP_OVER), Row::Command(STEP_OUT)]),
     ("debug.menu-watch", &[Row::Command(QUICK_WATCH)]),
-    ("debug.menu-breakpoints", &[Row::later("debug.toggle-breakpoint"), Row::Submenu("New Breakpoint"), Row::later("debug.delete-all-breakpoints")]),
+    (
+        "debug.menu-breakpoints",
+        &[
+            Row::later("debug.toggle-breakpoint"),
+            Row::Submenu("New Breakpoint"),
+            Row::later("debug.delete-all-breakpoints"),
+            Row::Command(DISABLE_ALL_BREAKPOINTS),
+            Row::Command(ENABLE_ALL_BREAKPOINTS),
+        ],
+    ),
     ("debug.menu-data-tips", &[Row::later("debug.clear-all-data-tips"), Row::later("debug.export-data-tips"), Row::later("debug.import-data-tips")]),
     ("debug.menu-dump", &[Row::Command(SAVE_DUMP_AS)]),
     ("debug.menu-options", &[Row::later("debug.options"), Row::Command(DEBUG_PROPERTIES)]),
@@ -200,6 +215,12 @@ pub(crate) fn register_debug_menu(app: &mut App) -> Result<(), RegistrationError
     CommandDispatcher::set_visibility(app, STOP_DEBUGGING, Rc::new(DebugService::can_stop));
     for id in ONLY_WITHOUT_A_SESSION {
         CommandDispatcher::set_visibility(app, id, Rc::new(|listed_app| !DebugService::phase(listed_app).is_session()));
+    }
+    for id in [DISABLE_ALL_BREAKPOINTS, ENABLE_ALL_BREAKPOINTS] {
+        // Without the feature there are no breakpoints. It says when the rows are there, whichever of the two is registered first.
+        if !CommandDispatcher::is_implemented(app, id) {
+            CommandDispatcher::set_visibility(app, id, Rc::new(|_| false));
+        }
     }
     CommandDispatcher::set_label(app, DEBUG_PROPERTIES, Rc::new(debug_properties_label));
     Ok(())

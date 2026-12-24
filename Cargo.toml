@@ -6,6 +6,7 @@ members = [
     "apps/rustide-cli",
     "crates/rustide-automation",
     "build/xtask",
+    "crates/rustide-breakpoints",
     "crates/rustide-build",
     "crates/rustide-commands",
     "crates/rustide-containers-window",
@@ -74,6 +75,7 @@ regex-syntax = "0.8.12"
 ropey = { version = "1.6", default-features = false, features = ["cr_lines", "simd"] }
 rustide = { path = "apps/rustide" }
 rustide-automation = { path = "crates/rustide-automation" }
+rustide-breakpoints = { path = "crates/rustide-breakpoints" }
 rustide-build = { path = "crates/rustide-build" }
 rustide-commands = { path = "crates/rustide-commands" }
 rustide-containers-window = { path = "crates/rustide-containers-window" }

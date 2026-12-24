@@ -7,6 +7,7 @@ use std::{
 
 use gpui::{App, AppContext as _, Bounds, Context, Entity, Focusable as _, QuitMode, Task, WindowBounds, WindowOptions, px, size};
 use rustide_automation::start_automation;
+use rustide_breakpoints::register_breakpoints;
 use rustide_build::{BuildOptions, register_build};
 use rustide_containers_window::register_containers_window;
 use rustide_csharp::register_csharp;
@@ -118,8 +119,9 @@ impl Workbench {
         OutputWindow::register_tool_window(&output_window, &docking, app)?;
         let configuration_folder = rustide_user_interface::configuration_folder(app);
         let build_options =
-            configure(BuildOptions::new(host_options.clone()).with_configuration_folder(configuration_folder).with_console_host(console_host()));
+            configure(BuildOptions::new(host_options.clone()).with_configuration_folder(configuration_folder.clone()).with_console_host(console_host()));
         register_build(app, &solution, &documents, &docking, build_options)?;
+        register_breakpoints(app, &solution, &documents, configuration_folder)?;
         register_test_explorer(app, &solution, &docking, TestExplorerOptions::new(host_options))?;
         let find_in_files = FindInFiles::create(&solution, &documents, app)?;
         register_find_windows(&find_in_files, &docking, app)?;
