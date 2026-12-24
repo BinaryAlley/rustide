@@ -94,6 +94,24 @@ fn horizontal_scroll_bar_when_the_items_beside_it_go_should_use_their_room() {
     assert_eq!((place_with, is_in_bottom_bar(&mut shell)), (false, true), "at a width of {width}");
 }
 
+/// Covers EDITOR-041, SELCOUNT-006 and OVERWRITE-031: how much is selected and that typing overwrites belong to the editing context, and go and come with it.
+#[test]
+fn bottom_bar_when_the_editing_context_is_off_should_not_tell_the_selection_and_the_typing_mode() {
+    // Arrange
+    let mut shell = SurfaceShell::new("Note.txt", "abcdef").expect("the document opens");
+    shell.run("edit.toggle-overwrite-mode", &[]);
+    shell.run("edit.select-all", &[]);
+
+    // Act
+    let seen = [true, false, true].map(|is_on| {
+        choose(&mut shell, SHOW_EDITING_CONTEXT, is_on);
+        ["editor-selection-count", "editor-typing-mode"].map(|item| shell.window.debug_bounds(item).is_some())
+    });
+
+    // Assert
+    assert_eq!(seen, [[true; 2], [false; 2], [true; 2]]);
+}
+
 /// Covers EDITOR-041 and PEEK-005: the editor of a peek view follows the settings too.
 #[test]
 fn bottom_bar_of_a_peek_view_when_the_editing_context_is_off_should_have_no_items() {

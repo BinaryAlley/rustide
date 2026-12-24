@@ -1,13 +1,14 @@
 //! Integration tests for the line spacing of the text editor (specs/editor/line-spacing.md).
 
-use gpui::{Modifiers, MouseButton};
+use gpui::{Modifiers, MouseButton, point, px};
 use rustide_theme::Theme;
 use rustide_user_interface::StateRegistry;
 use serde_json::{Value, json};
 
 use crate::{
     editor_fixture::EditorFixture,
-    peek_definition::{peek, peeking_shell_on},
+    peek_definition::{click, peek, peeking_shell_on},
+    sticky_scroll::{code, put_caret_on, scroll_down, shell_with_code, sticky_numbers},
     text_surface_shell::{SurfaceShell, line_range, numbered_lines, place_of},
 };
 
@@ -215,6 +216,59 @@ fn line_spacing_when_a_peek_view_is_open_should_keep_its_height_and_reach_the_ed
     assert!(spaced_rows < rows && spaced_rows * 2 >= rows, "{spaced_rows} rows, and {rows} before");
     assert!((spaced_height - height).abs() <= 2.0 * row, "{spaced_height} high, and {height} before");
     assert_eq!(peek(&shell.fixture)["editor"]["lineSpacing"], json!(2.0));
+}
+
+/// Covers LINESPACE-003 with STICKY-010 and STICKY-015: the lines that stay at the top are as high as the rows, and a click hits the one that is drawn there.
+#[test]
+fn sticky_lines_when_the_rows_are_spaced_should_be_as_high_as_rows_and_take_the_click() {
+    let row = Theme::dark().metrics.editor_line_height.get();
+    for (value, factor) in VALUES {
+        // Arrange
+        let mut shell = shell_with_code(true).expect("the window can be set up");
+        choose(&mut shell, value);
+        scroll_down(&shell.fixture, 60);
+        put_caret_on(&shell.fixture, 75);
+        shell.draw();
+        let numbers = sticky_numbers(&shell.fixture.state());
+        let lines = shell.window.debug_bounds("editor-sticky-lines").expect("lines stay at the top");
+
+        // Act
+        click(&mut shell, point(lines.left() + px(1_000.0), lines.center().y), Modifiers::none());
+
+        // Assert
+        assert_eq!(numbers, Some(vec![1, 3, 5]), "{value}");
+        let expected = 3.0 * (row * factor).round();
+        assert!((f32::from(lines.size.height) - expected).abs() < 0.1, "{value}: {lines:?} instead of {expected}");
+        assert_eq!(state_at(&shell.fixture, "/caret"), json!({ "line": 3, "character": 17 }), "{value}: the end of the second one");
+    }
+}
+
+/// Covers LINESPACE-005 with STICKY-020 and STICKY-021: the line of the caret is below the lines at the top, when the spacing changes and when the caret goes
+/// up.
+#[test]
+fn caret_when_the_rows_are_spaced_should_stay_below_the_sticky_lines() {
+    for (value, _) in VALUES {
+        // Arrange
+        let mut shell = shell_with_code(true).expect("the window can be set up");
+        scroll_down(&shell.fixture, 60);
+        put_caret_on(&shell.fixture, 64);
+        shell.draw();
+        let room_above = |surface: &mut SurfaceShell, line: usize| {
+            let lines = surface.window.debug_bounds("editor-sticky-lines").expect("lines stay at the top");
+            let row = lines.size.height / 3.0;
+            f32::from(place_of(surface, line_range(&code(), line)).y - row / 2.0 - lines.bottom())
+        };
+
+        // Act
+        choose(&mut shell, value);
+        let after_change = room_above(&mut shell, 64);
+        shell.run("editor.caret-up", &[]);
+        let after_step = room_above(&mut shell, 63);
+
+        // Assert
+        assert_eq!(state_at(&shell.fixture, "/caret/line"), json!(63), "{value}");
+        assert!(after_change > -1.0 && after_step > -1.0, "{value}: {after_change} and {after_step} between the lines and the caret");
+    }
 }
 
 /// Covers LINESPACE-001 and LINESPACE-005: a document that is opened later has the spacing from the start, and a value that there is not counts as the default.
