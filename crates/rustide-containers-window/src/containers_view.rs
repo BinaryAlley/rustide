@@ -9,13 +9,13 @@ use gpui::{
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_theme::Theme;
 use rustide_user_interface::{
-    ActiveTheme, ColumnList, CommandDispatcher, MenuPopup, MenuPopupEvent, RowExpansion, TreeRow, TreeView, TreeViewEvent, to_color, to_pixels,
-    tool_window_tabs, tool_window_toolbar,
+    ActiveTheme, ColumnList, CommandDispatcher, MenuPopup, MenuPopupEvent, RowExpansion, TreeRow, TreeView, TreeViewEvent, follow_column_setting, to_color,
+    to_pixels, tool_window_tabs, tool_window_toolbar,
 };
 
 use crate::{
     containers_service::ContainersService,
-    detail_columns::detail_content,
+    detail_columns::{COLUMNS_SETTING, detail_content},
     detail_rows::DetailRows,
     detail_tab::DetailTab,
     list_row::{ListRow, RowKind},
@@ -46,7 +46,7 @@ pub(crate) struct ContainersView {
     pending_context_menu: Option<Point<Pixels>>,
     /// The focus handle of the whole window.
     focus_handle: FocusHandle,
-    /// The subscriptions to the service and to the tree.
+    /// The subscriptions to the service, to the tree, and to how the user arranges the columns.
     _subscriptions: Vec<Subscription>,
 }
 
@@ -64,10 +64,11 @@ impl ContainersView {
             let no_rows = DetailRows::new(None, shown_tab);
             ColumnList::new("containers-details", columns, no_rows, move |app| selecting.read(app).detail_selection(), list_focus)
         });
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             context.observe(service, |this, _, context| this.refresh(context)),
             context.subscribe(&tree, |this, _, event: &TreeViewEvent, context| this.handle_tree_event(*event, context)),
         ];
+        subscriptions.extend(follow_column_setting(&details, COLUMNS_SETTING, context));
         let mut view = Self {
             service: service.clone(),
             tree,
@@ -80,6 +81,11 @@ impl ContainersView {
         };
         view.refresh(context);
         view
+    }
+
+    /// Returns the table or the lines of the selected detail tab, for the state of the details.
+    pub(crate) const fn details(&self) -> &Entity<ColumnList<DetailRows>> {
+        &self.details
     }
 
     /// Shows what the service has now. The rows of the tree are made as they scroll into view, so their number does not slow this down (CONTAINERS-114).

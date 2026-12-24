@@ -45,16 +45,20 @@ asked for by the operator, 2026-12-24.
 
   | Command | Arguments |
   |---|---|
-  | `<list>.move-column` | `column`, the id of a column, and `before`, the id of the column that it lands before, or nothing for the last place |
+  | `<list>.move-column` | `column`, the id of a column, and `before`, the id of the column that it lands before; left out, it means the last place |
   | `<list>.set-column-width` | `column` and `width`, in pixels, a number from 0 to 10000 |
 
   A width below the narrowest that the column can have gives it that one, as dragging does. Unlike dragging, the command
-  leaves the column that takes the rest as it is. While the widths are locked, `set-column-width` is refused. An unknown
-  column, a missing argument, a width that is no such number and a move that LISTCOL-009 rules out are refused with a
-  message, and nothing changes.
+  leaves the column that takes the rest as it is, unless it names that column: then the column has the width from the
+  command and takes the rest no longer. While the widths are locked, `set-column-width` is refused. An unknown column, a
+  missing argument, a width that is no such number and a move that LISTCOL-009 rules out are refused with a message, and
+  nothing changes. An empty `before` is not one that was left out: it names no column, and is refused.
+
+  A window that shows one of several tables has the two commands once, for the columns of all of them. They change what
+  is kept, whichever table is shown, and a column cannot be moved before one of another table.
 - **LISTCOL-012** — **State.** The state of the window lists the columns in the order shown, and in `columnWidths` how
-  wide each shown column is, by its id, in whole pixels. The column that takes the rest has `null`: its width depends
-  on how the window is drawn, so also on rows that an agent may not be given (TASKLIST-072).
+  wide each shown column is, by its id, in whole pixels. The column that takes the rest has `null` for as long as it
+  does: its width depends on how the window is drawn, so also on rows that an agent may not be given (TASKLIST-072).
 - **LISTCOL-013** — **Cost.** The order is worked out once for a frame, not for each row (AGENTS.md rule 24).
 
 ## Edge cases
@@ -66,6 +70,5 @@ asked for by the operator, 2026-12-24.
 
 - A double-click on the line between two headings.
 - Scrolling to the side by itself while a heading is dragged to the edge of the list.
-- The tables of the Containers window, whose columns stay as they are for now (CONTAINERS-046).
 - Tables that are not the shared list: the grid of the Configuration Manager (BUILDCONFIG-031), the history of the Git
   Repository window (GITHISTORY-030) and the list view of Git Changes (GITCHANGES-081).

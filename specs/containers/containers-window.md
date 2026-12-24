@@ -230,7 +230,14 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   "This image has no layers."
 - **CONTAINERS-046** (stage 1) — The tables are the shared list with columns (AGENTS.md rule 58): rows of one height,
   one line of text each, text that does not fit ends with "...", and the whole text of a cell shows as a tooltip. They
-  are not sorted by a click and have no context menu (decision). Column widths are decisions (Measurements).
+  are not sorted by a click and have no context menu (decision). Column widths at first are decisions (Measurements).
+
+  The lines between the headings can be dragged, and the headings to another place (asked for by the operator,
+  2026-12-24), as [../shell/list-columns.md](../shell/list-columns.md) says (LISTCOL-001 to LISTCOL-013). One setting,
+  `containers.columns`, holds the widths and the order of all tables, so Environment and Labels, which have the same
+  columns, share theirs (decision). The commands are `containers.move-column` and `containers.set-column-width`. They
+  change what the setting holds whichever tab is shown, also on a tab without a table and before the window was ever
+  shown, and start no read. A column cannot be moved before one of another table (decision).
 
 ### Toolbars and menus
 
@@ -632,10 +639,11 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
   (CONTAINERS-104); `containers.select-group` selects the group named by the argument `group` (CONTAINERS-024), and
   `containers.toggle-group` opens or closes it; both fail for a name that the selected list has no group of. The
   commands of CONTAINERS-061 to CONTAINERS-064 and CONTAINERS-068 take the argument `container` or `image` too, but
-  can do without it: then they act on the selected row. All of them work without a window (AGENTS.md rule 22).
+  can do without it: then they act on the selected row. `containers.move-column` and `containers.set-column-width`
+  arrange the columns of the tables (CONTAINERS-046). All of them work without a window (AGENTS.md rule 22).
 - **CONTAINERS-121** (stage 1) — **State.** `containers.window` and `containers.details` hold what CONTAINERS-103
-  lists, and each says whether its content was read, is being read, or why it could not be read, in the words of
-  CONTAINERS-016. Both are long states (LONGSTATE-001): the list of the first is the rows of the selected list, as the
+  lists, the second also the columns of its table in the order shown and their widths (LISTCOL-012), and each says
+  whether its content was read, is being read, or why it could not be read, in the words of CONTAINERS-016. Both are long states (LONGSTATE-001): the list of the first is the rows of the selected list, as the
   tree shows them from top to bottom; that of the second is the rows of the selected detail tab. An agent reads them
   after a command that started a read or an action to see how it went; nothing blocks while it reads (AGENTS.md rule
   63).

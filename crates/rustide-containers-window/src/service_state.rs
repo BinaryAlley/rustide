@@ -1,12 +1,13 @@
 //! What the states `containers.window` and `containers.details` give of the [`ContainersService`] (CONTAINERS-103, CONTAINERS-121).
 
 use gpui::App;
-use rustide_user_interface::{AgentPermissions, StatePart, menu_rows_state, tool_window_tabs_state, toolbar_state};
+use rustide_user_interface::{AgentPermissions, ColumnList, StatePart, menu_rows_state, tool_window_tabs_state, toolbar_state};
 use serde_json::{Map, Value, json};
 
 use crate::{
     READ_CONTAINER_CONTENTS,
     containers_service::ContainersService,
+    detail_rows::DetailRows,
     detail_tab::DetailTab,
     list_row::{ListRow, RowKind},
     list_tab::ListTab,
@@ -59,9 +60,10 @@ impl ContainersService {
         })
     }
 
-    /// Returns what the right pane shows: the detail tabs and the rows of `part` of the selected one, for the selected container or image. What can hold
-    /// secrets is left out while AI agents may not read what is inside containers, whoever reads the state (CONTAINERS-103).
-    pub(crate) fn details_state(&self, app: &App, part: StatePart) -> Value {
+    /// Returns what the right pane shows: the detail tabs and the rows of `part` of the selected one, for the selected container or image. The columns are
+    /// those of `list`, as the user arranged them. What can hold secrets is left out while AI agents may not read what is inside containers, whoever reads the
+    /// state (CONTAINERS-103).
+    pub(crate) fn details_state(&self, list: &ColumnList<DetailRows>, app: &App, part: StatePart) -> Value {
         let tab = self.detail_tab();
         let read = self.detail_read(tab);
         let is_withheld = self.subject.is_some() && tab.holds_contents() && !AgentPermissions::is_on(app, &READ_CONTAINER_CONTENTS);
@@ -69,7 +71,6 @@ impl ContainersService {
         let shown = self.detail_rows();
         let table_rows = shown.table().filter(|_| has_rows).map_or(&[][..], |table| table.rows.as_slice());
         let rows: Vec<Value> = table_rows.iter().skip(part.start()).take(part.count()).map(|cells| detail_row_state(tab, cells, is_withheld)).collect();
-        let columns: Vec<Value> = tab.columns().iter().map(|(id, heading)| json!({ "column": id, "heading": heading })).collect();
         let subject = match &self.subject {
             Some(Selection::Container { id, .. } | Selection::Image { id, .. }) => Some(id.as_str()),
             Some(Selection::Group(_)) | None => None,
@@ -82,7 +83,8 @@ impl ContainersService {
             "message": self.detail_message(),
             "notice": self.detail_notice(),
             "clientError": read.client_error().filter(|_| subject.is_some() && !is_withheld),
-            "columns": columns,
+            "columns": list.columns_state(),
+            "columnWidths": list.column_widths_state(app),
             "rows": rows,
             "rowCount": table_rows.len(),
             "firstRow": part.start(),

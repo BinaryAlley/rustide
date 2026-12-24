@@ -52,6 +52,8 @@ fn register_containers_window_when_called_should_register_the_command_of_every_c
         "containers.run-image-interactive",
         "containers.pull-image",
         "containers.tag-image",
+        "containers.move-column",
+        "containers.set-column-width",
     ];
 
     // Act
