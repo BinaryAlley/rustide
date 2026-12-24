@@ -3,9 +3,40 @@
 use std::path::Path;
 
 use gpui::SharedString;
+use rustide_commands::CommandId;
 use rustide_theme::ThemeMetrics;
-use rustide_user_interface::{ColumnListContent, ColumnWidth, ErrorListRows, ListCell, ListColumn, severity_icon, severity_name};
+use rustide_user_interface::{
+    ArrangedColumns, ColumnArrangement, ColumnListContent, ColumnWidth, ErrorListRows, ListCell, ListColumn, Setting, severity_icon, severity_name,
+};
 use rustide_workspace::EntryPlace;
+
+/// How the user arranged the columns (ERRORLIST-018).
+pub(crate) const COLUMNS_SETTING: Setting<ColumnArrangement> = Setting {
+    name: "error-list.columns",
+    default: ColumnArrangement::DEFAULT,
+    description: "The columns of the Error List: their order and the widths of those that were dragged.",
+};
+
+/// The columns with the commands that arrange them as the mouse does (ERRORLIST-061, LISTCOL-011).
+pub(crate) const ARRANGED_COLUMNS: ArrangedColumns = ArrangedColumns {
+    move_command: (CommandId::new("error-list.move-column"), "Move Error List Column"),
+    width_command: (CommandId::new("error-list.set-column-width"), "Set Width of Error List Column"),
+    setting: COLUMNS_SETTING,
+    tables: &[&[SEVERITY, CODE, DESCRIPTION, PROJECT, FILE, LINE]],
+    is_first_fixed: false,
+};
+
+/// The column with the glyph of the severity.
+pub(crate) const SEVERITY: &str = "severity";
+
+/// The column with the code.
+const CODE: &str = "code";
+
+/// The column with the project's name.
+const PROJECT: &str = "project";
+
+/// The column with the line.
+const LINE: &str = "line";
 
 /// The column with the message's text.
 const DESCRIPTION: &str = "description";
@@ -18,12 +49,12 @@ pub(crate) fn error_list_content(metrics: &ThemeMetrics) -> ColumnListContent<Er
     let column = |id: &'static str, heading: &'static str, width: ColumnWidth| ListColumn { id, heading, width, has_tooltip: false };
     ColumnListContent {
         columns: vec![
-            column("severity", "", ColumnWidth::Fixed(metrics.error_list_severity_width)),
-            column("code", "Code", ColumnWidth::Fixed(metrics.error_list_code_width)),
+            column(SEVERITY, "", ColumnWidth::Fixed(metrics.error_list_severity_width)),
+            column(CODE, "Code", ColumnWidth::Fixed(metrics.error_list_code_width)),
             ListColumn { has_tooltip: true, ..column(DESCRIPTION, "Description", ColumnWidth::Rest) },
-            column("project", "Project", ColumnWidth::Fixed(metrics.error_list_project_width)),
+            column(PROJECT, "Project", ColumnWidth::Fixed(metrics.error_list_project_width)),
             ListColumn { has_tooltip: true, ..column(FILE, "File", ColumnWidth::Fixed(metrics.error_list_file_width)) },
-            column("line", "Line", ColumnWidth::Fixed(metrics.error_list_line_width)),
+            column(LINE, "Line", ColumnWidth::Fixed(metrics.error_list_line_width)),
         ],
         cells,
         full_text,

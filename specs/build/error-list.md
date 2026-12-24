@@ -92,14 +92,18 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   Shift held, the column is added as a further one (public documentation). A small arrow in the heading shows the
   direction (observed). Lines sort as numbers, text ignoring case, and what is equal keeps the order of ERRORLIST-015
   (decision). The glyph column sorts by severity.
-- **ERRORLIST-017** (stage 2) — Dragging the line between two headings changes a column's width (inferred).
+- **ERRORLIST-017** (stage 2) — Dragging the line between two headings changes a column's width (inferred), and dragging
+  a heading moves its column (public documentation; both asked for by the operator, 2026-12-24). Both work as
+  [../shell/list-columns.md](../shell/list-columns.md) says (LISTCOL-001 to LISTCOL-012). The column of the glyph can be
+  dragged down to the width that it has at first (decision). Widths and order are remembered in the setting
+  `error-list.columns`.
 - **ERRORLIST-018** (stage 3) — **Choosing columns**: right-clicking a heading or an entry offers "Show Columns", a
   submenu with a check mark for each column shown: Severity, Code, Description, Project, Project Rank, Path, File, Line,
   Column, Source (observed, in this order). Project Rank is the place of the project in the solution, Path the file's
   full path. The documentation also names Category, and Tool, the program or task the entry comes from; they come last
   (public documentation; their place is a decision). The row "Lock column widths" of the same menu is not listed until
-  somebody asks for it (observed; decision). Dragging a heading moves its column (public documentation). Columns, widths
-  and order are remembered for the IDE (inferred).
+  somebody asks for it (observed; decision). Which columns are shown is remembered for the IDE (inferred), with their
+  widths and order, which came earlier (ERRORLIST-017).
 - **ERRORLIST-019** (stage 3) — **Scope** (public documentation): "Entire Solution", "Open Documents", "Current
   Project", the project of the active document or of the item selected in Solution Explorer, whichever was used last,
   and "Current Document". The product also has "Changed Documents", before "Open Documents", and lists Entire
@@ -230,10 +234,11 @@ Dark theme (THEMEDARK-215 to THEMEDARK-218).
   Shift; `error-list.select-all`, which Edit > Select All runs while the list is in use (MENUBAR-030);
   `error-list.toggle-errors`, `error-list.toggle-warnings`, `error-list.toggle-messages`. From stage 2:
   `error-list.sort`, `error-list.search`, `error-list.clear-search`, `error-list.next-entry`,
-  `error-list.previous-entry`, `error-list.copy`, `error-list.copy-row`, `error-list.show-help`. An id stays valid until the entry is
+  `error-list.previous-entry`, `error-list.copy`, `error-list.copy-row`, `error-list.show-help`,
+  `error-list.move-column` and `error-list.set-column-width` (LISTCOL-011). An id stays valid until the entry is
   replaced; an unknown one is refused with a message (AGENTS.md rule 22). From stage 3: `error-list.set-scope`,
   `error-list.set-column-filter`, `error-list.clear-all-filters`, `error-list.group-by`, `error-list.toggle-column`,
-  `error-list.move-column`, `error-list.toggle-details`. From stage A: `error-list.select-source`.
+  `error-list.toggle-details`. From stage A: `error-list.select-source`.
 - **ERRORLIST-064** (stage 1) — **State `error-list.window`**: what a person sees of the window besides the entries: the
   toolbar, the columns, the rows on the screen with the text of each cell, the text of an empty list, the line about
   entries that were left out, and the context menu. The scope, order, filters, grouping and search of ERRORLIST-060 join

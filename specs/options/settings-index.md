@@ -328,7 +328,7 @@ They are changed where they are used, and are settings like all others (ADR 0004
 | Solution Explorer search | Search within file contents | SESEARCH-017, SESEARCH-072 |
 | Completion list | `completion-list.last-mode`, the mode in use when Rustide was last closed | COMPLETION-080 |
 | Error List | `error-list.show-errors`, `error-list.show-warnings`, `error-list.show-messages` | ERRORLIST-012 |
-| Error List | the columns shown, their widths and order | ERRORLIST-018 |
+| Error List | `error-list.columns`, the widths and the order of the columns, later also which are shown | ERRORLIST-017, ERRORLIST-018 |
 | Output | `output.word-wrap` | OUTPUT-033 |
 | Git Changes | the default action, list or tree | GITCHANGES-080 |
 

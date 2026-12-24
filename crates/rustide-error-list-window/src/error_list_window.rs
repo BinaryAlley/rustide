@@ -10,14 +10,14 @@ use rustide_commands::{CommandArguments, CommandId};
 use rustide_user_interface::{
     ActiveTheme, ColumnList, ColumnListEvent, CommandDispatcher, DefaultPlace, DockingService, ERROR_LIST_KEY_CONTEXT, ErrorListRows, ErrorListService,
     GroupPlace, MenuPopup, MenuPopupEvent, NavigationService, OPEN_ENTRY, RegistrationError, SELECT_ALL_ENTRIES, SELECT_ENTRY, SelectionChange,
-    SolutionService, StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, menu_rows_state, register_tool_window, to_color, tool_window,
-    tool_window_toolbar, toolbar_state,
+    SettingsRegistry, SolutionService, StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, follow_column_setting, menu_rows_state,
+    register_column_commands, register_tool_window, to_color, tool_window, tool_window_toolbar, toolbar_state,
 };
 use rustide_workspace::ErrorListEntryId;
 use serde_json::{Value, json};
 
 use crate::{
-    error_list_columns::error_list_content,
+    error_list_columns::{ARRANGED_COLUMNS, COLUMNS_SETTING, SEVERITY, error_list_content},
     error_list_toolbar::{notice, toolbar_items},
     window_commands::{context_menu, placeholder_commands, show_command},
 };
@@ -35,7 +35,8 @@ const EDIT_COMMANDS: &[(CommandId, CommandId)] = &[(CommandId::new("edit.select-
 const WINDOW_STATE: &str = "error-list.window";
 
 /// Adds the Error List's window to `app`: the tool window in `docking`, which View > Error List shows, the state `error-list.window`, and the commands of its
-/// toolbar and context menu that the list itself does not have. What the window shows while nothing was built depends on whether a solution is open in
+/// toolbar and context menu that the list itself does not have. The setting `error-list.columns` keeps how the user arranged the columns, and two commands
+/// arrange them as the mouse does. What the window shows while nothing was built depends on whether a solution is open in
 /// `solution`.
 ///
 /// # Errors
@@ -45,13 +46,15 @@ pub fn register_error_list_window(app: &mut App, solution: &Entity<SolutionServi
     for command in placeholder_commands() {
         CommandDispatcher::register(app, command, None)?;
     }
+    SettingsRegistry::register(app, &COLUMNS_SETTING).map_err(|name| RegistrationError::DuplicateSetting { name })?;
+    register_column_commands(app, ARRANGED_COLUMNS, |_| {})?;
     let service = ErrorListService::global(app);
     let window = app.new(|context| ErrorListWindow::new(service, solution, docking, context));
     let shown = window.clone();
     StateRegistry::register(
         app,
         WINDOW_STATE,
-        "The Error List's window: its toolbar, its columns, the rows on the screen with the text of each column, the text in place of rows, the line that says that entries were left out, and the context menu of an entry or a heading. The state error-list.entries holds all entries.",
+        "The Error List's window: its toolbar, its columns in the order shown, their widths in pixels (columnWidths, null for the one that takes the rest), the rows on the screen with the text of each column, the text in place of rows, the line that says that entries were left out, and the context menu of an entry or a heading. The state error-list.entries holds all entries.",
         Rc::new(move |reader_app| shown.read(reader_app).state(reader_app)),
     )
     .map_err(|id| RegistrationError::DuplicateState { id })?;
@@ -102,15 +105,21 @@ impl ErrorListWindow {
     /// Creates the window that shows the entries of `service`.
     fn new(service: Entity<ErrorListService>, solution: &Entity<SolutionService>, docking: &Entity<DockingService>, context: &mut Context<'_, Self>) -> Self {
         let focus_handle = context.focus_handle();
-        let columns = error_list_content(&ActiveTheme::of(context).metrics);
+        let metrics = &ActiveTheme::of(context).metrics;
+        let (columns, severity_width) = (error_list_content(metrics), metrics.error_list_severity_width);
         let rows = service.read(context).rows(context);
         let (selecting, list_focus) = (service.clone(), focus_handle.clone());
-        let list = context.new(|_| ColumnList::new("error-list", columns, rows, move |app| selecting.read(app).selection(), list_focus));
-        let subscriptions = vec![
+        let list = context.new(|_| {
+            let list = ColumnList::new("error-list", columns, rows, move |app| selecting.read(app).selection(), list_focus);
+            // The column of the glyph is narrower than a column can be dragged elsewhere (ERRORLIST-017).
+            list.with_minimum_width(SEVERITY, severity_width)
+        });
+        let mut subscriptions = vec![
             context.observe(&service, |this, _, context| this.refresh(context)),
             context.observe(solution, |this, _, context| this.refresh(context)),
             context.subscribe(&list, |this, _, event: &ColumnListEvent<ErrorListEntryId>, context| this.handle_list_event(*event, context)),
         ];
+        subscriptions.extend(follow_column_setting(&list, COLUMNS_SETTING, context));
         let window = Self {
             service,
             solution: solution.clone(),
@@ -166,7 +175,7 @@ impl ErrorListWindow {
                 self.pending_context_menu = Some(position);
                 context.notify();
             }
-            // Its headings cannot be clicked, and its columns have no filters and cannot be dragged.
+            // Its headings cannot be clicked, and its columns have no filters. What the user does with the columns goes into their setting.
             ColumnListEvent::HeadingClicked(_) | ColumnListEvent::FilterRequested(_) | ColumnListEvent::WidthsChanged | ColumnListEvent::ColumnMoved => {}
         }
     }
@@ -199,6 +208,7 @@ impl ErrorListWindow {
         json!({
             "toolbar": toolbar_state(&toolbar_items(list.rows(), &ActiveTheme::of(app).metrics), app),
             "columns": list.columns_state(),
+            "columnWidths": list.column_widths_state(app),
             "rows": rows,
             "message": list.message().map(SharedString::as_ref),
             "notice": notice(list.rows()),
