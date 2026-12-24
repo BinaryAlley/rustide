@@ -142,7 +142,6 @@ fn simulate_click_when_a_row_is_clicked_should_act_on_the_window_in_use_and_the_
     focus_shell.shell.open("second.txt");
     focus_shell.shell.show(EXPLORER);
 
-
     // Act
     focus_shell.click("menu-strip-Window");
     focus_shell.click("menu-0-row-0");
