@@ -31,6 +31,10 @@ pub(crate) const CLOSE_FILE_NESTING_LIST: CommandId = CommandId::new("solution-e
 pub(crate) const SELECT_FILE_NESTING_SET: CommandId = CommandId::new("solution-explorer.select-file-nesting-set");
 /// The list of File Nesting: Add Custom Settings (SENEST-006).
 pub(crate) const ADD_CUSTOM_FILE_NESTING: CommandId = CommandId::new("solution-explorer.add-custom-file-nesting");
+/// The mark at the right end of the toolbar: opens the bar with the buttons that do not fit (SETOOL-022).
+pub(crate) const TOOLBAR_OVERFLOW: CommandId = CommandId::new("solution-explorer.toolbar-overflow");
+/// Closes that bar.
+pub(crate) const CLOSE_TOOLBAR_OVERFLOW: CommandId = CommandId::new("solution-explorer.close-toolbar-overflow");
 /// Toolbar and context menus: Properties, which opens the page of a project (PROJPROP-001). The feature with these pages brings it; while there is none,
 /// [`properties_placeholder`] stands for it.
 pub(crate) const PROPERTIES: CommandId = CommandId::new("solution-explorer.properties");
@@ -388,6 +392,8 @@ pub(crate) fn explorer_commands() -> Vec<Command> {
         Command::new(FILE_NESTING_LIST, "File Nesting Settings"),
         Command::new(CLOSE_FILE_NESTING_LIST, "Close File Nesting Settings"),
         Command::new(SELECT_FILE_NESTING_SET, "Select File Nesting Settings").with_parameters(FILE_NESTING_SET_PARAMETERS),
+        Command::new(TOOLBAR_OVERFLOW, "More Solution Explorer Buttons"),
+        Command::new(CLOSE_TOOLBAR_OVERFLOW, "Close More Solution Explorer Buttons"),
         Command::new(PENDING_CHANGES_FILTER, "Pending Changes Filter").with_shortcut("Ctrl+[, P").with_icon("pending-changes-filter"),
         Command::new(PREVIEW_SELECTED_ITEMS, "Preview Selected Items").with_icon("preview-selected-items"),
         Command::new(COLLAPSE_ALL_DESCENDANTS, "Collapse All Descendants").with_shortcut("Ctrl+Left Arrow").with_icon("collapse"),

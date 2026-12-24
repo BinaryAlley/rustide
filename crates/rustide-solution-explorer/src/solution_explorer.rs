@@ -20,9 +20,9 @@ use rustide_user_interface::{
     MenuPopupEvent, NavigationService, OPEN_FILE, OptionsEntry, OptionsItem, OptionsPage, OptionsSetting, PathDialog, ProjectUsedLast, QuestionService,
     REOPEN_DOCUMENTS, RegistrationError, RenamedFiles, SelectedItems, SelectedKind, SelectedProject, Setting, SettingsRegistry, SolutionEvent,
     SolutionExplorerProviders, SolutionService, StartupMark, StatePart, StateRegistry, StatusMessage, ToolWindowEntry, ToolWindowId, ToolWindowNavigation,
-    ToolWindowSaving, ToolbarButton, ToolbarItem, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background, menu_rows_state, moving_line,
-    outside_text, register_column_commands, register_exit_work, register_menu_group, register_options_page, register_tool_window, show_in_preview, tool_window,
-    tool_window_toolbar, toolbar_state,
+    ToolWindowSaving, ToolbarButton, ToolbarItem, ToolbarOverflow, TreeMenuNode, TreeRow, TreeStatus, TreeView, TreeViewEvent, drop_in_background,
+    menu_rows_state, moving_line, outside_text, overflowing_toolbar, register_column_commands, register_exit_work, register_menu_group, register_options_page,
+    register_tool_window, show_in_preview, tool_window, toolbar_state,
 };
 use rustide_workspace::{LoadedProject, NodeId, NodeKey, NodeKind, ProjectState, SolutionNode, SolutionTree};
 use serde_json::{Value, json};
@@ -32,12 +32,12 @@ use crate::{
     expansion::Expansion,
     explorer_commands::{
         ADD_EXISTING_PROJECT, ADD_NEW_FOLDER, ADD_NEW_ITEM, ADD_NEW_PROJECT, ADD_PROJECT_REFERENCE, ADD_PROJECT_TO_SOLUTION, BACK, CANCEL_NEW_ITEM,
-        CANCEL_REFERENCES, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COMPARE_FILES, COMPARE_WITH,
-        CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH, CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE,
+        CANCEL_REFERENCES, CLEAR_SEARCH, CLOSE_SEARCH_OPTIONS, CLOSE_TOOLBAR_OVERFLOW, COLLAPSE_ALL, COLLAPSE_ALL_DESCENDANTS, COLLAPSE_NODE, COMPARE_FILES,
+        COMPARE_WITH, CONFIGURE_STARTUP_PROJECTS, CONFIRM_NEW_ITEM, CONFIRM_REFERENCES, COPY_FULL_PATH, CREATE_PROJECT_IN_SOLUTION, DELETE, EDIT_PROJECT_FILE,
         EXPAND_ALL_DESCENDANTS, EXPAND_NODE, FILE_NESTING, FILE_NESTING_LIST, FORWARD, HOME, KEY_CONTEXT, MANAGE_PROJECT_PACKAGES, OPEN,
         PENDING_CHANGES_FILTER, PREVIEW_SELECTED_ITEMS, PROPERTIES, REFRESH, REMOVE, SEARCH, SEARCH_FOR, SEARCH_OPTIONS, SEARCH_REFERENCES,
         SEARCH_WITHIN_EXTERNAL_ITEMS, SELECT_FILE_NESTING_SET, SELECT_NODE, SELECT_REFERENCE, SELECT_STARTUP_ITEM, SET_AS_STARTUP_PROJECT, SET_NEW_ITEM_NAME,
-        SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, build_solution_placeholder,
+        SHOW_ALL_FILES, STOP_FILE_OPERATION, SWITCH_VIEWS, SYNC_WITH_ACTIVE_DOCUMENT, TOGGLE_REFERENCE, TOOLBAR_OVERFLOW, build_solution_placeholder,
         configure_startup_projects_placeholder, explorer_commands, properties_placeholder, restore_packages_placeholder,
     },
     explorer_search::{ExplorerSearch, SEARCHES_EXTERNAL_ITEMS},
@@ -112,6 +112,8 @@ pub struct SolutionExplorer {
     /// A context menu asked for by a right-click, opened at the next render, where a window is at hand: the row and
     /// the pointer's position.
     pending_context_menu: Option<(usize, Point<Pixels>)>,
+    /// What does not fit into the toolbar, and the bar with it (SETOOL-022).
+    toolbar_overflow: Entity<ToolbarOverflow>,
     /// The drop-down of the File Nesting button.
     pub(crate) file_nesting_list: FileNestingList,
     /// Whether the nesting of files changed while the selected node had a row, so that it is to have one in the new tree too (SENEST-005).
@@ -141,11 +143,7 @@ impl SolutionExplorer {
     ///
     /// Returns [`CommandError::DuplicateId`] when one of its commands is already registered.
     pub fn create(solution: &Entity<SolutionService>, app: &mut App) -> Result<Entity<Self>, CommandError> {
-        for setting in [&SEARCHES_EXTERNAL_ITEMS, &OPENS_PROJECT_FILES, &PREVIEWS_SELECTED_FILES] {
-            if let Err(name) = SettingsRegistry::register(app, setting) {
-                tracing::warn!(name, "the Solution Explorer's setting is already registered");
-            }
-        }
+        Self::register_settings(app);
         let providers = SolutionExplorerProviders::global(app);
         let explorer = app.new(|context: &mut Context<'_, Self>| {
             let focus_handle = context.focus_handle();
@@ -176,6 +174,7 @@ impl SolutionExplorer {
                 typed_word: None,
                 context_menu: None,
                 pending_context_menu: None,
+                toolbar_overflow: ToolbarOverflow::create(TOOLBAR_OVERFLOW, CLOSE_TOOLBAR_OVERFLOW, context),
                 file_nesting_list: FileNestingList::default(),
                 is_selection_to_be_shown: false,
                 new_item: None,
@@ -244,7 +243,7 @@ impl SolutionExplorer {
         if let Err(id) = StateRegistry::register_long(
             app,
             "solution-explorer.tree",
-            "The Solution Explorer: its toolbar buttons, its search box, its visible rows from firstRow on out of rowCount, the selected node with its row, that node's context menu, and whether nodes are still being expanded.",
+            "The Solution Explorer: its toolbar buttons, which of them do not fit and whether the bar with those is open, its search box, its visible rows from firstRow on out of rowCount, the selected node with its row, that node's context menu, and whether nodes are still being expanded.",
             Rc::new(move |reader_app: &App, part: StatePart| shown.read(reader_app).state(part, reader_app)),
         ) {
             tracing::warn!(id, "the Solution Explorer's state is already registered");
@@ -281,6 +280,15 @@ impl SolutionExplorer {
             tracing::warn!(id, "the state of the dialog for references is already registered");
         }
         Ok(())
+    }
+
+    /// Registers the settings that the explorer follows.
+    fn register_settings(app: &mut App) {
+        for setting in [&SEARCHES_EXTERNAL_ITEMS, &OPENS_PROJECT_FILES, &PREVIEWS_SELECTED_FILES] {
+            if let Err(name) = SettingsRegistry::register(app, setting) {
+                tracing::warn!(name, "the Solution Explorer's setting is already registered");
+            }
+        }
     }
 
     /// Registers what is finished before Rustide ends: the item that an operation on files is making.
@@ -819,6 +827,7 @@ impl SolutionExplorer {
         let rows = tree.map_or_default(|shown| shown.rows_state(part, |node| self.row_details(shown, node, app)));
         json!({
             "toolbar": toolbar_state(&self.toolbar_items(app), app),
+            "toolbarOverflow": self.toolbar_overflow.read(app).state(),
             "search": self.search_state(app),
             "rows": rows,
             "firstRow": part.start(),
@@ -1270,6 +1279,8 @@ fn handler_for(id: CommandId, explorer: &Entity<SolutionExplorer>) -> Option<Com
         }
         CANCEL_NEW_ITEM => Rc::new(move |_, app| cancel_new_item(&explorer, app)),
         STOP_FILE_OPERATION => Rc::new(move |arguments, app| explorer.read(app).stop_file_operation(arguments.get("number"))),
+        TOOLBAR_OVERFLOW => Rc::new(move |_, app| overflow_of(&explorer, app).update(app, ToolbarOverflow::open)),
+        CLOSE_TOOLBAR_OVERFLOW => close_overflow(explorer),
         PENDING_CHANGES_FILTER => Rc::new(move |_, app| explorer.update(app, SolutionExplorer::toggle_pending_changes_filter)),
         _ => return handler_for_selection(id, explorer),
     };
@@ -1319,6 +1330,19 @@ fn cancel_references(explorer: &Entity<SolutionExplorer>, app: &mut App) -> Resu
         tracing::debug!(?outcome, "the dialog for references was cancelled while its operation ran");
     }
     explorer.update(app, SolutionExplorer::cancel_references)
+}
+
+/// Returns what does not fit into the toolbar of `explorer`.
+fn overflow_of(explorer: &Entity<SolutionExplorer>, app: &App) -> Entity<ToolbarOverflow> {
+    explorer.read(app).toolbar_overflow.clone()
+}
+
+/// Returns the handler that closes the bar with what does not fit into the toolbar of `explorer`.
+fn close_overflow(explorer: Entity<SolutionExplorer>) -> CommandHandler {
+    Rc::new(move |_, app| {
+        overflow_of(&explorer, app).update(app, ToolbarOverflow::close);
+        Ok(())
+    })
 }
 
 /// Closes the dialog for a new item, after running the command that stops its operation while one runs (FILEOP-213).
@@ -1483,7 +1507,7 @@ impl Render for SolutionExplorer {
                 }
             })
             .on_key_down(context.listener(Self::tree_key_down))
-            .child(tool_window_toolbar(self.toolbar_items(context), context))
+            .child(overflowing_toolbar(self.toolbar_items(context), self.toolbar_overflow.clone()))
             .child(self.render_search_box(window, context))
             .child(div().relative().flex_1().min_h_0().mt(px(2.0)).child(tree).children(progress_line))
             .children(self.context_menu.as_ref().map(|(popup, _)| popup.clone()))

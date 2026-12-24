@@ -42,6 +42,10 @@ pub(crate) const SHOW_OUTPUT: CommandId = CommandId::new("test.show-output");
 pub(crate) const COPY_DETAILS: CommandId = CommandId::new("test.copy-details");
 /// Selects all text of the details (TESTEXP-050).
 pub(crate) const SELECT_ALL_DETAILS: CommandId = CommandId::new("test.select-all-details");
+/// The mark at the right end of the toolbar: opens the bar with the controls that do not fit (SETOOL-022).
+pub(crate) const TOOLBAR_OVERFLOW: CommandId = CommandId::new("test.toolbar-overflow");
+/// Closes that bar.
+pub(crate) const CLOSE_TOOLBAR_OVERFLOW: CommandId = CommandId::new("test.close-toolbar-overflow");
 /// Opens the menu of the Run button.
 pub(crate) const OPEN_RUN_MENU: CommandId = CommandId::new("test.open-run-menu");
 /// Opens the menu of the Options button.
@@ -169,7 +173,7 @@ const VIEW_OUTPUT: CommandId = CommandId::new("view.output");
 const OPTIONS_PAGE: &str = "test.general";
 
 /// The commands that are built, each with what an agent needs for it: nothing, but for the one that no agent can run.
-const IMPLEMENTED: [Command; 20] = [
+const IMPLEMENTED: [Command; 22] = [
     Command::new(SELECT, "Select Test").with_parameters(SELECT_PARAMETERS),
     Command::new(EXPAND, "Expand").with_shortcut("Ctrl+Right Arrow").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_parameters(FOLD_PARAMETERS),
     Command::new(COLLAPSE, "Collapse").with_shortcut("Ctrl+Left Arrow").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT).with_parameters(FOLD_PARAMETERS),
@@ -189,6 +193,8 @@ const IMPLEMENTED: [Command; 20] = [
     Command::new(OPEN_PLAYLIST_MENU, "Open Playlist File").with_icon("open-playlist-file"),
     Command::new(OPEN_CONTEXT_MENU, "Open Context Menu").with_shortcut("Shift+F10").with_shortcut_context(TEST_EXPLORER_KEY_CONTEXT),
     Command::new(CLOSE_MENU, "Close Menu"),
+    Command::new(TOOLBAR_OVERFLOW, "More Test Explorer Buttons"),
+    Command::new(CLOSE_TOOLBAR_OVERFLOW, "Close More Test Explorer Buttons"),
     Command::new(OPTIONS, "Options...").with_icon("gear").with_agent_access(OPENS_OPTIONS),
 ];
 
