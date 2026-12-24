@@ -217,8 +217,9 @@ Each stage is useful alone, after the ones before it.
   unfolds (inferred). **Which files are opened** (decision): the path of a source is a word of the test program, so it
   is looked at by its name alone before anything asks the disk or the network about it. Only a path that is written whole
   and can be that of an ordinary file on this computer is used. A test with any other path (on another
-  computer, a device, a pipe, a name that Windows keeps for a device, a path that is not whole) counts as a test without
-  a source: nothing is opened, and the status bar says so.
+  computer, a device, a pipe, a name that Windows keeps for a device, a path that is not whole, a name with a slash in
+  it, a path longer than any system takes) counts as a test without a source: nothing is opened, and the status bar says
+  so.
   One path more is used (decision, 2026-12-24): when the open solution lies on another computer, one that lies inside
   the solution's folder by its name alone, after `.` and `..` are resolved in the text, so that a person whose solution
   is on a network share reaches their sources. It is never a device, a pipe or a name that is kept for a device, nor in
@@ -304,7 +305,8 @@ Each stage is useful alone, after the ones before it.
   details and the status line (observed). The window stays usable meanwhile (AGENTS.md rule 24).
 - **TESTEXP-034** (stage 1) — **Cancel** stops the test processes at once (observed: within 1.5 s). Tests that finished
   keep their new result; the others get their earlier one back, as outdated (observed). Cancelling while tests are still
-  being found leaves all results as they were (observed).
+  being found leaves all results as they were (observed). A run that was cancelled ends as cancelled also when its host
+  calls it complete (decision, 2026-12-24).
 - **TESTEXP-035** (stage 1) — **One run at a time.** While one is going on, the commands that start another are disabled
   (observed). Building by command is disabled too, since it would replace the files the tests run from (decision).
 - **TESTEXP-036** (stage 1) — **A test process that ends by itself or hangs** does not harm Rustide: the tests not yet
@@ -717,8 +719,9 @@ rejected by both sides, and so is a value that an enumeration does not list.
   named no test any more; `notBuiltProjectPaths` as in TESTEXP-127; and `durationMilliseconds`.
   **Chosen tests that cannot be run.** A chosen test that the host did not find again, and one
   whose project is not built, is not run and has not failed: when the list still shows it, it keeps the result that it
-  had, as outdated. The run ends as `incomplete`, and the status line and the "Tests" output say after the numbers of the
-  run how many tests were not run and why; the two reasons are counted apart. When the project is not built and the list
+  had, as outdated. When the host left out more tests than it says, all of them count
+  (decision, 2026-12-24). The run ends as `incomplete`, and the status line and the "Tests" output say after the numbers
+  of the run how many tests were not run and why; the two reasons are counted apart. When the project is not built and the list
   knows no test of it, the project is counted instead. When no test at all was run for these reasons, the sentence begins
   with "No tests were run" (TESTEXP-004). The state of the last run then has `noResultCount`, `missingCount`,
   `notBuiltCount` and `notBuiltProjectCount` (TESTEXP-112; decision).

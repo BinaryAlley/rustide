@@ -475,13 +475,14 @@ impl TestModel {
         self.close_run(number, is_broken_off.then_some(PROCESS_ENDED));
     }
 
-    /// Ends the run `number`, which its host calls complete. It counts `missing_test_count` chosen tests that it did not find again, and the projects at
+    /// Ends the run `number`, which its host calls complete. It says that it did not find `missing_test_count` chosen tests again; when it
+    /// left out more tests than that without naming them, those count too. The projects at
     /// `not_built_project_paths` are not built: the tests of these keep the result they had, as outdated (TESTEXP-128). Every other test that has no result
     /// of the run has failed, with a message that says that none came (TESTEXP-036).
     pub(crate) fn complete_run(&mut self, number: u64, missing_test_count: usize, not_built_project_paths: &[String]) {
         let not_built: HashSet<&Path> = not_built_project_paths.iter().map(Path::new).collect();
         let mut with_known_tests: HashSet<&Path> = HashSet::new();
-        let mut not_built_count = 0_usize;
+        let (mut not_built_count, mut unnamed_count) = (0_usize, 0_usize);
         for TestEntry { item, progress, .. } in &mut self.entries {
             if progress.is_none() {
                 continue;
@@ -494,6 +495,7 @@ impl TestModel {
                 let named = self.found.get(&(item.project_path.clone(), item.target_framework.clone()));
                 if named.is_none_or(|identifiers| !identifiers.contains(&item.identifier)) {
                     *progress = None;
+                    unnamed_count = unnamed_count.saturating_add(1);
                 }
             }
         }
@@ -501,7 +503,7 @@ impl TestModel {
         self.close_run(number, Some(NO_RESULT));
         self.left_out = LeftOutTests {
             no_result_count: self.tally.failed_count.saturating_sub(failed_before),
-            missing_count: missing_test_count.saturating_sub(not_built_count),
+            missing_count: missing_test_count.saturating_sub(not_built_count).max(unnamed_count),
             not_built_count,
             not_built_projects: not_built.len().saturating_sub(with_known_tests.len()),
         };

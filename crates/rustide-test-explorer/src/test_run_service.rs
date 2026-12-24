@@ -619,6 +619,8 @@ impl TestRunService {
         if work.run_number.is_some() {
             let run_ending = match ending {
                 TestHostEnding::Ran(response) => match response.outcome {
+                    // After Cancel no test owes a result any more, whatever the host says.
+                    TestRequestOutcome::Completed if is_cancelling => RunEnding::Cancelled,
                     TestRequestOutcome::Completed => {
                         self.complete_run(response, context);
                         return;
