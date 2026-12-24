@@ -110,6 +110,8 @@ pub(crate) struct FindWindow {
     /// What is wrong with the texts (FINDFILES-017), and whether that is the one in the box Look in, or `None` when nothing is or when there is no text to
     /// look for.
     pub(crate) message: Option<(String, WrongText)>,
+    /// Whether something else than the search text is wrong, also when [`Self::message`] is about that.
+    has_other_fault: bool,
     /// The list that is open.
     pub(crate) open_list: Option<OpenList>,
     /// Where the box below Append Results was drawn last.
@@ -149,6 +151,7 @@ impl FindWindow {
             query: None,
             pattern_message: None,
             message: None,
+            has_other_fault: false,
             open_list: None,
             append_box: ToolbarButtonBounds::default(),
             _subscriptions: subscriptions,
@@ -257,11 +260,9 @@ impl FindWindow {
         }
         self.withdraw_list(context);
         let has_file_types = FindChoice::FileTypes.fits(look_in.as_ref().ok());
-        let wrong_search = self
-            .pattern_message
-            .clone()
-            .or_else(|| new_text.and_then(|shown| shown.check().err()))
-            .or_else(|| file_types.check().err().filter(|_| has_file_types));
+        let other_fault = new_text.and_then(|shown| shown.check().err()).or_else(|| file_types.check().err().filter(|_| has_file_types));
+        self.has_other_fault = other_fault.is_some() || look_in.is_err();
+        let wrong_search = self.pattern_message.clone().or(other_fault);
         self.message = wrong_search.map(|message| (message, WrongText::Search)).or_else(|| Some((look_in.err()?, WrongText::LookIn)));
         context.notify();
     }
@@ -504,10 +505,19 @@ impl FindWindow {
         with_list.or(self.focused).filter(|_| self.docking.read(app).is_shown(FIND_WINDOW)).map(FindControl::id)
     }
 
+    /// Returns whether `control` is implemented, and whether it is enabled, as the state tells it. A button that searches is drawn disabled while the search
+    /// text is no expression. Whoever may not read that text learns only whether anything else is wrong (DEBUGRUN-082).
+    fn usability_for_reader(&self, control: FindControl, app: &App) -> (bool, bool) {
+        let (is_implemented, is_enabled) = self.usability(control, app);
+        let searches = matches!(control, FindControl::Button(command) if !matches!(command, STOP | CHOOSE_FOLDERS));
+        let is_withheld = searches && AgentPermissions::check_needs(app, self.choices(app).query.needs()).is_err();
+        (is_implemented, if is_withheld { !self.has_other_fault } else { is_enabled })
+    }
+
     /// Returns the controls as state, from top to bottom.
     fn controls_state(&self, app: &App) -> Vec<Value> {
         let control_state = |control: FindControl| {
-            let (is_implemented, is_enabled) = self.usability(control, app);
+            let (is_implemented, is_enabled) = self.usability_for_reader(control, app);
             let (kind, text): (&str, SharedString) = match control {
                 FindControl::Page(page) => ("page", page.label().into()),
                 FindControl::Button(command) => ("button", self.button_label(command, app).into()),
