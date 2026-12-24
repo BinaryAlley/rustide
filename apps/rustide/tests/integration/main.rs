@@ -1,17 +1,20 @@
 //! Integration tests for the public API of `rustide`: the workbench the desktop app and the command-line app share.
 
 mod active_tool_window;
+mod breakpoints_and_agents;
 mod building;
 mod changing_large_texts;
 mod choosing_versions;
 mod closed_folders;
 mod dangerous_commands;
+mod debug_limits_shell;
 mod dialogs_that_fail;
 mod edit_menu;
 mod edit_shell;
 mod editor_context_menu;
 mod error_list_window;
 mod escape_in_tool_windows;
+mod exception_settings_and_agents;
 mod exiting;
 mod files_of_tests_and_agents;
 mod floating_window_shortcuts;
@@ -32,6 +35,7 @@ mod mcp_unseen_permissions;
 mod menus_in_context;
 mod messages_and_entries;
 mod missing_files;
+mod next_statement_and_agents;
 mod one_document_for_a_file;
 mod options_and_agents;
 mod options_and_feature_dialogs;
