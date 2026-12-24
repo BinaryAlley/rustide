@@ -39,7 +39,7 @@ pub use breakpoint_line::BreakpointLine;
 pub use breakpoint_status::BreakpointStatus;
 pub use call_frame::CallFrame;
 pub use call_frame_id::CallFrameId;
-pub use debug_adapter_client::{ANSWER_TIME_LIMIT, DebugAdapterClient};
+pub use debug_adapter_client::{ANSWER_TIME_LIMIT, DebugAdapterClient, START_TIME_LIMIT};
 pub use debug_adapter_event::DebugAdapterEvent;
 pub use debug_adapter_launch_options::DebugAdapterLaunchOptions;
 pub use debugged_thread::DebuggedThread;

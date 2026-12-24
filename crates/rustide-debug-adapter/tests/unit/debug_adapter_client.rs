@@ -1,7 +1,7 @@
 //! Unit tests for [`DebugAdapterClient`].
 
 use std::{
-    io::{BufReader, Read},
+    io::{self, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -10,7 +10,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use async_channel::TryRecvError;
@@ -19,7 +19,7 @@ use serde_json::json;
 
 use crate::{
     ANSWER_TIME_LIMIT, AdapterConnection, AdapterRequest, AdapterResponse, DebugAdapterClient, DebugAdapterError, DebugAdapterEvent, DebugAdapterLaunchOptions,
-    DebuggedThread, DebuggedThreadId, PauseReason,
+    DebuggedThread, DebuggedThreadId, PauseReason, START_TIME_LIMIT,
     adapter_connection::end_adapter,
     fixtures::{FakeDebugAdapter, ReceivedMessage},
 };
@@ -62,6 +62,37 @@ fn waiting_program(signs: &Arc<ProgramSigns>) -> Result<AdapterConnection, Debug
         return Err(start_failed(&error));
     }
     Ok(AdapterConnection { reader: Box::new(BufReader::new(stdout)), writer: Box::new(stdin), process: Some(process) })
+}
+
+/// Returns what starts a debugger of `fake_adapter` once a word comes from the sender that is returned with it, and not before, as a start that takes long.
+fn held_start(fake_adapter: &FakeDebugAdapter) -> (impl FnOnce() -> Result<AdapterConnection, DebugAdapterError> + Send + use<>, mpsc::Sender<()>) {
+    let connector = fake_adapter.connector();
+    let (let_start, may_start) = mpsc::channel::<()>();
+    let connect = move || {
+        may_start.recv().map_err(|error| DebugAdapterError::StartFailed { reason: error.to_string() })?;
+        connector()
+    };
+    (connect, let_start)
+}
+
+/// The input of a debugger that takes nothing: a write to it does not end until the test drops the sender that belongs to `held`.
+struct HeldWriter {
+    /// Where the writer says that a write began.
+    is_writing: mpsc::Sender<()>,
+    /// What a write waits for.
+    held: mpsc::Receiver<()>,
+}
+
+impl Write for HeldWriter {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        self.is_writing.send(()).map_err(io::Error::other)?;
+        self.held.recv().map_err(io::Error::other)?;
+        Err(io::Error::other("the debugger takes nothing"))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 #[test]
@@ -260,6 +291,159 @@ fn set_answer_time_limit_when_a_request_waits_already_should_stop_the_debugger_f
         "unexpected answer: {answer:?}"
     );
     assert!(process.wait_until_closed());
+}
+
+/// Covers DEBUGRUN-026: the time for an answer does not run while the debugger's process is still being started. Only once more than that time has passed is
+/// the start let go on, and the limit is long again by then, so no answer has to be fast.
+#[test]
+fn request_when_the_start_takes_longer_than_the_time_for_an_answer_should_still_be_answered() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    let (connect, let_start) = held_start(&fake_adapter);
+    let client = DebugAdapterClient::with_connection(connect, SHORT_TIME_LIMIT);
+    let events = client.events();
+
+    // Act
+    let pending = client.request(AdapterRequest::Threads);
+
+    // Assert
+    let asked = Instant::now();
+    assert!(fake_adapter.wait_until(|| asked.elapsed() > SHORT_TIME_LIMIT * 5));
+    assert_eq!(events.try_recv(), Err(TryRecvError::Empty), "the debugger was given up while it was being started");
+    client.set_answer_time_limit(ANSWER_TIME_LIMIT);
+    let_start.send(()).expect("the client still starts the debugger");
+    let mut process = fake_adapter.next_start().expect("the client starts the debugger");
+    let (sequence, _) = process.receive_request().expect("the client writes the request");
+    process.respond(sequence, "threads", &json!({"threads": []})).expect("the client reads");
+    assert_eq!(fake_adapter.wait_for(pending), Some(Ok(AdapterResponse::Threads(Vec::new()))));
+}
+
+/// Covers DEBUGRUN-026: a start that never ends is given up after a time of its own, with a reason that names the start and not the request that waits for
+/// it. A debugger that comes after all is ended.
+#[test]
+fn set_start_time_limit_when_the_start_never_ends_should_give_it_up_and_say_that_it_did_not_start() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    let (connect, let_start) = held_start(&fake_adapter);
+    let client = DebugAdapterClient::with_connection(connect, ANSWER_TIME_LIMIT);
+    let events = client.events();
+    let pending = client.request(AdapterRequest::Threads);
+
+    // Act
+    client.set_start_time_limit(SHORT_TIME_LIMIT);
+
+    // Assert
+    let answer = fake_adapter.wait_for(pending);
+    let limit = format!("{SHORT_TIME_LIMIT:?}");
+    assert!(
+        matches!(&answer, Some(Err(DebugAdapterError::AdapterStopped { reason }))
+            if reason.contains("did not start") && reason.contains(&limit) && !reason.contains("threads")),
+        "unexpected answer: {answer:?}"
+    );
+    assert!(matches!(fake_adapter.next_event(&events), Some(DebugAdapterEvent::AdapterStopped { .. })));
+    assert!(!client.is_debugger_gone(), "the debugger's process may still come");
+    let_start.send(()).expect("the start is still held");
+    let mut late = fake_adapter.next_start().expect("the debugger comes after all");
+    assert!(late.wait_until_closed(), "the debugger that came too late runs on");
+    assert!(fake_adapter.wait_until(|| client.is_debugger_gone()));
+}
+
+/// Covers DEBUGRUN-026: while the debugger's process is still being started, the session can be ended at any moment. What waits fails at once with that
+/// reason, although the start goes on, and the end is told once, also when the time for the start is over afterwards.
+#[test]
+fn stop_when_a_request_waits_for_the_start_should_fail_it_without_waiting_for_the_start() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    let (connect, let_start) = held_start(&fake_adapter);
+    let client = DebugAdapterClient::with_connection(connect, ANSWER_TIME_LIMIT);
+    let events = client.events();
+    let pending = client.request(AdapterRequest::Threads);
+
+    // Act
+    client.stop();
+
+    // Assert
+    let answer = fake_adapter.wait_for(pending);
+    assert!(matches!(&answer, Some(Err(DebugAdapterError::AdapterStopped { reason })) if reason.contains("was ended")), "unexpected answer: {answer:?}");
+    client.set_start_time_limit(SHORT_TIME_LIMIT);
+    let_start.send(()).expect("the start is still held");
+    let mut late = fake_adapter.next_start().expect("the debugger comes after all");
+    assert!(late.wait_until_closed(), "the debugger that came after the stop runs on");
+    assert!(matches!(fake_adapter.next_event(&events), Some(DebugAdapterEvent::AdapterStopped { .. })));
+    assert_eq!(events.try_recv(), Err(TryRecvError::Empty));
+}
+
+/// Covers DEBUGRUN-026: the debugger works on one request after the other, so the time of a request begins anew when one that was written before it is
+/// answered, and does not when one that was written after it is.
+#[test]
+fn request_when_another_one_is_answered_should_begin_anew_with_its_time_only_behind_that_one() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    let client = fake_adapter.client();
+    let deadline_of = |sequence: u64| client.state.lock().waiting.get(&sequence).map(|waiting| waiting.deadline);
+    let first = client.request(AdapterRequest::Threads);
+    let middle = client.request(AdapterRequest::Threads);
+    let last = client.request(AdapterRequest::Threads);
+    let mut process = fake_adapter.next_start().expect("the client starts the debugger");
+    // The client begins to write a request only after it has noted that the one before it is written.
+    let received = [process.receive_request(), process.receive_request(), process.receive_request()];
+    let before = [deadline_of(first.sequence()), deadline_of(middle.sequence())];
+
+    // Act
+    process.respond(last.sequence(), "threads", &json!({"threads": []})).expect("the client reads");
+    let last_answer = fake_adapter.wait_for(last);
+    let after_the_last = [deadline_of(first.sequence()), deadline_of(middle.sequence())];
+    process.respond(first.sequence(), "threads", &json!({"threads": []})).expect("the client reads");
+    let first_answer = fake_adapter.wait_for(first);
+    let after_the_first = deadline_of(middle.sequence());
+
+    // Assert
+    let threads = Some(Ok(AdapterResponse::Threads(Vec::new())));
+    assert!(received.iter().all(Option::is_some), "the client writes the requests: {received:?}");
+    assert_eq!((last_answer, first_answer), (threads.clone(), threads));
+    assert!(before.iter().all(Option::is_some), "both requests wait: {before:?}");
+    assert_eq!(after_the_last, before, "a later request was answered");
+    assert!(after_the_first > before[1], "the request that was worked on before is answered: {after_the_first:?} is not after {:?}", before[1]);
+}
+
+/// Covers DEBUGRUN-026: a debugger that does not take what is written to it is given up as well, also when nobody wants the answer to that message any more.
+/// The request behind it was never written, so the reason names the one that was not taken.
+#[test]
+fn set_answer_time_limit_when_the_debugger_takes_no_message_should_stop_it_and_say_which_one() {
+    // Arrange
+    let fake_adapter = FakeDebugAdapter::default();
+    let (release, held) = mpsc::channel::<()>();
+    let (is_writing, writes) = mpsc::channel::<()>();
+    let connector = fake_adapter.connector();
+    let connect = move || Ok(AdapterConnection { writer: Box::new(HeldWriter { is_writing, held }), ..connector()? });
+    let client = DebugAdapterClient::with_connection(connect, ANSWER_TIME_LIMIT);
+    let process = fake_adapter.next_start();
+    let unwanted = client.request(AdapterRequest::ConfigurationDone);
+    let began_to_write = writes.recv();
+    drop(unwanted);
+    let pending = client.request(AdapterRequest::Threads);
+
+    // Act
+    client.set_answer_time_limit(SHORT_TIME_LIMIT);
+
+    // Assert
+    let answer = fake_adapter.wait_for(pending);
+    assert!(process.is_some() && began_to_write.is_ok(), "the client writes to the debugger");
+    assert!(
+        matches!(&answer, Some(Err(DebugAdapterError::AdapterStopped { reason })) if reason.contains("configurationDone")),
+        "unexpected answer: {answer:?}"
+    );
+    drop(release);
+}
+
+/// Covers DEBUGRUN-026: the limits are those of the specification.
+#[test]
+fn start_when_rustide_makes_the_client_should_let_the_start_take_longer_than_an_answer() {
+    // Act
+    let limits = (START_TIME_LIMIT, ANSWER_TIME_LIMIT);
+
+    // Assert
+    assert_eq!(limits, (Duration::from_mins(1), Duration::from_secs(20)));
 }
 
 #[test]
