@@ -3,10 +3,10 @@
 use std::{mem, rc::Rc};
 
 use gpui::{App, AppContext as _, Context, Entity, Subscription};
-use rustide_commands::{CommandId, CommandOrigin};
+use rustide_commands::{CommandId, CommandOrigin, MenuCommandRow, MenuItem};
 use rustide_user_interface::{
     AgentPermissions, CommandDispatcher, CommandHandler, DefaultPlace, DockingEvent, DockingService, GroupPlace, RegistrationError, SettingsRegistry,
-    StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowInUse, add_tool_window, show_tool_window, tool_window,
+    StateRegistry, ToolWindowEntry, ToolWindowId, ToolWindowInUse, add_tool_window, register_submenu_rows, show_tool_window, tool_window,
 };
 use serde_json::{Value, json};
 
@@ -17,7 +17,7 @@ use crate::{
     result_set::{ColumnFilterRequested, ResultSet},
     results_toolbar::title,
     results_window::ResultsWindow,
-    window_commands::COPY,
+    window_commands::{COPY, SHOW_RESULTS},
 };
 
 /// The tool windows with results, in the order of their numbers: one more than can keep their results, so that there is always one for the next search.
@@ -35,6 +35,9 @@ const RESULTS_PLACE: DefaultPlace = DefaultPlace::BelowDocuments(GroupPlace::new
 
 /// The rows of the Edit menu that act on the results while their window is in use (MENUBAR-030).
 const EDIT_COMMANDS: &[(CommandId, CommandId)] = &[(CommandId::new("edit.copy"), COPY)];
+
+/// The submenu of the View menu that lists the windows with results (MENUBAR-055).
+const FIND_RESULTS_MENU: &str = "Find Results";
 
 /// The state of the window with results that was used last.
 const RESULTS_WINDOW_STATE: &str = "find-in-files.results-window";
@@ -70,15 +73,16 @@ struct AddedWindow {
     operation: Option<u64>,
 }
 
-/// Adds the windows with results of `service` to `app`: the first tool window in `docking`, and the states `find-in-files.results-window` and
-/// `find-in-files.results-windows`.
+/// Adds the windows with results of `service` to `app`: the first tool window in `docking`, the rows of View > Find Results, and the states
+/// `find-in-files.results-window` and `find-in-files.results-windows`.
 ///
 /// # Errors
 ///
-/// Returns a [`RegistrationError`] when one of the states is registered already.
+/// Returns a [`RegistrationError`] when the rows or one of the states is registered already.
 pub(crate) fn register_results_windows(service: &Entity<FindInFiles>, docking: &Entity<DockingService>, app: &mut App) -> Result<(), RegistrationError> {
     let windows = app.new(|context| ResultsWindows::new(service, docking, context));
-    let listed = windows.clone();
+    let (listed, shown) = (windows.clone(), windows.clone());
+    register_submenu_rows(app, FIND_RESULTS_MENU, Rc::new(move |rows_app| shown.read(rows_app).menu_rows(rows_app)))?;
     StateRegistry::register(
         app,
         RESULTS_WINDOW_STATE,
@@ -214,6 +218,16 @@ impl ResultsWindows {
     fn used_last_state(&self, app: &App) -> Value {
         let used_last = self.service.read(app).used_last();
         self.windows.iter().find(|window| window.set == *used_last).map_or(Value::Null, |window| window.view.read(app).state(app))
+    }
+
+    /// Returns the rows of View > Find Results: one for each window that is there, called like it, which shows it (MENUBAR-055).
+    fn menu_rows(&self, app: &App) -> Vec<MenuItem> {
+        let open = self.windows.iter().map(|window| window.set.read(app)).filter(|set| set.is_open);
+        open.map(|set| {
+            let row = MenuCommandRow::new(SHOW_RESULTS).with_argument("window", &set.number.to_string());
+            MenuItem::CommandRow(row.with_own_label(title(set.search.as_ref())))
+        })
+        .collect()
     }
 
     /// Returns the windows that are there (FINDFILES-073).
