@@ -3,7 +3,8 @@
 use std::{sync::Arc, time::Duration};
 
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement as _, Pixels, Render, Styled as _, TestAppContext, VisualTestContext, Window, div, px,
+    AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement as _, Pixels, Render, Styled as _, TestAppContext, VisualTestContext, Window, div,
+    px,
 };
 use rustide_theme::{LogicalPixels, Theme};
 use rustide_user_interface::{
@@ -185,7 +186,7 @@ fn hover_when_the_name_of_a_group_is_cut_off_should_show_it_in_a_tooltip() {
 
     // Act
     let has_tooltip = ["lines-row-0-mark-text", "lines-row-1-mark-text"].map(|name| {
-        let center = window.debug_bounds(name).map(|bounds| bounds.center()).unwrap_or_default();
+        let center = window.debug_bounds(name).map_or_default(|bounds| bounds.center());
         window.simulate_mouse_move(center, None, Modifiers::none());
         window.executor().advance_clock(TOOLTIP_DELAY);
         window.run_until_parked();

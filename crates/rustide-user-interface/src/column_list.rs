@@ -740,7 +740,13 @@ impl<R: ListRows> ColumnList<R> {
                     menu_context.emit(ColumnListEvent::ContextMenuRequested { key: None, position: event.position });
                 }),
             )
-            .child(div().size_full().overflow_hidden().flex().child(self.scrolled_to_the_side(needed_width, self.render_room_for_levels(theme).into_iter().chain(headings))))
+            .child(
+                div()
+                    .size_full()
+                    .overflow_hidden()
+                    .flex()
+                    .child(self.scrolled_to_the_side(needed_width, self.render_room_for_levels(theme).into_iter().chain(headings))),
+            )
     }
 
     /// Returns the strip for the marks of the groups in the heading of the first column of the list `name`, with a line directly behind it. Its width is up

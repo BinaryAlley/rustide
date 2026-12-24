@@ -12,6 +12,17 @@ use crate::{
     to_color,
 };
 
+/// Where a cell stands in a list with groups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CellPlace {
+    /// In its column.
+    InColumn,
+    /// In its column and under the row of a group: behind the strip of the groups and with a guide at its left.
+    UnderGroup,
+    /// Across all columns, as the only cell of its row.
+    AcrossTheColumns,
+}
+
 /// What a row of a [`crate::ColumnList`] shows in one column.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListCell {
@@ -25,10 +36,8 @@ pub struct ListCell {
     classifications: Vec<(Range<usize>, Classification)>,
     /// Whether the row stands for a group of the rows under it, and whether these are shown: the cell has an expander then.
     expansion: RowExpansion,
-    /// Whether the row stands under the row of a group, behind the strip of the groups and with a guide at its left.
-    is_under_group: bool,
-    /// Whether the cell is the only one of its row and stands across all columns.
-    is_across_the_columns: bool,
+    /// Where the cell stands.
+    place: CellPlace,
     /// How far the text is indented, as in a tree.
     level: usize,
     /// Whether the text is bold, as that of a row that stands for the rows under it.
@@ -52,8 +61,7 @@ impl ListCell {
             matches: Vec::new(),
             classifications: Vec::new(),
             expansion: RowExpansion::None,
-            is_under_group: false,
-            is_across_the_columns: false,
+            place: CellPlace::InColumn,
             level: 0,
             is_bold: false,
             tree_expansion: None,
@@ -124,7 +132,7 @@ impl ListCell {
     /// of a list with groups begins ([`crate::ColumnList::with_groups`]), and a guide stands at its left (GODEF-017).
     #[must_use]
     pub const fn under_group(mut self) -> Self {
-        self.is_under_group = true;
+        self.place = CellPlace::UnderGroup;
         self
     }
 
@@ -133,7 +141,7 @@ impl ListCell {
     /// further right by its level ([`Self::at_level`]). It is the first cell of its row, and the others are not drawn (TASKLIST-038).
     #[must_use]
     pub const fn across_the_columns(mut self) -> Self {
-        self.is_across_the_columns = true;
+        self.place = CellPlace::AcrossTheColumns;
         self
     }
 
@@ -215,12 +223,12 @@ impl ListCell {
 
     /// Returns whether the row stands under the row of a group.
     pub(crate) const fn is_under_group(&self) -> bool {
-        self.is_under_group
+        matches!(self.place, CellPlace::UnderGroup)
     }
 
     /// Returns whether the cell is the only one of its row and stands across all columns.
     pub(crate) const fn is_across_the_columns(&self) -> bool {
-        self.is_across_the_columns
+        matches!(self.place, CellPlace::AcrossTheColumns)
     }
 
     /// Returns how far the text is indented.
@@ -241,7 +249,7 @@ impl ListCell {
     /// Returns whether all that the cell shows is indented by its level, and not its text alone: the cell of a row of a tree, one across all columns,
     /// or a text with an icon before it.
     pub(crate) const fn is_indented_as_a_whole(&self) -> bool {
-        self.tree_expansion.is_some() || self.leading_icon.is_some() || self.is_across_the_columns
+        self.tree_expansion.is_some() || self.leading_icon.is_some() || self.is_across_the_columns()
     }
 
     /// Returns the name of the icon before the text.
