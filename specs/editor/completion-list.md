@@ -134,7 +134,10 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
 ### Sorting and preselection
 
 - **COMPLETION-030** — With no filter text the items are in alphabetical order, ignoring case; names starting with `#`
-  come first (observed: `#if`, `#region`, `AccessViolationException`, `Action`, ...; `plot` before `Plot`).
+  come first (observed: `#if`, `#region`, `AccessViolationException`, `Action`, ...; `plot` before `Plot`). The members of
+  the enum that the place expects, which are offered with the enum's name before them (COMPLETION-004), are in the order of
+  their declaration, at the place of the enum's name (observed 2026-12-24, answer 7: `Season.Spring`, `Season.Summer`,
+  `Season.Autumn`, `Season.Winter`; the language host says the order with each item's sort text).
 - **COMPLETION-031** — With filter text, the matching items are sorted by how well they match, best first, and
   alphabetically within each group (observed; the grouping is our reading of these lists):
   1. exact match with the same case (`plot` for `plot`);
@@ -366,21 +369,25 @@ distinct drawing can be made; the same icons are used on the filter buttons (COM
   square buttons 24 × 24 px at a 28 px pitch, each showing a kind's icon (COMPLETION-120). From the left: the
   expander button (COMPLETION-162), a 2 px vertical separator (THEMEDARK-093), then one button per kind present in the
   list's full set of items, in this order (observed across several lists): namespaces, classes, structures,
-  interfaces, enums, delegates, constants, fields, events, properties, methods, extension methods, locals and
-  parameters, keywords, snippets. Where enum members go in that order is question 7. Kinds absent from the list get no
-  button (observed: the member list of a class showed only fields, events, properties, methods).
+  interfaces, enums, enum members, delegates, constants, fields, events, properties, methods, extension methods, locals
+  and parameters, keywords, snippets. *Revised 2026-12-24 (observed, answer 7; before, the place of the enum members was
+  open).* Kinds absent from the list get no button (observed: the member list of a class showed only fields, events,
+  properties, methods). The last button of all comes with COMPLETION-166.
 - **COMPLETION-161** — Each kind button toggles a filter. While one or more are on, the list shows only items of
   those kinds (several on combine) and keeps the filter text applied; turning the last one off shows all kinds again
   (observed with the keyboard). A button that is on is filled with THEMEDARK-097 and keeps its icon's colors; while
   any filter is on, the buttons that are off are drawn dimmed (THEMEDARK-098) (observed). Buttons for kinds that have
-  no item matching the current filter text are drawn dimmed too (observed with `pl`).
+  no item matching the current filter text are drawn dimmed too, and look the same (observed with `pl`, and answer 12).
+  Only the glyph is dimmed, not a fill behind it (inferred), and the expander never is (observed).
 - **COMPLETION-162** — The expander button (a green plus inside four light gray corner marks) turns the items from
   namespaces that are not imported on and off (COMPLETION-023). It is filled with THEMEDARK-097 while such items are
   in the list, and not filled when they are off or have not been added (observed: off for one-letter filters; Alt+A
   removed them and Alt+A again restored them). Pressed while they have not been added yet, it adds them (observed). It is
   on by default (public documentation).
-- **COMPLETION-163** — Pointing at a button fills it with THEMEDARK-097 and, after a moment, shows a tooltip below it
-  naming what the button does and its key in parentheses (observed). The keys, which work while the list is open
+- **COMPLETION-163** — Pointing at a button, the expander too, fills it with THEMEDARK-097 and, after a moment, shows a
+  tooltip below it naming what the button does and its key in parentheses (observed). A button held down with the mouse
+  looks the same, and it acts when the mouse button is let go on it (observed 2026-12-24, answer 12); let go elsewhere, it
+  does nothing (decision, as every button). The keys, which work while the list is open
   (observed for Alt+M, Alt+C, Alt+A), are: expander Alt+A; namespaces Alt+N; classes Alt+C; structures Alt+S;
   interfaces Alt+I; enums Alt+E; delegates Alt+D; constants Alt+O; fields Alt+F; events Alt+V; properties Alt+P;
   methods Alt+M; extension methods Alt+X; locals and parameters Alt+L; keywords Alt+K; snippets Alt+T; enum members
@@ -388,6 +395,12 @@ distinct drawing can be made; the same icons are used on the filter buttons (COM
   types from other namespaces (Alt+A)". The tooltip looks like the description box (inferred from the captures).
 - **COMPLETION-164** — Every filter button and the expander is also a registered command with the key above, so it
   works headless (AGENTS.md rules 22 and 62) (requirement of ours, not an observation).
+
+- **COMPLETION-166** — *(A later stage, not built.)* At the right end of the bar, after the snippets, one more button shows
+  only the items whose type fits what the place expects (observed 2026-12-24, answer 7, after `season = ` and after `plot.`
+  on an empty statement); its key is Alt+J. It needs the language host to say of each item whether its type fits, which the
+  protocol does not have: the host only says which single item is preselected. Its icon is to be our own drawing (AGENTS.md
+  rule 16). Until then Rustide has neither the button nor the key.
 
 ### Suggestions ranked by a model
 
@@ -495,7 +508,8 @@ glyphs, checked against the exact code colors where they occur in the descriptio
    In that list the qualified enum members stood in the order of their declaration (`Season.Spring`, `Season.Summer`,
    `Season.Autumn`, `Season.Winter`), not in the alphabetical order that COMPLETION-030 gives and that COMPLETION-026 saw
    after `EnumName.`.
-   *Differs from COMPLETION-160*, which has no such last button, and *from COMPLETION-030* for the enum members.
+   *Differs from COMPLETION-160*, which has no such last button, and *from COMPLETION-030* for the enum members. Now in
+   COMPLETION-030, COMPLETION-160 and COMPLETION-166.
 8. What is the description box's maximum width, and how does it wrap a long summary?
    **Observed 2026-12-24:** There is no fixed maximum: the box may take the room between the list and the edge of the
    screen, and only then the text wraps, between words. A summary of about 640 letters gave a box 1,548 px wide (from
@@ -540,5 +554,5 @@ glyphs, checked against the exact code colors where they occur in the descriptio
     buttons were as dim as those of kinds without a match, and only the two buttons that are on have the fill; the expander
     is not dimmed. A button held down with the mouse looks exactly like one under the pointer: the fill #3D3D3D, 24 px
     square, nothing else; the filter acts when the button is let go. Captures 2026-12-24-00-21-55.png (two filters on),
-    2026-12-24-00-22-21.png (held down) and 2026-12-24-00-22-27.png (let go).
+    2026-12-24-00-22-21.png (held down) and 2026-12-24-00-22-27.png (let go). Now in COMPLETION-161 and COMPLETION-163.
 13. Should Rustide implement "press Tab twice to insert the snippet" for items named like a snippet (COMPLETION-146)?

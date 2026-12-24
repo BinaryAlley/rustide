@@ -410,6 +410,24 @@ public sealed class LanguageWorkspaceCompletionTests(CompletionSolution solution
         Assert.Contains(entries, entry => entry.DisplayText == "amount");
     }
 
+    /// <summary>Covers COMPLETION-030: the sort texts put the members in the order of their declaration, which is not the alphabetical one.</summary>
+    [Fact]
+    public async Task CompleteAsync_WhenAnEnumIsExpected_ShouldSortItsQualifiedMembersAsTheyAreDeclared()
+    {
+        // Arrange (COMPLETION-030)
+        OpenedText opened = solution.Open(CompletionCode.InBody("        Season next = $$"));
+
+        // Act
+        CompletionOutcome outcome = await CompleteAsync(opened, new CompletionTrigger.Typed(" "));
+
+        // Assert
+        IEnumerable<string> members = CompletionResults.Completed(outcome).Entries
+            .Where(entry => entry.DisplayText.StartsWith("Season.", StringComparison.Ordinal))
+            .OrderBy(entry => entry.SortText, StringComparer.OrdinalIgnoreCase)
+            .Select(entry => entry.DisplayText);
+        Assert.Equal(["Season.Spring", "Season.Summer", "Season.Autumn", "Season.Winter"], members);
+    }
+
     [Fact]
     public async Task CompleteAsync_WhenTextBeforeTheWordIsNotAscii_ShouldGiveTheWordInUtf16CodeUnits()
     {

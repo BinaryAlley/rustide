@@ -5,13 +5,14 @@ use std::{ops::Range, rc::Rc};
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, FontWeight, HighlightStyle, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent,
-    ParentElement as _, Pixels, Point, ScrollDelta, ScrollEvent, SharedString, Size, Styled as _, StyledText, Window, canvas, deferred, div, point, px,
+    ParentElement as _, Pixels, Point, ScrollDelta, ScrollEvent, SharedString, Size, StatefulInteractiveElement as _, Styled as _, StyledText, Window, canvas,
+    deferred, div, point, px,
 };
 use rustide_commands::{CommandArguments, CommandId};
 use rustide_editor::{COMPLETION_PAGE_ROWS, CompletionSelection, CompletionSession, ShownItem, visual_column};
 use rustide_language::{Accessibility, CompletionItem, CompletionItemKind};
 use rustide_text::ByteOffset;
-use rustide_theme::Theme;
+use rustide_theme::{Theme, ThemeColor, ThemeColors};
 use rustide_user_interface::{CommandDispatcher, icon_of_size, to_color, to_pixels};
 
 use crate::{
@@ -26,9 +27,6 @@ const ROWS_PER_NOTCH: isize = 3;
 
 /// The drawing order of the completion list and of the box about a symbol: above the document well's popups.
 pub(crate) const POPUP_PRIORITY: usize = 4;
-
-/// How visible the glyph of a filter button is while no item of its kind matches (COMPLETION-161).
-const DIMMED_OPACITY: f32 = 0.4;
 
 /// Where the word being completed is in the window, which the list is placed by (COMPLETION-101, COMPLETION-102).
 #[derive(Debug, Clone, Copy)]
@@ -270,8 +268,9 @@ fn filter_bar(session: &CompletionSession, theme: &Theme, window: &Window) -> An
             .flex()
             .items_center()
             .justify_center()
+            .hover(|style| style.bg(to_color(colors.completion_filter_button_hover_fill)))
             .child(icon_of_size("completion-expander", metrics.completion_icon_size, window))
-            .on_mouse_down(MouseButton::Left, |_, _, app| run_list_command(app, CommandId::new("completion.toggle-expander"), &CommandArguments::default()));
+            .on_click(|_, _, app| run_list_command(app, CommandId::new("completion.toggle-expander"), &CommandArguments::default()));
         if session.is_expander_filled() {
             button = button.bg(to_color(colors.completion_expander_on_fill));
         }
@@ -285,6 +284,7 @@ fn filter_bar(session: &CompletionSession, theme: &Theme, window: &Window) -> An
     let buttons = session.kind_buttons().into_iter().filter_map(|button| {
         let name = icon_name(button.kind)?;
         let command = filter_command(button.kind)?;
+        let opacity = if button.is_dimmed { dimmed_glyph_opacity(colors) } else { 1.0 };
         let mut element = div()
             .id(SharedString::from(command.as_str()))
             .debug_selector(move || command.as_str().to_owned())
@@ -293,14 +293,12 @@ fn filter_bar(session: &CompletionSession, theme: &Theme, window: &Window) -> An
             .items_center()
             .justify_center()
             .hover(|style| style.bg(to_color(colors.completion_filter_button_hover_fill)))
-            .child(icon_of_size(name, metrics.completion_icon_size, window))
-            .on_mouse_down(MouseButton::Left, move |_, _, app| run_list_command(app, command, &CommandArguments::default()));
+            .child(div().opacity(opacity).child(icon_of_size(name, metrics.completion_icon_size, window)))
+            .on_click(move |_, _, app| run_list_command(app, command, &CommandArguments::default()));
         if button.is_on {
             element = element.bg(to_color(colors.completion_filter_button_on_fill));
         }
-        if button.is_dimmed {
-            element = element.opacity(DIMMED_OPACITY);
-        }
+
         Some(element)
     });
     div()
@@ -317,6 +315,16 @@ fn filter_bar(session: &CompletionSession, theme: &Theme, window: &Window) -> An
         .children(expander)
         .children(buttons)
         .into_any_element()
+}
+
+/// Returns how visible the glyph of a dimmed filter button is: a glyph as bright as the items' text gets the brightness of the theme's dimmed glyphs over the
+/// list (COMPLETION-161). The icons have colors of their own, so they cannot be drawn in that color.
+fn dimmed_glyph_opacity(colors: &ThemeColors) -> f32 {
+    let over_fill = |color: ThemeColor| {
+        let difference = color.brightness().abs_diff(colors.completion_list_fill.brightness());
+        f32::from(u16::try_from(difference).unwrap_or(u16::MAX))
+    };
+    (over_fill(colors.completion_filter_button_dimmed) / over_fill(colors.completion_item_text).max(1.0)).min(1.0)
 }
 
 /// Runs the list command `id` on the active document, as its keys do.

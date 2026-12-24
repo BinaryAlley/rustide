@@ -68,6 +68,8 @@ pub enum CompletionItemKind {
     Interface,
     /// An enum type.
     Enum,
+    /// A member of an enum type.
+    EnumMember,
     /// A delegate type.
     Delegate,
     /// A constant.
@@ -88,8 +90,6 @@ pub enum CompletionItemKind {
     Keyword,
     /// A snippet.
     Snippet,
-    /// A member of an enum type.
-    EnumMember,
     /// Anything else, such as a type parameter or a label; it has no icon of its own and no filter button.
     Other,
 }

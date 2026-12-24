@@ -919,6 +919,61 @@ fn toggle_expander_when_no_name_begins_with_the_letter_should_not_show_items_fro
     assert!(!session.is_expander_filled());
 }
 
+/// Covers COMPLETION-160: the place of the enum members, observed after an assignment to a variable of an enum.
+#[test]
+fn kind_buttons_when_enum_members_are_offered_among_other_kinds_should_put_their_button_behind_the_enums() {
+    // Arrange
+    let kinds =
+        [CompletionItemKind::Snippet, CompletionItemKind::EnumMember, CompletionItemKind::Delegate, CompletionItemKind::Enum, CompletionItemKind::Interface];
+    let mut item_fixture = CompletionItemFixture::default();
+    let items = kinds.map(|kind| item_fixture.create_with(CompletionItemOverrides { kind: Override::Fixed(kind), ..CompletionItemOverrides::default() }));
+    let list =
+        CompletionListFixture::default().create_with(CompletionListOverrides { items: Override::Fixed(items.into()), ..CompletionListOverrides::default() });
+    let session = CompletionSession::open(list, "", CompletionOpening::Typed, CompletionMode::Completion, &CompletionHistory::new());
+
+    // Act
+    let buttons: Vec<CompletionItemKind> = session.kind_buttons().into_iter().map(|button| button.kind).collect();
+
+    // Assert
+    assert_eq!(
+        buttons,
+        [CompletionItemKind::Interface, CompletionItemKind::Enum, CompletionItemKind::EnumMember, CompletionItemKind::Delegate, CompletionItemKind::Snippet]
+    );
+}
+
+/// Covers COMPLETION-030: the sort texts are those the language service gives the members of the enum that the place expects.
+#[test]
+fn open_when_enum_members_have_the_enum_and_a_number_as_sort_text_should_show_them_in_the_order_of_their_declaration() {
+    // Arrange
+    let names = [
+        ("Season.Winter", "Season_0003"),
+        ("Sebastian", "Sebastian"),
+        ("Season.Autumn", "Season_0002"),
+        ("Season.Spring", "Season_0000"),
+        ("Season", "Season"),
+        ("Season.Summer", "Season_0001"),
+        ("sealed", "sealed"),
+    ];
+    let mut item_fixture = CompletionItemFixture::default();
+    let items = names.map(|(name, sort_text)| {
+        item_fixture.create_with(CompletionItemOverrides {
+            display_text: Override::Fixed(name.to_owned()),
+            sort_text: Override::Fixed(sort_text.to_owned()),
+            is_from_unimported_namespace: Override::Fixed(false),
+            is_preselected: Override::Fixed(false),
+            ..CompletionItemOverrides::default()
+        })
+    });
+    let list =
+        CompletionListFixture::default().create_with(CompletionListOverrides { items: Override::Fixed(items.into()), ..CompletionListOverrides::default() });
+
+    // Act
+    let session = CompletionSession::open(list, "", CompletionOpening::Typed, CompletionMode::Completion, &CompletionHistory::new());
+
+    // Assert
+    assert_eq!(shown_names(&session), ["sealed", "Season", "Season.Spring", "Season.Summer", "Season.Autumn", "Season.Winter", "Sebastian"]);
+}
+
 /// Covers COMPLETION-040.
 #[test]
 fn open_when_filter_text_matches_by_prefix_word_starts_or_inside_a_word_should_show_the_item() {

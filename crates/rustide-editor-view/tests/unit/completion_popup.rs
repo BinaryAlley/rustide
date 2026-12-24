@@ -14,13 +14,13 @@ use rustide_language::{
 };
 use rustide_syntax::Classification;
 use rustide_testkit::Override;
-use rustide_theme::Theme;
+use rustide_theme::{Theme, ThemeColor};
 use rustide_user_interface::{ActiveTheme, CommandDispatcher, DocumentWell, SolutionService, StatusMessage, register_shell_commands};
 use rustide_workspace::HostLaunchOptions;
 use serde_json::Value;
 use tempfile::TempDir;
 
-use crate::{EditorView, LanguageSupport, editor_commands::target_editor, register_language, register_text_editor};
+use crate::{EditorView, LanguageSupport, completion_popup::dimmed_glyph_opacity, editor_commands::target_editor, register_language, register_text_editor};
 
 /// A window's root view that shows an editor.
 struct EditorHost {
@@ -617,6 +617,55 @@ fn pointer_when_the_wheel_turns_over_the_rows_should_scroll_them_by_three() {
     // Assert
     assert_eq!(scrolled_down, Some(serde_json::json!(3)));
     assert_eq!(shown.list().get("firstVisibleRow"), Some(&serde_json::json!(0)));
+}
+
+/// Covers COMPLETION-163: a button acts when the mouse button is let go on it, and only there.
+#[test]
+fn pointer_when_a_button_of_the_filter_bar_is_held_down_should_act_only_when_let_go_on_it() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let mut shown = show(&mut context, GARDEN, body(), garden_items()).expect("the file opens");
+    shown.type_text("pl");
+    let states = |window: &mut Shown| {
+        let list = window.list();
+        let is_any_on = list.get("kindButtons").and_then(Value::as_array).is_some_and(|all| all.iter().any(|one| one.get("isOn") == Some(&true.into())));
+        (is_any_on, list.pointer("/expander/isEnabled").and_then(Value::as_bool))
+    };
+
+    for (selector, expected) in [("completion-expander", (false, Some(false))), ("completion.filter-methods", (true, Some(false)))] {
+        let button = shown.bounds(selector).expect("the button is drawn").center();
+        let outside = shown.bounds("completion-row-0").expect("a row is drawn").center();
+        let before = states(&mut shown);
+
+        // Act
+        shown.window.simulate_mouse_down(button, MouseButton::Left, Modifiers::none());
+        let held_down = states(&mut shown);
+        shown.window.simulate_mouse_up(outside, MouseButton::Left, Modifiers::none());
+        let let_go_elsewhere = states(&mut shown);
+        shown.window.simulate_mouse_down(button, MouseButton::Left, Modifiers::none());
+        shown.window.simulate_mouse_up(button, MouseButton::Left, Modifiers::none());
+        shown.window.run_until_parked();
+
+        // Assert
+        assert_eq!((held_down, let_go_elsewhere), (before, before), "{selector}");
+        assert_eq!(states(&mut shown), expected, "{selector}");
+    }
+}
+
+/// Covers COMPLETION-161 and THEMEDARK-098: a glyph in the color of the items' text gets the color of a dimmed glyph over the list.
+#[test]
+fn dimmed_glyph_opacity_when_drawn_over_the_list_should_give_the_dimmed_color() {
+    // Arrange
+    let colors = Theme::dark().colors;
+
+    // Act
+    let opacity = dimmed_glyph_opacity(&colors);
+
+    // Assert
+    let brightness = |color: ThemeColor| f64::from(color.brightness());
+    let (fill, glyph) = (brightness(colors.completion_list_fill), brightness(colors.completion_item_text));
+    let drawn = fill + (glyph - fill) * f64::from(opacity);
+    assert!((drawn - brightness(colors.completion_filter_button_dimmed)).abs() < 1.0, "{opacity} draws {drawn}");
 }
 
 #[test]
