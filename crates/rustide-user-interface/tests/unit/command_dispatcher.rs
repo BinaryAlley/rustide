@@ -1041,7 +1041,11 @@ fn reason_for_when_a_command_fails_should_tell_only_the_person() {
     let fail: CommandHandler = Rc::new(|_, app| Err(CommandDispatcher::reason_for(app, Guarded::new(REASON.to_owned(), Some(&READ_PROGRAM_OUTPUT)))));
     let pass_on: CommandHandler = Rc::new(move |_, app| match CommandDispatcher::run(inner, &CommandArguments::default(), app) {
         CommandOutcome::Failed { message } => Err(message),
-        other => Err(format!("{other:?}")),
+        CommandOutcome::Completed
+        | CommandOutcome::Started { .. }
+        | CommandOutcome::Asked { .. }
+        | CommandOutcome::NotImplemented { .. }
+        | CommandOutcome::Unknown => Err("the inner command did not fail".to_owned()),
     });
     let fail_openly: CommandHandler = Rc::new(|_, _| Err(REASON.to_owned()));
     context.update(|app| {

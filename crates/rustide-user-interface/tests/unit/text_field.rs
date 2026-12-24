@@ -713,10 +713,10 @@ fn copy_and_cut_when_the_text_is_kept_from_agents_should_refuse_only_them() {
             shown.select_all(context);
         });
     });
-    let as_agent = |fixture: &mut FieldFixture, names_on: &[&'static str]| {
+    let as_agent = |asked: &mut FieldFixture, names_on: &[&'static str]| {
         let names_on = names_on.iter().copied().collect();
-        let agent_field = fixture.field.clone();
-        fixture.window.update(|_, app| {
+        let agent_field = asked.field.clone();
+        asked.window.update(|_, app| {
             CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), names_on, |agent_app| {
                 agent_field.update(agent_app, |shown, context| [shown.copy_selection(context), shown.cut_selection(context)])
             })
@@ -748,9 +748,9 @@ fn check_steps_when_the_text_was_kept_from_agents_should_refuse_them_until_the_s
     let mut fixture = FieldFixture::new("token7413");
     let field = fixture.field.clone();
     let needs = ReadingNeeds::from(Some(&READ_PROGRAM_OUTPUT));
-    let check = |fixture: &mut FieldFixture| {
-        let checked = fixture.field.clone();
-        fixture.window.update(|_, app| {
+    let check = |asked: &mut FieldFixture| {
+        let checked = asked.field.clone();
+        asked.window.update(|_, app| {
             CommandDispatcher::run_with_permissions(app, CommandOrigin::Agent(None), [].into(), |agent_app| {
                 (checked.read(agent_app).check_reading(agent_app).is_ok(), checked.read(agent_app).check_steps(agent_app).is_ok())
             })
