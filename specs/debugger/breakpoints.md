@@ -110,16 +110,78 @@ those of [running-and-stepping.md](running-and-stepping.md).
   - the check box Only enable when the following breakpoint is hit, with a list of the others;
   - the button Close, in the accent color (Ctrl+Enter by its tooltip).
 - **BREAKPOINT-032** (stage 2) — **Kinds of conditions**: an expression of the program that is true (observed:
-  "Conditional Expression", "Is true") or that has changed (inferred); the hit count, equal to, a multiple of, or at
-  least a number (inferred); and a filter for threads or processes, stage 3 (inferred). All must hold.
+  "Conditional Expression", "Is true") or that has changed (documentation); the hit count, equal to, a multiple of, or at
+  least a number (documentation); and a filter for threads or processes, stage 3 (documentation). All must hold.
+  BREAKPOINT-081 says when they do.
 - **BREAKPOINT-033** (stage 2) — **Saving**: a click elsewhere takes over the text, which then shows as a link with a
   cross that removes it (observed); Enter does so too (inferred). A click on the link edits it again, and Cancel beside
   the box drops the change (observed for the button). There is no other step to save (observed).
 - **BREAKPOINT-034** (stage 2) — **The message** may hold `{expression}`, whose value is put in, and names such as
-  `$FUNCTION` (observed in the hint). It goes to Output, source Debug (inferred).
+  `$FUNCTION` (observed in the hint). It goes to Output, source Debug (inferred). BREAKPOINT-084 says what it holds.
 - **BREAKPOINT-035** (stage 2) — A condition that cannot be evaluated pauses the program and says what is wrong
-  (inferred). In the settings it is marked as a wrong field (decision).
+  (documentation; BREAKPOINT-083). In the settings it is marked as a wrong field (decision).
 - **BREAKPOINT-036** (stage 2) — The settings stay open when a session starts (observed). Esc closes them (inferred).
+
+### What the settings do
+
+"(documentation)" marks what Microsoft's public pages on breakpoints and on tracepoints
+(<https://learn.microsoft.com/en-us/visualstudio/debugger/using-breakpoints> and `/using-tracepoints`, read on 2026-12-24) say.
+
+- **BREAKPOINT-080** (stage 2) — **What a breakpoint holds** besides its place and whether it is on (decision, after
+  BREAKPOINT-031): at most one expression, which must be true or must have changed; at most one condition on the hit count,
+  with a number from one on; a message, with whether the program goes on after it, which it does at first; whether it is
+  switched off once hit; and at most one other breakpoint that it waits for. All of it is kept in the file of BREAKPOINT-017.
+  An expression and a message have at most 4,096 characters and no line end or other control character. What the file holds
+  and breaks these rules is left out, and the breakpoint stays without it.
+- **BREAKPOINT-081** (stage 2) — **When a breakpoint is hit** (decision, except where marked). It is hit when the program
+  reaches it and its expression holds; without an expression, each time the program reaches it. Each hit is counted, and the
+  condition on the hit count looks at that number, the present hit included. An expression that must have changed holds the
+  first time that it is evaluated in a session (documentation, for managed code), and then each time its value is written
+  differently from the time before. When all conditions hold, the breakpoint **takes effect**: it writes its message, and
+  pauses the program unless it has a message after which the program goes on.
+- **BREAKPOINT-082** (stage 2) — **While Rustide decides** (decision) the session stays as it was: running, with no change
+  of the state, the document or the window in front.
+  - A place where several breakpoints are pauses when one of them does. A pause for another reason, such as an exception or
+    the end of a step, stays one; breakpoints at the place where a step ends are hit there too.
+  - A step that comes past a breakpoint that does not pause goes on to its own end. When Rustide cannot tell how far the step
+    had come, the program pauses at the breakpoint.
+  - Break All while Rustide decides pauses the program where it is, once the expression that is being evaluated has ended. Stop
+    ends the session at once.
+- **BREAKPOINT-083** (stage 2) — **Evaluating** (decision). Expressions run code of the program. The debugger gives up each
+  one after a few seconds, so none holds the program up for ever. One that fails, is given up, or is to be true and is
+  neither true nor false pauses the program (documentation, for a condition that is not valid). The status bar then says
+  that a condition or a message could not be evaluated and that the output "Debug" tells why, without the expression, and the
+  output "Debug" has the reason of the debugger.
+- **BREAKPOINT-084** (stage 2) — **What a message holds** (documentation for the names and the braces; decision for the
+  rest). `{expression}` becomes the value as the debugger writes it; `{{` and `}}` are a brace. `$FUNCTION` is the function,
+  `$CALLER` the one that called it, `$CALLSTACK` the functions from the newest on, with " < " between them, `$TID` and `$TNAME`
+  the number and the name of the thread, `$PID` and `$PNAME` those of the process. `$ADDRESS` and `$TICK` are documented too, but
+  the debugger does not tell them, so a message with one is refused. Any other `$` stays as it is. A brace without its
+  partner and empty braces are refused. The message is one line in the output "Debug".
+- **BREAKPOINT-085** (stage 2) — **Disable once hit** (documentation): the breakpoint is switched off when it takes effect. It
+  stays in the list, and works again once it is switched on.
+- **BREAKPOINT-086** (stage 2) — **Waiting for another breakpoint** (documentation, except where marked). The breakpoint does
+  nothing until the other one has taken effect in the session, and from then on to the end of the session works as usual.
+  In the next session it waits again (decision). When the other one is deleted, it waits no longer. Until then its binding is
+  `pending` (decision). A breakpoint cannot wait for itself, also not through others (decision).
+- **BREAKPOINT-087** (stage 2) — **Commands** (decision). Each takes `file` and `line` as BREAKPOINT-053 says, or neither, and
+  changes the breakpoints that begin on the line. Each sets all that it is about, so with none of its other arguments it
+  clears it.
+  - `debug.set-breakpoint-conditions`: `expression` with `when`, which is `isTrue` (without it) or `hasChanged`; and `hits`,
+    which is `equal`, `multiple` or `atLeast`, with `count`.
+  - `debug.set-breakpoint-action`: `message`, and `continue`, which is `true` (without it) or `false`.
+  - `debug.set-breakpoint-once-hit`: `on`, which is `true` or `false` (without it).
+  - `debug.set-breakpoint-dependency`: `awaitedFile` and `awaitedLine`, where the first breakpoint of the line is meant.
+
+  What makes no sense is refused with the reason, and nothing changes then. No message repeats an expression or names a file.
+- **BREAKPOINT-088** (stage 2) — **What agents may do** (decision; BREAKPOINT-052, ADR 0006). An agent needs **Run Programs** for
+  the conditions and the action, also to clear them; for the other two commands when the breakpoint has an expression or a
+  message; and to switch such a breakpoint on, with whatever command. Switching off and removing run nothing and need no
+  permission. An agent may use both breakpoints of a dependency only in files that it may use (BREAKPOINT-055). Until a Test
+  author has written the tests of these limits, the four commands are for the user only.
+- **BREAKPOINT-089** (stage 2) — **State** (decision). An entry of `debug.breakpoints` has, only where the breakpoint has them,
+  `expression` with `when`, `hitCondition` with `hits` and `count`, `message` with `continue`, `isDisabledOnceHit`, and `waitsFor`
+  with file and line. When an agent may not use the file of the awaited breakpoint, `waitsFor` is left out.
 
 ### The Breakpoints window
 
@@ -231,12 +293,13 @@ those of [running-and-stepping.md](running-and-stepping.md).
 ### Automation
 
 - **BREAKPOINT-050** (stage 1) — Commands to set, remove, enable and disable a breakpoint take a file and a line, and
-  work headless and through MCP (AGENTS.md rules 22, 61 and 62). In stage 2 they take conditions and messages.
+  work headless and through MCP (AGENTS.md rules 22, 61 and 62). In stage 2 commands of their own do so for the settings
+  (BREAKPOINT-087).
 - **BREAKPOINT-051** (stage 1) — **State**: each with file, line, character, enabled, bound or why not, condition,
   action and the number of hits.
 - **BREAKPOINT-052** (stage 1) — Setting a breakpoint needs no permission. One with a condition or message runs code of
   the program, which happens only in a session, so an agent needs **Run Programs** (BUILDBASE-054) to set or change such
-  a one (decision).
+  a one (decision; BREAKPOINT-088).
 - **BREAKPOINT-053** (stage 1) — **Commands** (decision). `debug.toggle-breakpoint`, `debug.set-breakpoint`,
   `debug.remove-breakpoint`, `debug.enable-breakpoint`, `debug.disable-breakpoint` and `debug.switch-breakpoint` (Ctrl+F9),
   which disables them or enables them when all are disabled, take `file` and `line`, counted
@@ -255,7 +318,7 @@ those of [running-and-stepping.md](running-and-stepping.md).
   breakpoint, also when a link leads there, and the state says nothing of the breakpoints that it leaves out.
 - **BREAKPOINT-056** (stage 1) — **The state** `debug.breakpoints` (decision) lists the breakpoints by file and place: file,
   line and character counted from one, whether it is enabled, its binding (`none` without a session, `pending`, `bound` or
-  `notBound`) with the reason, and how often the program has paused there in this session.
+  `notBound`) with the reason, and how often it was hit in this session (BREAKPOINT-081). BREAKPOINT-089 adds its settings.
 - **BREAKPOINT-057** (stage 1) — **Settings** (decision; OPTDEBUG-001). `debug.confirm-delete-all-breakpoints`, on at
   first, is the option of BREAKPOINT-005. The breakpoints follow `debug.highlight-statements` too, as the next statement does
   (OPTDEBUG-026): off, the statements have neither fill nor border, and the dots stay (observed 2026-12-23).
