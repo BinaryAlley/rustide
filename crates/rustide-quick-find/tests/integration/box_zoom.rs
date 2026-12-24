@@ -137,6 +137,8 @@ fn grip_when_dragged_in_a_zoomed_editor_should_keep_the_width_at_100_percent() {
     assert!((kept_after - kept - 50.0).abs() <= 2.0, "{kept} became {kept_after} by 100 px at 200%");
     assert!((zoomed.size.width - (plain.size.width * 2.0 + px(100.0))).abs() <= px(4.0), "{zoomed:?} beside {plain:?}");
     shell.open("Other.txt", "cart\n").expect("the file opens");
+    // It opens at the zoom that was set last (EDITOR-139).
+    shell.run(NO_ZOOM, &[]);
     shell.run(QUICK_FIND, &[]);
     let other = bounds_of(&mut shell, BOX);
     assert!((other.size.width - (plain.size.width + px(50.0))).abs() <= px(3.0), "{other:?} beside {plain:?}");
