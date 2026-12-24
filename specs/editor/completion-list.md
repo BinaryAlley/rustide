@@ -212,7 +212,8 @@ underscores around the caret (empty right after a `.` or a space). The *filter t
   `plot.Wat` + Tab gave `plot.Water`).
 - **COMPLETION-066** — **Tab** commits the selected item, whether fully or softly selected (observed). **Space** and
   these punctuation keys commit the fully selected item and are then typed after it (observed: `.`, `(`, `[`, `;`,
-  `,`, `+`, `=`, space). Other punctuation keys are inferred to commit the same way (question 9). What the typed key
+  `,`, `+`, `=`, space, and 2026-12-24, answer 9: `)` `]` `:` `<` `>` `?` `!` `-` `*` `/` `%` `&` `|` `^` `~` `@` `#` `\`
+  `"` `'` `}` `{`). Any other character that cannot be part of a name does the same (inferred). What the typed key
   then does is ordinary editing: `(` and `[` get their closing bracket, `.`, `(` and `[` open a new list
   (COMPLETION-002, COMPLETION-005), `;` triggers formatting of the statement.
 - **COMPLETION-067** — **Enter** commits a fully selected item and inserts no line break, whether or not the word was
@@ -528,7 +529,7 @@ glyphs, checked against the exact code colors where they occur in the descriptio
    that was otherwise complete. On lines that followed unfinished ones (`plo]`, `plo:` left standing above) many of the same
    keys committed nothing; the list was not looked at there, so why is not known. Capture 2026-12-24-00-25-06.png (`)`),
    the others follow it.
-   This confirms what COMPLETION-066 inferred.
+   This confirms what COMPLETION-066 inferred, which now lists them.
 10. Is the missing description for the first item near the screen edge (Edge cases) a rule or a timing accident?
     **Observed 2026-12-24:** It is no rule about the first item. With the list at x 1386 and at x 1436 the description of
     the first, softly selected item appeared as usual, at the left of the list, without any key. It was missing in one

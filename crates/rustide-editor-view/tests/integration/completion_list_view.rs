@@ -814,6 +814,54 @@ fn insert_text_when_a_committing_character_is_typed_should_commit_the_selection_
     }
 }
 
+/// Covers COMPLETION-066: every other punctuation key that was observed to commit.
+#[test]
+fn insert_text_when_any_other_punctuation_is_typed_should_commit_the_selection_and_type_it_after_it() {
+    // Arrange
+    let cases = "([)]:<>?!-*/%&|^~@#\\\"'}{";
+
+    for character in cases.chars() {
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        let mut item_fixture = CompletionItemFixture::default();
+        let service = service_offering(garden_items(&mut item_fixture));
+        open_with_caret(&fixture, &service, GARDEN, body()).expect("the file opens");
+        fixture.type_text("plo");
+        let selected = (selected_text(&fixture), list_selection(&fixture).map(|(_, is_soft)| is_soft));
+        service.offer_no_completions();
+
+        // Act
+        fixture.type_text(&character.to_string());
+
+        // Assert
+        assert_eq!(selected, (Some("plot".to_owned()), Some(false)), "case: {character:?}: the item is fully selected");
+        assert_eq!(fixture.text(), garden_with(&format!("plot{character}")), "case: {character:?}");
+        assert_eq!(fixture.state().get("completionList"), Some(&Value::Null), "case: {character:?}");
+    }
+}
+
+/// Covers COMPLETION-066: a softly selected item is not committed by punctuation.
+#[test]
+fn insert_text_when_punctuation_is_typed_with_a_soft_selection_should_only_type_it() {
+    for character in ")]:<?!-*".chars() {
+        // Arrange
+        let fixture = EditorFixture::new().expect("the shell can be set up");
+        let mut item_fixture = CompletionItemFixture::default();
+        let service = service_offering(garden_items(&mut item_fixture));
+        open_with_caret(&fixture, &service, &garden_with("plot"), body() + 4).expect("the file opens");
+        fixture.type_text(".");
+        let is_soft = list_selection(&fixture).map(|(_, is_soft)| is_soft);
+        service.offer_no_completions();
+
+        // Act
+        fixture.type_text(&character.to_string());
+
+        // Assert
+        assert_eq!(is_soft, Some(true), "case: {character:?}");
+        assert_eq!(fixture.text(), garden_with(&format!("plot.{character}")), "case: {character:?}");
+        assert_eq!(fixture.state().get("completionList"), Some(&Value::Null), "case: {character:?}");
+    }
+}
+
 /// Covers COMPLETION-002 and COMPLETION-066.
 #[test]
 fn insert_text_when_a_dot_commits_the_selection_should_open_the_next_list_after_it() {
