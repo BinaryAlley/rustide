@@ -421,9 +421,9 @@ impl RenderOnce for ToolbarButton {
             button = button.bg(to_color(colors.menu_fill)).border_color(to_color(colors.highlight_border)).border_b_0();
         } else {
             // The tooltip would cover the open list, and a press takes it away (MAINWIN-042).
-            let (text, shape) =
+            let (tip, shape) =
                 (self.tooltip.clone(), TooltipShape { is_wrapped: false, zoom_factor: self.zoom.factor(), line_height: self.tooltip_line_height });
-            if let Some(tooltip) = memory.read(app).tooltip_from(move |_| text.clone(), shape) {
+            if let Some(tooltip) = memory.read(app).tooltip_from(move |_| tip.clone(), shape) {
                 button = button.tooltip(tooltip);
             }
             if is_enabled {

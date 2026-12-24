@@ -38,7 +38,7 @@ pub(crate) fn put_entries(fields: &mut Map<String, Value>, kept: &KeptBreakpoint
 /// Returns the breakpoints and groups in `fields`, with the path that `path_of` returns for the text of each file, and how many entries were left out: those
 /// that make no sense, those without a path, and those beyond `limits`.
 pub(crate) fn entries_in(fields: &Value, limits: EntryLimits, mut path_of: impl FnMut(&str) -> Option<PathBuf>) -> (KeptBreakpoints, usize) {
-    let list = |name: &str| fields.get(name).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let list = |name: &str| fields.get(name).and_then(Value::as_array).map_or_default(Vec::as_slice);
     let mut kept = KeptBreakpoints::default();
     let mut left_out = 0_usize;
     for name in list(GROUPS) {
@@ -49,7 +49,7 @@ pub(crate) fn entries_in(fields: &Value, limits: EntryLimits, mut path_of: impl 
     }
     for value in list(BREAKPOINTS) {
         let has_room = kept.breakpoints.len() < limits.breakpoints;
-        let Some(mut breakpoint) = Some(value).filter(|_| has_room).and_then(|value| breakpoint_of(value, &mut path_of)) else {
+        let Some(mut breakpoint) = has_room.then_some(value).and_then(|value| breakpoint_of(value, &mut path_of)) else {
             left_out = left_out.saturating_add(1);
             continue;
         };

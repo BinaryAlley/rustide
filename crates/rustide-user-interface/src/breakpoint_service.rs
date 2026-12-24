@@ -40,9 +40,9 @@ impl Global for MainBreakpoints {}
 ///   statement. A [`BreakpointId`] names one for as long as Rustide runs, also when its text moves. A path is compared as the operating system does it.
 /// - [`BreakpointService::set`], [`BreakpointService::remove`] and [`BreakpointService::set_enabled`] change them at once, before, during and after a debugging
 ///   session. Several are changed in one call, so that the debugger and the file are told once.
-/// - [BreakpointService::groups] returns the groups, which [BreakpointService::add_group], [BreakpointService::set_group] and
-///   [BreakpointService::remove_groups] change, [BreakpointService::change_labels] changes labels, and [BreakpointService::import] adds many.
-/// - [BreakpointService::binding] returns what the debugger says of one, and [`BreakpointService::hit_count`] how often the program has paused there in this
+/// - [`BreakpointService::groups`] returns the groups, which [`BreakpointService::add_group`], [`BreakpointService::set_group`] and
+///   [`BreakpointService::remove_groups`] change, [`BreakpointService::change_labels`] changes labels, and [`BreakpointService::import`] adds many.
+/// - [`BreakpointService::binding`] returns what the debugger says of one, and [`BreakpointService::hit_count`] how often the program has paused there in this
 ///   session.
 ///
 /// # What a feature may rely on

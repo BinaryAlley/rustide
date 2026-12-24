@@ -1,7 +1,7 @@
 //! Integration tests for exported breakpoints (specs/debugger/breakpoints.md, BREAKPOINT-071 to BREAKPOINT-073), with what a file from anybody can hold.
 
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -19,10 +19,10 @@ struct SharedFolder {
 
 impl SharedFolder {
     /// Creates the folders.
-    fn new() -> Self {
-        let root = tempfile::tempdir().expect("a temporary folder can be created");
-        fs::create_dir_all(root.path().join("Shop/Source")).expect("the folder of the solution can be created");
-        Self { root }
+    fn new() -> io::Result<Self> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir_all(root.path().join("Shop/Source"))?;
+        Ok(Self { root })
     }
 
     /// Returns the folder of the solution.
@@ -42,15 +42,15 @@ impl SharedFolder {
 
     /// Reads the file after `content` was written into it.
     fn read(&self, content: impl AsRef<[u8]>) -> Result<SharedBreakpoints, SharedBreakpointsFileError> {
-        fs::write(self.path(), content).expect("the file can be written");
+        fs::write(self.path(), content).map_err(|error| SharedBreakpointsFileError::Unreadable { reason: error.to_string() })?;
         self.file().read()
     }
 
     /// Reads the file with one breakpoint in each of `files`, and returns the paths that were taken and how many were left out.
-    fn read_files(&self, files: &[&str]) -> (Vec<PathBuf>, usize) {
+    fn read_files(&self, files: &[&str]) -> Result<(Vec<PathBuf>, usize), SharedBreakpointsFileError> {
         let entries: Vec<Value> = files.iter().map(|file| entry(file)).collect();
-        let read = self.read(exported(&json!(entries)).to_string()).expect("the file can be read");
-        (read.kept.breakpoints.into_iter().map(|breakpoint| breakpoint.path).collect(), read.left_out)
+        let read = self.read(exported(&json!(entries)).to_string())?;
+        Ok((read.kept.breakpoints.into_iter().map(|breakpoint| breakpoint.path).collect(), read.left_out))
     }
 }
 
@@ -74,7 +74,7 @@ fn exported(breakpoints: &Value) -> Value {
 #[test]
 fn read_when_written_for_another_folder_should_return_the_breakpoints_there() {
     // Arrange
-    let (here, there) = (SharedFolder::new(), SharedFolder::new());
+    let (here, there) = (SharedFolder::new().expect("the folders can be created"), SharedFolder::new().expect("the folders can be created"));
     let mut kept = KeptBreakpoints::default();
     kept.groups.add("Totals").expect("the name can be used");
     let grouped = Breakpoint {
@@ -101,7 +101,7 @@ fn read_when_written_for_another_folder_should_return_the_breakpoints_there() {
 #[test]
 fn write_when_it_may_not_replace_a_file_should_leave_it() {
     // Arrange
-    let folder = SharedFolder::new();
+    let folder = SharedFolder::new().expect("the folders can be created");
     let inside = KeptBreakpoints { breakpoints: vec![breakpoint(folder.solution().join("Cart.cs"))], ..KeptBreakpoints::default() };
     let outside = KeptBreakpoints { breakpoints: vec![breakpoint(folder.root.path().join("Cart.cs"))], ..KeptBreakpoints::default() };
 
@@ -125,7 +125,7 @@ fn write_when_it_may_not_replace_a_file_should_leave_it() {
 #[test]
 fn read_when_a_file_leads_out_of_the_folder_should_leave_it_out() {
     // Arrange
-    let folder = SharedFolder::new();
+    let folder = SharedFolder::new().expect("the folders can be created");
     let absolute = folder.solution().join("Cart.cs").to_string_lossy().into_owned();
     let too_long = "a/".repeat(4_000) + "Cart.cs";
     let hostile = [
@@ -155,8 +155,8 @@ fn read_when_a_file_leads_out_of_the_folder_should_leave_it_out() {
     ];
 
     // Act
-    let (taken, left_out) = folder.read_files(&hostile);
-    let (usual, _) = folder.read_files(&["Cart.cs", "Source/Deep/Cart file.cs"]);
+    let (taken, left_out) = folder.read_files(&hostile).expect("the file can be read");
+    let (usual, _) = folder.read_files(&["Cart.cs", "Source/Deep/Cart file.cs"]).expect("the file can be read");
 
     // Assert
     assert_eq!((taken, left_out), (Vec::<PathBuf>::new(), hostile.len()));
@@ -167,12 +167,12 @@ fn read_when_a_file_leads_out_of_the_folder_should_leave_it_out() {
 #[test]
 fn read_when_a_link_leads_out_of_the_folder_should_leave_its_files_out() {
     // Arrange
-    let folder = SharedFolder::new();
+    let folder = SharedFolder::new().expect("the folders can be created");
     fs::create_dir_all(folder.root.path().join("elsewhere")).expect("the folder can be created");
     link_folder(&folder.root.path().join("elsewhere"), &folder.solution().join("linked")).expect("the link can be created");
 
     // Act
-    let (taken, left_out) = folder.read_files(&["linked/Cart.cs", "Source/Cart.cs"]);
+    let (taken, left_out) = folder.read_files(&["linked/Cart.cs", "Source/Cart.cs"]).expect("the file can be read");
 
     // Assert
     assert_eq!((taken, left_out), (vec![folder.solution().join("Source").join("Cart.cs")], 1));
@@ -182,7 +182,7 @@ fn read_when_a_link_leads_out_of_the_folder_should_leave_its_files_out() {
 #[test]
 fn read_when_it_is_no_file_with_breakpoints_should_refuse_it() {
     // Arrange
-    let folder = SharedFolder::new();
+    let folder = SharedFolder::new().expect("the folders can be created");
     let too_large = vec![b' '; 8 * 1024 * 1024 + 1];
     let nested = "[".repeat(100_000);
     let not_breakpoints: [&[u8]; 8] = [
@@ -221,7 +221,7 @@ fn read_when_it_is_no_file_with_breakpoints_should_refuse_it() {
 #[test]
 fn read_when_entries_make_no_sense_should_take_the_others() {
     // Arrange
-    let folder = SharedFolder::new();
+    let folder = SharedFolder::new().expect("the folders can be created");
     let mut labelled = entry("Cart.cs");
     let fields = labelled.as_object_mut().expect("an entry is an object");
     fields.insert("labels".to_owned(), json!(["slow", "SLOW", "one\ntwo", 5, "a,b", "x".repeat(101)]));
