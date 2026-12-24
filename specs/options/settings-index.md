@@ -126,12 +126,12 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Coloring | Color Theme | [Environment > General](pages/environment.md), OPTENV-001 | OPTIONS-075 | Dark | Dark | fixed in the spec | only one theme exists |
 | Coloring | Item foreground, item background, Bold (for each display item) | [Environment > Fonts and Colors](pages/environment.md), OPTENV-007 | SYNTAX-001 | from the theme | from the theme | fixed in the spec | — |
 | Coloring | Enable brace pair colorization | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | THEMEDARK-069 | off | off | fixed in the spec | — |
-| Coloring | Colorize regular expressions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-070 | on | on | fixed in the spec | — |
-| Coloring | Colorize JSON strings | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-071 | on | on | fixed in the spec | — |
+| Coloring | Colorize regular expressions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-070, SYNTAX-091 | on | on | fixed in the spec | `csharp.colorize-regular-expressions` |
+| Coloring | Colorize JSON strings | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-071, SYNTAX-091 | on | on | fixed in the spec | `csharp.colorize-json-strings` |
 | Coloring | Strike out obsolete symbols | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-073 | on | on | fixed in the spec | `csharp.strike-out-obsolete-symbols`; the language host does not report obsolete names yet |
-| Coloring | Fade out unused usings | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | syntax-coloring.md asks for a capture |
-| Coloring | Fade out unused members | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | as above |
-| Coloring | Fade out unreachable code | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | as above |
+| Coloring | Fade out unused usings | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-089 | on | on | fixed in the spec | `csharp.fade-out-unused-usings` |
+| Coloring | Fade out unused members | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | — | — | on | behavior missing | not observed; in the not-implemented red (SYNTAX-089) |
+| Coloring | Fade out unreachable code | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | SYNTAX-089 | on | on | fixed in the spec | `csharp.fade-out-unreachable-code` |
 | Tabs | Set tab layout | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-001 | Top | Top | fixed in the spec | tabs at the left or right are out of scope |
 | Tabs | Insert new tabs to the right of existing tabs | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-004 | off | off | setting exists | `document-well.insert-new-tabs-to-the-right` |
 | Tabs | Show tabs in multiple rows | [Environment > Tabs and Windows](pages/environment.md), OPTENV-014 | DOCWELL-034 | off, then as chosen last | off | fixed in the spec | the spec asks for it to be remembered (OPTIONS-079) |

@@ -290,7 +290,8 @@ not captured.
   In general a part of a regular expression or of JSON has its own color rather than that of an escape it is written
   with (inferred).
 - **SYNTAX-072** — Regular expression and JSON coloring belong to the semantic pass (inferred: they come from the
-  language host, like the string escapes of SYNTAX-022; they were not seen before the semantic colors arrived).
+  language host, like the string escapes of SYNTAX-022; they were not seen before the semantic colors arrived). Each can
+  be switched off (SYNTAX-091).
 - **SYNTAX-073** — **Obsolete names are struck out** (capture: the options page has "Strike out obsolete symbols", on).
   The name of a type or member that is marked as obsolete is drawn with a line through it wherever the code names it.
   Only the name is struck, not the dots or type arguments around it; it keeps the color of its kind, and the line has
@@ -326,6 +327,65 @@ not captured.
 
   Like an obsolete name (SYNTAX-073), it is an addition to a kind, not a kind of its own. Until the language host reports
   it, nothing is faded.
+- **SYNTAX-086** — **What counts as unnecessary** (decisions, 2026-12-24, where nothing else is said). Only code of which
+  the language host is sure is faded, and only in a file of a project; in a file outside a project nothing is (inferred:
+  the analysis did not run on loose files).
+  - **Unused `using`**: also one that gives another name to a type or namespace, and a `using static`, each up to its `;`
+    and without a comment after it. A directive is used when anything in the file needs it: code, an attribute, or the
+    `cref` of a documentation comment. A `global using` is never faded, because other files may need it.
+  - **Redundant cast**: one without which the program does exactly the same. A cast that changes the value or its type,
+    or that decides which method is called, is not faded.
+  - **Unneeded `this`**: one without which the name means the same member. It is needed where a parameter or a local
+    variable has the member's name, before an extension method, and where it is the object itself.
+  - **Statement that can never run**: one after a `return`, `throw`, `break` or `continue`, or below a condition that is
+    always false. Every such statement is a piece of its own, from its first character to its last. The braces of the block
+    around it stay as they are, and so do comments between statements. A statement inside another one that can never
+    run is no piece of its own. A local function after a `return` can still be called and is not faded; nor is a
+    statement with a label that a `goto` reaches.
+  - Errors in the file do not switch the fading off: what is sure in the rest of the file is still faded.
+- **SYNTAX-087** — **Fading is asked for on its own** (decision, 2026-12-24). To find unnecessary code the whole document has
+  to be analyzed, so it is a request of its own to the language host, for one document in one version. Colors never wait
+  for it, in the frontend or in the language host (AGENTS.md rule 24). It is asked for when a document is shown, and again
+  when its text has changed or the language services know something else than before (SYNTAX-083). A request whose answer
+  is no longer needed is cancelled: when the text has changed, when the document is closed, and when a newer request takes
+  its place (AGENTS.md rule 26). A request that fails is repeated by the rules of SYNTAX-083 and changes no color. If the
+  language host is slow, hangs or has ended, the document is colored and edited as usual, only without new fading.
+- **SYNTAX-088** — **Fading moves with its text** (decision, 2026-12-24). An edit removes the fading of every piece that it
+  touches, at once; the other pieces move along with their text. An edit touches a piece when it changes something inside it
+  or directly at one of its ends. An answer for an older version is moved forward to the current one by the same rule, or
+  dropped when that cannot be done (AGENTS.md rule 25); it never takes the place of an answer for a newer version. When a
+  new answer comes, it replaces all fading of the document in one frame.
+- **SYNTAX-089** — **Settings of fading** (decision, 2026-12-24), both on by default (operator's values), which agents may
+  change:
+  - `csharp.fade-out-unused-usings` for unused `using` directives;
+  - `csharp.fade-out-unreachable-code` for statements that can never run.
+
+  Redundant casts and unneeded `this` have no setting and are always faded. Every piece comes with what it is, so a
+  changed setting shows at once in all open documents, without a new request. A cast inside a statement that can never run
+  is a piece of its own too, so that it stays faded when the setting for the statement is off. The option "Fade out
+  unused members" is in the not-implemented red (AGENTS.md rule 30), because its behavior was not observed.
+- **SYNTAX-090** — **Fading is one step** (decision, 2026-12-24): the text is drawn see-through, by the one theme token
+  THEMEDARK-550, over the color that it has anyway, whatever its kind. Text in two pieces, such as a cast in a statement
+  that can never run, is faded once. Backgrounds, the selection, marks and squiggles are not faded. Agents read in the state of
+  the document which text is faded and why.
+- **SYNTAX-091** — **Regular expressions and JSON can be left uncolored** (decision, 2026-12-24). Two settings, both on by
+  default (operator's values), which agents may change:
+  - `csharp.colorize-regular-expressions` for SYNTAX-070;
+  - `csharp.colorize-json-strings` for SYNTAX-071.
+
+  With a setting off, such a string is a string like any other, its escapes included (SYNTAX-022), also below a `lang=`
+  comment. Each setting is independent of the other. When one changes, all open documents get their new colors by the rules
+  of SYNTAX-083: at once on screen, the others when they are shown, and the old colors stay until then.
+- **SYNTAX-092** — **Messages to the language host** (decision, 2026-12-24; AGENTS.md rule 26). They come with version 16 of
+  the protocol.
+  - The request for colors says whether to color regular expressions and whether to color JSON. Both must be given.
+  - The request for unnecessary code names the document and the version. The answer is either the pieces, or cancelled, or
+    failed with the reason, as for colors: a version that the language host does not have, or a document that is not
+    open, is answered as cancelled.
+  - Each piece has its place and its kind: unused `using`, redundant cast, unneeded `this`, or unreachable statement. The
+    pieces come in the order of the text; of two that begin at the same place the longer one is first. A piece may lie
+    inside another, but no two overlap only in part, and none is empty.
+  - Every request is answered exactly once, a cancelled one too.
 
 ### Typing
 

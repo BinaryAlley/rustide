@@ -771,6 +771,11 @@ THEMEDARK-549 are kept for docking and not used yet.
   view only; between docked panes it is the same (decision). Beside a window slid into view at the left edge it is black
   at 25%, which gives #171717.
 
+### Unnecessary code
+
+- **THEMEDARK-550** — Faded text of unnecessary code (SYNTAX-085, SYNTAX-090): 67% opaque, whatever its color (decision,
+  2026-12-24, from the measured colors).
+
 ## Measurements
 
 | Item | Value | How measured |
@@ -807,6 +812,7 @@ THEMEDARK-549 are kept for docking and not used yet.
 | Containers window, THEMEDARK-500 to THEMEDARK-503 | as listed | pixel runs along rows and columns and the brightest pixel of the glyphs, operator's capture of 2026-12-22 |
 | Containers window, THEMEDARK-504 to THEMEDARK-507 | as listed | not measured; decisions |
 | Windows slid into view, THEMEDARK-540 and THEMEDARK-541 | as listed | pixel runs, the observer's captures of 2026-12-23; the opacities calculated |
+| Faded text, THEMEDARK-550 | as listed | calculated: the one opacity over the editor's background that comes nearest to the five measured pairs of SYNTAX-085; no opacity gives them exactly, and single channels differ by up to 13 |
 
 ## Edge cases
 
