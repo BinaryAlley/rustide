@@ -69,6 +69,8 @@ impl EditorView {
             text_colors: self.text_colors(model, &frame, (&geometry, viewport), &theme.colors),
             faded: self.faded_columns(model, &frame, geometry.columns_in(viewport.width).saturating_add(2)),
             invisible_characters: InvisibleCharacterMarks::in_frame(model, &frame, (&geometry, viewport), theme),
+            diagnostic_lines: self.diagnostic_lines(model, &frame, geometry.columns_in(viewport.width).saturating_add(2)),
+            diagnostic_line_thickness: metrics.editor_diagnostic_line_thickness.get() * geometry.scale,
             scroll_bar_marks: self.marks.in_scroll_bar(&theme.colors),
             scroll_bar_mark_place: (metrics.editor_scroll_mark_left.get(), metrics.editor_scroll_mark_width.get()),
             change_marks,

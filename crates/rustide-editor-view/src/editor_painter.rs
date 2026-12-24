@@ -13,6 +13,7 @@ use rustide_user_interface::{ChangeMarkKind, ColoredMarks, TypingReceiver, to_co
 use crate::{
     EditorView,
     change_tracking::{FrameChangeMark, ScrollBarChangeMark},
+    diagnostic_lines::{DiagnosticLine, paint_diagnostic_lines},
     editor_frame::{CollapsedBox, EditorFrame, FrameOutline, FrameRectangle, FrameRow},
     editor_geometry::{EditorGeometry, mark_top, to_float, vertical_thumb},
     invisible_characters::InvisibleCharacterMarks,
@@ -40,6 +41,10 @@ pub(crate) struct EditorPaint {
     pub(crate) faded: Vec<(usize, Range<usize>)>,
     /// The marks of characters that cannot be seen, and the order in which text is drawn.
     pub(crate) invisible_characters: InvisibleCharacterMarks,
+    /// The wavy lines under errors, warnings and messages (DIAG-022).
+    pub(crate) diagnostic_lines: Vec<DiagnosticLine>,
+    /// The thickness of their stroke, at the zoom.
+    pub(crate) diagnostic_line_thickness: f32,
     /// The marks in the vertical scroll bar, from their top to their bottom, in the order in which they are painted.
     pub(crate) scroll_bar_marks: Vec<ColoredMarks<Range<f32>>>,
     /// The change marks beside added, changed and deleted lines (EDITOR-007, EDITOR-133).
@@ -196,6 +201,7 @@ pub(crate) fn paint_editor(bounds: Bounds<Pixels>, paint: &EditorPaint, window: 
         window.with_content_mask(Some(ContentMask { bounds: text_bounds }), |window| {
             paint_rows(paint, &at, window, app);
             paint.invisible_characters.paint(colors, &at, window);
+            paint_diagnostic_lines(paint, &at, window);
             paint_hints(paint, &at, window, app);
             paint_guides(paint, &at, window);
         });

@@ -263,6 +263,8 @@ pub struct ThemeMetrics {
     pub editor_tab_arrow_head: LogicalPixels,
     /// The width of the caret.
     pub editor_caret_width: LogicalPixels,
+    /// The thickness of the stroke of the wavy line under an error, a warning or a message, at 100% zoom (DIAG-022).
+    pub editor_diagnostic_line_thickness: LogicalPixels,
     /// The thickness of the border of the box around the caret's line.
     pub editor_caret_line_border: LogicalPixels,
     /// The height of an editor line at 100% zoom (EDITOR-026).

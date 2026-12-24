@@ -15,6 +15,7 @@ mod completion_popup;
 mod completion_settings;
 mod csharp_options;
 mod description_text;
+mod diagnostic_lines;
 mod diagnostics;
 mod editor_changes;
 mod editor_commands;

@@ -194,6 +194,12 @@ pub struct ThemeColors {
     pub white_space_mark: ThemeColor,
     /// The code of a character that cannot be seen, and the box around it (THEMEDARK-596).
     pub character_placeholder: ThemeColor,
+    /// The wavy line under an error (THEMEDARK-590).
+    pub error_line: ThemeColor,
+    /// The wavy line under a warning (THEMEDARK-591).
+    pub warning_line: ThemeColor,
+    /// The wavy line under a message (THEMEDARK-592).
+    pub message_line: ThemeColor,
     /// Line numbers (THEMEDARK-051).
     pub line_number: ThemeColor,
     /// The caret line's number (THEMEDARK-051).

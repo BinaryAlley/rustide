@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 use crate::{
     EditorView,
+    diagnostic_lines::{DiagnosticLine, lines_in_view},
+    editor_frame::EditorFrame,
     whole_text_request::{AskedAbout, PendingAnswer, WholeTextQuestion, WholeTextRequest},
 };
 
@@ -101,6 +103,12 @@ impl EditorView {
             knowledge: LanguageKnowledge::change_count(app),
             edits_elsewhere: edits.saturating_sub(self.diagnostics.own_edits),
         })
+    }
+
+    /// Returns the wavy lines of `frame`, which shows `model`, as [`lines_in_view`] does.
+    pub(crate) fn diagnostic_lines(&self, model: &EditorModel, frame: &EditorFrame, column_count: usize) -> Vec<DiagnosticLine> {
+        let shown = model.diagnostics();
+        shown.map_or_default(|found| lines_in_view(&found.diagnostics, model, frame, column_count))
     }
 
     /// Returns `state` with what is wrong in the text, in bytes of it, and whether that is known for the text as it is; `null` before the first answer
