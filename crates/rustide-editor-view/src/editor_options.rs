@@ -2,9 +2,16 @@
 
 use gpui::App;
 use rustide_commands::{CommandError, CommandId};
-use rustide_user_interface::{GroupPlace, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, register_options_page};
+use rustide_user_interface::{
+    GroupPlace, OptionsChoice, OptionsEntry, OptionsHeading, OptionsItem, OptionsPage, OptionsSetting, OptionsText, register_options_page,
+};
 
-use crate::{peek_definition::OPEN_DEFINITION_IN_PEEK_VIEW, selected_text::SHOW_SELECTION_MATCHES, symbol_navigation::ENABLE_GO_TO_DEFINITION_ON_CLICK};
+use crate::{
+    change_tracking::CHANGE_TRACKING_MODE,
+    peek_definition::OPEN_DEFINITION_IN_PEEK_VIEW,
+    selected_text::SHOW_SELECTION_MATCHES,
+    symbol_navigation::{ENABLE_GO_TO_DEFINITION_ON_CLICK, GO_TO_DEFINITION_CLICK_MODIFIER},
+};
 
 /// The page of the options window.
 const GENERAL_PAGE: OptionsEntry = OptionsEntry {
@@ -15,27 +22,103 @@ const GENERAL_PAGE: OptionsEntry = OptionsEntry {
     search_words: &["highlight", "selection", "mouse", "click", "definition", "peek"],
 };
 
-/// Registers the page.
+/// What the list of tracking modes calls each value of the setting (EDITOR-007).
+const CHANGE_TRACKING_MODE_NAMES: &[OptionsChoice] =
+    &[OptionsChoice { value: "git", name: "Git changes" }, OptionsChoice { value: "file", name: "File changes" }];
+
+/// What the list of keys calls each value of the setting (GODEF-007).
+const CLICK_MODIFIER_NAMES: &[OptionsChoice] =
+    &[OptionsChoice { value: "alt", name: "Alt" }, OptionsChoice { value: "ctrl", name: "Ctrl" }, OptionsChoice { value: "ctrl-alt", name: "Ctrl + Alt" }];
+
+/// Registers the page. A row whose behavior Rustide does not have yet is on it as not implemented (OPTIONS-033).
 ///
 /// # Errors
 ///
 /// Returns [`CommandError::DuplicateId`] when it is already registered.
 pub(crate) fn register_editor_options(app: &mut App) -> Result<(), CommandError> {
-    let settings = vec![
-        OptionsItem::Group {
-            heading: Some(OptionsHeading::Text("Settings")),
-            items: vec![
-                OptionsItem::Setting(
-                    OptionsSetting::check_box(&ENABLE_GO_TO_DEFINITION_ON_CLICK, "Enable mouse click to perform Go to Definition").harmless_for_agents(),
-                ),
-                OptionsItem::Setting(OptionsSetting::check_box(&OPEN_DEFINITION_IN_PEEK_VIEW, "Open definition in peek view").harmless_for_agents()),
-            ],
-        },
-        OptionsItem::Group {
-            heading: Some(OptionsHeading::Text("Display")),
-            items: vec![OptionsItem::Setting(OptionsSetting::check_box(&SHOW_SELECTION_MATCHES, "Show selection matches").harmless_for_agents())],
-        },
+    let contents = vec![
+        OptionsItem::Group { heading: Some(OptionsHeading::Text("Settings")), items: settings_rows() },
+        OptionsItem::Group { heading: Some(OptionsHeading::Text("Display")), items: display_rows() },
     ];
-    register_options_page(app, OptionsPage { entry: GENERAL_PAGE, contents: settings })
-        .map_err(|_| CommandError::DuplicateId { id: CommandId::new(GENERAL_PAGE.id) })
+    register_options_page(app, OptionsPage { entry: GENERAL_PAGE, contents }).map_err(|_| CommandError::DuplicateId { id: CommandId::new(GENERAL_PAGE.id) })
+}
+
+/// Returns the rows of the group "Settings", from top to bottom.
+fn settings_rows() -> Vec<OptionsItem> {
+    vec![
+        OptionsItem::Setting(OptionsSetting::planned("Drag and drop text editing")),
+        OptionsItem::Setting(OptionsSetting::planned("Select subword on double click")),
+        OptionsItem::Setting(OptionsSetting::planned("Cut or Copy the current line without selection")),
+        OptionsItem::Setting(OptionsSetting::planned("Automatic delimiter highlighting")),
+        OptionsItem::Group { heading: Some(OptionsHeading::CheckBox(OptionsSetting::planned("Track changes"))), items: change_tracking_rows() },
+        OptionsItem::Setting(OptionsSetting::planned("Auto-detect UTF-8 encoding without signature")),
+        OptionsItem::Setting(OptionsSetting::planned("Follow project coding conventions")),
+        OptionsItem::Setting(OptionsSetting::planned("Enable audio cues")),
+        OptionsItem::Group {
+            heading: Some(OptionsHeading::CheckBox(
+                OptionsSetting::check_box(&ENABLE_GO_TO_DEFINITION_ON_CLICK, "Enable mouse click to perform Go to Definition").harmless_for_agents(),
+            )),
+            items: definition_click_rows(),
+        },
+        OptionsItem::Setting(OptionsSetting::planned("Enable image hover preview")),
+        OptionsItem::Group { heading: Some(OptionsHeading::Text("Sticky scroll")), items: sticky_scroll_rows() },
+    ]
+}
+
+/// Returns the rows below "Track changes".
+fn change_tracking_rows() -> Vec<OptionsItem> {
+    vec![OptionsItem::Setting(OptionsSetting::choice(&CHANGE_TRACKING_MODE, "Tracking mode", CHANGE_TRACKING_MODE_NAMES).harmless_for_agents())]
+}
+
+/// Returns the rows below "Enable mouse click to perform Go to Definition".
+fn definition_click_rows() -> Vec<OptionsItem> {
+    vec![
+        OptionsItem::Setting(OptionsSetting::choice(&GO_TO_DEFINITION_CLICK_MODIFIER, "Use modifier key:", CLICK_MODIFIER_NAMES).harmless_for_agents()),
+        OptionsItem::Setting(OptionsSetting::check_box(&OPEN_DEFINITION_IN_PEEK_VIEW, "Open definition in peek view").harmless_for_agents()),
+    ]
+}
+
+/// Returns the rows of the frame "Sticky scroll".
+fn sticky_scroll_rows() -> Vec<OptionsItem> {
+    vec![
+        OptionsItem::Setting(OptionsSetting::planned("Group the current scopes within a scrollable region of the editor window")),
+        OptionsItem::Setting(OptionsSetting::planned_number("Maximum sticky lines:")),
+        OptionsItem::Text(OptionsText::Fixed("However many lines are allowed here, they never cover more than half of the editor.")),
+        OptionsItem::Setting(OptionsSetting::planned_choice("When number of scopes exceeds the maximum:")),
+    ]
+}
+
+/// Returns the rows of the group "Display", from top to bottom.
+fn display_rows() -> Vec<OptionsItem> {
+    vec![
+        OptionsItem::Setting(OptionsSetting::planned("View whitespace")),
+        OptionsItem::Setting(OptionsSetting::planned("Automatically indent when word wrap is enabled")),
+        OptionsItem::Setting(OptionsSetting::planned("View bidirectional text control characters")),
+        OptionsItem::Setting(OptionsSetting::planned("View zero-width characters")),
+        OptionsItem::Setting(OptionsSetting::planned("Enable brace pair colorization")),
+        OptionsItem::Setting(OptionsSetting::planned("Automatically surround selections when typing quotes or brackets")),
+        OptionsItem::Setting(OptionsSetting::planned("Selection margin")),
+        OptionsItem::Setting(OptionsSetting::planned("Indicator margin")),
+        OptionsItem::Setting(OptionsSetting::planned("Highlight current line")),
+        OptionsItem::Setting(OptionsSetting::planned("Show structure guide lines")),
+        OptionsItem::Setting(OptionsSetting::planned("Show error squiggles")),
+        OptionsItem::Setting(OptionsSetting::check_box(&SHOW_SELECTION_MATCHES, "Show selection matches").harmless_for_agents()),
+        OptionsItem::Setting(OptionsSetting::planned("Show file health indicator")),
+        OptionsItem::Setting(OptionsSetting::planned_choice("Line spacing")),
+        OptionsItem::Group {
+            heading: Some(OptionsHeading::CheckBox(OptionsSetting::planned("Show editing context in the editor"))),
+            items: editing_context_rows(),
+        },
+    ]
+}
+
+/// Returns the rows below "Show editing context in the editor".
+fn editing_context_rows() -> Vec<OptionsItem> {
+    vec![
+        OptionsItem::Setting(OptionsSetting::planned("Line/Col")),
+        OptionsItem::Setting(OptionsSetting::planned("Selections")),
+        OptionsItem::Setting(OptionsSetting::planned("Insert/Overwrite")),
+        OptionsItem::Setting(OptionsSetting::planned("Tab/Space")),
+        OptionsItem::Setting(OptionsSetting::planned("Line endings")),
+    ]
 }

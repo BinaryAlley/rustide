@@ -9,6 +9,7 @@ mod corner_box;
 mod csharp_options;
 mod editor_context_menu;
 mod editor_fixture;
+mod editor_options;
 mod failed_classification;
 mod go_to_line;
 mod hostile_input;

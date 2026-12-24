@@ -40,7 +40,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Apply Cut or Copy to blank lines when there is no selection | [Text Editor > All Languages > General](pages/text-editor.md), OPTEDITOR-007 | EDITOR-071 | on | on | fixed in the spec | for each language |
 | Editor | Automatic delimiter highlighting | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | — |
 | Editor | Track changes | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007 | on | on | fixed in the spec | — |
-| Editor | Tracking mode | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007, EDITOR-133 to EDITOR-135 | Git changes | Git changes | fixed in the spec | `editor.change-tracking-mode`; until the Git feature reads committed files, compares with the saved file and says so |
+| Editor | Tracking mode | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-007, EDITOR-133 to EDITOR-135 | Git changes | Git changes | setting exists | `editor.change-tracking-mode` |
 | Editor | Auto-detect UTF-8 encoding without signature | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | text-editor.md puts detecting encodings out of scope |
 | Editor | Follow project coding conventions | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | on | behavior missing | the project's `.editorconfig` |
 | Editor | Sticky scroll | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | — | — | off | behavior missing | out of scope in text-editor.md |
@@ -57,7 +57,7 @@ A setting that depends on one whose behavior is missing has no row of its own; i
 | Editor | Show guides for comments and preprocessor regions | [Text Editor > C# > Advanced](pages/text-editor-csharp.md), OPTCSHARP-004 | EDITOR-020 | off | off | fixed in the spec | — |
 | Editor | Show selection matches | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | SYMHIGH-021 | on | on | setting exists | `editor.show-selection-matches` |
 | Editor | Enable mouse click to perform Go to Definition | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | GODEF-007 | on | on | setting exists | `editor.enable-go-to-definition-on-click` |
-| Editor | Use modifier key for mouse-click navigation | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | GODEF-007 | Ctrl | Ctrl | setting exists | `editor.go-to-definition-click-modifier`; not on its page yet, which can use the list control now (OPTENV-024, OPTIONS-079) |
+| Editor | Use modifier key for mouse-click navigation | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | GODEF-007 | Ctrl | Ctrl | setting exists | `editor.go-to-definition-click-modifier` |
 | Editor | Open definition in peek view | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | PEEK-014 | off | off | setting exists | `editor.open-definition-in-peek-view` |
 | Editor | Show file health indicator | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-045 | on | on | fixed in the spec | shown only once there are diagnostics |
 | Editor | Line spacing | [Text Editor > General](pages/text-editor.md), OPTEDITOR-001 | EDITOR-026 | 1.0 | 1.0 | fixed in the spec | other values are out of scope in text-editor.md |

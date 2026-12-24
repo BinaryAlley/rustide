@@ -35,12 +35,12 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Settings | Cut or Copy the current line without selection | check box | on | — | — | as on (EDITOR-071) |
   | Settings | Automatic delimiter highlighting | check box | on | — | marks the brackets that belong together | **differs**: not there yet |
   | Settings | Track changes | check box as a heading | on | — | marks changed lines in the margin | as on (EDITOR-007) |
-  | Settings > Track changes | Tracking mode | list | Git changes | Git changes, File changes (documentation) | — | as "Git changes" (EDITOR-007, EDITOR-135) |
+  | Settings > Track changes | Tracking mode | list | Git changes | Git changes, File changes (documentation) | — | `editor.change-tracking-mode` (EDITOR-007, EDITOR-133 to EDITOR-135) |
   | Settings | Auto-detect UTF-8 encoding without signature | check box | on | — | looks at the bytes when a file does not say its encoding | not decided |
   | Settings | Follow project coding conventions | check box | on | — | the project's `.editorconfig` goes before these options | not decided |
   | Settings | Enable audio cues | check box | off | — | a sound when the caret comes to a line with an error, a warning or a breakpoint | not decided |
   | Settings | Enable mouse click to perform Go to Definition | check box as a heading | on | — | — | `editor.enable-go-to-definition-on-click` (GODEF-007) |
-  | Settings > mouse click | Use modifier key: | list | Ctrl | Alt, Ctrl, Ctrl + Alt (documentation) | the key to hold for it | `editor.go-to-definition-click-modifier` (GODEF-007); the setting works, its list control is not in the options window yet (OPTIONS-041, OPTIONS-079) |
+  | Settings > mouse click | Use modifier key: | list | Ctrl | Alt, Ctrl, Ctrl + Alt (documentation) | the key to hold for it | `editor.go-to-definition-click-modifier` (GODEF-007) |
   | Settings > mouse click | Open definition in peek view | check box | off | — | shows the definition inside the document, without going there | `editor.open-definition-in-peek-view` (PEEK-014) |
   | Settings | Enable image hover preview | check box | on | — | shows the image a piece of text names while the pointer is over it | not decided |
   | Settings > Sticky scroll | Group the current scopes within a scrollable region of the editor window | check box | off | — | the first lines of the surrounding blocks stay at the top while scrolling | as off |
@@ -67,6 +67,9 @@ that. Each page is built in a round of its own. How to read the tables is explai
   | Display > editing context | Insert/Overwrite | check box | on | — | — | not decided |
   | Display > editing context | Tab/Space | check box | on | — | — | as on (EDITOR-047) |
   | Display > editing context | Line endings | check box | on | — | — | as on (EDITOR-048) |
+
+  The page has all these rows, in this order (decision). A row whose setting Rustide does not have yet is shown as
+  not implemented (OPTIONS-033). "Sticky scroll" is a frame of its own inside "Settings"; the sentence in it is ours.
 
 ### Text Editor > Advanced
 
