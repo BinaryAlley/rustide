@@ -75,10 +75,9 @@ impl PausedProgram {
         let step = self.driven.session.list_scopes(frame).map_err(|error| error.to_string())?;
         self.driven.take(step);
         self.driven.drive_until_happened(|event| matches!(event, DebugSessionEvent::ScopesListed { .. }));
-        let scopes = self.driven.events.iter().rev().find_map(|event| match event {
-            DebugSessionEvent::ScopesListed { scopes: Ok(scopes), .. } => Some(scopes.clone()),
-            _ => None,
-        });
+        let listed_in =
+            |event: &DebugSessionEvent| if let DebugSessionEvent::ScopesListed { scopes: Ok(scopes), .. } = event { Some(scopes.clone()) } else { None };
+        let scopes = self.driven.events.iter().rev().find_map(listed_in);
         let set = scopes.and_then(|listed| listed.first().and_then(|scope| scope.variables)).ok_or("the frame has no variables")?;
         self.members(set, 0, 0)
     }
@@ -89,10 +88,9 @@ impl PausedProgram {
         let step = self.driven.session.list_variables(set, first, count).map_err(|error| error.to_string())?;
         self.driven.take(step);
         self.driven.drive_until_happened(|event| matches!(event, DebugSessionEvent::VariablesListed { .. }));
-        let answer = self.driven.events.iter().find_map(|event| match event {
-            DebugSessionEvent::VariablesListed { variables, .. } => Some(variables.clone()),
-            _ => None,
-        });
+        let listed_in =
+            |event: &DebugSessionEvent| if let DebugSessionEvent::VariablesListed { variables, .. } = event { Some(variables.clone()) } else { None };
+        let answer = self.driven.events.iter().find_map(listed_in);
         answer.unwrap_or_else(|| Err(format!("no answer: {:?}", self.driven.session.state())))
     }
 }
