@@ -13,7 +13,7 @@ use gpui::{
     AppContext as _, Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
     VisualTestContext, point, px,
 };
-use rustide_commands::{CommandArguments, CommandError, CommandId, CommandOutcome};
+use rustide_commands::{CommandArguments, CommandError, CommandId, CommandOrigin, CommandOutcome};
 use rustide_theme::Theme;
 use rustide_user_interface::{
     ACTIVATE_DOCUMENT, ANSWER_QUESTION, ActiveTheme, CHOOSE_FROM_TAB_LIST, CLOSE_DOCUMENT, CLOSE_TAB_LIST, CommandDispatcher, DISMISS_TAB_OVERFLOW_HINT,
@@ -26,10 +26,14 @@ use serde_json::{Value, json};
 use crate::{
     chosen_settings::{choose, start_with_file},
     fake_document_view::FakeDocumentView,
+    file_command_shell::FileCommandShell,
 };
 
 /// The setting that gives the pinned tabs a row of their own (DOCWELL-027).
 const PINNED_ROW: &str = "document-well.pinned-tabs-have-their-own-row";
+
+/// The setting that puts the tab of a new document after all others (DOCWELL-004).
+pub(crate) const NEW_TABS_TO_THE_RIGHT: &str = "document-well.insert-new-tabs-to-the-right";
 
 /// File > Exit, named by its identifier.
 const EXIT: CommandId = CommandId::new("file.exit");
@@ -258,6 +262,121 @@ fn open_file_when_the_path_cannot_be_opened_should_fail_and_open_nothing() {
     assert_eq!(tabs(&context, &documents), (Vec::new(), None));
     let message = context.read(StatusMessage::text);
     assert!(message.contains("notes.txt"), "the status bar says why: {message}");
+}
+
+/// Covers DOCWELL-004: a new tab goes to the left end whichever tab is active, and opening an open file moves nothing.
+#[test]
+fn open_file_when_documents_are_open_should_put_the_new_tab_first_and_leave_the_others_in_order() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, _created) = documents(&context).expect("the commands are new");
+    for name in ["a.txt", "b.txt"] {
+        run(&context, OPEN_FILE, Some(&file(name)));
+    }
+    run(&context, ACTIVATE_DOCUMENT, Some(&file("a.txt")));
+
+    // Act
+    run(&context, OPEN_FILE, Some(&file("c.txt")));
+    let after_new = tabs(&context, &documents);
+    run(&context, OPEN_FILE, Some(&file("b.txt")));
+
+    // Assert
+    let order = vec![file("c.txt"), file("b.txt"), file("a.txt")];
+    assert_eq!(after_new, (order.clone(), Some(file("c.txt"))));
+    assert_eq!(tabs(&context, &documents), (order, Some(file("b.txt"))), "a file that is open already keeps its place");
+}
+
+/// Covers DOCWELL-004 and DOCWELL-026: with pinned tabs a new one takes the first place after them, for a person and for an agent.
+#[test]
+fn open_file_when_tabs_are_pinned_should_put_the_new_tab_right_after_them_for_everyone() {
+    for origin in [CommandOrigin::User, CommandOrigin::Agent(None)] {
+        // Arrange
+        let shell = FileCommandShell::new().expect("the shell can be set up");
+        let folder = tempfile::tempdir().expect("a temporary folder can be created");
+        shell.open_solution_in(folder.path()).expect("the solution can be written");
+        let in_solution = |name: &str| folder.path().join(name);
+        let [first, second, third] = ["a.txt", "b.txt", "c.txt"].map(|name| shell.open(&in_solution(name).to_string_lossy()));
+        for pinned in [&first, &second] {
+            run(&shell.context, PIN_TAB, Some(pinned));
+        }
+        let new = in_solution("d.txt");
+        let arguments = CommandArguments::default().with("path", new.to_string_lossy());
+
+        // Act
+        let outcome =
+            shell.context.update(|app| CommandDispatcher::run_for(app, origin, |origin_app| CommandDispatcher::run(OPEN_FILE, &arguments, origin_app)));
+
+        // Assert
+        assert_eq!(outcome, CommandOutcome::Completed, "{origin:?}");
+        assert_eq!(shell.tabs().0, [first, second, new, third], "{origin:?}");
+    }
+}
+
+/// Covers the setting of DOCWELL-004: it counts for the documents opened from then on, and moves no tab that is there.
+#[test]
+fn open_file_when_new_tabs_go_to_the_right_should_put_the_new_tab_last() {
+    // Arrange
+    let context = TestAppContext::single();
+    let (documents, _created) = documents(&context).expect("the commands are new");
+    let open = |name: &str| run(&context, OPEN_FILE, Some(&file(name)));
+    let order = || tabs(&context, &documents).0;
+    open("a.txt");
+    open("b.txt");
+    run(&context, PIN_TAB, Some(&file("a.txt")));
+
+    // Act
+    choose(&context, NEW_TABS_TO_THE_RIGHT, json!(true));
+    let after_switching_on = order();
+    open("c.txt");
+    open("d.txt");
+    let while_on = order();
+    choose(&context, NEW_TABS_TO_THE_RIGHT, json!(false));
+    open("e.txt");
+
+    // Assert
+    assert_eq!(after_switching_on, vec![file("a.txt"), file("b.txt")], "the setting moves nothing");
+    assert_eq!(while_on, vec![file("a.txt"), file("b.txt"), file("c.txt"), file("d.txt")]);
+    assert_eq!(order(), vec![file("a.txt"), file("e.txt"), file("b.txt"), file("c.txt"), file("d.txt")], "off again, the pinned tab stays before the new one");
+}
+
+/// Covers the setting of DOCWELL-004 and ADR 0004: what the settings file says counts, unless it is neither on nor off.
+#[test]
+fn open_file_when_the_settings_file_says_where_new_tabs_go_should_follow_it() {
+    // Arrange
+    let cases = [("on", json!(true), true), ("off", json!(false), false), ("a word", json!("true"), false), ("nothing", Value::Null, false)];
+
+    for (case, value, is_last) in cases {
+        let context = TestAppContext::single();
+        let _folder = start_with_file(&context, &json!({ NEW_TABS_TO_THE_RIGHT: value })).expect("the settings file can be written");
+        let (documents, _created) = documents(&context).expect("the commands are new");
+        run(&context, OPEN_FILE, Some(&file("a.txt")));
+
+        // Act
+        run(&context, OPEN_FILE, Some(&file("b.txt")));
+
+        // Assert
+        let expected = if is_last { ["a.txt", "b.txt"] } else { ["b.txt", "a.txt"] };
+        assert_eq!(tabs(&context, &documents).0, expected.map(file), "case: {case}");
+    }
+}
+
+/// Covers DOCWELL-004 and DOCWELL-017: the tab of a new document shows also when the tabs have no room for one more.
+#[test]
+fn open_file_when_the_strip_is_full_should_show_the_new_tab_first() {
+    // Arrange
+    let mut context = TestAppContext::single();
+    let (documents, _created) = documents(&context).expect("the commands are new");
+    open_all(&context, &many_names(40));
+    let mut window = open_window(&mut context, &documents);
+
+    // Act
+    run(&context, OPEN_FILE, Some(&file("new.txt")));
+    window.run_until_parked();
+
+    // Assert
+    let state = window_state(&mut window);
+    assert!(!paths_in(&state["hidden"]).is_empty(), "some tabs have no room");
+    assert_eq!(row_names(&state).first().and_then(|row| row.first()).map(String::as_str), Some("new.txt"));
 }
 
 #[test]

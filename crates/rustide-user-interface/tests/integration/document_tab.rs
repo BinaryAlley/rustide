@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use crate::{
     chosen_settings::{choose, not_registered, start_with_file},
-    document_well::{bounds_of, file, many_names, open_window, paths_in, run, run_with, shell, state, tab_bounds, window_state},
+    document_well::{NEW_TABS_TO_THE_RIGHT, bounds_of, file, many_names, open_window, paths_in, run, run_with, shell, state, tab_bounds, window_state},
     file_command_shell::EXPLORER,
     focus_after_closing::FocusShell,
     main_window::tooltip_after_resting_at,
@@ -124,12 +124,12 @@ fn fills(width: f32, limit: f32) -> bool {
     width <= limit && width > limit - letter
 }
 
-/// Covers DOCWELL-008, DOCWELL-013, DOCWELL-027 and ADR 0004.
+/// Covers DOCWELL-004, DOCWELL-008, DOCWELL-013, DOCWELL-027 and ADR 0004.
 #[test]
 fn register_shell_commands_when_called_should_register_the_settings_of_the_document_well() {
     // Arrange
     let context = TestAppContext::single();
-    let names = [MINIMUM_TAB_WIDTH, MAXIMUM_TAB_WIDTH, COLOR_TABS_BY, "document-well.pinned-tabs-have-their-own-row"];
+    let names = [MINIMUM_TAB_WIDTH, MAXIMUM_TAB_WIDTH, COLOR_TABS_BY, "document-well.pinned-tabs-have-their-own-row", NEW_TABS_TO_THE_RIGHT];
 
     // Act
     shell(&context, |_| true).expect("the commands are new");

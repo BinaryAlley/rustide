@@ -33,6 +33,13 @@ pub(crate) const PINNED_TABS_HAVE_THEIR_OWN_ROW: Setting<bool> = Setting {
     description: "Whether the pinned document tabs stand in a row of their own, above the other tabs.",
 };
 
+/// Whether the tab of a newly opened document goes after all others, not to the first place after the pinned ones (DOCWELL-004).
+pub(crate) const INSERT_NEW_TABS_TO_THE_RIGHT: Setting<bool> = Setting {
+    name: "document-well.insert-new-tabs-to-the-right",
+    default: false,
+    description: "Whether the tab of a newly opened document goes to the right of all others; if not, it goes to the left of all that are not pinned.",
+};
+
 /// Registers the settings of the document well.
 ///
 /// # Errors
@@ -43,5 +50,6 @@ pub(crate) fn register_document_well_settings(app: &mut App) -> Result<(), Comma
     SettingsRegistry::register(app, &MINIMUM_TAB_WIDTH).map_err(duplicate)?;
     SettingsRegistry::register(app, &MAXIMUM_TAB_WIDTH).map_err(duplicate)?;
     SettingsRegistry::register(app, &COLOR_TABS_BY).map_err(duplicate)?;
-    SettingsRegistry::register(app, &PINNED_TABS_HAVE_THEIR_OWN_ROW).map_err(duplicate)
+    SettingsRegistry::register(app, &PINNED_TABS_HAVE_THEIR_OWN_ROW).map_err(duplicate)?;
+    SettingsRegistry::register(app, &INSERT_NEW_TABS_TO_THE_RIGHT).map_err(duplicate)
 }

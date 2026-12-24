@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     DocumentEntry, DocumentError, DocumentFocus, DocumentVisibility, SettingsRegistry, SolutionService, TabLayout,
-    document_well_settings::PINNED_TABS_HAVE_THEIR_OWN_ROW,
+    document_well_settings::{INSERT_NEW_TABS_TO_THE_RIGHT, PINNED_TABS_HAVE_THEIR_OWN_ROW},
     tab_color::TabColor,
     tab_coloring::{ColorsByPath, TabColoring},
     text_field_in_use::TextFieldInUse,
@@ -135,7 +135,8 @@ impl DocumentWell {
         self.position(path).and_then(|index| self.documents.get(index)).is_some_and(|document| document.is_pinned)
     }
 
-    /// Adds `entry` as the last unpinned tab and activates it; when its file is already open, activates that tab.
+    /// Adds `entry` as the first unpinned tab, or as the last one when the setting says so (DOCWELL-004), and activates it; when its file is already open,
+    /// activates that tab.
     pub fn open(&mut self, entry: DocumentEntry, context: &mut Context<'_, Self>) {
         self.open_with_focus(entry, DocumentFocus::Moves, context);
     }
@@ -155,7 +156,8 @@ impl DocumentWell {
         });
         let subscription = entry.observe(context, redraw);
         let color = entry.is_file_document().then(|| self.coloring.color_of(&path, context)).flatten();
-        self.documents.push(OpenDocument { entry, is_pinned: false, color, _subscription: subscription });
+        let index = if SettingsRegistry::get(context, &INSERT_NEW_TABS_TO_THE_RIGHT) { self.documents.len() } else { self.pinned_count() };
+        self.documents.insert(index, OpenDocument { entry, is_pinned: false, color, _subscription: subscription });
         self.make_active(path, focus, context);
     }
 
