@@ -9,9 +9,14 @@ use proptest::{
     strategy::{Just, Strategy},
     test_runner::TestCaseError,
 };
+use rustide_text::ByteOffset;
+use rustide_user_interface::{ScrollPlace, TextSurfaceHandle};
 use serde_json::json;
 
-use crate::output_window_shell::{OutputWindowShell, TEXT_AREA, plain};
+use crate::{
+    output_window_shell::{OutputWindowShell, TEXT_AREA, numbered, plain},
+    surface_shell::{MARK, SurfaceShell, line_of, mark_fill, put_box, settle, undrawn_output},
+};
 
 /// The keys that the window handles, with Enter, which can open something.
 const KEYS: [&str; 22] = [
@@ -151,4 +156,139 @@ fn render_when_a_long_line_has_no_plain_character_should_stay_usable() {
         let area_width = shell.bounds(TEXT_AREA).size.width;
         assert!(shell.text_bounds(1).is_none_or(|drawn| drawn.size.width < area_width * 2.0), "{name}: more than what is visible is laid out");
     }
+}
+
+/// Covers QUICKFIND-036: ranges past the end, the wrong way round or inside a character leave a selection that is in the text, and the window usable.
+#[test]
+fn select_range_when_the_range_is_not_in_the_text_should_select_something_that_is() {
+    let ranges = [(0, usize::MAX), (usize::MAX, usize::MAX), (1_000, 2_000), (9, 3), (1, 2), (usize::MAX, 0)];
+    for text in ["", "é𝄞 and more\nnext"] {
+        for (start, end) in ranges {
+            // Arrange
+            let (mut shell, _output) = SurfaceShell::with_lines(text.lines().map(plain)).expect("the shell can be set up");
+            let range = ByteOffset::new(start)..ByteOffset::new(end);
+
+            // Act
+            shell.update(|surface, app| {
+                surface.show_range(range.clone(), app);
+                surface.select_range(range, app);
+            });
+
+            // Assert
+            let selected = shell.read(TextSurfaceHandle::selected_range);
+            assert_eq!(selected.is_some(), !text.is_empty(), "{start}..{end} of {text:?}");
+            if let (Some(selected), Some(snapshot)) = (selected, shell.read(TextSurfaceHandle::text_snapshot)) {
+                assert!(snapshot.text_in(selected.clone()).is_ok(), "{start}..{end} of {text:?} selects {selected:?}");
+            }
+            check(&mut shell.shell, "select").expect("the window is usable");
+        }
+    }
+}
+
+/// Covers QUICKFIND-036: in an output that was emptied there is nothing to select, to scroll to or to mark, and what arrives later is followed.
+#[test]
+fn select_range_when_the_output_is_empty_should_go_on_following() {
+    // Arrange
+    let (mut shell, output) = SurfaceShell::with_lines(numbered(200)).expect("the shell can be set up");
+    let (range, version) = (shell.line(100), shell.version());
+    shell.update(put_box);
+    drop(output.clear());
+    shell.shell.settle();
+
+    // Act
+    shell.update(|surface, app| {
+        surface.select_range(range.clone(), app);
+        surface.show_range(range.clone(), app);
+        surface.scroll_to_place(ScrollPlace::new(f32::MAX, f32::MAX), app);
+        surface.set_marks(&MARK, Some(SurfaceShell::marks([range], version)), app);
+    });
+    let selected = shell.read(TextSurfaceHandle::selected_range);
+    output.append(numbered(300));
+    shell.shell.settle();
+
+    // Assert
+    assert_eq!(selected, Some(ByteOffset::default()..ByteOffset::default()));
+    assert_eq!(shell.painted(mark_fill), vec![]);
+    assert_eq!(shell.shell.field("isFollowing"), json!(true));
+    assert_eq!(shell.shell.wholly_visible_lines().last(), Some(&299));
+}
+
+/// Covers QUICKFIND-036: a range that waits for the first drawing does no harm when its text is gone by then: the new text is drawn.
+#[test]
+fn show_range_when_its_text_is_gone_before_the_first_drawing_should_draw_the_new_text() {
+    // Act
+    let shell = OutputWindowShell::after_preparing(|context, view| {
+        let (output, surface) = undrawn_output(context, view)?;
+        let range = line_of(&surface, 20, context);
+        context.update(|app| surface.show_range(range, app));
+        drop(output.clear());
+        settle(context);
+        output.append(numbered(300));
+        settle(context);
+        Ok(())
+    });
+
+    // Assert
+    let mut shell = shell.expect("the shell can be set up");
+    check(&mut shell, "shown").expect("the window is usable");
+    assert_eq!(shell.number("lineCount"), Some(300));
+    assert!(!shell.wholly_visible_lines().is_empty(), "nothing is in view");
+}
+
+/// Covers QUICKFIND-036 and AGENTS.md rule 25: marks of a version that the text does not have yet are not drawn.
+#[test]
+fn set_marks_when_their_version_is_unknown_should_draw_nothing() {
+    // Arrange
+    let (mut shell, _output) = SurfaceShell::with_lines(numbered(3)).expect("the shell can be set up");
+    let marks = SurfaceShell::marks([shell.line(1)], shell.version().next());
+
+    // Act
+    shell.update(|surface, app| {
+        surface.set_marks(&MARK, Some(marks.clone()), app);
+        surface.set_searched_area(Some(marks), app);
+    });
+
+    // Assert
+    assert_eq!((shell.painted(mark_fill), shell.painted(|colors| colors.searched_area)), (vec![], vec![]));
+}
+
+/// Covers QUICKFIND-036: scrolling past the end, or by what is no number, stops where there is text.
+#[test]
+fn scroll_to_place_when_the_place_is_nowhere_should_stay_in_the_text() {
+    for (rows, columns) in [(f32::MAX, f32::MAX), (f32::INFINITY, 0.0), (-5.0, -5.0), (f32::NAN, f32::NAN), (f32::NEG_INFINITY, f32::INFINITY)] {
+        // Arrange
+        let (mut shell, _output) = SurfaceShell::with_lines(numbered(200)).expect("the shell can be set up");
+
+        // Act
+        shell.update(|surface, app| surface.scroll_to_place(ScrollPlace::new(rows, columns), app));
+
+        // Assert
+        let place = shell.read(TextSurfaceHandle::scroll_place).expect("the window is there");
+        assert!((0.0..200.0).contains(&place.rows()) && (0.0..200.0).contains(&place.columns()), "{rows}, {columns} led to {place:?}");
+        check(&mut shell.shell, "scroll").expect("the window is usable");
+    }
+}
+
+/// Covers QUICKFIND-036: while no output is chosen there is no text, so whatever is asked of it changes nothing, and the first output is followed afterwards.
+#[test]
+fn scroll_to_place_when_there_is_no_text_should_change_nothing() {
+    // Arrange
+    let mut shell = SurfaceShell::new(OutputWindowShell::new().expect("the shell can be set up"));
+    let range = ByteOffset::new(3)..ByteOffset::new(7);
+
+    // Act
+    shell.update(|surface, app| {
+        surface.scroll_to_place(ScrollPlace::new(50.0, 50.0), app);
+        surface.select_range(range.clone(), app);
+        surface.show_range(range, app);
+    });
+    let place = shell.read(TextSurfaceHandle::scroll_place);
+    let output = shell.shell.register("Build").expect("the name is new");
+    output.append(numbered(300));
+    shell.shell.settle();
+
+    // Assert
+    assert_eq!(place, Some(ScrollPlace::new(0.0, 0.0)));
+    assert_eq!(shell.shell.field("isFollowing"), json!(true));
+    assert_eq!(shell.shell.wholly_visible_lines().last(), Some(&299));
 }
