@@ -64,7 +64,9 @@ The product's own labels for these kinds in its options were not recorded.
   - Where the syntax pass now says something else than a name, its color shows at once: in a comment, a string, a
     keyword or a number that the edit has made, on every line it reaches (SYNTAX-080, SYNTAX-081) (decision).
   - Text that is new and does not touch a colored name has the color of the syntax pass only. Undo, redo and Replace All
-    follow the same rule as typing (decision).
+    follow the same rule as typing (decision). A whole name that an undo or redo brings back may have its earlier color at
+    once or be plain until the classification arrives (decision).
+  - A color that gave way to a comment or a string is there again when what began it is taken back (decision).
   - Nothing of this waits for the language host, and a classification for an older version never takes the place of what
     a newer one said (AGENTS.md rules 24 and 25).
 - **SYNTAX-005** — Colors apply over the whole length of a line, however long. A line of about 4,300 characters was
