@@ -135,8 +135,9 @@ questions.
   works in, wherever it is: docked, slid into view or floating. The look of the document tabs and the navigation history
   go by the same.
   - The user goes to it with a click on its tab, with either mouse button on its title bar or anywhere in its content,
-    also on a control that has the keyboard focus for itself, or with a command or a menu row that shows it. The right
-    button does so before its menu opens.
+    also on a control that has the keyboard focus for itself or keeps the press to itself, or with a command or a menu
+    row that shows it. The right button does so before its menu opens. A button of a toolbar that leaves the keyboard
+    focus where it is (SETOOL-018) leaves this as it is too (decision).
   - It stays the active one while a menu, a list or a drop-down is open that gives the focus back (observed for the menus
     of the menu bar, DOCK-061).
   - At most one tool window is active, in all windows of Rustide together, and none while the user works in a document.
