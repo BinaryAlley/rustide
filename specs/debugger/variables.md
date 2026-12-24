@@ -200,7 +200,8 @@ These say what the requirements above leave open, for Locals and Autos, and what
   rule 30): what a call returned in the last step (VARIABLES-010), which members are private and whether one is a property
   or a field (VARIABLES-004), "Non-Public members", the text of an object and the count of a collection (VARIABLES-005).
   An object shows its type in braces. Every variable of the frame has the icon of a variable, and every member that of a
-  field. A member whose code fails or takes too long has the value `<error>`, in the words of the debugger.
+  field. A member whose code fails or takes too long has the value `<error>`, in the words of the debugger. When all members
+  of a part together take too long, it lists none of them and says so (VARIABLES-062); opening the row again tries again.
 - **VARIABLES-066** (stage 1) — **Hexadecimal Display** (decision) shows whole numbers and the number of a character with
   `0x` and as many digits as the type has, such as `0x0000000c` for an `int` of 12, and a negative one as its bits. It
   holds for all windows and is kept as the setting `debug.hexadecimal-display`, off at first. Rustide converts the text;

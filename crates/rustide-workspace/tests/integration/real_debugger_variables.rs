@@ -1,0 +1,141 @@
+//! End-to-end tests of the variables of a paused program with the real debugger and the .NET SDK (specs/debugger/variables.md). They need what the tests in
+//! `real_debugger.rs` need.
+
+use rustide_debug_adapter::{DebugAdapterClient, DebugAdapterLaunchOptions, DebuggedVariable, SourceFile, VariableSetId, fixtures::FakeDebugAdapter};
+use rustide_workspace::{DebugSessionEvent, DebugSessionState, PausedFrames};
+use tempfile::TempDir;
+
+use crate::{
+    debug_session::DrivenSession,
+    real_debugger::{build_program_of, launch_of},
+};
+
+/// The program that these tests debug. It is paused on [`PAUSE_LINE`]. Every property of `Slow` takes longer than the debugger waits for one.
+const PROGRAM: &str = "namespace Shop.App;
+
+internal sealed class Slow
+{
+    public int First { get { System.Threading.Thread.Sleep(60000); return 1; } }
+    public int Second { get { System.Threading.Thread.Sleep(60000); return 2; } }
+    public int Third { get { System.Threading.Thread.Sleep(60000); return 3; } }
+    public int Fourth { get { System.Threading.Thread.Sleep(60000); return 4; } }
+    public int Fifth { get { System.Threading.Thread.Sleep(60000); return 5; } }
+    public int Broken => throw new System.InvalidOperationException();
+}
+
+internal static class Program
+{
+    private static int Main(string[] arguments)
+    {
+        int price = 21;
+        byte small = 7;
+        ulong large = 18446744073709551615;
+        char letter = 'x';
+        string name = \"pear \\\"one\\\"\";
+        int[] many = new int[250];
+        var slow = new Slow();
+        System.Console.WriteLine(name + price + small + large + letter + many.Length + slow);
+        return 3;
+    }
+}
+";
+
+/// The line of [`PROGRAM`], counted from one, on which it is paused.
+const PAUSE_LINE: u32 = 24;
+
+/// The program of these tests, paused.
+struct PausedProgram {
+    /// The session.
+    driven: DrivenSession,
+    /// The folder with the program, which is removed at the end.
+    _folder: TempDir,
+}
+
+impl PausedProgram {
+    /// Builds the program and lets it run to [`PAUSE_LINE`].
+    ///
+    /// # Errors
+    ///
+    /// Returns what did not work.
+    fn new() -> Result<Self, String> {
+        let folder = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let (source, assembly) = build_program_of(PROGRAM, folder.path())?;
+        let client = DebugAdapterClient::start(DebugAdapterLaunchOptions::from_environment());
+        let mut driven = DrivenSession::start(FakeDebugAdapter::default(), client, launch_of(folder.path(), &assembly, &[]));
+        let set = driven.session.set_breakpoints(SourceFile { name: "Program.cs".to_owned(), path: source.to_string_lossy().into_owned() }, vec![PAUSE_LINE]);
+        driven.take(set);
+        let is_paused = driven.drive_until(|session| matches!(session.frames(), PausedFrames::Listed { .. }));
+        if is_paused { Ok(Self { driven, _folder: folder }) } else { Err(format!("the program did not pause: {:?}", driven.session.state())) }
+    }
+
+    /// Returns the variables of the newest frame.
+    fn locals(&mut self) -> Result<Vec<DebuggedVariable>, String> {
+        let PausedFrames::Listed { frames, .. } = self.driven.session.frames() else { return Err("the program has no frames".to_owned()) };
+        let frame = frames.first().map(|frame| frame.id).ok_or("the program has no frame")?;
+        let step = self.driven.session.list_scopes(frame).map_err(|error| error.to_string())?;
+        self.driven.take(step);
+        self.driven.drive_until_happened(|event| matches!(event, DebugSessionEvent::ScopesListed { .. }));
+        let scopes = self.driven.events.iter().rev().find_map(|event| match event {
+            DebugSessionEvent::ScopesListed { scopes: Ok(scopes), .. } => Some(scopes.clone()),
+            _ => None,
+        });
+        let set = scopes.and_then(|listed| listed.first().and_then(|scope| scope.variables)).ok_or("the frame has no variables")?;
+        self.members(set, 0, 0)
+    }
+
+    /// Returns `count` of the variables of `set` after the first `first`.
+    fn members(&mut self, set: VariableSetId, first: u32, count: u32) -> Result<Vec<DebuggedVariable>, String> {
+        self.driven.events.clear();
+        let step = self.driven.session.list_variables(set, first, count).map_err(|error| error.to_string())?;
+        self.driven.take(step);
+        self.driven.drive_until_happened(|event| matches!(event, DebugSessionEvent::VariablesListed { .. }));
+        let answer = self.driven.events.iter().find_map(|event| match event {
+            DebugSessionEvent::VariablesListed { variables, .. } => Some(variables.clone()),
+            _ => None,
+        });
+        answer.unwrap_or_else(|| Err(format!("no answer: {:?}", self.driven.session.state())))
+    }
+}
+
+/// Covers VARIABLES-005 and VARIABLES-010 with the debugger that Rustide ships: the variables of a frame come in the order of the source with the types and
+/// values as the windows show them, and the members of an array in parts.
+#[test]
+fn list_variables_when_a_real_program_is_paused_should_tell_values_and_parts_of_members() {
+    // Arrange
+    let mut paused = PausedProgram::new().expect("the program pauses");
+
+    // Act
+    let locals = paused.locals().expect("the debugger lists the variables");
+    let many = locals.iter().find(|variable| variable.name == "many").cloned().expect("the array is listed");
+    let part = many.members.map(|set| paused.members(set, 200, 100)).expect("the array has members").expect("the debugger lists them");
+
+    // Assert
+    let told = |name: &str| locals.iter().find(|variable| variable.name == name).map(|variable| (variable.value.as_str(), variable.type_name.as_str()));
+    assert_eq!(told("price"), Some(("21", "int")), "{locals:?}");
+    assert_eq!(told("small"), Some(("7", "byte")));
+    assert_eq!(told("large"), Some(("18446744073709551615", "ulong")));
+    assert_eq!(told("letter"), Some(("120 'x'", "char")));
+    assert_eq!(told("name").map(|(_, kind)| kind), Some("string"));
+    assert_eq!((many.value.as_str(), many.named_count), ("{int[250]}", Some(250)));
+    assert_eq!((part.len(), part.first().map(|variable| variable.name.as_str())), (50, Some("[200]")));
+}
+
+/// Covers VARIABLES-050 and VARIABLES-062 with the debugger that Rustide ships: when the properties of an object take too long, which are run when its members
+/// are listed, the debugger says so. The session goes on, and the other variables can still be listed.
+#[test]
+fn list_variables_when_properties_take_too_long_should_keep_the_session() {
+    // Arrange
+    let mut paused = PausedProgram::new().expect("the program pauses");
+    let locals = paused.locals().expect("the debugger lists the variables");
+    let slow = locals.iter().find(|variable| variable.name == "slow").and_then(|variable| variable.members).expect("the object has members");
+
+    // Act
+    let members = paused.members(slow, 0, 100);
+    let state = paused.driven.session.state().clone();
+    let after = paused.locals();
+
+    // Assert
+    assert!(matches!(state, DebugSessionState::Paused { .. }), "{state:?}, {members:?}");
+    assert!(members.as_ref().is_err_and(|reason| reason.contains("timed out")), "{members:?}");
+    assert_eq!(after.map(|variables| variables.len()), Ok(locals.len()));
+}
