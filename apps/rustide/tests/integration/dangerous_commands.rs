@@ -648,6 +648,7 @@ const HARMLESS: &[&str] = &[
     "window.resize-pane",
     "window.resize-slid-out-window",
     "window.restore-closed-tab",
+    "window.return-to-main-window",
     "window.save-window-layout",
     "window.search",
     "window.set-tab-layout",
@@ -657,6 +658,7 @@ const HARMLESS: &[&str] = &[
     "window.split-editor",
     "window.tab-list",
     "window.tab-well-options",
+    "window.undock-to-window",
     "window.windows",
 ];
 

@@ -1,17 +1,21 @@
-//! The [`FloatingToolWindow`] type: a tool window group in its own window (DOCK-009 to DOCK-011, DOCK-028, DOCK-031).
+//! The [`FloatingToolWindow`] type: a tool window group in its own window (DOCK-009 to DOCK-011, DOCK-028, DOCK-031, DOCK-071).
 
 use std::fmt;
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Subscription, Window,
-    WindowBounds, WindowKind, WindowOptions, div, point, px,
+    App, AppContext as _, AsyncApp, Bounds, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
+    Styled as _, Subscription, Window, WindowBounds, WindowDecorations, WindowKind, WindowOptions, div, point, px, size,
 };
+use rustide_commands::CommandArguments;
+use rustide_theme::ThemeMetrics;
 
 use crate::{
-    ActiveTheme, DockingEvent, DockingService, FloatingGroup, GroupId, MenuPopup, MenuPopupEvent, Monitor, MonitorId, ToolWindowId, WindowActivation,
+    ActiveTheme, CLOSE_TOOL_WINDOW, CommandDispatcher, DockingEvent, DockingService, FloatingGroup, FloatingHost, FloatingWindowSize, GroupId, MenuPopup,
+    MenuPopupEvent, ModalDialog, Monitor, MonitorId, ToolWindowId, WindowActivation,
     focus_holder::FocusHolder,
     key_bindings::run_shortcut,
     modal_dialog::modal_blocker,
+    resize_edges::resize_edges,
     text_field_in_use::TextFieldInUse,
     to_color,
     tool_window_frame::{FramePlace, position_menu_items, render_group_frame},
@@ -19,8 +23,11 @@ use crate::{
     window_placing::{Placing, own_place, to_bounds, to_place},
 };
 
+/// What the desktop calls the program that a window belongs to. Under Wayland, a window without such a name cannot come forward by itself.
+const APPLICATION_NAME: &str = "rustide";
+
 /// A floating tool window group, drawn in its own window. The window moves by its title bar; where it ends up is
-/// kept in the layout.
+/// kept in the layout, or only its size where the desktop tells no more (DOCK-071).
 pub struct FloatingToolWindow {
     /// The layout and the registered tool windows.
     docking: Entity<DockingService>,
@@ -40,6 +47,8 @@ pub struct FloatingToolWindow {
     monitor: Option<MonitorId>,
     /// Whether the place in the layout is that of the window, because the user has moved or resized it.
     is_moved: bool,
+    /// The title that the desktop has for the window, or `None` where it is not told, because the window is no entry of the taskbar.
+    desktop_title: Option<SharedString>,
     /// The subscriptions that keep the window up to date.
     _subscriptions: Vec<Subscription>,
 }
@@ -54,13 +63,46 @@ impl FloatingToolWindow {
     /// Creates the content of the window of the floating group `group`. The tool window it shows has the focus of this window from the start when the window
     /// opens in front, and gets it when the window comes to the front without one, so that shortcuts work at once (DOCK-045).
     pub fn new(docking: Entity<DockingService>, group: GroupId, window: &mut Window, context: &mut Context<'_, Self>) -> Self {
-        let subscriptions = vec![
-            context.observe_in(&docking, window, |this, docking, window, context| {
+        let subscriptions = Self::subscribe(&docking, window, context);
+        WindowActivation::report(window, context);
+        let mut focus_watch = ToolWindowFocusWatch::default();
+        focus_watch.watch(&docking, window, context);
+        let opens_in_front = docking.read(context).takes_focus_when_opened(group);
+        let switch_count = docking.read(context).switch_count();
+        let was_panel = docking.read(context).floating_host() == FloatingHost::MainWindow;
+        if was_panel {
+            close_from_desktop(&docking, group, window, context);
+        }
+        let mut floating = Self {
+            docking,
+            group,
+            position_menu: None,
+            switch_count,
+            focus_watch,
+            focus_holder: FocusHolder::default(),
+            last_bounds: Some(window.bounds()),
+            monitor: Monitor::id_of(window, context),
+            is_moved: false,
+            desktop_title: was_panel.then(SharedString::default),
+            _subscriptions: subscriptions,
+        };
+        floating.show_desktop_title(window, context);
+        if opens_in_front {
+            floating.focus_shown(window, context);
+        }
+        floating
+    }
+
+    /// Subscribes the window to everything that changes what it shows, its focus or its place.
+    fn subscribe(docking: &Entity<DockingService>, window: &mut Window, context: &mut Context<'_, Self>) -> Vec<Subscription> {
+        vec![
+            context.observe_in(docking, window, |this, docking, window, context| {
                 this.focus_watch.watch(&docking, window, context);
                 this.follow_arrangement(window, context);
+                this.show_desktop_title(window, context);
                 context.notify();
             }),
-            context.subscribe_in(&docking, window, |this, _, event: &DockingEvent, window, context| match *event {
+            context.subscribe_in(docking, window, |this, _, event: &DockingEvent, window, context| match *event {
                 DockingEvent::FocusRequested(id) if this.holds(id, context) => {
                     this.focus(id, window, context);
                     TextFieldInUse::go_on_in(window, context);
@@ -81,28 +123,26 @@ impl FloatingToolWindow {
             }),
             context.observe_window_bounds(window, Self::bounds_changed),
             context.observe_window_display(window, Self::monitor_changed),
-        ];
-        WindowActivation::report(window, context);
-        let mut focus_watch = ToolWindowFocusWatch::default();
-        focus_watch.watch(&docking, window, context);
-        let opens_in_front = docking.read(context).takes_focus_when_opened(group);
-        let switch_count = docking.read(context).switch_count();
-        let floating = Self {
-            docking,
-            group,
-            position_menu: None,
-            switch_count,
-            focus_watch,
-            focus_holder: FocusHolder::default(),
-            last_bounds: Some(window.bounds()),
-            monitor: Monitor::id_of(window, context),
-            is_moved: false,
-            _subscriptions: subscriptions,
-        };
-        if opens_in_front {
-            floating.focus_shown(window, context);
+            // The desktop can begin to draw a frame, or stop, which decides whether the window has edges of its own (DOCK-071).
+            context.observe_window_appearance(window, |_, _, context| context.notify()),
+        ]
+    }
+
+    /// Returns whether the window was a panel inside the main window (DOCK-071).
+    const fn was_panel(&self) -> bool {
+        self.desktop_title.is_some()
+    }
+
+    /// Gives the desktop the title of the tool window in view for the taskbar, when it is another one than before (DOCK-071).
+    fn show_desktop_title(&mut self, window: &mut Window, app: &App) {
+        let service = self.docking.read(app);
+        let title = shown_in(service, self.group).and_then(|id| service.tool_window(id)).map(|registered| registered.entry.title().clone());
+        if let (Some(told), Some(new)) = (&mut self.desktop_title, title)
+            && *told != new
+        {
+            window.set_window_title(&new);
+            *told = new;
         }
-        floating
     }
 
     /// Closes the window position menu when another arrangement is in force, in which its tool window may be elsewhere (DOCK-064).
@@ -137,16 +177,26 @@ impl FloatingToolWindow {
     /// Takes note that the window is on another monitor, which gpui says only after the step that brought it there.
     fn monitor_changed(&mut self, window: &mut Window, context: &mut Context<'_, Self>) {
         self.monitor = Monitor::id_of(window, context);
+        // Of a window that was a panel, only the size is kept.
+        if self.was_panel() {
+            return;
+        }
         if let Some(bounds) = own_place(window).filter(|_| self.is_moved) {
             self.record(bounds, context);
         }
     }
 
-    /// Records in the layout that the window is at `bounds` of its monitor.
+    /// Records in the layout that the window is at `bounds` of its monitor, or how large it is when it was a panel, whose place stays (DOCK-071).
     fn record(&self, bounds: Bounds<Pixels>, context: &mut Context<'_, Self>) {
-        let (group, monitor) = (self.group, self.monitor.clone());
+        let (group, was_panel) = (self.group, self.was_panel());
+        let monitor = self.monitor.clone().filter(|_| !was_panel);
         let recorded = self.docking.update(context, |service, docking_context| {
-            service.move_floating(group, to_place(bounds))?;
+            let place = to_place(bounds);
+            if was_panel {
+                service.own_window_resized(group, FloatingWindowSize { width: place.width, height: place.height })?;
+            } else {
+                service.move_floating(group, place)?;
+            }
             docking_context.emit(DockingEvent::FloatingWindowMoved(group));
             monitor.map_or(Ok(()), |id| service.set_monitor(group, id))
         });
@@ -155,9 +205,10 @@ impl FloatingToolWindow {
         }
     }
 
-    /// Returns whether the tool window `id` is in this window's group.
+    /// Returns whether the tool window `id` is in this window's group, and that has not become a panel, which it does just before this window closes.
     fn holds(&self, id: ToolWindowId, app: &App) -> bool {
-        self.docking.read(app).layout().group_of(id).is_some_and(|group| group.id == self.group)
+        let service = self.docking.read(app);
+        service.is_in_own_window(id) && service.layout().group_of(id).is_some_and(|group| group.id == self.group)
     }
 
     /// Gives the focus of this window to `id` when it is in this window's group.
@@ -165,15 +216,14 @@ impl FloatingToolWindow {
         if !self.holds(id, context) {
             return;
         }
-        if let Some(handle) = self.docking.read(context).tool_window(id).map(|registered| registered.entry.focus_handle().clone()) {
+        if let Some(handle) = self.docking.read(context).focus_target(id) {
             window.focus(&handle, context);
         }
     }
 
     /// Gives the focus of this window to the tool window that its group shows.
     fn focus_shown(&self, window: &mut Window, context: &mut Context<'_, Self>) {
-        let layout = self.docking.read(context).layout();
-        if let Some(shown) = layout.group(self.group).and_then(|group| layout.shown_window(group)) {
+        if let Some(shown) = shown_in(self.docking.read(context), self.group) {
             self.focus(shown, window, context);
         }
     }
@@ -206,7 +256,11 @@ impl Render for FloatingToolWindow {
         let group =
             self.docking.read(context).layout().floating().iter().find(|floating| floating.group.id == self.group).map(|floating| floating.group.clone());
         let docking = self.docking.clone();
-        let frame = group.and_then(|group| render_group_frame(&group, &docking, FramePlace::Floating, None, window, context));
+        let place = if self.was_panel() { FramePlace::Undocked } else { FramePlace::Floating };
+        let frame = group.and_then(|group| render_group_frame(&group, &docking, place, None, window, context));
+        // A maximized window has no border that could be dragged.
+        let edges = if self.was_panel() && !window.is_maximized() { resize_edges(&theme, window) } else { Vec::new() };
+        let edges = (!edges.is_empty()).then(|| div().debug_selector(|| "own-window-edges".to_owned()).absolute().inset_0().children(edges));
         div()
             .on_action(run_shortcut)
             .size_full()
@@ -215,8 +269,48 @@ impl Render for FloatingToolWindow {
             .bg(to_color(theme.colors.tool_window_background))
             .text_color(to_color(theme.colors.text_secondary))
             .children(frame)
+            .children(edges)
             .children(self.position_menu.as_ref().map(|(popup, _)| popup.clone()))
             .children(modal_blocker(window, context))
+    }
+}
+
+/// Returns the tool window that the floating group `group` shows.
+fn shown_in(service: &DockingService, group: GroupId) -> Option<ToolWindowId> {
+    let layout = service.layout();
+    layout.group(group).and_then(|found| layout.shown_window(found))
+}
+
+/// Makes the desktop's way to close `window`, which shows `group`, close every tool window in it, as the close button of a window does (DOCK-071). While
+/// another window waits for an answer, nothing closes (QUESTION-035).
+fn close_from_desktop(docking: &Entity<DockingService>, group: GroupId, window: &Window, app: &App) {
+    let docking = docking.clone();
+    window.on_window_should_close(app, move |closed_window, close_app| {
+        if let Some(shown) = shown_in(docking.read(close_app), group).filter(|_| !ModalDialog::blocks(closed_window, close_app)) {
+            // The window goes with its last tool window. That is a task, so that it is not removed while the request of the desktop is handled.
+            let arguments = CommandArguments::default().with("toolWindow", shown.as_str()).with("wholeGroup", "true");
+            let close = async move |later_app: &mut AsyncApp| {
+                let outcome = later_app.update(|task_app| CommandDispatcher::run(CLOSE_TOOL_WINDOW, &arguments, task_app));
+                tracing::debug!(?outcome, "a floating window was closed from the desktop");
+            };
+            close_app.spawn(close).detach();
+        }
+        false
+    });
+}
+
+/// Returns how to open a window of `window_size` that was a panel inside the main window: a window of the desktop like the main one, with an entry in the
+/// taskbar, without a frame from the desktop, no smaller than a panel, and with the keys when `is_in_front` (DOCK-071). The desktop chooses the place.
+pub(crate) fn undocked_window_options(window_size: FloatingWindowSize, is_in_front: bool, metrics: &ThemeMetrics) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(0.0), px(0.0)), size(px(window_size.width), px(window_size.height))))),
+        titlebar: None,
+        focus: is_in_front,
+        kind: WindowKind::Normal,
+        app_id: Some(APPLICATION_NAME.to_owned()),
+        window_min_size: Some(size(px(metrics.floating_panel_smallest_width.get()), px(metrics.slid_out_smallest_size.get()))),
+        window_decorations: Some(WindowDecorations::Client),
+        ..WindowOptions::default()
     }
 }
 
@@ -232,3 +326,7 @@ pub fn floating_window_options(group: &FloatingGroup, is_in_front: bool, monitor
         ..WindowOptions::default()
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/floating_tool_window.rs"]
+mod tests;

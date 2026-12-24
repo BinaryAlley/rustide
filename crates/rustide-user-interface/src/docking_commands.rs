@@ -1,4 +1,4 @@
-//! The docking commands (DOCK-002, DOCK-004, DOCK-021 to DOCK-036, DOCK-060), the `shell.docking` state, and registering a
+//! The docking commands (DOCK-002, DOCK-004, DOCK-021 to DOCK-036, DOCK-060, DOCK-070, DOCK-071), the `shell.docking` state, and registering a
 //! tool window, which gives it a command that shows it (MENUBAR-026).
 
 use std::{cell::Cell, rc::Rc};
@@ -41,11 +41,20 @@ pub const RESIZE_SLID_OUT_WINDOW: CommandId = CommandId::new("window.resize-slid
 /// Moves and resizes a floating tool window inside the main window: a drag of its title bar or of its edges (DOCK-070).
 pub const PLACE_FLOATING_TOOL_WINDOW: CommandId = CommandId::new("window.place-floating-tool-window");
 
+/// Undock to Window: the panel of a tool window becomes a window of the desktop, for example for a second screen (DOCK-071).
+pub const UNDOCK_TO_WINDOW: CommandId = CommandId::new("window.undock-to-window");
+/// Return to Main Window: a window that was a panel becomes one again (DOCK-071).
+pub const RETURN_TO_MAIN_WINDOW: CommandId = CommandId::new("window.return-to-main-window");
+
 /// Goes to the active document with the focus: Esc in a tool window, after everything in it that has Esc first (DOCK-059).
 pub const GO_TO_ACTIVE_DOCUMENT: CommandId = CommandId::new("window.go-to-active-document");
 
 /// The size a tool window gets when it floats from a menu or command that gives none.
 pub(crate) const FLOATING_SIZE: (f32, f32) = (360.0, 520.0);
+
+/// Where a tool window floats when nothing says where.
+pub(crate) const USUAL_FLOATING_BOUNDS: FloatingBounds =
+    FloatingBounds { x: FLOATING_ORIGIN.0, y: FLOATING_ORIGIN.1, width: FLOATING_SIZE.0, height: FLOATING_SIZE.1 };
 
 /// The optional tool window argument of the commands that act on the active tool window by default.
 const TOOL_WINDOW_PARAMETERS: &[CommandParameter] = &[CommandParameter {
@@ -314,11 +323,12 @@ fn register_layout_commands(app: &mut App, docking: &Entity<DockingService>) -> 
     CommandDispatcher::register(app, Command::new(DOCK_TOOL_WINDOW, "Dock Tool Window").with_parameters(DOCK_PARAMETERS), Some(dock_to))?;
     register_resize_commands(app, docking)?;
     register_place_command(app, docking)?;
+    register_own_window_commands(app, docking)?;
     let state_docking = docking.clone();
     StateRegistry::register(
         app,
         "shell.docking",
-        "The tool windows, each with the title of its title bar and that of its tab, and where each one is: the docked layout with its groups and splits, the floating, auto-hidden and closed windows, the active one, and the one that is slid into view with the width or height in pixels that it was resized to. floatingIn says whether floating windows are own-windows of the desktop or panels in the main-window, whose places count from its corner and of which the last one lies in front. Also the arrangement in force: the name of the one that a feature has switched to, such as debugging during a debugging session, and null for the usual one.",
+        "The tool windows, each with the title of its title bar and that of its tab, and where each one is: the docked layout with its groups and splits, the floating, auto-hidden and closed windows, the active one, and the one that is slid into view with the width or height in pixels that it was resized to. floatingIn says whether floating windows are own-windows of the desktop or panels in the main-window, whose places count from its corner and of which the last one lies in front. Where they are panels, the user can make a window of the desktop of one: shownIn says for each floating group whether it is in its own-window or in the main-window, and windowSize how large a window is that was a panel, whose bounds are the place that it has again as a panel. Also the arrangement in force: the name of the one that a feature has switched to, such as debugging during a debugging session, and null for the usual one.",
         Rc::new(move |reader_app| state_docking.read(reader_app).to_json()),
     )
     .map_err(|_| CommandError::DuplicateId { id: CommandId::new("shell.docking") })
@@ -357,6 +367,23 @@ fn register_place_command(app: &mut App, docking: &Entity<DockingService>) -> Re
     });
     let command = Command::new(PLACE_FLOATING_TOOL_WINDOW, "Move Floating Tool Window").with_parameters(PLACE_FLOATING_PARAMETERS);
     CommandDispatcher::register(app, command, Some(place))
+}
+
+/// Registers the commands that make a window of the desktop of a panel inside the main window, and a panel of that window again (DOCK-071).
+fn register_own_window_commands(app: &mut App, docking: &Entity<DockingService>) -> Result<(), CommandError> {
+    let undock_docking = docking.clone();
+    let undock: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let id = resolve_tool_window(&undock_docking, arguments, handler_app)?;
+        undock_docking.update(handler_app, |service, context| service.undock_to_window(id, context)).map_err(|error| error.to_string())
+    });
+    CommandDispatcher::register(app, Command::new(UNDOCK_TO_WINDOW, "Undock to Window").with_parameters(TOOL_WINDOW_PARAMETERS), Some(undock))?;
+    let return_docking = docking.clone();
+    let return_to_main: CommandHandler = Rc::new(move |arguments, handler_app| {
+        let id = resolve_tool_window(&return_docking, arguments, handler_app)?;
+        return_docking.update(handler_app, |service, context| service.return_to_main_window(id, context)).map_err(|error| error.to_string())
+    });
+    let command = Command::new(RETURN_TO_MAIN_WINDOW, "Return to Main Window").with_parameters(TOOL_WINDOW_PARAMETERS);
+    CommandDispatcher::register(app, command, Some(return_to_main))
 }
 
 /// Registers the tool window `id` with `docking` at its default place, shown at once unless it floats there, and registers `show_command`,
@@ -486,8 +513,7 @@ fn named_monitor(arguments: &CommandArguments, app: &App) -> Result<Option<Monit
 /// Returns the floating window's bounds from the `x`, `y`, `width` and `height` arguments, each defaulting when left
 /// out.
 fn floating_bounds(arguments: &CommandArguments) -> Result<FloatingBounds, String> {
-    let usual = FloatingBounds { x: FLOATING_ORIGIN.0, y: FLOATING_ORIGIN.1, width: FLOATING_SIZE.0, height: FLOATING_SIZE.1 };
-    bounds_from(arguments, usual)
+    bounds_from(arguments, USUAL_FLOATING_BOUNDS)
 }
 
 /// Returns the bounds that the `x`, `y`, `width` and `height` arguments say, each as in `otherwise` when left out.

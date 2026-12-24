@@ -32,7 +32,8 @@ struct PanelDrag {
     current: Option<FloatingBounds>,
 }
 
-/// The floating tool windows as panels above everything else that belongs to the main window. There is nothing where they have windows of their own.
+/// The floating tool windows as panels above everything else that belongs to the main window. There is nothing where they have windows of their own, and no
+/// panel for a group that the user has made a window of (DOCK-071).
 ///
 /// A panel shows a floating group in the same frame as a window of its own does, and the user moves and resizes it here, because no window of the desktop does
 /// it for them. While it is moved, the dock area is told of each step as it is of a window's, and shows the guides (DOCK-055).
@@ -58,7 +59,7 @@ impl FloatingPanels {
             let service = docking.read(context);
             let is_same_arrangement = this.switch_count == service.switch_count();
             this.switch_count = service.switch_count();
-            this.drag = this.drag.filter(|drag| is_same_arrangement && service.open_floating_group(drag.group).is_some());
+            this.drag = this.drag.filter(|drag| is_same_arrangement && service.open_panel(drag.group).is_some());
             context.notify();
         });
         let switch_count = docking.read(context).switch_count();
@@ -67,7 +68,7 @@ impl FloatingPanels {
 
     /// Takes note of a press at `start` on the title bar of `group`, or on `edge` of its panel.
     fn press(&mut self, group: GroupId, edge: Option<ResizeEdge>, start: Point<Pixels>, window: &Window, context: &mut Context<'_, Self>) {
-        let Some(own) = self.docking.read(context).open_floating_group(group).map(|floating| floating.bounds) else { return };
+        let Some(own) = self.docking.read(context).open_panel(group).map(|floating| floating.bounds) else { return };
         let from = room_of(window, context).shown(own);
         self.drag = Some(PanelDrag { group, edge, start, from, current: None });
         context.notify();
@@ -143,7 +144,7 @@ impl FloatingPanels {
             // A tab cannot be pulled out of a floating group yet, as in a window of its own.
             DragHandle::Tab => {}
         });
-        let frame = render_group_frame(&floating.group, &self.docking, FramePlace::Floating, Some(&on_press), window, context)?;
+        let frame = render_group_frame(&floating.group, &self.docking, FramePlace::Panel, Some(&on_press), window, context)?;
         let raised_docking = self.docking.clone();
         let edge_docking = self.docking.clone();
         let edges = edge_strips(&theme, move |edge, event, press_window, app| {
@@ -175,10 +176,8 @@ impl FloatingPanels {
 impl Render for FloatingPanels {
     fn render(&mut self, window: &mut Window, context: &mut Context<'_, Self>) -> impl IntoElement {
         let service = self.docking.read(context);
-        let floating = match service.floating_host() {
-            FloatingHost::MainWindow => service.layout().floating().to_vec(),
-            FloatingHost::OwnWindow => Vec::new(),
-        };
+        let floating: Vec<FloatingGroup> =
+            service.layout().floating().iter().filter(|floating| service.host_of(floating) == FloatingHost::MainWindow).cloned().collect();
         // The last one is drawn last, in front of the others.
         let panels: Vec<AnyElement> = floating.iter().filter_map(|group| self.render_panel(group, window, context)).collect();
         let listener = self.drag.is_some().then(|| drag_listener(context.entity().downgrade()));

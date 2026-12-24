@@ -6,14 +6,14 @@ use std::{
     rc::Rc,
 };
 
-use gpui::{App, Context, EventEmitter, SharedString};
+use gpui::{App, Context, EventEmitter, FocusHandle, Focusable as _, SharedString};
 use rustide_commands::{CommandId, Guarded};
 use serde_json::{Value, json};
 
 use crate::{
-    ActiveTheme, DefaultPlace, DockLayout, DockTarget, DockingError, FloatingBounds, FloatingGroup, FloatingHost, GroupId, ModalDialog, MonitorId,
-    SavableCheck, ToolWindowArrangement, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolWindowText, WindowActivation,
-    dock_node::SlidOutSize, share_number, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
+    ActiveTheme, DefaultPlace, DockLayout, DockTarget, DockingError, FloatingBounds, FloatingGroup, FloatingHost, FloatingWindowSize, GroupId, ModalDialog,
+    MonitorId, SavableCheck, ToolWindowArrangement, ToolWindowEntry, ToolWindowId, ToolWindowNavigation, ToolWindowSaving, ToolWindowText, WindowActivation,
+    dock_node::SlidOutSize, docking_commands::USUAL_FLOATING_BOUNDS, share_number, text_field_in_use::TextFieldInUse, tool_window_in_use::ToolWindowInUse,
 };
 
 /// A tool window a feature registered, with the place it has when first shown.
@@ -170,8 +170,10 @@ pub struct DockingService {
     opening_behind: BTreeSet<GroupId>,
     /// The share of the main window a window docked along an edge takes.
     edge_share: f32,
-    /// What floating tool windows are in. It is decided once, before anything floats.
+    /// What floating tool windows are in at first. It is decided once, before anything floats.
     floating_host: FloatingHost,
+    /// The text field that the user went on in while its tool window changed between a panel and a window of the desktop, with that tool window (DOCK-071).
+    carried_field: Option<(ToolWindowId, FocusHandle)>,
     /// The registered tool windows, by identifier, in registration order of their identifiers.
     tool_windows: BTreeMap<ToolWindowId, RegisteredToolWindow>,
     /// The tool window last given the focus, which commands without a tool window argument act on.
@@ -195,6 +197,7 @@ impl DockingService {
             opening_behind: BTreeSet::new(),
             edge_share,
             floating_host: FloatingHost::OwnWindow,
+            carried_field: None,
             tool_windows: BTreeMap::new(),
             active: None,
             slid_out: None,
@@ -235,9 +238,33 @@ impl DockingService {
         self.switch_count
     }
 
-    /// Returns what floating tool windows are in (DOCK-070).
+    /// Returns what floating tool windows are in at first (DOCK-070). Where that is the main window, a single group can have a window of its own all the same
+    /// ([`Self::undock_to_window`]).
     pub const fn floating_host(&self) -> FloatingHost {
         self.floating_host
+    }
+
+    /// Returns what the group `floating` is in: a window of the desktop where all are, or when the user has made one of its panel (DOCK-071).
+    pub(crate) const fn host_of(&self, floating: &FloatingGroup) -> FloatingHost {
+        match (self.floating_host, floating.window_size) {
+            (FloatingHost::MainWindow, None) => FloatingHost::MainWindow,
+            (FloatingHost::MainWindow, Some(_)) | (FloatingHost::OwnWindow, _) => FloatingHost::OwnWindow,
+        }
+    }
+
+    /// Returns whether `id` floats in a window of the desktop, open or closed.
+    pub(crate) fn is_in_own_window(&self, id: ToolWindowId) -> bool {
+        self.floating_with(id).is_some_and(|floating| self.host_of(floating) == FloatingHost::OwnWindow)
+    }
+
+    /// Returns the floating group that `id` is in.
+    fn floating_with(&self, id: ToolWindowId) -> Option<&FloatingGroup> {
+        self.layout.floating().iter().find(|floating| floating.group.windows.contains(&id))
+    }
+
+    /// Returns the floating group `group` if it is a panel inside the main window and one of its tool windows is open.
+    pub(crate) fn open_panel(&self, group: GroupId) -> Option<&FloatingGroup> {
+        self.open_floating_group(group).filter(|floating| self.host_of(floating) == FloatingHost::MainWindow)
     }
 
     /// Returns the floating group `group` if one of its windows is open.
@@ -436,6 +463,13 @@ impl DockingService {
         comes_forward && self.layout.group(group).and_then(|found| self.layout.shown_window(found)) == self.active
     }
 
+    /// Returns what gets the focus when the tool window `id` does: the text field in it that the user went on in while the window changed between a panel and
+    /// a window of the desktop (DOCK-071), and otherwise the tool window itself. `None` when no such tool window is registered.
+    pub(crate) fn focus_target(&self, id: ToolWindowId) -> Option<FocusHandle> {
+        let carried = self.carried_field.as_ref().filter(|(tool_window, _)| *tool_window == id).map(|(_, field)| field.clone());
+        carried.or_else(|| self.tool_windows.get(&id).map(|registered| registered.entry.focus_handle().clone()))
+    }
+
     /// Records that `id` received the focus; slides in any other auto-hidden window.
     pub fn set_active(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) {
         if self.active != Some(id) || self.slid_out.is_some_and(|slid_out| slid_out != id) {
@@ -575,13 +609,99 @@ impl DockingService {
         Ok(())
     }
 
+    /// Makes a window of the desktop of the panel that `id` is in, with all its tabs, or of `id` alone when it is docked or hidden (DOCK-071). A closed one
+    /// opens. When the user works in it, they go on in the window.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::NoPanels`] where floating tool windows are windows of the desktop anyway, [`DockingError::AlreadyInOwnWindow`] when `id` is in
+    /// one already, and [`DockingError::UnknownToolWindow`] when it is not registered or in no group.
+    pub fn undock_to_window(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        self.require_panels()?;
+        let default_place = self.registered(id)?.default_place;
+        let is_open = self.layout.is_open(id);
+        if is_open && self.is_in_own_window(id) {
+            return Err(DockingError::AlreadyInOwnWindow { id: id.to_string() });
+        }
+        if !self.layout.is_floating(id) {
+            self.layout.float(id, USUAL_FLOATING_BOUNDS)?;
+            self.slid_out = None;
+        } else if !is_open {
+            self.layout.show(id, default_place);
+        }
+        let metrics = ActiveTheme::of(context).metrics;
+        let (least_width, least_height) = (metrics.floating_panel_smallest_width.get(), metrics.slid_out_smallest_size.get());
+        let floating = self.floating_with(id).ok_or_else(|| DockingError::UnknownToolWindow { id: id.to_string() })?;
+        let (group, bounds) = (floating.group.id, floating.bounds);
+        let as_panel = FloatingWindowSize { width: bounds.width.max(least_width), height: bounds.height.max(least_height) };
+        let size = floating.window_size.unwrap_or(as_panel);
+        self.layout.set_window_size(group, Some(size))?;
+        if let Some(in_use) = self.in_use_in(group, context) {
+            self.active = Some(in_use);
+            self.opening_behind.remove(&group);
+            self.carried_field = field_in_use(in_use, context);
+        }
+        context.notify();
+        Ok(())
+    }
+
+    /// Makes a panel inside the main window again of the window that `id` is in, with all its tabs, in front of the others and at the place that it had as a
+    /// panel (DOCK-071). When the user works in it, they go on in the panel.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::NoPanels`] where floating tool windows are never panels, [`DockingError::NotInOwnWindow`] when `id` is docked or in a panel, and
+    /// [`DockingError::UnknownToolWindow`] when it is not registered.
+    pub fn return_to_main_window(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
+        self.require_panels()?;
+        let default_place = self.registered(id)?.default_place;
+        let own = self.floating_with(id).filter(|floating| floating.window_size.is_some()).map(|floating| floating.group.id);
+        let group = own.ok_or_else(|| DockingError::NotInOwnWindow { id: id.to_string() })?;
+        if !self.layout.is_open(id) {
+            self.layout.show(id, default_place);
+        }
+        self.layout.set_window_size(group, None)?;
+        self.raise(id);
+        if let Some(in_use) = self.in_use_in(group, context) {
+            let field = field_in_use(in_use, context);
+            self.active = Some(in_use);
+            self.request_focus(in_use, context);
+            self.carried_field = field;
+        }
+        context.notify();
+        Ok(())
+    }
+
+    /// Records the size that the user has given to the window of `group`, which was a panel (DOCK-071).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownGroup`] when `group` has no such window any more.
+    pub(crate) fn own_window_resized(&mut self, group: GroupId, size: FloatingWindowSize) -> Result<(), DockingError> {
+        let is_window = self.layout.floating().iter().any(|floating| floating.group.id == group && floating.window_size.is_some());
+        if is_window { self.layout.set_window_size(group, Some(size)) } else { Err(DockingError::UnknownGroup { group: group.0 }) }
+    }
+
+    /// Returns an error where floating tool windows are windows of the desktop anyway.
+    const fn require_panels(&self) -> Result<(), DockingError> {
+        match self.floating_host {
+            FloatingHost::MainWindow => Ok(()),
+            FloatingHost::OwnWindow => Err(DockingError::NoPanels),
+        }
+    }
+
+    /// Returns the tool window that the user works in when it is in `group`.
+    fn in_use_in(&self, group: GroupId, app: &App) -> Option<ToolWindowId> {
+        ToolWindowInUse::current(app).filter(|id| self.layout.group_of(*id).is_some_and(|found| found.id == group))
+    }
+
     /// Puts the floating panel of `id` at `place` of the main window, at least as large as the least size of the theme (DOCK-070). Where the main window has
     /// less room, it is shown moved inward and smaller.
     ///
     /// # Errors
     ///
-    /// Returns [`DockingError::InOwnWindow`] where floating tool windows are windows of the desktop, [`DockingError::NotFloating`] when `id` does not float,
-    /// and [`DockingError::UnknownToolWindow`] when it is in no group.
+    /// Returns [`DockingError::InOwnWindow`] when `id` is in a window of the desktop or would be, [`DockingError::NotFloating`] when it does not float, and
+    /// [`DockingError::UnknownToolWindow`] when it is in no group.
     pub fn place_floating(&mut self, id: ToolWindowId, place: FloatingBounds, context: &mut Context<'_, Self>) -> Result<(), DockingError> {
         if self.floating_host == FloatingHost::OwnWindow {
             return Err(DockingError::InOwnWindow { id: id.to_string() });
@@ -590,6 +710,9 @@ impl DockingService {
         if !self.layout.is_floating(id) {
             return Err(DockingError::NotFloating { id: id.to_string() });
         }
+        if self.is_in_own_window(id) {
+            return Err(DockingError::InOwnWindow { id: id.to_string() });
+        }
         let metrics = ActiveTheme::of(context).metrics;
         let (least_width, least_height) = (metrics.floating_panel_smallest_width.get(), metrics.slid_out_smallest_size.get());
         self.layout.place_in_main_window(group, FloatingBounds { width: place.width.max(least_width), height: place.height.max(least_height), ..place })?;
@@ -597,10 +720,10 @@ impl DockingService {
         Ok(())
     }
 
-    /// Puts the floating panel of `group` in front of the others, because the user pressed the mouse on it (DOCK-070). Nothing happens where floating tool
-    /// windows are windows of the desktop, which does this itself.
+    /// Puts the floating panel of `group` in front of the others, because the user pressed the mouse on it (DOCK-070). Nothing happens to a window of the
+    /// desktop, which does this itself.
     pub(crate) fn bring_panel_to_front(&mut self, group: GroupId, context: &mut Context<'_, Self>) {
-        if self.floating_host == FloatingHost::MainWindow && self.layout.bring_to_front(group) {
+        if self.bring_to_front(group) {
             context.notify();
         }
     }
@@ -675,7 +798,7 @@ impl DockingService {
         if let Some(arrangement) = self.arrangement() {
             self.open_windows_of(arrangement, &mut default);
             // One of those windows can float, and must not be taken for another window that floats now.
-            default.renumber_after(&self.layout);
+            self.renumber(&mut default);
         } else {
             self.reset_count = self.reset_count.saturating_add(1);
         }
@@ -711,6 +834,14 @@ impl DockingService {
         self.arrangements.insert(arrangement.name.to_owned(), left);
     }
 
+    /// Gives the groups of `next`, which takes the place of the layout, numbers that no other group has had: a window that both have stays (DOCK-064).
+    fn renumber(&self, next: &mut DockLayout) {
+        match self.floating_host {
+            FloatingHost::OwnWindow => next.renumber_after(&self.layout),
+            FloatingHost::MainWindow => next.renumber_beside_panels(&self.layout),
+        }
+    }
+
     /// Takes over the arrangements of an earlier run, by name. One that has been used in this run already stays as it is.
     pub(crate) fn adopt_arrangements(&mut self, stored: BTreeMap<String, DockLayout>) {
         let in_force = self.arrangement().map(|arrangement| arrangement.name);
@@ -733,7 +864,7 @@ impl DockingService {
     /// Puts the tool windows where they are in `next`, the layout of another arrangement, and returns the layout that they had. The user goes on working in
     /// their tool window if that is open in both, where it comes into view (DOCK-064).
     fn switch_to(&mut self, mut next: DockLayout, context: &mut Context<'_, Self>) -> DockLayout {
-        next.renumber_after(&self.layout);
+        self.renumber(&mut next);
         self.place_registered(&mut next);
         let left = mem::replace(&mut self.layout, next);
         self.switch_count = self.switch_count.saturating_add(1);
@@ -795,12 +926,12 @@ impl DockingService {
     }
 
     /// Returns the docking state automation shows: the name of the arrangement in force, if it is that of a feature, the layout, the registered windows, the
-    /// active and slid-out ones, the size that the slid-out one was resized to, and what floating ones are in. A title that not everybody may read is replaced
-    /// by the short one, whoever reads.
+    /// active and slid-out ones, the size that the slid-out one was resized to, and what floating ones are in, all and each. A title that not everybody may
+    /// read is replaced by the short one, whoever reads.
     pub fn to_json(&self) -> Value {
         json!({
             "arrangement": self.arrangement().map(|arrangement| arrangement.name),
-            "layout": self.layout.to_json(),
+            "layout": self.layout_json(),
             "toolWindows": self.tool_windows.iter().map(|(id, tool_window)| json!({
                 "id": id.as_str(),
                 "title": tool_window.entry.told_title().as_ref(),
@@ -814,8 +945,23 @@ impl DockingService {
         })
     }
 
+    /// Returns the layout as automation shows it, with what each floating group is in, and the size of the window that was a panel (DOCK-071).
+    fn layout_json(&self) -> Value {
+        let mut layout = self.layout.to_json();
+        for entry in layout.get_mut("floating").and_then(Value::as_array_mut).into_iter().flatten() {
+            let number = entry.pointer("/group/id").and_then(Value::as_u64);
+            let floating = self.layout.floating().iter().find(|floating| Some(u64::from(floating.group.id.0)) == number);
+            let (Some(floating), Some(fields)) = (floating, entry.as_object_mut()) else { continue };
+            let size = floating.window_size.filter(|_| self.floating_host == FloatingHost::MainWindow);
+            fields.insert("shownIn".to_owned(), json!(self.host_of(floating).name_for_group()));
+            fields.insert("windowSize".to_owned(), size.map_or(Value::Null, |size| json!({ "width": size.width, "height": size.height })));
+        }
+        layout
+    }
+
     /// Asks for the focus to move to the tool window `id`; the user works in it from now on, with or without a window.
     fn request_focus(&mut self, id: ToolWindowId, context: &mut Context<'_, Self>) {
+        self.carried_field = None;
         if let Some(group) = self.layout.group_of(id) {
             self.opening_behind.remove(&group.id);
         }
@@ -827,14 +973,24 @@ impl DockingService {
     /// Puts the panel of `id` in front of the others if it floats inside the main window (DOCK-070). Returns whether that changed anything,
     /// which the caller tells the observers.
     fn raise(&mut self, id: ToolWindowId) -> bool {
-        let group = self.layout.group_of(id).map(|group| group.id);
-        self.floating_host == FloatingHost::MainWindow && group.is_some_and(|found| self.layout.bring_to_front(found))
+        self.layout.group_of(id).map(|group| group.id).is_some_and(|group| self.bring_to_front(group))
+    }
+
+    /// Puts `group` in front of the other panels if it is one, open or closed, and returns whether that changed anything.
+    fn bring_to_front(&mut self, group: GroupId) -> bool {
+        let is_panel = self.layout.floating().iter().any(|floating| floating.group.id == group && self.host_of(floating) == FloatingHost::MainWindow);
+        is_panel && self.layout.bring_to_front(group)
     }
 
     /// Returns the registered tool window `id`, or an error.
     fn registered(&self, id: ToolWindowId) -> Result<&RegisteredToolWindow, DockingError> {
         self.tool_windows.get(&id).ok_or_else(|| DockingError::UnknownToolWindow { id: id.to_string() })
     }
+}
+
+/// Returns the text field in use with the tool window `id`, which the user works in.
+fn field_in_use(id: ToolWindowId, app: &App) -> Option<(ToolWindowId, FocusHandle)> {
+    TextFieldInUse::current(app).map(|field| (id, field.focus_handle(app)))
 }
 
 /// Returns the floating group of `layout` that holds `id`, or `None` while it is in the main window.

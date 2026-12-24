@@ -58,6 +58,18 @@ pub struct FloatingGroup {
     pub bounds: FloatingBounds,
     /// The monitor that its window is on; `None` when only the place is known.
     pub monitor: Option<MonitorId>,
+    /// The size of the window of the desktop that the user has made of the panel, or `None` while it is one (DOCK-071). It says nothing where floating groups
+    /// are windows of the desktop anyway.
+    pub window_size: Option<FloatingWindowSize>,
+}
+
+/// The size of a window that was a panel inside the main window, in logical pixels (DOCK-071). Its place is not known, since the desktop does not tell it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FloatingWindowSize {
+    /// The width.
+    pub width: f32,
+    /// The height.
+    pub height: f32,
 }
 
 /// Where a floating window opens when nobody says where.

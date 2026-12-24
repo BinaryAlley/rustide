@@ -11,7 +11,8 @@ use std::{
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, Focusable as _, Hsla, InteractiveElement as _, IntoElement,
     Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, TextRun, WeakEntity, Window, canvas, deferred, div, font, point, px, svg,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, TextRun, WeakEntity, Window, WindowOptions, canvas, deferred, div, font, point, px,
+    svg,
 };
 use rustide_commands::CommandArguments;
 use rustide_platform::NativeWindow;
@@ -28,6 +29,7 @@ use crate::{
     drop_preview, edge_guides,
     floating_drag::FloatingDragWatch,
     floating_panels::room_of,
+    floating_tool_window::undocked_window_options,
     floating_window_options,
     guide_window::GuideWindow,
     place_on_monitor,
@@ -245,8 +247,7 @@ impl DockArea {
         if self.is_in_other_window(id, context) {
             return;
         }
-        if let Some(registered) = service.tool_window(id) {
-            let handle = registered.entry.focus_handle().clone();
+        if let Some(handle) = service.focus_target(id) {
             window.focus(&handle, context);
             TextFieldInUse::go_on_in(window, context);
             WindowActivation::follow_focus(window, context);
@@ -255,8 +256,7 @@ impl DockArea {
 
     /// Returns whether `id` floats in a window of its own, which does itself what is to be done there.
     fn is_in_other_window(&self, id: ToolWindowId, app: &App) -> bool {
-        let service = self.docking.read(app);
-        service.floating_host() == FloatingHost::OwnWindow && service.layout().is_floating(id)
+        self.docking.read(app).is_in_own_window(id)
     }
 
     /// Opens the window position menu of `id` below its title bar's position button (DOCK-020, DOCK-021).
@@ -303,19 +303,16 @@ impl DockArea {
     /// Opens a window for every floating group that has none and an open window, and closes the windows of groups
     /// that no longer float (DOCK-009, DOCK-031). When one of those had the keyboard, the main window gets it (DOCK-044).
     ///
-    /// A drag of a group that no longer floats is over, too. No window opens where floating groups are panels inside the main window (DOCK-070).
+    /// A drag of a group that no longer floats, or of a panel that is one no longer, is over, too. No window opens for a group that is a panel inside the main
+    /// window (DOCK-070, DOCK-071).
     fn sync_floating_windows(&mut self, context: &mut Context<'_, Self>) {
-        if let Some(Drag::Floating { group, .. }) = self.drag
-            && !self.floats(group, context)
-        {
+        if self.is_floating_drag_over(context) {
             self.end_floating_drag(context);
         }
         let service = self.docking.read(context);
-        if service.floating_host() == FloatingHost::MainWindow {
-            return;
-        }
-        let is_open = |floating: &&FloatingGroup| !service.layout().open_windows(&floating.group).is_empty();
-        let wanted: Vec<FloatingGroup> = service.layout().floating().iter().filter(is_open).cloned().collect();
+        let has_window =
+            |floating: &&FloatingGroup| service.host_of(floating) == FloatingHost::OwnWindow && !service.layout().open_windows(&floating.group).is_empty();
+        let wanted: Vec<FloatingGroup> = service.layout().floating().iter().filter(has_window).cloned().collect();
         let stale: Vec<GroupId> = self.floating_windows.keys().copied().filter(|group| !wanted.iter().any(|floating| floating.group.id == *group)).collect();
         for group in stale {
             if let Some(OpenFloatingWindow { window: handle, .. }) = self.floating_windows.remove(&group) {
@@ -336,18 +333,31 @@ impl DockArea {
         }
     }
 
-    /// Opens the window of the `floating` group at its place, or where its title bar can be reached when that is not so there. The layout keeps the place then,
-    /// so that the window is back at it once its monitor is (DOCK-051). It closes again when the main window is gone before it is there.
-    fn open_floating_window(&mut self, floating: &FloatingGroup, context: &mut Context<'_, Self>) {
-        let docking = self.docking.clone();
-        let group = floating.group.id;
-        let monitors = Monitor::all(context);
-        let title_height = ActiveTheme::of(context).metrics.tool_window_title_height.get();
-        let reachable = Monitor::reachable(floating.bounds, floating.monitor.as_ref(), title_height, &monitors);
+    /// Returns how to open the window of the `floating` group: at its place, or where its title bar can be reached when that is not so there, which come with
+    /// the scale of the monitor there. Where the desktop chooses the place, there is only the size (DOCK-071).
+    fn opening_of(&self, floating: &FloatingGroup, app: &App) -> (WindowOptions, Option<(FloatingBounds, f32)>) {
+        let service = self.docking.read(app);
+        let is_in_front = service.takes_focus_when_opened(floating.group.id);
+        let metrics = ActiveTheme::of(app).metrics;
+        if let (FloatingHost::MainWindow, Some(size)) = (service.floating_host(), floating.window_size) {
+            return (undocked_window_options(size, is_in_front, &metrics), None);
+        }
+        let monitors = Monitor::all(app);
+        let reachable = Monitor::reachable(floating.bounds, floating.monitor.as_ref(), metrics.tool_window_title_height.get(), &monitors);
         let (bounds, scale_factor) = reachable.as_ref().map_or((floating.bounds, 1.0), |(monitor, bounds)| (*bounds, monitor.scale_factor));
         let monitor = reachable.map(|(monitor, _)| monitor.id.clone());
         let shown = FloatingGroup { bounds, monitor, ..floating.clone() };
-        let options = floating_window_options(&shown, docking.read(context).takes_focus_when_opened(group), &monitors);
+        (floating_window_options(&shown, is_in_front, &monitors), Some((bounds, scale_factor)))
+    }
+
+    /// Opens the window of the `floating` group. When it cannot be at its place, the layout keeps that, so that the window is back at it once its monitor is
+    /// (DOCK-051). It closes again when the main window is gone before it is there.
+    fn open_floating_window(&mut self, floating: &FloatingGroup, context: &mut Context<'_, Self>) {
+        let docking = self.docking.clone();
+        let group = floating.group.id;
+        let (options, place) = self.opening_of(floating, context);
+        // A window that was a panel tells nothing of its moves, and does not dock by them.
+        let is_watched = place.is_some();
         let opening = context.open_window(options, move |window, window_context| {
             window_context.new(|view_context| FloatingToolWindow::new(docking, group, window, view_context))
         });
@@ -356,7 +366,7 @@ impl DockArea {
             .spawn(async move |this, task_context| {
                 let opened = opening.await;
                 let window = opened.as_ref().ok().copied();
-                if let Some(window) = window {
+                if let Some((window, (bounds, scale_factor))) = window.zip(place) {
                     put_at(window, bounds, scale_factor, task_context, FloatingToolWindow::placed);
                 }
                 let recorded = this.update(task_context, |this, this_context| {
@@ -364,7 +374,8 @@ impl DockArea {
                     match opened {
                         Ok(handle) => {
                             let area = this_context.weak_entity();
-                            let drag_watch = FloatingDragWatch::start(handle.into(), group, this.main_window, area, this_context);
+                            let start = || FloatingDragWatch::start(handle.into(), group, this.main_window, area, this_context);
+                            let drag_watch = if is_watched { start() } else { None };
                             this.floating_windows.insert(group, OpenFloatingWindow { window: handle.into(), _drag_watch: drag_watch });
                         }
                         Err(error) => tracing::warn!(%error, "a floating tool window could not be opened"),
@@ -479,6 +490,16 @@ impl DockArea {
         };
         let outcome = CommandDispatcher::run(command, &arguments, context);
         tracing::debug!(?outcome, "splitter dropped");
+    }
+
+    /// Returns whether the drag in progress is one of a floating group that no longer floats, or of a panel that is one no longer.
+    fn is_floating_drag_over(&self, app: &App) -> bool {
+        let service = self.docking.read(app);
+        match &self.drag {
+            Some(Drag::Floating { group, guides: Some(_), .. }) => service.open_floating_group(*group).is_none(),
+            Some(Drag::Floating { group, guides: None, .. }) => service.open_panel(*group).is_none(),
+            Some(Drag::Splitter { .. } | Drag::Pressed { .. } | Drag::Window { .. }) | None => false,
+        }
     }
 
     /// Returns whether `group` floats and has an open tool window.

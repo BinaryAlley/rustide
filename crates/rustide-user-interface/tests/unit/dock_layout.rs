@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    DefaultPlace, DockLayout, DockNode, DockSide, DockTarget, DockingError, FloatingBounds, GroupId, GroupPlace, GroupPosition, MonitorId, SplitAxis,
-    ToolWindowId, stored_tool_windows::StoredToolWindows,
+    DefaultPlace, DockLayout, DockNode, DockSide, DockTarget, DockingError, FloatingBounds, FloatingWindowSize, GroupId, GroupPlace, GroupPosition, MonitorId,
+    SplitAxis, ToolWindowId, stored_tool_windows::StoredToolWindows,
 };
 
 /// A tool window the tests dock.
@@ -1092,6 +1092,62 @@ fn renumber_after_when_the_layouts_differ_should_share_only_the_number_of_a_floa
         let new = group_number(&layout, SEARCH);
         assert!(!numbers(&layout).contains(&new) && !numbers(&before).contains(&new), "{case}: a new group has a new number");
     }
+}
+
+/// Covers DOCK-071 with DOCK-064: inside the main window, a window of the desktop with the same tool windows is the same wherever its panel was, and has the
+/// size that it has now. A panel is never the same as a window, and a window with other tabs is another one.
+#[test]
+fn renumber_beside_panels_when_groups_are_windows_should_share_the_number_of_a_window_with_the_same_tabs() {
+    let [small, large] = [(300.0, 200.0), (640.0, 480.0)].map(|(width, height)| Some(FloatingWindowSize { width, height }));
+    let elsewhere = FloatingBounds { x: 5.0, ..BOUNDS };
+    let cases = [
+        ("two windows", large, small, elsewhere, None, true, large),
+        ("two panels at one place", None, None, BOUNDS, None, true, None),
+        ("two panels elsewhere", None, None, elsewhere, None, false, None),
+        ("a window and a panel", large, None, BOUNDS, None, false, None),
+        ("a panel and a window", None, small, BOUNDS, None, false, small),
+        ("a window with one more tab", large, small, BOUNDS, Some(OUTPUT), false, small),
+    ];
+    for (case, before_size, size, bounds, tab, is_shared, expected) in cases {
+        // Arrange
+        let floating_layout = |place, window_size| {
+            let mut layout = DockLayout::new(0.25);
+            layout.add(OUTPUT, DockSide::Bottom);
+            layout.add(EXPLORER, DockSide::Right);
+            layout.float(EXPLORER, place).expect("the window is there");
+            let group = group_number(&layout, EXPLORER).expect("the window floats");
+            layout.set_window_size(group, window_size).expect("the group floats");
+            layout
+        };
+        let before = floating_layout(BOUNDS, before_size);
+        let mut layout = floating_layout(bounds, size);
+        if let Some(id) = tab {
+            let group = group_number(&layout, EXPLORER).expect("the window floats");
+            layout.dock(id, DockTarget::Group { group, position: GroupPosition::Center }).expect("the group exists");
+        }
+
+        // Act
+        layout.renumber_beside_panels(&before);
+
+        // Assert
+        assert_eq!(group_number(&layout, EXPLORER) == group_number(&before, EXPLORER), is_shared, "{case}");
+        assert_eq!(layout.floating().first().map(|floating| floating.window_size), Some(expected), "{case}");
+    }
+}
+
+/// Covers DOCK-071: only a floating group can be a window.
+#[test]
+fn set_window_size_when_the_group_does_not_float_should_return_unknown_group() {
+    // Arrange
+    let mut layout = DockLayout::new(0.25);
+    layout.add(EXPLORER, DockSide::Right);
+    let group = group_number(&layout, EXPLORER).expect("the window is there");
+
+    // Act
+    let result = layout.set_window_size(group, None);
+
+    // Assert
+    assert_eq!(result, Err(DockingError::UnknownGroup { group: group.0 }));
 }
 
 /// Covers DOCK-050: the tabs of windows that do not exist go where their group goes, and do not count as tabs meanwhile. The

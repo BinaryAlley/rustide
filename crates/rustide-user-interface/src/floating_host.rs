@@ -4,7 +4,8 @@ use gpui::App;
 
 use crate::monitor::WAYLAND;
 
-/// What floating tool windows are in (DOCK-070). The desktop decides it, once for as long as Rustide runs.
+/// What floating tool windows are in (DOCK-070). The desktop decides what they are in at first, once for as long as Rustide runs. Where that is the main
+/// window, the user can make a window of a single group and a panel again (DOCK-071), so that this also says what one group is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FloatingHost {
     /// Each floating group has a window of the desktop of its own (DOCK-009).
@@ -20,10 +21,18 @@ impl FloatingHost {
         Self::of_desktop(app.compositor_name())
     }
 
-    /// Returns the name that automation shows.
+    /// Returns the name that automation shows for what all floating groups are in at first.
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::OwnWindow => "own-windows",
+            Self::MainWindow => "main-window",
+        }
+    }
+
+    /// Returns the name that automation shows for what one floating group is in.
+    pub(crate) const fn name_for_group(self) -> &'static str {
+        match self {
+            Self::OwnWindow => "own-window",
             Self::MainWindow => "main-window",
         }
     }

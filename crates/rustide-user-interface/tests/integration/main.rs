@@ -85,6 +85,7 @@ mod options_window;
 mod output_service;
 mod pane_splitters;
 mod panel_shell;
+mod panel_windows;
 mod path_dialog;
 mod question_checks;
 mod question_commands;

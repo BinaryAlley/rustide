@@ -326,13 +326,13 @@ pub use dialog_text_box::{dialog_text_box, dialog_text_field_style};
 pub use dock_area::DockArea;
 pub use dock_guides::{DockCross, DockGuide, DockPane, EdgeGuide, TargetArrow, TargetGlyph, cross_guides, drop_preview, edge_guides, guide_at, target_glyph};
 pub use dock_layout::DockLayout;
-pub use dock_node::{DockNode, DockSplit, FloatingBounds, FloatingGroup, GroupId, SplitChild, ToolWindowGroup};
+pub use dock_node::{DockNode, DockSplit, FloatingBounds, FloatingGroup, FloatingWindowSize, GroupId, SplitChild, ToolWindowGroup};
 pub use dock_side::{DockSide, SplitAxis};
 pub use dock_target::{DockTarget, GroupPosition};
 pub use docking_commands::{
     AUTO_HIDE, CLOSE_TOOL_WINDOW, DOCK, DOCK_AS_TABBED_DOCUMENT, DOCK_TOOL_WINDOW, FLOAT, GO_TO_ACTIVE_DOCUMENT, PLACE_FLOATING_TOOL_WINDOW, POSITION_MENU,
-    RESET_WINDOW_LAYOUT, RESIZE_PANE, RESIZE_SLID_OUT_WINDOW, SHOW_TOOL_WINDOW, SLIDE_IN, add_tool_window, register_docking_commands, register_tool_window,
-    show_tool_window, tool_window,
+    RESET_WINDOW_LAYOUT, RESIZE_PANE, RESIZE_SLID_OUT_WINDOW, RETURN_TO_MAIN_WINDOW, SHOW_TOOL_WINDOW, SLIDE_IN, UNDOCK_TO_WINDOW, add_tool_window,
+    register_docking_commands, register_tool_window, show_tool_window, tool_window,
 };
 pub use docking_service::{DockingEvent, DockingService, RegisteredToolWindow, ToolWindowPreparation};
 pub use document_commands::{

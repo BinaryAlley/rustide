@@ -272,7 +272,7 @@ questions.
     A tool window that is dropped away from every target, or floated, is a panel as before.
   - **Back.** In that window the button and the row are called "Return to Main Window". They make the group a panel again,
     at the place and the size that it last had as a panel; a group that never was one gets the place that Float gives.
-    "Dock", docking at an edge and "Auto Hide" work from the window directly.
+    "Dock" and docking at an edge work from the window directly.
   - **A proper window.** It has an entry in the taskbar with the title of the tool window in view. It is not kept above the
     main window, can go to another screen, and is moved, maximized, minimized and tiled by the desktop. The smallest size
     is that of a panel. Its title bar is Rustide's own, with the buttons of DOCK-010, and its border is that of DOCK-009;
@@ -465,7 +465,8 @@ questions.
      window, or no document is open: both cannot be chosen;
   2. the rows that move the window:
      - in a tool window: "Float", "Dock", "Dock as Tabbed Document", "Auto Hide" and "Close" with "Shift+Esc". They act on
-       that window and can be chosen as in its window position menu (DOCK-021);
+       that window and can be chosen as in its window position menu (DOCK-021). Where that menu has the row of DOCK-071,
+       this one has it at the same place;
      - in a document: "Float"; "Dock" and "Auto Hide", which cannot be chosen;
      - in neither: "Float", "Dock", "Auto Hide" and "Close", none of which can be chosen;
   3. "Pin Tab", which can be chosen in a document only (DOCWELL-011), and there also the submenu "Set Tab Color";

@@ -9,12 +9,12 @@ use gpui::{
 };
 use rustide_commands::{Command, CommandId, CommandOutcome};
 use rustide_user_interface::{
-    DockSide, DockTarget, FLOAT, FloatingHost, SHOW_TOOL_WINDOW, ToolWindowArrangement, ToolWindowEntry, ToolWindowId, WindowLayout, register_tool_window,
-    tool_window,
+    DockSide, DockTarget, FLOAT, FloatingHost, SHOW_TOOL_WINDOW, ToolWindowArrangement, ToolWindowEntry, ToolWindowId, UNDOCK_TO_WINDOW, WindowLayout,
+    register_tool_window, tool_window,
 };
 use serde_json::Value;
 
-use crate::{document_well::bounds_of, file_command_shell::FileCommandShell};
+use crate::{document_well::bounds_of, feature_dialogs::windows_besides, file_command_shell::FileCommandShell};
 
 /// A tool window that counts what reaches it, docked at the left at first.
 pub(crate) const PAD: ToolWindowId = ToolWindowId::new("pad");
@@ -271,6 +271,31 @@ impl PanelShell {
     /// Returns the part of the state `shell.docking` at the JSON pointer `pointer`.
     pub(crate) fn state(&self, pointer: &str) -> Value {
         self.shell.state("shell.docking").pointer(pointer).cloned().unwrap_or_default()
+    }
+
+    /// Returns the windows of the desktop that Rustide has besides the main one, in the order in which they opened.
+    pub(crate) fn own_windows(&mut self) -> Vec<VisualTestContext> {
+        let main_window = self.window.update(|window, _| window.window_handle());
+        windows_besides(&[main_window], &self.shell.context)
+    }
+
+    /// Makes the group of the tool window `id` a window of the desktop (DOCK-071) and returns that window, which has the keys.
+    ///
+    /// # Panics
+    ///
+    /// Panics when that is refused or no window opens, which makes the test fail.
+    #[expect(clippy::panic, reason = "a tool window without a window of its own must fail the test that uses it")]
+    pub(crate) fn undock(&mut self, id: ToolWindowId) -> VisualTestContext {
+        assert_eq!(self.run(UNDOCK_TO_WINDOW, id, &[]), CommandOutcome::Completed);
+        self.new_window().unwrap_or_else(|| panic!("{id} has no window of its own"))
+    }
+
+    /// Returns the window that opened last besides the main one, once it has the keys, which a desktop gives to a new window by itself.
+    pub(crate) fn new_window(&mut self) -> Option<VisualTestContext> {
+        let mut opened = self.own_windows().pop()?;
+        opened.update(|window, _| window.activate_window());
+        opened.run_until_parked();
+        Some(opened)
     }
 
     /// Returns how many windows of the desktop Rustide has.

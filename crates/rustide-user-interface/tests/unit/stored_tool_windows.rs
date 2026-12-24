@@ -2,7 +2,10 @@
 
 use serde_json::{Value, json};
 
-use crate::{DefaultPlace, DockLayout, DockSide, DockTarget, FloatingBounds, GroupPosition, MonitorId, ToolWindowId, stored_tool_windows::StoredToolWindows};
+use crate::{
+    DefaultPlace, DockLayout, DockSide, DockTarget, FloatingBounds, FloatingWindowSize, GroupPosition, MonitorId, ToolWindowId,
+    stored_tool_windows::StoredToolWindows,
+};
 
 /// The tool windows of the tests.
 const WINDOWS: [ToolWindowId; 4] = [ToolWindowId::new("explorer"), ToolWindowId::new("output"), ToolWindowId::new("finder"), ToolWindowId::new("history")];
@@ -46,6 +49,27 @@ fn read_when_given_what_is_kept_of_a_layout_should_give_that_layout() {
     assert_eq!(read.slid_out_size(history), Some(311.0));
     assert_eq!(read.dock_back(finder, DockSide::Top), Ok(()));
     assert_eq!(read.group_of(finder).map(|group| group.windows.len()), Some(2), "it is back behind the explorer");
+}
+
+/// Covers DOCK-071: that a group is a window of the desktop is kept beside its place as a panel, and a file of an older version has panels only.
+#[test]
+fn read_when_a_floating_group_is_a_window_of_the_desktop_should_give_its_size_and_its_place() {
+    let sizes = [("a window", Some(FloatingWindowSize { width: 640.0, height: 480.0 })), ("a panel", None)];
+    for (case, size) in sizes {
+        // Arrange
+        let mut layout = varied_layout().expect("the windows can be moved");
+        let group = layout.floating().first().map(|floating| floating.group.id).expect("a window floats");
+        layout.set_window_size(group, size).expect("the group floats");
+        let section = serde_json::to_value(StoredToolWindows::of(&layout, true)).expect("a layout is JSON");
+
+        // Act
+        let read = StoredToolWindows::read(&section).expect("the layout can be");
+
+        // Assert
+        let [kept, given] = [&read, &layout].map(|of| of.floating().first().map(|floating| (floating.window_size, floating.bounds)));
+        assert_eq!((kept.map(|(window_size, _)| window_size), kept), (Some(size), given), "{case}");
+        assert_eq!(section.pointer("/floating/0/ownWindow").is_some(), size.is_some(), "{case}");
+    }
 }
 
 /// A share is written with as few digits as it needs, so that people can read the file.

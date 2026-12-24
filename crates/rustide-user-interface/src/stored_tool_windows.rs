@@ -6,7 +6,7 @@ use serde::Deserialize as _;
 use serde_json::Value;
 
 use crate::{
-    DockLayout, DockNode, DockSplit, FloatingBounds, FloatingGroup, GroupId, SplitAxis, SplitChild, ToolWindowGroup, ToolWindowId,
+    DockLayout, DockNode, DockSplit, FloatingBounds, FloatingGroup, FloatingWindowSize, GroupId, SplitAxis, SplitChild, ToolWindowGroup, ToolWindowId,
     dock_node::{FLOATING_ORIGIN, SlidOutSize},
     share_number,
     stored_place::{Length, StoredPlace},
@@ -104,6 +104,18 @@ struct StoredFloatingGroup {
     /// Where the window is.
     #[serde(flatten)]
     place: StoredPlace,
+    /// The size of the window that the user has made of the panel (DOCK-071).
+    #[serde(default, rename = "ownWindow", skip_serializing_if = "Option::is_none")]
+    own_window: Option<StoredWindowSize>,
+}
+
+/// The size of a window whose place the desktop does not tell.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+struct StoredWindowSize {
+    /// The width.
+    width: Length,
+    /// The height.
+    height: Length,
 }
 
 impl StoredToolWindows {
@@ -217,7 +229,8 @@ impl Reader {
         let (width, height) = stored.place.size();
         let (x, y) = stored.place.corner().unwrap_or(FLOATING_ORIGIN);
         let group = self.group(stored.windows, stored.selected.as_deref(), false)?;
-        Ok(FloatingGroup { group, bounds: FloatingBounds { x, y, width, height }, monitor: stored.place.monitor() })
+        let window_size = stored.own_window.map(|size| FloatingWindowSize { width: size.width.get(), height: size.height.get() });
+        Ok(FloatingGroup { group, bounds: FloatingBounds { x, y, width, height }, monitor: stored.place.monitor(), window_size })
     }
 
     /// Returns a group with the tabs `windows`. When `selected` is none of them, none is selected, and the group shows the first one.
@@ -265,6 +278,7 @@ fn stored_floating_group(floating: &FloatingGroup, can_choose_places: bool) -> S
         windows: names(&floating.group.windows),
         selected: floating.group.selected.map(|id| id.to_string()),
         place: StoredPlace::new(floating.bounds, floating.monitor.as_ref(), can_choose_places),
+        own_window: floating.window_size.map(|size| StoredWindowSize { width: Length::new(size.width), height: Length::new(size.height) }),
     }
 }
 

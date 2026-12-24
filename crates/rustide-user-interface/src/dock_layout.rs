@@ -9,8 +9,8 @@ use rustide_theme::ThemeMetrics;
 use serde_json::{Value, json};
 
 use crate::{
-    DefaultPlace, DockNode, DockSide, DockSplit, DockTarget, DockingError, FloatingBounds, FloatingGroup, GroupId, GroupPlace, GroupPosition, MonitorId,
-    SplitAxis, SplitChild, ToolWindowGroup, ToolWindowId,
+    DefaultPlace, DockNode, DockSide, DockSplit, DockTarget, DockingError, FloatingBounds, FloatingGroup, FloatingWindowSize, GroupId, GroupPlace,
+    GroupPosition, MonitorId, SplitAxis, SplitChild, ToolWindowGroup, ToolWindowId,
     dock_node::{FLOATING_ORIGIN, SlidOutSize},
 };
 
@@ -291,13 +291,34 @@ impl DockLayout {
     /// Gives the groups numbers that no group of `before` has, whose place this layout takes. A floating group that is at the same place in both keeps the
     /// number that it has in `before`, so that its window stays (DOCK-064).
     pub(crate) fn renumber_after(&mut self, before: &Self) {
+        self.renumber(before, is_at_same_place);
+    }
+
+    /// Does what [`Self::renumber_after`] does where floating groups are panels inside the main window, unless the user has made windows of them (DOCK-071). A
+    /// window is the same in both layouts when it has the same tool windows, wherever its panel was, and it has the size then that it has in `before`.
+    pub(crate) fn renumber_beside_panels(&mut self, before: &Self) {
+        for floating in self.floating.iter_mut().filter(|floating| floating.window_size.is_some()) {
+            let is_same = |other: &&FloatingGroup| other.window_size.is_some() && other.group.windows == floating.group.windows;
+            if let Some(same) = before.floating.iter().find(is_same) {
+                floating.window_size = same.window_size;
+            }
+        }
+        self.renumber(before, |one, other| match (one.window_size, other.window_size) {
+            (Some(_), Some(_)) => true,
+            (None, None) => is_at_same_place(one, other),
+            (Some(_), None) | (None, Some(_)) => false,
+        });
+    }
+
+    /// Gives the groups numbers that no group of `before` has, except for a floating group that has the same tool windows as one there and `is_same` as that
+    /// one: it gets the number of that one.
+    fn renumber(&mut self, before: &Self, is_same: impl Fn(&FloatingGroup, &FloatingGroup) -> bool) {
         let mut next = self.next_group.max(before.next_group);
         let mut numbers: BTreeMap<GroupId, GroupId> = BTreeMap::new();
-        for floating in &mut self.floating {
-            let is_same =
-                |other: &&FloatingGroup| other.group.windows == floating.group.windows && other.bounds == floating.bounds && other.monitor == floating.monitor;
-            if let Some(same) = before.floating.iter().find(is_same) {
-                numbers.insert(floating.group.id, same.group.id);
+        for floating in &self.floating {
+            let same = before.floating.iter().find(|other| other.group.windows == floating.group.windows && is_same(floating, other));
+            if let Some(other) = same {
+                numbers.insert(floating.group.id, other.group.id);
             }
         }
         for group in self.root.groups_mut().into_iter().chain(self.floating.iter_mut().map(|floating| &mut floating.group)) {
@@ -481,7 +502,7 @@ impl DockLayout {
         self.tabs_after.remove(&id);
         self.closed.remove(&id);
         let group = self.new_group(id);
-        self.floating.push(FloatingGroup { group, bounds, monitor: None });
+        self.floating.push(FloatingGroup { group, bounds, monitor: None, window_size: None });
         Ok(())
     }
 
@@ -549,6 +570,16 @@ impl DockLayout {
     /// Returns [`DockingError::UnknownGroup`] when no floating group has this number.
     pub fn set_monitor(&mut self, group: GroupId, monitor: MonitorId) -> Result<(), DockingError> {
         self.floating_group_mut(group)?.monitor = Some(monitor);
+        Ok(())
+    }
+
+    /// Records that the floating group `group` is a window of the desktop of `size`, or a panel inside the main window when that is `None` (DOCK-071).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DockingError::UnknownGroup`] when no floating group has this number.
+    pub(crate) fn set_window_size(&mut self, group: GroupId, size: Option<FloatingWindowSize>) -> Result<(), DockingError> {
+        self.floating_group_mut(group)?.window_size = size;
         Ok(())
     }
 
@@ -756,7 +787,7 @@ impl DockLayout {
         let group = self.new_group(id);
         let [width, height] = [width, height].map(|pixels| f32::from(u16::try_from(pixels).unwrap_or(u16::MAX)));
         let bounds = FloatingBounds { x: FLOATING_ORIGIN.0, y: FLOATING_ORIGIN.1, width, height };
-        self.floating.push(FloatingGroup { group, bounds, monitor: None });
+        self.floating.push(FloatingGroup { group, bounds, monitor: None, window_size: None });
         self.closed.insert(id);
     }
 
@@ -951,6 +982,11 @@ impl DockLayout {
             }
         }
     }
+}
+
+/// Returns whether two floating groups are at the same place of the same monitor.
+fn is_at_same_place(one: &FloatingGroup, other: &FloatingGroup) -> bool {
+    one.bounds == other.bounds && one.monitor == other.monitor
 }
 
 #[cfg(test)]
