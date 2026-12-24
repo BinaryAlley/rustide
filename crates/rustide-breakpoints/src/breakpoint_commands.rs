@@ -158,7 +158,8 @@ pub(crate) fn register_breakpoint_commands(
     let set = Command::new(SET, "Set Breakpoint").with_parameters(PLACE_PARAMETERS);
     CommandDispatcher::register(app, set, Some(Rc::new(move |arguments, run_app| setting.set(arguments, run_app))))?;
     let shown = documents.clone();
-    CommandDispatcher::set_enablement(app, TOGGLE, Rc::new(move |asked_app| BreakpointTarget::at_caret(&shown, asked_app).is_some()));
+    // In a document that is closed to an agent the command says so when it runs.
+    CommandDispatcher::set_enablement(app, TOGGLE, Rc::new(move |asked_app| !matches!(BreakpointTarget::at_caret(&shown, asked_app), Ok(None))));
     let changing = [
         (Command::new(REMOVE, "Delete Breakpoint").with_icon("delete-breakpoint"), Change::Remove),
         (Command::new(ENABLE, "Enable Breakpoint").with_icon("switch-breakpoint"), Change::Enable),

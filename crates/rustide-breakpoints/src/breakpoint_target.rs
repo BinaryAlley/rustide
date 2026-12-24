@@ -49,7 +49,7 @@ impl BreakpointTarget {
         let (path, line_text) = match (arguments.get(FILE), arguments.get(LINE)) {
             (Some(file), Some(line)) => (PathBuf::from(file), line),
             (None, None) => {
-                let target = Self::at_caret(documents, app).ok_or("No document with a caret is active.")?;
+                let target = Self::at_caret(documents, app)?.ok_or("No document with a caret is active.")?;
                 target.access.check(&target.path, None)?;
                 return Ok(target);
             }
@@ -66,12 +66,16 @@ impl BreakpointTarget {
         Ok(Self { path: plain_path(&path).unwrap_or(path), line, caret: None, access })
     }
 
-    /// Returns the line of the caret in the active document, if it shows a text.
-    pub(crate) fn at_caret(documents: &Entity<DocumentWell>, app: &App) -> Option<Self> {
-        let entry = documents.read(app).active()?;
-        let surface = entry.text_surface(app).ok()??;
-        let caret = SourcePosition::of(surface.caret(app)?, &surface.text_snapshot(app)?);
-        Some(Self { path: entry.path().to_path_buf(), line: caret.line, caret: Some(caret), access: FileAccess::now(app) })
+    /// Returns the line of the caret in the active document, or `None` when no document shows a text.
+    ///
+    /// # Errors
+    ///
+    /// Returns why not, when the document is closed to whoever runs the command.
+    pub(crate) fn at_caret(documents: &Entity<DocumentWell>, app: &App) -> Result<Option<Self>, String> {
+        let Some(entry) = documents.read(app).active() else { return Ok(None) };
+        let Some(surface) = entry.text_surface(app)? else { return Ok(None) };
+        let place = surface.caret(app).zip(surface.text_snapshot(app)).map(|(offset, text)| SourcePosition::of(offset, &text));
+        Ok(place.map(|caret| Self { path: entry.path().to_path_buf(), line: caret.line, caret: Some(caret), access: FileAccess::now(app) }))
     }
 
     /// Returns the breakpoints of `service` that begin on the line, as far as whoever runs the command may use them.
