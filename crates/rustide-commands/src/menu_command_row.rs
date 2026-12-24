@@ -28,6 +28,8 @@ pub struct MenuCommandRow {
     pub shows_shortcut: bool,
     /// The rows of its submenu. A row that has some opens it instead of running its command (QUICKACT-007).
     pub children: Vec<MenuItem>,
+    /// Whether the row only tells something about its command, such as what is active now, and choosing it does nothing (SENEST-006).
+    pub is_information: bool,
 }
 
 impl MenuCommandRow {
@@ -44,6 +46,7 @@ impl MenuCommandRow {
             tooltip: None,
             shows_shortcut: true,
             children: Vec::new(),
+            is_information: false,
         }
     }
 
@@ -105,6 +108,14 @@ impl MenuCommandRow {
     #[must_use]
     pub const fn with_check_mark(mut self, is_checked: bool) -> Self {
         self.is_checked = Some(is_checked);
+        self
+    }
+
+    /// Returns the row as one that only tells something about its command. It has the command's icon and a label of its own, and looks like a row that can be
+    /// chosen, but it runs nothing, so it is never marked as not implemented and automation is told no command.
+    #[must_use]
+    pub const fn informing(mut self) -> Self {
+        self.is_information = true;
         self
     }
 

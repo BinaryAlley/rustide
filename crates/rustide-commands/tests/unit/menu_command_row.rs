@@ -11,6 +11,23 @@ fn new_when_called_should_be_like_the_row_of_the_command() {
     assert_eq!((row.label, row.is_checked, row.is_available, row.arguments), (None, None, true, CommandArguments::default()));
 }
 
+/// Covers SENEST-006: a row that only informs runs nothing, so it neither names a command nor makes its menu one with something that works, and nothing about
+/// it remains to be done.
+#[test]
+fn informing_when_the_row_is_in_a_menu_should_not_count_as_a_command() {
+    // Arrange
+    let row = MenuItem::CommandRow(MenuCommandRow::new(CommandId::new("view.lock")).with_label("Locked").informing());
+
+    // Act
+    let is_implemented = [true, false].map(|is_command_implemented| row.is_implemented(|_| is_command_implemented));
+
+    // Assert
+    assert_eq!(is_implemented, [true; 2]);
+    let items = [row];
+    assert_eq!(MenuItem::command_ids(&items), []);
+    assert!(!MenuItem::contains_implemented_command(&items, &|_| true));
+}
+
 #[test]
 fn command_ids_when_rows_have_arguments_should_list_their_commands() {
     // Arrange

@@ -3,7 +3,7 @@
 use std::{path::PathBuf, rc::Rc};
 
 use gpui::{AppContext as _, TestAppContext};
-use rustide_commands::{Command, CommandId, MenuItem};
+use rustide_commands::{Command, CommandId, MenuCommandRow, MenuItem};
 use rustide_workspace::HostLaunchOptions;
 use serde_json::{Value, json};
 
@@ -85,6 +85,20 @@ fn menu_rows_state_when_rows_run_commands_should_say_whether_each_command_is_imp
         [Some(&implemented), Some(&not_implemented), Some(&implemented), Some(&not_implemented), Some(&not_implemented), Some(&not_implemented), None,],
         "an available command with no handler is not implemented, and a separator carries no mark: {state}"
     );
+}
+
+/// Covers SENEST-006: a row that only informs has its text and no command, and says nothing about being implemented.
+#[test]
+fn menu_rows_state_when_a_row_only_informs_should_show_its_label_and_no_command() {
+    // Arrange
+    let context = TestAppContext::single();
+    let row = MenuCommandRow::new(CommandId::new("test.command")).with_own_label("Active: One".to_owned()).informing();
+
+    // Act
+    let state = context.read(|app| menu_rows_state(&[MenuItem::CommandRow(row)], app));
+
+    // Assert
+    assert_eq!(state, json!([{ "kind": "information", "label": "Active: One" }]));
 }
 
 /// Covers NOTDONE-002 and NOTDONE-006.

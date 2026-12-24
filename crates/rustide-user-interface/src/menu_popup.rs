@@ -164,6 +164,8 @@ enum RowAction {
     Run,
     /// Nothing: the row is disabled.
     Disabled,
+    /// Nothing: the row only informs (SENEST-006).
+    Inform,
     /// Opens the submenu at this row's index.
     OpenSubmenu,
     /// Runs the choice at this index of a list of choices.
@@ -175,7 +177,7 @@ enum RowAction {
 impl RowAction {
     /// Returns whether the row can be highlighted and chosen.
     const fn does_something(self) -> bool {
-        !matches!(self, Self::Disabled | Self::Separator)
+        !matches!(self, Self::Disabled | Self::Inform | Self::Separator)
     }
 }
 
@@ -420,8 +422,8 @@ impl MenuPopup {
     fn choose(&self, (depth, index): (usize, usize), window: &mut Window, context: &mut Context<'_, Self>) {
         let (command, arguments) = match self.items_at_depth(depth).and_then(|items| items.get(index)) {
             Some(MenuItem::Command(command)) => (*command, CommandArguments::default()),
-            Some(MenuItem::CommandRow(row)) => (row.command, row.arguments.clone()),
-            Some(MenuItem::DisabledCommand(_) | MenuItem::Submenu { .. } | MenuItem::Separator) | None => return,
+            Some(MenuItem::CommandRow(row)) if !row.is_information => (row.command, row.arguments.clone()),
+            Some(MenuItem::CommandRow(_) | MenuItem::DisabledCommand(_) | MenuItem::Submenu { .. } | MenuItem::Separator) | None => return,
         };
         self.dismiss(window, context);
         let outcome = CommandDispatcher::run(command, &arguments, context);
@@ -509,7 +511,7 @@ impl MenuPopup {
                     self.dismiss(window, context);
                     return false;
                 }
-                Some((_, RowAction::Disabled | RowAction::Separator)) | None => {}
+                Some((_, RowAction::Disabled | RowAction::Inform | RowAction::Separator)) | None => {}
             },
             key => {
                 let chosen = if event.keystroke.modifiers.modified() { None } else { self.row_with_access_key(key) };
@@ -764,7 +766,7 @@ impl MenuPopup {
         if let Some(tooltip) = &row.tooltip {
             element = element.tooltip(TooltipView::builder(tooltip.clone()));
         }
-        if !is_enabled {
+        if !is_enabled || row.action == RowAction::Inform {
             return element.into_any_element();
         }
         let highlighted_text = if row.is_implemented { colors.text_primary } else { colors.not_implemented_text };
@@ -791,7 +793,7 @@ impl MenuPopup {
                 element =
                     element.on_click(context.listener(move |this, _, event_window, event_context| this.choose_choice(choice, event_window, event_context)));
             }
-            RowAction::Disabled | RowAction::OpenSubmenu | RowAction::Separator => {}
+            RowAction::Disabled | RowAction::Inform | RowAction::OpenSubmenu | RowAction::Separator => {}
         }
         element.into_any_element()
     }
@@ -960,12 +962,15 @@ fn resolve_row(item: &MenuItem, is_in_submenu: bool, app: &App) -> ResolvedRow {
         }
         MenuItem::CommandRow(row) => {
             let plain = resolve_row(&MenuItem::Command(row.command), is_in_submenu, app);
+            let action = match (row.is_information, row.is_available, row.children.is_empty()) {
+                (true, _, _) => RowAction::Inform,
+                (false, true, true) => plain.action,
+                (false, true, false) => RowAction::OpenSubmenu,
+                (false, false, _) => RowAction::Disabled,
+            };
             ResolvedRow {
-                action: match (row.is_available, row.children.is_empty()) {
-                    (true, true) => plain.action,
-                    (true, false) => RowAction::OpenSubmenu,
-                    (false, _) => RowAction::Disabled,
-                },
+                action,
+                is_implemented,
                 label: row.shown_label().map_or(plain.label, |label| label.to_owned().into()),
                 icon: if row.is_checked.is_some() { row.is_checked.and_then(|is_checked| is_checked.then_some(CHECK_ICON)) } else { plain.icon },
                 shortcut: plain.shortcut.filter(|_| row.shows_shortcut),
