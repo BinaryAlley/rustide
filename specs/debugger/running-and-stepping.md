@@ -422,8 +422,18 @@ The stages are shared by the three specs of this folder.
   is compared with the text that came from the output, not with the one just before, until the person has typed something
   else. After that a text is withheld again when it is, whatever its capitals, one that was withheld in a box before, so
   that Undo opens nothing. A search for anything else is an ordinary one and is remembered (decision, 2026-12-24).
+  - **What comes back.** When a text that is withheld again in this way has no three characters in a row in common with
+    the text from the output, such as the two letters that were left while the person deleted it, the next change of it
+    is compared for three characters in a row only. A word that the person types letter by letter is then an ordinary
+    one, although it begins like the withheld text (decision, 2026-12-24).
+  - **How much is known.** Rustide knows the last 1,000 such texts, in memory only and until it ends. A text that comes
+    from the output stays known longer than its changed forms (decision, 2026-12-24).
   - **Copying.** An agent cannot copy or cut out of a box that holds such a text: the command is refused and names the
-    permission.
+    permission. It cannot undo or redo in a box either while one of the steps there can bring such a text back
+    (decision, 2026-12-24).
+  - **Why a command failed** is told to a person in full, also when the reason repeats some of such a text or tells
+    something of the output. An agent gets the words that name the permission instead, and the status bar gives it
+    nothing of the reason (decision, 2026-12-24).
   - **What a person moves on purpose** is open: text that a person copies from the output and pastes elsewhere, also into
     a search box, is treated like typed text, and so is the selection in a document that has the same words (decision).
   - **The permission switched off in another Rustide** counts here before the next state is read, as before the next

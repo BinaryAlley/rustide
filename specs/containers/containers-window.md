@@ -767,9 +767,8 @@ stage; its controls are there and are drawn as not implemented (NOTDONE-005).
    - A state is the same whoever reads it, so the user's own tools that read states get no more than an agent while
      the permission is off (CONTAINERS-103); the other way would be to tell readers apart, which automation does not
      do for states today. Is that wanted?
-   - When another Rustide switches the permission off, this one learns it when an agent next runs a command, because
-     the settings file is consulted before commands only (MCPOPTIONS-044); until then a read here still gives the
-     values. Should a read of a state that withholds consult the file as well?
+   - When another Rustide switches the permission off, should a read of a state that withholds consult the settings file
+     as a command does? *Answered (2026-12-24):* yes, every read of a state for an agent does (MCPOPTIONS-044).
 3. **Solution containers** (CONTAINERS-021, CONTAINERS-050). Built: every container is in a Compose group or in "Other
    Containers", the filter is always "Show All Containers", and "Show Only Solution Containers" is red. What should
    count as a container of the solution before Rustide starts containers itself: those of a Compose project whose file
