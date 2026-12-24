@@ -149,7 +149,7 @@ impl AdapterResponse {
                 let evaluated: EvaluateBody = read_body(command, body)?;
                 Ok(Self::Value(evaluated.result))
             }
-            "exceptionInfo" =>Ok(Self::Exception(Box::new(read_body(command, body)?))),
+            "exceptionInfo" => Ok(Self::Exception(Box::new(read_body(command, body)?))),
             "scopes" => {
                 let listed: ScopesBody = read_body(command, body)?;
                 let scopes = listed.scopes.into_iter().map(|scope| VariableScope {

@@ -1,7 +1,6 @@
 //! Exporting and importing breakpoints (BREAKPOINT-071 to BREAKPOINT-073, BREAKPOINT-078).
 
 use std::{
-    collections::HashSet,
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -9,7 +8,7 @@ use std::{
 use gpui::{App, Entity};
 use rustide_commands::{AgentAccess, Command, CommandArguments, CommandError, CommandParameter, ParameterKind};
 use rustide_user_interface::{BreakpointId, CommandDispatcher, CommandHandler, DocumentWell, PathDialog, SolutionService, StatusMessage};
-use rustide_workspace::{BreakpointGroups, KeptBreakpoints, SharedBreakpoints, SharedBreakpointsFile, shared_breakpoints_file_name};
+use rustide_workspace::{KeptBreakpoints, SharedBreakpoints, SharedBreakpointsFile, shared_breakpoints_file_name};
 
 use crate::{
     breakpoint_commands::EXPORT,
@@ -151,15 +150,7 @@ impl BreakpointExchange {
 /// Returns the breakpoints `ids` of `view` with the groups that they are in.
 fn kept_of(view: &Entity<BreakpointsView>, ids: &[BreakpointId], app: &App) -> KeptBreakpoints {
     let this = view.read(app);
-    let wanted: HashSet<BreakpointId> = this.usable_of(ids, app).into_iter().collect();
-    let listed = this.service().read(app).all().iter().filter(|listed| wanted.contains(&listed.id));
-    let mut kept = KeptBreakpoints { breakpoints: listed.map(|listed| listed.breakpoint.clone()).collect(), groups: BreakpointGroups::default() };
-    for breakpoint in &kept.breakpoints {
-        if let Some(group) = &breakpoint.group {
-            kept.groups.add(group);
-        }
-    }
-    kept
+    this.service().read(app).kept(&this.usable_of(ids, app))
 }
 
 /// Returns the path that `arguments` give, if they give one.

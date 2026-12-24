@@ -4,7 +4,12 @@
 mod breakpoint;
 mod breakpoint_binding;
 mod breakpoint_entries;
+mod breakpoint_expression;
 mod breakpoint_groups;
+mod breakpoint_id;
+mod breakpoint_message;
+mod breakpoint_setting_entries;
+mod breakpoint_settings;
 mod breakpoint_words;
 mod breakpoints_file;
 mod configuration_file;
@@ -30,6 +35,7 @@ mod failure_reason;
 mod file_kind;
 mod file_nesting;
 mod file_place;
+mod hit_condition;
 mod host_connection;
 mod host_launch_options;
 mod host_messages;
@@ -102,7 +108,11 @@ pub mod fixtures;
 
 pub use breakpoint::Breakpoint;
 pub use breakpoint_binding::BreakpointBinding;
+pub use breakpoint_expression::{BreakpointExpression, ExpressionKind};
 pub use breakpoint_groups::BreakpointGroups;
+pub use breakpoint_id::BreakpointId;
+pub use breakpoint_message::BreakpointMessage;
+pub use breakpoint_settings::{BreakpointAction, BreakpointSettings, would_wait_for_itself};
 pub use breakpoint_words::{add_label, breakpoint_labels, group_name, has_label};
 pub use breakpoints_file::BreakpointsFile;
 pub use created_item::CreatedItem;
@@ -120,7 +130,7 @@ pub use entry_place::EntryPlace;
 pub use entry_project::EntryProject;
 pub(crate) use error::ConfigurationFileError;
 pub use error::{
-    BreakpointsFileError, DebugSessionError, FileOperationError, HostMessageError, NewItemNameError, RecentSolutionsFileError,
+    BreakpointSettingsError, BreakpointsFileError, DebugSessionError, FileOperationError, HostMessageError, NewItemNameError, RecentSolutionsFileError,
     RememberedConfigurationsFileError, SettingsFileError, SharedBreakpointsFileError, TextFileError, WindowLayoutFileError, WorkspaceError,
 };
 pub use error_list::ErrorList;
@@ -130,6 +140,7 @@ pub use error_list_snapshot::{ErrorListSnapshot, ListedEntry};
 pub use failure_reason::FailureReason;
 pub use file_kind::FileKind;
 pub use file_place::FilePlace;
+pub use hit_condition::{HitComparison, HitCondition};
 pub use host_connection::HostConnection;
 pub use host_launch_options::HostLaunchOptions;
 pub use host_messages::{read_host_message, read_host_ready, write_host_message};

@@ -1,6 +1,9 @@
 //! The [`BreakpointsFile`] type.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use rustide_platform::is_same_path;
 use serde_json::{Map, Value};
@@ -9,6 +12,7 @@ use crate::{
     BreakpointsFileError, KeptBreakpoints,
     breakpoint_entries::{EntryLimits, entries_in, put_entries},
     configuration_file::{ConfigurationFile, ConfigurationFileKind, FORMAT, take_newer_format},
+    would_wait_for_itself,
 };
 
 /// The format that this Rustide reads and writes.
@@ -48,7 +52,10 @@ impl BreakpointsFile {
     }
 
     /// Reads the breakpoints and groups of the solution at `solution_path`, the breakpoints in the order in which they were written. Without a file there are
-    /// none, and entries that name no file or no statement are left out.
+    /// none, and entries that name no file or no statement are left out. So are settings that make no sense, while their breakpoint stays (BREAKPOINT-080).
+    ///
+    /// The identifier of a breakpoint does not outlive Rustide, so what a breakpoint waits for is named here by its place among those that are returned,
+    /// counted from one.
     ///
     /// # Errors
     ///
@@ -64,7 +71,8 @@ impl BreakpointsFile {
     }
 
     /// Writes `of_solution` as the breakpoints and groups of the solution at `solution_path`, in place of the ones it had, and keeps the solutions written
-    /// last. Those of other solutions stay. A new file takes the place of the old one in one step.
+    /// last. Those of other solutions stay. A new file takes the place of the old one in one step. What a breakpoint waits for is named by its place in
+    /// `of_solution`, counted from one, as [`Self::read`] returns it.
     ///
     /// # Errors
     ///

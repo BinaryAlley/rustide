@@ -2,7 +2,7 @@
 
 use std::{ops::Range, path::PathBuf};
 
-use crate::{DocumentEdit, SourcePosition};
+use crate::{BreakpointSettings, DocumentEdit, SourcePosition};
 
 /// A breakpoint as the user has it, whether or not a program is debugged (specs/debugger/breakpoints.md).
 ///
@@ -20,12 +20,14 @@ pub struct Breakpoint {
     pub labels: Vec<String>,
     /// The name of the group that it is in, if it is in one (BREAKPOINT-066).
     pub group: Option<String>,
+    /// What else the user has said of it: conditions, a message, once hit, and the breakpoint that it waits for (BREAKPOINT-080).
+    pub settings: BreakpointSettings,
 }
 
 impl Breakpoint {
-    /// Creates a breakpoint that is on at `statement` of the file at `path`, without labels and outside of any group.
-    pub const fn new(path: PathBuf, statement: Range<SourcePosition>) -> Self {
-        Self { path, statement, is_enabled: true, labels: Vec::new(), group: None }
+    /// Creates a breakpoint that is on at `statement` of the file at `path`, without labels and settings and outside of any group.
+    pub fn new(path: PathBuf, statement: Range<SourcePosition>) -> Self {
+        Self { path, statement, is_enabled: true, labels: Vec::new(), group: None, settings: BreakpointSettings::default() }
     }
 
     /// Returns the line on which the statement begins, counted from one.

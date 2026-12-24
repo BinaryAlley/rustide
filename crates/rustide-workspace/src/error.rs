@@ -1,6 +1,6 @@
 //! The [`WorkspaceError`], [`HostMessageError`], [`TextFileError`], [`ConfigurationFileError`], [`SettingsFileError`], [`WindowLayoutFileError`],
-//! [`RecentSolutionsFileError`], [`BreakpointsFileError`], [`SharedBreakpointsFileError`], [`NewItemNameError`], [`FileOperationError`] and
-//! [`DebugSessionError`] types.
+//! [`RecentSolutionsFileError`], [`BreakpointsFileError`], [`SharedBreakpointsFileError`], [`BreakpointSettingsError`], [`NewItemNameError`],
+//! [`FileOperationError`] and [`DebugSessionError`] types.
 
 use std::{
     io::{self, ErrorKind},
@@ -78,6 +78,36 @@ pub enum DebugSessionError {
     /// The debugger never told a thread of the program, and it lets a program run on only by one of its threads.
     #[error("the debugger has not told any thread of the program")]
     NoThreadKnown,
+}
+
+/// Why a condition or a message of a breakpoint makes no sense (BREAKPOINT-080, BREAKPOINT-084). The texts are the ones the user sees, and repeat nothing of
+/// what the user wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum BreakpointSettingsError {
+    /// There is nothing in it.
+    #[error("It is empty.")]
+    Empty,
+    /// It is longer than a breakpoint keeps.
+    #[error("It has more than 4,096 characters.")]
+    TooLong,
+    /// It has a line end or another character that cannot be shown.
+    #[error("It has a line end or another control character.")]
+    ControlCharacter,
+    /// A brace has no partner.
+    #[error("A brace has no partner. Write a brace twice to have one in the message.")]
+    UnbalancedBraces,
+    /// There is no expression between two braces.
+    #[error("There is no expression between two braces.")]
+    EmptyBraces,
+    /// The debugger does not tell what the name stands for.
+    #[error("The debugger does not tell {name}.")]
+    NameNotKnown {
+        /// The name.
+        name: &'static str,
+    },
+    /// A breakpoint cannot be hit for the zeroth time.
+    #[error("The number of hits has to be 1 or more.")]
+    NoHits,
 }
 
 /// Why a host that was started cannot be talked to any more.

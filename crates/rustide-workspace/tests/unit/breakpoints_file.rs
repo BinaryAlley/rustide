@@ -2,7 +2,12 @@
 
 use std::{fs, path::Path};
 
-use crate::{Breakpoint, BreakpointsFile, BreakpointsFileError, KeptBreakpoints, SourcePosition};
+use serde_json::{Value, json};
+
+use crate::{
+    Breakpoint, BreakpointAction, BreakpointExpression, BreakpointId, BreakpointMessage, BreakpointSettings, BreakpointsFile, BreakpointsFileError,
+    ExpressionKind, HitComparison, HitCondition, KeptBreakpoints, SourcePosition,
+};
 
 /// Returns a breakpoint on `line` of the file named `name` in `folder`.
 fn breakpoint(folder: &Path, name: &str, line: u32, is_enabled: bool) -> Breakpoint {
@@ -46,6 +51,83 @@ fn write_when_called_for_two_solutions_should_keep_the_breakpoints_of_each() {
     // Assert
     assert_eq!(file.read(&shop), Ok(kept(&of_shop)));
     assert_eq!(file.read(&warehouse), Ok(kept(&of_warehouse)));
+}
+
+/// Covers BREAKPOINT-080: every setting is kept, and the breakpoint that another one waits for by its place in the list.
+#[test]
+fn write_when_breakpoints_have_settings_should_keep_them() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let file = BreakpointsFile::new(folder.path());
+    let shop = folder.path().join("Shop.sln");
+    let with = |line: u32, settings: BreakpointSettings| Breakpoint { settings, ..breakpoint(folder.path(), "Cart.cs", line, true) };
+    let expression = |kind, text: &str| BreakpointExpression::new(kind, text.to_owned()).ok();
+    let hits = |comparison, count| HitCondition::new(comparison, count).ok();
+    let action = |text: &str, should_go_on| BreakpointMessage::new(text.to_owned()).ok().map(|message| BreakpointAction { message, should_go_on });
+    let all = BreakpointSettings {
+        expression: expression(ExpressionKind::IsTrue, "round == 3"),
+        hit_condition: hits(HitComparison::MultipleOf, 2),
+        action: action("round {round}", true),
+        is_disabled_once_hit: true,
+        waits_for: Some(BreakpointId::new(3)),
+    };
+    let kept = [
+        with(5, all),
+        with(6, BreakpointSettings { expression: expression(ExpressionKind::HasChanged, "total"), ..BreakpointSettings::default() }),
+        with(7, BreakpointSettings { hit_condition: hits(HitComparison::Equal, 1), action: action("here", false), ..BreakpointSettings::default() }),
+        with(8, BreakpointSettings { hit_condition: hits(HitComparison::AtLeast, u64::MAX), ..BreakpointSettings::default() }),
+    ];
+
+    // Act
+    file.write(&shop, &kept).expect("the file can be written");
+
+    // Assert
+    assert_eq!(file.read(&shop), Ok(kept.to_vec()));
+}
+
+/// Covers BREAKPOINT-080 and BREAKPOINT-086: what makes no sense in the settings is left out while the breakpoint stays, and a breakpoint that waits for one
+/// that is not there, for itself or in a circle waits for none.
+#[test]
+fn read_when_settings_make_no_sense_should_leave_them_out_and_keep_the_breakpoint() {
+    // Arrange
+    let folder = tempfile::tempdir().expect("a temporary folder can be created");
+    let file = BreakpointsFile::new(folder.path());
+    let shop = folder.path().join("Shop.sln");
+    let cart = folder.path().join("Cart.cs").to_string_lossy().into_owned();
+    let entry = |line: u32, settings: Value| {
+        let mut entry = json!({ "file": cart, "line": line, "column": 9, "endLine": line, "endColumn": 20 });
+        if let (Some(fields), Value::Object(more)) = (entry.as_object_mut(), settings) {
+            fields.extend(more);
+        }
+        entry
+    };
+    let entries = json!([
+        entry(1, json!({ "waitsFor": 4 })),
+        json!("nothing"),
+        entry(2, json!({ "waitsFor": 2 })),
+        entry(3, json!({ "waitsFor": 1 })),
+        entry(4, json!({ "waitsFor": 5 })),
+        entry(5, json!({ "waitsFor": 99 })),
+        entry(6, json!({ "waitsFor": -1, "expression": "round\n", "when": "isTrue" })),
+        entry(7, json!({ "expression": "x".repeat(5_000), "when": "isTrue", "hits": "equal", "count": 0 })),
+        entry(8, json!({ "expression": "round", "when": "sometimes", "hits": "never", "count": 3 })),
+        entry(9, json!({ "message": "round {", "isDisabledOnceHit": "yes" })),
+        entry(10, json!({ "waitsFor": 1, "isDisabledOnceHit": true, "message": 7 })),
+    ]);
+    let content = json!({ "format": 1, "solutions": [{ "path": shop.to_string_lossy(), "breakpoints": entries }]});
+    fs::write(file.path(), content.to_string()).expect("the file can be written");
+
+    // Act
+    let read = file.read(&shop).expect("the file reads");
+
+    // Assert
+    let lines: Vec<u32> = read.iter().map(Breakpoint::line).collect();
+    assert_eq!(lines, (1..=10).collect::<Vec<u32>>());
+    let kept: Vec<(u32, &BreakpointSettings)> =
+        read.iter().map(|found| (found.line(), &found.settings)).filter(|(_, settings)| **settings != BreakpointSettings::default()).collect();
+    let expected = BreakpointSettings { is_disabled_once_hit: true, waits_for: Some(BreakpointId::new(1)), ..BreakpointSettings::default() };
+    let waiting = BreakpointSettings { waits_for: Some(BreakpointId::new(1)), ..BreakpointSettings::default() };
+    assert_eq!(kept, [(3, &waiting), (10, &expected)]);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! The [`BreakpointService`] type.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, hash_map::Entry},
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
@@ -13,11 +13,11 @@ use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use rustide_debug_adapter::{PauseReason, SourceFile};
 use rustide_platform::{PathDestination, is_same_path, part_key};
 use rustide_workspace::{
-    Breakpoint, BreakpointBinding, BreakpointGroups, DocumentEdit, EditLog, KeptBreakpoints, PausedFrames, SourcePosition, add_label, has_label,
+    Breakpoint, BreakpointBinding, BreakpointGroups, BreakpointId, DocumentEdit, EditLog, KeptBreakpoints, PausedFrames, SourcePosition, add_label, has_label,
 };
 
 use crate::{
-    BreakpointId, DebugService, DocumentEdits, DocumentEditsEvent, ExitWork, FileAccess, ListedBreakpoint, RegistrationError, RenamedFiles, SolutionService,
+    DebugService, DocumentEdits, DocumentEditsEvent, ExitWork, FileAccess, ListedBreakpoint, RegistrationError, RenamedFiles, SolutionService,
     breakpoint_store::BreakpointStore, register_exit_work,
 };
 
@@ -292,6 +292,17 @@ impl BreakpointService {
         self.finish_change(context);
     }
 
+    /// Returns the breakpoints `ids`, as far as they are there, with the groups that they are in, for a file of their own (BREAKPOINT-071).
+    pub fn kept(&self, ids: &[BreakpointId]) -> KeptBreakpoints {
+        let wanted: HashSet<BreakpointId> = ids.iter().copied().collect();
+        let listed: Vec<&ListedBreakpoint> = self.breakpoints.iter().filter(|listed| wanted.contains(&listed.id)).collect();
+        let mut kept = self.as_kept(&listed);
+        for group in listed.iter().filter_map(|one| one.breakpoint.group.as_ref()) {
+            kept.groups.add(group);
+        }
+        kept
+    }
+
     /// Adds `kept` to what there is, and returns how many breakpoints are new. Where there is one already, that one stays as it is (BREAKPOINT-072).
     pub fn import(&mut self, kept: KeptBreakpoints, context: &mut Context<'_, Self>) -> usize {
         let count = self.groups.count();
@@ -337,17 +348,43 @@ impl BreakpointService {
             known_spellings.insert(path.clone(), first.clone());
             first
         };
-        let mut places: HashSet<(PathBuf, SourcePosition)> =
-            self.breakpoints.iter().map(|listed| (spelling(&listed.breakpoint.path), listed.breakpoint.statement.start)).collect();
+        let mut places: HashMap<(PathBuf, SourcePosition), BreakpointId> =
+            self.breakpoints.iter().map(|listed| ((spelling(&listed.breakpoint.path), listed.breakpoint.statement.start), listed.id)).collect();
         let count = self.breakpoints.len();
-        for breakpoint in kept.breakpoints {
+        // What a breakpoint waits for is named by its place in `kept`, which can be that of one that was there before.
+        let mut waiting: HashMap<BreakpointId, BreakpointId> = HashMap::new();
+        let mut identifiers: HashMap<BreakpointId, BreakpointId> = HashMap::new();
+        for (mut breakpoint, place) in kept.breakpoints.into_iter().zip((1_u64..).map(BreakpointId::new)) {
             let path = spelling(&breakpoint.path);
-            if places.insert((path.clone(), breakpoint.statement.start)) {
-                self.add(Breakpoint { path, ..breakpoint });
-            }
+            let awaited = breakpoint.settings.waits_for.take();
+            let id = match places.entry((path.clone(), breakpoint.statement.start)) {
+                Entry::Occupied(there) => *there.get(),
+                Entry::Vacant(free) => {
+                    let added = *free.insert(self.add(Breakpoint { path, ..breakpoint }));
+                    waiting.extend(awaited.map(|awaited_place| (added, awaited_place)));
+                    added
+                }
+            };
+            identifiers.insert(place, id);
+        }
+        // No circle comes of it: those that were there before wait for none of the new ones, and the file has none (see [`KeptBreakpoints`]).
+        for listed in self.breakpoints.iter_mut().filter(|listed| waiting.contains_key(&listed.id)) {
+            listed.breakpoint.settings.waits_for = waiting.get(&listed.id).and_then(|place| identifiers.get(place)).copied();
         }
         self.sort();
         self.breakpoints.len().saturating_sub(count)
+    }
+
+    /// Returns those of `listed` as a file keeps them, where one that waits names the other by its place among them, counted from one. One that waits for a
+    /// breakpoint that is not among them waits for none.
+    fn as_kept(&self, listed: &[&ListedBreakpoint]) -> KeptBreakpoints {
+        let places: HashMap<BreakpointId, BreakpointId> = listed.iter().map(|one| one.id).zip((1_u64..).map(BreakpointId::new)).collect();
+        let kept = |one: &&ListedBreakpoint| {
+            let mut breakpoint = one.breakpoint.clone();
+            breakpoint.settings.waits_for = breakpoint.settings.waits_for.and_then(|awaited| places.get(&awaited).copied());
+            breakpoint
+        };
+        KeptBreakpoints { breakpoints: listed.iter().map(kept).collect(), groups: BreakpointGroups::default() }
     }
 
     /// Lets `change` change the breakpoints `ids`, as far as they are there, and tells of it when one is another one then.
@@ -413,8 +450,7 @@ impl BreakpointService {
             // In the order in which they were set, which the numbers have again when they are read.
             let mut listed: Vec<&ListedBreakpoint> = self.breakpoints.iter().collect();
             listed.sort_unstable_by_key(|one| one.id);
-            let breakpoints = listed.into_iter().map(|one| one.breakpoint.clone()).collect();
-            store.write(solution_path.clone(), KeptBreakpoints { breakpoints, groups: self.groups.clone() });
+            store.write(solution_path.clone(), KeptBreakpoints { groups: self.groups.clone(), ..self.as_kept(&listed) });
         }
     }
 

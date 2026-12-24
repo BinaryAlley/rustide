@@ -4,7 +4,11 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 
-use crate::{Breakpoint, KeptBreakpoints, SourcePosition, breakpoint_words::add_label};
+use crate::{
+    Breakpoint, BreakpointId, KeptBreakpoints, SourcePosition,
+    breakpoint_setting_entries::{OtherPlaces, settings_of, settle_waits, write_settings},
+    breakpoint_words::add_label,
+};
 
 /// The field with the breakpoints.
 const BREAKPOINTS: &str = "breakpoints";
@@ -26,7 +30,15 @@ pub(crate) struct EntryLimits {
 
 /// Puts `kept` into `fields`, with the text that `file_of` returns for the path of each breakpoint. One without such a text is left out. Returns how many were.
 pub(crate) fn put_entries(fields: &mut Map<String, Value>, kept: &KeptBreakpoints, file_of: impl Fn(&Breakpoint) -> Option<String>) -> usize {
-    let entries: Vec<Value> = kept.breakpoints.iter().filter_map(|breakpoint| Some(value_of(breakpoint, &file_of(breakpoint)?))).collect();
+    let mut written = Vec::new();
+    let mut places = OtherPlaces::new();
+    for (place, breakpoint) in (1_u64..).map(BreakpointId::new).zip(&kept.breakpoints) {
+        if let Some(file) = file_of(breakpoint) {
+            written.push((breakpoint, file));
+            places.insert(place, place_of_last(&written));
+        }
+    }
+    let entries: Vec<Value> = written.iter().map(|(breakpoint, file)| value_of(breakpoint, file, &places)).collect();
     let left_out = kept.breakpoints.len().saturating_sub(entries.len());
     fields.insert(BREAKPOINTS.to_owned(), Value::Array(entries));
     if !kept.groups.is_empty() {
@@ -36,7 +48,8 @@ pub(crate) fn put_entries(fields: &mut Map<String, Value>, kept: &KeptBreakpoint
 }
 
 /// Returns the breakpoints and groups in `fields`, with the path that `path_of` returns for the text of each file, and how many entries were left out: those
-/// that make no sense, those without a path, and those beyond `limits`.
+/// that make no sense, those without a path, and those beyond `limits`. Settings that make no sense are left out too, while their breakpoint stays
+/// (BREAKPOINT-080).
 pub(crate) fn entries_in(fields: &Value, limits: EntryLimits, mut path_of: impl FnMut(&str) -> Option<PathBuf>) -> (KeptBreakpoints, usize) {
     let list = |name: &str| fields.get(name).and_then(Value::as_array).map_or_default(Vec::as_slice);
     let mut kept = KeptBreakpoints::default();
@@ -47,7 +60,8 @@ pub(crate) fn entries_in(fields: &Value, limits: EntryLimits, mut path_of: impl 
             left_out = left_out.saturating_add(1);
         }
     }
-    for value in list(BREAKPOINTS) {
+    let mut places = OtherPlaces::new();
+    for (written, value) in (1_u64..).map(BreakpointId::new).zip(list(BREAKPOINTS)) {
         let has_room = kept.breakpoints.len() < limits.breakpoints;
         let Some(mut breakpoint) = has_room.then_some(value).and_then(|value| breakpoint_of(value, &mut path_of)) else {
             left_out = left_out.saturating_add(1);
@@ -58,12 +72,19 @@ pub(crate) fn entries_in(fields: &Value, limits: EntryLimits, mut path_of: impl 
             breakpoint.group = known.or_else(|| if kept.groups.count() < limits.groups { kept.groups.add(name) } else { None });
         }
         kept.breakpoints.push(breakpoint);
+        places.insert(written, place_of_last(&kept.breakpoints));
     }
+    settle_waits(&mut kept.breakpoints, &places);
     (kept, left_out)
 }
 
-/// Returns `breakpoint` as a file holds it, with `file` for its path.
-fn value_of(breakpoint: &Breakpoint, file: &str) -> Value {
+/// Returns the place of the last entry of `list`, counted from one.
+fn place_of_last<Entry>(list: &[Entry]) -> BreakpointId {
+    BreakpointId::new(u64::try_from(list.len()).unwrap_or(u64::MAX))
+}
+
+/// Returns `breakpoint` as a file holds it, with `file` for its path and `places` for what is written of the others.
+fn value_of(breakpoint: &Breakpoint, file: &str, places: &OtherPlaces) -> Value {
     let end = breakpoint.statement.end;
     let mut value = json!({
         "file": file,
@@ -78,6 +99,7 @@ fn value_of(breakpoint: &Breakpoint, file: &str) -> Value {
             fields.insert(LABELS.to_owned(), json!(breakpoint.labels));
         }
         fields.extend(breakpoint.group.as_ref().map(|group| (GROUP.to_owned(), json!(group))));
+        write_settings(&breakpoint.settings, places, fields);
     }
     value
 }
@@ -96,5 +118,5 @@ fn breakpoint_of(value: &Value, path_of: &mut impl FnMut(&str) -> Option<PathBuf
     for label in value.get(LABELS).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
         add_label(&mut labels, label);
     }
-    Some(Breakpoint { path, statement: start..end, is_enabled, labels, group: None })
+    Some(Breakpoint { path, statement: start..end, is_enabled, labels, group: None, settings: settings_of(value) })
 }

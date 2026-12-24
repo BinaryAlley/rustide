@@ -2,7 +2,7 @@
 
 use std::{ops::Range, path::PathBuf};
 
-use crate::{Breakpoint, DocumentEdit, SourcePosition};
+use crate::{Breakpoint, BreakpointSettings, DocumentEdit, SourcePosition};
 
 /// Returns the position at `line` and `column`.
 fn at(line: u32, column: u32) -> SourcePosition {

@@ -1,8 +1,6 @@
 //! The [`ListedBreakpoint`] type.
 
-use rustide_workspace::Breakpoint;
-
-use crate::BreakpointId;
+use rustide_workspace::{Breakpoint, BreakpointId};
 
 /// A breakpoint in the list of the [`crate::BreakpointService`].
 #[derive(Debug, Clone, PartialEq, Eq)]
