@@ -5,7 +5,7 @@ use gpui::{App, AppContext as _, Context, Global};
 use rustide_commands::Guarded;
 use rustide_text::{Bias, ByteOffset};
 use rustide_text_search::{TextPattern, TextQuery};
-use rustide_user_interface::{SharedSearch, TextSurfaceFocus, TypingReceiver};
+use rustide_user_interface::{AgentPermissions, SharedSearch, TextSurfaceFocus, TypingReceiver};
 use serde_json::{Value, json};
 
 use crate::{
@@ -40,15 +40,15 @@ pub(crate) enum IncrementalEnd {
     Other,
 }
 
-/// The text of the search that was ended with Enter last.
+/// The text of the search that was ended with Enter last, with what an agent needs to read it.
 #[derive(Debug)]
-struct LastText(String);
+struct LastText(Guarded<String>);
 
 impl Global for LastText {}
 
-/// Returns the query for `text`, which somebody has typed and which goes by none of the options.
-fn query_of(text: String) -> Guarded<TextQuery> {
-    Guarded::open(TextQuery { text, should_match_case: false, should_match_whole_word: false, should_use_expressions: false })
+/// Returns the query for `text`, which goes by none of the options and is as guarded as the text.
+fn query_of(text: Guarded<String>) -> Guarded<TextQuery> {
+    text.map(|wanted| TextQuery { text: wanted, should_match_case: false, should_match_whole_word: false, should_use_expressions: false })
 }
 
 impl DocumentSearch {
@@ -61,7 +61,7 @@ impl DocumentSearch {
         }
         let origin = direction.edge_of(&self.surface.selected_range(context).unwrap_or_default());
         self.incremental = Some(IncrementalSearch { direction, origin, has_selected: false });
-        self.open_in(self.text.whole(), (query_of(String::new()), Some(origin)), false, context);
+        self.open_in(self.text.whole(), (query_of(Guarded::default()), Some(origin)), false, context);
         let search = context.weak_entity();
         let receiver = context.new(|_| {
             TypingReceiver::new(move |typed, app| {
@@ -90,8 +90,17 @@ impl DocumentSearch {
         }
     }
 
-    /// Makes `text` the one that the running search looks for, from where it began. The same text changes nothing.
+    /// Makes `text`, which somebody has made of the text of the running search, the one that it looks for, from where it began. It is compared with the texts
+    /// that are kept from agents, as in the other boxes ([`SharedSearch::take_typed_text`]).
     pub(crate) fn search_incrementally(&mut self, text: String, context: &mut Context<'_, Self>) {
+        if let Some(before) = self.box_query().map(|query| query.clone().map(|known| known.text)) {
+            let typed = SharedSearch::take_typed_text(context, &before, text);
+            self.look_incrementally(typed, context);
+        }
+    }
+
+    /// Makes `text` the one that the running search looks for, from where it began. The same text changes nothing.
+    fn look_incrementally(&mut self, text: Guarded<String>, context: &mut Context<'_, Self>) {
         let Some(direction) = self.incremental.as_ref().map(|search| search.direction) else { return };
         let query = query_of(text);
         if self.box_query() == Some(&query) {
@@ -109,7 +118,7 @@ impl DocumentSearch {
         if !query.unguarded().text.is_empty() {
             self.add_incremental_step(direction, query, StepStart::Caret, context);
         } else if let Some(last) = context.try_global::<LastText>().map(|last| last.0.clone()) {
-            self.search_incrementally(last, context);
+            self.look_incrementally(last, context);
         }
     }
 
@@ -129,7 +138,7 @@ impl DocumentSearch {
         if let Some(text) = self.box_query().map(|query| query.clone().map(|known| known.text)).filter(|text| !text.unguarded().is_empty()) {
             SharedSearch::keep_text(context, text.clone());
             if end == IncrementalEnd::Accepted {
-                context.set_global(LastText(text.unguarded().clone()));
+                context.set_global(LastText(text));
             }
         }
         self.surface.set_typing_receiver(None, context);
@@ -164,14 +173,20 @@ impl DocumentSearch {
         Some(!open.query.unguarded().text.is_empty() && matches.is_none_or(|found| !found.ranges().is_empty()))
     }
 
-    /// Returns the state of the search that runs, or `None` when none does.
+    /// Returns the state of the search that runs, or `None` when none does. Of a text that is kept from whoever reads it has only the words that say so.
     pub(crate) fn incremental_state(&self, app: &App) -> Option<Value> {
         let search = self.incremental.as_ref()?;
-        Some(json!({
+        let withheld = self.box_query().and_then(|query| AgentPermissions::check_needs(app, query.needs()).err());
+        let is_told = withheld.is_none();
+        let mut state = json!({
             "path": self.text.path().map(|path| path.display().to_string()),
-            "text": self.box_query().map_or_default(|query| query.unguarded().text.as_str()),
+            "text": is_told.then(|| self.box_query().map_or_default(|query| query.unguarded().text.as_str())),
             "isBackwards": search.direction == StepDirection::Previous,
-            "isFound": self.finds_incrementally(app),
-        }))
+            "isFound": self.finds_incrementally(app).filter(|_| is_told),
+        });
+        if let Some((fields, words)) = state.as_object_mut().zip(withheld) {
+            fields.insert("withheld".to_owned(), words.into());
+        }
+        Some(state)
     }
 }

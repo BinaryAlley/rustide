@@ -258,9 +258,7 @@ fn open_box(quick_find: &Entity<QuickFind>, shows_replace: bool, app: &mut App) 
     let begins_with_selection = is_user && limits_to_selection(app) && search.read(app).has_selected_lines(app);
     let fills = is_user && !begins_with_selection && SharedSearch::fills_from_editor(app);
     let at_caret = if fills { text_at_caret(search.read(app), app) } else { None };
-    if let Some((text, _)) = &at_caret {
-        SharedSearch::note_withheld(app, text);
-    }
+    let at_caret = at_caret.map(|(text, ends)| (SharedSearch::note_withheld(app, &text), ends));
     // An open box keeps its own text where the editor has none for it (QUICKFIND-006).
     let last = search.read(app).box_query().cloned().unwrap_or_else(|| SharedSearch::last_query(app));
     let (query, start) = match at_caret {
@@ -370,11 +368,11 @@ fn find_selected(quick_find: &Entity<QuickFind>, direction: StepDirection, app: 
         let guarded = Guarded::new(reason, search.read(app).text.permission(app));
         return Err(CommandDispatcher::reason_for(app, guarded));
     };
-    let chosen = with_text(&SharedSearch::last_query(app), text);
+    let known = if is_for_an_agent(app) { text } else { SharedSearch::note_withheld(app, &text) };
+    let chosen = with_text(&SharedSearch::last_query(app), known);
     let query = chosen.clone().map(|wanted| TextQuery { should_use_expressions: false, ..wanted });
     let pattern = SharedSearch::pattern_of(app, &query)?;
     if !is_for_an_agent(app) {
-        SharedSearch::note_withheld(app, &chosen.clone().map(|wanted| wanted.text));
         SharedSearch::keep_text(app, chosen.clone().map(|wanted| wanted.text));
         search.update(app, |this, context| this.look_for(chosen, false, context));
     }
@@ -435,14 +433,18 @@ fn open_replace_in_files(quick_find: &Entity<QuickFind>, app: &mut App) -> Resul
     show_in_find_in_files(SHOW_REPLACE_IN_FILES, texts, app)
 }
 
-/// Opens the window of Find in Files with its command `show`, and puts `texts` into it, each with the name of its choice.
+/// Opens the window of Find in Files with its command `show`, and puts `texts` into it, each with the name of its choice. An open text is no change of the one
+/// that the window shows, so that one is emptied first, and nothing is compared with it (DEBUGRUN-082).
 ///
 /// # Errors
 ///
 /// Returns why that did not work.
 fn show_in_find_in_files(show: CommandId, texts: impl IntoIterator<Item = (&'static str, Guarded<String>)>, app: &mut App) -> Result<(), String> {
-    let arguments_of = |(choice, text)| CommandArguments::default().with("choice", choice).with_guarded("value", text);
-    let choices = texts.into_iter().map(|text| (SET_FIND_IN_FILES_CHOICE, arguments_of(text)));
+    let choice_of = |choice, text| (SET_FIND_IN_FILES_CHOICE, CommandArguments::default().with("choice", choice).with_guarded("value", text));
+    let choices = texts.into_iter().flat_map(|(choice, text)| {
+        let emptied = (choice == BoxChoice::TEXT && text.needs().is_empty()).then(|| choice_of(choice, Guarded::default()));
+        emptied.into_iter().chain(iter::once(choice_of(choice, text)))
+    });
     for (command, given) in iter::once((show, CommandArguments::default())).chain(choices) {
         match CommandDispatcher::run(command, &given, app) {
             CommandOutcome::Completed | CommandOutcome::Started { .. } | CommandOutcome::Asked { .. } => {}

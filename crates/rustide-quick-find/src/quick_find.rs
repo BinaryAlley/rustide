@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, rc::Rc};
 
-use gpui::{App, AppContext as _, Context, Entity, Subscription};
+use gpui::{App, AppContext as _, Context, Entity, SharedString, Subscription};
 use rustide_commands::{CommandError, CommandId};
 use rustide_text_search::SearchOption;
 use rustide_user_interface::{
@@ -220,16 +220,18 @@ impl QuickFind {
         self.used_tool_window.clone().or_else(|| self.active_document(app).map(SearchedText::from))
     }
 
-    /// Shows the number of matches in the text that it is about in the status bar, or none when that has no open box or nothing to count.
+    /// Shows the number of matches in the text that it is about in the status bar, or none when that has no open box or nothing to count. That an open box has
+    /// nothing to count is as guarded as a number, because it tells that the text is no expression (DEBUGRUN-082).
     fn show_number(&self, context: &mut Context<'_, Self>) {
         let search = self.numbered_text(context).and_then(|text| self.searches.get(&text));
         let number = search.and_then(|used| {
             let numbered = used.read(context);
             let look = numbered.look(context)?;
-            Some(numbered.guarded(&look.query, look.number_text(), context)).filter(|text| !text.unguarded().is_empty())
+            let shown = Some(look.number_text()).filter(|text| !text.is_empty()).map(SharedString::from);
+            Some(numbered.guarded(&look.query, shown, context))
         });
-        let needs = number.as_ref().map_or_default(|text| text.needs().clone());
-        StatusMessage::set_standing_text_about(context, number.map(|text| text.unguarded().into()), needs);
+        let known = number.unwrap_or_default();
+        StatusMessage::set_standing_text_about(context, known.unguarded().clone(), known.needs());
     }
 
     /// Tells `search` whether Find in Files still does something for its box.
@@ -340,7 +342,7 @@ pub fn register_quick_find(app: &mut App, documents: &Entity<DocumentWell>) -> R
     StateRegistry::register(
         app,
         INCREMENTAL_STATE,
-        "The incremental search that the user runs by typing in a text: the path of the document, or null in the Output window, the text that was typed so far, whether it goes backwards and whether the text is found, which it is not while it is empty. It is null while no such search runs.",
+        "The incremental search that the user runs by typing in a text: the path of the document, or null in the Output window, the text that was typed so far, whether it goes backwards and whether the text is found, which it is not while it is empty. It is null while no such search runs. While the text is kept from AI agents, it and whether it is found are null, and withheld says so and names the permission that the user can switch on.",
         Rc::new(move |reader_app| searched.read(reader_app).incremental_state(reader_app)),
     )
     .map_err(duplicate)?;
