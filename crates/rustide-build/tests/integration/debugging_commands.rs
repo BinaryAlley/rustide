@@ -24,7 +24,7 @@ const START_WITHOUT_DEBUGGING: &str = "debug.start-without-debugging";
 const SELECT_STARTUP_ITEM: &str = "debug.select-startup-item";
 
 /// Whether each of [`SESSION_COMMANDS`] is enabled without a session.
-const ENABLED_WITHOUT_A_SESSION: [bool; 7] = [true, false, false, false, true, false, false];
+const ENABLED_WITHOUT_A_SESSION: [bool; 7] = [true, false, false, false, true, true, false];
 
 /// Whether each of [`SESSION_COMMANDS`] is enabled in each state of a session, as the table of DEBUGRUN-075 says. The states are named as the state
 /// `debug.session` names them.

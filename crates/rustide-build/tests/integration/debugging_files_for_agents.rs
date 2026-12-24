@@ -8,14 +8,14 @@ use std::{
 };
 
 use gpui::App;
-use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin};
+use rustide_commands::{AgentConnectionId, CommandArguments, CommandId, CommandOrigin, CommandOutcome};
 use rustide_debug_adapter::fixtures::FakeDebuggedProgram;
 use rustide_editor_view::register_text_editor;
 use rustide_user_interface::{AgentFolders, CommandDispatcher, FolderPlace, RUN_PROGRAMS, SettingsRegistry};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::debugging_shell::{CONTINUE, DebuggingShell, START, STEP_OVER};
+use crate::debugging_shell::{CONTINUE, DebuggingShell, START, STEP_INTO, STEP_OVER};
 
 /// The name of the file that is closed to the agent, or that only this test lets it use.
 const SECRET_FILE: &str = "Vault.cs";
@@ -90,12 +90,12 @@ impl FileShell {
     }
 
     /// Runs the command `id` for `origin`; an agent has the permission Run Programs and no other.
-    fn run_for(&self, origin: CommandOrigin, id: &'static str) -> Result<Option<FakeDebuggedProgram>, String> {
+    fn run_for(&self, origin: CommandOrigin, id: &'static str) -> CommandOutcome {
         let run = |app: &mut App| CommandDispatcher::run(CommandId::new(id), &CommandArguments::default(), app);
         let names_on = BTreeSet::from([RUN_PROGRAMS.name]);
         let outcome = self.debugging.shell.context.update(|app| CommandDispatcher::run_with_permissions(app, origin, names_on, run));
         self.debugging.shell.context.run_until_parked();
-        if id == START { self.debugging.finish_start(&outcome).map(Some) } else { Ok(None) }
+        outcome
     }
 
     /// Starts the program for `origin` and pauses it at a breakpoint.
@@ -104,7 +104,7 @@ impl FileShell {
     ///
     /// Returns what did not happen.
     fn start_for(&self, origin: CommandOrigin) -> Result<FakeDebuggedProgram, String> {
-        let program = self.run_for(origin, START)?.ok_or("the start has no program")?;
+        let program = self.debugging.finish_start(&self.run_for(origin, START))?;
         if !self.debugging.wait_for_session("running") {
             return Err(format!("the program does not run: {}", self.debugging.session()));
         }
@@ -119,7 +119,7 @@ impl FileShell {
     ///
     /// Returns that it did not pause.
     fn go_on_for(&self, origin: CommandOrigin, command: &'static str, program: &FakeDebuggedProgram) -> Result<(), String> {
-        self.run_for(origin, command)?;
+        self.run_for(origin, command);
         if command == CONTINUE {
             if !self.debugging.wait_for_session("running") {
                 return Err(format!("the program does not run on: {}", self.debugging.session()));
@@ -181,6 +181,32 @@ fn pause_when_an_agent_started_the_program_should_not_open_a_file_that_is_closed
         }
     }
     assert!(opened.is_empty(), "closed files that were opened for the agent: {opened:?}");
+}
+
+/// Covers DEBUGRUN-081 with DEBUGRUN-021, MCPOPTIONS-054, MCPOPTIONS-055 and MCPOPTIONS-059: a session that Step Into or Step Over started belongs to whoever
+/// ran the command, as one that Start started. When the first statement is in a file that is closed to agents, the file is not opened for an agent and is
+/// opened for a person, and the pause is the same for both.
+#[test]
+fn pause_when_a_step_without_a_session_started_the_program_should_open_a_closed_file_only_for_a_person() {
+    for place in ClosedPlace::ALL {
+        for command in [STEP_INTO, STEP_OVER] {
+            for (origin, is_for_a_person) in [(AGENT, false), (CommandOrigin::User, true)] {
+                // Arrange
+                let files = FileShell::new(place).expect("the shell can be set up");
+                files.lead_to(&files.closed);
+
+                // Act
+                let outcome = files.run_for(origin, command);
+                files.debugging.finish_start(&outcome).expect("the start goes on");
+                files.wait_for_pause(1).expect("the program pauses");
+                let is_open = if is_for_a_person { files.wait_until_open(SECRET_FILE) } else { files.is_open(SECRET_FILE) };
+
+                // Assert
+                assert_eq!(files.pause(), json!(["paused", "entry", 1]), "{place:?}, {command}, for a person: {is_for_a_person}");
+                assert_eq!(is_open, is_for_a_person, "{place:?}, {command}: whether the file opened, for a person: {is_for_a_person}");
+            }
+        }
+    }
 }
 
 /// Covers DEBUGRUN-081 with MCPOPTIONS-055: in the session of an agent, the agent stepped or continued to a pause in a file that is closed to it, after one in

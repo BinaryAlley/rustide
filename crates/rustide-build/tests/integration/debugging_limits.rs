@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::debugging_shell::{BREAK_ALL, CONTINUE, DebuggingShell, MAIN_THREAD, SESSION_COMMANDS, START, STEP_INTO, STEP_OUT, STEP_OVER, STOP_DEBUGGING};
 
 /// Whether each of [`SESSION_COMMANDS`] is enabled without a session, as the table of DEBUGRUN-075 says.
-const ENABLED_WITHOUT_A_SESSION: [bool; 7] = [true, false, false, false, true, false, false];
+const ENABLED_WITHOUT_A_SESSION: [bool; 7] = [true, false, false, false, true, true, false];
 
 /// What a debugger that the test plays writes to its client.
 type Written = fn(&mut FakeAdapterProcess) -> io::Result<()>;

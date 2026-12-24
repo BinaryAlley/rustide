@@ -34,7 +34,7 @@ pub(crate) const BREAK_ALL: &str = "debug.break-all";
 /// The command that steps into a call, and without a session starts one that pauses at the first statement (DEBUGRUN-075).
 pub(crate) const STEP_INTO: &str = "debug.step-into";
 
-/// The command that steps over a call (DEBUGRUN-075).
+/// The command that steps over a call, and without a session starts one that pauses at the first statement (DEBUGRUN-075).
 pub(crate) const STEP_OVER: &str = "debug.step-over";
 
 /// The command that steps out of the method (DEBUGRUN-075).
